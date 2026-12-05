@@ -740,6 +740,44 @@ public sealed record ComputedStyle
     /// </summary>
     public PointerEvents PointerEvents { get; init; }
 
+    // Smooth scrolling and scroll snap (ticket #1292); none of them is inherited.
+
+    /// <summary>scroll-behavior: smooth animates the programmatic scrolls and fragment jumps of this scroll container.</summary>
+    public ScrollBehavior ScrollBehavior { get; init; }
+
+    /// <summary>The axis of scroll-snap-type; None makes the box no scroll snap container.</summary>
+    public ScrollSnapAxis ScrollSnapAxis { get; init; }
+
+    /// <summary>The strictness of scroll-snap-type: mandatory always rests on a snap position, proximity only near one.</summary>
+    public ScrollSnapStrictness ScrollSnapStrictness { get; init; }
+
+    /// <summary>scroll-snap-align on the block axis (the first value).</summary>
+    public ScrollSnapAlign ScrollSnapAlignBlock { get; init; }
+
+    /// <summary>scroll-snap-align on the inline axis (the second value, the first when there is one).</summary>
+    public ScrollSnapAlign ScrollSnapAlignInline { get; init; }
+
+    /// <summary>scroll-snap-stop: always keeps a scroll from passing over this snap area.</summary>
+    public ScrollSnapStop ScrollSnapStop { get; init; }
+
+    /// <summary>scroll-padding of a scroll container (auto is 0), percentages of the scrollport's size on that axis.</summary>
+    public LengthPercentage ScrollPaddingTop { get; init; }
+
+    public LengthPercentage ScrollPaddingRight { get; init; }
+
+    public LengthPercentage ScrollPaddingBottom { get; init; }
+
+    public LengthPercentage ScrollPaddingLeft { get; init; }
+
+    /// <summary>scroll-margin of a snap area in px: its snap area is the border box grown by it.</summary>
+    public float ScrollMarginTop { get; init; }
+
+    public float ScrollMarginRight { get; init; }
+
+    public float ScrollMarginBottom { get; init; }
+
+    public float ScrollMarginLeft { get; init; }
+
     // Containment (ticket #1242)
 
     /// <summary>Normal, or a query container with size containment on the inline axis (InlineSize) or both axes (Size).</summary>
@@ -1142,6 +1180,19 @@ public enum Appearance : byte { Auto, None }
 
 /// <summary>user-select: auto and text make text selectable, none excludes it, all selects the element as a whole.</summary>
 public enum UserSelect : byte { Auto, Text, None, All }
+
+/// <summary>scroll-behavior (CSSOM View 1, §12.1).</summary>
+public enum ScrollBehavior : byte { Auto, Smooth }
+
+/// <summary>The axis of scroll-snap-type (CSS Scroll Snap 1, §5.1.1); block and inline as in horizontal-tb writing.</summary>
+public enum ScrollSnapAxis : byte { None, X, Y, Block, Inline, Both }
+
+public enum ScrollSnapStrictness : byte { Proximity, Mandatory }
+
+/// <summary>scroll-snap-align on one axis (CSS Scroll Snap 1, §6.1.1).</summary>
+public enum ScrollSnapAlign : byte { None, Start, End, Center }
+
+public enum ScrollSnapStop : byte { Normal, Always }
 
 /// <summary>pointer-events: auto is hit as painted, none is never the target of a pointer.</summary>
 public enum PointerEvents : byte { Auto, None }

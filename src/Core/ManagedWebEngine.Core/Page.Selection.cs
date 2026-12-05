@@ -90,6 +90,7 @@ internal sealed partial class Page
                 var overY = pointer.Y < top ? pointer.Y - top : pointer.Y > bottom ? pointer.Y - bottom : 0;
                 if (overX != 0 || overY != 0)
                 {
+                    context.ForgetSnap(context.Document);
                     context.ScrollTo(new Point(context.Scroll.X + overX / DeviceScale, context.Scroll.Y + overY / DeviceScale));
                 }
 

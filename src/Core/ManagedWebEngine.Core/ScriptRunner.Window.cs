@@ -26,7 +26,8 @@ internal sealed partial class ScriptRunner
     /// <summary>
     /// The rendering update's steps for this document before style and layout (HTML, "update the rendering"): resize at the
     /// window if the viewport changed since the last frame, scroll at the document if the viewport scrolled and at every
-    /// scroll container that scrolled, then the animation frame callbacks queued before this frame, each once, with the
+    /// scroll container that scrolled (and scrollend where it no longer moves: an instant scroll, or the last frame of a
+    /// smooth one, #1292), then the animation frame callbacks queued before this frame, each once, with the
     /// frame's time; then a microtask checkpoint.
     /// </summary>
     public void RunRenderingSteps()
@@ -47,6 +48,10 @@ internal sealed partial class ScriptRunner
         {
             _reportedScroll = _context.Scroll;
             _document.DispatchEvent(new Event("scroll") { Bubbles = true, IsTrusted = true });
+            if (!_context.ScrollAnimations.IsAnimating(_document))
+            {
+                _document.DispatchEvent(new Event("scrollend") { Bubbles = true, IsTrusted = true });
+            }
         }
 
         foreach (var (node, offset) in _context.ElementScroll.ToList())
@@ -55,6 +60,10 @@ internal sealed partial class ScriptRunner
             {
                 _reportedElementScroll[node] = offset;
                 node.DispatchEvent(new Event("scroll") { IsTrusted = true });
+                if (!_context.ScrollAnimations.IsAnimating(node))
+                {
+                    node.DispatchEvent(new Event("scrollend") { IsTrusted = true });
+                }
             }
         }
 
@@ -348,7 +357,7 @@ internal sealed partial class ScriptRunner
         return left > right ? default : new Rect(left, top, right - left, bottom - top);
     }
 
-    void IScriptHost.ScrollElement(Element element, double left, double top)
+    void IScriptHost.ScrollElement(Element element, double left, double top, ScriptScrollBehavior behavior, bool relative)
     {
         UpdateLayout();
         if (_context is null)
@@ -358,22 +367,24 @@ internal sealed partial class ScriptRunner
 
         if (element == _document.DocumentElement || (element == _document.Body && _document.Mode == DocumentMode.Quirks))
         {
-            _context.ScrollTo(new Point((float)left, (float)top));
+            var scroll = _context.Scroll;
+            _context.ScriptScroll(null, new Point((float)left, (float)top), behavior, relative ? Direction(scroll, left, top) : default);
             return;
         }
 
-        if (_context.ScrollContainers.FirstOrDefault(container => container.Element == element) is { } scrolled)
+        if (_context.ScrollContainerOf(element) is { } scrolled)
         {
-            var clamped = scrolled.Clamp(new Point((float)left, (float)top));
-            if (_context.ElementScroll.GetValueOrDefault(element) != clamped)
-            {
-                _context.ElementScroll[element] = clamped;
-                _context.Page.RequestFrame();
-            }
+            var current = _context.ElementScroll.GetValueOrDefault(element);
+            _context.ScriptScroll(scrolled, new Point((float)left, (float)top), behavior,
+                relative ? Direction(current, left, top) : default);
         }
     }
 
-    void IScriptHost.ScrollIntoView(Element element, bool alignToTop)
+    // The direction of a scrollBy from current to (left, top), for the scroll snap of its end (#1292).
+    private static Point Direction(Point current, double left, double top) =>
+        new(Math.Sign(left - current.X), Math.Sign(top - current.Y));
+
+    void IScriptHost.ScrollIntoView(Element element, bool alignToTop, ScriptScrollBehavior behavior)
     {
         UpdateLayout();
         if (_context?.Fragments is not { } fragments)
@@ -393,7 +404,7 @@ internal sealed partial class ScriptRunner
         var scroll = _context.Scroll;
         var x = rect.X < scroll.X || rect.X + rect.Width > scroll.X + viewport.Width ? rect.X : scroll.X;
         var y = alignToTop ? rect.Y : rect.Y + rect.Height - viewport.Height;
-        _context.ScrollTo(new Point(x, y));
+        _context.ScriptScroll(null, new Point(x, y), behavior);
     }
 
     ScriptViewport IScriptHost.GetViewport()
@@ -403,10 +414,13 @@ internal sealed partial class ScriptRunner
         return new ScriptViewport(viewport.Width, viewport.Height, DevicePixelRatio, scroll.X, scroll.Y);
     }
 
-    void IScriptHost.ScrollViewport(double x, double y)
+    void IScriptHost.ScrollViewport(double x, double y, ScriptScrollBehavior behavior, bool relative)
     {
         UpdateLayout();
-        _context?.ScrollTo(new Point((float)x, (float)y));
+        if (_context is { } context)
+        {
+            context.ScriptScroll(null, new Point((float)x, (float)y), behavior, relative ? Direction(context.Scroll, x, y) : default);
+        }
     }
 
     Element? IScriptHost.ElementFromPoint(double x, double y)
@@ -532,7 +546,7 @@ internal sealed partial class ScriptRunner
         }
         else if (id.Length == 0 || id.Equals("top", StringComparison.OrdinalIgnoreCase))
         {
-            _context.ScrollTo(default);
+            _context.ScriptScroll(null, default, ScriptScrollBehavior.Auto);
         }
 
         if (old.Href == target.Href)

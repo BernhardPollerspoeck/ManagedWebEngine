@@ -378,12 +378,18 @@ public interface IScriptHost
     /// <summary>
     /// Sets the scroll offset of an element's scroll container (<c>scrollTop</c>/<c>scrollLeft</c>, <c>element.scrollTo</c>),
     /// clamped; for the document's root element (and the body in quirks mode) it scrolls the viewport. Ignored for an element
-    /// that is no scroll container.
+    /// that is no scroll container. <paramref name="behavior"/> is the call's <c>behavior</c> (#1292): smooth, or auto on a
+    /// scroller with <c>scroll-behavior: smooth</c>, animates; a scroll snap container snaps (<paramref name="relative"/> for
+    /// <c>scrollBy</c>, which snaps in its direction).
     /// </summary>
-    void ScrollElement(Element element, double left, double top);
+    void ScrollElement(Element element, double left, double top, ScriptScrollBehavior behavior = ScriptScrollBehavior.Auto,
+        bool relative = false);
 
-    /// <summary><c>element.scrollIntoView</c>: scrolls the viewport so the element's border box starts at the top (or ends at the bottom).</summary>
-    void ScrollIntoView(Element element, bool alignToTop);
+    /// <summary>
+    /// <c>element.scrollIntoView</c>: scrolls the viewport so the element's border box starts at the top (or ends at the
+    /// bottom), with the call's <c>behavior</c> as for <see cref="ScrollElement"/>.
+    /// </summary>
+    void ScrollIntoView(Element element, bool alignToTop, ScriptScrollBehavior behavior = ScriptScrollBehavior.Auto);
 
     /// <summary>The viewport: <c>innerWidth</c>, <c>innerHeight</c>, <c>devicePixelRatio</c>, <c>scrollX</c> and <c>scrollY</c>.</summary>
     ScriptViewport GetViewport();
@@ -518,8 +524,11 @@ public interface IScriptHost
     {
     }
 
-    /// <summary><c>window.scrollTo</c> (and <c>scrollBy</c> with the current position added by the realm): clamped by the engine.</summary>
-    void ScrollViewport(double x, double y);
+    /// <summary>
+    /// <c>window.scrollTo</c> (and <c>scrollBy</c> with the current position added by the realm, <paramref name="relative"/>):
+    /// clamped by the engine, with the call's <c>behavior</c> as for <see cref="ScrollElement"/>.
+    /// </summary>
+    void ScrollViewport(double x, double y, ScriptScrollBehavior behavior = ScriptScrollBehavior.Auto, bool relative = false);
 
     /// <summary>
     /// <c>requestAnimationFrame</c>: the callback runs once, in the next rendering update before the frame is painted, with
@@ -991,6 +1000,14 @@ public enum ScriptResizeBox
 /// </summary>
 public sealed record ScriptResizeEntry(Element Target, Rect ContentRect, Size BorderBoxSize, Size ContentBoxSize,
     Size DevicePixelContentBoxSize);
+
+/// <summary>The <c>behavior</c> of a scroll call's options (CSSOM View 1, ScrollBehavior): auto follows the scroller's scroll-behavior.</summary>
+public enum ScriptScrollBehavior
+{
+    Auto,
+    Instant,
+    Smooth,
+}
 
 /// <summary>The viewport for script, CSS px: its size, the device pixel ratio and the scroll position.</summary>
 public readonly record struct ScriptViewport(double InnerWidth, double InnerHeight, double DevicePixelRatio, double ScrollX, double ScrollY);
