@@ -395,7 +395,7 @@ internal sealed class MessagingBindings
         var url = TypeConverter.ToString(args[0]);
         var source = _host.ImportScript(url)
                      ?? throw new DomException("NetworkError", $"Failed to execute 'importScripts': The script at '{url}' failed to load.");
-        _engine.Execute(Engine.PrepareScript(source.Text, source.Url));
+        _engine.Execute(FunctionSourceText.PrepareScript(AsyncResumeRewriter.Rewrite(source.Text, module: false), source.Url));
         return JsValue.Undefined;
     }
 

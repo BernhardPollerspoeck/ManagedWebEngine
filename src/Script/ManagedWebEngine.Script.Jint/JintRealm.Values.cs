@@ -110,7 +110,6 @@ internal sealed partial class JintRealm
     private Task<ScriptEvaluation> Run(ScriptValueOptions options, Func<JsValue> evaluate)
     {
         _bindings?.Entering(0);
-        Started();
         _depth++;
         JsValue value;
         try
@@ -156,7 +155,6 @@ internal sealed partial class JintRealm
                 Describe(reason, false, options.ObjectGroup)));
             return JsValue.Undefined;
         });
-        Started();
         _depth++;
         try
         {

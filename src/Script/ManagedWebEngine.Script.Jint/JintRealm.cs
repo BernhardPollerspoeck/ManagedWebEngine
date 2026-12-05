@@ -50,9 +50,9 @@ internal sealed partial class JintRealm : IScriptRealm
     private readonly CryptoBindings? _crypto;
     private readonly WasmBindings? _wasm;
 
-    // The realm's time limit and when the outermost running evaluation or callback started (for WebAssembly's interrupt).
-    private readonly TimeSpan? _timeout;
-    private long _callStarted;
+    // The realm's time limit: a script's own time, without the time WebAssembly code runs inside it (#1258).
+    private readonly ScriptTimeLimit _timeLimit;
+    private readonly TimeSpan? _wasmCallTimeout;
     private readonly bool _isWorker;
     private bool _crossOriginIsolated;
 
@@ -62,7 +62,9 @@ internal sealed partial class JintRealm : IScriptRealm
         _documentUrl = options.DocumentUrl;
         var limits = options.Limits;
         _isWorker = options.Worker is not null;
-        _timeout = limits.Timeout;
+        var timeLimit = new ScriptTimeLimit(limits.Timeout);
+        _timeLimit = timeLimit;
+        _wasmCallTimeout = limits.WasmCallTimeout;
         _engine = new Engine(engineOptions =>
         {
             engineOptions.EnableModules(new HostModuleLoader(this));
@@ -78,10 +80,7 @@ internal sealed partial class JintRealm : IScriptRealm
                 engineOptions.CancellationToken(options.Cancellation);
             }
 
-            if (limits.Timeout is { } timeout)
-            {
-                engineOptions.TimeoutInterval(timeout);
-            }
+            engineOptions.Constraint(timeLimit);
 
             if (limits.MaxStatements is { } statements)
             {
@@ -104,6 +103,7 @@ internal sealed partial class JintRealm : IScriptRealm
         }
 
         CaptureCloneIntrinsics();
+        FunctionSourceText.Install(_engine);
         DefineStandardGlobals();
         if (options.Document is { } document)
         {
@@ -134,7 +134,7 @@ internal sealed partial class JintRealm : IScriptRealm
         // WebAssembly in window and worker realms (#1253); no WebAssembly global without the host's engine.
         if (_bindings is not null && _host.Wasm is { } wasm)
         {
-            _wasm = new WasmBindings(_engine, _host, wasm, TimeLeft);
+            _wasm = new WasmBindings(_engine, _host, wasm, _timeLimit, _wasmCallTimeout);
         }
     }
 
@@ -163,11 +163,10 @@ internal sealed partial class JintRealm : IScriptRealm
         _bindings?.Entering(0);
         // Jint has no line offset option: leading line breaks move every reported position by the offset.
         var text = source.LineOffset > 0 ? new string('\n', source.LineOffset) + source.Text : source.Text;
-        Started();
         _depth++;
         try
         {
-            var prepared = Engine.PrepareScript(text, source.Url);
+            var prepared = FunctionSourceText.PrepareScript(AsyncResumeRewriter.Rewrite(text, module: false), source.Url);
             ScriptParsing(source, source.Url, prepared.Program!);
             _engine.Execute(prepared);
             return ScriptResult.Success;
@@ -200,7 +199,6 @@ internal sealed partial class JintRealm : IScriptRealm
             _baseUrls[key] = baseUrl;
         }
 
-        Started();
         _depth++;
         try
         {
@@ -227,7 +225,6 @@ internal sealed partial class JintRealm : IScriptRealm
         }
 
         _bindings?.Entering(jint.Microtask);
-        Started();
         _depth++;
         try
         {
@@ -269,7 +266,6 @@ internal sealed partial class JintRealm : IScriptRealm
     private JsValue CallListener(JsValue function, JsValue thisValue, JsValue[] arguments)
     {
         var outermost = _depth == 0;
-        Started();
         _depth++;
         try
         {
@@ -372,6 +368,48 @@ internal sealed partial class JintRealm : IScriptRealm
             return JsValue.Undefined;
         }));
 
+        // atob and btoa (HTML, forgiving base64) on strings of Latin-1 characters. The .NET loader of a Blazor app decodes
+        // its WebAssembly feature probe with atob.
+        _engine.SetValue("btoa", Function("btoa", (_, args) =>
+        {
+            var text = TypeConverter.ToString(args.Length > 0 ? args[0] : JsValue.Undefined);
+            var bytes = new byte[text.Length];
+            for (var i = 0; i < text.Length; i++)
+            {
+                if (text[i] > 0xFF)
+                {
+                    throw InvalidCharacter("Failed to execute 'btoa': The string to be encoded contains characters outside of the Latin1 range.");
+                }
+
+                bytes[i] = (byte)text[i];
+            }
+
+            return Convert.ToBase64String(bytes);
+        }));
+        _engine.SetValue("atob", Function("atob", (_, args) =>
+        {
+            var text = TypeConverter.ToString(args.Length > 0 ? args[0] : JsValue.Undefined)
+                .Replace(" ", "").Replace("\t", "").Replace("\n", "").Replace("\f", "").Replace("\r", "");
+            if (text.Length % 4 == 0)
+            {
+                text = text.EndsWith("==", StringComparison.Ordinal) ? text[..^2] : text.EndsWith('=') ? text[..^1] : text;
+            }
+
+            if (text.Length % 4 == 1 || !text.All(c => char.IsAsciiLetterOrDigit(c) || c is '+' or '/'))
+            {
+                throw InvalidCharacter("Failed to execute 'atob': The string to be decoded is not correctly encoded.");
+            }
+
+            var bytes = Convert.FromBase64String(text.PadRight((text.Length + 3) / 4 * 4, '='));
+            return string.Create(bytes.Length, bytes, (chars, source) =>
+            {
+                for (var i = 0; i < source.Length; i++)
+                {
+                    chars[i] = (char)source[i];
+                }
+            });
+        }));
+
         var location = new JsObject(_engine);
         location.DefineOwnProperty("href", new PropertyDescriptor(_documentUrl, writable: false, enumerable: true, configurable: false));
         location.FastSetProperty("toString", Method("toString", (_, _) => _documentUrl));
@@ -389,6 +427,12 @@ internal sealed partial class JintRealm : IScriptRealm
             _host.ReportError(error);
         }
     }
+
+    /// <summary>An InvalidCharacterError DOMException of atob and btoa; a plain Error in a realm without DOMException.</summary>
+    private JavaScriptException InvalidCharacter(string message) =>
+        _engine.GetValue("DOMException") is global::Jint.Native.Function.Function constructor
+            ? new JavaScriptException(_engine.Construct(constructor, message, "InvalidCharacterError"))
+            : new JavaScriptException(_engine.Intrinsics.Error, message);
 
     /// <summary>Hands a function to the host as a microtask; returns its number (counted up from 1 per realm, in queue order).</summary>
     private long QueueMicrotask(JsValue function)
@@ -408,7 +452,7 @@ internal sealed partial class JintRealm : IScriptRealm
         }
 
         // A string handler is evaluated as code when the timer fires (legacy form); extra arguments go to a function.
-        var callback = handler is global::Jint.Native.Function.Function
+        var callback = handler is global::Jint.Native.Function.Function or global::Jint.Native.Function.BindFunction
             ? new JintCallback(handler, args.Length > 2 ? args[2..] : [], null)
             : new JintCallback(JsValue.Undefined, [], TypeConverter.ToString(handler));
         return _host.SetTimer(callback, delay, repeat);
@@ -444,8 +488,8 @@ internal sealed partial class JintRealm : IScriptRealm
                 ? args.Length > 1 && !args[1].IsUndefined() ? TypeConverter.ToString(args[1]) : string.Empty
                 : null;
             var answer = _host.ShowDialog(kind, message, defaultText);
+            // The script's time limit (ScriptTimeLimit) starts again after the dialog.
             _engine.Constraints.Reset();
-            _callStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             return kind switch
             {
                 ScriptDialogKind.Alert => JsValue.Undefined,
@@ -460,20 +504,6 @@ internal sealed partial class JintRealm : IScriptRealm
         // Printing is out of scope: print() exists so pages that call it go on.
         _engine.SetValue("print", Function("print", (_, _) => JsValue.Undefined));
     }
-
-    /// <summary>Notes the start of an evaluation or callback the host started (not of one inside another).</summary>
-    private void Started()
-    {
-        if (_depth == 0)
-        {
-            _callStarted = System.Diagnostics.Stopwatch.GetTimestamp();
-        }
-    }
-
-    /// <summary>The time left of the running evaluation's or callback's time limit; null without a time limit.</summary>
-    private TimeSpan? TimeLeft() => _timeout is { } timeout
-        ? TimeSpan.FromTicks(Math.Max(0, (timeout - System.Diagnostics.Stopwatch.GetElapsedTime(_callStarted)).Ticks))
-        : null;
 
     private PropertyDescriptor Method(string name, Func<JsValue, JsValue[], JsValue> body) =>
         new(new ClrFunction(_engine, name, body), writable: true, enumerable: true, configurable: true);
@@ -636,6 +666,9 @@ internal sealed partial class JintRealm : IScriptRealm
             case ExecutionCanceledException:
                 return new ScriptError(ScriptErrorKind.Limit, "The script was terminated.", null, url, 0, 0);
 
+            case WasmTimeoutException:
+                return new ScriptError(ScriptErrorKind.Limit, "The WebAssembly code ran longer than the time limit and was stopped.", null, url, 0, 0);
+
             case TimeoutException:
                 return new ScriptError(ScriptErrorKind.Limit, "The script ran longer than the time limit and was stopped.", null, url, 0, 0);
 
@@ -692,7 +725,7 @@ internal sealed partial class JintRealm : IScriptRealm
             if (realm._entryTexts.TryGetValue(resolved.Key, out var entry))
             {
                 realm._debugger?.ParsedModule(resolved.Key, realm.DisplayUrl(resolved.Key), entry);
-                return ModuleFactory.BuildSourceTextModule(engine, resolved, entry);
+                return FunctionSourceText.BuildModule(engine, resolved, AsyncResumeRewriter.Rewrite(entry, module: true));
             }
 
             var loaded = realm._host.LoadModule(resolved.Key)
@@ -703,7 +736,7 @@ internal sealed partial class JintRealm : IScriptRealm
             }
 
             realm._debugger?.ParsedModule(resolved.Key, loaded.Url, loaded.Text);
-            return ModuleFactory.BuildSourceTextModule(engine, resolved, loaded.Text);
+            return FunctionSourceText.BuildModule(engine, resolved, AsyncResumeRewriter.Rewrite(loaded.Text, module: true));
         }
     }
 

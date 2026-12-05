@@ -28,7 +28,10 @@ internal sealed partial class WasmBindings : IDisposable
     private readonly Engine _engine;
     private readonly IScriptHost _host;
     private readonly IWasmEngine _wasm;
-    private readonly Func<TimeSpan?> _timeLeft;
+    private readonly ScriptTimeLimit _timeLimit;
+    private readonly TimeSpan? _callTimeout;
+    // The WebAssembly time at the start of the outermost running call: its own limit counts from there.
+    private long _callWasmMark;
 
     // Contract objects behind opaque handle objects of the script, and the one handle of each object.
     private readonly ConditionalWeakTable<ObjectInstance, object> _objects = new();
@@ -58,12 +61,13 @@ internal sealed partial class WasmBindings : IDisposable
     private JsValue _linkError = JsValue.Undefined;
     private JsValue _runtimeError = JsValue.Undefined;
 
-    public WasmBindings(Engine engine, IScriptHost host, IWasmEngine wasm, Func<TimeSpan?> timeLeft)
+    public WasmBindings(Engine engine, IScriptHost host, IWasmEngine wasm, ScriptTimeLimit timeLimit, TimeSpan? callTimeout)
     {
         _engine = engine;
         _host = host;
         _wasm = wasm;
-        _timeLeft = timeLeft;
+        _timeLimit = timeLimit;
+        _callTimeout = callTimeout;
         _timer = new Timer(_ => _interrupt.Request());
         _rangeError = engine.Global.Get("RangeError");
 
@@ -291,6 +295,11 @@ internal sealed partial class WasmBindings : IDisposable
         }
 
         JsValue result;
+        // The script runs under the script's time limit, not under the WebAssembly call's.
+        var inWasm = _timeLimit.LeaveWasm();
+        _timer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        _timeLimit.Nested++;
+
         try
         {
             result = _engine.Call(function, JsValue.Undefined, jsArguments);
@@ -300,6 +309,16 @@ internal sealed partial class WasmBindings : IDisposable
             // A WebAssembly.Exception thrown by JavaScript: WebAssembly code can catch it by its tag.
             throw thrown;
         }
+        finally
+        {
+            _timeLimit.Nested--;
+            _timeLimit.Restore(inWasm);
+            if (_wasmDepth > 0)
+            {
+                ArmTimer();
+            }
+        }
+
         if (results.Length == 1)
         {
             results[0] = ToWasm(result, type.Results[0]);
@@ -354,15 +373,25 @@ internal sealed partial class WasmBindings : IDisposable
     }
 
     /// <summary>
-    /// Runs WebAssembly code under the realm's time limit: the outermost call arms the timer with the time left, which requests
-    /// the interrupt; an interrupted call ends the script as a long script does (the time limit's console error).
+    /// Runs WebAssembly code under its own time limit (#1258): each outermost call may run WebAssembly code for
+    /// ScriptLimits.WasmCallTimeout (the time of scripts it calls does not count; they run under the script's limit), and that time does not count
+    /// to the script around the call. The timer requests the interrupt; an interrupted call ends the script with its own console
+    /// error.
     /// </summary>
     private T Run<T>(Func<T> call)
     {
-        if (_wasmDepth++ == 0 && _timeLeft() is { } left)
+        var inWasm = _timeLimit.EnterWasm();
+        if (_wasmDepth++ == 0)
         {
             _interrupt.Reset();
-            _timer.Change(left, Timeout.InfiniteTimeSpan);
+            _callWasmMark = _timeLimit.WasmMark();
+        }
+
+        // WebAssembly starts running: the outermost call, or a call from a script that WebAssembly called (an import calling
+        // back into an export), whose timer stood still while the script ran. Both count to the outermost call's limit.
+        if (!inWasm)
+        {
+            ArmTimer();
         }
 
         try
@@ -371,7 +400,7 @@ internal sealed partial class WasmBindings : IDisposable
         }
         catch (WasmInterruptedError)
         {
-            throw new TimeoutException("The WebAssembly call ran longer than the time limit.");
+            throw new WasmTimeoutException();
         }
         finally
         {
@@ -380,6 +409,23 @@ internal sealed partial class WasmBindings : IDisposable
                 _timer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
                 _interrupt.Reset();
             }
+            else if (!inWasm)
+            {
+                // Back in the script that WebAssembly called: its time is the script's.
+                _timer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            }
+
+            _timeLimit.Restore(inWasm);
+        }
+    }
+
+    /// <summary>Arms the interrupt with what is left of the outermost call's WebAssembly time.</summary>
+    private void ArmTimer()
+    {
+        if (_callTimeout is { } callTimeout)
+        {
+            var left = callTimeout - _timeLimit.WasmTimeSince(_callWasmMark);
+            _timer.Change(left > TimeSpan.Zero ? left : TimeSpan.Zero, Timeout.InfiniteTimeSpan);
         }
     }
 
@@ -566,3 +612,6 @@ internal sealed partial class WasmBindings : IDisposable
 
     private static uint UInt(JsValue value) => (uint)TypeConverter.ToNumber(value);
 }
+
+/// <summary>A WebAssembly call that ran longer than its time limit (its own console error, #1258).</summary>
+internal sealed class WasmTimeoutException() : TimeoutException("The WebAssembly code ran longer than the time limit.");

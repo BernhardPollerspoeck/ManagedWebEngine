@@ -139,6 +139,15 @@ public sealed class Document : Node
         }
     }
 
+    /// <summary>
+    /// The document's readiness: complete for a document a script creates, set by the browsing context while it loads a
+    /// parsed one (loading while its scripts run, interactive at DOMContentLoaded, complete at load).
+    /// </summary>
+    public DocumentReadyState ReadyState { get; set; } = DocumentReadyState.Complete;
+
+    /// <summary>The classic script element that is running, set by the browsing context (document.currentScript); null otherwise.</summary>
+    public Element? CurrentScript { get; set; }
+
     public Element? Head => FindHtmlChildOfRoot(HtmlNames.Head, null);
 
     public Element? Body => FindHtmlChildOfRoot(HtmlNames.Body, HtmlNames.Frameset);

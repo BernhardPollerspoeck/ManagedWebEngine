@@ -1,0 +1,6 @@
+<Project>
+  <!--
+    The Blazor WebAssembly template app of #1258, a fixture: it stops the repository's build settings here (tests/ and the
+    root Directory.Build.props), so it builds as the template does. Not in ManagedWebEngine.slnx; the Blazor tests publish it.
+  -->
+</Project>
