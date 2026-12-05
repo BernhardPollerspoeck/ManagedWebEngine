@@ -329,14 +329,29 @@ public interface IScriptHost
     /// <c>innerHTML</c>, <c>outerHTML</c> and <c>insertAdjacentHTML</c>: <paramref name="markup"/> parsed with the HTML
     /// fragment parsing algorithm in <paramref name="context"/>, the nodes owned by the context's node document, in a new
     /// <see cref="DocumentFragment"/> that is not in any tree. Never throws on markup. Script elements in it never run.
+    /// With <paramref name="allowDeclarativeShadowRoots"/> (<c>setHTMLUnsafe</c>) a <c>&lt;template shadowrootmode&gt;</c>
+    /// attaches a declarative shadow root to its parent; without it (innerHTML and the others) it stays a template.
     /// </summary>
-    DocumentFragment ParseFragment(string markup, Element context);
+    DocumentFragment ParseFragment(string markup, Element context, bool allowDeclarativeShadowRoots = false);
+
+    /// <summary>
+    /// <c>Document.parseHTMLUnsafe</c>: <paramref name="html"/> parsed as a new HTML document (URL about:blank, not
+    /// rendered, scripts never run), with declarative shadow roots.
+    /// </summary>
+    Document ParseHtmlUnsafe(string html);
 
     /// <summary>
     /// The HTML serialization of <paramref name="node"/>: its children only (<c>innerHTML</c>, a template's content for a
     /// template), or the node itself with them (<paramref name="includeNode"/>, <c>outerHTML</c>).
     /// </summary>
     string SerializeNode(Node node, bool includeNode);
+
+    /// <summary>
+    /// <c>getHTML</c>: the HTML serialization of the children of <paramref name="node"/> (an element or a shadow root), with
+    /// each shadow host's shadow root as a <c>&lt;template shadowrootmode&gt;</c> first in the host when it is serializable
+    /// and <paramref name="serializableShadowRoots"/> is set, or when it is one of <paramref name="shadowRoots"/>.
+    /// </summary>
+    string GetHtml(Node node, bool serializableShadowRoots, IReadOnlyCollection<ShadowRoot> shadowRoots);
 
     /// <summary>
     /// <c>element.style</c>: the declarations of a declaration block (the text of a <c>style</c> attribute) as the cascade

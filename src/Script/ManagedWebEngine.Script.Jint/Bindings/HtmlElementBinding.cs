@@ -137,6 +137,16 @@ internal sealed partial class DomBindings
         DefineDialog();
         var template = HtmlInterface("HTMLTemplateElement", "HTMLElement", "template");
         Accessor(template, "content", t => Wrap(This<TemplateElement>(t).Content));
+        // Declarative shadow DOM (#1305): shadowRootMode is an enumerated attribute limited to known values, the others
+        // boolean attributes.
+        Accessor(template, "shadowRootMode", t => This<Element>(t).GetAttribute("shadowrootmode")?.ToLowerInvariant() switch
+        {
+            "open" => "open",
+            "closed" => "closed",
+            _ => string.Empty,
+        }, (t, value) => This<Element>(t).SetAttribute("shadowrootmode", TypeConverter.ToString(value)));
+        Reflected(template, ("shadowRootDelegatesFocus", Reflect.Bool), ("shadowRootClonable", Reflect.Bool),
+            ("shadowRootSerializable", Reflect.Bool));
     }
 
     // The selection API of text controls (HTML 4.10.18.6, #1308): select(), setSelectionRange() and selectionStart, selectionEnd and

@@ -842,6 +842,34 @@ public abstract class ScriptEngineContract
         Assert.Equal(["inner BODY outer BODY", "color: red; 10px"], host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
     }
 
+    [Fact]
+    public void Declarative_shadow_dom_markup_goes_through_the_host()
+    {
+        var document = new Document(ManagedWebEngine.Primitives.Url.TryParse(Url, null, out var url) ? url! : throw new InvalidOperationException());
+        var body = (Element)document.AppendChild(document.CreateElement("html")).AppendChild(document.CreateElement("body"));
+        var engine = CreateEngine();
+        var host = new RecordingHost();
+        using var realm = engine.CreateRealm(new ScriptRealmOptions(Url, host) { Document = document });
+
+        var result = realm.Evaluate(new ScriptSource("""
+            const host = document.createElement('div');
+            document.body.appendChild(host);
+            const root = host.attachShadow({ mode: 'open', clonable: true, serializable: true });
+            root.setHTMLUnsafe('<i>r</i>');
+            document.body.setHTMLUnsafe('<b>x</b>');
+            document.body.appendChild(host);
+            const parsed = Document.parseHTMLUnsafe('<p>doc</p>');
+            console.log(root.clonable, root.serializable, root.textContent, parsed.documentElement.textContent);
+            console.log(document.body.getHTML(), document.body.getHTML({ serializableShadowRoots: true, shadowRoots: [root] }), root.getHTML());
+            """, Url));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal("declarative <b>x</b>", body.FirstChild!.TextContent);
+        Assert.Equal(
+            ["true true declarative <i>r</i> <p>doc</p>", "html BODY False 0 html BODY True 1 html #document-fragment False 0"],
+            host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
+    }
+
     [Theory]
     [InlineData(true, "true function function object function")]
     [InlineData(false, "false function function undefined undefined")]
@@ -1700,15 +1728,29 @@ public abstract class ScriptEngineContract
             }
         }
 
-        /// <summary>Markup becomes one text node with the markup as its data; serialization names the node.</summary>
-        public DocumentFragment ParseFragment(string markup, Element context)
+        /// <summary>
+        /// Markup becomes one text node with the markup as its data (prefixed "declarative " when declarative shadow roots
+        /// are allowed); serialization names the node.
+        /// </summary>
+        public DocumentFragment ParseFragment(string markup, Element context, bool allowDeclarativeShadowRoots)
         {
             var fragment = context.NodeDocument.CreateDocumentFragment();
-            fragment.AppendChild(context.NodeDocument.CreateTextNode(markup));
+            fragment.AppendChild(context.NodeDocument.CreateTextNode((allowDeclarativeShadowRoots ? "declarative " : string.Empty) + markup));
             return fragment;
         }
 
+        /// <summary>A new document with the markup as the text of its one element.</summary>
+        public Document ParseHtmlUnsafe(string html)
+        {
+            var document = new Document(ManagedWebEngine.Primitives.Url.TryParse("about:blank", null, out var url) ? url! : throw new InvalidOperationException());
+            document.AppendChild(document.CreateElement("html")).AppendChild(document.CreateTextNode(html));
+            return document;
+        }
+
         public string SerializeNode(Node node, bool includeNode) => (includeNode ? "outer " : "inner ") + node.NodeName;
+
+        public string GetHtml(Node node, bool serializableShadowRoots, IReadOnlyCollection<ShadowRoot> shadowRoots) =>
+            $"html {node.NodeName} {serializableShadowRoots} {shadowRoots.Count}";
 
         /// <summary>Only the property color is known; every value of it is valid.</summary>
         public IReadOnlyList<StyleDeclaration> ParseStyleDeclarations(string text) =>
