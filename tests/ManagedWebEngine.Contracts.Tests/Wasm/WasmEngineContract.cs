@@ -15,6 +15,7 @@ public abstract partial class WasmEngineContract
     private static readonly WasmValueType F64 = WasmValueType.F64;
     private static readonly WasmValueType FuncRef = WasmValueType.FuncRef;
     private static readonly WasmValueType ExternRef = WasmValueType.ExternRef;
+    private static readonly WasmValueType ExnRef = WasmValueType.ExnRef;
 
     protected abstract IWasmEngine CreateEngine();
 
@@ -1093,16 +1094,171 @@ public abstract partial class WasmEngineContract
         Assert.Equal(Enumerable.Range(0, 8).Select(i => (1000 + i) * (1001 + i) / 2).Order(), results.Order());
     }
 
+    // Exception handling.
+
+    /// <summary>A module exporting the tag "e" (param i32) and "throw" (i32), which throws it.</summary>
+    private static WasmModuleBuilder Thrower()
+    {
+        var builder = new WasmModuleBuilder();
+        var tag = builder.AddTag(Fn([I32]));
+        builder.Export("e", WasmExternKind.Tag, tag);
+        builder.AddExportedFunction("throw", Fn([I32]), new WasmCode().LocalGet(0).Throw(tag));
+        return builder;
+    }
+
+    [Fact]
+    public void Exceptions_are_thrown_and_caught_across_functions_and_instances_by_tag_identity()
+    {
+        var engine = CreateEngine();
+        var throwerModule = engine.Compile(Thrower().Build());
+        var thrower = engine.Instantiate(throwerModule, _ => null);
+        var other = engine.Instantiate(throwerModule, _ => null);
+        var catcher = new WasmModuleBuilder();
+        var throwFunction = catcher.ImportFunction("m", "throw", Fn([I32]));
+        var tag = catcher.ImportTag("m", "e", Fn([I32]));
+        // f(x, other): block (result i32) try_table (catch e 0) call throw end; i32.const -1 end
+        catcher.AddExportedFunction("f", Fn([I32], I32), new WasmCode()
+            .Block(0x7F).TryTable(0x40, WasmCode.Catch(tag, 0)).LocalGet(0).Call(throwFunction).End().I32Const(-1).End());
+        var resolvedThrower = thrower;
+        var instance = engine.Instantiate(engine.Compile(catcher.Build()), import => resolvedThrower.Exports[import.Name]);
+
+        Assert.Equal(42, Call(instance, "f", WasmValue.I32(42)).Single().AsI32());
+        Assert.Equal(WasmExternKind.Tag, throwerModule.Exports.Single(e => e.Name == "e").Kind);
+        Assert.Equal(new WasmTagType(Fn([I32])), thrower.Exports["e"].ExternType);
+
+        // The tag of another instance of the same module is another identity: not caught.
+        resolvedThrower = other;
+        var otherThrows = engine.Instantiate(engine.Compile(catcher.Build()), import => import.Kind == WasmExternKind.Tag
+            ? thrower.Exports["e"]
+            : other.Exports[import.Name]);
+        var uncaught = Assert.Throws<WasmTagException>(() => Call(otherThrows, "f", WasmValue.I32(7)));
+        Assert.Same(other.Exports["e"], uncaught.Tag);
+        Assert.Equal([WasmValue.I32(7)], uncaught.Payload);
+    }
+
+    [Fact]
+    public void Payload_values_of_every_type_cross_between_host_and_WebAssembly()
+    {
+        var engine = CreateEngine();
+        WasmValueType[] types = [I32, I64, F32, F64, FuncRef, ExternRef];
+        var tag = engine.CreateTag(new WasmTagType(Fn(types)));
+        var host = engine.CreateFunction(Fn([]), (_, _) => { });
+        var external = new object();
+        var nanBits = 0x7FA00001;
+        WasmValue[] payload =
+        [
+            WasmValue.I32(-5), WasmValue.I64(long.MinValue), WasmValue.F32(BitConverter.Int32BitsToSingle(nanBits)),
+            WasmValue.F64(-0.0), WasmValue.FuncRef(host), WasmValue.ExternRef(external),
+        ];
+        var thrower = engine.CreateFunction(Fn([]), (_, _) => throw new WasmTagException(tag, payload));
+        var builder = new WasmModuleBuilder();
+        var throwFunction = builder.ImportFunction("host", "throw", Fn([]));
+        var tagIndex = builder.ImportTag("host", "tag", Fn(types));
+        var all = builder.AddType(Fn([], types));
+        // catch: the host's exception arrives as the label's values.
+        builder.AddExportedFunction("catch", Fn([], types), new WasmCode()
+            .Block((byte)all).TryTable(0x40, WasmCode.Catch(tagIndex, 0)).Call(throwFunction).End().Op(0x00).End());
+        // rethrow: the six values thrown again by WebAssembly.
+        builder.AddExportedFunction("rethrow", Fn([]), new WasmCode()
+            .Block((byte)all).TryTable(0x40, WasmCode.Catch(tagIndex, 0)).Call(throwFunction).End().Op(0x00).End().Throw(tagIndex));
+        var instance = engine.Instantiate(engine.Compile(builder.Build()), import => import.Name == "tag" ? tag : thrower);
+
+        var caught = Call(instance, "catch");
+        Assert.Equal(payload, caught);
+        Assert.Equal(nanBits, (int)caught[2].Bits);
+        var thrown = Assert.Throws<WasmTagException>(() => Call(instance, "rethrow"));
+        Assert.Same(tag, thrown.Tag);
+        Assert.Equal(payload, thrown.Payload);
+        Assert.Equal(nanBits, (int)thrown.Payload[2].Bits);
+    }
+
+    [Fact]
+    public void Catch_ref_and_throw_ref_rethrow_the_same_exception_and_catch_all_catches_any_tag()
+    {
+        var engine = CreateEngine();
+        var tag = engine.CreateTag(new WasmTagType(Fn([I32])));
+        var original = new WasmTagException(tag, WasmValue.I32(3));
+        var thrower = engine.CreateFunction(Fn([]), (_, _) => throw original);
+        var builder = new WasmModuleBuilder();
+        var throwFunction = builder.ImportFunction("host", "throw", Fn([]));
+        var tagIndex = builder.ImportTag("host", "tag", Fn([I32]));
+        var intAndExn = builder.AddType(Fn([], I32, ExnRef));
+        // catch_ref gives the payload and the exception; throw_ref throws the same object again.
+        builder.AddExportedFunction("catch_ref", Fn([], I32), new WasmCode()
+            .Block((byte)intAndExn).TryTable(0x40, WasmCode.CatchRef(tagIndex, 0)).Call(throwFunction).End().Op(0x00).End()
+            .ThrowRef());
+        builder.AddExportedFunction("catch_all_ref", Fn([]), new WasmCode()
+            .Block(0x69).TryTable(0x40, WasmCode.CatchAllRef(0)).Call(throwFunction).End().Op(0x00).End().ThrowRef());
+        builder.AddExportedFunction("catch_all", Fn([], I32), new WasmCode()
+            .Block().TryTable(0x40, WasmCode.CatchAll(0)).Call(throwFunction).End().End().I32Const(1));
+        builder.AddExportedFunction("throw_null", Fn([]), new WasmCode().Op(0xD0, 0x69).ThrowRef());
+        var instance = engine.Instantiate(engine.Compile(builder.Build()), import => import.Name == "tag" ? tag : thrower);
+
+        Assert.Same(original, Assert.Throws<WasmTagException>(() => Call(instance, "catch_ref")));
+        Assert.Same(original, Assert.Throws<WasmTagException>(() => Call(instance, "catch_all_ref")));
+        Assert.Equal(1, Call(instance, "catch_all").Single().AsI32());
+        Assert.Equal(WasmTrapKind.NullReference, Assert.Throws<WasmRuntimeError>(() => Call(instance, "throw_null")).Trap);
+    }
+
+    [Fact]
+    public void Traps_and_host_exceptions_pass_through_catch_all_unchanged()
+    {
+        var engine = CreateEngine();
+        var hostError = new InvalidOperationException("host");
+        var thrower = engine.CreateFunction(Fn([]), (_, _) => throw hostError);
+        var builder = new WasmModuleBuilder();
+        var throwFunction = builder.ImportFunction("host", "throw", Fn([]));
+        var trap = builder.AddFunction(Fn([]), new WasmCode().Op(0x00));
+        builder.AddExportedFunction("host", Fn([]), new WasmCode()
+            .Block().TryTable(0x40, WasmCode.CatchAll(0)).Call(throwFunction).End().End());
+        builder.AddExportedFunction("trap", Fn([]), new WasmCode()
+            .Block(0x69).TryTable(0x40, WasmCode.CatchAllRef(0)).Call(trap).End().Return().End().Op(0x1A));
+        var instance = engine.Instantiate(engine.Compile(builder.Build()), _ => thrower);
+
+        Assert.Same(hostError, Assert.Throws<InvalidOperationException>(() => Call(instance, "host")));
+        Assert.Equal(WasmTrapKind.Unreachable, Assert.Throws<WasmRuntimeError>(() => Call(instance, "trap")).Trap);
+    }
+
+    [Fact]
+    public void Catching_an_exception_from_deep_recursion_restores_the_call_depth()
+    {
+        var builder = new WasmModuleBuilder();
+        var tag = builder.AddTag(Fn([]));
+        // dive(n): if n == 0 throw, else dive(n - 1)
+        var dive = builder.AddFunction(Fn([I32]), new WasmCode()
+            .LocalGet(0).Op(0x45).If().Throw(tag).End().LocalGet(0).I32Const(1).Op(0x6B).Call(0));
+        // f: 100 times dive(1000) inside a try_table that catches it; the depth of the unwound frames must not add up.
+        builder.AddExportedFunction("f", Fn([], I32), new WasmCode()
+            .Loop().Block().TryTable(0x40, WasmCode.Catch(tag, 0)).I32Const(1000).Call(dive).End().End()
+            .LocalGet(0).I32Const(1).Op(0x6A).LocalTee(0).I32Const(100).Op(0x48).BrIf(0).End().LocalGet(0), I32);
+        var instance = Instantiate(builder);
+
+        Assert.Equal(100, Call(instance, "f").Single().AsI32());
+    }
+
+    [Fact]
+    public void Tag_imports_are_checked_and_host_tags_must_have_no_results()
+    {
+        var engine = CreateEngine();
+        var builder = new WasmModuleBuilder();
+        builder.ImportTag("host", "tag", Fn([I32]));
+        var module = engine.Compile(builder.Build());
+
+        Assert.Equal(new WasmTagType(Fn([I32])), module.Imports.Single().Type);
+        Assert.Throws<WasmLinkError>(() => engine.Instantiate(module, _ => engine.CreateTag(new WasmTagType(Fn([I64])))));
+        Assert.Throws<WasmLinkError>(() => engine.Instantiate(module, _ => engine.CreateGlobal(new WasmGlobalType(I32, false), WasmValue.I32(0))));
+        Assert.NotNull(engine.Instantiate(module, _ => engine.CreateTag(new WasmTagType(Fn([I32])))));
+        Assert.Throws<ArgumentException>(() => engine.CreateTag(new WasmTagType(Fn([], I32))));
+        Assert.Throws<ArgumentException>(() => new WasmTagException(engine.CreateTag(new WasmTagType(Fn([I32]))), WasmValue.I64(1)));
+    }
+
     // Features of later tickets.
 
     public static TheoryData<string, string> UnsupportedFeatures() => new()
     {
-        { "simd-type", "SIMD" },
-        { "simd-opcode", "SIMD" },
         { "atomics", "threads" },
         { "shared-memory", "threads" },
-        { "exception-tag", "exception handling" },
-        { "throw", "exception handling" },
+        { "legacy-try", "legacy exception handling" },
     };
 
     [Theory]
@@ -1114,12 +1270,9 @@ public abstract partial class WasmEngineContract
         byte[] Body(params byte[] code) => [0x03, 0x02, 0x01, 0x00, 0x0A, (byte)(code.Length + 4), 0x01, (byte)(code.Length + 2), 0x00, .. code, 0x0B];
         byte[] bytes = module switch
         {
-            "simd-type" => [.. header, 0x01, 0x05, 0x01, 0x60, 0x01, 0x7B, 0x00],
-            "simd-opcode" => [.. header, .. typeVoid, .. Body([0xFD, 0x0C, .. new byte[16], 0x1A])],
             "atomics" => [.. header, .. typeVoid, .. Body(0xFE, 0x03, 0x00)],
             "shared-memory" => [.. header, 0x05, 0x04, 0x01, 0x03, 0x01, 0x01],
-            "exception-tag" => [.. header, .. typeVoid, 0x0D, 0x03, 0x01, 0x00, 0x00],
-            _ => [.. header, .. typeVoid, .. Body(0x08, 0x00)],
+            _ => [.. header, .. typeVoid, .. Body(0x06, 0x40, 0x0B)],
         };
 
         var error = Assert.Throws<WasmCompileError>(() => CreateEngine().Compile(bytes));

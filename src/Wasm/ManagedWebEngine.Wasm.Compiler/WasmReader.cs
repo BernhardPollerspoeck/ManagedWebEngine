@@ -59,6 +59,34 @@ internal sealed class WasmReader(byte[] bytes, int position, int end)
         }
     }
 
+    /// <summary>An unsigned 64-bit LEB128 number (the offset of a memory argument).</summary>
+    public ulong U64()
+    {
+        ulong result = 0;
+        for (var shift = 0; ; shift += 7)
+        {
+            var b = Byte();
+            if (shift == 63)
+            {
+                if ((b & 0x80) != 0)
+                {
+                    throw Malformed("integer representation too long", Position - 1);
+                }
+
+                if ((b & 0x7E) != 0)
+                {
+                    throw Malformed("integer too large", Position - 1);
+                }
+            }
+
+            result |= (ulong)(b & 0x7F) << shift;
+            if ((b & 0x80) == 0)
+            {
+                return result;
+            }
+        }
+    }
+
     public int S32() => (int)Signed(32);
 
     public long S33() => Signed(33);
@@ -154,9 +182,9 @@ internal sealed class WasmReader(byte[] bytes, int position, int end)
     }
 
     /// <summary>
-    /// A value type: numbers, the reference type shorthands (funcref, externref and those of GC: anyref, eqref, i31ref,
-    /// structref, arrayref, nullref, nullfuncref, nullexternref) and (ref ht)/(ref null ht). v128 and exnref are rejected
-    /// as unsupported. A type index is checked against the module by the validator.
+    /// A value type: numbers, v128, the reference type shorthands (funcref, externref, exnref and those of GC: anyref,
+    /// eqref, i31ref, structref, arrayref, nullref, nullfuncref, nullexternref) and (ref ht)/(ref null ht). A type index
+    /// is checked against the module by the validator.
     /// </summary>
     public WasmValueType ValueType()
     {
@@ -168,10 +196,10 @@ internal sealed class WasmReader(byte[] bytes, int position, int end)
             0x7E => WasmValueType.I64,
             0x7D => WasmValueType.F32,
             0x7C => WasmValueType.F64,
-            0x7B => throw Unsupported("SIMD", offset),
+            0x7B => WasmValueType.V128,
             0x70 => WasmValueType.FuncRef,
             0x6F => WasmValueType.ExternRef,
-            0x69 => throw Unsupported("exception handling", offset),
+            0x69 => WasmValueType.ExnRef,
             0x63 => WasmValueType.Ref(Heap(), true),
             0x64 => WasmValueType.Ref(Heap(), false),
             0x6E or 0x6D or 0x6C or 0x6B or 0x6A or 0x71 or 0x72 or 0x73 => WasmValueType.Ref(new WasmHeapType(AbstractHeap(b)), true),
@@ -216,8 +244,12 @@ internal sealed class WasmReader(byte[] bytes, int position, int end)
             case 0x6F:
                 Byte();
                 return WasmHeapType.Extern;
-            case 0x69 or 0x74:
-                throw Unsupported("exception handling", offset);
+            case 0x69:
+                Byte();
+                return new WasmHeapType(WasmHeapKind.Exn);
+            case 0x74:
+                // noexn, the bottom of the exception hierarchy, has no heap kind in the contract yet.
+                throw Unsupported("exception handling (noexn)", offset);
             case 0x6E or 0x6D or 0x6C or 0x6B or 0x6A or 0x71 or 0x72 or 0x73:
                 Byte();
                 return new WasmHeapType(AbstractHeap(b));

@@ -1,5 +1,6 @@
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 
 namespace ManagedWebEngine.Wasm.Compiler;
 
@@ -142,8 +143,8 @@ internal sealed class Table(WasmTableType type, object? initial, Rtt[]? types = 
 }
 
 /// <summary>
-/// A global: numbers in <see cref="Bits"/> (floats as their bit pattern), references in <see cref="Reference"/>.
-/// <see cref="Types"/> are the run-time types of the module that defined it (null for the host's).
+/// A global: numbers in <see cref="Bits"/> (floats as their bit pattern), v128 in <see cref="Vector"/>, references in
+/// <see cref="Reference"/>. <see cref="Types"/> are the run-time types of the module that defined it (null for the host's).
 /// </summary>
 internal sealed class Global(WasmGlobalType type, Rtt[]? types = null) : IWasmGlobal
 {
@@ -153,13 +154,16 @@ internal sealed class Global(WasmGlobalType type, Rtt[]? types = null) : IWasmGl
 
     internal object? Reference;
 
+    internal Vector128<byte> Vector;
+
     public WasmGlobalType Type { get; } = type;
 
     public WasmExternType ExternType => Type;
 
     public WasmValue Value
     {
-        get => Values.FromBoxed(Type.ValueType, Type.ValueType.IsReference ? Reference : Values.Box(Type.ValueType, Bits));
+        get => Values.FromBoxed(Type.ValueType, Type.ValueType.IsReference ? Reference
+            : Type.ValueType.Kind == WasmValueKind.V128 ? Vector : Values.Box(Type.ValueType, Bits));
         set
         {
             if (!Type.Mutable)
@@ -181,6 +185,10 @@ internal sealed class Global(WasmGlobalType type, Rtt[]? types = null) : IWasmGl
         if (Type.ValueType.IsReference)
         {
             Reference = Values.ToReference(value, Type.ValueType, Types);
+        }
+        else if (Type.ValueType.Kind == WasmValueKind.V128)
+        {
+            Vector = (Vector128<byte>)Values.ToClr(value, Type.ValueType, Types)!;
         }
         else
         {
@@ -222,7 +230,7 @@ internal sealed class WasmFunction(WasmFunctionType type, Delegate typed, Rtt rt
                 throw new ArgumentException($"Argument {i} is {arguments[i].Type}, not {Type.Parameters[i]}.", nameof(arguments));
             }
 
-            boxed[i] = Type.Parameters[i].IsReference ? Values.ToReference(arguments[i], Type.Parameters[i], Types) : Values.Box(Type.Parameters[i], arguments[i].Bits);
+            boxed[i] = Values.ToClr(arguments[i], Type.Parameters[i], Types);
         }
 
         // The way in from the host: the thread's call depth is restored however the call ends (a trap unwinds the frames of
@@ -246,6 +254,17 @@ internal sealed class WasmFunction(WasmFunctionType type, Delegate typed, Rtt rt
 
         return Values.Unpack(Type.Results, result);
     }
+}
+
+/// <summary>An exception tag of this engine: a module's own tag (one per instance) or one the host created.</summary>
+internal sealed class Tag(WasmTagType type, Rtt rtt) : IWasmTag
+{
+    public WasmTagType Type { get; } = type;
+
+    /// <summary>The run-time type of the tag's function type: tags import by equivalent types (canonical keys).</summary>
+    internal Rtt Rtt { get; } = rtt;
+
+    public WasmExternType ExternType => Type;
 }
 
 /// <summary>The bridge from compiled code to a host callback: arguments and results as boxed CLR values.</summary>
@@ -292,7 +311,7 @@ internal sealed class HostThunk(WasmFunctionType type, WasmHostCallback callback
             throw new InvalidOperationException($"The host function returned {value.Type} where {type} is declared.");
         }
 
-        return type.IsReference ? Values.ToReference(value, type, null) : Values.Box(type, value.Bits);
+        return Values.ToClr(value, type, null);
     }
 }
 
@@ -305,8 +324,26 @@ internal static class Values
         WasmValueKind.I64 => typeof(long),
         WasmValueKind.F32 => typeof(float),
         WasmValueKind.F64 => typeof(double),
+        WasmValueKind.V128 => typeof(Vector128<byte>),
         _ => typeof(object),
     };
+
+    /// <summary>The CLR value of compiled code for a value of the type (checked): a boxed number or v128, or the reference.</summary>
+    public static object? ToClr(WasmValue value, WasmValueType type, Rtt[]? types)
+    {
+        if (type.IsReference)
+        {
+            return ToReference(value, type, types);
+        }
+
+        if (type.Kind == WasmValueKind.V128)
+        {
+            var (low, high) = value.AsV128();
+            return Vector128.Create(low, high).AsByte();
+        }
+
+        return Box(type, value.Bits);
+    }
 
     public static object Box(WasmValueType type, long bits) => type.Kind switch
     {
@@ -323,6 +360,7 @@ internal static class Values
         WasmValueKind.I64 => WasmValue.I64((long)value!),
         WasmValueKind.F32 => WasmValue.F32((float)value!),
         WasmValueKind.F64 => WasmValue.F64((double)value!),
+        WasmValueKind.V128 => WasmValue.V128(((Vector128<byte>)value!).AsInt64().GetElement(0), ((Vector128<byte>)value!).AsInt64().GetElement(1)),
         _ => WasmValue.Reference(type, value),
     };
 

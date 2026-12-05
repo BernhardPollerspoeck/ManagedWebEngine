@@ -10,12 +10,13 @@ internal enum SegmentMode
 /// <summary>
 /// A constant expression: one instruction (its opcode and immediate) before end, or, for the extended constant
 /// expressions of WebAssembly 3.0 (i32/i64 add, sub and mul, the GC allocations, ref.i31 and the extern conversions), the
-/// sequence of its instructions in <see cref="Code"/> (then <see cref="Opcode"/> is 0).
+/// sequence of its instructions in <see cref="Code"/> (then <see cref="Opcode"/> is 0). <see cref="High"/> is the high
+/// half of a v128.const.
 /// </summary>
-internal readonly record struct ConstExpr(byte Opcode, long Value, uint Index, WasmValueType Type, int Offset, ConstInstr[]? Code = null);
+internal readonly record struct ConstExpr(byte Opcode, long Value, uint Index, WasmValueType Type, int Offset, long High = 0, ConstInstr[]? Code = null);
 
-/// <summary>An instruction of an extended constant expression; <see cref="Sub"/> is the 0xFB sub-opcode, <see cref="Count"/> array.new_fixed's length.</summary>
-internal readonly record struct ConstInstr(byte Opcode, uint Sub, long Value, uint Index, uint Count, WasmValueType Type, int Offset);
+/// <summary>An instruction of an extended constant expression; <see cref="Sub"/> is the 0xFB sub-opcode, <see cref="Count"/> array.new_fixed's length, <see cref="High"/> a v128.const's high half.</summary>
+internal readonly record struct ConstInstr(byte Opcode, uint Sub, long Value, uint Index, uint Count, WasmValueType Type, int Offset, long High = 0);
 
 internal sealed record GlobalDefinition(WasmGlobalType Type, ConstExpr Init);
 
@@ -88,6 +89,11 @@ internal sealed class ModuleInfo
 
     public List<WasmGlobalType> GlobalTypes { get; } = [];
 
+    public List<WasmTagType> Tags { get; } = [];
+
+    /// <summary>The type index of every tag of the tag index space (imports first).</summary>
+    public List<uint> TagTypeIndices { get; } = [];
+
     public int ImportedFunctions { get; set; }
 
     public int ImportedTables { get; set; }
@@ -95,9 +101,12 @@ internal sealed class ModuleInfo
     public int ImportedMemories { get; set; }
 
     public int ImportedGlobals { get; set; }
+
+    public int ImportedTags { get; set; }
 }
 
-/// <summary>Decodes the binary format (WebAssembly 2.0, including the data count section) into a <see cref="ModuleInfo"/>.</summary>
+/// <summary>Decodes the binary format (WebAssembly 2.0, including the data count section, and the tag section of
+/// exception handling) into a <see cref="ModuleInfo"/>.</summary>
 internal static class ModuleDecoder
 {
     // The order of the known sections: type, import, function, table, memory, tag, global, export, start, element,
@@ -221,7 +230,7 @@ internal static class ModuleDecoder
                             1 => WasmExternKind.Table,
                             2 => WasmExternKind.Memory,
                             3 => WasmExternKind.Global,
-                            4 => throw WasmReader.Unsupported("exception handling", kindOffset),
+                            4 => WasmExternKind.Tag,
                             _ => throw WasmReader.Malformed("malformed export kind", kindOffset),
                         };
                         module.Exports.Add(new ExportDefinition(exportName, kind, section.U32(), offset));
@@ -266,7 +275,8 @@ internal static class ModuleDecoder
                     module.DataCount = section.U32();
                     break;
                 case 13:
-                    throw WasmReader.Unsupported("exception handling", idOffset);
+                    ReadVector(section, () => module.Tags.Add(ReadTagType(section, module)));
+                    break;
             }
 
             if (section.Position != sectionEnd)
@@ -445,10 +455,35 @@ internal static class ModuleDecoder
                 module.ImportedGlobals++;
                 break;
             case 4:
-                throw WasmReader.Unsupported("exception handling", kindOffset);
+                var tag = ReadTagType(reader, module);
+                module.Imports.Add(new WasmImportDescriptor(moduleName, name, tag));
+                module.Tags.Add(tag);
+                module.ImportedTags++;
+                break;
             default:
                 throw WasmReader.Malformed("malformed import kind", kindOffset);
         }
+    }
+
+    /// <summary>A tag type: the exception attribute (0) and a function type index whose results must be empty.</summary>
+    private static WasmTagType ReadTagType(WasmReader reader, ModuleInfo module)
+    {
+        var attributeOffset = reader.Position;
+        if (reader.Byte() != 0)
+        {
+            throw WasmReader.Malformed("malformed tag attribute", attributeOffset);
+        }
+
+        var typeOffset = reader.Position;
+        var index = reader.U32();
+        if (index >= module.Types.Count || module.Definitions[(int)index].Kind != CompositeKind.Func)
+        {
+            throw WasmReader.Invalid("unknown type", typeOffset);
+        }
+
+        module.TagTypeIndices.Add(index);
+        var type = module.Types[(int)index];
+        return type.Results.Count == 0 ? new WasmTagType(type) : throw WasmReader.Invalid("non-empty tag result type", typeOffset);
     }
 
     private static WasmTableType ReadTableType(WasmReader reader)
@@ -524,6 +559,7 @@ internal static class ModuleDecoder
                 0x6A or 0x6B or 0x6C => new ConstInstr(opcode, 0, 0, 0, 0, WasmValueType.I32, at),
                 0x7C or 0x7D or 0x7E => new ConstInstr(opcode, 0, 0, 0, 0, WasmValueType.I64, at),
                 0xFB => ReadGcConstInstr(reader, at),
+                0xFD => ReadV128Const(reader, at),
                 _ => throw WasmReader.Invalid("constant expression required", at),
             });
         }
@@ -534,9 +570,9 @@ internal static class ModuleDecoder
         }
 
         var first = code[0];
-        return code.Count == 1 && first.Opcode is 0x41 or 0x42 or 0x43 or 0x44 or 0xD0 or 0xD2 or 0x23
-            ? new ConstExpr(first.Opcode, first.Value, first.Index, first.Type, first.Offset)
-            : new ConstExpr(0, 0, 0, default, offset, [.. code]);
+        return code.Count == 1 && first.Opcode is 0x41 or 0x42 or 0x43 or 0x44 or 0xD0 or 0xD2 or 0x23 or 0xFD
+            ? new ConstExpr(first.Opcode, first.Value, first.Index, first.Type, first.Offset, first.High)
+            : new ConstExpr(0, 0, 0, default, offset, Code: [.. code]);
     }
 
     /// <summary>The GC instructions of constant expressions: struct.new(_default), array.new(_default, _fixed), ref.i31 and the extern conversions.</summary>
@@ -550,6 +586,28 @@ internal static class ModuleDecoder
             26 or 27 or 28 => new ConstInstr(0xFB, sub, 0, 0, 0, default, at),
             _ => throw WasmReader.Invalid("constant expression required", at),
         };
+    }
+
+    /// <summary>v128.const in a constant expression: the sub-opcode 12 and its 16 bytes.</summary>
+    private static ConstInstr ReadV128Const(WasmReader reader, int offset)
+    {
+        if (reader.U32() != 12)
+        {
+            throw WasmReader.Invalid("constant expression required", offset);
+        }
+
+        long low = 0, high = 0;
+        for (var i = 0; i < 8; i++)
+        {
+            low |= (long)reader.Byte() << (8 * i);
+        }
+
+        for (var i = 0; i < 8; i++)
+        {
+            high |= (long)reader.Byte() << (8 * i);
+        }
+
+        return new ConstInstr(0xFD, 12, low, 0, 0, WasmValueType.V128, offset, high);
     }
 
     private static ElementSegment ReadElementSegment(WasmReader reader)

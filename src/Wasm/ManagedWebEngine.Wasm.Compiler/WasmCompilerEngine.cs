@@ -1,13 +1,15 @@
 using System.Reflection.Emit;
+using System.Runtime.Intrinsics;
 
 namespace ManagedWebEngine.Wasm.Compiler;
 
 /// <summary>
 /// The WebAssembly engine on an own compiler to IL: each function becomes a <see cref="DynamicMethod"/> (collected with
 /// its module) that RyuJIT compiles to machine code on its first call. WebAssembly 2.0 (MVP, bulk memory, reference
-/// types, multi-value, sign extension, non-trapping float-to-int), tail calls, typed function references, extended
-/// constant expressions and GC (structs and arrays are CLR objects the .NET GC manages); SIMD, exceptions and threads are
-/// rejected with a <see cref="WasmCompileError"/> of kind <see cref="WasmCompileErrorKind.Unsupported"/>.
+/// types, multi-value, sign extension, non-trapping float-to-int, fixed-width SIMD on <c>Vector128</c>), exception
+/// handling (tags, throw, throw_ref, try_table, exnref; the legacy try/catch/delegate form is not compiled), tail calls,
+/// typed function references, extended constant expressions and GC (structs and arrays are CLR objects the .NET GC
+/// manages); threads are rejected with a <see cref="WasmCompileError"/> of kind <see cref="WasmCompileErrorKind.Unsupported"/>.
 /// </summary>
 public sealed class WasmCompilerEngine : IWasmEngine
 {
@@ -99,7 +101,8 @@ public sealed class WasmCompilerEngine : IWasmEngine
         var tables = new Table[info.Tables.Count];
         var memories = new Memory[info.Memories.Count];
         var globals = new Global[info.GlobalTypes.Count];
-        int f = 0, t = 0, m = 0, g = 0;
+        var tags = new IWasmTag[info.Tags.Count];
+        int f = 0, t = 0, m = 0, g = 0, e = 0;
         foreach (var import in info.Imports)
         {
             var resolved = imports(import) ?? throw new WasmLinkError($"Missing import {import.Module}.{import.Name}.");
@@ -131,9 +134,23 @@ public sealed class WasmCompilerEngine : IWasmEngine
                         ? global
                         : throw Incompatible(import);
                     break;
+                case WasmTagType type:
+                    // Tag types must be equivalent (canonical keys), not merely subtypes.
+                    var tagType = info.Rtts[info.TagTypeIndices[e]];
+                    tags[e++] = resolved is Tag tag && string.Equals(tag.Rtt.Key, tagType.Key, StringComparison.Ordinal)
+                        ? tag
+                        : throw Incompatible(import);
+                    break;
             }
         }
 
+        // A module's own tags are new identities per instance.
+        for (var i = info.ImportedTags; i < tags.Length; i++)
+        {
+            tags[i] = new Tag(info.Tags[i], info.Rtts[info.TagTypeIndices[i]]);
+        }
+
+        instance.Tags = tags;
         var rtts = info.Rtts;
         instance.Rtts = rtts;
         for (var i = info.ImportedFunctions; i < functions.Length; i++)
@@ -155,6 +172,7 @@ public sealed class WasmCompilerEngine : IWasmEngine
             var definition = info.Globals[i - info.ImportedGlobals];
             var global = new Global(definition.Type, rtts);
             (global.Bits, global.Reference) = Evaluate(definition.Init, globals, functions, rtts);
+            global.Vector = EvaluateV128(definition.Init, globals);
             globals[i] = global;
         }
 
@@ -178,6 +196,7 @@ public sealed class WasmCompilerEngine : IWasmEngine
                 WasmExternKind.Function => functions[export.Index],
                 WasmExternKind.Table => tables[export.Index],
                 WasmExternKind.Memory => memories[export.Index],
+                WasmExternKind.Tag => tags[export.Index],
                 _ => globals[export.Index],
             };
         }
@@ -267,17 +286,40 @@ public sealed class WasmCompilerEngine : IWasmEngine
         return global;
     }
 
+    public IWasmTag CreateTag(WasmTagType type)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        if (type.Type.Results.Count != 0)
+        {
+            throw new ArgumentException("A tag's type has no results.", nameof(type));
+        }
+
+        foreach (var valueType in type.Type.Parameters)
+        {
+            CheckSupported(valueType);
+        }
+
+        return new Tag(type, ModuleTypes.HostRtt(type.Type));
+    }
+
     /// <summary>
-    /// The host's functions, tables and globals may use the numbers and the abstract reference types; a concrete type
-    /// names a module's type, which the host cannot do; v128 and exnref are not supported yet.
+    /// The host's functions, tables, globals and tags may use the numbers, v128 and the abstract reference types except
+    /// exnref; a concrete type names a module's type, which the host cannot do.
     /// </summary>
     private static void CheckSupported(WasmValueType type)
     {
-        if (type.Kind == WasmValueKind.V128 || (type.IsReference && type.Heap.Kind is WasmHeapKind.Concrete or WasmHeapKind.Exn))
+        if (type.IsReference && type.Heap.Kind is WasmHeapKind.Concrete or WasmHeapKind.Exn)
         {
             throw new ArgumentException($"The type {type} is not supported yet.", nameof(type));
         }
     }
+
+    private static Vector128<byte> EvaluateV128(ConstExpr expr, Global[] globals) => expr.Opcode switch
+    {
+        0x23 => globals[expr.Index].Vector,
+        0xFD => Vector128.Create(expr.Value, expr.High).AsByte(),
+        _ => default,
+    };
 
     private static WasmLinkError Incompatible(WasmImportDescriptor import) =>
         new($"Incompatible import type for {import.Module}.{import.Name}: {import.Type} expected.");
@@ -289,12 +331,13 @@ public sealed class WasmCompilerEngine : IWasmEngine
     {
         if (expr.Code is not { } code)
         {
-            return Single(expr.Opcode, expr.Value, expr.Index);
+            var single = Single(expr.Opcode, expr.Value, expr.High, expr.Index);
+            return (single.Bits, single.Reference);
         }
 
-        // An extended constant expression, on a stack of values (validation proved the types).
-        var stack = new List<(long Bits, object? Reference)>();
-        (long Bits, object? Reference) Pop()
+        // An extended constant expression, on a stack of values (validation proved the types); a v128 is Bits and High.
+        var stack = new List<(long Bits, long High, object? Reference)>();
+        (long Bits, long High, object? Reference) Pop()
         {
             var top = stack[^1];
             stack.RemoveAt(stack.Count - 1);
@@ -309,7 +352,7 @@ public sealed class WasmCompilerEngine : IWasmEngine
                 {
                     var b = (int)Pop().Bits;
                     var a = (int)Pop().Bits;
-                    stack.Add((c.Opcode == 0x6A ? a + b : c.Opcode == 0x6B ? a - b : a * b, null));
+                    stack.Add((c.Opcode == 0x6A ? a + b : c.Opcode == 0x6B ? a - b : a * b, 0, null));
                     break;
                 }
 
@@ -317,7 +360,7 @@ public sealed class WasmCompilerEngine : IWasmEngine
                 {
                     var b = Pop().Bits;
                     var a = Pop().Bits;
-                    stack.Add((c.Opcode == 0x7C ? a + b : c.Opcode == 0x7D ? a - b : a * b, null));
+                    stack.Add((c.Opcode == 0x7C ? a + b : c.Opcode == 0x7D ? a - b : a * b, 0, null));
                     break;
                 }
 
@@ -328,12 +371,12 @@ public sealed class WasmCompilerEngine : IWasmEngine
                     {
                         for (var i = value.Rtt.Fields.Length - 1; i >= 0; i--)
                         {
-                            var (bits, reference) = Pop();
-                            value.Set(i, bits, reference);
+                            var (bits, high, reference) = Pop();
+                            value.Set(i, bits, high, reference);
                         }
                     }
 
-                    stack.Add((0, value));
+                    stack.Add((0, 0, value));
                     break;
                 }
 
@@ -344,34 +387,36 @@ public sealed class WasmCompilerEngine : IWasmEngine
                     var array = GcArray.Create(rtts[c.Index], length);
                     for (var i = length - 1; i >= 0; i--)
                     {
-                        var (bits, reference) = c.Sub == 8 ? Pop() : initial;
-                        array.Set(i, bits, reference);
+                        var (bits, high, reference) = c.Sub == 8 ? Pop() : initial;
+                        array.Set(i, bits, high, reference);
                     }
 
-                    stack.Add((0, array));
+                    stack.Add((0, 0, array));
                     break;
                 }
 
                 case 0xFB when c.Sub is 28:
-                    stack.Add((0, I31.Of((int)Pop().Bits)));
+                    stack.Add((0, 0, I31.Of((int)Pop().Bits)));
                     break;
                 case 0xFB:
                     // any.convert_extern and extern.convert_any: the same object.
                     break;
                 default:
-                    stack.Add(Single(c.Opcode, c.Value, c.Index));
+                    stack.Add(Single(c.Opcode, c.Value, c.High, c.Index));
                     break;
             }
         }
 
-        return stack[0];
+        return (stack[0].Bits, stack[0].Reference);
 
-        (long Bits, object? Reference) Single(byte opcode, long value, uint index) => opcode switch
+        (long Bits, long High, object? Reference) Single(byte opcode, long value, long high, uint index) => opcode switch
         {
-            0x23 => (globals[index].Bits, globals[index].Reference),
-            0xD2 => (0, functions[index]),
-            0xD0 => (0, null),
-            _ => (value, null),
+            0x23 when globals[index].Type.ValueType.Kind == WasmValueKind.V128 =>
+                (globals[index].Vector.AsInt64().GetElement(0), globals[index].Vector.AsInt64().GetElement(1), null),
+            0x23 => (globals[index].Bits, 0, globals[index].Reference),
+            0xD2 => (0, 0, functions[index]),
+            0xD0 => (0, 0, null),
+            _ => (value, high, null),
         };
     }
 }
@@ -391,6 +436,7 @@ internal sealed class CompiledModule : IWasmModule
             WasmExternKind.Function => info.Functions[(int)e.Index],
             WasmExternKind.Table => info.Tables[(int)e.Index],
             WasmExternKind.Memory => info.Memories[(int)e.Index],
+            WasmExternKind.Tag => info.Tags[(int)e.Index],
             _ => (WasmExternType)info.GlobalTypes[(int)e.Index],
         }))];
         CustomSections = info.CustomSections;

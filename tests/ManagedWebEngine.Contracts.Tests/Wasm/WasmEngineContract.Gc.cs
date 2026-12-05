@@ -258,10 +258,10 @@ public abstract partial class WasmEngineContract
         var engine = CreateEngine();
         string? Reason(string text) => engine.Validate(WatParser.ParseToBinary(text))?.Reason;
 
-        Assert.Equal("field is immutable", Reason("""
+        Assert.Equal("immutable field", Reason("""
             (module (type $t (struct (field i32))) (func (param (ref $t)) (struct.set $t 0 (local.get 0) (i32.const 1))))
             """));
-        Assert.StartsWith("sub type", Reason("""
+        Assert.Equal("sub type", Reason("""
             (module (type $a (struct)) (type $b (sub $a (struct))))
             """));
         Assert.Equal("type mismatch", Reason("""

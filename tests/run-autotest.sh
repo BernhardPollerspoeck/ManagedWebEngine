@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
-# Builds the solution, runs every test project and writes a Markdown summary.
-# Usage: tests/run-autotest.sh [--test262] [--wpt-testharness-all] [results-folder]   (default: artifacts/autotest)
+# Builds the solution, runs every test project and writes a Markdown summary with the time of every phase, test class
+# and test.
+# On a ticket branch (HUAIBRIDGE_TEST_SCOPE=ticket with HUAIBRIDGE_CHANGED_FILES, optionally HUAIBRIDGE_TEST_NARROW=1) it
+# runs only the part of the suite the changed paths reach (tests/test-scope.sh) and names the test classes that ran in
+# <results>/partial-run.txt.
+# Usage: tests/run-autotest.sh [--test262] [--wpt-testharness-all] [--speedometer] [results-folder]   (default: artifacts/autotest)
 #   --test262              also runs the test262 suite against the script engine (long; the nightly workflow uses it).
 #   --wpt-testharness-all  runs every vendored WPT testharness.js page instead of the dom/events subset (long; nightly).
+#   --speedometer          also runs Speedometer 3 in the engine and in Playwright's Chromium (long; nightly).
 # Exit code 0 means every test passed; any failing test, a failed build or a rendered reference page that differs from
 # its committed reference image makes it non-zero.
 set -uo pipefail
@@ -10,16 +15,60 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 run_test262=0
 testharness_all=0
+run_speedometer=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --test262) run_test262=1; shift ;;
     --wpt-testharness-all) testharness_all=1; shift ;;
+    --speedometer) run_speedometer=1; shift ;;
     *) break ;;
   esac
 done
 results="${1:-artifacts/autotest}"
 rm -rf "$results"
 mkdir -p "$results/trx" "$results/screenshots"
+run_started=$(date +%s)
+# Wall-clock seconds of each phase, as "name|seconds", for the "Times" section of report.md.
+phases=()
+phase_begin() { phase_name=$1; phase_started=$(date +%s); }
+phase_end() { phases+=("$phase_name|$(($(date +%s) - phase_started))"); }
+
+# shellcheck source=tests/test-scope.sh
+source tests/test-scope.sh
+# The projects to build and test: the whole solution in a full run; on a ticket branch a solution of its own with the
+# selected test projects, the headless host and the runners of the steps that run.
+if [ "$scope_mode" = "full" ]; then
+  solution=ManagedWebEngine.slnx
+else
+  solution="$results/selected.slnx"
+  to_root=$(realpath --relative-to="$results" .)
+  {
+    echo "<Solution>"
+    for project in "${selected_tests[@]}" src/Hosts/ManagedWebEngine.Host.Headless/ManagedWebEngine.Host.Headless.csproj \
+      tests/ManagedWebEngine.Conformance.History/ManagedWebEngine.Conformance.History.csproj; do
+      echo "  <Project Path=\"$to_root/$project\" />"
+    done
+    if [ "$run_html5lib" -eq 1 ]; then
+      echo "  <Project Path=\"$to_root/tests/ManagedWebEngine.Conformance.Html5Lib/ManagedWebEngine.Conformance.Html5Lib.csproj\" />"
+    fi
+    if [ "$run_wpt" -eq 1 ]; then
+      echo "  <Project Path=\"$to_root/tests/ManagedWebEngine.Conformance.Wpt/ManagedWebEngine.Conformance.Wpt.csproj\" />"
+    fi
+    if [ "$run_render" -eq 1 ]; then
+      echo "  <Project Path=\"$to_root/tests/ManagedWebEngine.RenderCompare/ManagedWebEngine.RenderCompare.csproj\" />"
+    fi
+    if [ "$run_test262" -eq 1 ]; then
+      echo "  <Project Path=\"$to_root/tests/ManagedWebEngine.Conformance.Test262/ManagedWebEngine.Conformance.Test262.csproj\" />"
+    fi
+    echo "</Solution>"
+  } > "$solution"
+fi
+
+# Build once; the test run and every runner below use the build (--no-build).
+phase_begin "Build (Release)"
+dotnet build "$solution" -c Release -v quiet 2>&1 | tee "$results/build.log"
+build_status=${PIPESTATUS[0]}
+phase_end
 # Tests that render write their PNGs below this folder (<results>/screenshots/<feature>/<case>.png).
 export MANAGEDWEBENGINE_SCREENSHOTS="$(cd "$results/screenshots" && pwd)"
 
@@ -48,8 +97,8 @@ fi
 # The GPU contract tests (#1219) need a WebGPU adapter. tests/webgpu-probe.sh asks the engine (built first for that)
 # whether wgpu finds one, with a driver of the machine or with Playwright's SwiftShader; without one they are left out by
 # name, and report.md says why.
+phase_begin "Start (environment probes: GStreamer, WebGPU adapter)"
 headless="src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEngine.Host.Headless.dll"
-dotnet build src/Hosts/ManagedWebEngine.Host.Headless -c Release -v quiet > "$results/webgpu-probe-build.log" 2>&1 || true
 webgpu_adapter=""
 webgpu_driver=""
 if [ -f "$headless" ]; then
@@ -61,22 +110,48 @@ if [ -z "$webgpu_adapter" ]; then
   left_out+=(--filter-not-class "ManagedWebEngine.Contracts.Tests.Gpu.WgpuGpuContract")
   left_out+=(--filter-not-class "ManagedWebEngine.Contracts.Tests.Gpu.IpcWgpuGpuContract")
 fi
-dotnet test --solution ManagedWebEngine.slnx -c Release --no-ansi --no-progress \
-  --results-directory "$results/trx" --report-xunit-trx \
-  "${left_out[@]}" 2>&1 | tee "$results/dotnet-test.log"
-status=${PIPESTATUS[0]}
+phase_end
+
+phase_begin "Tests (dotnet test)"
+if [ "$build_status" -ne 0 ]; then
+  status=$build_status
+  echo "The build failed (exit code $build_status), no test ran. See build.log." | tee "$results/dotnet-test.log"
+elif [ ${#selected_tests[@]} -eq 0 ]; then
+  status=0
+  echo "No test project is reached by the changed paths." | tee "$results/dotnet-test.log"
+else
+  dotnet test --solution "$solution" -c Release --no-build --no-ansi --no-progress \
+    --results-directory "$results/trx" --report-xunit-trx \
+    "${left_out[@]}" 2>&1 | tee "$results/dotnet-test.log"
+  status=${PIPESTATUS[0]}
+fi
+phase_end
+
+# dotnet test has built the whole solution in Release, the console programs below included, so they run with
+# --no-build instead of checking the build again each time.
 
 # The html5lib tree-construction suite: its numbers go into report.md, its failures never change the exit code.
-dotnet run --project tests/ManagedWebEngine.Conformance.Html5Lib -c Release -- \
-  tests/data/html5lib-tests/tree-construction "$results/html5lib" tests/ManagedWebEngine.Conformance.Html5Lib/baseline.txt \
-  2>&1 | tee "$results/html5lib.log"
-html5lib_status=${PIPESTATUS[0]}
+# A step the changed paths of a ticket branch do not reach is left out; its status is "skipped".
+html5lib_status=skipped
+if [ "$run_html5lib" -eq 1 ]; then
+  phase_begin "html5lib tree-construction"
+  dotnet run --project tests/ManagedWebEngine.Conformance.Html5Lib -c Release --no-build -- \
+    tests/data/html5lib-tests/tree-construction "$results/html5lib" tests/ManagedWebEngine.Conformance.Html5Lib/baseline.txt \
+    2>&1 | tee "$results/html5lib.log"
+  html5lib_status=${PIPESTATUS[0]}
+  phase_end
+fi
 
 # The WPT reftests (with and without scripts): rendered by the headless host, numbers into report.md, never the exit code.
-dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release -- \
-  tests/data/wpt "$results/wpt" tests/ManagedWebEngine.Conformance.Wpt/baseline.txt \
-  2>&1 | tee "$results/wpt.log"
-wpt_status=${PIPESTATUS[0]}
+wpt_status=skipped
+if [ "$run_wpt" -eq 1 ]; then
+  phase_begin "WPT reftests"
+  dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release --no-build -- \
+    tests/data/wpt "$results/wpt" tests/ManagedWebEngine.Conformance.Wpt/baseline.txt \
+    2>&1 | tee "$results/wpt.log"
+  wpt_status=${PIPESTATUS[0]}
+  phase_end
+fi
 
 # The WPT testharness.js pages: run in the headless engine, their results read from the console, passed subtests out of
 # all subtests into report.md, never the exit code. The default run takes dom/events/ (a few minutes on two cores) with
@@ -86,88 +161,167 @@ if [ "$testharness_all" -eq 1 ]; then
 else
   testharness_args=(tests/ManagedWebEngine.Conformance.Wpt/baseline-testharness.txt dom/events/)
 fi
-dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release -- \
-  --testharness tests/data/wpt "$results/wpt-testharness" "${testharness_args[@]}" \
-  2>&1 | tee "$results/wpt-testharness.log"
-testharness_status=${PIPESTATUS[0]}
+testharness_status=skipped
+if [ "$run_wpt" -eq 1 ]; then
+  phase_begin "WPT testharness.js pages"
+  dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release --no-build -- \
+    --testharness tests/data/wpt "$results/wpt-testharness" "${testharness_args[@]}" \
+    2>&1 | tee "$results/wpt-testharness.log"
+  testharness_status=${PIPESTATUS[0]}
+  phase_end
+fi
 
 # test262 against IScriptEngine (Jint), only with --test262: numbers into report.md, never the exit code.
 test262_status=0
 if [ "$run_test262" -eq 1 ]; then
-  dotnet run --project tests/ManagedWebEngine.Conformance.Test262 -c Release -- \
+  phase_begin "test262"
+  dotnet run --project tests/ManagedWebEngine.Conformance.Test262 -c Release --no-build -- \
     tests/data/test262 "$results/test262" tests/ManagedWebEngine.Conformance.Test262/baseline.txt \
     2>&1 | tee "$results/test262.log"
   test262_status=${PIPESTATUS[0]}
+  phase_end
+fi
+
+# Speedometer 3 (tests/data/speedometer), only with --speedometer: each default workload in a fresh page of the engine and
+# of Playwright's Chromium (when installed), from a local server; scores and per-workload results into report.md, never
+# the exit code.
+speedometer_status=0
+if [ "$run_speedometer" -eq 1 ]; then
+  phase_begin "Speedometer 3"
+  dotnet run --project tests/ManagedWebEngine.Benchmarks.Speedometer -c Release -- \
+    tests/data/speedometer "$results/speedometer" \
+    2>&1 | tee "$results/speedometer.log"
+  speedometer_status=${PIPESTATUS[0]}
+  phase_end
 fi
 
 # Acid2: test.html#top and reference.html of tests/data/acid/acid2 from the WPT runner's local server, compared pixel by
 # pixel; both PNGs go to <results>/screenshots/acid/, the line "Acid2: passed" or "failed (N differing pixels)" into
 # report.md, never the exit code.
-dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release -- \
-  --acid2 tests/data/acid/acid2 "$results/acid2" "$results/screenshots/acid" \
-  2>&1 | tee "$results/acid2.log"
-acid2_status=${PIPESTATUS[0]}
+acid2_status=skipped
+if [ "$run_wpt" -eq 1 ]; then
+  phase_begin "Acid2"
+  dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release --no-build -- \
+    --acid2 tests/data/acid/acid2 "$results/acid2" "$results/screenshots/acid" \
+    2>&1 | tee "$results/acid2.log"
+  acid2_status=${PIPESTATUS[0]}
+  phase_end
+fi
 
 # Render step: every tests/reference-pages/<feature>/<page>.html through the headless host to
-# <results>/screenshots/<feature>/<page>.png (1024x768, full page). A page that fails to render is listed in report.md
-# but does not change the exit code.
+# <results>/screenshots/<feature>/<page>.png (1024x768, full page), one process per page, as many at once as the machine
+# has cores. A page that fails to render is listed in report.md but does not change the exit code. On a ticket branch
+# whose changes reach only some reference pages, only their feature folders render.
 # With --timings the host prints one line of phase timings per page; they go into the "Render timings" table.
+# The shots are independent cold processes, so they run side by side, as many at a time as the machine has cores
+# (nproc); their results are collected in page order afterwards, so report.md and render.log keep the same order.
 headless="src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEngine.Host.Headless.dll"
 rendered=()
 render_failed=()
 render_timings=()
 render_ran=0
-if [ -f "$headless" ]; then
+# Renders one shot: <page> <feature> <shot name> <animation time or empty>; leaves its output and status in
+# <results>/render-shots/.
+render_shot() {
+  local page=$1 feature=$2 shot_name=$3 time=$4 message state extra=()
+  if [ -n "$time" ]; then extra=(--animation-time "$time"); fi
+  if message=$(timeout 120 dotnet "$headless" render "$page" --out "$results/screenshots/$feature/$shot_name.png" \
+    --width 1024 --height 768 --full-page --timings "${extra[@]}" 2>&1); then state=ok; else state=failed; fi
+  printf '%s\n' "$message" > "$results/render-shots/$feature--$shot_name.log"
+  echo "$state" > "$results/render-shots/$feature--$shot_name.status"
+}
+if [ "$run_render" -eq 1 ] && [ -f "$headless" ]; then
+  phase_begin "Render reference pages"
   render_ran=1
+  mkdir -p "$results/render-shots"
   : > "$results/render.log"
+  shots_file="$results/render-shots/shots.tsv"
+  : > "$shots_file"
   while IFS= read -r page; do
     feature=$(basename "$(dirname "$page")")
     name=$(basename "$page" .html)
+    if [ ${#render_features[@]} -gt 0 ] && [[ " ${render_features[*]} " != *" $feature "* ]]; then continue; fi
     mkdir -p "$results/screenshots/$feature"
     # The animations pages (1 s animations) are shown at fixed times: 0 ms, 500 ms (50 %) and 1000 ms (end), as
     # <page>-0.png, <page>-50.png and <page>-end.png (--animation-time, #1184); every other page once, as <page>.png.
     if [ "$feature" = "animations" ]; then
-      shots=("$name-0:0" "$name-50:500" "$name-end:1000")
+      printf '%s\t%s\t%s\t%s\n' "$page" "$feature" "$name-0" 0 "$page" "$feature" "$name-50" 500 \
+        "$page" "$feature" "$name-end" 1000 >> "$shots_file"
     else
-      shots=("$name:")
+      printf '%s\t%s\t%s\t\n' "$page" "$feature" "$name" >> "$shots_file"
     fi
-    for shot in "${shots[@]}"; do
-      shot_name=${shot%%:*}
-      time=${shot#*:}
-      out="$results/screenshots/$feature/$shot_name.png"
-      extra=()
-      if [ -n "$time" ]; then extra=(--animation-time "$time"); fi
-      if message=$(timeout 120 dotnet "$headless" render "$page" --out "$out" --width 1024 --height 768 --full-page --timings "${extra[@]}" 2>&1); then
-        rendered+=("$feature/$shot_name")
-        # "timings parse=1.2 style=3.4 layout=5.6 paint=0.7 raster=2.1 total=40.3" -> "| page | 1.2 | 3.4 | 5.6 | 0.7 | 2.1 | 40.3 |"
-        timings=$(echo "$message" | grep -m1 '^timings ' | sed -E 's/^timings parse=([^ ]*) style=([^ ]*) layout=([^ ]*) paint=([^ ]*) raster=([^ ]*) total=([^ ]*)$/| \1 | \2 | \3 | \4 | \5 | \6 |/')
-        if [ -n "$timings" ]; then render_timings+=("| $feature/$shot_name $timings"); fi
-      else
-        render_failed+=("$feature/$shot_name: $(echo "$message" | head -1)")
-      fi
-      echo "$message" >> "$results/render.log"
-    done
   done < <(find tests/reference-pages -mindepth 2 -maxdepth 2 -name '*.html' | sort)
+  export results headless
+  export -f render_shot
+  tr '\t' '\n' < "$shots_file" | xargs -d '\n' -n 4 -P "$(nproc)" bash -c 'render_shot "$1" "$2" "$3" "$4"' _
+  while IFS=$'\t' read -r page feature shot_name time; do
+    message=$(cat "$results/render-shots/$feature--$shot_name.log" 2> /dev/null)
+    if [ "$(cat "$results/render-shots/$feature--$shot_name.status" 2> /dev/null)" = "ok" ]; then
+      rendered+=("$feature/$shot_name")
+      # "timings parse=1.2 style=3.4 layout=5.6 paint=0.7 raster=2.1 total=40.3" -> "| page | 1.2 | 3.4 | 5.6 | 0.7 | 2.1 | 40.3 |"
+      timings=$(echo "$message" | grep -m1 '^timings ' | sed -E 's/^timings parse=([^ ]*) style=([^ ]*) layout=([^ ]*) paint=([^ ]*) raster=([^ ]*) total=([^ ]*)$/| \1 | \2 | \3 | \4 | \5 | \6 |/')
+      if [ -n "$timings" ]; then render_timings+=("| $feature/$shot_name $timings"); fi
+    else
+      render_failed+=("$feature/$shot_name: $(echo "$message" | head -1)")
+    fi
+    echo "$message" >> "$results/render.log"
+  done < "$shots_file"
+  rm -rf "$results/render-shots"
+  phase_end
 fi
 
 # Render comparison: every rendered page against its committed reference tests/reference-pages/<feature>/<page>.png.
 # A changed page makes the run fail (a changed rendering must be accepted on purpose with tests/update-references.sh);
 # a page without a reference is reported as new and does not. Diff images go to <results>/screenshots/diff/.
+# When only some feature folders rendered (a ticket run), only those are compared: a copy of them is handed over.
 compare_status=0
 if [ "$render_ran" -eq 1 ]; then
-  dotnet run --project tests/ManagedWebEngine.RenderCompare -c Release -- \
-    tests/reference-pages "$results/screenshots" "$results/screenshots/diff" "$results/render-compare" \
+  phase_begin "Render comparison"
+  compare_pages=tests/reference-pages
+  if [ ${#render_features[@]} -gt 0 ]; then
+    compare_pages="$results/render-compare-pages"
+    mkdir -p "$compare_pages"
+    for feature in "${render_features[@]}"; do cp -r "tests/reference-pages/$feature" "$compare_pages/"; done
+  fi
+  dotnet run --project tests/ManagedWebEngine.RenderCompare -c Release --no-build -- \
+    "$compare_pages" "$results/screenshots" "$results/screenshots/diff" "$results/render-compare" \
     2>&1 | tee "$results/render-compare.log"
   compare_status=${PIPESTATUS[0]}
+  if [ ${#render_features[@]} -gt 0 ]; then rm -rf "$compare_pages"; fi
   if [ "$status" -eq 0 ] && [ "$compare_status" -ne 0 ]; then status=$compare_status; fi
+  phase_end
 fi
 
 # Conformance history: the passed share of every suite over time, from the git history of tests/*/baseline.txt, to
 # <results>/conformance-history.csv and <results>/conformance-history/<suite>.svg. Without history (a shallow clone) it
 # says so in report.md; it never changes the exit code.
-dotnet run --project tests/ManagedWebEngine.Conformance.History -c Release -- . "$results" \
+phase_begin "Conformance history"
+dotnet run --project tests/ManagedWebEngine.Conformance.History -c Release --no-build -- . "$results" \
   2>&1 | tee "$results/conformance-history.log"
 history_status=${PIPESTATUS[0]}
+phase_end
+run_seconds=$(($(date +%s) - run_started))
+
+# The time of every test from the TRX files: <results>/test-times.tsv (class, test, seconds, outcome), slowest first.
+shopt -s nullglob
+trx_files=("$results"/trx/*.trx)
+for trx in "${trx_files[@]}"; do
+  awk -v RS='<' '
+    function attr(name) {
+      if (match($0, " " name "=\"[^\"]*\"")) return substr($0, RSTART + length(name) + 3, RLENGTH - length(name) - 4)
+      return ""
+    }
+    function seconds(duration, parts) { split(duration, parts, ":"); return parts[1] * 3600 + parts[2] * 60 + parts[3] }
+    /^UnitTestResult / { id = attr("testId"); names[id] = attr("testName"); times[id] = seconds(attr("duration")); outcomes[id] = attr("outcome") }
+    /^UnitTest / { test = attr("id") }
+    /^TestMethod / { classes[test] = attr("className") }
+    END { for (id in times) printf "%s\t%s\t%.3f\t%s\n", classes[id], names[id], times[id], outcomes[id] }
+  ' "$trx"
+done | sed 's/&quot;/"/g; s/&apos;/'"'"'/g; s/&lt;/</g; s/&gt;/>/g; s/&amp;/\&/g' | sort -t $'\t' -k3,3 -g -r > "$results/test-times.tsv"
+# On a ticket branch: the test classes that ran, one per line.
+if [ "$scope_mode" != "full" ]; then
+  cut -f1 "$results/test-times.tsv" | sort -u > "$results/partial-run.txt"
+fi
 
 report="$results/report.md"
 {
@@ -184,8 +338,6 @@ report="$results/report.md"
   echo
   echo "| Suite | Passed | Failed | Skipped |"
   echo "|---|---:|---:|---:|"
-  shopt -s nullglob
-  trx_files=("$results"/trx/*.trx)
   for trx in "${trx_files[@]}"; do
     suite=$(grep -o 'storage="[^"]*"' "$trx" | head -1 | sed -E 's/storage="(.*)"/\1/; s#.*[/\\]##; s/\.dll$//')
     passed=$(grep -o '<UnitTestResult [^>]*outcome="Passed"' "$trx" | wc -l)
@@ -203,28 +355,87 @@ report="$results/report.md"
     echo "$failed_names" | sed 's/&quot;/"/g; s/&amp;/\&/g; s/&lt;/</g; s/&gt;/>/g'
     echo
   fi
-  if [ ${#trx_files[@]} -eq 0 ]; then
+  if [ "$build_status" -eq 0 ] && [ ${#selected_tests[@]} -eq 0 ]; then
+    echo "No test project ran: the changed paths of this partial run reach none (see \"Scope\")."
+    echo
+  elif [ ${#trx_files[@]} -eq 0 ]; then
     echo "No test results: the build or the test run failed before any test ran. See \`dotnet-test.log\`."
     echo
   fi
-  if [ "$html5lib_status" -eq 0 ] && [ -f "$results/html5lib/report-section.md" ]; then
+  echo "## Scope"
+  echo
+  case "$scope_mode" in
+    full) echo "Full run ($scope_reason): every test project and every step." ;;
+    ticket) echo "Partial run on a ticket branch (\`HUAIBRIDGE_TEST_SCOPE=ticket\`, $scope_reason): the test projects and steps the changed paths reach (\`tests/test-scope.sh\`). The test classes that ran are listed in \`partial-run.txt\`." ;;
+    narrow) echo "Narrow run on a ticket branch (\`HUAIBRIDGE_TEST_NARROW=1\`, $scope_reason): only the test projects and steps the changed paths reach directly (\`tests/test-scope.sh\`). The test classes that ran are listed in \`partial-run.txt\`." ;;
+  esac
+  if [ "$scope_mode" != "full" ]; then
+    echo
+    echo "Test projects: ${#selected_tests[@]} of ${#all_test_projects[@]}$(for project in "${selected_tests[@]}"; do printf ', `%s`' "$(basename "$project" .csproj)"; done)."
+    echo "html5lib: $([ "$run_html5lib" -eq 1 ] && echo ran || echo left out); WPT reftests, testharness.js pages and Acid2: $([ "$run_wpt" -eq 1 ] && echo ran || echo left out); render step and comparison: $(if [ "$run_render" -eq 0 ]; then echo left out; elif [ ${#render_features[@]} -gt 0 ]; then echo "only \`${render_features[*]}\`"; else echo "every reference page"; fi)."
+  fi
+  echo
+  echo "## Times"
+  echo
+  echo "Wall-clock time of each phase (the whole run: $((run_seconds / 60)):$(printf '%02d' $((run_seconds % 60))) min)."
+  echo
+  echo "| Phase | Seconds |"
+  echo "|---|---:|"
+  for phase in "${phases[@]}"; do echo "| ${phase%|*} | ${phase##*|} |"; done
+  echo
+  if [ -s "$results/test-times.tsv" ]; then
+    echo "### Test classes"
+    echo
+    echo "Sum of the test times per class from the TRX files, slowest first (tests of a project run in parallel, so the sums can exceed the phase)."
+    echo
+    echo "| Test class | Tests | Seconds |"
+    echo "|---|---:|---:|"
+    awk -F '\t' '{ count[$1]++; sum[$1] += $3 } END { for (c in sum) printf "%.3f\t%s\t%d\n", sum[c], c, count[c] }' "$results/test-times.tsv" \
+      | sort -g -r | awk -F '\t' '{ printf "| `%s` | %d | %.1f |\n", $2, $3, $1 }'
+    echo
+    echo "### Tests"
+    echo
+    echo "Every test with its time, slowest first (also in \`test-times.tsv\`)."
+    echo
+    echo "<details><summary>$(wc -l < "$results/test-times.tsv") tests</summary>"
+    echo
+    echo "| Test | Seconds | Outcome |"
+    echo "|---|---:|---|"
+    awk -F '\t' '{ gsub(/\|/, "\\|", $2); printf "| `%s` | %.2f | %s |\n", $2, $3, $4 }' "$results/test-times.tsv"
+    echo
+    echo "</details>"
+    echo
+  fi
+  if [ "$html5lib_status" = 0 ] && [ -f "$results/html5lib/report-section.md" ]; then
     cat "$results/html5lib/report-section.md"
+  elif [ "$html5lib_status" = skipped ]; then
+    echo "## html5lib"
+    echo
+    echo "Left out in this partial run: the changed paths do not reach it (see \"Scope\")."
   else
     echo "## html5lib"
     echo
     echo "The html5lib suite did not run (exit code $html5lib_status). See \`html5lib.log\`."
   fi
   echo
-  if [ "$wpt_status" -eq 0 ] && [ -f "$results/wpt/report-section.md" ]; then
+  if [ "$wpt_status" = 0 ] && [ -f "$results/wpt/report-section.md" ]; then
     cat "$results/wpt/report-section.md"
+  elif [ "$wpt_status" = skipped ]; then
+    echo "## WPT reftests"
+    echo
+    echo "Left out in this partial run: the changed paths do not reach it (see \"Scope\")."
   else
     echo "## WPT reftests"
     echo
     echo "The WPT reftests did not run (exit code $wpt_status). See \`wpt.log\`."
   fi
   echo
-  if [ "$testharness_status" -eq 0 ] && [ -f "$results/wpt-testharness/report-section.md" ]; then
+  if [ "$testharness_status" = 0 ] && [ -f "$results/wpt-testharness/report-section.md" ]; then
     cat "$results/wpt-testharness/report-section.md"
+  elif [ "$testharness_status" = skipped ]; then
+    echo "## WPT testharness"
+    echo
+    echo "Left out in this partial run: the changed paths do not reach it (see \"Scope\")."
   else
     echo "## WPT testharness"
     echo
@@ -241,8 +452,22 @@ report="$results/report.md"
     fi
     echo
   fi
-  if [ "$acid2_status" -eq 0 ] && [ -f "$results/acid2/report-section.md" ]; then
+  if [ "$run_speedometer" -eq 1 ]; then
+    if [ "$speedometer_status" -eq 0 ] && [ -f "$results/speedometer/summary.md" ]; then
+      cat "$results/speedometer/summary.md"
+    else
+      echo "## Speedometer 3"
+      echo
+      echo "Speedometer did not run (exit code $speedometer_status). See \`speedometer.log\`."
+    fi
+    echo
+  fi
+  if [ "$acid2_status" = 0 ] && [ -f "$results/acid2/report-section.md" ]; then
     cat "$results/acid2/report-section.md"
+  elif [ "$acid2_status" = skipped ]; then
+    echo "## Acid2"
+    echo
+    echo "Left out in this partial run: the changed paths do not reach it (see \"Scope\")."
   else
     echo "## Acid2"
     echo
@@ -283,8 +508,10 @@ report="$results/report.md"
   echo
   echo "## Rendered reference pages"
   echo
-  if [ "$render_ran" -eq 0 ]; then
-    echo "The render step did not run: the headless host was not built (see \`dotnet-test.log\`)."
+  if [ "$run_render" -eq 0 ]; then
+    echo "Left out in this partial run: the changed paths do not reach the render step (see \"Scope\")."
+  elif [ "$render_ran" -eq 0 ]; then
+    echo "The render step did not run: the headless host was not built (see \`build.log\`)."
   else
     echo "Every \`tests/reference-pages/<feature>/<page>.html\` rendered by the headless host at 1024x768, full page (log: \`render.log\`)."
     echo
@@ -302,6 +529,10 @@ report="$results/report.md"
       echo "No page failed to render."
     fi
     echo
+    if [ ${#render_features[@]} -gt 0 ]; then
+      echo "This partial run rendered and compared only the feature folders \`${render_features[*]}\`; the other reference pages were left out on purpose (see \"Scope\")."
+      echo
+    fi
     if [ -f "$results/render-compare/report-section.md" ]; then
       cat "$results/render-compare/report-section.md"
     else
@@ -312,7 +543,7 @@ report="$results/report.md"
     echo
     echo "## Render timings"
     echo
-    echo "Phase durations of each rendered page in ms, from the host's \`--timings\` (one cold process per page, so the numbers include warm-up)."
+    echo "Phase durations of each rendered page in ms, from the host's \`--timings\` (one cold process per page, as many at once as the machine has cores, so the numbers include warm-up)."
     echo "Parse: HTML to DOM; style: cascade and computed values; layout; paint: fragments to display list; raster: Skia; total: from the start of the navigation to the written frame (with loading, so more than the sum)."
     echo
     if [ ${#render_timings[@]} -gt 0 ]; then

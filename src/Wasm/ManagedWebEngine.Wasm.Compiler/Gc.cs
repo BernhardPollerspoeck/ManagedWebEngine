@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 
 namespace ManagedWebEngine.Wasm.Compiler;
 
@@ -19,8 +20,9 @@ internal abstract class GcObject(Rtt rtt, byte[] data, object?[] refs)
 internal sealed class GcStruct(Rtt rtt) : GcObject(
     rtt, rtt.DataSize == 0 ? [] : new byte[rtt.DataSize], rtt.RefCount == 0 ? [] : new object?[rtt.RefCount])
 {
-    /// <summary>Writes a field from a number's bits (floats as their bit pattern) or a reference.</summary>
-    internal void Set(int field, long bits, object? reference) => GcValues.Write(this, Rtt.Fields[field].Size, Rtt.Offsets[field], bits, reference);
+    /// <summary>Writes a field from a number's bits (floats as their bit pattern, a v128 as low and high half) or a reference.</summary>
+    internal void Set(int field, long bits, long high, object? reference) =>
+        GcValues.Write(this, Rtt.Fields[field].Size, Rtt.Offsets[field], Rtt.Offsets[field], bits, high, reference);
 }
 
 internal sealed class GcArray : GcObject
@@ -44,9 +46,9 @@ internal sealed class GcArray : GcObject
             : new GcArray(rtt, length, count == 0 ? [] : new byte[count * size], []);
     }
 
-    /// <summary>Writes an element from a number's bits (floats as their bit pattern) or a reference.</summary>
-    internal void Set(int index, long bits, object? reference) =>
-        GcValues.Write(this, Rtt.ElementSize, index * Rtt.ElementSize, Rtt.ElementSize == 0 ? index : 0, bits, reference);
+    /// <summary>Writes an element from a number's bits (floats as their bit pattern, a v128 as low and high half) or a reference.</summary>
+    internal void Set(int index, long bits, long high, object? reference) =>
+        GcValues.Write(this, Rtt.ElementSize, index * Rtt.ElementSize, Rtt.ElementSize == 0 ? index : 0, bits, high, reference);
 }
 
 /// <summary>
@@ -74,10 +76,7 @@ internal sealed class I31
 /// <summary>Reads and writes the fields and elements of GC objects from bits and references.</summary>
 internal static class GcValues
 {
-    internal static void Write(GcObject target, int size, int offset, long bits, object? reference) =>
-        Write(target, size, offset, offset, bits, reference);
-
-    internal static void Write(GcObject target, int size, int offset, int refIndex, long bits, object? reference)
+    internal static void Write(GcObject target, int size, int offset, int refIndex, long bits, long high, object? reference)
     {
         switch (size)
         {
@@ -93,8 +92,11 @@ internal static class GcValues
             case 4:
                 Unsafe.WriteUnaligned(ref target.Data[offset], (int)bits);
                 break;
-            default:
+            case 8:
                 Unsafe.WriteUnaligned(ref target.Data[offset], bits);
+                break;
+            default:
+                Unsafe.WriteUnaligned(ref target.Data[offset], Vector128.Create(bits, high));
                 break;
         }
     }
@@ -123,6 +125,8 @@ internal static partial class Ops
     public static void StructSetRef(object? s, object? v, int o) => StructOf(s).Refs[o] = v;
     public static void StructSetI8(object? s, int v, int o) => StructOf(s).Data[o] = (byte)v;
     public static void StructSetI16(object? s, int v, int o) => Unsafe.WriteUnaligned(ref StructOf(s).Data[o], (short)v);
+    public static Vector128<byte> StructGetV128(object? s, int o) => Unsafe.ReadUnaligned<Vector128<byte>>(ref StructOf(s).Data[o]);
+    public static void StructSetV128(object? s, Vector128<byte> v, int o) => Unsafe.WriteUnaligned(ref StructOf(s).Data[o], v);
 
     // Arrays.
 
@@ -207,6 +211,18 @@ internal static partial class Ops
     public static void ArraySetF64(object? a, int i, double v) => Unsafe.WriteUnaligned(ref Element(a, i, 8), v);
     public static void ArraySetI8(object? a, int i, int v) => Element(a, i, 1) = (byte)v;
     public static void ArraySetI16(object? a, int i, int v) => Unsafe.WriteUnaligned(ref Element(a, i, 2), (short)v);
+    public static Vector128<byte> ArrayGetV128(object? a, int i) => Unsafe.ReadUnaligned<Vector128<byte>>(ref Element(a, i, 16));
+    public static void ArraySetV128(object? a, int i, Vector128<byte> v) => Unsafe.WriteUnaligned(ref Element(a, i, 16), v);
+
+    public static GcArray ArrayNewV128(Rtt rtt, Vector128<byte> v, int n)
+    {
+        var a = GcArray.Create(rtt, n);
+        MemoryMarshal.Cast<byte, Vector128<byte>>(a.Data.AsSpan()).Fill(v);
+        return a;
+    }
+
+    public static void ArrayFillV128(object? a, int d, Vector128<byte> v, int n) =>
+        MemoryMarshal.Cast<byte, Vector128<byte>>(Range(a, d, n, 16)).Fill(v);
     public static void ArraySetRef(object? a, int i, object? v) => ReferenceElement(a, i) = v;
 
     public static int ArrayLen(object? a) => ArrayOf(a).Length;
@@ -292,6 +308,7 @@ internal static partial class Ops
             WasmHeapKind.I31 => value is I31,
             WasmHeapKind.Struct => value is GcStruct,
             WasmHeapKind.Array => value is GcArray,
+            WasmHeapKind.Exn => value is WasmTagException,
             WasmHeapKind.Concrete => (value is GcObject o ? o.Rtt : (value as WasmFunction)?.Rtt) is { } actual && actual.IsSubtypeOf(type!),
             _ => false,
         };

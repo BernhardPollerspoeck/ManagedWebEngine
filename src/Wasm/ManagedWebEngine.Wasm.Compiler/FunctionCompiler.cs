@@ -18,7 +18,18 @@ internal sealed partial class FunctionCompiler
         Loop,
         If,
         Else,
+        TryTable,
     }
+
+    private enum CatchKind : byte
+    {
+        Catch,
+        CatchRef,
+        CatchAll,
+        CatchAllRef,
+    }
+
+    private sealed record CatchClause(CatchKind Kind, uint Tag, Frame Target);
 
     private sealed class Frame
     {
@@ -33,6 +44,14 @@ internal sealed partial class FunctionCompiler
         public LocalBuilder[]? SavedParams;
         public List<uint>? InitializedLocals;
 
+        /// <summary>The number of CLR try regions open around the frame's label: a branch from deeper inside leaves them.</summary>
+        public int TryLevel;
+
+        /// <summary>A try_table's catch clauses, and the locals of its CLR try region (null when it has no clauses or is not emitted).</summary>
+        public CatchClause[] Clauses = [];
+        public LocalBuilder? Exception;
+        public LocalBuilder? SavedDepth;
+
         public WasmValueType[] LabelTypes => Kind == FrameKind.Loop ? Params : Results;
     }
 
@@ -40,6 +59,8 @@ internal sealed partial class FunctionCompiler
     private static readonly WasmValueType I64 = WasmValueType.I64;
     private static readonly WasmValueType F32 = WasmValueType.F32;
     private static readonly WasmValueType F64 = WasmValueType.F64;
+    private static readonly WasmValueType ExnRef = WasmValueType.ExnRef;
+    private static readonly WasmValueType NonNullExnRef = WasmValueType.Ref(new WasmHeapType(WasmHeapKind.Exn), false);
     private static readonly Dictionary<string, MethodInfo> OpsMethods =
         typeof(Ops).GetMethods(BindingFlags.Public | BindingFlags.Static).ToDictionary(m => m.Name);
     private static readonly FieldInfo FunctionsField = InstanceField(nameof(Instance.Functions));
@@ -47,6 +68,8 @@ internal sealed partial class FunctionCompiler
     private static readonly FieldInfo GlobalsField = InstanceField(nameof(Instance.Globals));
     private static readonly FieldInfo RttsField = InstanceField(nameof(Instance.Rtts));
     private static readonly FieldInfo MemoryField = InstanceField(nameof(Instance.Memory0));
+    private static readonly FieldInfo TagsField = InstanceField(nameof(Instance.Tags));
+    private static readonly MethodInfo ExceptionTagGetter = typeof(WasmTagException).GetProperty(nameof(WasmTagException.Tag))!.GetMethod!;
     private static readonly FieldInfo TypedField = typeof(WasmFunction).GetField(nameof(WasmFunction.Typed), BindingFlags.NonPublic | BindingFlags.Instance)!;
 
     private readonly ModuleInfo _module;
@@ -63,6 +86,9 @@ internal sealed partial class FunctionCompiler
     private LocalBuilder[] _localVariables = [];
     private int _parameterCount;
     private LocalBuilder? _results;
+    private LocalBuilder? _payload;
+    private int _tryLevel;
+    private readonly List<Action> _outsideTailCalls = [];
     private WasmReader _reader = null!;
     private int _offset;
 
@@ -125,6 +151,11 @@ internal sealed partial class FunctionCompiler
             Instruction();
         }
 
+        foreach (var tailCall in _outsideTailCalls)
+        {
+            tailCall();
+        }
+
         if (!_reader.AtEnd)
         {
             throw WasmReader.Malformed("section size mismatch", _reader.Position);
@@ -166,6 +197,9 @@ internal sealed partial class FunctionCompiler
 
         return expected;
     }
+
+    /// <summary>Subtyping of the value types the compiler knows: equal types, and (ref exn) where (ref null exn) is expected.</summary>
+    private bool Matches(WasmValueType actual, WasmValueType expected) => ModuleTypes.Matches(_module, actual, expected);
 
     private void SetUnreachable()
     {
@@ -369,6 +403,7 @@ internal sealed partial class FunctionCompiler
         WasmValueKind.I64 => "I64",
         WasmValueKind.F32 => "F32",
         WasmValueKind.F64 => "F64",
+        WasmValueKind.V128 => "V128",
         _ => "Ref",
     };
 
@@ -402,7 +437,7 @@ internal sealed partial class FunctionCompiler
             Pop(parameters[i]);
         }
 
-        var frame = new Frame { Kind = kind, Params = parameters, Results = results, Height = _stack.Count, Live = live };
+        var frame = new Frame { Kind = kind, Params = parameters, Results = results, Height = _stack.Count, Live = live, TryLevel = _tryLevel };
         foreach (var type in parameters)
         {
             Push(type);
@@ -429,6 +464,9 @@ internal sealed partial class FunctionCompiler
             throw Invalid("type mismatch");
         }
     }
+
+    /// <summary>A branch to the target's label: leave when it lies outside a CLR try region the code is in.</summary>
+    private void Jump(Frame target) => IL.Emit(_tryLevel > target.TryLevel ? OpCodes.Leave : OpCodes.Br, target.Label);
 
     private Frame Target(uint depth) => depth < _frames.Count ? _frames[_frames.Count - 1 - (int)depth] : throw Invalid("unknown label");
 
@@ -565,17 +603,38 @@ internal sealed partial class FunctionCompiler
 
         if (emit)
         {
-            // The body of a large-frame function leaves too: its wrapper tail-calls it (EmitLargeFrameWrapper).
-            Call(nameof(Ops.Leave));
-            prefix();
-            for (var i = 0; i < parameters.Count; i++)
+            void TailCall()
             {
-                Load(baseHeight + i, parameters[i]);
+                // The body of a large-frame function leaves too: its wrapper tail-calls it (EmitLargeFrameWrapper).
+                Call(nameof(Ops.Leave));
+                prefix();
+                for (var i = 0; i < parameters.Count; i++)
+                {
+                    Load(baseHeight + i, parameters[i]);
+                }
+
+                IL.Emit(OpCodes.Tailcall);
+                invoke();
+                IL.Emit(OpCodes.Ret);
             }
 
-            IL.Emit(OpCodes.Tailcall);
-            invoke();
-            IL.Emit(OpCodes.Ret);
+            if (_tryLevel == 0)
+            {
+                TailCall();
+            }
+            else
+            {
+                // Inside a try_table the call leaves the try regions first (IL allows no tail call or ret in them, and
+                // the callee's exceptions must not reach the function's own catch clauses): the arguments wait in their
+                // slots, the call itself follows the body.
+                var outside = IL.DefineLabel();
+                IL.Emit(OpCodes.Leave, outside);
+                _outsideTailCalls.Add(() =>
+                {
+                    IL.MarkLabel(outside);
+                    TailCall();
+                });
+            }
         }
 
         SetUnreachable();
@@ -690,6 +749,11 @@ internal sealed partial class FunctionCompiler
                     throw Invalid("type mismatch");
                 }
 
+                if (frame.Kind == FrameKind.TryTable && frame.Exception is not null)
+                {
+                    EndTryTable(frame);
+                }
+
                 if (frame.Live)
                 {
                     if (frame.Kind == FrameKind.If)
@@ -726,7 +790,7 @@ internal sealed partial class FunctionCompiler
                 if (emit)
                 {
                     CopyToLabel(target, top);
-                    IL.Emit(OpCodes.Br, target.Label);
+                    Jump(target);
                 }
 
                 SetUnreachable();
@@ -752,7 +816,7 @@ internal sealed partial class FunctionCompiler
                     Load(conditionHeight, I32);
                     IL.Emit(OpCodes.Brfalse, skip);
                     CopyToLabel(target, top);
-                    IL.Emit(OpCodes.Br, target.Label);
+                    Jump(target);
                     IL.MarkLabel(skip);
                 }
 
@@ -816,7 +880,7 @@ internal sealed partial class FunctionCompiler
                         IL.MarkLabel(label);
                         var target = Target(depth);
                         CopyToLabel(target, top);
-                        IL.Emit(OpCodes.Br, target.Label);
+                        Jump(target);
                     }
                 }
 
@@ -833,7 +897,7 @@ internal sealed partial class FunctionCompiler
                 if (emit)
                 {
                     CopyToLabel(target, top);
-                    IL.Emit(OpCodes.Br, target.Label);
+                    Jump(target);
                 }
 
                 SetUnreachable();
@@ -892,8 +956,30 @@ internal sealed partial class FunctionCompiler
                 break;
             }
 
-            case 0x06 or 0x07 or 0x08 or 0x09 or 0x0A or 0x18 or 0x19 or 0x1F:
-                throw WasmReader.Unsupported("exception handling", _offset);
+            case 0x08:
+                Throw(_reader.U32());
+                break;
+            case 0x0A:
+            {
+                var emit = Emitting;
+                var height = _stack.Count - 1;
+                Pop(ExnRef);
+                if (emit)
+                {
+                    Load(height, ExnRef);
+                    Call(nameof(Ops.ThrowRef));
+                }
+
+                SetUnreachable();
+                break;
+            }
+
+            case 0x1F:
+                TryTable();
+                break;
+            case 0x06 or 0x07 or 0x09 or 0x18 or 0x19:
+                // The legacy form (try, catch, rethrow, delegate, catch_all), which WebAssembly 3.0 replaced with try_table.
+                throw WasmReader.Unsupported("legacy exception handling", _offset);
             case 0x12:
             {
                 var index = _reader.U32();
@@ -985,7 +1071,7 @@ internal sealed partial class FunctionCompiler
                     Load(height, WasmValueType.FuncRef);
                     IL.Emit(OpCodes.Brtrue, skip);
                     CopyToLabel(target, top);
-                    IL.Emit(OpCodes.Br, target.Label);
+                    Jump(target);
                     IL.MarkLabel(skip);
                 }
 
@@ -1026,7 +1112,7 @@ internal sealed partial class FunctionCompiler
                     Load(height, WasmValueType.FuncRef);
                     IL.Emit(OpCodes.Brfalse, skip);
                     CopyToLabel(target, height + 1);
-                    IL.Emit(OpCodes.Br, target.Label);
+                    Jump(target);
                     IL.MarkLabel(skip);
                 }
 
@@ -1044,7 +1130,8 @@ internal sealed partial class FunctionCompiler
                 Gc();
                 break;
             case 0xFD:
-                throw WasmReader.Unsupported("SIMD", _offset);
+                Simd();
+                break;
             case 0xFE:
                 throw WasmReader.Unsupported("threads (atomics)", _offset);
 
@@ -1275,6 +1362,159 @@ internal sealed partial class FunctionCompiler
         }
     }
 
+    // Exception handling.
+
+    private WasmTagType TagType(uint index) =>
+        index < _module.Tags.Count ? _module.Tags[(int)index] : throw Invalid($"unknown tag {index}");
+
+    private void Throw(uint tag)
+    {
+        var parameters = TagType(tag).Type.Parameters;
+        var emit = Emitting;
+        var baseHeight = _stack.Count - parameters.Count;
+        for (var i = parameters.Count - 1; i >= 0; i--)
+        {
+            Pop(parameters[i]);
+        }
+
+        if (emit)
+        {
+            LoadInstanceAnd(tag);
+            IL.Emit(OpCodes.Ldc_I4, parameters.Count);
+            IL.Emit(OpCodes.Newarr, typeof(object));
+            for (var i = 0; i < parameters.Count; i++)
+            {
+                IL.Emit(OpCodes.Dup);
+                IL.Emit(OpCodes.Ldc_I4, i);
+                Load(baseHeight + i, parameters[i]);
+                var clr = Values.ClrType(parameters[i]);
+                if (clr.IsValueType)
+                {
+                    IL.Emit(OpCodes.Box, clr);
+                }
+
+                IL.Emit(OpCodes.Stelem_Ref);
+            }
+
+            Call(nameof(Ops.Throw));
+        }
+
+        SetUnreachable();
+    }
+
+    /// <summary>
+    /// try_table: the body runs in a CLR try region that catches <see cref="WasmTagException"/> only (traps and host
+    /// exceptions pass); its handler leaves to a dispatch after the region that restores the call depth, tests the clauses
+    /// in order, copies the payload (and the exception for the _ref clauses) into the target's slots and branches there,
+    /// or throws the exception again. A try_table without clauses is a block.
+    /// </summary>
+    private void TryTable()
+    {
+        var (parameters, results) = BlockType();
+        var count = _reader.U32();
+        var clauses = new List<CatchClause>();
+        for (var i = 0u; i < count; i++)
+        {
+            var kindOffset = _reader.Position;
+            var kind = _reader.Byte();
+            if (kind > 3)
+            {
+                throw WasmReader.Malformed("malformed catch clause", kindOffset);
+            }
+
+            var clause = (CatchKind)kind;
+            var tag = clause is CatchKind.Catch or CatchKind.CatchRef ? _reader.U32() : 0u;
+            // The labels of the clauses are those around the try_table, not its own.
+            var target = Target(_reader.U32());
+            WasmValueType[] payload = clause is CatchKind.Catch or CatchKind.CatchRef ? [.. TagType(tag).Type.Parameters] : [];
+            WasmValueType[] carried = clause is CatchKind.CatchRef or CatchKind.CatchAllRef ? [.. payload, NonNullExnRef] : payload;
+            var label = target.LabelTypes;
+            if (label.Length != carried.Length || carried.Where((t, j) => !Matches(t, label[j])).Any())
+            {
+                throw Invalid("type mismatch");
+            }
+
+            clauses.Add(new CatchClause(clause, tag, target));
+        }
+
+        var frame = PushFrame(FrameKind.TryTable, parameters, results);
+        if (!frame.Live || clauses.Count == 0)
+        {
+            return;
+        }
+
+        frame.Clauses = [.. clauses];
+        frame.Exception = IL.DeclareLocal(typeof(WasmTagException));
+        frame.SavedDepth = IL.DeclareLocal(typeof(int));
+        Call("get_Depth");
+        IL.Emit(OpCodes.Stloc, frame.SavedDepth);
+        IL.BeginExceptionBlock();
+        _tryLevel++;
+    }
+
+    private void EndTryTable(Frame frame)
+    {
+        var dispatch = IL.DefineLabel();
+        IL.Emit(OpCodes.Leave, frame.Label);
+        IL.BeginCatchBlock(typeof(WasmTagException));
+        IL.Emit(OpCodes.Stloc, frame.Exception!);
+        IL.Emit(OpCodes.Leave, dispatch);
+        IL.EndExceptionBlock();
+        _tryLevel--;
+
+        IL.MarkLabel(dispatch);
+        // The frames the exception unwound did not run their epilogues.
+        IL.Emit(OpCodes.Ldloc, frame.SavedDepth!);
+        Call("set_Depth");
+        foreach (var clause in frame.Clauses)
+        {
+            var next = IL.DefineLabel();
+            var target = clause.Target;
+            var label = target.LabelTypes;
+            var payloadCount = 0;
+            if (clause.Kind is CatchKind.Catch or CatchKind.CatchRef)
+            {
+                IL.Emit(OpCodes.Ldloc, frame.Exception!);
+                IL.Emit(OpCodes.Callvirt, ExceptionTagGetter);
+                LoadElement(TagsField, clause.Tag);
+                IL.Emit(OpCodes.Bne_Un, next);
+                payloadCount = _module.Tags[(int)clause.Tag].Type.Parameters.Count;
+                if (payloadCount > 0)
+                {
+                    _payload ??= IL.DeclareLocal(typeof(object[]));
+                    IL.Emit(OpCodes.Ldloc, frame.Exception!);
+                    Call(nameof(Ops.CatchPayload));
+                    IL.Emit(OpCodes.Stloc, _payload);
+                    for (var i = 0; i < payloadCount; i++)
+                    {
+                        IL.Emit(OpCodes.Ldloc, _payload);
+                        IL.Emit(OpCodes.Ldc_I4, i);
+                        IL.Emit(OpCodes.Ldelem_Ref);
+                        var clr = Values.ClrType(label[i]);
+                        if (clr.IsValueType)
+                        {
+                            IL.Emit(OpCodes.Unbox_Any, clr);
+                        }
+
+                        Store(target.Height + i, label[i]);
+                    }
+                }
+            }
+
+            if (clause.Kind is CatchKind.CatchRef or CatchKind.CatchAllRef)
+            {
+                IL.Emit(OpCodes.Ldloc, frame.Exception!);
+                Store(target.Height + payloadCount, label[payloadCount]);
+            }
+
+            Jump(target);
+            IL.MarkLabel(next);
+        }
+
+        IL.Emit(OpCodes.Ldloc, frame.Exception!);
+        IL.Emit(OpCodes.Throw);
+    }
+
     private void Select(WasmValueType? declared)
     {
         var emit = Emitting;
@@ -1291,7 +1531,7 @@ internal sealed partial class FunctionCompiler
         {
             var second = PopAny();
             var first = PopAny();
-            if (first is { IsReference: true } || second is { IsReference: true } || first is { Kind: WasmValueKind.V128 })
+            if (first is { IsReference: true } || second is { IsReference: true })
             {
                 throw Invalid("type mismatch");
             }

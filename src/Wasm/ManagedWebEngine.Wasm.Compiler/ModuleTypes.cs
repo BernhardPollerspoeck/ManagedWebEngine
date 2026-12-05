@@ -17,7 +17,7 @@ internal readonly record struct FieldType(WasmValueType Type, byte Packed, bool 
     /// <summary>The type the field is read as and written from: i32 for a packed field.</summary>
     public WasmValueType Unpacked => Packed == 0 ? Type : WasmValueType.I32;
 
-    /// <summary>The bytes of a numeric field (packed 1 or 2, i32/f32 4, i64/f64 8); 0 for a reference.</summary>
+    /// <summary>The bytes of a numeric field (packed 1 or 2, i32/f32 4, i64/f64 8, v128 16); 0 for a reference.</summary>
     public int Size => Packed switch
     {
         8 => 1,
@@ -26,6 +26,7 @@ internal readonly record struct FieldType(WasmValueType Type, byte Packed, bool 
         {
             WasmValueKind.I32 or WasmValueKind.F32 => 4,
             WasmValueKind.I64 or WasmValueKind.F64 => 8,
+            WasmValueKind.V128 => 16,
             _ => 0,
         },
     };
@@ -149,7 +150,7 @@ internal static class ModuleTypes
             var definition = definitions[i];
             if (definition.SuperType >= i)
             {
-                throw WasmReader.Invalid("unknown type", -1);
+                throw WasmReader.Invalid(definition.SuperType < rtts.Length ? "forward use of type" : "unknown type", -1);
             }
 
             rtts[i] = new Rtt(keys[i], definition.Kind, definition.Fields, definition.SuperType >= 0 ? rtts[definition.SuperType] : null);
@@ -162,7 +163,7 @@ internal static class ModuleTypes
             var definition = definitions[i];
             if (definition.SuperType >= 0 && !SubtypeDeclarationMatches(module, definition, definitions[definition.SuperType]))
             {
-                throw WasmReader.Invalid($"sub type {i} does not match super type {definition.SuperType}", -1);
+                throw WasmReader.Invalid("sub type", -1);
             }
         }
     }

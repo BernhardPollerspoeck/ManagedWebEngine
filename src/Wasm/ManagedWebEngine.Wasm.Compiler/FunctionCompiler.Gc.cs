@@ -37,7 +37,7 @@ internal sealed partial class FunctionCompiler
     private FieldType MutableElement(uint index)
     {
         var element = DefinitionOf(index, CompositeKind.Array).Fields[0];
-        return element.Mutable ? element : throw Invalid("array is immutable");
+        return element.Mutable ? element : throw Invalid("immutable array");
     }
 
     /// <summary>A reference type of a cast: its heap type must exist; the operand must be in the same hierarchy.</summary>
@@ -163,7 +163,7 @@ internal sealed partial class FunctionCompiler
                 var field = fields[fieldIndex];
                 if (!field.Mutable)
                 {
-                    throw Invalid("field is immutable");
+                    throw Invalid("immutable field");
                 }
 
                 var offset = _module.Rtts[index].Offsets[fieldIndex];
@@ -317,7 +317,7 @@ internal sealed partial class FunctionCompiler
                 var from = DefinitionOf(source, CompositeKind.Array).Fields[0];
                 if (from.Packed != to.Packed || (to.Packed == 0 && !ModuleTypes.Matches(_module, from.Type, to.Type)))
                 {
-                    throw Invalid("type mismatch");
+                    throw Invalid("array types do not match");
                 }
 
                 Op([RefTo(destination, true), I32, RefTo(source, true), I32, I32], null, null, () => Call(nameof(Ops.ArrayCopy)));
@@ -458,7 +458,7 @@ internal sealed partial class FunctionCompiler
             Call(nameof(Ops.RefTest));
             IL.Emit(fail ? OpCodes.Brtrue : OpCodes.Brfalse, skip);
             CopyToLabel(target, height + 1);
-            IL.Emit(OpCodes.Br, target.Label);
+            Jump(target);
             IL.MarkLabel(skip);
         }
     }

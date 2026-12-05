@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Benchmarks.Speedometer\ManagedWebEngine.Benchmarks.Speedometer.csproj" />
+  </ItemGroup>
+</Project>

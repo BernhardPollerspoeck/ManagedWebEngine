@@ -15,6 +15,7 @@ internal sealed class Instance(CompiledModule module, WasmInterrupt interrupt) :
     internal object?[][] Elements = [];
     /// <summary>The run-time types of the module's types by type index (<see cref="ModuleInfo.Rtts"/>), for allocations, casts and call_indirect.</summary>
     internal Rtt[] Rtts = [];
+    internal IWasmTag[] Tags = [];
 
     public IWasmModule Module => module;
 
