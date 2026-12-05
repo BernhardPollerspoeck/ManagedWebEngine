@@ -43,6 +43,29 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Classic_scripts_see_themselves_as_currentScript_and_the_ready_state_follows_the_phases()
+    {
+        // Blazor's blazor.webassembly.js starts only when document.currentScript is set (#1258).
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <script id="inline">console.log('inline ' + document.currentScript.id + ' ' + document.readyState)</script>
+                <script id="external" src="external.js"></script>
+                <script type="module">console.log('module ' + document.currentScript)</script>
+                <script>
+                document.addEventListener('readystatechange', () => console.log('state ' + document.readyState + ' ' + document.currentScript));
+                </script>
+                """),
+            ["external.js"] = Js("console.log('external ' + document.currentScript.getAttribute('src'))"),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is ConsoleMessage { Text: "state complete null" });
+
+        Assert.Equal(["inline inline loading", "external external.js", "module null", "state interactive null", "state complete null"],
+            Texts(messages));
+    }
+
+    [Fact]
     public async Task Syntax_and_runtime_errors_are_console_errors_and_later_scripts_still_run()
     {
         var site = new Site
@@ -97,6 +120,242 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
         Assert.Equal(["sync", "microtask", "timeout 0", "microtask in timeout", "interval 1", "interval 2", "timeout 300"],
             Texts(messages));
         Assert.Empty(Texts(later));
+    }
+
+    [Fact]
+    public async Task Async_functions_resume_in_the_branch_they_took_when_the_test_changed_before_the_await()
+    {
+        // Jint 4.6.2 evaluates these tests again when it resumes after an await (#1258); the realm rewrites async functions.
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <script>
+                const g = {};
+                async function ifElse() { if (g.a) console.log('if WRONG'); else { g.a = true; await null; console.log('if ok'); } }
+                async function elseIf() { if (g.b === 1) console.log('else-if WRONG'); else if ((g.b = 1) /* ) */) { await null; console.log('else-if ok'); } }
+                async function loop() { let n = 0; while (!g.c) { n++; g.c = true; await null; } console.log('while ' + n); }
+                async function choose() { g.d = 1; switch (g.d) { case 1: g.d = 2; await null; console.log('switch ok'); break; case 2: console.log('switch WRONG'); } }
+                async function conditional() { g.e = false; const v = g.e ? 'WRONG' : (g.e = true, await null, 'ok'); console.log('conditional ' + v); }
+                async function logical() { g.f = 0; const v = (g.f++, g.f === 1) && await 'ok'; console.log('logical ' + v + ' ' + g.f); }
+                async function nested() { g.i = 0; const v = (g.i++ === 0 && await true) ? (g.i++, await 'ok') : 'WRONG'; console.log('nested ' + v + ' ' + g.i); }
+                const arrow = async () => (g.h ? 'WRONG' : (g.h = true, await null, 'ok'));
+                (async () => {
+                  await ifElse(); await elseIf(); await loop(); await choose(); await conditional(); await logical(); await nested();
+                  console.log('arrow ' + await arrow());
+                })();
+                </script>
+                <script type="module">
+                let flag = false;
+                async function inModule() { if (flag) console.log('module WRONG'); else { flag = true; await null; console.log('module ok'); } }
+                await inModule();
+                console.log('done');
+                </script>
+                """),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is ConsoleMessage { Text: "done" });
+
+        Assert.Equal(["if ok", "else-if ok", "while 1", "switch ok", "conditional ok", "logical ok 1", "nested ok 2", "arrow ok", "module ok", "done"],
+            Texts(messages));
+    }
+
+    [Fact]
+    public async Task Focus_and_blur_move_the_engines_focus_and_activeElement_follows()
+    {
+        // Blazor focuses the heading after each navigation (tabIndex = -1, then focus(); #1258).
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <a id="i" href="#x">a</a><div id="b" tabindex="0">b</div><h1 id="h">x</h1>
+                <script>
+                const i = document.getElementById('i'), b = document.getElementById('b'), h = document.getElementById('h');
+                i.addEventListener('focus', () => console.log('focus i'));
+                i.addEventListener('blur', () => console.log('blur i'));
+                console.log(document.activeElement === document.body, i.tabIndex, b.tabIndex, h.tabIndex);
+                i.focus();
+                console.log(document.activeElement.id);
+                h.focus();
+                console.log(document.activeElement.id);
+                h.tabIndex = -1;
+                h.focus();
+                console.log(document.activeElement.id + ' ' + h.getAttribute('tabindex') + ' ' + h.tabIndex);
+                h.blur();
+                b.blur();
+                console.log(document.activeElement === document.body);
+                console.log('done');
+                </script>
+                """),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is ConsoleMessage { Text: "done" });
+
+        Assert.Equal(["true 0 0 -1", "focus i", "i", "i", "blur i", "h -1 -1", "true", "done"], Texts(messages));
+    }
+
+    [Fact]
+    public async Task Readable_streams_and_the_body_stream_of_a_fetched_response()
+    {
+        // .NET's HttpClient reads fetch responses through response.body.getReader() (#1258).
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <script>
+                (async () => {
+                  let n = 0;
+                  const counted = new ReadableStream({ pull(c) { n++; if (n <= 2) c.enqueue('chunk' + n); else c.close(); } });
+                  const reader = counted.getReader();
+                  const seen = [];
+                  for (;;) { const r = await reader.read(); if (r.done) break; seen.push(r.value); }
+                  await reader.closed;
+                  console.log(seen.join(',') + ' ' + counted.locked + ' ' + typeof ReadableStream);
+                  const failing = new ReadableStream({ start(c) { c.error(new TypeError('broken')); } });
+                  try { await failing.getReader().read(); } catch (e) { console.log('error ' + e.message); }
+                  const response = await fetch('data.json');
+                  const body = response.body;
+                  console.log((body instanceof ReadableStream) + ' ' + response.bodyUsed + ' ' + (response.body === body));
+                  const bodyReader = body.getReader();
+                  const parts = [];
+                  for (;;) { const r = await bodyReader.read(); if (r.done) break; parts.push(new TextDecoder().decode(r.value)); }
+                  console.log(parts.join('') + ' ' + response.bodyUsed);
+                  try { await response.text(); } catch (e) { console.log(e.name); }
+                  console.log(new Response(null).body + ' ' + await new Response('x').clone().text());
+                  console.log('done');
+                })().catch((e) => { console.log('failed ' + e + ' ' + e.stack); console.log('done'); });
+                </script>
+                """),
+            ["data.json"] = new Resource("{\"a\":1}"u8.ToArray(), "application/json"),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is ConsoleMessage { Text: "done" });
+
+        Assert.Equal(["chunk1,chunk2 true function", "error broken", "true false true", "{\"a\":1} true", "TypeError", "null x", "done"],
+            Texts(messages));
+    }
+
+    [Fact]
+    public async Task A_generator_that_delegates_to_itself_ends()
+    {
+        // Jint 4.6.2 restarts the loop of a generator that yield*s to itself after it resumes; the temporary rewrite (#1258).
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <script>
+                const tree = { v: 'root', c: [{ v: 'a', c: [] }, { v: 'b', c: [{ v: 'b1', c: [] }] }] };
+                function* walk(n) { for (const x of n.c) yield* walk(x); yield n.v; }
+                function take(iterable) { const out = []; for (const v of iterable) { out.push(v); if (out.length > 8) break; } return out.join(','); }
+                console.log(take(walk(tree)));
+                const nested = function* inner(n) { for (const x of n.c) { yield* inner(x); } yield n.v; };
+                console.log(take(nested(tree)) + ' ' + String(walk).includes('for(const __mweYield'));
+                function* other() { yield* [1, 2]; return yield 3; }
+                console.log(take(other()));
+                console.log('done');
+                </script>
+                """),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is ConsoleMessage { Text: "done" });
+
+        Assert.Equal(["a,b1,b,root", "a,b1,b,root true", "1,2,3", "done"], Texts(messages));
+    }
+
+    [Fact]
+    public async Task Atob_and_btoa_convert_latin1_strings_with_forgiving_base64()
+    {
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <script>
+                function fails(f) { try { f(); return 'no error'; } catch (e) { return e.name; } }
+                console.log(btoa('Hello, ÿ!'));
+                console.log(atob(' SGVs bG8s IP8h ') + '|' + atob('YQ') + '|' + atob('YQ==') + '|' + atob(''));
+                console.log(fails(() => btoa('Ā')) + ' ' + fails(() => atob('YQ=')) + ' ' + fails(() => atob('a')) + ' ' + fails(() => atob('Y*Q=')));
+                console.log('done');
+                </script>
+                """),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is ConsoleMessage { Text: "done" });
+
+        Assert.Equal(["SGVsbG8sIP8h", "Hello, ÿ!|a|a|", "InvalidCharacterError InvalidCharacterError InvalidCharacterError InvalidCharacterError", "done"],
+            Texts(messages));
+    }
+
+    [Fact]
+    public async Task Bound_functions_are_event_listeners_and_timer_handlers()
+    {
+        // Blazor's event delegator listens with a bound function (#1258).
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <script>
+                const owner = { name: 'owner', on(e) { console.log('listener ' + this.name + ' ' + e.type); },
+                                tick(x) { console.log('timer ' + this.name + ' ' + x); console.log('done'); } };
+                document.addEventListener('ping', owner.on.bind(owner));
+                document.dispatchEvent(new Event('ping'));
+                setTimeout(owner.tick.bind(owner), 0, 7);
+                </script>
+                """),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is ConsoleMessage { Text: "done" });
+
+        Assert.Equal(["listener owner ping", "timer owner 7", "done"], Texts(messages));
+    }
+
+    [Fact]
+    public async Task TextEncoder_encodeInto_writes_the_whole_code_points_that_fit()
+    {
+        // The .NET WebAssembly runtime's jiterpreter writes its names with encodeInto (#1258).
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <script>
+                const encoder = new TextEncoder();
+                const show = (r, a) => r.read + ' ' + r.written + ' ' + Array.from(a).join(',');
+                let a = new Uint8Array(8);
+                console.log(show(encoder.encodeInto('hi', a), a));
+                a = new Uint8Array(4);
+                console.log(show(encoder.encodeInto('aé€', a), a));
+                a = new Uint8Array(4);
+                console.log(show(encoder.encodeInto('😀x', a), a) + ' | ' + show(encoder.encodeInto('x😀', new Uint8Array(3)), new Uint8Array(0)));
+                try { encoder.encodeInto('a', []); } catch (e) { console.log(e.name); }
+                console.log('done');
+                </script>
+                """),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is ConsoleMessage { Text: "done" });
+
+        Assert.Equal(["2 2 104,105,0,0,0,0,0,0", "2 3 97,195,169,0", "2 4 240,159,152,128 | 1 1 ", "TypeError", "done"],
+            Texts(messages));
+    }
+
+    [Fact]
+    public async Task Function_to_string_returns_the_source_text_of_script_and_module_functions()
+    {
+        // The .NET WebAssembly runtime finds its imports by the text of emscripten's placeholders (#1258).
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <script>
+                function placeholder(){return{runtime_idx:16}}
+                console.log(placeholder.toString());
+                console.log(String(x => x * 2) + ' | ' + ({ m(a) { return a; } }).m.toString());
+                console.log(Math.max.toString());
+                </script>
+                <script type="module">
+                import { f } from './m.js';
+                console.log(f.toString());
+                console.log('done');
+                </script>
+                """),
+            ["m.js"] = Js("export function f(a, b) { return a + b; }"),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is ConsoleMessage { Text: "done" });
+
+        Assert.Equal(["function placeholder(){return{runtime_idx:16}}", "x => x * 2 | m(a) { return a; }", "function max() { [native code] }",
+            "function f(a, b) { return a + b; }", "done"], Texts(messages));
     }
 
     [Fact]
@@ -330,7 +589,7 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
         var messages = new List<EngineMessage>();
         await foreach (var message in _connection.ReadMessagesAsync(timeout.Token))
         {
-            Assert.IsNotType<EngineFault>(message);
+            Assert.False(message is EngineFault, message.ToString());
             messages.Add(message);
             await AcknowledgeAsync(message);
             if (until(message))

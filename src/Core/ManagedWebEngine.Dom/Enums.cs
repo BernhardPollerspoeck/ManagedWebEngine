@@ -16,6 +16,9 @@ public enum NodeType : ushort
 /// <summary>The document's mode, set by the parser.</summary>
 public enum DocumentMode : byte { NoQuirks, LimitedQuirks, Quirks }
 
+/// <summary>The document's readiness (HTML "current document readiness"); document.readyState gives it in lower case.</summary>
+public enum DocumentReadyState : byte { Loading, Interactive, Complete }
+
 /// <summary>Invalidation state of a node (design section 2.6).</summary>
 [Flags]
 public enum NodeFlags : ushort

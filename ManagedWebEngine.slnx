@@ -73,9 +73,11 @@
     <Project Path="src/Hosts/ManagedWebEngine.Host.DevTools.Core/ManagedWebEngine.Host.DevTools.Core.csproj" />
     <Project Path="src/Hosts/ManagedWebEngine.Host.Demo/ManagedWebEngine.Host.Demo.csproj" />
     <Project Path="src/Hosts/ManagedWebEngine.Host.Wpf.Demo/ManagedWebEngine.Host.Wpf.Demo.csproj" />
+    <Project Path="src/Hosts/ManagedWebEngine.Host.Wpf.DevTools/ManagedWebEngine.Host.Wpf.DevTools.csproj" />
     <Project Path="src/Hosts/ManagedWebEngine.Host.Web/ManagedWebEngine.Host.Web.csproj" />
     <Project Path="src/Hosts/ManagedWebEngine.Host.WinForms/ManagedWebEngine.Host.WinForms.csproj" />
     <Project Path="src/Hosts/ManagedWebEngine.Host.WinForms.Demo/ManagedWebEngine.Host.WinForms.Demo.csproj" />
+    <Project Path="src/Hosts/ManagedWebEngine.Host.WinForms.DevTools/ManagedWebEngine.Host.WinForms.DevTools.csproj" />
   </Folder>
   <Folder Name="/src/Process/">
     <Project Path="src/Process/ManagedWebEngine.Ipc/ManagedWebEngine.Ipc.csproj" />
@@ -132,10 +134,12 @@
     <Project Path="tests/ManagedWebEngine.Host.DevTools.Core.Tests/ManagedWebEngine.Host.DevTools.Core.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Host.Demo.Tests/ManagedWebEngine.Host.Demo.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Host.Wpf.Tests/ManagedWebEngine.Host.Wpf.Tests.csproj" />
+    <Project Path="tests/ManagedWebEngine.Host.Wpf.DevTools.Tests/ManagedWebEngine.Host.Wpf.DevTools.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Cdp.Tests/ManagedWebEngine.Cdp.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Mcp.Tests/ManagedWebEngine.Mcp.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Host.Web.Tests/ManagedWebEngine.Host.Web.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Host.WinForms.Tests/ManagedWebEngine.Host.WinForms.Tests.csproj" />
+    <Project Path="tests/ManagedWebEngine.Host.WinForms.DevTools.Tests/ManagedWebEngine.Host.WinForms.DevTools.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Wasm.Compiler.Tests/ManagedWebEngine.Wasm.Compiler.Tests.csproj" />
   </Folder>
   <Folder Name="/Solution Items/">

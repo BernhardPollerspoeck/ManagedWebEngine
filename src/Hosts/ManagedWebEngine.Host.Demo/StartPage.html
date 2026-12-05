@@ -25,6 +25,10 @@ a { color: #2563eb; }
 <li><a href="https://example.com/">example.com</a></li>
 <li><a href="http://info.cern.ch/hypertext/WWW/TheProject.html">The World Wide Web project</a></li>
 </ul>
+<h2>Try Blazor WebAssembly</h2>
+<ul>
+<li><a href="http://127.0.0.1:5258/">Blazor sample</a>: the Blazor WebAssembly template app (Home, Counter, Weather), .NET running as WebAssembly in the engine (it takes about 10 to 15 seconds to start). Serve a published copy first, from the repository: <code>dotnet publish tests/fixtures/BlazorSample -c Release -o artifacts/blazor-sample</code>, then <code>python3 -m http.server 5258 --bind 127.0.0.1 --directory artifacts/blazor-sample/wwwroot</code></li>
+</ul>
 <h2>Try WebGPU</h2>
 <ul>
 <li><a href="WebGpuSample.html">WebGPU sample</a>: a rotating cube and a compute shader (needs a Vulkan driver, or GL as fallback)</li>

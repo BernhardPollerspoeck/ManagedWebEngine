@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using ManagedWebEngine.Host;
+using ManagedWebEngine.Script;
 using ManagedWebEngine.Wasm.Text;
 
 namespace ManagedWebEngine.Host.Headless.Tests;
@@ -127,9 +128,11 @@ public sealed class WasmTests
               setTimeout(() => console.log('wasm result still running'), 0);
               instance.exports.spin();
             }, 0);
-            """, until: text => text.StartsWith("wasm result", StringComparison.Ordinal));
+            """, until: text => text.StartsWith("wasm result", StringComparison.Ordinal),
+            // The default of a WebAssembly call is 30 s (#1258); the test's own wait is 30 s.
+            limits: ScriptLimits.Default with { WasmCallTimeout = TimeSpan.FromSeconds(5) });
 
-        Assert.Contains(console, line => line.Contains("time limit", StringComparison.Ordinal));
+        Assert.Contains(console, line => line.Contains("WebAssembly code ran longer than the time limit", StringComparison.Ordinal));
         Assert.Contains("wasm result still running", console);
     }
 
@@ -162,7 +165,7 @@ public sealed class WasmTests
     /// until one that <paramref name="until"/> accepts (by default the first "wasm result" line) or an uncaught error.
     /// </summary>
     private static async Task<List<string>> RunPage(string body, Func<string, bool>? until = null, string? csp = null,
-        byte[]? module = null)
+        byte[]? module = null, ScriptLimits? limits = null)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var page = $$"""
@@ -188,7 +191,7 @@ public sealed class WasmTests
         });
         until ??= text => text.StartsWith("wasm result", StringComparison.Ordinal);
 
-        await using var connection = HeadlessEngine.Start();
+        await using var connection = HeadlessEngine.Start(scriptLimits: limits);
         var id = new PageId(1);
         await connection.SendAsync(new CreatePage(id, 320, 200, 1), cancellationToken);
         await connection.SendAsync(new Navigate(id, new NavigationId(1), server.Url("/index.html")), cancellationToken);

@@ -4,9 +4,14 @@
 # On a ticket branch (HUAIBRIDGE_TEST_SCOPE=ticket with HUAIBRIDGE_CHANGED_FILES, optionally HUAIBRIDGE_TEST_NARROW=1) it
 # runs only the part of the suite the changed paths reach (tests/test-scope.sh) and names the test classes that ran in
 # <results>/partial-run.txt.
-# Usage: tests/run-autotest.sh [--test262] [--wpt-testharness-all] [--speedometer] [results-folder]   (default: artifacts/autotest)
+# Usage: tests/run-autotest.sh [--test262] [--wpt-all] [--wpt-testharness-all] [--speedometer] [results-folder]   (default: artifacts/autotest)
 #   --test262              also runs the test262 suite against the script engine (long; the nightly workflow uses it).
-#   --wpt-testharness-all  runs every vendored WPT testharness.js page instead of the dom/events subset (long; nightly).
+#   --wpt-all              runs every WPT reftest, the dom/events testharness.js pages (both against their baselines) and
+#                          Acid2, whatever changed (about 13 minutes on two cores; nightly, and a ticket that moves a WPT
+#                          pass count to update the baselines). Without it the WPT runs take only the WPT directories the
+#                          changed paths touch (tests/test-scope.sh, #1282).
+#   --wpt-testharness-all  runs every vendored WPT testharness.js page instead of the dom/events subset (long; nightly);
+#                          implies --wpt-all.
 #   --speedometer          also runs Speedometer 3 in the engine and in Playwright's Chromium (long; nightly).
 # Exit code 0 means every test passed; any failing test, a failed build or a rendered reference page that differs from
 # its committed reference image makes it non-zero.
@@ -14,12 +19,14 @@ set -uo pipefail
 
 cd "$(dirname "$0")/.."
 run_test262=0
+wpt_all=0
 testharness_all=0
 run_speedometer=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --test262) run_test262=1; shift ;;
-    --wpt-testharness-all) testharness_all=1; shift ;;
+    --wpt-all) wpt_all=1; shift ;;
+    --wpt-testharness-all) testharness_all=1; wpt_all=1; shift ;;
     --speedometer) run_speedometer=1; shift ;;
     *) break ;;
   esac
@@ -35,6 +42,12 @@ phase_end() { phases+=("$phase_name|$(($(date +%s) - phase_started))"); }
 
 # shellcheck source=tests/test-scope.sh
 source tests/test-scope.sh
+# --wpt-all: every WPT reftest and the default testharness.js pages against their baselines, and Acid2.
+if [ "$wpt_all" -eq 1 ]; then
+  run_wpt=1
+  run_acid2=1
+  wpt_prefixes=()
+fi
 # The projects to build and test: the whole solution in a full run; on a ticket branch a solution of its own with the
 # selected test projects, the headless host and the runners of the steps that run.
 to_root=$(realpath --relative-to="$results" .)
@@ -89,7 +102,8 @@ done
 phase_begin "Build (Release)"
 dotnet build "$solution" -c Release -v quiet 2>&1 | tee "$results/build.log"
 build_status=${PIPESTATUS[0]}
-# The Windows-only test projects (the WinForms web view, #1264) build here too; their tests run in the Windows CI job.
+# The Windows-only test projects (the WinForms web view, #1264; the WPF inspector, #1265; the WinForms inspector, #1266)
+# build here too; their tests run in the Windows CI job.
 for project in "${windows_tests_built[@]}"; do
   dotnet build "$project" -c Release -v quiet 2>&1 | tee -a "$results/build.log"
   if [ "${PIPESTATUS[0]}" -ne 0 ] && [ "$build_status" -eq 0 ]; then build_status=1; fi
@@ -97,6 +111,9 @@ done
 phase_end
 # Tests that render write their PNGs below this folder (<results>/screenshots/<feature>/<case>.png).
 export MANAGEDWEBENGINE_SCREENSHOTS="$(cd "$results/screenshots" && pwd)"
+# Tests that measure write Markdown table rows below this folder; report.md collects them (BlazorTests: blazor-*.md).
+mkdir -p "$results/reports"
+export MANAGEDWEBENGINE_REPORTS="$(cd "$results/reports" && pwd)"
 
 # The renderer's Windows sandbox (AppContainer, job object) and the Media Foundation media backend are tested in the
 # Windows CI job only: left out here by name.
@@ -414,14 +431,20 @@ report="$results/report.md"
   echo "## Scope"
   echo
   case "$scope_mode" in
-    full) echo "Full run ($scope_reason): every test project and every step." ;;
+    full) echo "Full run ($scope_reason): every test project and every step; the WPT runs $(if [ "$wpt_all" -eq 1 ]; then echo "for every WPT test (\`--wpt-all\`)"; else echo "only for the WPT directories the changed paths touch (changed paths from $changed_source: ${#changed_files[@]}; every WPT test runs nightly and with \`--wpt-all\`)"; fi)." ;;
     ticket) echo "Partial run on a ticket branch (\`HUAIBRIDGE_TEST_SCOPE=ticket\`, $scope_reason): the test projects and steps the changed paths reach (\`tests/test-scope.sh\`). The test classes that ran are listed in \`partial-run.txt\`." ;;
     narrow) echo "Narrow run on a ticket branch (\`HUAIBRIDGE_TEST_NARROW=1\`, $scope_reason): only the test projects and steps the changed paths reach directly (\`tests/test-scope.sh\`). The test classes that ran are listed in \`partial-run.txt\`." ;;
   esac
-  if [ "$scope_mode" != "full" ]; then
+  if [ "$scope_mode" = "full" ]; then
+    echo
+    echo "WPT reftests and testharness.js pages: $(if [ "$run_wpt" -eq 0 ]; then echo "left out (no changed path touches the WPT data or runner)"; elif [ ${#wpt_prefixes[@]} -gt 0 ]; then echo "only \`${wpt_prefixes[*]}\`"; else echo "every reftest and the default testharness.js pages"; fi)."
+  else
     echo
     echo "Test projects: ${#selected_tests[@]} of ${#all_test_projects[@]}$(for project in "${selected_tests[@]}"; do printf ', `%s`' "$(basename "$project" .csproj)"; done)."
     echo "html5lib: $([ "$run_html5lib" -eq 1 ] && echo ran || echo left out); WPT reftests and testharness.js pages: $(if [ "$run_wpt" -eq 0 ]; then echo left out; elif [ ${#wpt_prefixes[@]} -gt 0 ]; then echo "only \`${wpt_prefixes[*]}\`"; else echo ran; fi); Acid2: $([ "$run_acid2" -eq 1 ] && echo ran || echo left out); render step and comparison: $(if [ "$run_render" -eq 0 ]; then echo left out; elif [ ${#render_features[@]} -gt 0 ]; then echo "only \`${render_features[*]}\`"; else echo "every reference page"; fi)."
+    if [ ${#windows_builds_left_out[@]} -gt 0 ]; then
+      echo "Not built in this run (#1282): $(for project in "${windows_builds_left_out[@]}"; do printf '`%s` ' "$(basename "$project" .csproj)"; done | sed 's/ $//; s/ /, /g'), the Windows-only WPF and WinForms projects, because no changed path lies in their own folders; the review package's full run builds them and the Windows CI job runs their tests."
+    fi
   fi
   echo
   echo "## Times"
@@ -472,7 +495,7 @@ report="$results/report.md"
   elif [ "$wpt_status" = skipped ]; then
     echo "## WPT reftests"
     echo
-    echo "Left out in this partial run: the changed paths do not reach it (see \"Scope\")."
+    echo "Left out in this run: no changed path touches the WPT data or the WPT runner (see \"Scope\"). Every WPT test runs in the nightly workflow and with \`tests/run-autotest.sh --wpt-all\`."
   else
     echo "## WPT reftests"
     echo
@@ -484,13 +507,23 @@ report="$results/report.md"
   elif [ "$testharness_status" = skipped ]; then
     echo "## WPT testharness"
     echo
-    echo "Left out in this partial run: the changed paths do not reach it (see \"Scope\")."
+    echo "Left out in this run: no changed path touches the WPT data or the WPT runner (see \"Scope\"). Every WPT test runs in the nightly workflow and with \`tests/run-autotest.sh --wpt-all\`."
   else
     echo "## WPT testharness"
     echo
     echo "The WPT testharness.js pages did not run (exit code $testharness_status). See \`wpt-testharness.log\`."
   fi
   echo
+  if compgen -G "$results/reports/blazor-*.md" > /dev/null; then
+    echo "## Blazor WebAssembly"
+    echo
+    echo "The Blazor WebAssembly template app (\`tests/fixtures/BlazorSample\`, BlazorTests): seconds from the navigation to the rendered Home page and to an interactive Counter (its first click counted), on this machine."
+    echo
+    echo "| Engine | Home rendered | Counter interactive |"
+    echo "|---|---|---|"
+    cat "$results/reports"/blazor-*.md
+    echo
+  fi
   if [ "$wasmspec_status" -eq 0 ] && [ -f "$results/wasm-spec/report-section.md" ]; then
     cat "$results/wasm-spec/report-section.md"
   else
@@ -552,9 +585,16 @@ report="$results/report.md"
   if [[ " ${selected_tests[*]} " == *" $wpf_tests "* ]]; then
     echo "Left out by name: the project \`ManagedWebEngine.Host.Wpf.Tests\` (the WPF web view and sample window: control logic, input mapping with the IME, automation peers, the screenshot \`screenshots/wpf/start-page.png\`): WPF needs Windows. It is built here (\`EnableWindowsTargeting\`) but its tests run only in the Windows job of \`ci/github-actions/ci.yml\`."
   fi
-  if [ ${#windows_tests_built[@]} -gt 0 ]; then
-    echo "Left out by name: \`ManagedWebEngine.Host.WinForms.Tests\` (the WinForms web view and its sample window, #1264: input and IME mapping, the crash page, the accessible objects, the screenshot \`screenshots/winforms/start-page.png\`): WinForms needs the Windows desktop runtime. The control, the sample and the tests are built here (\`EnableWindowsTargeting\`); the tests run in the Windows job of \`ci/github-actions/ci.yml\`."
-  fi
+  for project in "${windows_tests_built[@]}"; do
+    case "$project" in
+      *ManagedWebEngine.Host.WinForms.Tests.csproj)
+        echo "Left out by name: \`ManagedWebEngine.Host.WinForms.Tests\` (the WinForms web view and its sample window, #1264: input and IME mapping, the crash page, the accessible objects, the screenshot \`screenshots/winforms/start-page.png\`): WinForms needs the Windows desktop runtime. The control, the sample and the tests are built here (\`EnableWindowsTargeting\`); the tests run in the Windows job of \`ci/github-actions/ci.yml\`." ;;
+      *ManagedWebEngine.Host.Wpf.DevTools.Tests.csproj)
+        echo "Left out by name: \`ManagedWebEngine.Host.Wpf.DevTools.Tests\` (the WPF inspector \`DevToolsView\` and its F12 dock in the WPF sample window, #1265: the Elements, Console, Network and Sources tabs against the scripted connection, the screenshots \`screenshots/wpf/inspector.png\`, \`inspector-console.png\`, \`inspector-network.png\` and \`inspector-sources.png\`): WPF needs Windows. The control, the sample and the tests are built here (\`EnableWindowsTargeting\`); the tests run in the Windows job of \`ci/github-actions/ci.yml\`." ;;
+      *ManagedWebEngine.Host.WinForms.DevTools.Tests.csproj)
+        echo "Left out by name: \`ManagedWebEngine.Host.WinForms.DevTools.Tests\` (the WinForms inspector \`DevToolsView\`, #1266: the Elements, Console, Network and Sources tabs in the scenarios of the Avalonia inspector's tests, the screenshots \`screenshots/winforms/inspector-elements.png\`, \`inspector-console.png\`, \`inspector-network.png\` and \`inspector-sources.png\`): WinForms needs the Windows desktop runtime. The inspector and its tests are built here (\`EnableWindowsTargeting\`); the tests run in the Windows job of \`ci/github-actions/ci.yml\`." ;;
+    esac
+  done
   echo "Left out by name: \`MediaFoundationBackendContractTests\` (Contracts.Tests): the Media Foundation media backend needs Windows (Media Foundation, Direct3D 11, the H.264 sink writer of its test video); it runs in the Windows job of \`ci/github-actions/ci.yml\`."
   if [ -n "$webgpu_adapter" ]; then
     echo "WebGPU: the GPU contract tests and the \`webgpu\` reference pages ran on the adapter \`$webgpu_adapter\`, found through $webgpu_driver."
@@ -566,7 +606,7 @@ report="$results/report.md"
     echo "Left out by name: \`WebGlIntegrationTests\` (skipped: clear, triangle, textured quad, depth test, read back pixels) and \`WebGl2IntegrationTests\` (skipped: VAO draw, uniform buffer, instanced draw, multiple render targets, 3D texture sample, transform feedback capture): this machine has no Mesa EGL and GLES (\`libEGL.so.1\`, \`libGLESv2.so.2\`; the agent container's image does not bring them), so WebGL is off and \`getContext('webgl')\` and \`getContext('webgl2')\` return null, also on the \`webgl\` and \`webgl2\` reference pages. The validation layer's unit tests run against a fake GL. The integration tests run in the Linux CI job (Mesa installed) and on ANGLE in the Windows CI job."
   fi
   echo "The test browser's client page (\`src/Hosts/ManagedWebEngine.Host.Web/wwwroot\`) is not screenshot-tested: the agent container has no browser. Its server is tested over the WebSocket, and the frames it sends go to \`screenshots/web-host/\`."
-  echo "Of the conformance suites html5lib tree-construction, the WPT reftests (with and without scripts), the WPT testharness.js pages of \`dom/events\`, the WebAssembly spec tests and Acid2 run here; test262 runs only with \`--test262\` and every WPT testharness.js page only with \`--wpt-testharness-all\` (both nightly), Acid3 (needs JavaScript) comes in its own ticket."
+  echo "Of the conformance suites html5lib tree-construction, the WebAssembly spec tests and Acid2 run here, the WPT reftests (with and without scripts) and testharness.js pages only for the WPT directories the changed paths touch (all reftests and the \`dom/events\` pages with \`--wpt-all\`, nightly); test262 runs only with \`--test262\` and every WPT testharness.js page only with \`--wpt-testharness-all\` (both nightly), Acid3 (needs JavaScript) comes in its own ticket."
   echo "Acid1 is not vendored: upstream it is the WPT visual test \`css/CSS2/css1/c5526c-display-000.xht\`, which has no reference to compare with, and \`css/CSS2/css1\` is not in the vendored subset."
   echo
   echo "## Rendered reference pages"

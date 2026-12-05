@@ -187,6 +187,16 @@ public sealed class DependencyRuleTests
         Assert.Empty(project.PackageReferences);
     }
 
+    // #1266: the WinForms inspector is a view over the DevTools core: Host.Abstractions and Host.DevTools.Core only, no package.
+    [Fact]
+    public void The_winforms_inspector_references_only_host_abstractions_and_the_devtools_core_and_no_package()
+    {
+        var project = Projects["ManagedWebEngine.Host.WinForms.DevTools"];
+
+        Assert.Equal(["ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.Host.DevTools.Core"], project.ProjectReferences.Order());
+        Assert.Empty(project.PackageReferences);
+    }
+
     // #1261: the host core is framework-neutral (Host.Abstractions only, no package); the raw Skia host adds only SkiaSharp.
     [Fact]
     public void The_host_core_references_only_host_abstractions_and_the_skia_host_only_the_core_and_skiasharp()

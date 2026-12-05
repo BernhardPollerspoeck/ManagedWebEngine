@@ -46,6 +46,48 @@ public sealed class DomBindingTests
     }
 
     [Fact]
+    public void BaseURI_is_the_document_url_or_the_first_base_element_with_an_href()
+    {
+        // Blazor's navigation manager reads document.baseURI (#1258).
+        var (log, _) = Run("""
+            const main = document.getElementById('main');
+            log(document.baseURI, main.baseURI, main.firstChild.firstChild.baseURI);
+            const empty = document.createElement('base');
+            document.head.appendChild(empty);
+            const base = document.createElement('base');
+            base.setAttribute('href', '/app/');
+            document.head.appendChild(base);
+            log(document.baseURI, main.baseURI, document.createElement('p').baseURI);
+            base.setAttribute('href', 'https://other.test/x/');
+            empty.setAttribute('href', 'sub/');
+            log(document.baseURI);
+            """);
+
+        Assert.Equal(
+        [
+            "https://dom.test/page.html https://dom.test/page.html https://dom.test/page.html",
+            "https://dom.test/app/ https://dom.test/app/ https://dom.test/app/",
+            "https://dom.test/sub/",
+        ], log);
+    }
+
+    [Fact]
+    public void Svg_elements_have_the_svg_interfaces()
+    {
+        // Blazor's link interception checks instanceof SVGAElement on every click (#1258).
+        var (log, _) = Run("""
+            const ns = 'http://www.w3.org/2000/svg';
+            const svg = document.createElementNS(ns, 'svg'), a = document.createElementNS(ns, 'a'), circle = document.createElementNS(ns, 'circle');
+            log(svg instanceof SVGSVGElement, svg instanceof SVGGraphicsElement, a instanceof SVGAElement, a instanceof SVGElement);
+            log(circle instanceof SVGElement, circle instanceof SVGAElement, circle instanceof HTMLElement, circle instanceof Element);
+            log(document.createElement('a') instanceof SVGAElement, document.querySelector('a') instanceof HTMLAnchorElement);
+            try { new SVGElement(); } catch (e) { log(e.name); }
+            """);
+
+        Assert.Equal(["true true true true", "true false false true", "false true", "TypeError"], log);
+    }
+
+    [Fact]
     public void Create_methods_make_nodes_of_the_right_interfaces()
     {
         var (log, _) = Run("""

@@ -699,14 +699,15 @@ internal sealed partial class DomBindings
     {
         public void HandleEvent(Event @event)
         {
-            if (callback is Function function)
+            // Callable (WebIDL callback interface): a function or a bound function (Blazor's event delegator).
+            if (callback is Function or BindFunction)
             {
-                bindings._callListener(function, bindings.WrapTarget(@event.CurrentTarget), [bindings.WrapEvent(@event)]);
+                bindings._callListener(callback, bindings.WrapTarget(@event.CurrentTarget), [bindings.WrapEvent(@event)]);
                 return;
             }
 
             var handleEvent = callback.Get("handleEvent");
-            if (handleEvent is not Function)
+            if (handleEvent is not (Function or BindFunction))
             {
                 bindings.Host.Console(ScriptConsoleLevel.Error, "Uncaught TypeError: The listener has no handleEvent method.",
                     bindings.Document.Url.Href, 0);

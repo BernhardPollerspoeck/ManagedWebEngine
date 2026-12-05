@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The WPF inspector and its dock in the WPF sample window (#1265): WPF needs Windows. This project builds in the Linux
+    container (EnableWindowsTargeting), but its tests run only in the Windows CI job; tests/run-autotest.sh leaves it out by
+    name on Linux (tests/test-scope.sh) and says so in report.md.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- WPF's SDK leaves System.IO out of the implicit usings. -->
+    <Using Include="System.IO" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Hosts\ManagedWebEngine.Host.Wpf.DevTools\ManagedWebEngine.Host.Wpf.DevTools.csproj" />
+    <!-- The sample window with the real engine, for the inspector screenshots. -->
+    <ProjectReference Include="..\..\src\Hosts\ManagedWebEngine.Host.Wpf.Demo\ManagedWebEngine.Host.Wpf.Demo.csproj" />
+    <ProjectReference Include="..\ManagedWebEngine.TestDoubles\ManagedWebEngine.TestDoubles.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The WPF tests' runner on a thread of its own in the single-threaded apartment, shared as source. -->
+    <Compile Include="..\ManagedWebEngine.Host.Wpf.Tests\Sta.cs" Link="Sta.cs" />
+  </ItemGroup>
+</Project>

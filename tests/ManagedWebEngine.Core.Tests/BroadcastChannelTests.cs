@@ -109,12 +109,16 @@ public sealed class BroadcastChannelTests
         await Open(connection, 2, $"http://localhost:{server.Port}/c", log, token);
         await Open(connection, 3, server.Url("/b"), log, token);
         const string fromWorker = """{"from":"worker","seen":"logout"}""";
-        await ReadUntil(connection, log, _ => log.Contains("1: a got " + fromWorker + " true true") && log.Contains("3: b got " + fromWorker), token);
+        const string aGotLogout = "1: a got {\"type\":\"logout\",\"when\":\"1970-01-01T00:00:00.000Z\",\"list\":[1,2]} true true";
+        // Every delivery is a task of its own on the receiving thread: the worker may answer before b's second channel got the
+        // logout, so the test reads on until every message it checks for has arrived.
+        await ReadUntil(connection, log, _ => log.Contains("1: a got " + fromWorker + " true true") && log.Contains("3: b got " + fromWorker)
+            && log.Contains(aGotLogout) && log.Contains("3: b second got logout"), token);
 
         Assert.Equal(["1: worker joined function", "1: ready", "2: ready"], log.Take(3));
         Assert.Equal(["3: b DataCloneError", "3: b closed InvalidStateError", "3: auth [object BroadcastChannel]", "3: ready"],
             log.Where(line => line.StartsWith("3: b ", StringComparison.Ordinal) && !line.Contains("got") || line.StartsWith("3: auth") || line == "3: ready"));
-        Assert.Contains("1: a got {\"type\":\"logout\",\"when\":\"1970-01-01T00:00:00.000Z\",\"list\":[1,2]} true true", log);
+        Assert.Contains(aGotLogout, log);
         Assert.Contains("3: b second got logout", log);
         Assert.DoesNotContain(log, line => line.StartsWith("2: c got", StringComparison.Ordinal));
         Assert.DoesNotContain(log, line => line.Contains("other got") || line.Contains("closed channel got"));

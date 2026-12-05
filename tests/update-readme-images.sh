@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Regenerates every image README.md shows, into docs/images/, and prints each file it writes:
 # - the gallery: the reference pages in the list below, rendered by the headless host in Release;
-# - the hero image: the demo window with the F12 inspector, taken by the demo's own screenshot test.
+# - the hero image: the demo window with the F12 inspector, taken by the demo's own screenshot test;
+# - the Blazor image: the template app's Counter page, taken by the Blazor end-to-end test.
 # Run it when a ticket changes what a person sees, then check the changed images and commit them (CLAUDE.md, "README").
 # Needs no network, no Docker and no secrets. Exits non-zero when an image fails to render.
 # Usage: tests/update-readme-images.sh
@@ -61,6 +62,18 @@ if MANAGEDWEBENGINE_SCREENSHOTS="$screenshots" dotnet test --project tests/Manag
 else
   cat "$screenshots/test.log" >&2
   echo "Failed to take the demo window screenshot (demo/inspector.png)" >&2
+  failed=1
+fi
+# The Blazor gallery image: the template app's Counter page after three clicks, from the Blazor end-to-end test (#1258).
+if MANAGEDWEBENGINE_SCREENSHOTS="$screenshots" dotnet test --project tests/ManagedWebEngine.Host.Headless.Tests -c Release \
+    --no-ansi --no-progress \
+    --filter-class "ManagedWebEngine.Host.Headless.Tests.BlazorTests" > "$screenshots/blazor.log" 2>&1 \
+  && [ -f "$screenshots/blazor/counter.png" ]; then
+  cp "$screenshots/blazor/counter.png" docs/images/blazor-counter.png
+  echo "docs/images/blazor-counter.png"
+else
+  cat "$screenshots/blazor.log" >&2
+  echo "Failed to take the Blazor screenshot (blazor/counter.png)" >&2
   failed=1
 fi
 exit "$failed"

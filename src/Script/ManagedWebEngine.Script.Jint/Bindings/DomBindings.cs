@@ -97,6 +97,12 @@ internal sealed partial class DomBindings : ICustomElementReactions
     private ObjectInstance PrototypeOf(Node node) => node switch
     {
         Element { IsHtml: true } element => _htmlPrototypeByLocalName.GetValueOrDefault(element.LocalName) ?? _prototypes["HTMLElement"],
+        Element { NamespaceUri: Namespaces.Svg } element => element.LocalName switch
+        {
+            "svg" => _prototypes["SVGSVGElement"],
+            "a" => _prototypes["SVGAElement"],
+            _ => _prototypes["SVGElement"],
+        },
         Element => _prototypes["Element"],
         CDataSection => _prototypes["CDATASection"],
         Dom.Text => _prototypes["Text"],

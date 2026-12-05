@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- WinForms is Windows-only; EnableWindowsTargeting lets it build in the Linux container too (its tests run on Windows). -->
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <RootNamespace>ManagedWebEngine.Host.WinForms.DevTools</RootNamespace>
+    <Description>The native F12 inspector of ManagedWebEngine for WinForms: the DOM tree, the highlight of the hovered element in the page, the matched CSS rules, the computed style and the box model of the selected element, the console with JavaScript evaluation, the network requests of the page and the JavaScript debugger, a view over ManagedWebEngine.Host.DevTools.Core and the host messages of an engine connection.</Description>
+    <PackageTags>browser;web-engine;devtools;inspector;winforms</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Host.WinForms.DevTools.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The package's own README instead of the repository's. -->
+    <None Remove="$(MSBuildThisFileDirectory)..\..\..\README.md" />
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
+    <!-- The framework-neutral inspector logic the view binds to (#1262). -->
+    <ProjectReference Include="..\ManagedWebEngine.Host.DevTools.Core\ManagedWebEngine.Host.DevTools.Core.csproj" />
+  </ItemGroup>
+</Project>
