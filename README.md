@@ -70,6 +70,7 @@ tests/update-readme-images.sh
 - **Host core:** `WebViewCore` (`ManagedWebEngine.Host.Core`, NuGet), the framework-neutral logic of a web view (connection, frames, navigation and history, zoom, scrolling, input, crash page state, accessibility mirror), so any UI framework embeds the engine with a thin wrapper; new web view features land there.
 - **Skia host:** `ManagedWebEngine.Host.Skia` (NuGet) draws a `WebViewCore`'s frame, scrollbar and crash page into an `SKCanvas`, for custom integrations.
 - **Avalonia controls:** `WebView` (navigation, history, events, zoom, screen readers, crash page; a wrapper of `WebViewCore`, reachable as `Core`) and `DevToolsView` (the F12 inspector), both as NuGet packages, plus a demo desktop app.
+- **DevTools core:** the F12 inspector's logic without a UI framework (`ManagedWebEngine.Host.DevTools.Core`, NuGet): observable models and commands of the Elements, Console, Network and Sources tabs over the host messages; `DevToolsView` is a view over it, and WPF and WinForms inspectors can build on it.
 
 ## Quick start
 

@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -5,6 +6,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using ManagedWebEngine.Host.DevTools;
 
 namespace ManagedWebEngine.Host.Avalonia.DevTools;
 
@@ -15,22 +17,17 @@ namespace ManagedWebEngine.Host.Avalonia.DevTools;
 /// </summary>
 public sealed partial class DevToolsView
 {
-    private const string ConsoleObjectGroup = "console";
-
     private static readonly IBrush ErrorBrush = new SolidColorBrush(Color.FromRgb(0xD0, 0x1B, 0x1B));
     private static readonly IBrush WarnBrush = new SolidColorBrush(Color.FromRgb(0xA6, 0x5F, 0x00));
     private static readonly IBrush LinkBrush = new SolidColorBrush(Color.FromRgb(0x1A, 0x5F, 0xB4));
 
     private static readonly string[] LevelFilters = ["All levels", "Errors", "Warnings", "Info", "Logs", "Debug"];
+    private static readonly ConsoleLevel?[] FilterLevels = [null, ConsoleLevel.Error, ConsoleLevel.Warn, ConsoleLevel.Info, ConsoleLevel.Log, ConsoleLevel.Debug];
 
     private readonly StackPanel _consoleLines = new() { Margin = new Thickness(4) };
     private readonly ScrollViewer _consoleScroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     private readonly ComboBox _levelFilter = new() { Margin = new Thickness(4), ItemsSource = LevelFilters, SelectedIndex = 0 };
     private readonly TextBox _consoleInput = new() { FontFamily = Monospace, PlaceholderText = "Evaluate JavaScript", BorderThickness = new Thickness(0) };
-    private readonly List<string> _history = [];
-    private readonly HashSet<long> _evaluations = [];
-    private readonly Dictionary<long, TreeViewItem> _propertyRequests = [];
-    private int _historyIndex;
 
     /// <summary>
     /// The source link of a console line was clicked: the script's URL and 1-based line. The host opens the source where it
@@ -46,11 +43,47 @@ public sealed partial class DevToolsView
 
     private Control CreateConsole()
     {
+        var console = _inspector.Console;
         var clear = new Button { Content = "Clear", Margin = new Thickness(4) };
-        clear.Click += (_, _) => ClearConsole();
-        _levelFilter.SelectionChanged += (_, _) => ApplyLevelFilter();
+        clear.Click += (_, _) => console.Clear();
+        _levelFilter.SelectionChanged += (_, _) => console.LevelFilter = FilterLevels[Math.Max(0, _levelFilter.SelectedIndex)];
         _consoleInput.AddHandler(KeyDownEvent, OnConsoleKeyDown, RoutingStrategies.Tunnel);
         _consoleScroll.Content = _consoleLines;
+        console.PropertyChanged += (_, e) =>
+        {
+            switch (e.PropertyName)
+            {
+                case nameof(ConsoleModel.Input) when _consoleInput.Text != console.Input:
+                    _consoleInput.Text = console.Input;
+                    _consoleInput.CaretIndex = console.Input.Length;
+                    break;
+                case nameof(ConsoleModel.LevelFilter):
+                    foreach (var line in _consoleLines.Children)
+                    {
+                        line.IsVisible = line.Tag is ConsoleEntry entry && console.Shows(entry);
+                    }
+
+                    break;
+            }
+        };
+        console.Entries.CollectionChanged += (_, e) =>
+        {
+            if (e.Action == NotifyCollectionChangedAction.Add && e.NewItems is { } added)
+            {
+                foreach (ConsoleEntry entry in added)
+                {
+                    AddConsoleLine(entry);
+                }
+            }
+            else
+            {
+                _consoleLines.Children.Clear();
+                foreach (var entry in console.Entries)
+                {
+                    AddConsoleLine(entry);
+                }
+            }
+        };
 
         var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Children = { clear, _levelFilter } };
         var prompt = new TextBlock { Text = "›", FontFamily = Monospace, Foreground = LinkBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 4, 0) };
@@ -72,11 +105,11 @@ public sealed partial class DevToolsView
                 SubmitConsoleInput();
                 e.Handled = true;
                 break;
-            case Key.Up when _history.Count > 0:
+            case Key.Up when _inspector.Console.History.Count > 0:
                 StepHistory(-1);
                 e.Handled = true;
                 break;
-            case Key.Down when _history.Count > 0:
+            case Key.Down when _inspector.Console.History.Count > 0:
                 StepHistory(1);
                 e.Handled = true;
                 break;
@@ -86,74 +119,52 @@ public sealed partial class DevToolsView
     /// <summary>Evaluates the input line in the page (Enter): echoes it, keeps it in the history and clears the line.</summary>
     internal void SubmitConsoleInput()
     {
-        var expression = _consoleInput.Text?.Trim() ?? string.Empty;
-        if (expression.Length == 0)
-        {
-            return;
-        }
-
-        if (_history.Count == 0 || _history[^1] != expression)
-        {
-            _history.Add(expression);
-        }
-
-        _historyIndex = _history.Count;
-        _consoleInput.Text = string.Empty;
-        AddConsoleLine(null, new TextBlock { Text = "› " + expression, FontFamily = Monospace, Foreground = MutedBrush, TextWrapping = TextWrapping.Wrap });
-        var request = ++_nextRequest;
-        _evaluations.Add(request);
-        Send(_paused is null
-            ? new EvaluateScript(Page, request, expression, ReturnByValue: false, AwaitPromise: true, ConsoleObjectGroup)
-            : new EvaluateOnCallFrame(Page, request, _selectedFrame, expression, ConsoleObjectGroup));
+        _inspector.Console.Input = _consoleInput.Text ?? string.Empty;
+        _inspector.Console.Submit();
     }
 
     /// <summary>Up (-1) and Down (+1) walk the history; past its end the input line is empty again.</summary>
     internal void StepHistory(int delta)
     {
-        _historyIndex = Math.Clamp(_historyIndex + delta, 0, _history.Count);
-        _consoleInput.Text = _historyIndex < _history.Count ? _history[_historyIndex] : string.Empty;
+        _inspector.Console.Input = _consoleInput.Text ?? string.Empty;
+        _inspector.Console.StepHistory(delta);
+        // Also when the history gives the text already in the line (no change to report): the caret goes to its end.
+        _consoleInput.Text = _inspector.Console.Input;
         _consoleInput.CaretIndex = _consoleInput.Text.Length;
     }
 
-    private void HandleConsoleMessage(EngineMessage message)
+    /// <summary>A console line: a page line with its level's colour and source link, an echoed input, a result or an exception.</summary>
+    private void AddConsoleLine(ConsoleEntry entry)
     {
-        switch (message)
+        Control line = entry.Kind switch
         {
-            case ConsoleMessage line:
-                AddConsoleLine(line.Level, ConsoleLine(line));
-                break;
-
-            case ScriptEvaluated evaluated when _evaluations.Remove(evaluated.RequestId):
-                AddConsoleLine(null, evaluated.Exception is { } exception
-                    ? new TextBlock { Text = exception.Text, FontFamily = Monospace, Foreground = ErrorBrush, TextWrapping = TextWrapping.Wrap }
-                    : ValueView(evaluated.Result ?? new RemoteValue("undefined", null, null, null, null, null, null)));
-                break;
-
-            case RemoteProperties properties when _propertyRequests.Remove(properties.RequestId, out var item):
-                item.Items.Clear();
-                if (properties.Exception is { } failed)
-                {
-                    item.Items.Add(new TreeViewItem { Header = failed.Text, Foreground = ErrorBrush });
-                }
-
-                foreach (var property in properties.Properties.Where(p => p.IsOwn))
-                {
-                    item.Items.Add(PropertyItem(property.Name + ": ", property.Value));
-                }
-
-                break;
-        }
+            ConsoleEntryKind.Message => ConsoleLine(entry),
+            ConsoleEntryKind.Input => new TextBlock { Text = "› " + entry.Text, FontFamily = Monospace, Foreground = MutedBrush, TextWrapping = TextWrapping.Wrap },
+            ConsoleEntryKind.Exception => new TextBlock { Text = entry.Text, FontFamily = Monospace, Foreground = ErrorBrush, TextWrapping = TextWrapping.Wrap },
+            _ => ValueView(entry.Value!),
+        };
+        var border = new Border
+        {
+            Tag = entry,
+            BorderBrush = MutedBrush,
+            BorderThickness = new Thickness(0, 0, 0, 0.5),
+            Padding = new Thickness(0, 1),
+            Child = line,
+            IsVisible = _inspector.Console.Shows(entry),
+        };
+        _consoleLines.Children.Add(border);
+        _consoleScroll.ScrollToEnd();
     }
 
-    /// <summary>A console line: the text in the level's colour, the source link on the right.</summary>
-    private DockPanel ConsoleLine(ConsoleMessage line)
+    /// <summary>A page line: the text in the level's colour, the source link on the right.</summary>
+    private DockPanel ConsoleLine(ConsoleEntry line)
     {
         var panel = new DockPanel { Margin = new Thickness(0, 1) };
         if (line.Source.Length > 0)
         {
             var source = new TextBlock
             {
-                Text = SourceName(line.Source) + (line.Line > 0 ? ":" + line.Line : ""),
+                Text = line.SourceLink,
                 Foreground = LinkBrush,
                 TextDecorations = TextDecorations.Underline,
                 Cursor = new Cursor(StandardCursorType.Hand),
@@ -176,100 +187,62 @@ public sealed partial class DevToolsView
     }
 
     /// <summary>A result: a primitive as text, an object as a tree that expands into its own properties.</summary>
-    private Control ValueView(RemoteValue value)
+    private static Control ValueView(RemoteObjectNode value)
     {
-        if (value.ObjectId is null)
+        if (!value.IsExpandable)
         {
-            return new TextBlock { Text = Preview(value), FontFamily = Monospace, TextWrapping = TextWrapping.Wrap };
+            return new TextBlock { Text = value.Header, FontFamily = Monospace, TextWrapping = TextWrapping.Wrap };
         }
 
         var tree = new TreeView { FontFamily = Monospace };
-        tree.Items.Add(PropertyItem(string.Empty, value));
+        tree.Items.Add(PropertyItem(value));
         return tree;
     }
 
-    private TreeViewItem PropertyItem(string label, RemoteValue value)
+    /// <summary>The item of a value: an object shows a placeholder until it is expanded and its properties arrive.</summary>
+    private static TreeViewItem PropertyItem(RemoteObjectNode node)
     {
-        var item = new TreeViewItem { Header = label + Preview(value) };
-        if (value.ObjectId is { } objectId)
+        var item = new TreeViewItem { Header = node.Header };
+        if (node.IsError)
         {
-            item.Items.Add(Placeholder());
-            item.PropertyChanged += (_, e) =>
+            item.Foreground = ErrorBrush;
+        }
+
+        void Sync()
+        {
+            item.Items.Clear();
+            if (node.HasUnloadedChildren)
             {
-                if (e.Property == TreeViewItem.IsExpandedProperty && item.IsExpanded && item.Items.Count == 1
-                    && item.Items[0] is TreeViewItem { Tag: null, Header: "…" }
-                    && !_propertyRequests.ContainsValue(item))
-                {
-                    var request = ++_nextRequest;
-                    _propertyRequests[request] = item;
-                    Send(new GetRemoteProperties(Page, request, objectId, OwnProperties: true));
-                }
-            };
+                item.Items.Add(Placeholder());
+            }
+
+            foreach (var child in node.Children)
+            {
+                item.Items.Add(PropertyItem(child));
+            }
         }
 
-        return item;
-    }
-
-    /// <summary>A value as the console shows it: strings quoted, numbers and booleans as written, objects by description.</summary>
-    internal static string Preview(RemoteValue value) => value.Type switch
-    {
-        "undefined" => "undefined",
-        "object" when value.Subtype == "null" => "null",
-        "string" or "number" or "boolean" or "bigint" => value.Unserializable ?? value.Json ?? value.Description ?? value.Type,
-        _ => value.Description ?? value.ClassName ?? value.Json ?? value.Type,
-    };
-
-    private void AddConsoleLine(ConsoleLevel? level, Control line)
-    {
-        var entry = new Border
+        Sync();
+        node.PropertyChanged += (_, e) =>
         {
-            Tag = level,
-            BorderBrush = MutedBrush,
-            BorderThickness = new Thickness(0, 0, 0, 0.5),
-            Padding = new Thickness(0, 1),
-            Child = line,
-            IsVisible = Shows(level),
+            if (e.PropertyName == nameof(RemoteObjectNode.HasUnloadedChildren))
+            {
+                Sync();
+            }
+            else if (e.PropertyName == nameof(RemoteObjectNode.IsExpanded))
+            {
+                item.IsExpanded = node.IsExpanded;
+            }
         };
-        _consoleLines.Children.Add(entry);
-        _consoleScroll.ScrollToEnd();
-    }
-
-    private bool Shows(ConsoleLevel? level) => level is null || _levelFilter.SelectedIndex switch
-    {
-        1 => level == ConsoleLevel.Error,
-        2 => level == ConsoleLevel.Warn,
-        3 => level == ConsoleLevel.Info,
-        4 => level == ConsoleLevel.Log,
-        5 => level == ConsoleLevel.Debug,
-        _ => true,
-    };
-
-    private void ApplyLevelFilter()
-    {
-        foreach (var entry in _consoleLines.Children)
+        item.IsExpanded = node.IsExpanded;
+        item.PropertyChanged += (_, e) =>
         {
-            entry.IsVisible = Shows(entry.Tag as ConsoleLevel?);
-        }
-    }
-
-    private void ClearConsole()
-    {
-        _consoleLines.Children.Clear();
-        _propertyRequests.Clear();
-        Send(new ReleaseRemoteObjects(Page, null, ConsoleObjectGroup));
-    }
-
-    /// <summary>The last segment of a URL ("app.js"), "(inline)" for a data: URL.</summary>
-    private static string SourceName(string url)
-    {
-        if (url.StartsWith("data:", StringComparison.Ordinal))
-        {
-            return "(inline)";
-        }
-
-        var path = url.Split('?', '#')[0].TrimEnd('/');
-        var slash = path.LastIndexOf('/');
-        return slash >= 0 && slash < path.Length - 1 ? path[(slash + 1)..] : path;
+            if (e.Property == TreeViewItem.IsExpandedProperty)
+            {
+                node.IsExpanded = item.IsExpanded;
+            }
+        };
+        return item;
     }
 }
 

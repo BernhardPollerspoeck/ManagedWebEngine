@@ -164,7 +164,7 @@ public sealed class DependencyRuleTests
     [Theory]
     [InlineData("ManagedWebEngine.Host.Avalonia",
         new[] { "ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.Host.Core", "ManagedWebEngine.UrlCheck.Abstractions" })]
-    [InlineData("ManagedWebEngine.Host.Avalonia.DevTools", new[] { "ManagedWebEngine.Host.Abstractions" })]
+    [InlineData("ManagedWebEngine.Host.Avalonia.DevTools", new[] { "ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.Host.DevTools.Core" })]
     public void Avalonia_controls_reference_only_host_abstractions_and_avalonia(string name, string[] references)
     {
         var project = Projects[name];
@@ -184,6 +184,16 @@ public sealed class DependencyRuleTests
         Assert.Empty(core.PackageReferences);
         Assert.Equal(["ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.Host.Core"], skia.ProjectReferences.Order());
         Assert.All(skia.PackageReferences, name => Assert.StartsWith("SkiaSharp", name, StringComparison.Ordinal));
+    }
+
+    // #1262: the inspector's logic is framework-neutral, so Avalonia, WPF and WinForms views share it: Host.Abstractions only.
+    [Fact]
+    public void The_devtools_core_references_only_host_abstractions_and_no_package()
+    {
+        var core = Projects["ManagedWebEngine.Host.DevTools.Core"];
+
+        Assert.Equal(["ManagedWebEngine.Host.Abstractions"], core.ProjectReferences);
+        Assert.Empty(core.PackageReferences);
     }
 
     // Section 6 (#1217): the process boundary starts the renderer in the platform's sandbox, so Ipc names it.

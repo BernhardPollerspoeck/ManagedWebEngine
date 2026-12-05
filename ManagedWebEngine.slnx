@@ -67,6 +67,7 @@
     <Project Path="src/Hosts/ManagedWebEngine.Host.Skia/ManagedWebEngine.Host.Skia.csproj" />
     <Project Path="src/Hosts/ManagedWebEngine.Host.Avalonia/ManagedWebEngine.Host.Avalonia.csproj" />
     <Project Path="src/Hosts/ManagedWebEngine.Host.Avalonia.DevTools/ManagedWebEngine.Host.Avalonia.DevTools.csproj" />
+    <Project Path="src/Hosts/ManagedWebEngine.Host.DevTools.Core/ManagedWebEngine.Host.DevTools.Core.csproj" />
     <Project Path="src/Hosts/ManagedWebEngine.Host.Demo/ManagedWebEngine.Host.Demo.csproj" />
     <Project Path="src/Hosts/ManagedWebEngine.Host.Web/ManagedWebEngine.Host.Web.csproj" />
   </Folder>
@@ -121,6 +122,7 @@
     <Project Path="tests/ManagedWebEngine.Host.Core.Tests/ManagedWebEngine.Host.Core.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Host.Avalonia.Tests/ManagedWebEngine.Host.Avalonia.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Host.Avalonia.DevTools.Tests/ManagedWebEngine.Host.Avalonia.DevTools.Tests.csproj" />
+    <Project Path="tests/ManagedWebEngine.Host.DevTools.Core.Tests/ManagedWebEngine.Host.DevTools.Core.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Host.Demo.Tests/ManagedWebEngine.Host.Demo.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Cdp.Tests/ManagedWebEngine.Cdp.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Mcp.Tests/ManagedWebEngine.Mcp.Tests.csproj" />

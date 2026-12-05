@@ -181,6 +181,56 @@ public sealed class DevToolsViewTests
     });
 
     [Fact]
+    public Task A_sibling_removed_before_an_expanded_node_keeps_its_item_expanded_and_selected() => Run((view, engine) =>
+    {
+        LoadToParagraph(view, engine);
+        var body = view.ItemOf(Body.NodeId)!;
+        var header = new DomNode(16, DomNodeKind.Element, "header", "", 0);
+        view.HandleMessage(new DomChildrenChanged(Page, Body.NodeId, 2));
+        view.HandleMessage(new DomChildren(Page, Assert.IsType<GetDomChildren>(engine.Sent[^1]).RequestId, Body.NodeId,
+            [header, Paragraph with { ChildCount = 1 }], []));
+        var paragraph = view.ItemOf(Paragraph.NodeId)!;
+        paragraph.IsExpanded = true;
+        var text = new DomNode(15, DomNodeKind.Text, "#text", "Hello", 0);
+        view.HandleMessage(new DomChildren(Page, engine.Sent.OfType<GetDomChildren>().Last().RequestId, Paragraph.NodeId, [text], []));
+        view.Tree.SelectedItem = paragraph;
+        var textItem = view.ItemOf(text.NodeId);
+
+        // A script removed the header before the paragraph.
+        view.HandleMessage(new DomChildrenChanged(Page, Body.NodeId, 1));
+        view.HandleMessage(new DomChildren(Page, Assert.IsType<GetDomChildren>(engine.Sent[^1]).RequestId, Body.NodeId,
+            [Paragraph with { ChildCount = 1 }], []));
+
+        Assert.Same(paragraph, Assert.Single(body.Items));
+        Assert.Same(paragraph, view.ItemOf(Paragraph.NodeId));
+        Assert.True(paragraph.IsExpanded);
+        Assert.Same(textItem, Assert.Single(paragraph.Items));
+        Assert.Same(paragraph, view.Tree.SelectedItem);
+        Assert.Equal(Paragraph.NodeId, view.SelectedNodeId);
+        Assert.Null(view.ItemOf(header.NodeId));
+
+        // The paragraph's children still follow the engine (its item has one set of handlers, no stale item takes them).
+        var bold = new DomNode(17, DomNodeKind.Element, "b", "", 0);
+        view.HandleMessage(new DomChildrenChanged(Page, Paragraph.NodeId, 2));
+        view.HandleMessage(new DomChildren(Page, Assert.IsType<GetDomChildren>(engine.Sent[^1]).RequestId, Paragraph.NodeId, [text, bold], []));
+        Assert.Equal([text.NodeId, bold.NodeId], paragraph.Items.Cast<TreeViewItem>().Select(i => (long)i.Tag!));
+    });
+
+    [Fact]
+    public Task Stepping_the_history_puts_the_caret_at_the_end_also_for_the_same_text() => Run((view, engine) =>
+    {
+        view.ConsoleInput.Text = "1 + 1";
+        view.SubmitConsoleInput();
+        view.ConsoleInput.Text = "1 + 1";
+        view.ConsoleInput.CaretIndex = 0;
+
+        view.StepHistory(-1);
+
+        Assert.Equal("1 + 1", view.ConsoleInput.Text);
+        Assert.Equal(5, view.ConsoleInput.CaretIndex);
+    });
+
+    [Fact]
     public Task Switching_select_element_off_highlights_the_selection_again() => Run((view, engine) =>
     {
         LoadToParagraph(view, engine);
@@ -219,14 +269,6 @@ public sealed class DevToolsViewTests
 
         Assert.Equal(count, engine.Sent.Count);
     });
-
-    [Theory]
-    [InlineData("https://site.test/css/site.css?v=2", 7, CssRuleOrigin.Author, "site.css:7")]
-    [InlineData("data:text/html,...", 3, CssRuleOrigin.Author, "(inline):3")]
-    [InlineData("about:blank", 0, CssRuleOrigin.UserAgent, "user agent stylesheet")]
-    [InlineData("https://site.test/", 0, CssRuleOrigin.StyleAttribute, "style attribute")]
-    public void Source_text_names_the_sheet_and_line(string source, int line, CssRuleOrigin origin, string expected) =>
-        Assert.Equal(expected, DevToolsView.SourceText(new MatchedCssRule("p", source, line, origin)));
 
     private static void LoadToParagraph(DevToolsView view, ScriptedEngineConnection engine)
     {
