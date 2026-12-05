@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using ManagedWebEngine.TestDoubles;
 using ManagedWebEngine.Wasm;
 
@@ -1267,6 +1268,120 @@ public abstract partial class WasmEngineContract
         Assert.True(worker.Join(TimeSpan.FromSeconds(10)));
         Assert.Equal(1, woken);
         Assert.Equal(0, result);
+    }
+
+    [Fact]
+    public void A_shared_memory_has_one_array_of_its_maximum_that_wasm_writes_and_grows_into()
+    {
+        var engine = CreateEngine();
+        var memory = engine.CreateMemory(new WasmMemoryType(new WasmLimits(1, 3), Shared: true));
+        var builder = new WasmModuleBuilder();
+        builder.ImportMemory("env", "memory", memory.Type);
+        builder.AddExportedFunction("store", Fn([I32, I32], []), new WasmCode().LocalGet(0).LocalGet(1).Atomic(0x17, 2));
+        var instance = SharedInstance(engine, engine.Compile(builder.Build()), memory);
+        var array = memory.Bytes;
+
+        Assert.Equal(3 * WasmMemoryType.PageSize, array.Length);
+        Assert.Equal(WasmMemoryType.PageSize, memory.Length);
+        Call(instance, "store", WasmValue.I32(8), WasmValue.I32(0x01020304));
+        Assert.Equal(0x04, array[8]);
+        array[12] = 7;
+        Assert.Equal(7, memory.GetSpan(12, 1)[0]);
+        Assert.Equal(1, memory.Grow(1));
+        Assert.Same(array, memory.Bytes);
+        Assert.Equal(2 * WasmMemoryType.PageSize, memory.Length);
+        Call(instance, "store", WasmValue.I32(WasmMemoryType.PageSize + 4), WasmValue.I32(9));
+        Assert.Equal(9, array[WasmMemoryType.PageSize + 4]);
+        Assert.Equal(WasmTrapKind.MemoryOutOfBounds,
+            Assert.Throws<WasmRuntimeError>(() => Call(instance, "store", WasmValue.I32(2 * WasmMemoryType.PageSize), WasmValue.I32(1))).Trap);
+    }
+
+    [Fact]
+    public void Wait_and_notify_of_a_shared_memory_use_the_waiter_list_the_host_sets()
+    {
+        var (engine, module, memory) = WaitModule();
+        var list = new RecordingWaiterList();
+        memory.WaiterList = list;
+        var main = SharedInstance(engine, module, memory);
+        var result = -1;
+        var worker = new Thread(() => result = Call(SharedInstance(engine, module, memory), "wait", WasmValue.I32(0), WasmValue.I64(-1)).Single().AsI32());
+        worker.Start();
+
+        // The host's own notify (JavaScript's Atomics.notify) wakes the wasm waiter.
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (list.Notify(0, 1) == 0 && DateTime.UtcNow < deadline)
+        {
+            Thread.Yield();
+        }
+
+        Assert.True(worker.Join(TimeSpan.FromSeconds(10)));
+        Assert.Equal(0, result);
+        Assert.Same(list, memory.WaiterList);
+        Assert.Equal(1, Call(main, "wait", WasmValue.I32(1), WasmValue.I64(-1)).Single().AsI32());
+
+        // A notify of wasm reaches the host's waiters.
+        var waiter = list.Add(0);
+        Assert.Equal(1, Call(main, "notify", WasmValue.I32(5)).Single().AsI32());
+        Assert.True(list.Wait(waiter, 0));
+        Assert.Throws<NotSupportedException>(() => engine.CreateMemory(new WasmMemoryType(new WasmLimits(1, 1))).WaiterList = list);
+    }
+
+    /// <summary>A waiter list as a host keeps one: waiters per address, oldest first.</summary>
+    private sealed class RecordingWaiterList : IWasmWaiterList
+    {
+        private readonly Dictionary<long, List<StrongBox<bool>>> _waiters = [];
+
+        public object Add(long address)
+        {
+            lock (_waiters)
+            {
+                var waiter = new StrongBox<bool>();
+                (_waiters.TryGetValue(address, out var list) ? list : _waiters[address] = []).Add(waiter);
+                return waiter;
+            }
+        }
+
+        public bool Wait(object waiter, int milliseconds)
+        {
+            lock (_waiters)
+            {
+                var box = (StrongBox<bool>)waiter;
+                if (!box.Value)
+                {
+                    Monitor.Wait(_waiters, milliseconds);
+                }
+
+                return box.Value;
+            }
+        }
+
+        public void Remove(long address, object waiter)
+        {
+            lock (_waiters)
+            {
+                if (_waiters.TryGetValue(address, out var list))
+                {
+                    list.Remove((StrongBox<bool>)waiter);
+                }
+            }
+        }
+
+        public int Notify(long address, int count)
+        {
+            lock (_waiters)
+            {
+                if (!_waiters.TryGetValue(address, out var list))
+                {
+                    return 0;
+                }
+
+                var woken = list.Where(w => !w.Value).Take(count).ToList();
+                woken.ForEach(w => w.Value = true);
+                list.RemoveAll(woken.Contains);
+                Monitor.PulseAll(_waiters);
+                return woken.Count;
+            }
+        }
     }
 
     [Fact]
