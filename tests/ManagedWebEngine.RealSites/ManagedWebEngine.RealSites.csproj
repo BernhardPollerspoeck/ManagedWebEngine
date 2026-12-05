@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The real-site check (#1302): the sites of tests/real-sites.txt in ManagedWebEngine and in Playwright's Chromium, side by
+    side. A console program, not an xUnit project, and not part of the default autotest run: tests/run-autotest.sh runs it
+    only with the real-sites option (the nightly workflow); its summary goes into report.md and never changes the exit code.
+    Its own logic is unit-tested in tests/ManagedWebEngine.RealSites.Tests.
+  -->
+  <PropertyGroup>
+    <IsTestProject>false</IsTestProject>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>ManagedWebEngine.RealSites</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Remove="xunit.v3.mtp-v2" />
+    <Using Remove="Xunit" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.RealSites.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Hosts\ManagedWebEngine.Host.Headless\ManagedWebEngine.Host.Headless.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Playwright for .NET (Apache-2.0), as in the Speedometer program: launches the Chromium Playwright installed, if any. -->
+    <PackageReference Include="Microsoft.Playwright" />
+    <!-- Encodes the engine's frames and decodes both browsers' PNGs for the similarity. -->
+    <PackageReference Include="SkiaSharp" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Win32" />
+  </ItemGroup>
+</Project>

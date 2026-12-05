@@ -179,6 +179,10 @@ Snapshot of the committed baselines as of 2026-12-05:
 
 Speedometer 3.1 ([tests/data/speedometer](tests/data/speedometer), 2026-12-05, agent container, the default limits of 120 s per workload and 45 minutes): ManagedWebEngine **no score yet** (0 of 20 workloads finish). Since User Timing (#1288) the runner gets past `performance.mark`; in each of the 20 workloads it then waits in the suite's prepare step for the test frame it inserts by script, and that frame never loads (its `contentDocument` stays null, checked for every workload), so no workload's own code runs in the benchmark yet. Playwright's Chromium **3.55** in the same run (each workload in a fresh page, one iteration). The nightly workflow measures both with `tests/run-autotest.sh --speedometer`.
 
+## Real sites
+
+A fixed list of real websites ([tests/real-sites.txt](tests/real-sites.txt): Wikipedia, GitHub, Microsoft Learn, heise, ORF, the WordPress news blog, Hacker News, Reddit and the QSP sites) is rendered in ManagedWebEngine and in Playwright's Chromium at 1280×800, side by side: load status and time, console and script errors, failed requests and web fonts, and a rough pixel similarity. The nightly workflow runs it with `tests/run-autotest.sh --real-sites`; the report is `real-sites/summary.md` in its artifact.
+
 ## Roadmap
 
 Not done yet, from [browser-engine-plan.md](browser-engine-plan.md) and the open epics:
