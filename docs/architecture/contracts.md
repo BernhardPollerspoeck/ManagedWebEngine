@@ -1454,6 +1454,8 @@ public abstract record EngineMessage(PageId Page);
 | `SetUserAgentMasks` | `Page`, `UserAgentMaskSite[] Sites` | The host's complete mask list (scheme-less registrable domains); see 9.71 (#1274). |
 | `SetUserAgentMaskTest` | `Page`, `bool Enabled` | The page is the split view's test page: masked for all its requests, no mask events (#1274). |
 | `ShowUserAgentMaskWarning` | `Page` | Shows the mask warning page in place for the current document (#1274). |
+| `JavaScriptDialogClosed` | `Page`, `long RequestId`, `bool Accepted`, `string? Text` | The answer to `JavaScriptDialogRequested` with the same id: OK or Leave (Accepted), Cancel or Stay; Text is what an accepted prompt returns (null: its default). Delivered to the waiting page past the engine thread's queue; see 9.79 (#1271). |
+| `RequestClose` | `Page` | The host wants to close the page: `beforeunload` may ask; the engine answers `CloseAllowed` (then the host sends `ClosePage`) or `CloseCancelled` (#1271). |
 
 ### 5.2 Engine to host
 
@@ -1474,6 +1476,9 @@ public abstract record EngineMessage(PageId Page);
 | `UserAgentMaskRequested` | `Page`, `string Site`, `string OwnUserAgent`, `string MaskUserAgent` | "Continue as Firefox" on the mask warning page; the host answers by adding the site to the list (#1274). |
 | `UserAgentMaskActive` | `Page`, `string Site`, `string MaskUserAgent` | A top-level document of a listed site committed; the page's requests are masked (#1274). |
 | `UserAgentMaskEnded` | `Page`, `string Site` | The masked page left the site, or the site left the list; requests carry the own identity again (#1274). |
+| `JavaScriptDialogRequested` | `Page`, `long RequestId`, `JavaScriptDialogKind Kind` (Alert, Confirm, Prompt, BeforeUnload), `string Message`, `string? DefaultText`, `string Origin` | A script called `alert`, `confirm` or `prompt`, or `beforeunload` asks to stay; the page waits for `JavaScriptDialogClosed` with the same id (#1271, 9.79). |
+| `CloseAllowed` | `Page` | The answer to `RequestClose`: the page may be closed (#1271). |
+| `CloseCancelled` | `Page` | The answer to `RequestClose`: the person chose to stay (#1271). |
 | `PageCrashed` | `Page`, `PageCrashReason Reason` (Exited, Unresponsive), `string Message` | The page's renderer process died or missed its heartbeat (then it is ended); only this page is gone, until the host sends `Reload` or `Navigate`, which starts a new renderer for it (#1214, see 9.33). |
 
 ```csharp
@@ -2977,3 +2982,35 @@ The engine no longer poses as Chrome. It names itself to websites under its own 
 | 4.8 Core | — | `EngineServices.PopupsWithoutOpener` (init, default false): every popup opens as with noopener. The renderer program sets it: out of process every page has its own renderer, so a popup cannot reach its opener (the relay through the host is not built, as the ticket's open point says) | the ticket |
 | Host.Core | — | `WebViewCore.NewWindowRequested` (`WebViewNewWindowRequestedEventArgs`: Url, Name, Features, NoOpener, UserGesture, `NewWindow`): a handler sets `NewWindow` to the core of a new view (of any wrapper, not shown yet); the core takes it over on its own connection (a page id from 2^30 upwards, `CreatePage` with the opener, the navigation with a form's method and body) and passes it its page's messages, because a connection has one reader. When the reading core stops reading (its window closes) or its page closes while popups are open, the first popup takes the read loop over and passes the messages on to the others (and to the opener's view while its page is open); a closed popup's own popups go to its opener. Left null, the core declines. `WindowCloseRequested` event and `ClosePage()`. The Avalonia `WebView` forwards both events | once for Avalonia, WPF and WinForms |
 | hosts | — | demo: a popup opens a new `MainWindow` sized by the features (page area plus the toolbar), placed at left/top, closed on `WindowCloseRequested`; test browser: a popup becomes another page of the session (shown at once, a page switcher above the page, closed on `WindowCloseRequested`); CDP: a popup becomes a new target with `openerId`, auto-attached, so Playwright's popup event fires, and its `window.close()` closes the target; MCP: a click that opens a new window declines it and navigates the session's page to it, saying so; a new window asked for outside a click (a timer) is declined at once; headless render: popups are declined | the ticket |
+
+### 9.82 Script dialogs: alert, confirm, prompt and beforeunload (#1271)
+
+The engine and the controls stay UI-free: the engine asks the host with a message and waits; the host core offers an event whose
+handler answers, at once or later; without a handler the defaults apply (alert OK, confirm false, prompt null, beforeunload leave).
+
+The flow of a dialog: a script calls `confirm("Sure?")` → `IScriptHost.ShowDialog` → Core publishes
+`JavaScriptDialogRequested(Page, RequestId, Confirm, "Sure?", null, Origin)` and the engine thread waits in
+`Page.ScriptDialogHost.Show` → the host shows its dialog and sends `JavaScriptDialogClosed(Page, RequestId, Accepted, Text)` →
+`Engine.Enqueue` hands it to the waiting page on the host's thread (like the paused debugger, 9.55) → the script goes on with
+the answer. While it waits the engine thread runs no other task (no timers, input, rendering, navigation: HTML "pause"), so the
+last frame stays; every other message waits in the queue. `ClosePage` (or the engine's end) ends the wait with the defaults.
+
+The flow of leaving a page: `Navigate`, `Reload` and `RequestClose` first fire `beforeunload` (`BeforeUnloadEvent`, cancelable)
+at the top-level document's window. When it was canceled (`preventDefault()`, a non-empty `returnValue`, or an `onbeforeunload`
+handler that returned a value) and the document has sticky user activation (a mouse button or key was pressed in the page since
+it was shown), the engine asks with `JavaScriptDialogRequested(…, BeforeUnload, "", null, Origin)`. Leave goes on; Stay ends
+the navigation with `NavigationFailed(Cancelled)` before `NavigationStarted` (the host core then restores its history entry and
+address), or answers `RequestClose` with `CloseCancelled`. A page without handlers, or one the person never used, leaves at once.
+
+| Where | Sketch | Code | Why |
+|---|---|---|---|
+| 5 | — | host → engine `JavaScriptDialogClosed`, `RequestClose`; engine → host `JavaScriptDialogRequested`, `CloseAllowed`, `CloseCancelled`; `JavaScriptDialogKind` (byte). All in `IpcSerializer` | the ticket; "answered by permission" is `CloseAllowed` |
+| 3.3 Script | — | `IScriptHost.ShowDialog(ScriptDialogKind, message, defaultText)` → `ScriptDialogAnswer(Accepted, Text)` (default implementation: the defaults). Jint defines `alert`, `confirm`, `prompt` and `print` (a no-op) on windows only, not in workers; the time a dialog was open does not count against the script's time limit (the constraints restart) | the ticket |
+| 2 Dom | — | `BeforeUnloadEvent` (`ReturnValue`), `Document.HasStickyUserActivation`; the bindings: the `BeforeUnloadEvent` interface (not constructible), `onbeforeunload` on the window and `<body onbeforeunload>` (window-reflecting), the "OnBeforeUnloadEventHandler" return value rule | HTML |
+| 4.8 Core | — | `Page.Dialogs.cs` (`ScriptDialogHost`, `MayLeave`), `ScriptRunner.Dialogs.cs`. A cross-origin iframe gets no dialog (the defaults and a console warning), as Chrome does. Only the top-level document's `beforeunload` is fired; iframes' are not yet. Hidden pages: the engine has no visibility state, so a page's dialog is always asked (the host decides when it shows it) | Chrome |
+| Ipc | — | no change: the renderer's heartbeat is answered by `IpcEngineServer`'s read loop, not by the engine thread, so a renderer whose page waits for a dialog does not count as hung, and the answer reaches `Engine.Enqueue` from that loop | the ticket's open point |
+| in-process | — | the engine thread is shared by the pages of an in-process engine: while one page waits for a dialog, the other pages of that engine wait too (out of process each page has its own renderer) | known limit |
+| Host.Core | — | `WebViewCore.JavaScriptDialogRequested` (`WebViewJavaScriptDialogEventArgs`: `Kind`, `Message`, `DefaultText`, `Origin`, `Handled`, `Accept(text?)`, `Dismiss()`, only the first answer counts), `RequestCloseAsync()`; the Avalonia `WebView` forwards both | the ticket |
+| hosts | — | the demo window shows a small modal box over the window (title with the origin, "This page" for an opaque one); the test browser an HTML `<dialog>` over the frame; headless `render` answers with the defaults and prints `[dialog.confirm] … -> false` with `--console`; CDP `Page.javascriptDialogOpening`/`javascriptDialogClosed` and `Page.handleJavaScriptDialog` (without a client with Page enabled the defaults answer at once; `Target.createTarget` for about:blank now answers after its document committed, as in Chrome, so a client's first evaluation or navigation is not cut off by it); MCP reports the dialog in the tool's result, `handle_dialog(accept, text?)` answers it, other tools fail naming it | the ticket |
+| tests | — | Core `ScriptDialogTests` (confirm, prompt, the script waits, beforeunload stays and leaves, no handler or no activation leaves at once, `RequestClose`), Host.Core `JavaScriptDialogTests` (defaults, answers later, history restored, `RequestCloseAsync`), the headless end-to-end test (in and out of process), MCP `handle_dialog`, a Playwright dialog test, the web host's dialog message and the demo screenshot `screenshots/demo/js-dialog.png` | acceptance criteria |
+

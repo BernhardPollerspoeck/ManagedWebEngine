@@ -22,7 +22,7 @@ internal sealed partial class DomBindings
     /// <summary>The event handlers of the engine's events and the common ones of GlobalEventHandlers.</summary>
     private static readonly string[] HandlerEvents =
     [
-        "abort", "auxclick", "beforeinput", "beforetoggle", "blur", "cancel", "change", "click", "close", "contextmenu", "dblclick",
+        "abort", "auxclick", "beforeinput", "beforetoggle", "beforeunload", "blur", "cancel", "change", "click", "close", "contextmenu", "dblclick",
         "error", "focus", "input",
         "keydown", "keypress", "keyup", "load", "mousedown", "mouseenter", "mouseleave", "mousemove", "mouseout", "mouseover",
         "mouseup", "pointercancel", "pointerdown", "pointerenter", "pointerleave", "pointermove", "pointerout", "pointerover",
@@ -30,7 +30,10 @@ internal sealed partial class DomBindings
     ];
 
     /// <summary>The handlers of body (and frameset) that are the window's (HTML "window-reflecting body element event handler set").</summary>
-    private static readonly HashSet<string> WindowReflecting = new(StringComparer.Ordinal) { "blur", "error", "focus", "load", "resize", "scroll" };
+    private static readonly HashSet<string> WindowReflecting = new(StringComparer.Ordinal) { "beforeunload", "blur", "error", "focus", "load", "resize", "scroll" };
+
+    /// <summary>The handlers only the window (and body) has (HTML WindowEventHandlers), not every element and the document.</summary>
+    private static readonly HashSet<string> WindowOnly = new(StringComparer.Ordinal) { "beforeunload" };
 
     private static readonly HashSet<string> HandlerEventSet = new(HandlerEvents, StringComparer.Ordinal);
 
@@ -72,6 +75,7 @@ internal sealed partial class DomBindings
             CustomEvent => "CustomEvent",
             PopStateEvent => "PopStateEvent",
             HashChangeEvent => "HashChangeEvent",
+            BeforeUnloadEvent => "BeforeUnloadEvent",
             ToggleEvent => "ToggleEvent",
             MediaEncryptedEvent => "MediaEncryptedEvent",
             _ => "Event",
@@ -227,6 +231,14 @@ internal sealed partial class DomBindings
 
             return @event.InitData as JsValue ?? JsValue.Null;
         });
+
+        // beforeunload (#1271), windows only: fired by the engine; a non-empty returnValue asks the person whether to leave.
+        if (globalInterface == "Window")
+        {
+            var beforeUnload = Interface("BeforeUnloadEvent", "Event");
+            Accessor(beforeUnload, "returnValue", t => ThisEvent<BeforeUnloadEvent>(t).ReturnValue,
+                (t, value) => ThisEvent<BeforeUnloadEvent>(t).ReturnValue = TypeConverter.ToString(value));
+        }
 
         // toggle of details elements (#1235), beforetoggle and toggle of popovers (#1236).
         var toggle = Interface("ToggleEvent", "Event", (prototype, args) => NewEvent(prototype, new ToggleEvent(Text(args, 0, "ToggleEvent"))
@@ -523,7 +535,7 @@ internal sealed partial class DomBindings
         foreach (var type in HandlerEvents)
         {
             var property = "on" + type;
-            foreach (var prototype in new[] { _prototypes["HTMLElement"], _prototypes["Document"] })
+            foreach (var prototype in WindowOnly.Contains(type) ? [] : new[] { _prototypes["HTMLElement"], _prototypes["Document"] })
             {
                 Accessor(prototype, property, t => GetHandler(HandlerTarget(This<Node>(t), type), type),
                     (t, value) => SetHandler(HandlerTarget(This<Node>(t), type), type, value));
@@ -722,6 +734,21 @@ internal sealed partial class DomBindings
             }
 
             var result = bindings._callListener(function, bindings.WrapTarget(@event.CurrentTarget), [bindings.WrapEvent(@event)]);
+            if (@event is BeforeUnloadEvent beforeUnload)
+            {
+                // HTML "OnBeforeUnloadEventHandler": a returned value other than null and undefined cancels the event.
+                if (result is not null && !result.IsUndefined() && !result.IsNull())
+                {
+                    beforeUnload.PreventDefault();
+                    if (beforeUnload.ReturnValue.Length == 0)
+                    {
+                        beforeUnload.ReturnValue = TypeConverter.ToString(result);
+                    }
+                }
+
+                return;
+            }
+
             if (result is JsBoolean { } returned && !returned.AsBoolean())
             {
                 @event.PreventDefault();

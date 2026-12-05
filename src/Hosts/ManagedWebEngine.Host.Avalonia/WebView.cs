@@ -116,6 +116,7 @@ public sealed class WebView : Control
         Core.Error += (_, e) => Error?.Invoke(this, e);
         Core.Crashed += (_, e) => Crashed?.Invoke(this, e);
         Core.ConsoleMessageReceived += (_, e) => ConsoleMessageReceived?.Invoke(this, e);
+        Core.JavaScriptDialogRequested += (_, e) => JavaScriptDialogRequested?.Invoke(this, e);
         Core.EngineMessageReceived += (_, e) => EngineMessageReceived?.Invoke(this, e);
     }
 
@@ -168,6 +169,17 @@ public sealed class WebView : Control
 
     /// <summary>A console line of the page's scripts (console.log and the others, uncaught script errors).</summary>
     public event EventHandler<WebViewConsoleMessageEventArgs>? ConsoleMessageReceived;
+
+    /// <summary>
+    /// A script called alert, confirm or prompt, or the page asks whether to leave it (beforeunload, #1271): answer it with
+    /// <see cref="WebViewJavaScriptDialogEventArgs.Accept"/> or <see cref="WebViewJavaScriptDialogEventArgs.Dismiss"/>, also
+    /// later after setting <see cref="WebViewJavaScriptDialogEventArgs.Handled"/>; without a handler the defaults apply
+    /// (alert OK, confirm false, prompt null, beforeunload leave).
+    /// </summary>
+    public event EventHandler<WebViewJavaScriptDialogEventArgs>? JavaScriptDialogRequested;
+
+    /// <summary>Asks the page whether it may be closed (beforeunload may ask the person); false: the person chose to stay.</summary>
+    public Task<bool> RequestCloseAsync() => Core.RequestCloseAsync();
 
     /// <summary>
     /// Every engine message of the view's page, on the UI thread, before the view handles it: the view is the connection's

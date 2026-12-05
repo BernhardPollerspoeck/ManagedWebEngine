@@ -390,6 +390,12 @@ internal sealed class BrowserTab
         var time = Environment.TickCount64;
         switch (Text(command, "type"))
         {
+            case "dialog" when IsCreated():
+                // The answer of the client's dialog (#1271): OK or Leave (accept), Cancel or Stay, and a prompt's text.
+                await _engine.SendAsync(new JavaScriptDialogClosed(_page, (long)Number(command, "id"),
+                    command["accept"]?.GetValue<bool>() == true, command["text"]?.GetValue<string>()), cancellationToken).ConfigureAwait(false);
+                break;
+
             case "viewport":
                 await SetViewportAsync(Number(command, "width"), Number(command, "height"), Number(command, "dpr", 1),
                     Number(command, "zoom", 1), cancellationToken).ConfigureAwait(false);
@@ -848,6 +854,19 @@ internal sealed class BrowserTab
 
                 case CopyToClipboard copy:
                     await SendAsync(new JsonObject { ["type"] = "copy", ["text"] = copy.Text }, cancellationToken).ConfigureAwait(false);
+                    break;
+
+                case JavaScriptDialogRequested dialog:
+                    // The page waits until the client answers with a "dialog" command of the same id.
+                    await SendAsync(new JsonObject
+                    {
+                        ["type"] = "dialog",
+                        ["id"] = dialog.RequestId,
+                        ["kind"] = dialog.Kind.ToString().ToLowerInvariant(),
+                        ["message"] = dialog.Message,
+                        ["defaultText"] = dialog.DefaultText,
+                        ["origin"] = dialog.Origin,
+                    }, cancellationToken).ConfigureAwait(false);
                     break;
 
                 case ConsoleMessage line:

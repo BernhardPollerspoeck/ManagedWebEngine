@@ -42,6 +42,13 @@ public sealed class WebViewCore
     private string[]? _sentUserAgentMasks;
     private string _maskUserAgent = string.Empty;
 
+    // The history before the navigation that is running, restored when the page keeps its document (beforeunload, #1271).
+    private (HistoryEntry[] Entries, int Index)? _historyBefore;
+    private (HistoryEntry[] Entries, int Index)? _historyOfNavigation;
+    private string? _sourceOfNavigation;
+    private bool _navigationStarted;
+    private TaskCompletionSource<bool>? _closeRequest;
+
     /// <param name="context">
     /// The context the core raises its events on (the wrapper's UI thread); null takes the current one when reading starts.
     /// </param>
@@ -94,6 +101,13 @@ public sealed class WebViewCore
     /// calls <see cref="ClosePage"/>.
     /// </summary>
     public event EventHandler? WindowCloseRequested;
+
+    /// <summary>
+    /// A script called alert, confirm or prompt, or the page asks whether to leave it (beforeunload): the page waits for the
+    /// answer (<see cref="WebViewJavaScriptDialogEventArgs.Accept"/> or <see cref="WebViewJavaScriptDialogEventArgs.Dismiss"/>);
+    /// without a handler the defaults apply (alert OK, confirm false, prompt null, beforeunload leave).
+    /// </summary>
+    public event EventHandler<WebViewJavaScriptDialogEventArgs>? JavaScriptDialogRequested;
 
     /// <summary>The engine reported a fault, or talking to the engine failed.</summary>
     public event EventHandler<WebViewErrorEventArgs>? Error;
@@ -392,6 +406,7 @@ public sealed class WebViewCore
     public void Navigate(string url)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(url);
+        RememberHistory();
         _history.Push(url);
         OnHistoryChanged();
         SendNavigate(url);
@@ -412,6 +427,8 @@ public sealed class WebViewCore
         var crashed = IsCrashed;
         HideCrashPage();
         _currentNavigation = new NavigationId(++_nextNavigation);
+        _navigationStarted = false;
+        _historyOfNavigation = null;
         // A crashed page that never navigated comes back empty: no navigation follows, so it does not load.
         SetLoading(_history.Current is not null);
         Send(new Reload(_page, _currentNavigation));
@@ -432,6 +449,28 @@ public sealed class WebViewCore
 
         Send(new Stop(_page));
         SetLoading(false);
+    }
+
+    /// <summary>
+    /// Asks the page whether it may be closed (#1271): its beforeunload may ask the person (<see cref="JavaScriptDialogRequested"/>).
+    /// True: close it (the wrapper disposes the view or the connection); false: the person chose to stay. A page that does
+    /// not exist yet, or crashed, may always be closed.
+    /// </summary>
+    public Task<bool> RequestCloseAsync()
+    {
+        if (!IsPageCreated || IsCrashed || _connection is null)
+        {
+            return Task.FromResult(true);
+        }
+
+        if (_closeRequest is { } running)
+        {
+            return running.Task;
+        }
+
+        var request = _closeRequest = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Send(new RequestClose(_page));
+        return request.Task;
     }
 
     /// <summary>Scrolls the page to a vertical offset in CSS px (the person moved the scrollbar).</summary>
@@ -551,6 +590,7 @@ public sealed class WebViewCore
         switch (message)
         {
             case Host.NavigationStarted started when started.Navigation == _currentNavigation:
+                _navigationStarted = true;
                 SetLoading(true);
                 NavigationStarted?.Invoke(this, new WebViewNavigationEventArgs(started.Url));
                 break;
@@ -566,6 +606,12 @@ public sealed class WebViewCore
                 if (failed.Error == NavigationError.Cancelled)
                 {
                     SetLoading(false);
+                    if (!_navigationStarted)
+                    {
+                        // Cancelled before it started: the page kept its document (beforeunload), so the history and the
+                        // address go back to it.
+                        KeepDocument();
+                    }
                 }
 
                 NavigationFailed?.Invoke(this, new WebViewNavigationFailedEventArgs(failed.Url, failed.Error, failed.Message));
@@ -676,6 +722,7 @@ public sealed class WebViewCore
                 break;
 
             case NavigationRequested requested:
+                RememberHistory();
                 // A script set location: a new entry, or with Replace the current one replaced (location.replace, reload).
                 if (requested.Replace)
                 {
@@ -723,6 +770,7 @@ public sealed class WebViewCore
                 break;
 
             case FormSubmitted form:
+                RememberHistory();
                 // A submitted form: a new history entry, loaded with the form's method and body (the engine resends a POST on reload).
                 _history.Push(form.Url);
                 OnHistoryChanged();
@@ -737,11 +785,31 @@ public sealed class WebViewCore
                 Accessibility.Apply(changed.Changed, changed.Removed, replace: false);
                 break;
 
+            case Host.JavaScriptDialogRequested dialog:
+                var dialogRequest = dialog.RequestId;
+                var dialogArgs = new WebViewJavaScriptDialogEventArgs(dialog.Kind, dialog.Message, dialog.DefaultText, dialog.Origin,
+                    (accepted, text) => Send(new JavaScriptDialogClosed(_page, dialogRequest, accepted, text)));
+                JavaScriptDialogRequested?.Invoke(this, dialogArgs);
+                if (!dialogArgs.Handled)
+                {
+                    dialogArgs.AnswerDefault();
+                }
+
+                break;
+
+            case CloseAllowed or CloseCancelled:
+                var close = _closeRequest;
+                _closeRequest = null;
+                close?.TrySetResult(message is CloseAllowed);
+                break;
+
             case ConsoleMessage line:
                 ConsoleMessageReceived?.Invoke(this, new WebViewConsoleMessageEventArgs(line.Level, line.Text, line.Source, line.Line));
                 break;
 
             case PageCrashed crashed:
+                // A crashed page asks nothing any more: a waiting close may go on.
+                CompleteCloseRequest();
                 IsLoading = false;
                 IsCrashed = true;
                 CrashReason = crashed.Reason;
@@ -781,6 +849,7 @@ public sealed class WebViewCore
     /// </summary>
     private void Go(int delta)
     {
+        var before = _history.Save();
         if (_history.Go(delta) is not { } target)
         {
             return;
@@ -794,6 +863,7 @@ public sealed class WebViewCore
             return;
         }
 
+        _historyBefore = before;
         SendNavigate(target.Entry.Url);
     }
 
@@ -857,6 +927,14 @@ public sealed class WebViewCore
                     }
                 });
             }
+
+            // The connection ended: no answer to a waiting close can come any more.
+            var ended = reader.Root;
+            await ended.OnContextAsync(() =>
+            {
+                ended.CompleteCloseRequest();
+                return Task.CompletedTask;
+            });
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -866,6 +944,7 @@ public sealed class WebViewCore
             var root = reader.Root;
             await root.OnContextAsync(() =>
             {
+                root.CompleteCloseRequest();
                 root.RaiseError($"Reading the engine's messages failed: {exception.Message}", exception);
                 return Task.CompletedTask;
             });
@@ -951,6 +1030,10 @@ public sealed class WebViewCore
         var crashed = IsCrashed;
         HideCrashPage();
         _currentNavigation = new NavigationId(++_nextNavigation);
+        _navigationStarted = false;
+        _historyOfNavigation = _historyBefore;
+        _sourceOfNavigation = _historyBefore is { } saved && saved.Index >= 0 ? saved.Entries[saved.Index].Url : null;
+        _historyBefore = null;
         SetLoading(true);
         Send(new Navigate(_page, _currentNavigation, url, method, body, contentType));
         if (crashed)
@@ -996,6 +1079,34 @@ public sealed class WebViewCore
             MaskedSite = site;
             IsUserAgentMasked = site is not null;
             OnStateChanged();
+        }
+    }
+
+    /// <summary>Ends a waiting <see cref="RequestCloseAsync"/> with "close it": no answer of the page can come any more.</summary>
+    private void CompleteCloseRequest()
+    {
+        var close = _closeRequest;
+        _closeRequest = null;
+        close?.TrySetResult(true);
+    }
+
+    /// <summary>Notes the history before a navigation changes it.</summary>
+    private void RememberHistory() => _historyBefore = _history.Save();
+
+    /// <summary>The page kept its document: the history and the address of before the navigation come back.</summary>
+    private void KeepDocument()
+    {
+        if (_historyOfNavigation is not { } saved)
+        {
+            return;
+        }
+
+        _historyOfNavigation = null;
+        _history.Restore(saved);
+        OnHistoryChanged();
+        if (_sourceOfNavigation is { } source)
+        {
+            SetSource(source);
         }
     }
 

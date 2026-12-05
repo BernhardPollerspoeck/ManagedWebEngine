@@ -45,6 +45,7 @@ internal sealed class MainWindow : Window
     private readonly TextBlock _notice = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 4) };
     private readonly Border _noticeBar;
     private WebView? _testView;
+    private readonly ScriptDialog _scriptDialog = new();
 
     /// <summary>The toolbar's height above the page, added to a popup's requested height.</summary>
     private const double ToolbarHeight = 48;
@@ -131,7 +132,10 @@ internal sealed class MainWindow : Window
         _devToolsSplitter.Background = Brushes.Gray;
         _pageArea.Children.AddRange([_split, _devToolsSplitter, _devTools]);
         content.Children.AddRange([toolbar, _loading, _errorBar, _noticeBar, _splitBar, _pageArea]);
-        Content = content;
+        // The script dialogs (#1271) lie over the whole window, so nothing else can be used while the page waits.
+        var layers = new Grid();
+        layers.Children.AddRange([content, _scriptDialog]);
+        Content = layers;
 
         // The tab and the split view's test side are pages of one engine, so they share its cookies.
         _pages = pages;
@@ -150,6 +154,7 @@ internal sealed class MainWindow : Window
         _view.Crashed += (_, e) => DemoLog.Error($"The page's renderer is gone ({e.Reason}): {e.Message}");
         _view.NewWindowRequested += (_, e) => e.NewWindow = OpenPopup(e.Features).WebView.Core;
         _view.WindowCloseRequested += (_, _) => Close();
+        _view.JavaScriptDialogRequested += (_, e) => _scriptDialog.Show(e);
         _view.ConsoleMessageReceived += (_, e) => DemoLog.Console(new ConsoleMessage(_view.Page, e.Level, e.Text, e.Source, e.Line));
         if (startUrl is not null && AddressNormalizer.Normalize(startUrl) is { } start)
         {
@@ -302,6 +307,8 @@ internal sealed class MainWindow : Window
         _notice.Text = message;
         _noticeBar.IsVisible = message is not null;
     }
+
+    internal ScriptDialog ScriptDialog => _scriptDialog;
 
     /// <summary>F12: docks the inspector below the page (a third of the window, resizable) or closes it.</summary>
     internal void ToggleDevTools()

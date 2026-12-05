@@ -256,6 +256,15 @@ public sealed record ScriptRealmOptions(string DocumentUrl, IScriptHost Host)
     public bool CrossOriginIsolated { get; init; }
 }
 
+/// <summary>The kind of a script dialog (<see cref="IScriptHost.ShowDialog"/>).</summary>
+public enum ScriptDialogKind { Alert, Confirm, Prompt }
+
+/// <summary>
+/// The answer to a script dialog: Accepted is OK (false: Cancel); Text is what <c>prompt</c> returns when accepted (null: an
+/// empty string).
+/// </summary>
+public readonly record struct ScriptDialogAnswer(bool Accepted, string? Text);
+
 /// <summary>The engine side the standard globals call into; implemented by Core on the engine's event loop.</summary>
 /// <summary>The identity values of <c>navigator</c> (<see cref="IScriptHost.Navigator"/>).</summary>
 public sealed record ScriptNavigator(string UserAgent, string AppVersion, string Platform, string? Oscpu);
@@ -606,6 +615,12 @@ public interface IScriptHost
 
     /// <summary><c>history.go(delta)</c>, <c>back</c> (-1) and <c>forward</c> (1): the host moves through its history.</summary>
     void TraverseHistory(int delta);
+
+    /// <summary>
+    /// <c>alert</c>, <c>confirm</c> and <c>prompt</c> of a window (#1271): blocks until the host answered. Without a host that
+    /// shows dialogs the defaults apply: alert OK, confirm false, prompt null.
+    /// </summary>
+    ScriptDialogAnswer ShowDialog(ScriptDialogKind kind, string message, string? defaultText) => new(kind == ScriptDialogKind.Alert, null);
 
     /// <summary><c>history.length</c>: the number of entries in the host's session history (1 until the host tells otherwise).</summary>
     int HistoryLength { get; }

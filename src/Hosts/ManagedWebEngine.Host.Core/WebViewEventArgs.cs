@@ -46,6 +46,52 @@ public sealed class WebViewUnsafeUrlContinueRequestedEventArgs(string url, UrlTh
     public bool Handled { get; set; }
 }
 
+/// <summary>
+/// A script of the page called <c>alert</c>, <c>confirm</c> or <c>prompt</c>, or the page asks whether to leave it
+/// (<c>beforeunload</c>, #1271). The page waits until the dialog is answered with <see cref="Accept"/> or <see cref="Dismiss"/>,
+/// at once or later (set <see cref="Handled"/> and answer after the event, e.g. when the person closed the host's dialog).
+/// Unless a handler answered or set Handled, the defaults apply: alert OK, confirm false, prompt null, beforeunload leave.
+/// Only the first answer counts.
+/// </summary>
+public sealed class WebViewJavaScriptDialogEventArgs(JavaScriptDialogKind kind, string message, string? defaultText, string origin,
+    Action<bool, string?> answer) : EventArgs
+{
+    private int _answered;
+
+    public JavaScriptDialogKind Kind { get; } = kind;
+
+    /// <summary>The text of the dialog; empty for beforeunload (show an own text such as "Leave site?").</summary>
+    public string Message { get; } = message;
+
+    /// <summary>The default text of a prompt; null for the other kinds.</summary>
+    public string? DefaultText { get; } = defaultText;
+
+    /// <summary>The serialized origin of the calling document (e.g. https://example.com), the dialog's title.</summary>
+    public string Origin { get; } = origin;
+
+    /// <summary>The handler answers later; without it (and without an answer) the defaults apply after the event.</summary>
+    public bool Handled { get; set; }
+
+    /// <summary>True once the dialog was answered.</summary>
+    public bool IsAnswered => _answered != 0;
+
+    /// <summary>OK (alert, confirm, prompt) or Leave (beforeunload); <paramref name="text"/> is what prompt returns (null: its default text).</summary>
+    public void Accept(string? text = null) => Answer(true, text);
+
+    /// <summary>Cancel (confirm false, prompt null) or Stay (beforeunload); closes an alert.</summary>
+    public void Dismiss() => Answer(false, null);
+
+    internal void AnswerDefault() => Answer(Kind is JavaScriptDialogKind.Alert or JavaScriptDialogKind.BeforeUnload, null);
+
+    private void Answer(bool accepted, string? text)
+    {
+        if (Interlocked.Exchange(ref _answered, 1) == 0)
+        {
+            answer(accepted, text);
+        }
+    }
+}
+
 /// <summary>The engine reported a fault, or talking to the engine failed unexpectedly.</summary>
 public sealed class WebViewErrorEventArgs(string message, Exception? exception) : EventArgs
 {

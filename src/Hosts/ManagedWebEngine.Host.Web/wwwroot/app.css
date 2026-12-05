@@ -16,6 +16,12 @@ button:disabled { color: #a1a1aa; cursor: default; }
 .crash { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 8px; padding: 24px; background: #f4f4f5; }
 .crash h2 { margin: 0; font-size: 22px; }
 .crash p { margin: 0; max-width: 520px; color: #52525b; }
+.js-dialog { min-width: 320px; max-width: 460px; border: 1px solid #a1a1aa; border-radius: 6px; padding: 14px 18px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25); }
+.js-dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
+.js-dialog h3 { margin: 0 0 8px; font-size: 15px; }
+.js-dialog p { margin: 0 0 10px; white-space: pre-wrap; }
+.js-dialog input { width: 100%; box-sizing: border-box; margin-bottom: 10px; }
+.js-dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; }
 .input { position: absolute; left: -10000px; top: 0; width: 1px; height: 1px; opacity: 0; }
 .drawer { background: #fafafa; border-top: 1px solid #d4d4d8; }
 .tabs { display: flex; gap: 2px; padding: 4px 6px 0; }

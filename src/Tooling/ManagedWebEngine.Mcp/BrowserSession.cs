@@ -73,6 +73,11 @@ internal sealed class BrowserSession : IAsyncDisposable
     private AccessibilityTree? _treeAnswer;
     private OptionsSelected? _selectAnswer;
 
+    // The script dialog the page waits on (#1271): reported by the tool that caused it, answered with handle_dialog; every other
+    // tool fails until then. The history before the running navigation comes back when the page kept its document.
+    private JavaScriptDialogRequested? _dialog;
+    private (HistoryEntry[] Entries, int Index)? _historyBeforeNavigation;
+
     public BrowserSession(IEngineConnection connection, TimeSpan timeout)
     {
         ArgumentNullException.ThrowIfNull(connection);
@@ -116,6 +121,53 @@ internal sealed class BrowserSession : IAsyncDisposable
             await _connection.SendAsync(new Reload(_page, navigation), cancellationToken);
             return await AwaitLoadAsync(_url, cancellationToken);
         }, cancellationToken);
+
+    /// <summary>
+    /// Answers the open script dialog (#1271): <paramref name="accept"/> is OK (or Leave for a beforeunload question), false
+    /// Cancel (or Stay); <paramref name="text"/> is what an accepted prompt returns (without it its default text). The answer
+    /// says what followed: the navigation a beforeunload let go, the next dialog, a navigation the script asked for.
+    /// </summary>
+    public Task<string> HandleDialogAsync(bool accept, string? text, CancellationToken cancellationToken) =>
+        Serialized(async () =>
+        {
+            JavaScriptDialogRequested dialog;
+            lock (_lock)
+            {
+                dialog = _dialog ?? throw new McpException("No dialog is open.");
+                _dialog = null;
+            }
+
+            await _connection.SendAsync(new JavaScriptDialogClosed(_page, dialog.RequestId, accept, accept ? text : null), cancellationToken);
+            var answered = $"{(accept ? "Accepted" : "Dismissed")} the {DescribeDialog(dialog)}.";
+            if (dialog.Kind == JavaScriptDialogKind.BeforeUnload)
+            {
+                if (accept)
+                {
+                    return $"{answered} {await AwaitLoadAsync(_url, cancellationToken)}";
+                }
+
+                await WaitOrThrowAsync(() => _failure is not null, "the page to stay", cancellationToken);
+                lock (_lock)
+                {
+                    if (_historyBeforeNavigation is { } saved)
+                    {
+                        _history.Clear();
+                        _history.AddRange(saved.Entries);
+                        _historyIndex = saved.Index;
+                    }
+
+                    _failure = null;
+                    _settled = true;
+                }
+
+                await SendHistoryLengthAsync(cancellationToken);
+                return $"{answered} The page stayed: {_url}.";
+            }
+
+            // The page text is answered after the script went on (the engine answers in order).
+            await RequestPageTextAsync(cancellationToken);
+            return await FollowScriptNavigationAsync(cancellationToken) is { } navigated ? $"{answered} {navigated}" : answered;
+        }, cancellationToken, dialogTool: true);
 
     /// <summary>The viewport, or with <paramref name="fullPage"/> the whole document (at most 16384 px tall), as PNG.</summary>
     public Task<byte[]> ScreenshotAsync(bool fullPage, CancellationToken cancellationToken) =>
@@ -515,13 +567,29 @@ internal sealed class BrowserSession : IAsyncDisposable
         _gate.Dispose();
     }
 
-    /// <summary>One tool call at a time: the page has one state.</summary>
-    private async Task<T> Serialized<T>(Func<Task<T>> action, CancellationToken cancellationToken)
+    /// <summary>
+    /// One tool call at a time: the page has one state. While a script dialog is open only handle_dialog
+    /// (<paramref name="dialogTool"/>) works; a dialog the call opened ends it with a text that names it.
+    /// </summary>
+    private async Task<T> Serialized<T>(Func<Task<T>> action, CancellationToken cancellationToken, bool dialogTool = false)
     {
         await _gate.WaitAsync(cancellationToken);
         try
         {
+            lock (_lock)
+            {
+                if (!dialogTool && _dialog is { } open)
+                {
+                    throw new McpException($"The page waits for an answer to its {DescribeDialog(open)}. Answer it with handle_dialog first.");
+                }
+            }
+
             return await action();
+        }
+        catch (DialogOpenedException opened)
+        {
+            var report = $"The page opened a {DescribeDialog(opened.Dialog)} and waits for an answer: use handle_dialog(accept, text?).";
+            return typeof(T) == typeof(string) ? (T)(object)report : throw new McpException(report);
         }
         finally
         {
@@ -529,10 +597,28 @@ internal sealed class BrowserSession : IAsyncDisposable
         }
     }
 
+    private static string DescribeDialog(JavaScriptDialogRequested dialog) => dialog.Kind switch
+    {
+        JavaScriptDialogKind.BeforeUnload => $"beforeunload question (leave {dialog.Origin}?)",
+        JavaScriptDialogKind.Prompt => $"prompt \"{dialog.Message}\" (default \"{dialog.DefaultText}\") from {dialog.Origin}",
+        _ => $"{dialog.Kind.ToString().ToLowerInvariant()} \"{dialog.Message}\" from {dialog.Origin}",
+    };
+
+    /// <summary>A script dialog opened while a tool waited for the page.</summary>
+    private sealed class DialogOpenedException(JavaScriptDialogRequested dialog) : Exception("The page opened a dialog.")
+    {
+        public JavaScriptDialogRequested Dialog { get; } = dialog;
+    }
+
     /// <param name="form">A submitted form: the navigation carries its method, body and content type.</param>
     private async Task<string> NavigateCoreAsync(string url, bool addToHistory, CancellationToken cancellationToken,
         FormSubmitted? form = null)
     {
+        lock (_lock)
+        {
+            _historyBeforeNavigation = ([.. _history], _historyIndex);
+        }
+
         if (addToHistory)
         {
             lock (_lock)
@@ -904,6 +990,12 @@ internal sealed class BrowserSession : IAsyncDisposable
                     throw new McpException($"The engine failed: {fault}");
                 }
 
+                if (_dialog is { } dialog)
+                {
+                    // The page waits for the dialog: nothing else happens until handle_dialog answers it.
+                    throw new DialogOpenedException(dialog);
+                }
+
                 if (condition())
                 {
                     return;
@@ -1062,6 +1154,10 @@ internal sealed class BrowserSession : IAsyncDisposable
 
             case EngineFault fault:
                 _fault = fault.Message;
+                break;
+
+            case JavaScriptDialogRequested dialog:
+                _dialog = dialog;
                 break;
         }
     }

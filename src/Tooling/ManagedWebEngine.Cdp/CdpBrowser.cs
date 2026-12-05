@@ -96,6 +96,14 @@ internal sealed class CdpBrowser : IAsyncDisposable
         var (_, committed) = await target.StartNavigationAsync(url, request?.Method is { } method
             ? new FormSubmitted(target.Page, url, method, request.Body, request.ContentType)
             : null).ConfigureAwait(false);
+        if (url == "about:blank" && opener is null)
+        {
+            // As in Chrome, a new blank target has its document when createTarget answers: a late commit of about:blank
+            // would destroy the context of a client's first evaluation or interrupt its first navigation (#1271). A popup's
+            // target (#1270) is not waited for: its commit arrives through the opener's messages.
+            await committed.ConfigureAwait(false);
+        }
+
         return (target, committed);
     }
 
@@ -134,6 +142,15 @@ internal sealed class CdpBrowser : IAsyncDisposable
             {
                 client.SendEvent(method, (JsonObject)parameters.DeepClone(), sessionId: null);
             }
+        }
+    }
+
+    /// <summary>True when a client listens to the Page domain of <paramref name="target"/> (and so can answer its dialogs).</summary>
+    public bool HasPageListener(CdpTarget target)
+    {
+        lock (Gate)
+        {
+            return _clients.Any(client => client.ListensToPage(target));
         }
     }
 

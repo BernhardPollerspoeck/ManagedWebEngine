@@ -66,6 +66,13 @@ internal sealed class BrowserTools(BrowserSession session)
     [McpServerTool(Name = "forward"), Description("Goes forward to the next page in the history.")]
     public Task<string> Forward(CancellationToken cancellationToken) => session.ForwardAsync(cancellationToken);
 
+    [McpServerTool(Name = "handle_dialog"), Description("Answers the dialog the page opened (alert, confirm, prompt, or the question whether to leave a page with unsaved changes). The page waits until then, and every other tool returns an error naming the dialog. accept true is OK (or Leave), false Cancel (or Stay); text is what an accepted prompt returns.")]
+    public Task<string> HandleDialog(
+        [Description("True for OK or Leave, false for Cancel or Stay.")] bool accept,
+        [Description("The text a prompt returns when accepted; without it the prompt's default text.")] string? text = null,
+        CancellationToken cancellationToken = default) =>
+        session.HandleDialogAsync(accept, text, cancellationToken);
+
     [McpServerTool(Name = "reload"), Description("Loads the current page again.")]
     public Task<string> Reload(CancellationToken cancellationToken) => session.ReloadAsync(cancellationToken);
 }

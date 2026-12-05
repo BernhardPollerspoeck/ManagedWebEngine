@@ -99,6 +99,9 @@ internal sealed class CdpClient
         _outgoing.Writer.TryWrite(message.ToJsonString());
     }
 
+    /// <summary>True when a session of this client has the Page domain of <paramref name="target"/> enabled; called under the browser's lock.</summary>
+    public bool ListensToPage(CdpTarget target) => Sessions().Any(s => s.Target == target && s.PageEnabled);
+
     /// <summary>Called under the browser's lock.</summary>
     public void EmitPageEvent(CdpTarget target, string method, JsonObject parameters)
     {
@@ -317,6 +320,12 @@ internal sealed class CdpClient
 
             case "Page.reload":
                 await target.ReloadAsync().ConfigureAwait(false);
+                return [];
+
+            case "Page.handleJavaScriptDialog":
+                await target.HandleDialogAsync(parameters["accept"]?.GetValue<bool>()
+                        ?? throw new CdpException(-32602, "Invalid parameters: accept: boolean value expected."),
+                    parameters["promptText"]?.GetValue<string>()).ConfigureAwait(false);
                 return [];
 
             case "Page.stopLoading":
