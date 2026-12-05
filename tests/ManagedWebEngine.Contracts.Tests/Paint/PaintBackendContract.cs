@@ -361,6 +361,43 @@ public abstract class PaintBackendContract
         Assert.Equal((byte[])[0, 0, 255, 255], Pixel(pixels, 10, 5, 5));
     }
 
+    [Fact]
+    public void Pdf_document_has_one_page_per_begun_page_and_its_links()
+    {
+        var backend = CreateBackend();
+        using var output = new MemoryStream();
+        using (var pdf = backend.CreatePdf(output))
+        {
+            foreach (var color in (Color[])[Red, Blue])
+            {
+                var page = pdf.BeginPage(new Size(200, 100));
+                backend.Render(new DisplayList([new FillRect(new Rect(10, 10, 50, 50), color)], new Size(200, 100)), page, 1, new TestImages());
+                pdf.AddLink(new Rect(10, 10, 50, 50), "https://example.test/");
+                pdf.EndPage();
+            }
+
+            pdf.Close();
+        }
+
+        var text = System.Text.Encoding.Latin1.GetString(output.ToArray());
+        Assert.StartsWith("%PDF-", text, StringComparison.Ordinal);
+        Assert.Contains("/Count 2", text, StringComparison.Ordinal);
+        Assert.Contains("https://example.test/", text, StringComparison.Ordinal);
+        Assert.Contains("%%EOF", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Pdf_page_surface_has_its_size_in_css_px()
+    {
+        var backend = CreateBackend();
+        using var pdf = backend.CreatePdf(new MemoryStream());
+
+        using var page = pdf.BeginPage(new Size(200.5f, 100));
+
+        Assert.Equal(new PixelSize(201, 100), page.Size);
+        pdf.EndPage();
+    }
+
     private byte[] Render(PixelSize size, float devicePixelRatio, params DisplayItem[] items) =>
         Render(size, devicePixelRatio, new TestImages(), items);
 

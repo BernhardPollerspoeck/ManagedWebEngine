@@ -158,4 +158,12 @@ public interface IPaintPhase
     /// opacity group or the transform). The default always returns null.
     /// </summary>
     DisplayList? UpdateLayers(DisplayList previous, IReadOnlyDictionary<LayerId, ComputedStyle> styles) => null;
+
+    /// <summary>
+    /// The display list of a printed page (#1301): <see cref="BuildDisplayList(FragmentTree, in Rect, TextRange?)"/> of the
+    /// page's slice of fragments laid out for print, without background colours and images unless
+    /// <paramref name="backgrounds"/> (as Chrome prints by default). The default always paints the backgrounds.
+    /// </summary>
+    DisplayList BuildPrintDisplayList(FragmentTree fragments, in Rect viewportCssPx, bool backgrounds) =>
+        BuildDisplayList(fragments, viewportCssPx);
 }

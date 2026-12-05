@@ -16,7 +16,7 @@ public static class IpcSerializer
     [
         typeof(CreatePage), typeof(DeclineNewWindow), typeof(SetProxy), typeof(ClosePage), typeof(Navigate), typeof(Reload), typeof(Stop), typeof(Resize),
         typeof(PointerInput), typeof(WheelInput), typeof(KeyInput), typeof(TextInput), typeof(PasteText), typeof(ScrollTo), typeof(PopState), typeof(SetHistoryLength),
-        typeof(GetPageText), typeof(FrameAck), typeof(SerializeDocument), typeof(GetAccessibilityTree),
+        typeof(GetPageText), typeof(FrameAck), typeof(SerializeDocument), typeof(PrintToPdf), typeof(GetAccessibilityTree),
         typeof(PerformAccessibilityAction), typeof(SelectOptions), typeof(FilesChosen), typeof(SetInspectorEnabled), typeof(GetDomChildren), typeof(GetNodeStyles),
         typeof(GetBoxModel), typeof(HighlightNode), typeof(ClearHighlight), typeof(SetInspectMode), typeof(RemoteFrameStateChanged), typeof(Heartbeat),
         typeof(HangForTest), typeof(ProbeSandboxForTest), typeof(SandboxProbeForTest),
@@ -43,7 +43,7 @@ public static class IpcSerializer
         typeof(ResponseBody), typeof(MediaFullscreenRequested),
         typeof(DebuggerScriptParsed), typeof(DebuggerPaused), typeof(DebuggerResumed), typeof(JavaScriptDialogRequested),
         typeof(CloseAllowed), typeof(CloseCancelled),
-        typeof(DownloadStarted), typeof(DownloadData), typeof(DownloadFinished),
+        typeof(DownloadStarted), typeof(DownloadData), typeof(DownloadFinished), typeof(PrintData), typeof(PrintFinished), typeof(PrintRequested),
     ];
 
     private static readonly JsonSerializerOptions Options = new()
@@ -117,6 +117,10 @@ public static class IpcSerializer
 [JsonSerializable(typeof(GetPageText))]
 [JsonSerializable(typeof(FrameAck))]
 [JsonSerializable(typeof(SerializeDocument))]
+[JsonSerializable(typeof(PrintToPdf))]
+[JsonSerializable(typeof(PrintData))]
+[JsonSerializable(typeof(PrintFinished))]
+[JsonSerializable(typeof(PrintRequested))]
 [JsonSerializable(typeof(EvaluateScript))]
 [JsonSerializable(typeof(CallScriptFunction))]
 [JsonSerializable(typeof(GetRemoteProperties))]

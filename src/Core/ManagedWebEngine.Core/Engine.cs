@@ -211,6 +211,10 @@ internal sealed class Engine : IAsyncDisposable
                 _connection.Publish(new DocumentSerialized(serialize.Page, serialize.RequestId, page.SerializeDocument()));
                 break;
 
+            case PrintToPdf print when _pages.TryGetValue(print.Page, out var page):
+                page.PrintToPdf(print);
+                break;
+
             case EvaluateScript evaluate when _pages.TryGetValue(evaluate.Page, out var page):
                 page.Evaluate(evaluate);
                 break;
