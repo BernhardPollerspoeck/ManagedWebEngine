@@ -66,6 +66,26 @@ public sealed class WindowApiTests
     }
 
     [Fact]
+    public async Task Bounding_rect_of_a_clamped_box_has_the_clamped_height()
+    {
+        // line-clamp and -webkit-line-clamp (#1291): twenty words in 100px wrap to far more than three lines of 20px.
+        await using var session = await Session.OpenAsync("""
+            <style>body{margin:0}p{margin:0;width:100px;line-height:20px;font-size:16px}
+            #legacy{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+            #standard{line-clamp:2;overflow:hidden}</style>
+            <p id="legacy">one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen</p>
+            <p id="standard">one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen</p>
+            <script>
+              const legacy = document.getElementById('legacy').getBoundingClientRect();
+              const standard = document.getElementById('standard').getBoundingClientRect();
+              console.log('clamped', legacy.height, standard.y, standard.height);
+            </script>
+            """);
+
+        Assert.Contains("clamped 60 60 40", session.Console());
+    }
+
+    [Fact]
     public async Task Bounding_rect_follows_the_projected_3D_transforms_with_depth_inside_preserve_3d()
     {
         // A carousel: the ring keeps its children in 3D, a child moved 100px towards the viewer of a 200px perspective is

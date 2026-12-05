@@ -405,6 +405,24 @@ public sealed record ComputedStyle
     public AspectRatio AspectRatio { get; init; }
     public TextOverflow TextOverflow { get; init; }
 
+    /// <summary>line-clamp (CSS Overflow 4 §4.3, the integer form): the lines a block container shows; null = none.</summary>
+    public int? LineClamp { get; init; }
+
+    /// <summary>
+    /// -webkit-line-clamp: the legacy form of line-clamp; null = none. It applies only to a <see cref="Display.WebkitBox"/>
+    /// box with -webkit-box-orient: vertical (<see cref="EffectiveLineClamp"/>).
+    /// </summary>
+    public int? WebkitLineClamp { get; init; }
+
+    /// <summary>-webkit-box-orient: horizontal (initial) or vertical.</summary>
+    public BoxOrient WebkitBoxOrient { get; init; }
+
+    /// <summary>
+    /// The lines the box is clamped to: line-clamp, else -webkit-line-clamp on a display: -webkit-box or -webkit-inline-box
+    /// with -webkit-box-orient: vertical, as browsers implement it; null for no clamp.
+    /// </summary>
+    public int? EffectiveLineClamp => LineClamp ?? (Display.WebkitBox && WebkitBoxOrient == BoxOrient.Vertical ? WebkitLineClamp : null);
+
     // Shadows
 
     /// <summary>box-shadow, first shadow on top; empty = none. Colours are resolved, currentcolor against this element's color.</summary>
@@ -974,7 +992,11 @@ public readonly record struct BackgroundSize(BackgroundSizeKind Kind, LengthPerc
 
 public enum BackgroundSizeKind : byte { Auto, Cover, Contain, Explicit }
 
-public readonly record struct Display(DisplayOutside Outside, DisplayInside Inside, bool ListItem)
+/// <summary>
+/// The display type. WebkitBox marks display: -webkit-box and -webkit-inline-box (a flow-root block container whose
+/// -webkit-line-clamp applies).
+/// </summary>
+public readonly record struct Display(DisplayOutside Outside, DisplayInside Inside, bool ListItem, bool WebkitBox = false)
 {
     /// <summary>Outside = None.</summary>
     public static readonly Display None = new(DisplayOutside.None, DisplayInside.Flow, false);
@@ -1077,6 +1099,8 @@ public enum WordBreak : byte { Normal, BreakAll, KeepAll, BreakWord }
 public enum OverflowWrap : byte { Normal, BreakWord, Anywhere }
 
 public enum Direction : byte { Ltr, Rtl }
+
+public enum BoxOrient : byte { Horizontal, Vertical }
 
 public enum UnicodeBidi : byte { Normal, Embed, Isolate, BidiOverride, IsolateOverride, Plaintext }
 

@@ -582,6 +582,27 @@ internal static partial class StyleComputer
                 return ObjectPositionOf(value, lengths) is { } objectPosition ? s with { ObjectPositionX = objectPosition.X, ObjectPositionY = objectPosition.Y } : s;
             case PropertyId.TextOverflow:
                 return Enum<TextOverflow>(value) is { } textOverflow ? s with { TextOverflow = textOverflow } : s;
+            case PropertyId.LineClamp:
+                return value switch
+                {
+                    CssInteger { Value: > 0 } lines => s with { LineClamp = lines.Value },
+                    CssKeyword { Value: Keyword.None } => s with { LineClamp = null },
+                    _ => s,
+                };
+            case PropertyId.WebkitLineClamp:
+                return value switch
+                {
+                    CssInteger { Value: > 0 } lines => s with { WebkitLineClamp = lines.Value },
+                    CssKeyword { Value: Keyword.None } => s with { WebkitLineClamp = null },
+                    _ => s,
+                };
+            case PropertyId.WebkitBoxOrient:
+                return value switch
+                {
+                    CssKeyword { Value: Keyword.Vertical } => s with { WebkitBoxOrient = BoxOrient.Vertical },
+                    CssKeyword { Value: Keyword.Horizontal } => s with { WebkitBoxOrient = BoxOrient.Horizontal },
+                    _ => s,
+                };
             case PropertyId.Transform:
                 return value is CssKeyword { Value: Keyword.None } ? s with { Transform = [] }
                     : TransformList(value, lengths) is { } functions ? s with { Transform = functions } : s;
@@ -923,6 +944,9 @@ internal static partial class StyleComputer
         PropertyId.AspectRatio => s with { AspectRatio = source.AspectRatio },
         PropertyId.ObjectPosition => s with { ObjectPositionX = source.ObjectPositionX, ObjectPositionY = source.ObjectPositionY },
         PropertyId.TextOverflow => s with { TextOverflow = source.TextOverflow },
+        PropertyId.LineClamp => s with { LineClamp = source.LineClamp },
+        PropertyId.WebkitLineClamp => s with { WebkitLineClamp = source.WebkitLineClamp },
+        PropertyId.WebkitBoxOrient => s with { WebkitBoxOrient = source.WebkitBoxOrient },
         PropertyId.Transform => s with { Transform = source.Transform },
         PropertyId.ClipPath => s with { ClipPath = source.ClipPath },
         PropertyId.TransformOrigin => s with
@@ -1024,6 +1048,9 @@ internal static partial class StyleComputer
         Keyword.FlowRoot => new Display(DisplayOutside.Block, DisplayInside.FlowRoot, false),
         Keyword.Inline => new Display(DisplayOutside.Inline, DisplayInside.Flow, false),
         Keyword.InlineBlock => new Display(DisplayOutside.Inline, DisplayInside.FlowRoot, false),
+        // The legacy box of WebKit, as browsers lay out the pages that use it: a flow-root block container (ticket #1291).
+        Keyword.WebkitBox => new Display(DisplayOutside.Block, DisplayInside.FlowRoot, false, WebkitBox: true),
+        Keyword.WebkitInlineBox => new Display(DisplayOutside.Inline, DisplayInside.FlowRoot, false, WebkitBox: true),
         Keyword.ListItem => new Display(DisplayOutside.Block, DisplayInside.Flow, true),
         Keyword.Flex => new Display(DisplayOutside.Block, DisplayInside.Flex, false),
         Keyword.InlineFlex => new Display(DisplayOutside.Inline, DisplayInside.Flex, false),
