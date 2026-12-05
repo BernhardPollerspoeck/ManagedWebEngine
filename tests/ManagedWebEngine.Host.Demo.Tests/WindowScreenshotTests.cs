@@ -695,7 +695,8 @@ public sealed class WindowScreenshotTests
 
             // "Continue to localhost (unsafe)" on the warning page: the view lets the person go on, the page loads not secure.
             _ = view.Core.HandleAsync(new CertificateErrorContinueRequested(view.Page, url, "localhost", CertificateErrorKind.Untrusted,
-                server.Certificate.Issuer, server.Certificate.Subject, server.Certificate.NotBefore, server.Certificate.NotAfter, server.Fingerprint));
+                server.Certificate.Issuer, server.Certificate.Subject, new DateTimeOffset(server.Certificate.NotBefore).ToUnixTimeMilliseconds(),
+                new DateTimeOffset(server.Certificate.NotAfter).ToUnixTimeMilliseconds(), server.Fingerprint));
             RunUntil(window, () => view.Title == "Router" && view.IsCertificateErrorAllowed && IsDone(view, 1));
             Assert.True(window.NotSecureIndicator.IsVisible);
             var file = Save(window, "not-secure.png");

@@ -767,7 +767,8 @@ public sealed class WebViewCore
 
             case Host.CertificateErrorContinueRequested certificate:
                 var certificateArgs = new WebViewCertificateErrorContinueRequestedEventArgs(certificate.Url, certificate.Host, certificate.Reason,
-                    certificate.Issuer, certificate.Subject, certificate.NotBefore, certificate.NotAfter, certificate.Sha256Fingerprint);
+                    certificate.Issuer, certificate.Subject, DateTimeOffset.FromUnixTimeMilliseconds(certificate.NotBefore),
+                    DateTimeOffset.FromUnixTimeMilliseconds(certificate.NotAfter), certificate.Sha256Fingerprint);
                 CertificateErrorContinueRequested?.Invoke(this, certificateArgs);
                 if (!certificateArgs.Cancel)
                 {

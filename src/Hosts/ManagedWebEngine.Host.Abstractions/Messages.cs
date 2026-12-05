@@ -435,11 +435,12 @@ public sealed record UnsafeUrlContinueRequested(PageId Page, string Url, UrlThre
 
 /// <summary>
 /// "Continue to Host (unsafe)" was clicked on the engine's certificate warning page (#1300): the server certificate of Host is
-/// invalid for Reason; Issuer, Subject, NotBefore, NotAfter and Sha256Fingerprint (upper-case hex) describe it. The engine does
+/// invalid for Reason; Issuer, Subject, NotBefore and NotAfter (Unix time in milliseconds, UTC) and Sha256Fingerprint (upper-case hex)
+/// describe it. The engine does
 /// not load Url on its own: the host decides and answers with <see cref="ContinueWithCertificateError"/>, or does nothing.
 /// </summary>
 public sealed record CertificateErrorContinueRequested(PageId Page, string Url, string Host, CertificateErrorKind Reason, string Issuer,
-    string Subject, DateTimeOffset NotBefore, DateTimeOffset NotAfter, string Sha256Fingerprint) : EngineMessage(Page);
+    string Subject, long NotBefore, long NotAfter, string Sha256Fingerprint) : EngineMessage(Page);
 
 /// <summary>
 /// "Back to safety" was clicked on one of the engine's warning pages in the top-level frame: the URL check's (Url is the

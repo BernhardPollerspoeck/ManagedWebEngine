@@ -1038,7 +1038,8 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             if (canContinue)
             {
                 Publish(new CertificateErrorContinueRequested(_id, url, certificate.Host, (CertificateErrorKind)certificate.Reason,
-                    certificate.Issuer, certificate.Subject, certificate.NotBefore, certificate.NotAfter, certificate.Sha256Fingerprint));
+                    certificate.Issuer, certificate.Subject, certificate.NotBefore.ToUnixTimeMilliseconds(), certificate.NotAfter.ToUnixTimeMilliseconds(),
+                    certificate.Sha256Fingerprint));
             }
         }
         else if (!context.IsTop)

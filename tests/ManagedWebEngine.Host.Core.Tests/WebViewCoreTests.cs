@@ -295,9 +295,9 @@ public sealed class WebViewCoreTests
         var from = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
         harness.Deliver(new CertificateErrorContinueRequested(Page, "https://router.test/", "router.test", CertificateErrorKind.Untrusted,
-            "CN=router.test", "CN=router.test", from, from.AddYears(1), "AB12"));
+            "CN=router.test", "CN=router.test", from.ToUnixTimeMilliseconds(), from.AddYears(1).ToUnixTimeMilliseconds(), "AB12"));
         harness.Deliver(new CertificateErrorContinueRequested(Page, "https://nas.test/", "nas.test", CertificateErrorKind.NameMismatch,
-            "CN=other", "CN=other", from, from.AddYears(1), "CD34"));
+            "CN=other", "CN=other", from.ToUnixTimeMilliseconds(), from.AddYears(1).ToUnixTimeMilliseconds(), "CD34"));
 
         // The URL check's event and answer stay apart from the certificate's.
         Assert.Equal(new ContinueWithCertificateError(Page, "https://router.test/", "router.test", "AB12"),

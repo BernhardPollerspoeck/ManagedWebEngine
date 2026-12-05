@@ -99,15 +99,7 @@ public sealed class CertificateErrorTests : IAsyncDisposable
         // on the same host does not, with a console error naming the reason.
         await _connection.SendAsync(new ContinueWithCertificateError(Page, requested.Url, requested.Host, requested.Sha256Fingerprint),
             TestContext.Current.CancellationToken);
-        List<EngineMessage> loaded;
-        try
-        {
-            loaded = await ReadUntilAsync(m => m is ConsoleMessage { Text: "echo hi" });
-        }
-        catch (TimeoutException exception)
-        {
-            throw new TimeoutException(exception.Message + " / received: " + string.Join(",", server.Received));
-        }
+        var loaded = await ReadUntilAsync(m => m is ConsoleMessage { Text: "echo hi" });
         var committed = Assert.Single(loaded.OfType<NavigationCommitted>());
         Assert.Equal(Navigation, committed.Navigation);
         Assert.True(committed.CertificateErrorAllowed);
