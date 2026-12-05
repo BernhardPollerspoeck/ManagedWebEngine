@@ -17,6 +17,7 @@ using ManagedWebEngine.Media.GStreamer;
 using ManagedWebEngine.Media.MediaFoundation;
 using ManagedWebEngine.Sandbox.Windows;
 using ManagedWebEngine.Layout.Table;
+using ManagedWebEngine.Net;
 using ManagedWebEngine.Net.Cookies;
 using ManagedWebEngine.Net.Cache;
 using ManagedWebEngine.Net.HttpClient;
@@ -47,7 +48,7 @@ internal static class DemoEngine
         {
             Http = new HttpClientTransport(),
             WebSockets = new ClientWebSocketTransport(),
-            Cookies = new InMemoryCookieStore(),
+            Cookies = SharedCookies.Value,
             Storage = new FileStorageBackend(StorageFolder),
             IndexedDb = new FileIndexedDbBackend(IndexedDbFolder),
             HttpCache = new MemoryHttpCache(),
@@ -82,6 +83,30 @@ internal static class DemoEngine
         });
     }
 
+    /// <summary>
+    /// The folder of the demo's cookies: the persistent ones in one file under its app-data folder (in process here, in the
+    /// network process with <see cref="StartOutOfProcess"/>).
+    /// </summary>
+    public static string CookieFolder { get; } =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManagedWebEngine", "Cookies");
+
+    // One cookie store per folder, so every in-process engine of this process shares it; written once more when the process
+    // ends. When another demo (or its network process) has the folder open, this one's cookies stay in memory.
+    private static readonly Lazy<ICookieStore> SharedCookies = new(() =>
+    {
+        try
+        {
+            var store = new FileCookieStore(CookieFolder);
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => store.Dispose();
+            return store;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            DemoLog.Error("The cookies are kept in memory only.", exception);
+            return new InMemoryCookieStore();
+        }
+    });
+
     /// <summary>The folder of the demo's localStorage: one JSON file per origin under its app-data folder.</summary>
     public static string StorageFolder { get; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManagedWebEngine", "Storage");
@@ -101,5 +126,6 @@ internal static class DemoEngine
         {
             HeartbeatInterval = TimeSpan.FromSeconds(1),
             Sandbox = sandbox && OperatingSystem.IsWindowsVersionAtLeast(10) ? new AppContainerSandbox() : null,
+            CookieFolder = CookieFolder,
         });
 }

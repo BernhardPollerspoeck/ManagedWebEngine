@@ -78,6 +78,31 @@ public sealed class IpcCookieStoreContract : CookieStoreContract, IAsyncDisposab
     }
 }
 
+/// <summary>The file-backed jar behind the network process's server, as the demo's network process uses it.</summary>
+public sealed class IpcFileCookieStoreContract : CookieStoreContract, IAsyncDisposable
+{
+    private readonly List<(NetworkProxyFixture Network, FileCookieStore Store, string Folder)> _networks = [];
+
+    protected override ICookieStore CreateStore(TimeProvider time)
+    {
+        var folder = Directory.CreateTempSubdirectory("mwe-cookies-").FullName;
+        var store = new FileCookieStore(folder, time);
+        var network = new NetworkProxyFixture(cookies: store);
+        _networks.Add((network, store, folder));
+        return network.Client.Cookies;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        foreach (var (network, store, folder) in _networks)
+        {
+            await network.DisposeAsync();
+            store.Dispose();
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+}
+
 public sealed class IpcHttpCacheContract : HttpCacheContract, IAsyncDisposable
 {
     private readonly List<NetworkProxyFixture> _networks = [];

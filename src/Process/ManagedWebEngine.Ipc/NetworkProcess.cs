@@ -14,6 +14,7 @@ public sealed class NetworkProcess : IAsyncDisposable
     private readonly string _sessionDirectory;
     private readonly TimeSpan _startTimeout;
     private readonly string? _allowedIdentity;
+    private readonly string? _cookieFolder;
     private readonly Lock _lock = new();
     private readonly CancellationTokenSource _stop = new();
     private Process _process;
@@ -27,9 +28,10 @@ public sealed class NetworkProcess : IAsyncDisposable
     private bool _disposed;
 
     private NetworkProcess(string programPath, string sessionDirectory, string endpoint, TimeSpan startTimeout, string? allowedIdentity,
-        Process process, string secret)
+        string? cookieFolder, Process process, string secret)
     {
         _allowedIdentity = allowedIdentity;
+        _cookieFolder = cookieFolder;
         _secret = secret;
         _programPath = programPath;
         _sessionDirectory = sessionDirectory;
@@ -65,9 +67,12 @@ public sealed class NetworkProcess : IAsyncDisposable
     /// and waits until it listens. Throws <see cref="IOException"/> if it ends or does not listen within
     /// <paramref name="startTimeout"/> (default 30 s), <see cref="FileNotFoundException"/> if it is missing.
     /// <paramref name="allowedIdentity"/> is the sandboxed renderers' identity (<c>IProcessSandbox.ChannelIdentity</c>), which
-    /// may connect to the network process's pipe too.
+    /// may connect to the network process's pipe too. With <paramref name="cookieFolder"/> the network process keeps the
+    /// persistent cookies in that folder (one engine per folder; a restarted network process reads them back), without it its
+    /// cookie jar is in memory.
     /// </summary>
-    public static NetworkProcess Start(string programPath, TimeSpan? startTimeout = null, string? allowedIdentity = null)
+    public static NetworkProcess Start(string programPath, TimeSpan? startTimeout = null, string? allowedIdentity = null,
+        string? cookieFolder = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(programPath);
         // Fails early for a missing program.
@@ -78,8 +83,8 @@ public sealed class NetworkProcess : IAsyncDisposable
         try
         {
             var secret = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
-            var process = StartProgram(programPath, endpoint, timeout, allowedIdentity, secret);
-            return new NetworkProcess(programPath, sessionDirectory, endpoint, timeout, allowedIdentity, process, secret);
+            var process = StartProgram(programPath, endpoint, timeout, allowedIdentity, cookieFolder, secret);
+            return new NetworkProcess(programPath, sessionDirectory, endpoint, timeout, allowedIdentity, cookieFolder, process, secret);
         }
         catch
         {
@@ -139,7 +144,7 @@ public sealed class NetworkProcess : IAsyncDisposable
         {
             try
             {
-                var next = StartProgram(_programPath, Endpoint, _startTimeout, _allowedIdentity, _secret);
+                var next = StartProgram(_programPath, Endpoint, _startTimeout, _allowedIdentity, _cookieFolder, _secret);
                 lock (_lock)
                 {
                     if (_disposed)
@@ -266,7 +271,8 @@ public sealed class NetworkProcess : IAsyncDisposable
         }
     }
 
-    private static Process StartProgram(string programPath, string endpoint, TimeSpan timeout, string? allowedIdentity, string secret)
+    private static Process StartProgram(string programPath, string endpoint, TimeSpan timeout, string? allowedIdentity, string? cookieFolder,
+        string secret)
     {
         var start = IpcEngineConnection.RendererStartInfo(programPath);
         start.ArgumentList.Add("--endpoint");
@@ -275,6 +281,12 @@ public sealed class NetworkProcess : IAsyncDisposable
         {
             start.ArgumentList.Add("--allow");
             start.ArgumentList.Add(allowedIdentity);
+        }
+
+        if (cookieFolder is not null)
+        {
+            start.ArgumentList.Add("--cookies");
+            start.ArgumentList.Add(Path.GetFullPath(cookieFolder));
         }
 
         start.RedirectStandardInput = true;
