@@ -64,8 +64,10 @@ public enum WasmTrapKind
     /// <summary>A trapping float-to-int conversion of NaN.</summary>
     InvalidConversionToInteger,
     IndirectCallTypeMismatch,
-    /// <summary>A null reference where a function or an exception is needed (an uninitialized table element in
-    /// call_indirect, a null exnref in throw_ref).</summary>
+    /// <summary>
+    /// A null reference where a value is needed: an uninitialized table element in call_indirect, call_ref and
+    /// ref.as_non_null, a null exnref in throw_ref, and a null struct, array or i31 (the message names which).
+    /// </summary>
     NullReference,
     /// <summary>The call stack is exhausted (see <see cref="WasmExhaustionError"/>).</summary>
     CallStackExhausted,
@@ -75,6 +77,12 @@ public enum WasmTrapKind
     ExpectedSharedMemory,
     /// <summary>memory.atomic.wait32/wait64 on a thread that may not block (see <see cref="WasmThread.MayBlock"/>), such as a window's thread.</summary>
     WaitNotAllowed,
+    /// <summary>An array access, array.fill, array.copy or array.init outside the array (GC).</summary>
+    ArrayOutOfBounds,
+    /// <summary>ref.cast of a reference that does not have the target type (GC).</summary>
+    CastFailure,
+    /// <summary>An array allocation larger than the runtime can hold (GC).</summary>
+    ArrayTooLarge,
 }
 
 /// <summary>
@@ -144,6 +152,9 @@ public class WasmRuntimeError : WasmException
         WasmTrapKind.UnalignedAtomic => "unaligned atomic",
         WasmTrapKind.ExpectedSharedMemory => "expected shared memory",
         WasmTrapKind.WaitNotAllowed => "atomics wait not allowed on this thread",
+        WasmTrapKind.ArrayOutOfBounds => "out of bounds array access",
+        WasmTrapKind.CastFailure => "cast failure",
+        WasmTrapKind.ArrayTooLarge => "requested new array is too large",
         _ => trap.ToString(),
     };
 }

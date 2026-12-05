@@ -153,9 +153,15 @@ internal sealed unsafe class Memory : IWasmMemory
     }
 }
 
-/// <summary>A table of references (functions as <see cref="WasmFunction"/>, external references as host objects).</summary>
-internal sealed class Table(WasmTableType type, object? initial) : IWasmTable
+/// <summary>
+/// A table of references (functions as <see cref="WasmFunction"/>, external references as host objects, GC references as
+/// <see cref="GcObject"/> and <see cref="I31"/>). <see cref="Types"/> are the run-time types of the module that defined it
+/// (null for the host's), which give the concrete types of its element type a meaning.
+/// </summary>
+internal sealed class Table(WasmTableType type, object? initial, Rtt[]? types = null) : IWasmTable
 {
+    internal readonly Rtt[]? Types = types;
+
     // An implementation limit, so a module cannot ask for an absurd table.
     public const uint MaximumElements = 10_000_000;
 
@@ -179,10 +185,10 @@ internal sealed class Table(WasmTableType type, object? initial) : IWasmTable
             throw new ArgumentOutOfRangeException(nameof(index));
         }
 
-        Elements[index] = Values.ToReference(value, Type.ElementType);
+        Elements[index] = Values.ToReference(value, Type.ElementType, Types);
     }
 
-    public long Grow(uint delta, WasmValue initial) => Grow(delta, Values.ToReference(initial, Type.ElementType));
+    public long Grow(uint delta, WasmValue initial) => Grow(delta, Values.ToReference(initial, Type.ElementType, Types));
 
     internal long Grow(uint delta, object? initial)
     {
@@ -208,10 +214,14 @@ internal sealed class Table(WasmTableType type, object? initial) : IWasmTable
     }
 }
 
-/// <summary>A global: numbers in <see cref="Bits"/> (floats as their bit pattern), v128 in <see cref="Vector"/>, references in
-/// <see cref="Reference"/>.</summary>
-internal sealed class Global(WasmGlobalType type) : IWasmGlobal
+/// <summary>
+/// A global: numbers in <see cref="Bits"/> (floats as their bit pattern), v128 in <see cref="Vector"/>, references in
+/// <see cref="Reference"/>. <see cref="Types"/> are the run-time types of the module that defined it (null for the host's).
+/// </summary>
+internal sealed class Global(WasmGlobalType type, Rtt[]? types = null) : IWasmGlobal
 {
+    internal readonly Rtt[]? Types = types;
+
     internal long Bits;
 
     internal object? Reference;
@@ -246,11 +256,11 @@ internal sealed class Global(WasmGlobalType type) : IWasmGlobal
 
         if (Type.ValueType.IsReference)
         {
-            Reference = Values.ToReference(value, Type.ValueType);
+            Reference = Values.ToReference(value, Type.ValueType, Types);
         }
         else if (Type.ValueType.Kind == WasmValueKind.V128)
         {
-            Vector = (Vector128<byte>)Values.ToClr(value, Type.ValueType)!;
+            Vector = (Vector128<byte>)Values.ToClr(value, Type.ValueType, Types)!;
         }
         else
         {
@@ -263,9 +273,15 @@ internal sealed class Global(WasmGlobalType type) : IWasmGlobal
 /// A function: <see cref="Typed"/> is a delegate of the function type's delegate type (see <see cref="Signatures"/>), closed
 /// over its instance or its host thunk. Compiled code calls imports and call_indirect through it.
 /// </summary>
-internal sealed class WasmFunction(WasmFunctionType type, Delegate typed) : IWasmFunction
+internal sealed class WasmFunction(WasmFunctionType type, Delegate typed, Rtt rtt, Rtt[]? types) : IWasmFunction
 {
     internal readonly Delegate Typed = typed;
+
+    /// <summary>The run-time type of the function's type (<see cref="ModuleTypes"/>): its key and declared supertypes.</summary>
+    internal readonly Rtt Rtt = rtt;
+
+    /// <summary>The run-time types of the defining module (null for a host function), for the concrete types of its parameters.</summary>
+    internal readonly Rtt[]? Types = types;
 
     public WasmFunctionType Type { get; } = type;
 
@@ -286,7 +302,7 @@ internal sealed class WasmFunction(WasmFunctionType type, Delegate typed) : IWas
                 throw new ArgumentException($"Argument {i} is {arguments[i].Type}, not {Type.Parameters[i]}.", nameof(arguments));
             }
 
-            boxed[i] = Values.ToClr(arguments[i], Type.Parameters[i]);
+            boxed[i] = Values.ToClr(arguments[i], Type.Parameters[i], Types);
         }
 
         // The way in from the host: the thread's call depth is restored however the call ends (a trap unwinds the frames of
@@ -313,9 +329,12 @@ internal sealed class WasmFunction(WasmFunctionType type, Delegate typed) : IWas
 }
 
 /// <summary>An exception tag of this engine: a module's own tag (one per instance) or one the host created.</summary>
-internal sealed class Tag(WasmTagType type) : IWasmTag
+internal sealed class Tag(WasmTagType type, Rtt rtt) : IWasmTag
 {
     public WasmTagType Type { get; } = type;
+
+    /// <summary>The run-time type of the tag's function type: tags import by equivalent types (canonical keys).</summary>
+    internal Rtt Rtt { get; } = rtt;
 
     public WasmExternType ExternType => Type;
 }
@@ -364,7 +383,7 @@ internal sealed class HostThunk(WasmFunctionType type, WasmHostCallback callback
             throw new InvalidOperationException($"The host function returned {value.Type} where {type} is declared.");
         }
 
-        return Values.ToClr(value, type);
+        return Values.ToClr(value, type, null);
     }
 }
 
@@ -382,11 +401,11 @@ internal static class Values
     };
 
     /// <summary>The CLR value of compiled code for a value of the type (checked): a boxed number or v128, or the reference.</summary>
-    public static object? ToClr(WasmValue value, WasmValueType type)
+    public static object? ToClr(WasmValue value, WasmValueType type, Rtt[]? types)
     {
         if (type.IsReference)
         {
-            return ToReference(value, type);
+            return ToReference(value, type, types);
         }
 
         if (type.Kind == WasmValueKind.V128)
@@ -417,7 +436,12 @@ internal static class Values
         _ => WasmValue.Reference(type, value),
     };
 
-    public static object? ToReference(WasmValue value, WasmValueType type)
+    /// <summary>
+    /// A reference value from the host: it must have the type, be null only for a nullable type, and be a value of that
+    /// type (a function of this engine for func, a GC object of this engine for eq, i31, struct, array and concrete types,
+    /// whose concrete types are in <paramref name="types"/>; any object for extern and any).
+    /// </summary>
+    public static object? ToReference(WasmValue value, WasmValueType type, Rtt[]? types)
     {
         if (value.Type != type)
         {
@@ -425,17 +449,16 @@ internal static class Values
         }
 
         var reference = value.AsReference();
-        if (type.Heap.Kind == WasmHeapKind.Func && reference is not null and not WasmFunction)
+        if (reference is null)
         {
-            throw new ArgumentException("A function reference must be a function of this engine.", nameof(value));
+            return type.Nullable ? null : throw new ArgumentException($"Null is not a value of {type}.", nameof(value));
         }
 
-        if (type.Heap.Kind == WasmHeapKind.Exn && reference is not null and not WasmTagException)
-        {
-            throw new ArgumentException("An exception reference must be a WebAssembly exception.", nameof(value));
-        }
-
-        return reference;
+        var heap = type.Heap;
+        var ok = heap.Kind == WasmHeapKind.Concrete
+            ? types is not null && heap.TypeIndex < types.Length && Ops.Test(reference, (int)heap.Kind, types[heap.TypeIndex], false)
+            : heap.Kind == WasmHeapKind.Func ? reference is WasmFunction : Ops.Test(reference, (int)heap.Kind, null, false);
+        return ok ? reference : throw new ArgumentException($"The reference is not a value of {type} of this engine.", nameof(value));
     }
 
     public static WasmValue[] Unpack(IReadOnlyList<WasmValueType> types, object? result)

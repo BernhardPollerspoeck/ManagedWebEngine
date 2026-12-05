@@ -42,6 +42,7 @@ internal sealed partial class FunctionCompiler
         public bool Live;
         public bool Unreachable;
         public LocalBuilder[]? SavedParams;
+        public List<uint>? InitializedLocals;
 
         /// <summary>The number of CLR try regions open around the frame's label: a branch from deeper inside leaves them.</summary>
         public int TryLevel;
@@ -65,7 +66,7 @@ internal sealed partial class FunctionCompiler
     private static readonly FieldInfo FunctionsField = InstanceField(nameof(Instance.Functions));
     private static readonly FieldInfo TablesField = InstanceField(nameof(Instance.Tables));
     private static readonly FieldInfo GlobalsField = InstanceField(nameof(Instance.Globals));
-    private static readonly FieldInfo TypesField = InstanceField(nameof(Instance.Types));
+    private static readonly FieldInfo RttsField = InstanceField(nameof(Instance.Rtts));
     private static readonly FieldInfo MemoryField = InstanceField(nameof(Instance.Memory0));
     private static readonly FieldInfo TagsField = InstanceField(nameof(Instance.Tags));
     private static readonly MethodInfo ExceptionTagGetter = typeof(WasmTagException).GetProperty(nameof(WasmTagException.Tag))!.GetMethod!;
@@ -81,16 +82,18 @@ internal sealed partial class FunctionCompiler
     private readonly List<Frame> _frames = [];
     private readonly Dictionary<(int, Type), LocalBuilder> _slots = [];
     private WasmValueType[] _locals = [];
+    private bool[] _initialized = [];
     private LocalBuilder[] _localVariables = [];
     private int _parameterCount;
     private LocalBuilder? _results;
     private LocalBuilder? _payload;
     private int _tryLevel;
+    private readonly List<Action> _outsideTailCalls = [];
     private WasmReader _reader = null!;
     private int _offset;
 
-    /// <param name="enterAndLeave">Whether the body counts its own call depth and checks the stack (false for the body of a
-    /// large-frame function, whose wrapper does that).</param>
+    /// <param name="enterAndLeave">Whether the body enters its own call depth and checks the stack (false for the body of a
+    /// large-frame function, whose wrapper does that); every body leaves its call depth itself.</param>
     public FunctionCompiler(
         ModuleInfo module, HashSet<uint> declaredReferences, int functionIndex, ILGenerator? il, IReadOnlyList<MethodInfo?>? methods,
         bool enterAndLeave = true)
@@ -118,13 +121,14 @@ internal sealed partial class FunctionCompiler
         var type = _module.Functions[_functionIndex];
         _parameterCount = type.Parameters.Count;
         _locals = [.. type.Parameters, .. body.Locals];
-        _reader = new WasmReader(_module.Bytes, body.Start, body.End);
-        if (body.Locals.Any(t => t.IsReference && !t.Nullable))
+        foreach (var local in body.Locals)
         {
-            // Non-nullable locals need the initialization rules of function references.
-            throw WasmReader.Unsupported("function references", body.Start);
+            ModuleTypes.Check(_module, local, body.Start);
         }
 
+        // Parameters and defaultable locals start initialised; a local without a default value needs a local.set first.
+        _initialized = [.. _locals.Select((t, i) => i < _parameterCount || ModuleTypes.IsDefaultable(t))];
+        _reader = new WasmReader(_module.Bytes, body.Start, body.End);
         if (_il is not null)
         {
             _localVariables = [.. body.Locals.Select(t => _il.DeclareLocal(Values.ClrType(t)))];
@@ -145,6 +149,11 @@ internal sealed partial class FunctionCompiler
         while (_frames.Count > 0)
         {
             Instruction();
+        }
+
+        foreach (var tailCall in _outsideTailCalls)
+        {
+            tailCall();
         }
 
         if (!_reader.AtEnd)
@@ -181,7 +190,7 @@ internal sealed partial class FunctionCompiler
     private WasmValueType Pop(WasmValueType expected)
     {
         var actual = PopAny();
-        if (actual is { } known && !Matches(known, expected))
+        if (actual is { } known && !ModuleTypes.Matches(_module, known, expected))
         {
             throw Invalid("type mismatch");
         }
@@ -190,8 +199,7 @@ internal sealed partial class FunctionCompiler
     }
 
     /// <summary>Subtyping of the value types the compiler knows: equal types, and (ref exn) where (ref null exn) is expected.</summary>
-    private static bool Matches(WasmValueType actual, WasmValueType expected) =>
-        actual == expected || (actual.IsReference && expected.IsReference && actual.Heap == expected.Heap && expected.Nullable && !actual.Nullable);
+    private bool Matches(WasmValueType actual, WasmValueType expected) => ModuleTypes.Matches(_module, actual, expected);
 
     private void SetUnreachable()
     {
@@ -303,6 +311,33 @@ internal sealed partial class FunctionCompiler
 
     private WasmValueType Local(uint index) => index < _locals.Length ? _locals[index] : throw Invalid("unknown local");
 
+    /// <summary>Marks a local initialised until the end of the current block (non-defaultable locals, typed references).</summary>
+    private void Initialize(uint index)
+    {
+        if (!_initialized[index])
+        {
+            _initialized[index] = true;
+            (Top.InitializedLocals ??= []).Add(index);
+        }
+    }
+
+    /// <summary>Forgets the initialisations of a block at its end (and of an if's then branch at its else).</summary>
+    private void ResetInitialized(Frame frame)
+    {
+        if (frame.InitializedLocals is { } locals)
+        {
+            foreach (var index in locals)
+            {
+                _initialized[index] = false;
+            }
+
+            locals.Clear();
+        }
+    }
+
+    private bool AllMatch(IReadOnlyList<WasmValueType> actual, IReadOnlyList<WasmValueType> expected) =>
+        actual.Count == expected.Count && actual.Zip(expected).All(p => ModuleTypes.Matches(_module, p.First, p.Second));
+
     private void LoadLocal(uint index)
     {
         if (index < _parameterCount)
@@ -383,18 +418,14 @@ internal sealed partial class FunctionCompiler
             return ([], []);
         }
 
-        if ((b & 0xC0) == 0x40)
+        if ((b & 0xC0) == 0x40 || b is 0x63 or 0x64)
         {
-            return ([], [_reader.ValueType()]);
+            var valueType = _reader.ValueType();
+            ModuleTypes.Check(_module, valueType, _offset);
+            return ([], [valueType]);
         }
 
-        var index = _reader.S33();
-        if (index < 0 || index >= _module.Types.Count)
-        {
-            throw Invalid("unknown type");
-        }
-
-        var type = _module.Types[(int)index];
+        var type = FunctionTypeAt(_reader.S33());
         return ([.. type.Parameters], [.. type.Results]);
     }
 
@@ -466,10 +497,8 @@ internal sealed partial class FunctionCompiler
 
     private void Epilogue(WasmValueType[] results)
     {
-        if (_enterAndLeave)
-        {
-            Call(nameof(Ops.Leave));
-        }
+        // The body of a large-frame function leaves too: its wrapper tail-calls it and has no code after the call.
+        Call(nameof(Ops.Leave));
         if (results.Length == 1)
         {
             Load(0, results[0]);
@@ -551,6 +580,66 @@ internal sealed partial class FunctionCompiler
         }
     }
 
+    /// <summary>
+    /// return_call and return_call_indirect: the callee's results must be the function's results. The caller leaves its
+    /// call depth first and calls with the IL tail. prefix, which the runtime always honours on the platforms .NET runs on
+    /// (a jump where the arguments fit the caller's frame, its tail call helpers otherwise), so the stack stays constant.
+    /// </summary>
+    private void ReturnCall(WasmFunctionType type, Action prefix, Action invoke)
+    {
+        var results = _frames[0].Results;
+        if (!AllMatch(type.Results, results))
+        {
+            throw Invalid("type mismatch");
+        }
+
+        var emit = Emitting;
+        var parameters = type.Parameters;
+        var baseHeight = _stack.Count - parameters.Count;
+        for (var i = parameters.Count - 1; i >= 0; i--)
+        {
+            Pop(parameters[i]);
+        }
+
+        if (emit)
+        {
+            void TailCall()
+            {
+                // The body of a large-frame function leaves too: its wrapper tail-calls it (EmitLargeFrameWrapper).
+                Call(nameof(Ops.Leave));
+                prefix();
+                for (var i = 0; i < parameters.Count; i++)
+                {
+                    Load(baseHeight + i, parameters[i]);
+                }
+
+                IL.Emit(OpCodes.Tailcall);
+                invoke();
+                IL.Emit(OpCodes.Ret);
+            }
+
+            if (_tryLevel == 0)
+            {
+                TailCall();
+            }
+            else
+            {
+                // Inside a try_table the call leaves the try regions first (IL allows no tail call or ret in them, and
+                // the callee's exceptions must not reach the function's own catch clauses): the arguments wait in their
+                // slots, the call itself follows the body.
+                var outside = IL.DefineLabel();
+                IL.Emit(OpCodes.Leave, outside);
+                _outsideTailCalls.Add(() =>
+                {
+                    IL.MarkLabel(outside);
+                    TailCall();
+                });
+            }
+        }
+
+        SetUnreachable();
+    }
+
     private void Instruction()
     {
         _offset = _reader.Position;
@@ -624,6 +713,7 @@ internal sealed partial class FunctionCompiler
                 }
 
                 CheckFrameEnd(frame);
+                ResetInitialized(frame);
                 if (Emitting)
                 {
                     IL.Emit(OpCodes.Br, frame.Label);
@@ -653,7 +743,8 @@ internal sealed partial class FunctionCompiler
             {
                 var frame = Top;
                 CheckFrameEnd(frame);
-                if (frame.Kind == FrameKind.If && !frame.Params.SequenceEqual(frame.Results))
+                ResetInitialized(frame);
+                if (frame.Kind == FrameKind.If && !AllMatch(frame.Params, frame.Results))
                 {
                     throw Invalid("type mismatch");
                 }
@@ -755,8 +846,20 @@ internal sealed partial class FunctionCompiler
                         throw Invalid("type mismatch");
                     }
 
-                    PopLabel(target);
-                    foreach (var type in target.LabelTypes)
+                    // The values stay as they were popped: a bottom value (unreachable code) meets every label's types.
+                    var popped = new WasmValueType?[target.LabelTypes.Length];
+                    for (var i = popped.Length - 1; i >= 0; i--)
+                    {
+                        var actual = PopAny();
+                        if (actual is { } known && !ModuleTypes.Matches(_module, known, target.LabelTypes[i]))
+                        {
+                            throw Invalid("type mismatch");
+                        }
+
+                        popped[i] = actual;
+                    }
+
+                    foreach (var type in popped)
                     {
                         Push(type);
                     }
@@ -833,17 +936,12 @@ internal sealed partial class FunctionCompiler
                 var typeIndex = _reader.U32();
                 var tableIndex = _reader.U32();
                 var table = TableType(tableIndex);
-                if (typeIndex >= _module.Types.Count)
-                {
-                    throw Invalid("unknown type");
-                }
-
-                if (table.ElementType != WasmValueType.FuncRef)
+                var type = FunctionTypeAt(typeIndex);
+                if (!ModuleTypes.Matches(_module, table.ElementType, WasmValueType.FuncRef))
                 {
                     throw Invalid("type mismatch");
                 }
 
-                var type = _module.Types[(int)typeIndex];
                 var indexHeight = _stack.Count - 1;
                 Pop(I32);
                 var delegateType = Signatures.DelegateType(type);
@@ -851,7 +949,7 @@ internal sealed partial class FunctionCompiler
                 {
                     LoadElement(TablesField, tableIndex);
                     Load(indexHeight, I32);
-                    LoadElement(TypesField, typeIndex);
+                    LoadElement(RttsField, typeIndex);
                     Call(nameof(Ops.ResolveIndirect));
                     IL.Emit(OpCodes.Castclass, delegateType);
                 }, () => IL.Emit(OpCodes.Callvirt, delegateType.GetMethod("Invoke")!));
@@ -882,10 +980,155 @@ internal sealed partial class FunctionCompiler
             case 0x06 or 0x07 or 0x09 or 0x18 or 0x19:
                 // The legacy form (try, catch, rethrow, delegate, catch_all), which WebAssembly 3.0 replaced with try_table.
                 throw WasmReader.Unsupported("legacy exception handling", _offset);
-            case 0x12 or 0x13 or 0x15:
-                throw WasmReader.Unsupported("tail calls", _offset);
-            case 0x14 or 0xD3 or 0xD4 or 0xD5 or 0xD6 or 0xFB:
-                throw WasmReader.Unsupported("GC", _offset);
+            case 0x12:
+            {
+                var index = _reader.U32();
+                if (index >= _module.Functions.Count)
+                {
+                    throw Invalid("unknown function");
+                }
+
+                var type = _module.Functions[(int)index];
+                if (index < _module.ImportedFunctions)
+                {
+                    var delegateType = Signatures.DelegateType(type);
+                    ReturnCall(type, () =>
+                    {
+                        LoadElement(FunctionsField, index);
+                        IL.Emit(OpCodes.Ldfld, TypedField);
+                        IL.Emit(OpCodes.Castclass, delegateType);
+                    }, () => IL.Emit(OpCodes.Callvirt, delegateType.GetMethod("Invoke")!));
+                }
+                else
+                {
+                    ReturnCall(type, () => IL.Emit(OpCodes.Ldarg_0), () => IL.Emit(OpCodes.Call, _methods![(int)index]!));
+                }
+
+                break;
+            }
+
+            case 0x13:
+            {
+                var typeIndex = _reader.U32();
+                var tableIndex = _reader.U32();
+                var table = TableType(tableIndex);
+                var type = FunctionTypeAt(typeIndex);
+                if (!ModuleTypes.Matches(_module, table.ElementType, WasmValueType.FuncRef))
+                {
+                    throw Invalid("type mismatch");
+                }
+
+                var indexHeight = _stack.Count - 1;
+                Pop(I32);
+                var delegateType = Signatures.DelegateType(type);
+                ReturnCall(type, () =>
+                {
+                    LoadElement(TablesField, tableIndex);
+                    Load(indexHeight, I32);
+                    LoadElement(RttsField, typeIndex);
+                    Call(nameof(Ops.ResolveIndirect));
+                    IL.Emit(OpCodes.Castclass, delegateType);
+                }, () => IL.Emit(OpCodes.Callvirt, delegateType.GetMethod("Invoke")!));
+                break;
+            }
+
+            case 0x14 or 0x15:
+                CallRef(op == 0x15);
+                break;
+            case 0xD4:
+            {
+                var emit = Emitting;
+                var height = _stack.Count - 1;
+                var type = PopReference();
+                Push(type is { } known ? WasmValueType.Ref(known.Heap, false) : ModuleTypes.BottomReference);
+                if (emit)
+                {
+                    Load(height, WasmValueType.FuncRef);
+                    Call(nameof(Ops.NonNull));
+                    Store(height, WasmValueType.FuncRef);
+                }
+
+                break;
+            }
+
+            case 0xD5:
+            {
+                var target = Target(_reader.U32());
+                var emit = Emitting;
+                var height = _stack.Count - 1;
+                var type = PopReference();
+                var top = _stack.Count;
+                PopLabel(target);
+                foreach (var labelType in target.LabelTypes)
+                {
+                    Push(labelType);
+                }
+
+                Push(type is { } known ? WasmValueType.Ref(known.Heap, false) : ModuleTypes.BottomReference);
+                if (emit)
+                {
+                    var skip = IL.DefineLabel();
+                    Load(height, WasmValueType.FuncRef);
+                    IL.Emit(OpCodes.Brtrue, skip);
+                    CopyToLabel(target, top);
+                    Jump(target);
+                    IL.MarkLabel(skip);
+                }
+
+                break;
+            }
+
+            case 0xD6:
+            {
+                var target = Target(_reader.U32());
+                var labelTypes = target.LabelTypes;
+                if (labelTypes.Length == 0 || !labelTypes[^1].IsReference)
+                {
+                    throw Invalid("type mismatch");
+                }
+
+                var emit = Emitting;
+                var height = _stack.Count - 1;
+                var type = PopReference();
+                if (type is { } known && !ModuleTypes.Matches(_module, WasmValueType.Ref(known.Heap, false), labelTypes[^1]))
+                {
+                    throw Invalid("type mismatch");
+                }
+
+                // The label's values: the ones below the reference, then the (non-null) reference itself in its slot.
+                for (var i = labelTypes.Length - 2; i >= 0; i--)
+                {
+                    Pop(labelTypes[i]);
+                }
+
+                for (var i = 0; i < labelTypes.Length - 1; i++)
+                {
+                    Push(labelTypes[i]);
+                }
+
+                if (emit)
+                {
+                    var skip = IL.DefineLabel();
+                    Load(height, WasmValueType.FuncRef);
+                    IL.Emit(OpCodes.Brfalse, skip);
+                    CopyToLabel(target, height + 1);
+                    Jump(target);
+                    IL.MarkLabel(skip);
+                }
+
+                break;
+            }
+
+            case 0xD3:
+            {
+                var eq = WasmValueType.Ref(new WasmHeapType(WasmHeapKind.Eq), true);
+                Op([eq, eq], I32, null, () => Call(nameof(Ops.RefEq)));
+                break;
+            }
+
+            case 0xFB:
+                Gc();
+                break;
             case 0xFD:
                 Simd();
                 break;
@@ -906,14 +1149,22 @@ internal sealed partial class FunctionCompiler
                     throw Invalid("invalid result arity");
                 }
 
-                Select(_reader.ValueType());
+                var selectType = _reader.ValueType();
+                ModuleTypes.Check(_module, selectType, _offset);
+                Select(selectType);
                 break;
             }
 
             case 0x20:
             {
                 var index = _reader.U32();
-                Op([], Local(index), null, () => LoadLocal(index));
+                var type = Local(index);
+                if (!_initialized[index])
+                {
+                    throw Invalid("uninitialized local");
+                }
+
+                Op([], type, null, () => LoadLocal(index));
                 break;
             }
 
@@ -921,6 +1172,7 @@ internal sealed partial class FunctionCompiler
             {
                 var index = _reader.U32();
                 Op([Local(index)], null, null, () => StoreLocal(index));
+                Initialize(index);
                 break;
             }
 
@@ -933,6 +1185,7 @@ internal sealed partial class FunctionCompiler
                     Emit(OpCodes.Dup);
                     StoreLocal(index);
                 });
+                Initialize(index);
                 break;
             }
 
@@ -1021,6 +1274,7 @@ internal sealed partial class FunctionCompiler
             case 0xD0:
             {
                 var type = _reader.HeapType();
+                ModuleTypes.Check(_module, type, _offset);
                 Op([], type, null, () => Emit(OpCodes.Ldnull));
                 break;
             }
@@ -1060,7 +1314,8 @@ internal sealed partial class FunctionCompiler
                     throw Invalid("undeclared function reference");
                 }
 
-                Op([], WasmValueType.FuncRef, null, () => LoadElement(FunctionsField, index));
+                var functionType = new WasmHeapType(WasmHeapKind.Concrete, _module.FunctionTypeIndexSpace[(int)index]);
+                Op([], WasmValueType.Ref(functionType, false), null, () => LoadElement(FunctionsField, index));
                 break;
             }
 
@@ -1069,6 +1324,42 @@ internal sealed partial class FunctionCompiler
                 break;
             default:
                 throw WasmReader.Malformed("illegal opcode", _offset);
+        }
+    }
+
+    /// <summary>Pops a reference of any reference type (null in unreachable code, where it is the bottom type).</summary>
+    private WasmValueType? PopReference()
+    {
+        var type = PopAny();
+        return type is { IsReference: false } ? throw Invalid("type mismatch") : type;
+    }
+
+    /// <summary>
+    /// call_ref and return_call_ref: the operand is a (ref null $t) of a function type; a null reference traps, the call
+    /// goes through the function's typed delegate as call_indirect's does, without a type check (validation proved it).
+    /// </summary>
+    private void CallRef(bool tail)
+    {
+        var typeIndex = _reader.U32();
+        var type = FunctionTypeAt(typeIndex);
+        var referenceHeight = _stack.Count - 1;
+        Pop(WasmValueType.Ref(new WasmHeapType(WasmHeapKind.Concrete, typeIndex), true));
+        var delegateType = Signatures.DelegateType(type);
+        void Prefix()
+        {
+            Load(referenceHeight, WasmValueType.FuncRef);
+            Call(nameof(Ops.FunctionTarget));
+            IL.Emit(OpCodes.Castclass, delegateType);
+        }
+
+        void Invoke() => IL.Emit(OpCodes.Callvirt, delegateType.GetMethod("Invoke")!);
+        if (tail)
+        {
+            ReturnCall(type, Prefix, Invoke);
+        }
+        else
+        {
+            CallFunction(type, Prefix, Invoke);
         }
     }
 
@@ -1609,7 +1900,7 @@ internal sealed partial class FunctionCompiler
                 var segment = ElementSegment(_reader.U32());
                 var tableIndex = _reader.U32();
                 var table = TableType(tableIndex);
-                if (_module.Elements[(int)segment].Type != table.ElementType)
+                if (!ModuleTypes.Matches(_module, _module.Elements[(int)segment].Type, table.ElementType))
                 {
                     throw Invalid("type mismatch");
                 }
@@ -1633,7 +1924,7 @@ internal sealed partial class FunctionCompiler
             {
                 var destination = _reader.U32();
                 var source = _reader.U32();
-                if (TableType(destination).ElementType != TableType(source).ElementType)
+                if (!ModuleTypes.Matches(_module, TableType(source).ElementType, TableType(destination).ElementType))
                 {
                     throw Invalid("type mismatch");
                 }

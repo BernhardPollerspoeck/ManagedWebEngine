@@ -107,13 +107,28 @@ public sealed class ValidatorTests
         mismatch.AddGlobal(new WasmGlobalType(I32, false), new WasmCode().I64Const(1));
         Assert.Equal("type mismatch", Invalid(mismatch));
 
+        // Extended constant expressions (WebAssembly 3.0): i32/i64 add, sub and mul are constant, division is not.
+        var extended = new WasmModuleBuilder();
+        extended.AddGlobal(new WasmGlobalType(I32, false), new WasmCode().I32Const(1).I32Const(2).Op(0x6A));
+        Assert.Null(new WasmCompilerEngine().Validate(extended.Build()));
+
         var notConstant = new WasmModuleBuilder();
-        notConstant.AddGlobal(new WasmGlobalType(I32, false), new WasmCode().I32Const(1).I32Const(2).Op(0x6A));
+        notConstant.AddGlobal(new WasmGlobalType(I32, false), new WasmCode().I32Const(1).I32Const(2).Op(0x6D));
         Assert.Equal("constant expression required", Invalid(notConstant));
 
+        var leftOver = new WasmModuleBuilder();
+        leftOver.AddGlobal(new WasmGlobalType(I32, false), new WasmCode().I32Const(1).I32Const(2));
+        Assert.Equal("type mismatch", Invalid(leftOver));
+
+        // A global may read the immutable globals before it (WebAssembly 3.0), not the ones after it.
+        var earlier = new WasmModuleBuilder();
+        earlier.AddGlobal(new WasmGlobalType(I32, false), new WasmCode().I32Const(1));
+        earlier.AddGlobal(new WasmGlobalType(I32, false), new WasmCode().GlobalGet(0));
+        Assert.Null(new WasmCompilerEngine().Validate(earlier.Build()));
+
         var later = new WasmModuleBuilder();
+        later.AddGlobal(new WasmGlobalType(I32, false), new WasmCode().GlobalGet(1));
         later.AddGlobal(new WasmGlobalType(I32, false), new WasmCode().I32Const(1));
-        later.AddGlobal(new WasmGlobalType(I32, false), new WasmCode().GlobalGet(0));
         Assert.Equal("unknown global", Invalid(later));
     }
 

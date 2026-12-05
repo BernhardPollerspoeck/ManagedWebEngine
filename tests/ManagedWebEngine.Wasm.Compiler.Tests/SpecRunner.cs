@@ -282,6 +282,16 @@ internal sealed class SpecRunner(string feature, Func<IWasmEngine, string, IWasm
                 return actual.Type.IsReference && actual.AsReference() is IWasmFunction;
             case "ref.exn":
                 return actual.Type.IsReference && actual.AsReference() is WasmTagException;
+            case "ref.struct":
+                return actual.Type.IsReference && actual.AsReference() is GcStruct;
+            case "ref.array":
+                return actual.Type.IsReference && actual.AsReference() is GcArray;
+            case "ref.i31":
+                return actual.Type.IsReference && actual.AsReference() is I31;
+            case "ref.eq":
+                return actual.Type.IsReference && actual.AsReference() is GcObject or I31;
+            case "ref.any":
+                return actual.Type.IsReference && actual.AsReference() is not null;
             default:
                 throw new NotSupportedException($"result {expected.Kind}");
         }

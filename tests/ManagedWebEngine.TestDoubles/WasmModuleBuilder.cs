@@ -44,6 +44,9 @@ public sealed class WasmModuleBuilder
         return _types.Count - 1;
     }
 
+    /// <summary>The type at a type index (types that name other types by index are added in order with <see cref="AddType"/>).</summary>
+    public WasmFunctionType TypeAt(int index) => _types[index];
+
     public int ImportFunction(string module, string name, WasmFunctionType type)
     {
         _imports.Add([.. Name(module), .. Name(name), 0, .. U32((uint)AddType(type))]);
@@ -64,7 +67,7 @@ public sealed class WasmModuleBuilder
 
     public int ImportGlobal(string module, string name, WasmGlobalType type)
     {
-        _imports.Add([.. Name(module), .. Name(name), 3, ValueType(type.ValueType), (byte)(type.Mutable ? 1 : 0)]);
+        _imports.Add([.. Name(module), .. Name(name), 3, .. ValueType(type.ValueType), (byte)(type.Mutable ? 1 : 0)]);
         return _importedGlobals++;
     }
 
@@ -87,7 +90,7 @@ public sealed class WasmModuleBuilder
         var code = new List<byte>(U32((uint)locals.Length));
         foreach (var local in locals)
         {
-            code.AddRange([1, ValueType(local)]);
+            code.AddRange([1, .. ValueType(local)]);
         }
 
         code.AddRange(body.ToArray());
@@ -110,6 +113,13 @@ public sealed class WasmModuleBuilder
         return _importedTables + _tables.Count - 1;
     }
 
+    /// <summary>Adds a table whose elements start as the value of <paramref name="init"/> (a constant expression without its end).</summary>
+    public int AddTable(WasmTableType type, WasmCode init)
+    {
+        _tables.Add([0x40, 0x00, .. TableType(type), .. init.ToArray(), 0x0B]);
+        return _importedTables + _tables.Count - 1;
+    }
+
     public int AddMemory(WasmMemoryType type)
     {
         _memories.Add(MemoryLimits(type));
@@ -119,7 +129,7 @@ public sealed class WasmModuleBuilder
     /// <summary>Adds a global; <paramref name="init"/> is the constant expression without its end.</summary>
     public int AddGlobal(WasmGlobalType type, WasmCode init)
     {
-        _globals.Add([ValueType(type.ValueType), (byte)(type.Mutable ? 1 : 0), .. init.ToArray(), 0x0B]);
+        _globals.Add([.. ValueType(type.ValueType), (byte)(type.Mutable ? 1 : 0), .. init.ToArray(), 0x0B]);
         return _importedGlobals + _globals.Count - 1;
     }
 
@@ -143,7 +153,8 @@ public sealed class WasmModuleBuilder
     /// <summary>A passive segment of element expressions (each without its end) of the reference type.</summary>
     public void AddPassiveElementExpressions(WasmValueType type, params WasmCode[] items)
     {
-        var bytes = new List<byte> { 5, ValueType(type) };
+        var bytes = new List<byte> { 5 };
+        bytes.AddRange(ValueType(type));
         bytes.AddRange(U32((uint)items.Length));
         foreach (var item in items)
         {
@@ -204,17 +215,28 @@ public sealed class WasmModuleBuilder
         return [.. module];
     }
 
-    public static byte ValueType(WasmValueType type) => type.Kind switch
+    /// <summary>A value type's encoding; typed references ((ref $t), (ref null $t), (ref func), ...) take several bytes.</summary>
+    public static byte[] ValueType(WasmValueType type) => type.Kind switch
     {
-        WasmValueKind.I32 => 0x7F,
-        WasmValueKind.I64 => 0x7E,
-        WasmValueKind.F32 => 0x7D,
-        WasmValueKind.F64 => 0x7C,
-        WasmValueKind.V128 => 0x7B,
-        _ when type == WasmValueType.FuncRef => 0x70,
-        _ when type == WasmValueType.ExternRef => 0x6F,
-        _ when type == WasmValueType.ExnRef => 0x69,
-        _ => throw new NotSupportedException($"The builder writes no {type}."),
+        WasmValueKind.I32 => [0x7F],
+        WasmValueKind.I64 => [0x7E],
+        WasmValueKind.F32 => [0x7D],
+        WasmValueKind.F64 => [0x7C],
+        WasmValueKind.V128 => [0x7B],
+        _ when type == WasmValueType.FuncRef => [0x70],
+        _ when type == WasmValueType.ExternRef => [0x6F],
+        _ when type == WasmValueType.ExnRef => [0x69],
+        _ => [type.Nullable ? (byte)0x63 : (byte)0x64, .. HeapType(type.Heap)],
+    };
+
+    /// <summary>A heap type's encoding: func, extern, exn or a type index (s33).</summary>
+    public static byte[] HeapType(WasmHeapType heap) => heap.Kind switch
+    {
+        WasmHeapKind.Func => [0x70],
+        WasmHeapKind.Extern => [0x6F],
+        WasmHeapKind.Exn => [0x69],
+        WasmHeapKind.Concrete => S64(heap.TypeIndex),
+        _ => throw new NotSupportedException($"The builder writes no heap type {heap}."),
     };
 
     public static byte[] U32(uint value)
@@ -254,9 +276,9 @@ public sealed class WasmModuleBuilder
     }
 
     private static byte[] FunctionType(WasmFunctionType type) =>
-        [0x60, .. U32((uint)type.Parameters.Count), .. type.Parameters.Select(ValueType), .. U32((uint)type.Results.Count), .. type.Results.Select(ValueType)];
+        [0x60, .. U32((uint)type.Parameters.Count), .. type.Parameters.SelectMany(ValueType), .. U32((uint)type.Results.Count), .. type.Results.SelectMany(ValueType)];
 
-    private static byte[] TableType(WasmTableType type) => [ValueType(type.ElementType), .. Limits(type.Limits)];
+    private static byte[] TableType(WasmTableType type) => [.. ValueType(type.ElementType), .. Limits(type.Limits)];
 
     private static byte[] Limits(WasmLimits limits) => limits.Maximum is { } maximum
         ? [1, .. U32((uint)limits.Minimum), .. U32((uint)maximum)]
@@ -327,6 +349,19 @@ public sealed class WasmCode
     public WasmCode Call(int function) => Op(0x10).U32((uint)function);
 
     public WasmCode CallIndirect(int type, int table = 0) => Op(0x11).U32((uint)type).U32((uint)table);
+
+    public WasmCode ReturnCall(int function) => Op(0x12).U32((uint)function);
+
+    public WasmCode ReturnCallIndirect(int type, int table = 0) => Op(0x13).U32((uint)type).U32((uint)table);
+
+    public WasmCode CallRef(int type) => Op(0x14).U32((uint)type);
+
+    public WasmCode ReturnCallRef(int type) => Op(0x15).U32((uint)type);
+
+    public WasmCode RefFunc(int function) => Op(0xD2).U32((uint)function);
+
+    /// <summary>ref.null of a heap type (func, extern or a type index).</summary>
+    public WasmCode RefNull(WasmHeapType heap) => Op(0xD0).Op(WasmModuleBuilder.HeapType(heap));
 
     /// <summary>block, loop or if with an empty block type (0x40), a value type byte, or a type index.</summary>
     public WasmCode Block(byte blockType = 0x40) => Op(0x02, blockType);

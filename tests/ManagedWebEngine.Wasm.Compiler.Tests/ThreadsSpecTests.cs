@@ -40,8 +40,9 @@ public sealed class ThreadsSpecTests(ITestOutputHelper output)
         Assert.True(runner.Passed > 0);
     }
 
-    /// <summary>The "spectest" module of the reference interpreter: its globals, table, memories and print functions.</summary>
-    private static IWasmExtern? Spectest(IWasmEngine engine, string name)
+    /// <summary>The "spectest" module of the reference interpreter: its globals, table, memories and print functions; also used by
+    /// <see cref="GcSpecTests"/>.</summary>
+    internal static IWasmExtern? Spectest(IWasmEngine engine, string name)
     {
         WasmFunctionType Print(params WasmValueType[] parameters) => new(parameters, []);
         IWasmFunction Function(WasmFunctionType type) => engine.CreateFunction(type, (_, _) => { });

@@ -487,7 +487,7 @@ internal static unsafe partial class Ops
     public static void ElemDrop(Instance instance, int segment) => instance.Elements[segment] = [];
 
     /// <summary>call_indirect: the element must be in the table, not null, and of the expected (canonical) type.</summary>
-    public static Delegate ResolveIndirect(Table t, int index, WasmFunctionType expected)
+    public static Delegate ResolveIndirect(Table t, int index, Rtt expected)
     {
         var elements = t.Elements;
         if ((uint)index >= (uint)elements.Length)
@@ -501,14 +501,33 @@ internal static unsafe partial class Ops
             Trap(WasmTrapKind.NullReference);
         }
 
-        // Types of one module are the same object; a function of another module or the host is compared structurally.
-        if (!ReferenceEquals(function.Type, expected) && !function.Type.Equals(expected))
+        // The function's type must be a subtype of the expected one: equivalent types share their key (within a module one
+        // string, across modules and with the host equal strings), declared subtypes are found along the supertypes.
+        if (!ReferenceEquals(function.Rtt, expected) && !function.Rtt.IsSubtypeOf(expected))
         {
             Trap(WasmTrapKind.IndirectCallTypeMismatch);
         }
 
         return function.Typed;
     }
+
+    /// <summary>call_ref's target: the function's typed delegate; a null reference traps.</summary>
+    public static Delegate FunctionTarget(object? function)
+    {
+        if (function is null)
+        {
+            throw new WasmRuntimeError(WasmTrapKind.NullReference, "null function reference");
+        }
+
+        return ((WasmFunction)function).Typed;
+    }
+
+    /// <summary>ref.as_non_null: the reference itself; a null reference traps.</summary>
+    public static object NonNull(object? reference) => reference ?? NullReference();
+
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static object NullReference() => throw new WasmRuntimeError(WasmTrapKind.NullReference, "null reference");
 
     // Globals.
 

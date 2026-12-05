@@ -4,8 +4,8 @@ namespace ManagedWebEngine.Wasm.Compiler.Tests;
 
 /// <summary>
 /// The exception-handling files of the vendored spec suite (tests/data/wasm-spec/core), run against the compiler through
-/// the WAST reader of ManagedWebEngine.Wasm.Text. A module that fails as unsupported for a feature of a later ticket (GC,
-/// function references, tail calls) is skipped with every command on it; anything else must pass.
+/// the WAST reader of ManagedWebEngine.Wasm.Text. A module that fails as unsupported for a feature of a later ticket (threads,
+/// the legacy form) is skipped with every command on it; anything else must pass.
 /// </summary>
 public sealed class ExceptionHandlingSpecTests(ITestOutputHelper output)
 {
