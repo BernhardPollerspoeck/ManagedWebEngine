@@ -1,0 +1,63 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- WPF is Windows-only; EnableWindowsTargeting lets the Linux container build and publish it for win-x64. -->
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <OutputType>WinExe</OutputType>
+    <RootNamespace>ManagedWebEngine.Host.Wpf.Demo</RootNamespace>
+    <Description>The WPF sample window of ManagedWebEngine: an address bar, back, forward, reload and zoom keys, and the engine's page in the ManagedWebEngine.Host.Wpf web view, on the same engine composition as the Avalonia demo.</Description>
+    <IsPackable>false</IsPackable>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Host.Wpf.Tests" />
+    <!-- WPF's SDK leaves System.IO out of the implicit usings; the linked demo files need it. -->
+    <Using Include="System.IO" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The Avalonia demo's composition root, its log and its address normalisation, shared as source (as the web host does). -->
+    <Compile Include="..\ManagedWebEngine.Host.Demo\DemoEngine.cs" Link="DemoEngine.cs" />
+    <Compile Include="..\ManagedWebEngine.Host.Demo\DemoLog.cs" Link="DemoLog.cs" />
+    <Compile Include="..\ManagedWebEngine.Host.Demo\AddressNormalizer.cs" Link="AddressNormalizer.cs" />
+    <!-- The demo's start page and the samples it links to. -->
+    <None Include="..\ManagedWebEngine.Host.Demo\StartPage.html" Link="StartPage.html" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\ManagedWebEngine.Host.Demo\WebGpuSample.html" Link="WebGpuSample.html" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\ManagedWebEngine.Host.Demo\MediaSourceSample.html" Link="MediaSourceSample.html" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\ManagedWebEngine.Host.Demo\WebGl2Sample.html" Link="WebGl2Sample.html" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
+    <ProjectReference Include="..\ManagedWebEngine.Host.Wpf\ManagedWebEngine.Host.Wpf.csproj" />
+    <ProjectReference Include="..\..\Core\ManagedWebEngine.Core\ManagedWebEngine.Core.csproj" />
+    <!-- The out-of-process option: the client end of the process boundary, and the renderer and network programs, which land next to this one. -->
+    <ProjectReference Include="..\..\Process\ManagedWebEngine.Ipc\ManagedWebEngine.Ipc.csproj" />
+    <ProjectReference Include="..\..\Process\ManagedWebEngine.Renderer\ManagedWebEngine.Renderer.csproj" />
+    <ProjectReference Include="..\..\Process\ManagedWebEngine.Network\ManagedWebEngine.Network.csproj" />
+    <!-- The GPU program (#1222), started by the process manager on the first use of WebGPU or WebGL. -->
+    <ProjectReference Include="..\..\Process\ManagedWebEngine.GpuProcess\ManagedWebEngine.GpuProcess.csproj" />
+    <ProjectReference Include="..\..\Process\ManagedWebEngine.Sandbox.Windows\ManagedWebEngine.Sandbox.Windows.csproj" />
+    <!-- The Linux sandbox's launcher, which starts each renderer in its namespaces (#1217); it lands next to the renderer. -->
+    <ProjectReference Include="..\..\Process\ManagedWebEngine.Sandbox.Linux.Launcher\ManagedWebEngine.Sandbox.Linux.Launcher.csproj" />
+    <ProjectReference Include="..\..\Net\ManagedWebEngine.Net.HttpClient\ManagedWebEngine.Net.HttpClient.csproj" />
+    <ProjectReference Include="..\..\Net\ManagedWebEngine.Net.Cookies\ManagedWebEngine.Net.Cookies.csproj" />
+    <ProjectReference Include="..\..\Net\ManagedWebEngine.Net.Cache\ManagedWebEngine.Net.Cache.csproj" />
+    <ProjectReference Include="..\..\Html\ManagedWebEngine.Html.AngleSharp\ManagedWebEngine.Html.AngleSharp.csproj" />
+    <ProjectReference Include="..\..\Css\ManagedWebEngine.Css.AngleSharp\ManagedWebEngine.Css.AngleSharp.csproj" />
+    <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Text.HarfBuzz\ManagedWebEngine.Text.HarfBuzz.csproj" />
+    <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Text.Unicode\ManagedWebEngine.Text.Unicode.csproj" />
+    <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Images.Skia\ManagedWebEngine.Images.Skia.csproj" />
+    <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Images.Svg\ManagedWebEngine.Images.Svg.csproj" />
+    <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Paint.Skia\ManagedWebEngine.Paint.Skia.csproj" />
+    <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Compositor\ManagedWebEngine.Compositor.csproj" />
+    <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Layout\ManagedWebEngine.Layout.csproj" />
+    <ProjectReference Include="..\..\Script\ManagedWebEngine.Script.Jint\ManagedWebEngine.Script.Jint.csproj" />
+    <ProjectReference Include="..\..\Wasm\ManagedWebEngine.Wasm.Compiler\ManagedWebEngine.Wasm.Compiler.csproj" />
+    <ProjectReference Include="..\..\Gpu\ManagedWebEngine.Gpu.WebGpu\ManagedWebEngine.Gpu.WebGpu.csproj" />
+    <ProjectReference Include="..\..\Gpu\ManagedWebEngine.Gpu.WebGl\ManagedWebEngine.Gpu.WebGl.csproj" />
+    <ProjectReference Include="..\..\WebApi\ManagedWebEngine.WebApi.Storage\ManagedWebEngine.WebApi.Storage.csproj" />
+    <ProjectReference Include="..\..\Media\ManagedWebEngine.Media.GStreamer\ManagedWebEngine.Media.GStreamer.csproj" />
+    <!-- The media backend on Windows (#1204). -->
+    <ProjectReference Include="..\..\Media\ManagedWebEngine.Media.MediaFoundation\ManagedWebEngine.Media.MediaFoundation.csproj" />
+  </ItemGroup>
+</Project>
