@@ -41,6 +41,12 @@ internal sealed partial class DomBindings
         // HTMLUnknownElement (no constructor): here only the result of a custom element constructor that threw in createElement.
         Interface("HTMLUnknownElement", "HTMLElement");
 
+        // The SVG element interfaces, without own members yet: Blazor's link interception checks instanceof SVGAElement (#1258).
+        Interface("SVGElement", "Element");
+        Interface("SVGGraphicsElement", "SVGElement");
+        Interface("SVGSVGElement", "SVGGraphicsElement");
+        Interface("SVGAElement", "SVGGraphicsElement");
+
         // Interfaces without own members here (their members come with later tickets).
         foreach (var (name, localNames) in new (string, string[])[]
                  {
