@@ -40,6 +40,9 @@ internal sealed record RequestPolicy(Origin Origin, RequestMode Mode, RequestCre
     public Url? Referrer { get; init; }
 
     public ReferrerPolicy ReferrerPolicy { get; init; }
+
+    /// <summary>The Cross-Origin-Embedder-Policy of the document: under one, a no-cors response must pass the CORP check.</summary>
+    public CrossOriginEmbedderPolicy EmbedderPolicy { get; init; }
 }
 
 /// <summary>
@@ -55,6 +58,14 @@ internal sealed record DocumentRequest(string Method, byte[] Body, string? Conte
     /// a GET drops their Content-Type with the body.
     /// </summary>
     public IReadOnlyList<KeyValuePair<string, string>> Headers { get; init; } = [];
+
+    /// <summary>
+    /// Set: the http response body is not collected (an EventSource, #1247). The request skips the HTTP cache, and once the
+    /// final response's headers arrived (after redirects, cookies and the CORS check) the loader calls this with its URL,
+    /// status, headers and the open body stream, read while the server sends it; the load completes when it returns, with an
+    /// empty body. Other schemes, and a response of a service worker, collect the body as usual.
+    /// </summary>
+    public Func<Url, int, HeaderList, Stream, CancellationToken, Task>? Streamed { get; init; }
 }
 
 /// <summary>
@@ -96,6 +107,17 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
 
     /// <summary>True during a reload: requests carry <c>Cache-Control: max-age=0</c>, so cached responses are revalidated.</summary>
     public bool Revalidate { get; set; }
+
+    /// <summary>
+    /// The User-Agent of each http hop (#1274), asked with the hop's URL and destination (redirects included), so the
+    /// identity is always Core's decision and never a transport default. Without one every request carries the own
+    /// identity of the default <see cref="UserAgentOptions"/>.
+    /// </summary>
+    public Func<Url, RequestDestination, string>? UserAgent { get; set; }
+
+    private static readonly string DefaultUserAgent = UserAgents.Own(new UserAgentOptions()).UserAgent;
+
+    private string UserAgentFor(Url url, RequestDestination destination) => UserAgent?.Invoke(url, destination) ?? DefaultUserAgent;
 
     /// <param name="cookieContext">The SameSite context: a top-level navigation or a subresource of a document.</param>
     /// <param name="request">The method and body of a document navigation; null (and for every scheme but http and https) is GET.</param>
@@ -226,13 +248,20 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
             var headers = new HeaderList();
             foreach (var (name, value) in extraHeaders)
             {
-                headers.Add(name, value);
+                // The identity is Core's (#1274): a script cannot set its own User-Agent.
+                if (!string.Equals(name, "User-Agent", StringComparison.OrdinalIgnoreCase))
+                {
+                    headers.Add(name, value);
+                }
             }
 
             if (cors)
             {
                 await PreflightIfNeededAsync(url, method, headers, contentType, origin!, referrer, policy!, cancellationToken);
             }
+
+            // After the preflight check: the browser's own User-Agent is no author header (Fetch, CORS-unsafe request-header names).
+            headers.Add("User-Agent", UserAgentFor(url, destination));
 
             var requestCookies = credentials ? cookies.GetCookies(url, cookieContext) : [];
             if (requestCookies.Count > 0)
@@ -260,12 +289,21 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
                 Origin = origin,
                 Referrer = referrer,
             };
-            var (status, statusText, responseHeaders, responseBody) = await FetchAsync(request, cookieContext, credentials, entry, cancellationToken);
+            var (status, statusText, responseHeaders, responseBody, open) = await FetchAsync(request, cookieContext, credentials, entry,
+                document?.Streamed is not null, cancellationToken);
+            await using var streamed = open;
             hsts?.Note(url, responseHeaders);
             if (cors && !Cors.Check(responseHeaders, origin!, policy!.Credentials == RequestCredentials.Include))
             {
                 throw new NetException(NetErrorKind.Other,
                     $"The CORS request from origin {origin} to {url.Href} was blocked: the response does not allow it (Access-Control-Allow-Origin).");
+            }
+
+            if (policy is { Mode: RequestMode.NoCors, EmbedderPolicy: not CrossOriginEmbedderPolicy.UnsafeNone }
+                && !CrossOriginIsolation.AllowsResponse(policy.Origin, url, responseHeaders.Get("Cross-Origin-Resource-Policy"), policy.EmbedderPolicy, credentials))
+            {
+                throw new NetException(NetErrorKind.Other,
+                    $"The response of {url.Href} was blocked: the document's Cross-Origin-Embedder-Policy needs a Cross-Origin-Resource-Policy header or CORS.");
             }
 
             var location = responseHeaders.Get("Location");
@@ -303,6 +341,11 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
                 }
 
                 continue;
+            }
+
+            if (streamed is not null)
+            {
+                await document!.Streamed!(url, status, responseHeaders, streamed.Body, cancellationToken);
             }
 
             var (mimeType, charset) = ParseContentType(responseHeaders.Get("Content-Type"));
@@ -375,6 +418,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
         }
 
         var preflightHeaders = new HeaderList();
+        preflightHeaders.Add("User-Agent", UserAgentFor(url, RequestDestination.Other));
         preflightHeaders.Add("Accept", "*/*");
         preflightHeaders.Add("Access-Control-Request-Method", method);
         if (names.Count > 0)
@@ -402,17 +446,33 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
         _preflights.Store(origin, url, credentials, result);
     }
 
-    /// <summary>One hop: a fresh cached response, or the network with a conditional request for a stale one (304 = the cached body).</summary>
-    private async Task<(int Status, string StatusText, HeaderList Headers, byte[] Body)> FetchAsync(HttpRequest request,
-        CookieContext cookieContext, bool credentials, NetworkLog.Entry? entry, CancellationToken cancellationToken)
+    /// <summary>
+    /// One hop: a fresh cached response, or the network with a conditional request for a stale one (304 = the cached body).
+    /// With <paramref name="stream"/> the network only, and the response stays open (Open, the caller disposes it) with an
+    /// empty Body.
+    /// </summary>
+    private async Task<(int Status, string StatusText, HeaderList Headers, byte[] Body, HttpResponse? Open)> FetchAsync(HttpRequest request,
+        CookieContext cookieContext, bool credentials, NetworkLog.Entry? entry, bool stream, CancellationToken cancellationToken)
     {
+        if (stream)
+        {
+            var open = await http.SendAsync(request, cancellationToken);
+            entry?.ResponseArrived();
+            if (credentials)
+            {
+                cookies.SetCookies(request.Url, open.Headers, cookieContext);
+            }
+
+            return (open.Status, open.StatusText, open.Headers, [], open);
+        }
+
         // Only GET responses come from (and go into) the cache.
         var cacheable = request.Method == "GET";
         var cached = cacheable ? cache?.Lookup(request) : null;
         if (cached is { IsFresh: true })
         {
             entry?.ResponseArrived();
-            return (cached.Status, cached.StatusText, cached.Headers, cached.Body);
+            return (cached.Status, cached.StatusText, cached.Headers, cached.Body, null);
         }
 
         if (cached is not null)
@@ -430,7 +490,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
         if (cached is not null && response.Status == 304)
         {
             var freshened = cache!.Freshen(request, cached, response);
-            return (freshened.Status, response.StatusText, freshened.Headers, freshened.Body);
+            return (freshened.Status, response.StatusText, freshened.Headers, freshened.Body, null);
         }
 
         using var buffer = new MemoryStream();
@@ -441,13 +501,15 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
             cache?.Store(request, response, body);
         }
 
-        return (response.Status, response.StatusText, response.Headers, body);
+        return (response.Status, response.StatusText, response.Headers, body, null);
     }
 
     // A plain GET without cookies, cache or redirects: the transport (the network process) reads the file or refuses it.
     private async Task<LoadedResource> LoadFileThroughHttpAsync(Url url, RequestDestination destination, CancellationToken cancellationToken)
     {
-        var request = new HttpRequest(url, "GET", new HeaderList()) { Destination = destination };
+        var headers = new HeaderList();
+        headers.Add("User-Agent", UserAgentFor(url, destination));
+        var request = new HttpRequest(url, "GET", headers) { Destination = destination };
         await using var response = await http.SendAsync(request, cancellationToken);
         using var body = new MemoryStream();
         await response.Body.CopyToAsync(body, cancellationToken);

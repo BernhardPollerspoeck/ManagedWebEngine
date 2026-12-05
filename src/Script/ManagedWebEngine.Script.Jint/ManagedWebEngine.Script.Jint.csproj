@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RootNamespace>ManagedWebEngine.Script.Jint</RootNamespace>
-    <Description>The script engine of ManagedWebEngine on Jint (BSD-2-Clause): classic scripts with statement, time, memory and recursion limits.</Description>
+    <Description>The script engine of ManagedWebEngine on Jint (BSD-2-Clause): classic scripts with statement, time, memory and recursion limits, the DOM and web API bindings and the WebAssembly JavaScript API.</Description>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Core\ManagedWebEngine.Dom\ManagedWebEngine.Dom.csproj" />

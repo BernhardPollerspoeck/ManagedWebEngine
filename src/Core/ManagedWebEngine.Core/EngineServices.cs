@@ -84,6 +84,13 @@ public sealed record EngineServices
     public IGpu? Gpu { get; init; }
 
     /// <summary>
+    /// The WebAssembly engine of the pages' and workers' scripts (#1253): compiles, validates and instantiates modules for the
+    /// <c>WebAssembly</c> global. Null: there is no <c>WebAssembly</c> global. Shared by every page and worker of the engine
+    /// (a compiled module may be posted to a worker).
+    /// </summary>
+    public ManagedWebEngine.Wasm.IWasmEngine? Wasm { get; init; }
+
+    /// <summary>
     /// The media backend of the video and audio elements (#1202, the operating system's player); without it every media
     /// element fails with "source not supported" and shows its poster and controls.
     /// </summary>
@@ -134,4 +141,11 @@ public sealed record EngineServices
     /// renderer program behind the process manager turns it on; off, every iframe stays in the process.
     /// </summary>
     public bool SiteIsolation { get; init; }
+
+    /// <summary>
+    /// How the engine names itself (#1274): the own identity on every request and in <c>navigator</c>, the masked (Firefox)
+    /// identity only for the sites of a page's mask list (<see cref="SetUserAgentMasks"/>) and on the mask test page
+    /// (<see cref="SetUserAgentMaskTest"/>). Default: the engine's token alone and the current Firefox release.
+    /// </summary>
+    public UserAgentOptions UserAgent { get; init; } = new();
 }

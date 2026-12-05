@@ -27,10 +27,10 @@ public sealed record CdpServerOptions
     public int Height { get; init; } = 768;
 
     /// <summary>
-    /// The user agent Browser.getVersion and /json/version report; the host passes the one its HTTP transport sends, so
-    /// both are the same string.
+    /// The user agent Browser.getVersion and /json/version report: the engine's own identity (#1274); the host passes the one
+    /// of its engine's options, so both are the same string.
     /// </summary>
-    public string UserAgent { get; init; } = "Mozilla/5.0 (compatible) ManagedWebEngine/0.1";
+    public string UserAgent { get; init; } = UserAgents.Own(new UserAgentOptions()).UserAgent;
 }
 
 /// <summary>

@@ -63,8 +63,11 @@
   <Folder Name="/src/Hosts/">
     <Project Path="src/Hosts/ManagedWebEngine.Host.Abstractions/ManagedWebEngine.Host.Abstractions.csproj" />
     <Project Path="src/Hosts/ManagedWebEngine.Host.Headless/ManagedWebEngine.Host.Headless.csproj" />
+    <Project Path="src/Hosts/ManagedWebEngine.Host.Core/ManagedWebEngine.Host.Core.csproj" />
+    <Project Path="src/Hosts/ManagedWebEngine.Host.Skia/ManagedWebEngine.Host.Skia.csproj" />
     <Project Path="src/Hosts/ManagedWebEngine.Host.Avalonia/ManagedWebEngine.Host.Avalonia.csproj" />
     <Project Path="src/Hosts/ManagedWebEngine.Host.Avalonia.DevTools/ManagedWebEngine.Host.Avalonia.DevTools.csproj" />
+    <Project Path="src/Hosts/ManagedWebEngine.Host.DevTools.Core/ManagedWebEngine.Host.DevTools.Core.csproj" />
     <Project Path="src/Hosts/ManagedWebEngine.Host.Demo/ManagedWebEngine.Host.Demo.csproj" />
     <Project Path="src/Hosts/ManagedWebEngine.Host.Web/ManagedWebEngine.Host.Web.csproj" />
   </Folder>
@@ -100,6 +103,8 @@
     <Project Path="tests/ManagedWebEngine.Conformance.Wpt.Tests/ManagedWebEngine.Conformance.Wpt.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Conformance.Test262/ManagedWebEngine.Conformance.Test262.csproj" />
     <Project Path="tests/ManagedWebEngine.Conformance.Test262.Tests/ManagedWebEngine.Conformance.Test262.Tests.csproj" />
+    <Project Path="tests/ManagedWebEngine.Conformance.WasmSpec/ManagedWebEngine.Conformance.WasmSpec.csproj" />
+    <Project Path="tests/ManagedWebEngine.Conformance.WasmSpec.Tests/ManagedWebEngine.Conformance.WasmSpec.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.RenderCompare/ManagedWebEngine.RenderCompare.csproj" />
     <Project Path="tests/ManagedWebEngine.RenderCompare.Tests/ManagedWebEngine.RenderCompare.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Conformance.History/ManagedWebEngine.Conformance.History.csproj" />
@@ -114,8 +119,10 @@
     <Project Path="tests/ManagedWebEngine.Layout.Tests/ManagedWebEngine.Layout.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Media.GStreamer.Tests/ManagedWebEngine.Media.GStreamer.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Host.Headless.Tests/ManagedWebEngine.Host.Headless.Tests.csproj" />
+    <Project Path="tests/ManagedWebEngine.Host.Core.Tests/ManagedWebEngine.Host.Core.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Host.Avalonia.Tests/ManagedWebEngine.Host.Avalonia.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Host.Avalonia.DevTools.Tests/ManagedWebEngine.Host.Avalonia.DevTools.Tests.csproj" />
+    <Project Path="tests/ManagedWebEngine.Host.DevTools.Core.Tests/ManagedWebEngine.Host.DevTools.Core.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Host.Demo.Tests/ManagedWebEngine.Host.Demo.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Cdp.Tests/ManagedWebEngine.Cdp.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Mcp.Tests/ManagedWebEngine.Mcp.Tests.csproj" />

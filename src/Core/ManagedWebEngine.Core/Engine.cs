@@ -14,6 +14,7 @@ internal sealed class Engine : IAsyncDisposable
     private readonly Dictionary<PageId, Page> _pages = [];
     private readonly ServiceWorkers? _serviceWorkers;
     private readonly WebStorage _storage;
+    private readonly BroadcastChannels _broadcasts = new();
 
     // The known HSTS hosts, shared by every page of the engine, in memory only (#1193).
     private readonly HstsStore _hsts = new();
@@ -74,7 +75,7 @@ internal sealed class Engine : IAsyncDisposable
         {
             case CreatePage create:
                 var created = _pages[create.Page] = new Page(create.Page, create.Width, create.Height, create.DeviceScale, create.Proxy,
-                    Services, _connection, _hsts, _storage, _serviceWorkers);
+                    Services, _connection, _hsts, _storage, _broadcasts, _serviceWorkers);
                 _debugHosts[create.Page] = created.Debugging;
                 _connection.Publish(new PageCreated(create.Page));
                 break;
@@ -113,6 +114,24 @@ internal sealed class Engine : IAsyncDisposable
 
             case ContinueToUnsafeUrl proceed when _pages.TryGetValue(proceed.Page, out var page):
                 page.ContinueToUnsafeUrl(proceed.Url);
+                break;
+
+            case SetUserAgentMasks masks:
+                // The list is engine-wide (the host keeps it): service workers follow it by the site of their scope.
+                _serviceWorkers?.SetUserAgentMasks(masks.Sites.Select(site => site.Site));
+                if (_pages.TryGetValue(masks.Page, out var masked))
+                {
+                    masked.SetUserAgentMasks(masks.Sites.Select(site => site.Site));
+                }
+
+                break;
+
+            case SetUserAgentMaskTest test when _pages.TryGetValue(test.Page, out var page):
+                page.SetUserAgentMaskTest(test.Enabled);
+                break;
+
+            case ShowUserAgentMaskWarning warning when _pages.TryGetValue(warning.Page, out var page):
+                page.ShowUserAgentMaskWarning();
                 break;
 
             case SetHistoryLength history when _pages.TryGetValue(history.Page, out var page):
@@ -186,6 +205,11 @@ internal sealed class Engine : IAsyncDisposable
 
             case PerformAccessibilityAction action when _pages.TryGetValue(action.Page, out var page):
                 page.PerformAccessibilityAction(action.Node, action.Action);
+                break;
+
+            case SelectOptions select when _pages.TryGetValue(select.Page, out var page):
+                page.ChooseOptions(select);
+                page.RunMicrotasks();
                 break;
 
             case SetNetworkEnabled network when _pages.TryGetValue(network.Page, out var page):

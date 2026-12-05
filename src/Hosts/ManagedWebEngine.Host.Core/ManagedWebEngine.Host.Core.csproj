@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Host</RootNamespace>
+    <Description>The framework-neutral web view core of ManagedWebEngine: drives a page of an engine connection the host passes in (navigation, back/forward history, link and navigation decisions, zoom, scrolling, input, frames, crash page state, the accessibility mirror) and raises its events on the host's UI thread, for thin wrappers in any UI framework.</Description>
+    <PackageTags>browser;web-engine;webview</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Host.Core.Tests" />
+    <InternalsVisibleTo Include="ManagedWebEngine.Host.Avalonia" />
+    <InternalsVisibleTo Include="ManagedWebEngine.Host.Avalonia.Tests" />
+    <InternalsVisibleTo Include="ManagedWebEngine.Host.Demo.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The package's own README instead of the repository's. -->
+    <None Remove="$(MSBuildThisFileDirectory)..\..\..\README.md" />
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

@@ -165,6 +165,63 @@ public class EndToEndTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task A_require_corp_page_draws_only_the_images_and_frames_that_allow_it()
+    {
+        // The page sends COOP and COEP require-corp (#1256); a second server on another port (another origin) serves a green
+        // image and frame that allow it (CORP, and the frame its own COEP) and a red image and frame that do not: the red
+        // image stays undrawn and the red frame shows the engine's error page.
+        await using var other = LocalServer.Start(new Dictionary<string, (string ContentType, byte[] Body)>
+        {
+            ["/corp/green.png"] = ("image/png", SolidPng(60, 30, r: 0, g: 160, b: 0)),
+            ["/red.png"] = ("image/png", SolidPng(60, 30, r: 255, g: 0, b: 0)),
+            ["/coep/corp/green.html"] = ("text/html", Encoding.UTF8.GetBytes("<body style=\"margin: 0\"><div style=\"height: 90px; background: #00a000\"></div>")),
+            ["/red.html"] = ("text/html", Encoding.UTF8.GetBytes("<body style=\"margin: 0\"><div style=\"height: 90px; background: #ff0000\"></div>")),
+        });
+        await using var server = LocalServer.Start(new Dictionary<string, (string ContentType, byte[] Body)>
+        {
+            ["/coep/page.html"] = ("text/html; charset=utf-8", Encoding.UTF8.GetBytes($$"""
+                <!DOCTYPE html>
+                <html><head><style>
+                html { background-color: #ffffff; }
+                body { margin: 0; }
+                img, iframe { position: absolute; border: 0; }
+                img { top: 10px; width: 60px; height: 30px; }
+                iframe { top: 60px; width: 120px; height: 90px; }
+                </style></head>
+                <body>
+                <img src="{{other.Url("/corp/green.png")}}" style="left: 20px">
+                <img src="{{other.Url("/red.png")}}" style="left: 180px">
+                <iframe src="{{other.Url("/coep/corp/green.html")}}" style="left: 20px"></iframe>
+                <iframe src="{{other.Url("/red.html")}}" style="left: 180px"></iframe>
+                </body></html>
+                """)),
+        });
+        var output = Path.Combine(_folder, "coep.png");
+
+        var result = await Render(server.Url("/coep/page.html"), 320, 160, 1, fullPage: false, output,
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.Contains("/red.png", other.Requested);
+        Assert.Contains("/red.html", other.Requested);
+        var bytes = await File.ReadAllBytesAsync(output, TestContext.Current.CancellationToken);
+        var png = PngReader.Read(bytes);
+        Assert.Equal((0, 160, 0), Rgb(png.Pixel(50, 25)));
+        Assert.NotEqual((255, 0, 0), Rgb(png.Pixel(210, 25)));
+        Assert.Equal((0, 160, 0), Rgb(png.Pixel(80, 105)));
+        Assert.NotEqual((255, 0, 0), Rgb(png.Pixel(240, 105)));
+        Assert.NotEqual((255, 0, 0), Rgb(png.Pixel(185, 65)));
+        if (!OutOfProcess)
+        {
+            var folder = Path.Combine(Environment.GetEnvironmentVariable("MANAGEDWEBENGINE_SCREENSHOTS") is { Length: > 0 } root
+                ? root
+                : Path.Combine(AppContext.BaseDirectory, "screenshots"), "security");
+            Directory.CreateDirectory(folder);
+            await File.WriteAllBytesAsync(Path.Combine(folder, "coep-images-and-frames.png"), bytes, TestContext.Current.CancellationToken);
+        }
+    }
+
     private static (int R, int G, int B) Rgb((byte R, byte G, byte B, byte A) pixel) => (pixel.R, pixel.G, pixel.B);
 
     /// <summary>The x of the rightmost dark pixel in the rows from <paramref name="top"/> to <paramref name="bottom"/>; -1 if none.</summary>
@@ -433,6 +490,19 @@ public class EndToEndTests : IDisposable
                     if (path.StartsWith("/cors/", StringComparison.Ordinal))
                     {
                         context.Response.AddHeader("Access-Control-Allow-Origin", "*");
+                    }
+
+                    // Cross-origin isolation (#1256): /coep/ files send COOP same-origin and COEP require-corp, files in a
+                    // corp/ folder send CORP cross-origin.
+                    if (path.StartsWith("/coep/", StringComparison.Ordinal))
+                    {
+                        context.Response.AddHeader("Cross-Origin-Opener-Policy", "same-origin");
+                        context.Response.AddHeader("Cross-Origin-Embedder-Policy", "require-corp");
+                    }
+
+                    if (path.Contains("/corp/", StringComparison.Ordinal))
+                    {
+                        context.Response.AddHeader("Cross-Origin-Resource-Policy", "cross-origin");
                     }
 
                     context.Response.ContentType = file.ContentType;

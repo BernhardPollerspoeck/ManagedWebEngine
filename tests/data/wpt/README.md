@@ -8,9 +8,9 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
 - Directories: `css/CSS2/` (normal-flow, margin-padding-clear, box-display, floats, floats-clear, positioning, zindex,
   borders, backgrounds, colors, fonts, text, linebox, tables, visuren, visudet), `css/css-flexbox`, `css/css-grid`,
   `css/css-backgrounds`, `css/css-values`, `css/css-text-decor`, `css/css-nesting`, `css/css-conditional/container-queries`,
-  (#1237, same commit) `css/css-lists`, `css/css-content`, and
+  (#1237, same commit) `css/css-lists`, `css/css-content`,
   `css/css-masking` (#1239, with its SVG reftests and testharness.js pages; the runner takes only `.html`, `.htm`, `.xht`
-  and `.xhtml` pages).
+  and `.xhtml` pages), and `css/css-transforms` (#1240).
 - Copied, unchanged and at their upstream paths: every reftest of these directories (a page with `<link rel=match>` or
   `<link rel=mismatch>`) whose page and whole reference chain contain no `<script>` and no testharness.js, its
   references, and the files they use (style sheets, images, fonts found in `href`, `src`, `url()` and `@import`,
@@ -28,6 +28,10 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   scope), with `html/canvas/resources/` and the files they name, recursively (images in `/images/`, fonts in `/fonts/`).
   Left out as above: tentative, `.sub.`, `-manual` and the `.worker.js` tests. Their testharness.js pages run in the
   nightly run of every page (`--wpt-testharness-all`), not in the default one.
+- 3D transforms (#1240), at the same commit: `css/css-transforms` (recursively), selected as the first rule above (its
+  reftests without scripts, their references and the files they use; the files they use outside the directory were
+  vendored already). Left out as above, and `css-transform-inherit-rotate.html`, whose only match link sits in a comment
+  and names a reference that does not exist upstream.
 - IndexedDB (#1196), at the same commit: the testharness.js pages of `IndexedDB/` (`.html` and `.htm`) and all of
   `IndexedDB/resources/`. Left out as above: tentative and `.sub.` pages. Its `.any.js` and `.window.js` tests came with
   #1249 (below). Their pages run in the nightly run of every page (`--wpt-testharness-all`), not in the default one.
@@ -113,6 +117,30 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   `href`, `src`, `xlink:href`, `url()` and `@import`, recursively, e.g. the SVG and HTML resources in
   `svg/struct/reftests/support/`). Left out as
   above: tentative, `.sub.`, `-manual`, `-print` and `-crash` tests.
+- Web APIs (#1247), at the same commit: `html/webappapis/structured-clone`, `webmessaging/broadcastchannel` and
+  `eventsource`, their testharness.js pages, `.any.js` and `.window.js` tests and support files (`resources/` folders
+  without the WPT server's Python handlers), with `/service-workers/service-worker/resources/test-helpers.sub.js`, which
+  three broadcastchannel pages load. Left out as above: tentative (`cross-partition.https.tentative.html`) and `-crash`
+  tests (`structured-clone-detached-window-crash.html`), `META.yml` and READMEs, `eventsource/shared-worker/`
+  (SharedWorker is not in the engine) and the `.worker.js` test (listed in `needs-javascript.txt`). Left out because they
+  need the WPT server's Python handlers (`resources/message.py`, `message2.py`, `last-event-id.py`, `last-event-id2.py`,
+  `reconnect-fail.py`, `status-error.py`, `status-reconnect.py`, `cors.py`, `cors-cookie.py`): the `.any.js` and
+  `.window.js` tests `event-data`, `eventsource-close`, `eventsource-constructor-document-domain`,
+  `eventsource-constructor-stringify`, `eventsource-cross-origin-redirect-origin`, `eventsource-cross-origin`,
+  `eventsource-eventtarget`, `eventsource-onmessage-trusted`, `eventsource-onmessage`, `eventsource-onopen`,
+  `eventsource-prototype`, `eventsource-reconnect`, `eventsource-request-cancellation`, `eventsource-url`, every `format-*`
+  test, `request-cache-control`, `request-credentials`, `request-redirect` and `request-status-error` (listed in
+  `needs-javascript.txt`), the pages `eventsource-constructor-url-multi-window.htm` and `eventsource-onmessage-realm.htm`,
+  and in `eventsource/dedicated-worker/` the pages `eventsource-close`, `eventsource-close2`, `eventsource-onmessage`,
+  `eventsource-onopen`, `eventsource-prototype` and `eventsource-url` with their scripts. Their pages run in the nightly
+  run of every page (`--wpt-testharness-all`), not in the default one.
+- WebAssembly (#1253), at the same commit: all of `wasm/jsapi/` and `wasm/webapi/` (tests, their helper scripts such as
+  `wasm/jsapi/wasm-module-builder.js` and `assertions.js`, and the `.wasm` resources) except the WPT server's Python
+  handlers. Their `.any.js` tests with a window variant run through the generated wrapper pages of #1249 (below) in the
+  nightly run of every page; the static server serves `.wasm` as `application/wasm`. The tentative and `.sub.` ones
+  (JS Promise Integration, ESM integration, the type reflection and GC proposals, `origin.sub.any.js`) are left out as
+  above and listed in `needs-javascript.txt`. The `.headers` files that give some resources a wrong or no MIME type are
+  wptserve's, so those subtests fail here.
 - `resources/testharnessreport.js` is NOT upstream's: it is our own hook, which writes the harness status and every
   subtest result to the console as one line (`wpt-testharness-result {json}`), and each finished subtest at once
   (`wpt-testharness-subtest {json}`), for the runner. Keep it when updating.

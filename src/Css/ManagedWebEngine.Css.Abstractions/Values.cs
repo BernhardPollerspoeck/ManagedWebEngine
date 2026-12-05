@@ -205,6 +205,9 @@ public enum Keyword : ushort
     MarginBox, FillBox, StrokeBox, ViewBox, NoClip, ClosestSide, FarthestSide, NonZero, EvenOdd, Alpha, Luminance, MatchSource,
     Add, Subtract, Intersect, Exclude,
 
+    // 3D transforms: transform-style and the axes of rotate (visible and hidden of backface-visibility above)
+    Flat, Preserve3D, X, Y, Z,
+
     // SVG stroke-linecap and stroke-linejoin (round, square and none above; fill-rule's nonzero and evenodd too)
     Butt, Miter, Bevel,
 }

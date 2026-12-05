@@ -61,8 +61,10 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     private TimeSpan _rasterTime;
 
     public Page(PageId id, int width, int height, float deviceScale, ProxySettings? proxy, EngineServices services,
-        InProcessConnection connection, HstsStore hsts, WebStorage storage, ServiceWorkers? serviceWorkers = null)
+        InProcessConnection connection, HstsStore hsts, WebStorage storage, BroadcastChannels broadcasts,
+        ServiceWorkers? serviceWorkers = null)
     {
+        Broadcasts = broadcasts;
         Hsts = hsts;
         Storage = storage;
         storage.Add(this);
@@ -90,6 +92,9 @@ internal sealed partial class Page : IFrameLookup, IDisposable
 
     /// <summary>The engine's web storage: its localStorage areas and the pages that get storage events (#1195).</summary>
     internal WebStorage Storage { get; }
+
+    /// <summary>The engine's BroadcastChannels, shared by every page, frame and worker (#1247).</summary>
+    internal BroadcastChannels Broadcasts { get; }
 
     /// <summary>The page's sessionStorage, one area per origin, shared by all its browsing contexts (#1195).</summary>
     internal Dictionary<string, SessionStorageArea> SessionStorage { get; } = new(StringComparer.Ordinal);

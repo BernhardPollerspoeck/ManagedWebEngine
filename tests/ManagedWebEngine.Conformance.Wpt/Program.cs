@@ -6,9 +6,10 @@ using ManagedWebEngine.Conformance.Wpt;
 
 // Runs every vendored WPT reftest (with or without scripts) through the headless host and writes the results; never
 // fails on a failing test.
-// Usage: ManagedWebEngine.Conformance.Wpt <wpt folder> <results folder> <baseline file>
+// Usage: ManagedWebEngine.Conformance.Wpt <wpt folder> <results folder> <baseline file> [directory prefix...]
 //    or: ManagedWebEngine.Conformance.Wpt --testharness <wpt folder> <results folder> <baseline file> [directory prefix...]
 //    or: ManagedWebEngine.Conformance.Wpt --acid2 <acid2 folder> <results folder> <screenshots folder>
+// Directory prefixes (e.g. css/css-masking/) run only the tests below them; the baseline file "-" compares with none.
 const int Width = 800, Height = 600;
 if (args is ["--worker", var workerFolder])
 {
@@ -30,9 +31,9 @@ if (args is ["--acid2", var acid2Folder, var acid2Results, var acid2Screenshots]
     return await Acid2.RunAsync(acid2Folder, acid2Results, acid2Screenshots, Width, Height, TimeSpan.FromSeconds(30));
 }
 
-if (args.Length != 3)
+if (args.Length < 3)
 {
-    Console.Error.WriteLine("Usage: ManagedWebEngine.Conformance.Wpt <wpt folder> <results folder> <baseline file>");
+    Console.Error.WriteLine("Usage: ManagedWebEngine.Conformance.Wpt <wpt folder> <results folder> <baseline file> [directory prefix...]");
     Console.Error.WriteLine("   or: ManagedWebEngine.Conformance.Wpt --testharness <wpt folder> <results folder> <baseline file> [directory prefix...]");
     Console.Error.WriteLine("   or: ManagedWebEngine.Conformance.Wpt --acid2 <acid2 folder> <results folder> <screenshots folder>");
     return 2;
@@ -42,6 +43,7 @@ var renderTimeout = TimeSpan.FromSeconds(5);
 string[] testExtensions = [".html", ".htm", ".xht", ".xhtml"];
 
 var (wptFolder, resultsFolder, baselineFile) = (Path.GetFullPath(args[0]), args[1], args[2]);
+var prefixes = args[3..];
 Directory.CreateDirectory(resultsFolder);
 var renderFolder = Directory.CreateTempSubdirectory("mwe-wpt-").FullName;
 using var server = new StaticFileServer(wptFolder);
@@ -67,6 +69,7 @@ var tests = testDirectories
     .Where(path => testExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
     .Select(path => Path.GetRelativePath(wptFolder, path).Replace('\\', '/'))
     .Where(relative => !WptFiles.IsSupportFile(relative) && !WptFiles.IsLeftOut(relative))
+    .Where(relative => prefixes.Length == 0 || prefixes.Any(prefix => relative.StartsWith(prefix, StringComparison.Ordinal)))
     .Where(relative => Load(server.BaseUrl + relative) is { IsReftest: true })
     .Order(StringComparer.Ordinal)
     .ToList();
@@ -147,6 +150,7 @@ var percent = run == 0 ? 0 : 100.0 * passed / run;
 var baseline = File.Exists(baselineFile) && int.TryParse(File.ReadAllText(baselineFile).Trim().Split(" of ")[0], CultureInfo.InvariantCulture, out var b) ? b : (int?)null;
 var change = baseline switch
 {
+    null when baselineFile == "-" => "not compared with a baseline (only some directories ran)",
     null => "no baseline",
     var value when passed == value => $"no change against the baseline ({value} passed)",
     var value => $"{passed - value:+#;-#} against the baseline ({value} passed)",
@@ -169,6 +173,7 @@ var section = new StringBuilder()
     .Append(CultureInfo.InvariantCulture, $"WPT reftests: {passed} of {run} passed ({percent.ToString("0.0", CultureInfo.InvariantCulture)} %), {change}.\n\n")
     .Append(table)
     .Append('\n')
+    .Append(prefixes.Length == 0 ? "" : "Ran only the reftests of " + string.Join(", ", prefixes.Select(prefix => $"`{prefix}`")) + ". ")
     .Append(CultureInfo.InvariantCulture, $"Rendered at {Width}x{Height}, scale 1, embedded fonts, in {seconds} s. ")
     .Append(CultureInfo.InvariantCulture, $"Timed out (more than {renderTimeout.TotalSeconds:0} s per page, counted as failed): {timedOut}. ")
     .Append(CultureInfo.InvariantCulture, $"JavaScript tests still left out (`needs-javascript.txt`, not counted here or in the testharness numbers): {leftOutJavaScript}. ")

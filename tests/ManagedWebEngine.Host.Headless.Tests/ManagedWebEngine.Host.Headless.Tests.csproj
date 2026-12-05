@@ -3,6 +3,8 @@
     <ProjectReference Include="..\..\src\Hosts\ManagedWebEngine.Host.Headless\ManagedWebEngine.Host.Headless.csproj" />
     <!-- The renderer's Windows sandbox (WindowsSandboxTests, Windows CI only). -->
     <ProjectReference Include="..\..\src\Process\ManagedWebEngine.Sandbox.Windows\ManagedWebEngine.Sandbox.Windows.csproj" />
+    <!-- The WebAssembly text format: the modules of the WebAssembly tests (WasmTests) are written as text. -->
+    <ProjectReference Include="..\ManagedWebEngine.Wasm.Text\ManagedWebEngine.Wasm.Text.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- Liberation Mono (SIL OFL 1.1) of the web fonts reference page: the web font of the end-to-end test. -->

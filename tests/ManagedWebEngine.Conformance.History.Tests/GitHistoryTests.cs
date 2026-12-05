@@ -64,6 +64,7 @@ public sealed class GitHistoryTests : IDisposable
     {
         Assert.Equal("html5lib", GitHistory.SuiteName("tests/ManagedWebEngine.Conformance.Html5Lib/baseline.txt"));
         Assert.Equal("test262", GitHistory.SuiteName("tests/ManagedWebEngine.Conformance.Test262/baseline.txt"));
+        Assert.Equal("wasmspec", GitHistory.SuiteName("tests/ManagedWebEngine.Conformance.WasmSpec/baseline.txt"));
     }
 
     [Fact]

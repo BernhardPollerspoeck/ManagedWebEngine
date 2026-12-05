@@ -66,6 +66,32 @@ public sealed class NetworkProcessTests : IAsyncDisposable
         Assert.Equal("cookie:", title);
     }
 
+    [Fact]
+    public async Task A_persistent_login_cookie_is_still_sent_after_the_network_process_restarts_on_the_same_folder()
+    {
+        using var timeout = Timeout();
+        var folder = Directory.CreateTempSubdirectory("mwe-cookies-").FullName;
+        try
+        {
+            await using (var network = NetworkProcess.Start(NetworkProgram, cookieFolder: folder))
+            await using (var connection = IpcEngineConnection.Start(HeadlessEngine.RendererPath, network: network))
+            {
+                Assert.Equal("logged-in", await TitleOf(connection, _server.Url("/login"), timeout.Token));
+            }
+
+            // Disposing ended the network program, which wrote its cookie file; a new one reads it back.
+            await using (var network = NetworkProcess.Start(NetworkProgram, cookieFolder: folder))
+            await using (var connection = IpcEngineConnection.Start(HeadlessEngine.RendererPath, network: network))
+            {
+                Assert.Equal("cookie:login=secret", await TitleOf(connection, _server.Url("/check"), timeout.Token));
+            }
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
     private static CancellationTokenSource Timeout()
     {
         var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
@@ -107,7 +133,7 @@ public sealed class NetworkProcessTests : IAsyncDisposable
         throw new InvalidOperationException("The connection ended.");
     }
 
-    /// <summary>/set sets a cookie, /check shows the Cookie header in the title, /slow never answers.</summary>
+    /// <summary>/set sets a session cookie, /login a persistent one, /check shows the Cookie header in the title, /slow never answers.</summary>
     private sealed class CookieServer : IAsyncDisposable
     {
         private readonly HttpListener _listener = new();
@@ -164,6 +190,10 @@ public sealed class NetworkProcessTests : IAsyncDisposable
                     case "/set":
                         context.Response.AppendHeader("Set-Cookie", "shared=from-the-first-renderer; Path=/");
                         title = "set";
+                        break;
+                    case "/login":
+                        context.Response.AppendHeader("Set-Cookie", "login=secret; Max-Age=3600; Path=/; HttpOnly");
+                        title = "logged-in";
                         break;
                     case "/check":
                         title = "cookie:" + context.Request.Headers["Cookie"];
