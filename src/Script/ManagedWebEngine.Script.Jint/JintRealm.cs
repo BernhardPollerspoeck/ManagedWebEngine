@@ -50,9 +50,8 @@ internal sealed partial class JintRealm : IScriptRealm
     private readonly CryptoBindings? _crypto;
     private readonly WasmBindings? _wasm;
 
-    // The realm's time limit and when the outermost running evaluation or callback started (for WebAssembly's interrupt).
-    private readonly TimeSpan? _timeout;
-    private long _callStarted;
+    // The realm's time limit: a script's own time, without the time WebAssembly code runs inside it (#1258).
+    private readonly ScriptTimeLimit? _timeLimit;
     private readonly bool _isWorker;
     private bool _crossOriginIsolated;
 
@@ -62,7 +61,8 @@ internal sealed partial class JintRealm : IScriptRealm
         _documentUrl = options.DocumentUrl;
         var limits = options.Limits;
         _isWorker = options.Worker is not null;
-        _timeout = limits.Timeout;
+        var timeLimit = limits.Timeout is { } timeout ? new ScriptTimeLimit(timeout) : null;
+        _timeLimit = timeLimit;
         _engine = new Engine(engineOptions =>
         {
             engineOptions.EnableModules(new HostModuleLoader(this));
@@ -78,9 +78,9 @@ internal sealed partial class JintRealm : IScriptRealm
                 engineOptions.CancellationToken(options.Cancellation);
             }
 
-            if (limits.Timeout is { } timeout)
+            if (timeLimit is not null)
             {
-                engineOptions.TimeoutInterval(timeout);
+                engineOptions.Constraint(timeLimit);
             }
 
             if (limits.MaxStatements is { } statements)
@@ -134,7 +134,7 @@ internal sealed partial class JintRealm : IScriptRealm
         // WebAssembly in window and worker realms (#1253); no WebAssembly global without the host's engine.
         if (_bindings is not null && _host.Wasm is { } wasm)
         {
-            _wasm = new WasmBindings(_engine, _host, wasm, TimeLeft);
+            _wasm = new WasmBindings(_engine, _host, wasm, _timeLimit);
         }
     }
 
@@ -163,7 +163,6 @@ internal sealed partial class JintRealm : IScriptRealm
         _bindings?.Entering(0);
         // Jint has no line offset option: leading line breaks move every reported position by the offset.
         var text = source.LineOffset > 0 ? new string('\n', source.LineOffset) + source.Text : source.Text;
-        Started();
         _depth++;
         try
         {
@@ -200,7 +199,6 @@ internal sealed partial class JintRealm : IScriptRealm
             _baseUrls[key] = baseUrl;
         }
 
-        Started();
         _depth++;
         try
         {
@@ -227,7 +225,6 @@ internal sealed partial class JintRealm : IScriptRealm
         }
 
         _bindings?.Entering(jint.Microtask);
-        Started();
         _depth++;
         try
         {
@@ -269,7 +266,6 @@ internal sealed partial class JintRealm : IScriptRealm
     private JsValue CallListener(JsValue function, JsValue thisValue, JsValue[] arguments)
     {
         var outermost = _depth == 0;
-        Started();
         _depth++;
         try
         {
@@ -478,19 +474,6 @@ internal sealed partial class JintRealm : IScriptRealm
 
     private ClrFunction Function(string name, Func<JsValue, JsValue[], JsValue> body) => new(_engine, name, body);
 
-    /// <summary>Notes the start of an evaluation or callback the host started (not of one inside another).</summary>
-    private void Started()
-    {
-        if (_depth == 0)
-        {
-            _callStarted = System.Diagnostics.Stopwatch.GetTimestamp();
-        }
-    }
-
-    /// <summary>The time left of the running evaluation's or callback's time limit; null without a time limit.</summary>
-    private TimeSpan? TimeLeft() => _timeout is { } timeout
-        ? TimeSpan.FromTicks(Math.Max(0, (timeout - System.Diagnostics.Stopwatch.GetElapsedTime(_callStarted)).Ticks))
-        : null;
 
     private PropertyDescriptor Method(string name, Func<JsValue, JsValue[], JsValue> body) =>
         new(new ClrFunction(_engine, name, body), writable: true, enumerable: true, configurable: true);
@@ -652,6 +635,9 @@ internal sealed partial class JintRealm : IScriptRealm
 
             case ExecutionCanceledException:
                 return new ScriptError(ScriptErrorKind.Limit, "The script was terminated.", null, url, 0, 0);
+
+            case WasmTimeoutException:
+                return new ScriptError(ScriptErrorKind.Limit, "The WebAssembly code ran longer than the time limit and was stopped.", null, url, 0, 0);
 
             case TimeoutException:
                 return new ScriptError(ScriptErrorKind.Limit, "The script ran longer than the time limit and was stopped.", null, url, 0, 0);

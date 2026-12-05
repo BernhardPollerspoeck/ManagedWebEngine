@@ -1240,6 +1240,54 @@ public abstract class ScriptEngineContract
         return builder.Build();
     }
 
+    // wait(ms): spins in WebAssembly (a million turns between two looks at the clock) until the imported env.now()
+    // (milliseconds) has moved on by ms, so nearly all its time is WebAssembly time.
+    private static readonly string WaitBytes = "new Uint8Array([" + string.Join(",", BuildWaitModule()) + "])";
+
+    private static byte[] BuildWaitModule()
+    {
+        var builder = new WasmModuleBuilder();
+        var now = builder.ImportFunction("env", "now", new WasmFunctionType([], [WasmValueType.F64]));
+        builder.AddExportedFunction("wait", new WasmFunctionType([WasmValueType.I32], []), new WasmCode()
+            .Call(now).LocalSet(1)
+            .Loop()
+            .I32Const(1_000_000).LocalSet(2)
+            // i32.sub
+            .Loop().LocalGet(2).I32Const(1).Op(0x6B).LocalTee(2).BrIf(0).End()
+            // f64.sub, f64.convert_i32_s, f64.lt
+            .Call(now).LocalGet(1).Op(0xA1).LocalGet(0).Op(0xB7).Op(0x63).BrIf(0)
+            .End(), WasmValueType.F64, WasmValueType.I32);
+        return builder.Build();
+    }
+
+    [Fact]
+    public void WebAssembly_time_counts_to_its_own_call_and_not_to_the_script_around_it()
+    {
+        // A .NET runtime starts across many WebAssembly calls in one task (#1258): each call has the time limit of its own.
+        var host = new RecordingHost { Wasm = new WasmCompilerEngine() };
+        var realm = CreateEngine().CreateRealm(new ScriptRealmOptions(Url, host)
+        {
+            Document = DocumentWithBody(), Limits = new ScriptLimits { Timeout = TimeSpan.FromMilliseconds(300) },
+        });
+        _hosts[realm] = host;
+        var instance = $"const i = new WebAssembly.Instance(new WebAssembly.Module({WaitBytes}), {{ env: {{ now: () => Date.now() }} }});";
+
+        var calls = realm.Evaluate(new ScriptSource($"{{ {instance} for (let k = 0; k < 4; k++) i.exports.wait(200); console.log('four waits'); }}", Url));
+        var tooLong = realm.Evaluate(new ScriptSource($"{{ {instance} i.exports.wait(1000); console.log('not reached'); }}", Url));
+        var script = realm.Evaluate(new ScriptSource("{ const end = Date.now() + 1000; while (Date.now() < end) {} console.log('not reached'); }", Url));
+        // The scripts WebAssembly calls count to the script around it: a slow import in every turn is stopped too.
+        var imports = realm.Evaluate(new ScriptSource(
+            $"{{ const i = new WebAssembly.Instance(new WebAssembly.Module({WaitBytes}), {{ env: {{ now: () => {{ for (let n = 0; n < 2000; n++) {{}} return Date.now(); }} }} }}); i.exports.wait(100000); }}", Url));
+
+        Assert.True(calls.Succeeded, calls.Error?.Message);
+        Assert.Equal(ScriptErrorKind.Limit, tooLong.Error?.Kind);
+        Assert.Contains("WebAssembly code ran longer than the time limit", tooLong.Error!.Message, StringComparison.Ordinal);
+        Assert.Equal(ScriptErrorKind.Limit, script.Error?.Kind);
+        Assert.Contains("script ran longer than the time limit", script.Error!.Message, StringComparison.Ordinal);
+        Assert.Equal(ScriptErrorKind.Limit, imports.Error?.Kind);
+        Assert.Equal([$"Log four waits @{Url}:1"], host.Console);
+    }
+
     /// <summary>A realm with a document whose host has the own WebAssembly compiler, or none.</summary>
     private (IScriptRealm Realm, RecordingHost Host) CreateWasmRealm(bool withEngine = true)
     {

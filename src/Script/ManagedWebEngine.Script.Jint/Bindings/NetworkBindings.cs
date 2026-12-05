@@ -41,6 +41,11 @@ internal sealed class NetworkBindings
         native.Set("encodingName", Function("encodingName", (_, args) =>
             EncodingName(args.Length > 0 ? TypeConverter.ToString(args[0]) : string.Empty) is { } name ? name : JsValue.Null));
         native.Set("decode", Function("decode", Decode));
+        // Binary strings and bytes converted natively: a JavaScript loop over a response's bytes takes seconds in Jint for the
+        // megabytes of a .NET WebAssembly app (#1258).
+        native.Set("binToBuffer", Function("binToBuffer", (_, args) =>
+            _engine.Intrinsics.ArrayBuffer.Construct(FromBinary(TypeConverter.ToString(args[0])))));
+        native.Set("bytesToBin", Function("bytesToBin", (_, args) => Binary(args[0].AsUint8Array())));
         native.Set("openWebSocket", Function("openWebSocket", OpenWebSocket));
         native.Set("openStream", Function("openStream", OpenStream));
         var install = engine.Evaluate(Prepared);
@@ -326,16 +331,8 @@ internal sealed class NetworkBindings
           const define = (name, value) => Object.defineProperty(g, name, { value, writable: true, enumerable: false, configurable: true });
           const tag = (C, name) => Object.defineProperty(C.prototype, Symbol.toStringTag, { value: name, configurable: true });
 
-          function binToBytes(bin) {
-            const bytes = new Uint8Array(bin.length);
-            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-            return bytes;
-          }
-          function bytesToBin(bytes) {
-            let text = '';
-            for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
-            return text;
-          }
+          const binToBytes = (bin) => new Uint8Array(native.binToBuffer(bin));
+          const bytesToBin = (bytes) => native.bytesToBin(bytes);
           const utf8 = (text) => binToBytes(native.utf8Encode(String(text)));
           const decodeUtf8 = (bytes) => native.decode(bytesToBin(bytes), 'utf-8', false, false);
           function bufferSource(value) {
