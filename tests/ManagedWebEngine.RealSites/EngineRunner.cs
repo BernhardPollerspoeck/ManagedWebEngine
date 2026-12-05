@@ -307,12 +307,17 @@ internal static class EngineRunner
                 case Phase.Settling:
                     return await FirstScreenAsync();
                 case Phase.WaitingForFrame:
-                    await send(["done", _status.ToString(), _reason.Length == 0 ? "the engine painted no frame" : _reason]);
+                    Note("the engine painted no frame, so there is no screenshot");
+                    await send(["done", _status.ToString(), _reason]);
                     return true;
                 default:
                     if (_full is { } full)
                     {
                         await WritePngAsync(full, fullPagePath);
+                    }
+                    else
+                    {
+                        Note($"no frame at the full height ({_fullHeight} px) within {FrameLimit.TotalSeconds:0} s, so there is no full-page screenshot");
                     }
 
                     await send(["done", _status.ToString(), _reason]);
@@ -350,6 +355,8 @@ internal static class EngineRunner
             await _connection.SendAsync(new Resize(_page, RunOptions.Width, target, 1f));
             return false;
         }
+
+        private void Note(string text) => _reason = _reason.Length == 0 ? text : $"{_reason}; {text}";
 
         private static async Task WritePngAsync((byte[] Pixels, int Width, int Height, int Stride) frame, string path)
         {
