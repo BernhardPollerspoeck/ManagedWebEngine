@@ -1,0 +1,40 @@
+# ManagedWebEngine.Host.WinForms
+
+The WinForms web view control of [ManagedWebEngine](https://github.com/BernhardPollerspoeck/ManagedWebEngine), an
+embeddable web browser engine written in managed .NET. Windows only (`net11.0-windows`).
+
+`WebView` is a thin wrapper of `WebViewCore` (ManagedWebEngine.Host.Core): it shows one page of an engine connection the
+host passes in, with navigation, the back/forward history, events, zoom, the crash page with Reload and screen readers.
+New features of the core appear on `WebView.Core` even before this wrapper forwards them.
+
+## Use
+
+The control contains no engine. The host builds one (for example with `InProcessEngine.Start` of ManagedWebEngine.Core,
+or out of process with ManagedWebEngine.Ipc) and passes its `IEngineConnection` before the control's handle is created:
+
+```csharp
+var view = new WebView { Dock = DockStyle.Fill, Connection = connection };
+form.Controls.Add(view);
+view.Navigate("https://example.com/");
+view.LinkClicked += (_, e) => { /* e.Handled = true to open e.Url elsewhere */ };
+view.StateChanged += (_, _) => form.Text = view.Title;
+view.ZoomFactor = 1.5;                                // 0.25 to 5
+```
+
+Every member must be used on the UI thread; the control reads the connection's messages there while its handle exists.
+
+## What the control does
+
+- Draws the engine's frames (BGRA, premultiplied) from a bitmap at the control's DPI; use the per-monitor V2 DPI mode
+  (`<ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>` with `ApplicationConfiguration.Initialize()`).
+- Maps mouse, wheel (also horizontal), keys and typed characters onto the core's input; the result of an IME
+  composition (`WM_IME_COMPOSITION`) goes to the page as committed text, the composition itself stays in the IME's window.
+- Follows the page's cursor, draws the vertical scrollbar from the core's geometry (click the track, drag the thumb).
+- Shows the crash page (a child control with Reload) when the page's renderer process died or hung.
+- Copies to and pastes from the Windows clipboard (Ctrl+C, Ctrl+V in the page).
+- Exposes the page's accessibility tree to screen readers as accessible objects (MSAA, and UI Automation through
+  WinForms' providers): roles, names, descriptions, values, states, bounds, the focused node and the default actions.
+  The page's focus and change events name the node itself (its id as an application-defined object id, which the control
+  resolves on `WM_GETOBJECT`), so a screen reader announces the focused link or field.
+
+The F12 inspector for WinForms comes as its own package.

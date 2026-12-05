@@ -40,6 +40,10 @@ public sealed class AccessibleNameTests
 
     public static TheoryData<string, string> HostLanguageRules() => new()
     {
+        // Inline SVG (#1267): the first <title> child, after aria-label.
+        { """<svg id="t" viewBox="0 0 16 16"><title> Mail  icon </title><path d="M0 0h1"/></svg>""", "Mail icon" },
+        { """<svg id="t" aria-label="Home"><title>Ignored</title></svg>""", "Home" },
+        { """<svg id="t"><g><title>Nested</title></g></svg>""", "" },
         { """<label for="t">User name</label><input id="t">""", "User name" },
         { """<label>Email <input id="t" type="email"></label>""", "Email" },
         { """<label for="t">First</label><label for="t">second</label><input id="t">""", "First second" },

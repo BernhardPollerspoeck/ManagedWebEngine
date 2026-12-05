@@ -10,7 +10,7 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   `css/css-backgrounds`, `css/css-values`, `css/css-text-decor`, `css/css-nesting`, `css/css-conditional/container-queries`,
   (#1237, same commit) `css/css-lists`, `css/css-content`,
   `css/css-masking` (#1239, with its SVG reftests and testharness.js pages; the runner takes only `.html`, `.htm`, `.xht`
-  and `.xhtml` pages), and `css/css-transforms` (#1240).
+  and `.xhtml` pages), `css/css-transforms` (#1240), and `css/css-multicol` (#1241, same commit).
 - Copied, unchanged and at their upstream paths: every reftest of these directories (a page with `<link rel=match>` or
   `<link rel=mismatch>`) whose page and whole reference chain contain no `<script>` and no testharness.js, its
   references, and the files they use (style sheets, images, fonts found in `href`, `src`, `url()` and `@import`,
@@ -42,6 +42,13 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   `mediasource-multiple-attach.html`, `mediasource-sourcebuffer-mode.html`, `mediasource-attach-stops-delaying-load-event.html`,
   `SourceBuffer-abort*.html`), with `mediasource-util.js` and the two media files it names (`mp4/test.mp4`,
   `webm/test.webm`). Their 18 pages run in the nightly run of every page (`--wpt-testharness-all`), not in the default one.
+- Encrypted Media Extensions (#1206), at the same commit: the Clear Key pages of `encrypted-media/` that play no encrypted
+  media file (the `clearkey-*.https.html` pages without `playback` in the name, except `clearkey-mp4-reset-src-after-setmediakeys`,
+  `-setmediakeys-again-after-playback`, `-setmediakeys-again-after-resetting-src`, `-waiting-for-a-key` and `-unique-origin`),
+  the scripts of `encrypted-media/scripts/` they load, all of `encrypted-media/util/` and `encrypted-media/content/content-metadata.js`.
+  Left out: the playback pages and the media files of `encrypted-media/content/`, the persistent-license `resources/` pages
+  (persistent sessions are out of scope) and `clearkey-sharedarraybuffer.https.window.js`. Their pages run in the nightly
+  run of every page (`--wpt-testharness-all`), not in the default one.
 - Selectors (#1234), at the same commit: all of `css/selectors/` (its reftests, testharness.js tests and support files),
   with the files they name outside it (`/common/media.js`, `/css/reference/pass_if_pass_below.html`,
   `/css/support/query-testcommon.js`, `/resources/accesskey.js`, and the helper scripts
@@ -68,6 +75,17 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   `crashtests/` folders), and `idlharness.any.js` (listed in `needs-javascript.txt`); also the two `.svg` reftests,
   which the runner does not take. Filters that point at an SVG `<filter>` with `url()` are out of scope in the engine:
   those tests are here but expected to fail.
+- Multi-column layout (#1241), at the same commit: `css/css-multicol`, selected as `css/filter-effects` above (its
+  reftests, also those in `table/`, with their reference chains, its testharness.js tests in `parsing/`, `animation/` and
+  the top folder, all of `support/`, and the files they name in `href`, `src`, `url()` and `@import`, recursively). The
+  files they name outside it were here already (`css/reference/`, `css/support/*-testcommon.js`,
+  `/resources/check-layout-th.js`, `fonts/ahem.css`). Left out as above: tentative (with the tentative reference
+  `reference/subpixel-column-rule-width-ref.tentative.html`), `-crash` and `-print` tests with their references, the
+  `crashtests/` folder, the paged-media test `moz-multicol3-column-balancing-break-inside-avoid-1` (`flags: paged`,
+  `@page`), the unused `multicol-red.png`, `META.yml` and `WEB_FEATURES.yml`. The directory has no `.sub.`, `-manual`,
+  `.any.js` or `.window.js` tests. `invalid.jpg`, which `multicol-on-broken-image-alt-text.html` names, is missing on
+  purpose (a broken image). Its reftests run in every run, its testharness.js pages in the nightly run of every page
+  (`--wpt-testharness-all`).
 - Nesting and container queries (#1242), at the same commit: every file of `css/css-nesting/` and
   `css/css-conditional/container-queries/` (reftests, testharness.js pages, their references and support files), left out
   as above (tentative, `.sub.`, `-manual`, `-print`, `-crash` and the `crashtests/` folders), with the files they name
@@ -111,6 +129,12 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   The runner's static server generates the page wptserve generates for them (`<name>.any.html`, `<name>.window.html`:
   testharness.js, testharnessreport.js, the META scripts, title and timeout, the test script), one page per
   `// META: variant=`. Only the `dom/events` ones run in the default run; all run in the nightly run of every page.
+- Inline SVG (#1267), at the same commit: the reftests of `svg/painting/` and `svg/struct/` (recursively) that are HTML
+  pages (`.html`, `.htm`; not the `.svg` and `.xhtml` tests) with inline SVG (`<svg` in the page) and whose page and
+  whole reference chain contain no `<script>` and no testharness.js, with their references and the files they use (in
+  `href`, `src`, `xlink:href`, `url()` and `@import`, recursively, e.g. the SVG and HTML resources in
+  `svg/struct/reftests/support/`). Left out as
+  above: tentative, `.sub.`, `-manual`, `-print` and `-crash` tests.
 - Web APIs (#1247), at the same commit: `html/webappapis/structured-clone`, `webmessaging/broadcastchannel` and
   `eventsource`, their testharness.js pages, `.any.js` and `.window.js` tests and support files (`resources/` folders
   without the WPT server's Python handlers), with `/service-workers/service-worker/resources/test-helpers.sub.js`, which
@@ -135,12 +159,32 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   (JS Promise Integration, ESM integration, the type reflection and GC proposals, `origin.sub.any.js`) are left out as
   above and listed in `needs-javascript.txt`. The `.headers` files that give some resources a wrong or no MIME type are
   wptserve's, so those subtests fail here.
+- New windows (#1270), at the same commit: `html/browsers/windows` and `html/browsers/the-window-object/open-close`
+  (recursively: their testharness.js pages, `.window.js` tests and support pages), with the two helper scripts they name
+  outside the directories, `/common/PrefixedLocalStorage.js` and `/common/PrefixedPostMessage.js`. Left out as above:
+  tentative, `.sub.`, `-manual` and `-print` pages, the webdriver page (`script-closable-webdriver.html`) and the WPT server's
+  Python handler (`resources/window-name-stash.py`). Many pages need cross-origin hosts, `document.domain` or same-origin
+  access through a WindowProxy, which the static server and the engine do not offer, so those subtests fail here. Their pages
+  run in the nightly run of every page (`--wpt-testharness-all`), not in the default one.
+- Downloads and blob URLs (#1272), at the same commit: `FileAPI/url/` (its testharness.js pages, `.any.js` and
+  `.window.js` tests, the reftest `url_xmlhttprequest_img.html` with its reference, and `resources/`) and
+  `html/semantics/links/downloading-resources/` (the `download-referrerpolicy` pages and their script), with
+  `/images/blue96x96.png` and `/resources/chromium/enable-hyperlink-auditing.js`, which they load. Left out as above: the
+  `.sub.html` pages (`cross-global-revoke`, `multi-global-origin-serialization`, `unicode-origin`) and the `-manual`
+  pages; left out because they need the WPT server's Python handler `resources/inspect-header.py`: every `header-origin*`
+  and `header-referrer*` page with `header-origin.js` and `header-referrer.js`. Their pages run in the nightly run of
+  every page (`--wpt-testharness-all`), and on a ticket branch that changes them.
+- File API (#1273), at the same commit: all of `FileAPI/` except `FileAPI/url/` (blob URLs come with the downloads
+  ticket), with its support files and the WPT server's Python handler of `file/resources/` copied unchanged (not run here).
+  Its `.any.js` and `.window.js` tests run through the generated wrapper pages of #1249 in the nightly run of every page;
+  the idlharness tests miss `resources/webidl2/` and the IDL files, and the `-manual`, `.sub.` and `.worker.js` tests are
+  left out as above.
 - `resources/testharnessreport.js` is NOT upstream's: it is our own hook, which writes the harness status and every
   subtest result to the console as one line (`wpt-testharness-result {json}`), and each finished subtest at once
   (`wpt-testharness-subtest {json}`), for the runner. Keep it when updating.
 - The runner's reftest run takes the reftests of `css/` (so also `css/css-shadow/`), of the JavaScript directories, of
-  `html/canvas/`, of the dialog, popover and inert directories, of `shadow-dom/`, `intersection-observer/` and
-  `resize-observer/`; its testharness run takes every testharness.js page that is no reftest and the generated window
+  `html/canvas/`, of the dialog, popover and inert directories, of `shadow-dom/`, `intersection-observer/`,
+  `resize-observer/` and `svg/`; its testharness run takes every testharness.js page that is no reftest and the generated window
   pages of the `.any.js` and `.window.js` tests.
 - Left out: the `.worker.js` tests and the worker variants of the `.any.js` tests (an `.any.js` test whose globals have
   no window is left out whole); with the tentative, `.sub.` and crashtest script tests of the directories above they are

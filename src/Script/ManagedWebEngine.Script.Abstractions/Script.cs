@@ -256,6 +256,15 @@ public sealed record ScriptRealmOptions(string DocumentUrl, IScriptHost Host)
     public bool CrossOriginIsolated { get; init; }
 }
 
+/// <summary>The kind of a script dialog (<see cref="IScriptHost.ShowDialog"/>).</summary>
+public enum ScriptDialogKind { Alert, Confirm, Prompt }
+
+/// <summary>
+/// The answer to a script dialog: Accepted is OK (false: Cancel); Text is what <c>prompt</c> returns when accepted (null: an
+/// empty string).
+/// </summary>
+public readonly record struct ScriptDialogAnswer(bool Accepted, string? Text);
+
 /// <summary>The engine side the standard globals call into; implemented by Core on the engine's event loop.</summary>
 /// <summary>The identity values of <c>navigator</c> (<see cref="IScriptHost.Navigator"/>).</summary>
 public sealed record ScriptNavigator(string UserAgent, string AppVersion, string Platform, string? Oscpu);
@@ -471,8 +480,31 @@ public interface IScriptHost
     /// <summary><c>URL.createObjectURL(mediaSource)</c> (#1205): a new blob: URL a media element's src attaches the source with.</summary>
     string CreateObjectUrl(IScriptMediaSource source) => throw new NotSupportedException("Object URLs are not available.");
 
-    /// <summary><c>URL.revokeObjectURL(url)</c>: the URL no longer attaches its object; unknown URLs are ignored.</summary>
+    /// <summary>
+    /// <c>URL.createObjectURL(blob)</c> (#1272): a new blob: URL of the realm's document or worker for the blob's bytes and
+    /// type, which fetch, XHR, images, links and navigations load until it is revoked or its document or worker ends.
+    /// </summary>
+    string CreateBlobUrl(byte[] bytes, string type) => throw new NotSupportedException("Object URLs are not available.");
+
+    /// <summary><c>URL.revokeObjectURL(url)</c>: the URL no longer attaches its object (a MediaSource or a blob); unknown URLs are ignored.</summary>
     void RevokeObjectUrl(string url)
+    {
+    }
+
+    /// <summary>
+    /// <c>navigator.requestMediaKeySystemAccess</c> (EME, #1206): the first of the configurations the host's key system of
+    /// that name supports, as EME's "get supported configuration" narrows it; null if there is no such key system or none fits.
+    /// </summary>
+    ScriptKeySystemConfiguration? RequestMediaKeySystemAccess(string keySystem, IReadOnlyList<ScriptKeySystemConfiguration> configurations) => null;
+
+    /// <summary><c>MediaKeySystemAccess.createMediaKeys()</c>: the MediaKeys of the key system; null without one.</summary>
+    IScriptMediaKeys? CreateMediaKeys(string keySystem) => null;
+
+    /// <summary>
+    /// <c>HTMLMediaElement.setMediaKeys</c>: the MediaKeys the element decrypts with, or null. <see cref="InvalidOperationException"/>
+    /// if the MediaKeys are already used by another element (a QuotaExceededError for the page).
+    /// </summary>
+    void SetMediaKeys(Element media, IScriptMediaKeys? keys)
     {
     }
 
@@ -589,6 +621,12 @@ public interface IScriptHost
 
     /// <summary><c>history.go(delta)</c>, <c>back</c> (-1) and <c>forward</c> (1): the host moves through its history.</summary>
     void TraverseHistory(int delta);
+
+    /// <summary>
+    /// <c>alert</c>, <c>confirm</c> and <c>prompt</c> of a window (#1271): blocks until the host answered. Without a host that
+    /// shows dialogs the defaults apply: alert OK, confirm false, prompt null.
+    /// </summary>
+    ScriptDialogAnswer ShowDialog(ScriptDialogKind kind, string message, string? defaultText) => new(kind == ScriptDialogKind.Alert, null);
 
     /// <summary><c>history.length</c>: the number of entries in the host's session history (1 until the host tells otherwise).</summary>
     int HistoryLength { get; }
@@ -726,6 +764,47 @@ public interface IScriptHost
     {
     }
 
+    // Windows and popups (#1270).
+
+    /// <summary>
+    /// <c>window.open(url, target, features)</c>: <paramref name="url"/> is absolute (resolved by the realm; "about:blank" for
+    /// none), <paramref name="target"/> the target name ("_blank" when none was given), <paramref name="features"/> the features
+    /// string as given. The host picks the window by the HTML rules (<c>_self</c>, <c>_parent</c>, <c>_top</c>, a named window,
+    /// else a new one), navigates it and returns it; null when no window was opened: a popup blocked for lack of transient user
+    /// activation (with a console warning), <c>noopener</c> or <c>noreferrer</c>, or a host without windows.
+    /// </summary>
+    IScriptWindow? OpenWindow(string url, string target, string features) => null;
+
+    /// <summary>
+    /// The realm's own window as other realms see it (the top-level page's window), so a message's <c>source</c> that is the
+    /// realm itself becomes its global object; null in a frame and where the host has no windows.
+    /// </summary>
+    IScriptWindow? OwnWindow => null;
+
+    /// <summary><c>window.opener</c>: the window that opened this one; null for none, after noopener or after <see cref="DisownOpener"/>.</summary>
+    IScriptWindow? Opener => null;
+
+    /// <summary><c>window.opener = null</c>: the window forgets its opener for good.</summary>
+    void DisownOpener()
+    {
+    }
+
+    /// <summary><c>window.name</c>: the name of the top-level window (a frame's own name in a frame); targets find a window by it.</summary>
+    string WindowName
+    {
+        get => string.Empty;
+        set { }
+    }
+
+    /// <summary>
+    /// Starts delivering the messages posted to this realm's window (<c>postMessage</c> of another window, or its own): the host
+    /// invokes <paramref name="onMessage"/> with the <see cref="StructuredData"/>, the sender's origin (serialized) and the
+    /// sender's window (<see cref="IScriptWindow"/>, or null) as a task of its own on this realm's thread, then a microtask checkpoint.
+    /// </summary>
+    void ListenWindowMessages(ScriptCallback onMessage)
+    {
+    }
+
     // IndexedDB (#1196).
 
     /// <summary>
@@ -754,6 +833,35 @@ public interface IScriptStorage
     void RemoveItem(string key);
 
     void Clear();
+}
+
+/// <summary>
+/// Another top-level window of the engine as a realm sees it (#1270): the WindowProxy of <c>window.open</c>,
+/// <c>window.opener</c> and a message's <c>source</c>. The host keeps one object per window and realm, so the realm can keep
+/// identity. Used on the realm's thread.
+/// </summary>
+public interface IScriptWindow
+{
+    /// <summary><c>closed</c>: the window was closed (or its popup declined by the host, or the page is gone).</summary>
+    bool Closed { get; }
+
+    /// <summary>The window's name.</summary>
+    string Name { get; }
+
+    /// <summary>The window's own opener as this realm sees it; null for none.</summary>
+    IScriptWindow? Opener { get; }
+
+    /// <summary><c>close()</c>: asks the host to close the window, if a script may close it (it was opened by a script).</summary>
+    void Close();
+
+    /// <summary><c>location.href = url</c> on the window: <paramref name="url"/> (absolute) loads in it.</summary>
+    void Navigate(string url);
+
+    /// <summary>
+    /// <c>postMessage(message, targetOrigin)</c>: delivers <paramref name="data"/> to the window's document when its origin
+    /// matches <paramref name="targetOrigin"/> (a serialized origin, or "*" for any); otherwise it is dropped.
+    /// </summary>
+    void PostMessage(StructuredData data, string targetOrigin);
 }
 
 /// <summary>A channel of <see cref="IScriptHost.OpenBroadcastChannel"/>, used on its realm's thread.</summary>
@@ -933,6 +1041,55 @@ public interface IScriptSourceBuffer
     /// <summary><c>abort()</c>: a running append stops without its events (the realm fires "abort" and "updateend").</summary>
     void Abort();
 }
+
+/// <summary>A media capability of a key system configuration (MediaKeySystemMediaCapability).</summary>
+public sealed record ScriptMediaCapability(string ContentType, string Robustness);
+
+/// <summary>A key system configuration (MediaKeySystemConfiguration) of EME, as the page passes it and as it is accepted.</summary>
+public sealed record ScriptKeySystemConfiguration(string Label, IReadOnlyList<string> InitDataTypes,
+    IReadOnlyList<ScriptMediaCapability> AudioCapabilities, IReadOnlyList<ScriptMediaCapability> VideoCapabilities,
+    string DistinctiveIdentifier, string PersistentState, IReadOnlyList<string>? SessionTypes);
+
+/// <summary>The MediaKeys of <see cref="IScriptHost.CreateMediaKeys"/> (EME, #1206), used on the engine thread.</summary>
+public interface IScriptMediaKeys
+{
+    /// <summary>
+    /// <c>createSession(type)</c>: a session whose events reach <paramref name="onEvent"/> as tasks, with the arguments type
+    /// ("message", "keystatuseschange"), the message type and the message as a binary string; <see cref="NotSupportedException"/>
+    /// for a session type the key system does not have.
+    /// </summary>
+    IScriptKeySession CreateSession(string sessionType, ScriptCallback onEvent);
+
+    /// <summary><c>setServerCertificate</c>: false if the key system uses no server certificate.</summary>
+    bool SetServerCertificate(byte[] certificate);
+}
+
+/// <summary>A MediaKeySession of <see cref="IScriptMediaKeys.CreateSession"/>, used on the engine thread.</summary>
+public interface IScriptKeySession
+{
+    string SessionId { get; }
+
+    /// <summary>The key ids and their MediaKeyStatus ("usable", "released", ...).</summary>
+    IReadOnlyList<ScriptKeyStatus> KeyStatuses { get; }
+
+    /// <summary>
+    /// <c>generateRequest</c>: the license request follows as a "message" event. <see cref="ArgumentException"/> for
+    /// initialization data that does not parse (a TypeError), <see cref="NotSupportedException"/> for an unsupported type.
+    /// </summary>
+    void GenerateRequest(string initDataType, byte[] initData);
+
+    /// <summary><c>update</c>: the keys of the response; "keystatuseschange" follows. <see cref="ArgumentException"/> if it does not parse.</summary>
+    void Update(byte[] response);
+
+    /// <summary><c>close</c>: the keys are gone.</summary>
+    void Close();
+
+    /// <summary><c>remove</c>: the keys are dropped; "keystatuseschange" follows.</summary>
+    void Remove();
+}
+
+/// <summary>A key id and its MediaKeyStatus.</summary>
+public sealed record ScriptKeyStatus(byte[] KeyId, string Status);
 
 /// <summary>The methods and setters of HTMLMediaElement that reach the host.</summary>
 public enum ScriptMediaCommand : byte { Load, Play, Pause, Seek, Volume, Muted, PlaybackRate, DefaultPlaybackRate }

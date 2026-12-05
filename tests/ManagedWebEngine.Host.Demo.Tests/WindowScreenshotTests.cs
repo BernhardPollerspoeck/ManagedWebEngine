@@ -4,6 +4,7 @@ using Avalonia.Input.Platform;
 using Avalonia.LogicalTree;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using ManagedWebEngine.Contracts.Tests.Net;
 using ManagedWebEngine.Host.Avalonia;
 
 namespace ManagedWebEngine.Host.Demo.Tests;
@@ -13,7 +14,11 @@ namespace ManagedWebEngine.Host.Demo.Tests;
 /// saved as screenshots (screenshots/demo/start-page.png, and at 150 % zoom start-page-zoom-150.png), and with all text
 /// selected (screenshots/demo/selection.png), the inspector's Console, Network and Sources tabs (inspector-console.png, inspector-sources.png,
 /// inspector-network.png), with its renderer killed (screenshots/demo/crashed.png, the crash page), and the WebGPU sample
-/// the start page links (screenshots/demo/webgpu-sample.png).
+/// the start page links (screenshots/demo/webgpu-sample.png), on a local web page the split view of "Seite funktioniert
+/// nicht?" (split-view.png), the hint after "Geht beides nicht" (identity-hint.png) and the masked tab with the menu of its
+/// indicator (masked.png), and a popup a page opened with window.open in a demo window of its own
+/// (screenshots/demo/popup.png, #1270), a confirm dialog of a page (screenshots/demo/js-dialog.png), and a finished download's line below the page
+/// (screenshots/demo/download.png).
 /// </summary>
 public sealed class WindowScreenshotTests
 {
@@ -60,6 +65,66 @@ public sealed class WindowScreenshotTests
         await result.Connection.DisposeAsync();
 
         Assert.True(new FileInfo(result.File).Length > 0);
+    }
+
+    [Fact]
+    public async Task A_popup_opens_in_a_demo_window_of_its_own_and_closes_itself()
+    {
+        // The popup page: a data: URL in the opener's script.
+        const string popupHtml = "<!DOCTYPE html><title>Sign in</title><body style='font:18px sans-serif;margin:24px'>"
+            + "<h1>Signed in</h1><p>This window was opened by window.open with width=520,height=360.</p>"
+            + "<script>window.opener.postMessage('signed in', '*');"
+            + "addEventListener('message', (e) => { if (e.data === 'close') window.close(); });</script>";
+        var openerHtml = "<!DOCTYPE html><title>Opener</title><body style='margin:0;font:20px sans-serif'>"
+            + "<button id=b style='width:100%;height:200px'>Sign in with a popup</button><p id=out>Waiting</p><script>"
+            + "let popup; document.getElementById('b').onclick = () => { popup = window.open('data:text/html," + Uri.EscapeDataString(popupHtml)
+            + "', 'login', 'width=520,height=360'); };"
+            + "addEventListener('message', (e) => { document.getElementById('out').textContent = 'Message: ' + e.data; });</script>";
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, "data:text/html," + Uri.EscapeDataString(openerHtml)) { Width = 1024, Height = 768 };
+            var view = window.WebView;
+            var console = new List<string>();
+            view.ConsoleMessageReceived += (_, e) => console.Add(e.Text);
+            window.Show();
+            RunUntil(window, () => IsDone(view, 1));
+
+            _ = connection.SendAsync(new PointerInput(view.Page, PointerAction.Down, 40, 40, MouseButton.Left, MouseButtons.Left, Modifiers.None, 0));
+            _ = connection.SendAsync(new PointerInput(view.Page, PointerAction.Up, 40, 40, MouseButton.Left, MouseButtons.None, Modifiers.None, 50));
+            RunUntil(window, () => window.LastPopup is { IsVisible: true } shown && shown.WebView.Title == "Sign in"
+                && LayOut(shown) && IsDone(shown.WebView, 1));
+            Assert.True(window.LastPopup is not null, string.Join(" | ", console));
+            var popup = window.LastPopup!;
+            Assert.NotEqual(view.Page, popup.WebView.Page);
+            Assert.Equal(520, popup.Width);
+            Assert.Equal("Sign in - ManagedWebEngine Demo", popup.Title);
+
+            var frame = popup.CaptureRenderedFrame();
+            Assert.NotNull(frame);
+            var file = Path.Combine(ScreenshotFolder(), "demo", "popup.png");
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            frame.Save(file, new PngBitmapEncoderOptions());
+
+            // The opener tells the popup to close itself (window.close): the demo closes the popup's window.
+            var closed = false;
+            popup.Closed += (_, _) => closed = true;
+            _ = connection.SendAsync(new EvaluateScript(view.Page, 1, "popup.postMessage('close', '*')", true, false, null));
+            RunUntil(window, () => closed);
+            Assert.True(closed);
+            window.Close();
+            return (File: file, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.True(new FileInfo(result.File).Length > 0);
+    }
+
+    private static bool LayOut(global::Avalonia.Controls.Window window)
+    {
+        window.UpdateLayout();
+        return true;
     }
 
     [Fact]
@@ -354,6 +419,38 @@ public sealed class WindowScreenshotTests
     }
 
     [Fact]
+    public async Task The_encrypted_media_sample_runs_the_clear_key_license_exchange_until_the_key_is_usable()
+    {
+        // The start page links the sample (#1206). On opening it runs the Clear Key license exchange, which needs no network:
+        // requestMediaKeySystemAccess, setMediaKeys, the session's license request and the license with the form's key, until
+        // the key is "usable". The capability check needs a media backend that takes MP4 segments: the test backend stands in
+        // for GStreamer, which the test machine may lack. Playing the encrypted video is covered by the Core and contract tests.
+        Assert.Contains("href=\"EncryptedMediaSample.html\"", File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "StartPage.html")));
+        var sampleUrl = new Uri(Path.Combine(AppContext.BaseDirectory, "EncryptedMediaSample.html")).AbsoluteUri;
+
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = ManagedWebEngine.Core.InProcessEngine.Start(DemoEngine.Services() with { Media = new TestDoubles.TestMediaBackend() });
+            var window = new MainWindow(connection, sampleUrl) { Width = 1024, Height = 1000 };
+            var view = window.WebView;
+            var lines = new List<string>();
+            view.ConsoleMessageReceived += (_, e) => lines.Add(e.Text);
+            window.Show();
+            RunUntil(window, () => IsDone(view, 1) && lines.Exists(line => line.StartsWith("encrypted-media-sample: ", StringComparison.Ordinal)));
+            var file = Save(window, "encrypted-media-sample.png");
+            var title = window.Title;
+            window.Close();
+            return (File: file, Lines: lines, Title: title, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.True(new FileInfo(result.File).Length > 0);
+        Assert.Contains("encrypted-media-sample: keystatuseschange: ad13f9ea2be698b875f504a8e3ccea64 usable", result.Lines);
+        Assert.Equal("Encrypted Media Extensions sample - ManagedWebEngine Demo", result.Title);
+    }
+
+    [Fact]
     public async Task The_webgpu_sample_of_the_start_page_draws_its_cube_and_shows_the_compute_result()
     {
         // The start page links the sample, which the demo's build puts next to it (#1219).
@@ -425,6 +522,96 @@ public sealed class WindowScreenshotTests
             string.Join("\n", result.Lines));
     }
 
+    [Fact]
+    public async Task A_confirm_of_the_page_shows_the_demos_dialog_and_its_answer_goes_back_to_the_script()
+    {
+        // The page draws first and asks after its load, so the screenshot shows the page under the dialog (#1271).
+        // A fixed name: the address bar in the screenshot stays the same from run to run.
+        var page = Path.Combine(Path.GetTempPath(), "managedwebengine-js-dialog.html");
+        File.WriteAllText(page, """
+            <!DOCTYPE html><title>Drafts</title>
+            <body style="font-family:sans-serif;margin:24px"><h1>Drafts</h1><p>One draft, last saved 5 minutes ago.</p>
+            <script>
+              onload = () => setTimeout(() => console.log('confirm ' + confirm('Delete the draft "Holiday plans"?')), 50);
+            </script></body>
+            """);
+        try
+        {
+            var result = await Session.Dispatch(() =>
+            {
+                var connection = DemoEngine.Start();
+                var window = new MainWindow(connection, new Uri(page).AbsoluteUri) { Width = 900, Height = 600 };
+                var view = window.WebView;
+                var lines = new List<string>();
+                view.ConsoleMessageReceived += (_, e) => lines.Add(e.Text);
+                window.Show();
+
+                RunUntil(window, () => window.ScriptDialog.Open is not null && !view.IsLoading && view.LastFrame is not null);
+                var dialog = window.ScriptDialog.Open;
+                Assert.NotNull(dialog);
+                Assert.Equal(JavaScriptDialogKind.Confirm, dialog.Kind);
+                Assert.Equal("Delete the draft \"Holiday plans\"?", dialog.Message);
+                // A file page has an opaque origin: the dialog says "This page says", as Chrome does.
+                Assert.Equal("null", dialog.Origin);
+                var file = Save(window, "js-dialog.png");
+
+                window.ScriptDialog.Close(accept: true);
+                RunUntil(window, () => lines.Contains("confirm true"));
+                window.Close();
+                return (File: file, Lines: lines, Connection: connection);
+            }, TestContext.Current.CancellationToken);
+
+            await result.Connection.DisposeAsync();
+
+            Assert.True(new FileInfo(result.File).Length > 0);
+            Assert.Contains("confirm true", result.Lines);
+        }
+        finally
+        {
+            File.Delete(page);
+        }
+    }
+
+    [Fact]
+    public async Task A_download_is_saved_where_the_person_chose_and_shows_its_line_below_the_page()
+    {
+        // A fixed name in a folder of its own: the screenshot's line stays the same from run to run.
+        var folder = Directory.CreateTempSubdirectory("mwe-demo-download-").FullName;
+        var path = Path.Combine(folder, "export.zip");
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, Program.StartPageUrl) { Width = 1024, Height = 768 };
+            var view = window.WebView;
+            string? offered = null;
+            window.ChooseDownloadPath = download =>
+            {
+                offered = download.SuggestedFileName;
+                return Task.FromResult<string?>(path);
+            };
+            window.Show();
+            RunUntil(window, () => IsDone(view, 1));
+
+            // A data: URL of a type the engine does not show: a download, the start page stays.
+            view.Navigate("data:application/zip;base64," + Convert.ToBase64String(new byte[3000]));
+            RunUntil(window, () => window.DownloadLine.Contains("done", StringComparison.Ordinal) && !view.IsLoading);
+            Assert.Equal("download", offered);
+            Assert.Equal("Start - ManagedWebEngine Demo", window.Title);
+            Assert.False(view.CanGoBack);
+
+            var file = Save(window, "download.png");
+            var line = window.DownloadLine;
+            window.Close();
+            return (File: file, Line: line, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.Equal("export.zip – done, 2.9 KB", result.Line);
+        Assert.Equal(3000, new FileInfo(path).Length);
+        Directory.Delete(folder, recursive: true);
+    }
+
     private static string Save(global::Avalonia.Controls.Window window, string name)
     {
         var frame = window.CaptureRenderedFrame();
@@ -477,6 +664,107 @@ public sealed class WindowScreenshotTests
         await result.Connection.DisposeAsync();
 
         Assert.True(new FileInfo(result.File).Length > 0);
+    }
+
+    // A page that shows the identity it was sent, so each screenshot shows which side runs as what.
+    private const string IdentityPage = """
+        <!doctype html><html><head><meta charset="utf-8"><title>Probe</title></head>
+        <body style="font-family: sans-serif; margin: 24px">
+        <h1>Probe</h1><p>Diese Seite zeigt die Kennung, die der Browser sendet:</p>
+        <p id="ua" style="font-family: monospace; background: #f1f5f9; padding: 8px"></p>
+        <script>document.getElementById('ua').textContent = navigator.userAgent;</script>
+        </body></html>
+        """;
+
+    [Fact]
+    public async Task A_page_that_does_not_work_is_tested_as_firefox_in_the_split_view_and_after_confirming_the_tab_is_masked()
+    {
+        await using var server = LocalHttpServer.Respond(_ =>
+            LocalHttpServer.Response("HTTP/1.1 200 OK", IdentityPage, ("Content-Type", "text/html; charset=utf-8")));
+        bool Firefox(ReceivedRequest request) => request.Header("User-Agent")?.Contains("Firefox", StringComparison.Ordinal) == true;
+        int Requests()
+        {
+            lock (server.Received)
+            {
+                return server.Received.Count;
+            }
+        }
+
+        bool LastWasFirefox()
+        {
+            lock (server.Received)
+            {
+                return Firefox(server.Received[^1]);
+            }
+        }
+
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, server.Url("/")) { Width = 1024, Height = 768 };
+            var view = window.WebView;
+            // An own list, so the test leaves the process's list to the other tests.
+            view.UserAgentMasks = new UserAgentMaskList();
+            window.Show();
+            RunUntil(window, () => IsDone(view, 1));
+            Assert.Equal(1, Requests());
+            Assert.False(LastWasFirefox());
+
+            // "Seite funktioniert nicht?": the test load is the first request as Firefox; both pages run in the one engine.
+            window.OpenSplitView();
+            var test = window.TestView;
+            Assert.NotNull(test);
+            Assert.True(test.UserAgentMaskTest);
+            RunUntil(window, () => IsDone(view, 1) && IsDone(test, 1));
+            Assert.Equal(2, Requests());
+            Assert.True(LastWasFirefox());
+            var files = new List<string> { Save(window, "split-view.png") };
+
+            // "Geht beides nicht": the split view closes and the hint says the cause is in the engine; no warning page.
+            window.NeitherWorks();
+            RunUntil(window, () => window.Notice is not null);
+            Assert.Null(window.TestView);
+            Assert.Null(test.Parent);
+            Assert.Equal("Probe - ManagedWebEngine Demo", window.Title);
+            files.Add(Save(window, "identity-hint.png"));
+
+            // "Rechts funktioniert": the engine's warning page in the tab, in place of the page.
+            window.OpenSplitView();
+            RunUntil(window, () => IsDone(window.TestView!, 1));
+            window.RightWorks();
+            RunUntil(window, () => view.Title != "Probe" && !view.IsLoading);
+            Assert.NotEqual("Probe", view.Title);
+            Assert.False(view.IsUserAgentMasked);
+
+            // "Als Firefox fortfahren" on the warning page: the view adds the site to the list, the page loads masked.
+            var requests = Requests();
+            _ = view.Core.HandleAsync(new UserAgentMaskRequested(view.Page, "127.0.0.1", "own", "firefox"));
+            RunUntil(window, () => view.IsUserAgentMasked && view.Title == "Probe" && IsDone(view, 1));
+            Assert.Equal("127.0.0.1", view.MaskedSite);
+            Assert.Equal(["127.0.0.1"], view.UserAgentMasks.Sites);
+            Assert.True(Requests() > requests);
+            Assert.True(LastWasFirefox());
+            Assert.True(window.MaskIndicator.IsVisible);
+            window.MaskIndicator.Flyout!.ShowAt(window.MaskIndicator);
+            RunUntil(window, () => window.MaskIndicator.Flyout.IsOpen);
+            files.Add(Save(window, "masked.png"));
+            window.MaskIndicator.Flyout.Hide();
+
+            // "Maskierung beenden": off the list, reloaded with the own identity.
+            requests = Requests();
+            view.EndUserAgentMask("127.0.0.1");
+            RunUntil(window, () => !view.IsUserAgentMasked && Requests() > requests && IsDone(view, 1));
+            Assert.False(view.IsUserAgentMasked);
+            Assert.False(window.MaskIndicator.IsVisible);
+            Assert.Empty(view.UserAgentMasks.Sites);
+            Assert.False(LastWasFirefox());
+            window.Close();
+            return (Files: files, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.All(result.Files, file => Assert.True(new FileInfo(file).Length > 0));
     }
 
     // Waits for the tree item, expands it and waits until its children (not the placeholder) are there.

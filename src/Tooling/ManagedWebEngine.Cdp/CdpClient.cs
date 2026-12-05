@@ -99,6 +99,9 @@ internal sealed class CdpClient
         _outgoing.Writer.TryWrite(message.ToJsonString());
     }
 
+    /// <summary>True when a session of this client has the Page domain of <paramref name="target"/> enabled; called under the browser's lock.</summary>
+    public bool ListensToPage(CdpTarget target) => Sessions().Any(s => s.Target == target && s.PageEnabled);
+
     /// <summary>Called under the browser's lock.</summary>
     public void EmitPageEvent(CdpTarget target, string method, JsonObject parameters)
     {
@@ -249,8 +252,15 @@ internal sealed class CdpClient
                 return new JsonObject { ["targetInfos"] = new JsonArray([.. _browser.Targets().Select(t => t.InfoJson())]) };
 
             case "Target.createTarget":
-                var created = await _browser.CreateTargetAsync(String(parameters, "url") ?? "about:blank",
-                    (int?)Number(parameters, "width"), (int?)Number(parameters, "height")).ConfigureAwait(false);
+                var createUrl = String(parameters, "url") ?? "about:blank";
+                var (created, committed) = await _browser.CreateTargetAsync(createUrl, (int?)Number(parameters, "width"),
+                    (int?)Number(parameters, "height")).ConfigureAwait(false);
+                if (createUrl == "about:blank")
+                {
+                    // Chrome's new page has its initial about:blank at once: a client's first Page.navigate must not race with it.
+                    await committed.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                }
+
                 return new JsonObject { ["targetId"] = created.Id };
 
             case "Target.closeTarget":
@@ -272,6 +282,12 @@ internal sealed class CdpClient
                 return [];
 
             case "Browser.setDownloadBehavior":
+                lock (_browser.Gate)
+                {
+                    _browser.DownloadBehavior = (parameters?["behavior"]?.GetValue<string>() ?? "default",
+                        parameters?["downloadPath"]?.GetValue<string>(), this);
+                }
+
                 return [];
         }
 
@@ -310,6 +326,12 @@ internal sealed class CdpClient
 
             case "Page.reload":
                 await target.ReloadAsync().ConfigureAwait(false);
+                return [];
+
+            case "Page.handleJavaScriptDialog":
+                await target.HandleDialogAsync(parameters["accept"]?.GetValue<bool>()
+                        ?? throw new CdpException(-32602, "Invalid parameters: accept: boolean value expected."),
+                    parameters["promptText"]?.GetValue<string>()).ConfigureAwait(false);
                 return [];
 
             case "Page.stopLoading":
@@ -406,7 +428,16 @@ internal sealed class CdpClient
 
             // Calls of Playwright's and Puppeteer's page set-up that change nothing here (no overrides, no interception,
             // no auxiliary targets): they succeed, as in Chrome.
-            case "Page.setLifecycleEventsEnabled" or "Page.setInterceptFileChooserDialog" or "Page.setBypassCSP" or "Page.bringToFront"
+            case "Page.setInterceptFileChooserDialog":
+                // While on, a file input's request for files waits for DOM.setFileInputFiles after Page.fileChooserOpened (#1273).
+                lock (_browser.Gate)
+                {
+                    session.Target.InterceptFileChooser = parameters["enabled"]?.GetValue<bool>() == true;
+                }
+
+                return [];
+
+            case "Page.setLifecycleEventsEnabled" or "Page.setBypassCSP" or "Page.bringToFront"
                 or "Page.setDownloadBehavior" or "Page.setFontFamilies" or "Page.setAdBlockingEnabled" or "Page.disable"
                 or "Target.setAutoAttach" or "Log.enable" or "Log.disable" or "Network.enable" or "Network.disable"
                 or "Network.setCacheDisabled" or "Network.setExtraHTTPHeaders" or "Network.setUserAgentOverride"

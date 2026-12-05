@@ -33,6 +33,9 @@ internal sealed class MessagingBindings
     private readonly JsValue _deliver;
     private readonly JsValue _deliverError;
     private readonly JsValue _deliverBroadcast;
+    private readonly JsValue _deliverWindow;
+    private readonly Dictionary<int, IScriptWindow> _windows = [];
+    private readonly Dictionary<IScriptWindow, int> _windowHandles = new(ReferenceEqualityComparer.Instance);
     private int _lastHandle;
 
     public MessagingBindings(Engine engine, IScriptHost host, JintRealm realm, string baseUrl, ScriptWorkerScope? worker)
@@ -112,6 +115,11 @@ internal sealed class MessagingBindings
 
             return JsValue.Undefined;
         }));
+        if (worker is null)
+        {
+            DefineWindows(native);
+        }
+
         if (worker is not null)
         {
             var handle = ++_lastHandle;
@@ -131,6 +139,141 @@ internal sealed class MessagingBindings
         _deliver = installed.Get("deliver");
         _deliverError = installed.Get("deliverError");
         _deliverBroadcast = installed.Get("deliverBroadcast");
+        _deliverWindow = installed.Get("deliverWindow");
+        if (worker is null)
+        {
+            _host.ListenWindowMessages(new JintRealm.JintCallback(JsValue.Undefined, [], null)
+            {
+                Native = arguments =>
+                {
+                    JsValue value;
+                    JsValue[] ports;
+                    try
+                    {
+                        value = _realm.DeserializeValue((StructuredData)arguments[0]!, out ports);
+                    }
+                    catch (DomException)
+                    {
+                        return;
+                    }
+
+                    _engine.Call(_deliverWindow, JsValue.Undefined,
+                        [value, (string)arguments[1]!, WindowHandle(arguments[2] as IScriptWindow), new JsArray(_engine, ports)]);
+                },
+            });
+        }
+    }
+
+    /// <summary>
+    /// The natives of the windows (#1270): window.open, opener, name, close, closed and postMessage of the realm's own window,
+    /// and closed, close, name, opener, location and postMessage of the other windows (WindowProxy objects over handles).
+    /// </summary>
+    private void DefineWindows(JsObject native)
+    {
+        native.Set("openWindow", Function("openWindow", (_, args) =>
+        {
+            var input = args.Length > 0 ? TypeConverter.ToString(args[0]) : string.Empty;
+            string url;
+            if (input.Length == 0)
+            {
+                url = "about:blank";
+            }
+            else if (Url.TryParse(input, Url.TryParse(_host.DocumentUrl, null, out var b) ? b : null, out var parsed))
+            {
+                url = parsed!.Href;
+            }
+            else
+            {
+                throw new DomException("SyntaxError", $"Failed to execute 'open' on 'Window': Unable to open a window with invalid URL '{input}'.");
+            }
+
+            return WindowHandle(_host.OpenWindow(url, TypeConverter.ToString(args[1]), TypeConverter.ToString(args[2])));
+        }));
+        native.Set("opener", Function("opener", (_, _) => WindowHandle(_host.Opener)));
+        native.Set("disown", Function("disown", (_, _) =>
+        {
+            _host.DisownOpener();
+            return JsValue.Undefined;
+        }));
+        native.Set("windowName", Function("windowName", (_, _) => _host.WindowName));
+        native.Set("setWindowName", Function("setWindowName", (_, args) =>
+        {
+            _host.WindowName = TypeConverter.ToString(args[0]);
+            return JsValue.Undefined;
+        }));
+        native.Set("selfClosed", Function("selfClosed", (_, _) => _host.OwnWindow?.Closed ?? false));
+        native.Set("closeSelf", Function("closeSelf", (_, _) =>
+        {
+            _host.OwnWindow?.Close();
+            return JsValue.Undefined;
+        }));
+        native.Set("targetOrigin", Function("targetOrigin", (_, args) =>
+        {
+            var value = TypeConverter.ToString(args[0]);
+            if (value is "*")
+            {
+                return value;
+            }
+
+            if (value is "/")
+            {
+                return Url.TryParse(_host.DocumentUrl, null, out var own) ? own!.Origin.Serialize() : "null";
+            }
+
+            return Url.TryParse(value, null, out var parsed)
+                ? parsed!.Origin.Serialize()
+                : throw new DomException("SyntaxError", $"Failed to execute 'postMessage' on 'Window': Invalid target origin '{value}' in a call to 'postMessage'.");
+        }));
+        native.Set("wPost", Function("wPost", (_, args) =>
+        {
+            var transfer = args.Length > 3 && args[3] is JsArray list ? list.ToArray() : [];
+            var data = _realm.SerializeValue(args[1], transfer);
+            var target = (int)TypeConverter.ToNumber(args[0]) == 0 ? _host.OwnWindow : _windows.GetValueOrDefault((int)TypeConverter.ToNumber(args[0]));
+            target?.PostMessage(data, TypeConverter.ToString(args[2]));
+            return JsValue.Undefined;
+        }));
+        native.Set("wClosed", Function("wClosed", (_, args) => WindowAt(args)?.Closed ?? true));
+        native.Set("wClose", Function("wClose", (_, args) =>
+        {
+            WindowAt(args)?.Close();
+            return JsValue.Undefined;
+        }));
+        native.Set("wName", Function("wName", (_, args) => WindowAt(args)?.Name ?? string.Empty));
+        native.Set("wOpener", Function("wOpener", (_, args) => WindowHandle(WindowAt(args)?.Opener)));
+        native.Set("wNavigate", Function("wNavigate", (_, args) =>
+        {
+            if (Url.TryParse(TypeConverter.ToString(args[1]), Url.TryParse(_host.DocumentUrl, null, out var b) ? b : null, out var url))
+            {
+                WindowAt(args)?.Navigate(url!.Href);
+            }
+
+            return JsValue.Undefined;
+        }));
+    }
+
+    private IScriptWindow? WindowAt(JsValue[] args) => _windows.GetValueOrDefault((int)TypeConverter.ToNumber(args[0]));
+
+    /// <summary>The handle of a window for the realm's JavaScript: null for none, 0 for the realm's own window.</summary>
+    private JsValue WindowHandle(IScriptWindow? window)
+    {
+        if (window is null)
+        {
+            return JsValue.Null;
+        }
+
+        if (ReferenceEquals(window, _host.OwnWindow))
+        {
+            return 0;
+        }
+
+        if (!_windowHandles.TryGetValue(window, out var handle))
+        {
+            handle = ++_lastHandle;
+            _windowHandles[window] = handle;
+            _windows[handle] = window;
+        }
+
+        return handle;
     }
 
     /// <summary>The host port of a MessagePort object of this realm; null for any other object.</summary>
@@ -484,8 +627,78 @@ internal sealed class MessagingBindings
           define('BroadcastChannel', BroadcastChannel);
           define('structuredClone', structuredClone);
 
+          // Windows (#1270): window.open, opener, name, closed, close and postMessage between the engine's top-level windows.
+          // Another window is a small WindowProxy over a handle (0 is this realm's own window): closed, close, focus, blur,
+          // name, opener, location (navigable) and postMessage; its document is not reachable.
+          const proxies = new Map();
+          const postArgs = (targetOrigin, transfer) =>
+            targetOrigin !== null && typeof targetOrigin === 'object'
+              ? [native.targetOrigin(targetOrigin.targetOrigin === undefined ? '/' : String(targetOrigin.targetOrigin)), targetOrigin.transfer || []]
+              : [native.targetOrigin(targetOrigin === undefined ? '/' : String(targetOrigin)), transfer || []];
+          const windowOf = (handle) => {
+            if (handle === null || handle === undefined) return null;
+            if (handle === 0) return globalThis;
+            let proxy = proxies.get(handle);
+            if (proxy) return proxy;
+            const navigate = (url) => native.wNavigate(handle, String(url));
+            const location = Object.freeze({
+              set href(url) { navigate(url); },
+              assign(url) { navigate(url); },
+              replace(url) { navigate(url); },
+            });
+            proxy = {
+              get closed() { return native.wClosed(handle); },
+              close() { native.wClose(handle); },
+              focus() {},
+              blur() {},
+              postMessage(message, targetOrigin, transfer) {
+                const [origin, list] = postArgs(targetOrigin, transfer);
+                native.wPost(handle, message, origin, list);
+              },
+              get location() { return location; },
+              set location(url) { navigate(url); },
+              get name() { return native.wName(handle); },
+              get opener() { return windowOf(native.wOpener(handle)); },
+              get window() { return proxy; },
+              get self() { return proxy; },
+            };
+            Object.freeze(proxy);
+            proxies.set(handle, proxy);
+            return proxy;
+          };
+
           if (native.scope === undefined) {
             define('Worker', Worker);
+            define('open', function open(url, target, features) {
+              return windowOf(native.openWindow(url === undefined ? '' : String(url),
+                target === undefined || target === '' ? '_blank' : String(target), features === undefined ? '' : String(features)));
+            });
+            define('close', function close() { native.closeSelf(); });
+            if (typeof globalThis.focus !== 'function') define('focus', function focus() {});
+            if (typeof globalThis.blur !== 'function') define('blur', function blur() {});
+            define('postMessage', function postMessage(message, targetOrigin, transfer) {
+              if (arguments.length === 0) throw new TypeError("Failed to execute 'postMessage' on 'Window': 1 argument required, but only 0 present.");
+              const [origin, list] = postArgs(targetOrigin, transfer);
+              native.wPost(0, message, origin, list);
+            });
+            Object.defineProperty(globalThis, 'opener', {
+              configurable: true, enumerable: true,
+              get() { return windowOf(native.opener()); },
+              set(value) {
+                if (value === null) { native.disown(); return; }
+                Object.defineProperty(globalThis, 'opener', { value, writable: true, enumerable: true, configurable: true });
+              },
+            });
+            Object.defineProperty(globalThis, 'name', {
+              configurable: true, enumerable: true,
+              get() { return native.windowName(); },
+              set(value) { native.setWindowName(String(value)); },
+            });
+            Object.defineProperty(globalThis, 'closed', { configurable: true, enumerable: true, get() { return native.selfClosed(); } });
+            if (!Object.prototype.hasOwnProperty.call(globalThis, 'onmessage')) {
+              handlerProperty(globalThis, 'message');
+              handlerProperty(globalThis, 'messageerror');
+            }
           } else {
             // A dedicated worker's global scope.
             let closing = false;
@@ -520,6 +733,9 @@ internal sealed class MessagingBindings
               if (broadcastState.get(target).closed) return;
               target.dispatchEvent(failed ? new MessageEvent('messageerror', { data: null, origin: native.origin })
                 : new MessageEvent('message', { data, origin: native.origin }));
+            },
+            deliverWindow: (data, origin, source, ports) => {
+              globalThis.dispatchEvent(new MessageEvent('message', { data, origin, source: windowOf(source), ports }));
             },
             deliverError: (target, message, filename, lineno, colno) => {
               target.dispatchEvent(new ErrorEvent('error', { message, filename, lineno, colno, cancelable: true }));

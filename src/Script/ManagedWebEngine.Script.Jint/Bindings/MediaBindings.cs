@@ -347,11 +347,15 @@ internal sealed class MediaBindings
           handlers(SourceBuffer, ['updatestart', 'update', 'updateend', 'error', 'abort']);
           define('SourceBuffer', SourceBuffer);
 
-          // URL.createObjectURL(mediaSource) and URL.revokeObjectURL(url).
+          // URL.createObjectURL(mediaSource) and URL.revokeObjectURL(url); a Blob goes on to the network bindings' (#1272).
           if (typeof g.URL === 'function') {
+            const blobUrl = g.URL.createObjectURL;
             Object.defineProperty(g.URL, 'createObjectURL', {
               value: function createObjectURL(obj) {
-                if (!(obj instanceof MediaSource)) throw new TypeError("Failed to execute 'createObjectURL' on 'URL': Overload resolution failed.");
+                if (!(obj instanceof MediaSource)) {
+                  if (typeof blobUrl === 'function') return blobUrl.apply(this, arguments);
+                  throw new TypeError("Failed to execute 'createObjectURL' on 'URL': Overload resolution failed.");
+                }
                 const url = native.createObjectURL(M(obj).h);
                 if (url === null) throw new DOMException("Failed to execute 'createObjectURL' on 'URL': Object URLs are not available.", 'NotSupportedError');
                 return url;
@@ -363,6 +367,251 @@ internal sealed class MediaBindings
               writable: true, enumerable: true, configurable: true,
             });
           }
+          // Encrypted Media Extensions (#1206): requestMediaKeySystemAccess, MediaKeys, MediaKeySession and setMediaKeys over the
+          // host's key systems; bytes cross as binary strings, configurations as JSON.
+          const binaryOf = (data, iface, method) => {
+            let bytes;
+            if (data instanceof ArrayBuffer) bytes = new Uint8Array(data);
+            else if (ArrayBuffer.isView(data)) bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+            else throw new TypeError(`Failed to execute '${method}' on '${iface}': The provided value is not of type '(ArrayBuffer or ArrayBufferView)'.`);
+            let text = '';
+            for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+            return text;
+          };
+          const bufferOf = (text) => { const b = new Uint8Array(text.length); for (let i = 0; i < text.length; i++) b[i] = text.charCodeAt(i); return b.buffer; };
+          const failure = (error) => error[0] === 'TypeError' ? new TypeError(error[1]) : new DOMException(error[1], error[0]);
+          const attempt = (action) => { try { return action(); } catch (e) { return Promise.reject(e); } };
+
+          const messages = new WeakMap();
+          class MediaKeyMessageEvent extends Event {
+            constructor(type, init) {
+              if (arguments.length < 2) throw new TypeError(`Failed to construct 'MediaKeyMessageEvent': 2 arguments required, but only ${arguments.length} present.`);
+              if (init === null || typeof init !== 'object') throw new TypeError("Failed to construct 'MediaKeyMessageEvent': The provided value is not of type 'MediaKeyMessageEventInit'.");
+              if (init.messageType === undefined) throw new TypeError("Failed to construct 'MediaKeyMessageEvent': required member messageType is undefined.");
+              if (!(init.message instanceof ArrayBuffer)) throw new TypeError("Failed to construct 'MediaKeyMessageEvent': required member message is not an ArrayBuffer.");
+              const messageType = String(init.messageType);
+              if (!['license-request', 'license-renewal', 'license-release', 'individualization-request'].includes(messageType)) {
+                throw new TypeError(`Failed to construct 'MediaKeyMessageEvent': The provided value '${messageType}' is not a valid enum value of type MediaKeyMessageType.`);
+              }
+              super(type, init);
+              if (Object.getPrototypeOf(this) !== new.target.prototype) Object.setPrototypeOf(this, new.target.prototype);
+              messages.set(this, { messageType, message: init.message });
+            }
+            get messageType() { return E(this).messageType; }
+            get message() { return E(this).message; }
+          }
+          const E = (o) => { const m = messages.get(o); if (m === undefined) throw new TypeError('Illegal invocation'); return m; };
+          tag(MediaKeyMessageEvent, 'MediaKeyMessageEvent');
+          define('MediaKeyMessageEvent', MediaKeyMessageEvent);
+
+          class MediaKeyStatusMap {
+            constructor() { if (!internal) throw new TypeError('Illegal constructor'); }
+            get size() { return P(this).entries.length; }
+            has(keyId) { return lookup(this, keyId) !== undefined; }
+            get(keyId) { const entry = lookup(this, keyId); return entry === undefined ? undefined : entry[1]; }
+            forEach(callback, thisArg) { for (const [id, status] of P(this).entries) callback.call(thisArg, status, bufferOf(id), this); }
+            *entries() { for (const [id, status] of P(this).entries.slice()) yield [bufferOf(id), status]; }
+            *keys() { for (const [id] of P(this).entries.slice()) yield bufferOf(id); }
+            *values() { for (const [, status] of P(this).entries.slice()) yield status; }
+            [Symbol.iterator]() { return this.entries(); }
+          }
+          const lookup = (map, keyId) => { const id = binaryOf(keyId, 'MediaKeyStatusMap', 'get'); return P(map).entries.find((e) => e[0] === id); };
+          tag(MediaKeyStatusMap, 'MediaKeyStatusMap');
+          define('MediaKeyStatusMap', MediaKeyStatusMap);
+
+          const sessions = new WeakMap();
+          const S = (o) => { const s = sessions.get(o); if (s === undefined) throw new TypeError('Illegal invocation'); return s; };
+          const restatus = (s) => {
+            const flat = s.h.statuses();
+            const entries = [];
+            for (let i = 0; i < flat.length; i += 2) entries.push([flat[i], flat[i + 1]]);
+            P(s.statuses).entries = entries;
+          };
+          class MediaKeySession extends EventTarget {
+            constructor(token) { if (token !== secret) throw new TypeError('Illegal constructor'); super(); }
+            get sessionId() { return S(this).id; }
+            get expiration() { S(this); return NaN; }
+            get closed() { return S(this).closed; }
+            get keyStatuses() { return S(this).statuses; }
+            generateRequest(initDataType, initData) {
+              return attempt(() => {
+                const s = S(this);
+                if (s.isClosed) throw new DOMException("Failed to execute 'generateRequest' on 'MediaKeySession': The session is already closed.", 'InvalidStateError');
+                if (s.callable) throw new DOMException("Failed to execute 'generateRequest' on 'MediaKeySession': The session is already initialized.", 'InvalidStateError');
+                initDataType = String(initDataType);
+                if (initDataType === '') throw new TypeError("Failed to execute 'generateRequest' on 'MediaKeySession': The initDataType parameter is empty.");
+                const data = binaryOf(initData, 'MediaKeySession', 'generateRequest');
+                if (data === '') throw new TypeError("Failed to execute 'generateRequest' on 'MediaKeySession': The initData parameter is empty.");
+                const error = s.h.generateRequest(initDataType, data);
+                if (error !== null) throw failure(error);
+                s.callable = true;
+                s.id = s.h.id();
+                return Promise.resolve();
+              });
+            }
+            load(sessionId) {
+              return attempt(() => {
+                const s = S(this);
+                if (s.type !== 'persistent-license') throw new TypeError("Failed to execute 'load' on 'MediaKeySession': The session type is not persistent-license.");
+                throw new DOMException("Failed to execute 'load' on 'MediaKeySession': Persistent sessions are not supported.", 'NotSupportedError');
+              });
+            }
+            update(response) {
+              return attempt(() => {
+                const s = S(this);
+                if (s.isClosed) throw new DOMException("Failed to execute 'update' on 'MediaKeySession': The session is already closed.", 'InvalidStateError');
+                if (!s.callable) throw new DOMException("Failed to execute 'update' on 'MediaKeySession': The session is not yet initialized.", 'InvalidStateError');
+                const data = binaryOf(response, 'MediaKeySession', 'update');
+                if (data === '') throw new TypeError("Failed to execute 'update' on 'MediaKeySession': The response parameter is empty.");
+                const error = s.h.update(data);
+                if (error !== null) throw failure(error);
+                return Promise.resolve();
+              });
+            }
+            close() {
+              return attempt(() => {
+                const s = S(this);
+                if (s.isClosed) return Promise.resolve();
+                if (!s.callable) throw new DOMException("Failed to execute 'close' on 'MediaKeySession': The session is not yet initialized.", 'InvalidStateError');
+                s.h.close();
+                s.isClosed = true;
+                const changed = P(s.statuses).entries.length > 0;
+                P(s.statuses).entries = [];
+                if (changed) later(() => fire(this, 'keystatuseschange'));
+                s.resolveClosed('closed-by-application');
+                return Promise.resolve();
+              });
+            }
+            remove() {
+              return attempt(() => {
+                const s = S(this);
+                if (s.isClosed) throw new DOMException("Failed to execute 'remove' on 'MediaKeySession': The session is already closed.", 'InvalidStateError');
+                if (!s.callable) throw new DOMException("Failed to execute 'remove' on 'MediaKeySession': The session is not yet initialized.", 'InvalidStateError');
+                s.h.remove();
+                return Promise.resolve();
+              });
+            }
+          }
+          tag(MediaKeySession, 'MediaKeySession');
+          handlers(MediaKeySession, ['keystatuseschange', 'message']);
+          define('MediaKeySession', MediaKeySession);
+
+          class MediaKeys {
+            constructor() { if (!internal) throw new TypeError('Illegal constructor'); }
+            createSession(sessionType = 'temporary') {
+              const k = P(this);
+              sessionType = String(sessionType);
+              if (sessionType !== 'temporary' && sessionType !== 'persistent-license') {
+                throw new TypeError(`Failed to execute 'createSession' on 'MediaKeys': The provided value '${sessionType}' is not a valid enum value of type MediaKeySessionType.`);
+              }
+              if (!k.sessionTypes.includes(sessionType)) throw new DOMException(`Failed to execute 'createSession' on 'MediaKeys': The session type '${sessionType}' is not supported.`, 'NotSupportedError');
+              const session = new MediaKeySession(secret);
+              const s = { h: null, type: sessionType, id: '', callable: false, isClosed: false, statuses: make(MediaKeyStatusMap, { entries: [] }) };
+              s.closed = new Promise((resolve) => { s.resolveClosed = resolve; });
+              sessions.set(session, s);
+              const h = k.h.createSession(sessionType, (type, messageType, message) => {
+                if (s.isClosed) return;
+                if (type === 'message') {
+                  session.dispatchEvent(new MediaKeyMessageEvent('message', { messageType, message: bufferOf(message) }));
+                } else {
+                  restatus(s);
+                  fire(session, type);
+                }
+              });
+              if (typeof h === 'string') throw new DOMException(`Failed to execute 'createSession' on 'MediaKeys': ${h}`, 'NotSupportedError');
+              s.h = h;
+              return session;
+            }
+            setServerCertificate(serverCertificate) {
+              return attempt(() => {
+                const k = P(this);
+                const data = binaryOf(serverCertificate, 'MediaKeys', 'setServerCertificate');
+                if (data === '') throw new TypeError("Failed to execute 'setServerCertificate' on 'MediaKeys': The serverCertificate parameter is empty.");
+                return Promise.resolve(k.h.setServerCertificate(data));
+              });
+            }
+          }
+          tag(MediaKeys, 'MediaKeys');
+          define('MediaKeys', MediaKeys);
+
+          class MediaKeySystemAccess {
+            constructor() { if (!internal) throw new TypeError('Illegal constructor'); }
+            get keySystem() { return P(this).keySystem; }
+            getConfiguration() { return JSON.parse(P(this).configuration); }
+            createMediaKeys() {
+              return attempt(() => {
+                const a = P(this);
+                const h = native.createMediaKeys(a.keySystem);
+                if (h === null) throw new DOMException("Failed to execute 'createMediaKeys' on 'MediaKeySystemAccess': The key system is not available.", 'NotSupportedError');
+                return Promise.resolve(make(MediaKeys, { h, sessionTypes: JSON.parse(a.configuration).sessionTypes }));
+              });
+            }
+          }
+          tag(MediaKeySystemAccess, 'MediaKeySystemAccess');
+          define('MediaKeySystemAccess', MediaKeySystemAccess);
+
+          const list = (value, what) => {
+            if (value === undefined) return [];
+            if (value === null || typeof value !== 'object' || typeof value[Symbol.iterator] !== 'function') throw new TypeError(`Failed to execute 'requestMediaKeySystemAccess' on 'Navigator': The ${what} member is not a sequence.`);
+            return Array.from(value);
+          };
+          const capabilities = (value, what) => list(value, what).map((c) => ({
+            contentType: c === null || c === undefined || c.contentType === undefined ? '' : String(c.contentType),
+            robustness: c === null || c === undefined || c.robustness === undefined ? '' : String(c.robustness),
+          }));
+          const configurationOf = (c) => {
+            if (c === undefined || c === null) c = {};
+            if (typeof c !== 'object') throw new TypeError("Failed to execute 'requestMediaKeySystemAccess' on 'Navigator': A configuration is not an object.");
+            return {
+              label: c.label === undefined ? '' : String(c.label),
+              initDataTypes: list(c.initDataTypes, 'initDataTypes').map(String),
+              audioCapabilities: capabilities(c.audioCapabilities, 'audioCapabilities'),
+              videoCapabilities: capabilities(c.videoCapabilities, 'videoCapabilities'),
+              distinctiveIdentifier: c.distinctiveIdentifier === undefined ? 'optional' : String(c.distinctiveIdentifier),
+              persistentState: c.persistentState === undefined ? 'optional' : String(c.persistentState),
+              sessionTypes: c.sessionTypes === undefined ? null : list(c.sessionTypes, 'sessionTypes').map(String),
+            };
+          };
+          if (typeof g.Navigator === 'function') {
+            Object.defineProperty(g.Navigator.prototype, 'requestMediaKeySystemAccess', {
+              value: function requestMediaKeySystemAccess(keySystem, supportedConfigurations) {
+                return attempt(() => {
+                  if (arguments.length < 2) throw new TypeError(`Failed to execute 'requestMediaKeySystemAccess' on 'Navigator': 2 arguments required, but only ${arguments.length} present.`);
+                  keySystem = String(keySystem);
+                  if (keySystem === '') throw new TypeError("Failed to execute 'requestMediaKeySystemAccess' on 'Navigator': The keySystem parameter is empty.");
+                  if (supportedConfigurations === null || typeof supportedConfigurations !== 'object' || typeof supportedConfigurations[Symbol.iterator] !== 'function') {
+                    throw new TypeError("Failed to execute 'requestMediaKeySystemAccess' on 'Navigator': The provided value cannot be converted to a sequence.");
+                  }
+                  const configurations = Array.from(supportedConfigurations).map(configurationOf);
+                  if (configurations.length === 0) throw new TypeError("Failed to execute 'requestMediaKeySystemAccess' on 'Navigator': The supportedConfigurations parameter is empty.");
+                  return new Promise((resolve, reject) => later(() => {
+                    const accepted = native.requestKeySystemAccess(keySystem, JSON.stringify(configurations));
+                    if (accepted === null) reject(new DOMException("Failed to execute 'requestMediaKeySystemAccess' on 'Navigator': Unsupported keySystem or supportedConfigurations.", 'NotSupportedError'));
+                    else resolve(make(MediaKeySystemAccess, { keySystem, configuration: accepted }));
+                  }));
+                });
+              },
+              writable: true, enumerable: true, configurable: true,
+            });
+          }
+
+          const keysOf = new WeakMap();
+          Object.defineProperty(proto, 'mediaKeys', { get() { return keysOf.get(media(this)) ?? null; }, enumerable: true, configurable: true });
+          Object.defineProperty(proto, 'setMediaKeys', {
+            value: function setMediaKeys(mediaKeys) {
+              return attempt(() => {
+                media(this);
+                if (mediaKeys !== null && !(mediaKeys instanceof MediaKeys)) throw new TypeError("Failed to execute 'setMediaKeys' on 'HTMLMediaElement': The provided value is not of type 'MediaKeys'.");
+                if ((keysOf.get(this) ?? null) === mediaKeys) return Promise.resolve();
+                const error = native.setMediaKeys(this, mediaKeys === null ? null : P(mediaKeys).h);
+                if (error !== null) throw new DOMException(`Failed to execute 'setMediaKeys' on 'HTMLMediaElement': ${error}`, 'QuotaExceededError');
+                keysOf.set(this, mediaKeys);
+                return Promise.resolve();
+              });
+            },
+            writable: true, enumerable: true, configurable: true,
+          });
+          handlers(HTMLMediaElement, ['encrypted', 'waitingforkey']);
         })
         """;
 
@@ -410,6 +659,38 @@ internal sealed class MediaBindings
         }));
         native.Set("canPlayType", new ClrFunction(engine, "canPlayType", (_, args) => host.CanPlayMediaType(TypeConverter.ToString(args[0]))));
         native.Set("isTypeSupported", new ClrFunction(engine, "isTypeSupported", (_, args) => host.IsMediaSourceTypeSupported(TypeConverter.ToString(args[0]))));
+        native.Set("requestKeySystemAccess", new ClrFunction(engine, "requestKeySystemAccess", (_, args) =>
+        {
+            var configurations = System.Text.Json.JsonSerializer.Deserialize(TypeConverter.ToString(args[1]), KeySystemJson.Default.ListScriptKeySystemConfiguration) ?? [];
+            return host.RequestMediaKeySystemAccess(TypeConverter.ToString(args[0]), configurations) is { } accepted
+                ? System.Text.Json.JsonSerializer.Serialize(accepted, KeySystemJson.Default.ScriptKeySystemConfiguration)
+                : JsValue.Null;
+        }));
+        native.Set("createMediaKeys", new ClrFunction(engine, "createMediaKeys", (_, args) =>
+            host.CreateMediaKeys(TypeConverter.ToString(args[0])) is { } keys ? MediaKeysHandle(engine, keys) : JsValue.Null));
+        native.Set("setMediaKeys", new ClrFunction(engine, "setMediaKeys", (_, args) =>
+        {
+            if (args[0] is not NodeWrapper { Node: Element element })
+            {
+                return JsValue.Null;
+            }
+
+            IScriptMediaKeys? keys = null;
+            if (args[1] is ObjectInstance handle && !Keys.TryGetValue(handle, out keys))
+            {
+                return "The MediaKeys object is not usable.";
+            }
+
+            try
+            {
+                host.SetMediaKeys(element, keys);
+                return JsValue.Null;
+            }
+            catch (InvalidOperationException e)
+            {
+                return e.Message;
+            }
+        }));
         native.Set("createMediaSource", new ClrFunction(engine, "createMediaSource", (_, args) =>
             host.CreateMediaSource(new JintRealm.JintCallback(args[0], [], null)) is { } source ? MediaSourceHandle(engine, source) : JsValue.Null));
         native.Set("createObjectURL", new ClrFunction(engine, "createObjectURL", (_, args) =>
@@ -519,4 +800,79 @@ internal sealed class MediaBindings
         }));
         return handle;
     }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ObjectInstance, IScriptMediaKeys> Keys = new();
+
+    /// <summary>{ createSession(type, onEvent), setServerCertificate(bytes) }.</summary>
+    private static JsObject MediaKeysHandle(Engine engine, IScriptMediaKeys keys)
+    {
+        var handle = new JsObject(engine);
+        Keys.AddOrUpdate(handle, keys);
+        handle.Set("createSession", new ClrFunction(engine, "createSession", (_, args) =>
+        {
+            try
+            {
+                return KeySessionHandle(engine, keys.CreateSession(TypeConverter.ToString(args[0]), new JintRealm.JintCallback(args[1], [], null)));
+            }
+            catch (NotSupportedException e)
+            {
+                return e.Message;
+            }
+        }));
+        handle.Set("setServerCertificate", new ClrFunction(engine, "setServerCertificate", (_, args) =>
+            keys.SetServerCertificate(System.Text.Encoding.Latin1.GetBytes(TypeConverter.ToString(args[0])))));
+        return handle;
+    }
+
+    /// <summary>{ id(), statuses() (key id, status, ...), generateRequest(type, data), update(data), close(), remove() }; errors as [name, message].</summary>
+    private static JsObject KeySessionHandle(Engine engine, IScriptKeySession session)
+    {
+        var handle = new JsObject(engine);
+        handle.Set("id", new ClrFunction(engine, "id", (_, _) => session.SessionId));
+        handle.Set("statuses", new ClrFunction(engine, "statuses", (_, _) => new JsArray(engine,
+            [.. session.KeyStatuses.SelectMany(k => (JsValue[])[System.Text.Encoding.Latin1.GetString(k.KeyId), k.Status])])));
+        handle.Set("generateRequest", new ClrFunction(engine, "generateRequest", (_, args) => Attempt(engine, () =>
+            session.GenerateRequest(TypeConverter.ToString(args[0]), System.Text.Encoding.Latin1.GetBytes(TypeConverter.ToString(args[1]))))));
+        handle.Set("update", new ClrFunction(engine, "update", (_, args) => Attempt(engine, () =>
+            session.Update(System.Text.Encoding.Latin1.GetBytes(TypeConverter.ToString(args[0]))))));
+        handle.Set("close", new ClrFunction(engine, "close", (_, _) =>
+        {
+            session.Close();
+            return JsValue.Undefined;
+        }));
+        handle.Set("remove", new ClrFunction(engine, "remove", (_, _) =>
+        {
+            session.Remove();
+            return JsValue.Undefined;
+        }));
+        return handle;
+    }
+
+    // Null, or the error name and message the realm rejects with: TypeError for data that does not parse.
+    private static JsValue Attempt(Engine engine, Action action)
+    {
+        try
+        {
+            action();
+            return JsValue.Null;
+        }
+        catch (ArgumentException e)
+        {
+            return new JsArray(engine, ["TypeError", e.Message]);
+        }
+        catch (NotSupportedException e)
+        {
+            return new JsArray(engine, ["NotSupportedError", e.Message]);
+        }
+        catch (InvalidOperationException e)
+        {
+            return new JsArray(engine, ["InvalidStateError", e.Message]);
+        }
+    }
 }
+
+/// <summary>The key system configurations as JSON between the realm's script and the host (source generated).</summary>
+[System.Text.Json.Serialization.JsonSourceGenerationOptions(PropertyNamingPolicy = System.Text.Json.Serialization.JsonKnownNamingPolicy.CamelCase)]
+[System.Text.Json.Serialization.JsonSerializable(typeof(List<ScriptKeySystemConfiguration>))]
+[System.Text.Json.Serialization.JsonSerializable(typeof(ScriptKeySystemConfiguration))]
+internal sealed partial class KeySystemJson : System.Text.Json.Serialization.JsonSerializerContext;

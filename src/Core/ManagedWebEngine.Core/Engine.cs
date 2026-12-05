@@ -15,6 +15,7 @@ internal sealed class Engine : IAsyncDisposable
     private readonly ServiceWorkers? _serviceWorkers;
     private readonly WebStorage _storage;
     private readonly BroadcastChannels _broadcasts = new();
+    private readonly Windows _windows;
 
     // The known HSTS hosts, shared by every page of the engine, in memory only (#1193).
     private readonly HstsStore _hsts = new();
@@ -22,11 +23,15 @@ internal sealed class Engine : IAsyncDisposable
     // The debugger side of every page, reached from the host's thread while a page is paused (Page.Debugger.cs).
     private readonly System.Collections.Concurrent.ConcurrentDictionary<PageId, Page.DebugHost> _debugHosts = [];
 
+    // The script dialogs of every page, answered from the host's thread while the engine thread waits (Page.Dialogs.cs).
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<PageId, Page.ScriptDialogHost> _dialogHosts = [];
+
     public Engine(EngineServices services, InProcessConnection connection)
     {
         Services = services;
         _connection = connection;
         _storage = new WebStorage(services.Storage);
+        _windows = new Windows(!services.PopupsWithoutOpener);
         _serviceWorkers = services.Script is null ? null : new ServiceWorkers(services);
         _thread = new EngineThread("ManagedWebEngine engine thread", afterTask: RenderPages, onError: ReportFault);
     }
@@ -44,6 +49,11 @@ internal sealed class Engine : IAsyncDisposable
             return;
         }
 
+        if (_dialogHosts.TryGetValue(message.Page, out var dialogHost) && dialogHost.TryDeliver(message))
+        {
+            return;
+        }
+
         _thread.Post(() => Handle(message));
     }
 
@@ -52,6 +62,11 @@ internal sealed class Engine : IAsyncDisposable
         foreach (var debugHost in _debugHosts.Values)
         {
             debugHost.Abort();
+        }
+
+        foreach (var dialogHost in _dialogHosts.Values)
+        {
+            dialogHost.Abort();
         }
 
         _thread.Post(() =>
@@ -77,12 +92,21 @@ internal sealed class Engine : IAsyncDisposable
                 var created = _pages[create.Page] = new Page(create.Page, create.Width, create.Height, create.DeviceScale, create.Proxy,
                     Services, _connection, _hsts, _storage, _broadcasts, _serviceWorkers);
                 _debugHosts[create.Page] = created.Debugging;
+                created.Windows = _windows;
+                created.Window = _windows.Attach(created, create.Opener, create.OpenerRequest);
+                _dialogHosts[create.Page] = created.ScriptDialogs;
                 _connection.Publish(new PageCreated(create.Page));
                 break;
 
             case ClosePage close when _pages.Remove(close.Page, out var closed):
                 _debugHosts.TryRemove(close.Page, out _);
+                _windows.Detach(closed.Window);
+                _dialogHosts.TryRemove(close.Page, out _);
                 closed.Dispose();
+                break;
+
+            case DeclineNewWindow decline:
+                _windows.Decline(decline.Page, decline.RequestId);
                 break;
 
             case Resize resize when _pages.TryGetValue(resize.Page, out var page):
@@ -102,6 +126,14 @@ internal sealed class Engine : IAsyncDisposable
 
             case Reload reload when _pages.TryGetValue(reload.Page, out var page):
                 page.Reload(reload.Navigation);
+                break;
+
+            case RequestClose request when _pages.TryGetValue(request.Page, out var page):
+                _connection.Publish(page.MayLeave() ? new CloseAllowed(request.Page) : new CloseCancelled(request.Page));
+                break;
+
+            case JavaScriptDialogClosed:
+                // An answer to a dialog that is no longer open.
                 break;
 
             case Stop stop when _pages.TryGetValue(stop.Page, out var page):
@@ -212,6 +244,10 @@ internal sealed class Engine : IAsyncDisposable
                 page.RunMicrotasks();
                 break;
 
+            case FilesChosen chosen when _pages.TryGetValue(chosen.Page, out var page):
+                page.FilesChosen(chosen);
+                break;
+
             case SetNetworkEnabled network when _pages.TryGetValue(network.Page, out var page):
                 page.Network.Enabled = network.Enabled;
                 break;
@@ -250,6 +286,14 @@ internal sealed class Engine : IAsyncDisposable
 
             case SetInspectMode mode when _pages.TryGetValue(mode.Page, out var page):
                 page.SetInspectMode(mode.Enabled);
+                break;
+
+            case AcceptDownload accept when _pages.TryGetValue(accept.Page, out var page):
+                page.Downloads.Accept(accept.Download);
+                break;
+
+            case CancelDownload cancel when _pages.TryGetValue(cancel.Page, out var page):
+                page.Downloads.Cancel(cancel.Download);
                 break;
 
             case FrameAck ack when _pages.TryGetValue(ack.Page, out var page):

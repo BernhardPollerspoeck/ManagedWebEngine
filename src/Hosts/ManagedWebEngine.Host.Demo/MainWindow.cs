@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using ManagedWebEngine.Host.Avalonia;
 using ManagedWebEngine.Host.Avalonia.DevTools;
 
@@ -11,6 +12,11 @@ namespace ManagedWebEngine.Host.Demo;
 /// <summary>
 /// One window: back, forward, reload, the address bar and a loading indicator above the web view (the page and its
 /// scrollbar). Ctrl+Plus, Ctrl+Minus and Ctrl+0 zoom the page; F12 docks the inspector below the page and closes it again.
+/// "Seite funktioniert nicht?" next to the address bar opens the split view (#1275): the page as it is on the left, a test
+/// load with the Firefox identity on the right; "Maskiert als Firefox" shows while the page is masked and ends it.
+/// A popup of the page (<c>window.open</c>, a <c>target=_blank</c> link, #1270) opens in a new window of its own, sized by the
+/// popup's features, and a script's <c>window.close()</c> closes the window.
+/// A download asks where to save it (the Downloads folder first) and shows a line with its progress and Cancel below the page.
 /// </summary>
 internal sealed class MainWindow : Window
 {
@@ -30,12 +36,41 @@ internal sealed class MainWindow : Window
     private readonly DevToolsView _devTools = new() { IsVisible = false };
     private readonly GridSplitter _devToolsSplitter = new() { ResizeDirection = GridResizeDirection.Rows, Height = 4, IsVisible = false };
     private readonly Grid _pageArea = new() { RowDefinitions = new RowDefinitions("*,Auto,0") };
+    private readonly PageConnections _pages;
+    private readonly Button _notWorking = new() { Content = "Seite funktioniert nicht?", Margin = new Thickness(4, 0, 0, 0) };
+    private readonly Button _masked = new() { Content = "Maskiert als Firefox", Margin = new Thickness(4, 0, 0, 0), IsVisible = false };
+    private readonly Grid _split = new() { ColumnDefinitions = new ColumnDefinitions("*,0,0"), RowDefinitions = new RowDefinitions("Auto,*") };
+    private readonly TextBlock _ownCaption = new() { Text = "Eigene Kennung", FontWeight = FontWeight.SemiBold, Margin = new Thickness(8, 4), IsVisible = false };
+    private readonly TextBlock _testCaption = new() { Text = "Als Firefox (Test)", FontWeight = FontWeight.SemiBold, Margin = new Thickness(8, 4), IsVisible = false };
+    private readonly Border _testHost = new();
+    private readonly Border _splitBar;
+    private readonly TextBlock _notice = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 4) };
+    private readonly Border _noticeBar;
+    private WebView? _testView;
+    private readonly ScriptDialog _scriptDialog = new();
+
+    /// <summary>The toolbar's height above the page, added to a popup's requested height.</summary>
+    private const double ToolbarHeight = 48;
+    private readonly TextBlock _downloadText = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0) };
+    private readonly ProgressBar _downloadProgress = new() { Width = 160, Height = 6, MinHeight = 6, Minimum = 0, Maximum = 1, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button _downloadCancel = new() { Content = "Cancel", Margin = new Thickness(4, 0) };
+    private readonly Button _downloadClose = new() { Content = "✕", Margin = new Thickness(4, 0) };
+    private readonly DockPanel _downloadBar = new() { IsVisible = false, Margin = new Thickness(4) };
+    private WebViewDownload? _download;
 
     public MainWindow(IEngineConnection connection, string? startUrl)
+        : this(new PageConnections(connection), startUrl)
+    {
+    }
+
+    /// <summary>A window on the pages of an engine; a popup's window shares its opener's (#1270).</summary>
+    private MainWindow(PageConnections pages, string? startUrl)
     {
         Title = WindowTitleFor(string.Empty);
+        ChooseDownloadPath = AskForDownloadPathAsync;
         Width = 1100;
         Height = 800;
+        var connection = pages.Engine;
 
         foreach (var button in new[] { _back, _forward, _reload })
         {
@@ -49,6 +84,17 @@ internal sealed class MainWindow : Window
         _back.Click += (_, _) => _view.GoBack();
         _forward.Click += (_, _) => _view.GoForward();
         _reload.Click += (_, _) => _view.Reload();
+        ToolTip.SetTip(_notWorking, "Vergleicht die Seite mit einer Testladung als Firefox (nur für Webadressen)");
+        _notWorking.Click += (_, _) => OpenSplitView();
+        var endMask = new MenuItem { Header = "Maskierung beenden" };
+        endMask.Click += (_, _) =>
+        {
+            if (_view.MaskedSite is { } site)
+            {
+                _view.EndUserAgentMask(site);
+            }
+        };
+        _masked.Flyout = new MenuFlyout { Items = { endMask } };
         _address.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Enter)
@@ -66,22 +112,50 @@ internal sealed class MainWindow : Window
         DockPanel.SetDock(_back, Dock.Left);
         DockPanel.SetDock(_forward, Dock.Left);
         DockPanel.SetDock(_reload, Dock.Left);
-        toolbar.Children.AddRange([_back, _forward, _reload, _address]);
+        DockPanel.SetDock(_notWorking, Dock.Right);
+        DockPanel.SetDock(_masked, Dock.Right);
+        toolbar.Children.AddRange([_back, _forward, _reload, _notWorking, _masked, _address]);
 
         _errorBar = new Border { Background = new SolidColorBrush(Color.FromRgb(0xb9, 0x1c, 0x1c)), Child = _error, IsVisible = false };
+        _noticeBar = new Border { Background = new SolidColorBrush(Color.FromRgb(0xfe, 0xf3, 0xc7)), Child = _notice, IsVisible = false };
+        _splitBar = CreateSplitBar();
+
+        // The split view: the tab's page on the left, the test side on the right while it is open.
+        var separator = new Border { Background = Brushes.Gray };
+        Grid.SetRow(_view, 1);
+        Grid.SetColumn(separator, 1);
+        Grid.SetRowSpan(separator, 2);
+        Grid.SetColumn(_testCaption, 2);
+        Grid.SetColumn(_testHost, 2);
+        Grid.SetRow(_testHost, 1);
+        _split.Children.AddRange([_ownCaption, _view, separator, _testCaption, _testHost]);
 
         var content = new DockPanel();
         DockPanel.SetDock(toolbar, Dock.Top);
         DockPanel.SetDock(_loading, Dock.Top);
         DockPanel.SetDock(_errorBar, Dock.Top);
+        DockPanel.SetDock(_noticeBar, Dock.Top);
+        DockPanel.SetDock(_splitBar, Dock.Top);
         Grid.SetRow(_devToolsSplitter, 1);
         Grid.SetRow(_devTools, 2);
         _devToolsSplitter.Background = Brushes.Gray;
-        _pageArea.Children.AddRange([_view, _devToolsSplitter, _devTools]);
-        content.Children.AddRange([toolbar, _loading, _errorBar, _pageArea]);
-        Content = content;
+        _pageArea.Children.AddRange([_split, _devToolsSplitter, _devTools]);
+        DockPanel.SetDock(_downloadClose, Dock.Right);
+        DockPanel.SetDock(_downloadCancel, Dock.Right);
+        DockPanel.SetDock(_downloadProgress, Dock.Right);
+        _downloadBar.Children.AddRange([_downloadClose, _downloadCancel, _downloadProgress, _downloadText]);
+        _downloadCancel.Click += (_, _) => _download?.Cancel();
+        _downloadClose.Click += (_, _) => _downloadBar.IsVisible = _download?.State is WebViewDownloadState.InProgress;
+        DockPanel.SetDock(_downloadBar, Dock.Bottom);
+        content.Children.AddRange([toolbar, _loading, _errorBar, _noticeBar, _splitBar, _downloadBar, _pageArea]);
+        // The script dialogs (#1271) lie over the whole window, so nothing else can be used while the page waits.
+        var layers = new Grid();
+        layers.Children.AddRange([content, _scriptDialog]);
+        Content = layers;
 
-        _view.Connection = connection;
+        // The tab and the split view's test side are pages of one engine, so they share its cookies.
+        _pages = pages;
+        _view.Connection = _pages.ForPage(_view.Page);
         _devTools.Connection = connection;
         _devTools.Page = _view.Page;
         // The web view reads the connection; the inspector gets the page's messages from it.
@@ -93,19 +167,253 @@ internal sealed class MainWindow : Window
             ShowError(e.Exception is null ? e.Message : $"Unexpected error: {e.Exception.Message} (details in {DemoLog.FilePath})");
         };
         // The web view shows the crash page with Reload; the log keeps why.
+        _view.FilePickerRequested += (_, e) => _ = PickFilesAsync(e);
         _view.Crashed += (_, e) => DemoLog.Error($"The page's renderer is gone ({e.Reason}): {e.Message}");
+        _view.NewWindowRequested += (_, e) => e.NewWindow = OpenPopup(e.Features).WebView.Core;
+        _view.WindowCloseRequested += (_, _) => Close();
+        _view.JavaScriptDialogRequested += (_, e) => _scriptDialog.Show(e);
         _view.ConsoleMessageReceived += (_, e) => DemoLog.Console(new ConsoleMessage(_view.Page, e.Level, e.Text, e.Source, e.Line));
+        _view.DownloadRequested += (_, e) => _ = SaveDownloadAsync(e.Download);
+        _view.DownloadProgressChanged += (_, e) => ShowDownload(e.Download);
+        _view.DownloadCompleted += (_, e) => ShowDownload(e.Download);
         if (startUrl is not null && AddressNormalizer.Normalize(startUrl) is { } start)
         {
             _view.Navigate(start);
         }
 
+        _notWorking.IsEnabled = HasSite(_view.Source);
         UpdateButtons();
     }
 
     internal WebView WebView => _view;
 
+    /// <summary>The window of the page's last popup; null before the first.</summary>
+    internal MainWindow? LastPopup { get; private set; }
+
+    /// <summary>
+    /// A new demo window for a popup of the page: as large as the features ask (the page area; the toolbar comes on top) and
+    /// where they ask. It is shown after the web view core took it over, so it never reads the connection itself.
+    /// </summary>
+    private MainWindow OpenPopup(WindowFeatures features)
+    {
+        var popup = new MainWindow(_pages, null);
+        if (features.Width is { } width)
+        {
+            popup.Width = width;
+        }
+
+        if (features.Height is { } height)
+        {
+            popup.Height = height + ToolbarHeight;
+        }
+
+        if (features.Left is not null || features.Top is not null)
+        {
+            popup.WindowStartupLocation = WindowStartupLocation.Manual;
+            popup.Position = new PixelPoint(features.Left ?? 0, features.Top ?? 0);
+        }
+
+        // Closing the popup's window closes its page; the opener's handle reports closed.
+        popup.Closed += (_, _) => popup._view.Core.ClosePage();
+        LastPopup = popup;
+        global::Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            popup._devTools.Page = popup._view.Page;
+            popup.Show();
+        });
+        return popup;
+    }
+
+    /// <summary>
+    /// Asks where to save a download: the save dialog of the window's storage provider, starting in the Downloads folder with
+    /// the page's file name; null cancels it. Tests replace it.
+    /// </summary>
+    internal Func<WebViewDownload, Task<string?>> ChooseDownloadPath { get; set; }
+
+    /// <summary>The download line's text, e.g. "report.pdf – 12 KB of 200 KB".</summary>
+    internal string DownloadLine => _downloadText.Text ?? string.Empty;
+
+    private async Task<string?> AskForDownloadPathAsync(WebViewDownload download)
+    {
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Save download",
+            SuggestedFileName = download.SuggestedFileName,
+            SuggestedStartLocation = await StorageProvider.TryGetWellKnownFolderAsync(WellKnownFolder.Downloads),
+        });
+        return file?.TryGetLocalPath();
+    }
+
+    private async Task SaveDownloadAsync(WebViewDownload download)
+    {
+        string? path;
+        try
+        {
+            path = await ChooseDownloadPath(download);
+        }
+        catch (Exception exception)
+        {
+            DemoLog.Error($"The save dialog failed: {exception.Message}", exception);
+            path = null;
+        }
+
+        if (path is null)
+        {
+            download.Cancel();
+            return;
+        }
+
+        _download?.Cancel();
+        _download = download;
+        try
+        {
+            download.Accept(path);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            download.Cancel();
+            ShowError($"{download.SuggestedFileName} cannot be saved: {exception.Message}");
+            return;
+        }
+
+        ShowDownload(download);
+    }
+
+    private void ShowDownload(WebViewDownload download)
+    {
+        if (download != _download)
+        {
+            return;
+        }
+
+        _downloadBar.IsVisible = true;
+        var name = System.IO.Path.GetFileName(download.Path) ?? download.SuggestedFileName;
+        _downloadText.Text = download.State switch
+        {
+            WebViewDownloadState.Completed => $"{name} – done, {Size(download.ReceivedBytes)}",
+            WebViewDownloadState.Cancelled => $"{name} – cancelled",
+            WebViewDownloadState.Failed => $"{name} – failed: {download.Reason}",
+            _ when download.TotalBytes is { } total => $"{name} – {Size(download.ReceivedBytes)} of {Size(total)}",
+            _ => $"{name} – {Size(download.ReceivedBytes)}",
+        };
+        _downloadProgress.Value = download.State == WebViewDownloadState.Completed ? 1
+            : download.TotalBytes is { } size and > 0 ? (double)download.ReceivedBytes / size : 0;
+        _downloadProgress.IsIndeterminate = download.State == WebViewDownloadState.InProgress && download.TotalBytes is null;
+        _downloadCancel.IsVisible = download.State is WebViewDownloadState.InProgress;
+    }
+
+    private static string Size(long bytes) => bytes switch
+    {
+        < 1024 => $"{bytes} B",
+        < 1024 * 1024 => $"{bytes / 1024.0:0.#} KB",
+        _ => $"{bytes / (1024.0 * 1024):0.#} MB",
+    };
+
     internal DevToolsView DevTools => _devTools;
+
+    /// <summary>The split view's test side (the page loaded as Firefox), while the split view is open.</summary>
+    internal WebView? TestView => _testView;
+
+    /// <summary>"Maskiert als Firefox" next to the address bar, with its menu "Maskierung beenden".</summary>
+    internal Button MaskIndicator => _masked;
+
+    /// <summary>The hint below the toolbar (after "Geht beides nicht"), or null while it is hidden.</summary>
+    internal string? Notice => _noticeBar.IsVisible ? _notice.Text : null;
+
+    /// <summary>"Seite funktioniert nicht?": the current page on the left, a test load of its URL as Firefox on the right.</summary>
+    internal void OpenSplitView()
+    {
+        if (_testView is not null || _view.Source is not { } url || !HasSite(url))
+        {
+            return;
+        }
+
+        ShowNotice(null);
+        var page = _pages.NewPage();
+        _testView = new WebView { Page = page, Connection = _pages.ForPage(page), UserAgentMaskTest = true };
+        _testView.Error += (_, e) => DemoLog.Error($"The test side: {e.Message}", e.Exception);
+        _testView.Navigate(url);
+        _testHost.Child = _testView;
+        SetSplitVisible(true);
+    }
+
+    /// <summary>
+    /// Only a web address has a site the engine can mask (an http or https URL); a file or the start page has none, so the
+    /// button stays off there.
+    /// </summary>
+    internal static bool HasSite(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+
+    /// <summary>"Rechts funktioniert": closes the split view; the tab shows the engine's warning page for the site.</summary>
+    internal void RightWorks()
+    {
+        CloseSplitView();
+        _view.ShowUserAgentMaskWarning();
+    }
+
+    /// <summary>"Geht beides nicht": the browser's identity is not the cause, so no warning page; a hint instead.</summary>
+    internal void NeitherWorks()
+    {
+        CloseSplitView();
+        ShowNotice("Geht auch als Firefox nicht: Die Ursache liegt nicht an der Browser-Kennung, sondern in der Engine. Eine Maskierung hilft hier nicht.");
+    }
+
+    /// <summary>Closes the split view and the test side's page.</summary>
+    internal void CloseSplitView()
+    {
+        if (_testView is not { } test)
+        {
+            return;
+        }
+
+        _testView = null;
+        _testHost.Child = null;
+        _ = _pages.Engine.SendAsync(new ClosePage(test.Page)).AsTask();
+        _pages.Release(test.Page);
+        SetSplitVisible(false);
+    }
+
+    private void SetSplitVisible(bool open)
+    {
+        _split.ColumnDefinitions[1].Width = new GridLength(open ? 4 : 0);
+        _split.ColumnDefinitions[2].Width = open ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        _ownCaption.IsVisible = open;
+        _testCaption.IsVisible = open;
+        _splitBar.IsVisible = open;
+        _notWorking.IsEnabled = !open && HasSite(_view.Source);
+    }
+
+    private Border CreateSplitBar()
+    {
+        var rightWorks = new Button { Content = "Rechts funktioniert", Margin = new Thickness(4, 0, 0, 0) };
+        var neither = new Button { Content = "Geht beides nicht", Margin = new Thickness(4, 0, 0, 0) };
+        var close = new Button { Content = "Schließen", Margin = new Thickness(4, 0, 0, 0) };
+        rightWorks.Click += (_, _) => RightWorks();
+        neither.Click += (_, _) => NeitherWorks();
+        close.Click += (_, _) => CloseSplitView();
+        var question = new TextBlock
+        {
+            Text = "Welche Seite funktioniert? Rechts lädt die Seite mit der Kennung von Firefox.",
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        var bar = new DockPanel { Margin = new Thickness(8, 4) };
+        foreach (var button in new[] { close, neither, rightWorks })
+        {
+            DockPanel.SetDock(button, Dock.Right);
+        }
+
+        bar.Children.AddRange([close, neither, rightWorks, question]);
+        return new Border { Background = new SolidColorBrush(Color.FromRgb(0xe0, 0xf2, 0xfe)), Child = bar, IsVisible = false };
+    }
+
+    private void ShowNotice(string? message)
+    {
+        _notice.Text = message;
+        _noticeBar.IsVisible = message is not null;
+    }
+
+    internal ScriptDialog ScriptDialog => _scriptDialog;
 
     /// <summary>F12: docks the inspector below the page (a third of the window, resizable) or closes it.</summary>
     internal void ToggleDevTools()
@@ -183,6 +491,13 @@ internal sealed class MainWindow : Window
         {
             _address.Text = _view.Source;
             ShowError(null);
+            ShowNotice(null);
+            _notWorking.IsEnabled = _testView is null && HasSite(_view.Source);
+        }
+        else if (e.Property == WebView.IsUserAgentMaskedProperty || e.Property == WebView.MaskedSiteProperty)
+        {
+            _masked.IsVisible = _view.IsUserAgentMasked;
+            ToolTip.SetTip(_masked, _view.MaskedSite is { } site ? $"{site} erhält die Kennung von Firefox" : null);
         }
         else if (e.Property == WebView.TitleProperty)
         {
@@ -200,6 +515,52 @@ internal sealed class MainWindow : Window
 
     /// <summary>Shows an error from the start (the renderer did not start) until the next navigation.</summary>
     internal void ShowStartError(string message) => ShowError(message);
+
+    // The page asks for files (#1273): the system's file or folder dialog of the window's StorageProvider; the accept tokens
+    // of the input become one filter (extensions as patterns, MIME types as MIME types), with "All files" next to it.
+    private async Task PickFilesAsync(WebViewFilePickerRequestedEventArgs request)
+    {
+        try
+        {
+            if (request.Directory)
+            {
+                var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { AllowMultiple = false });
+                if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } folder)
+                {
+                    request.ChooseFolder(folder);
+                }
+                else
+                {
+                    request.Cancel();
+                }
+
+                return;
+            }
+
+            var options = new FilePickerOpenOptions { AllowMultiple = request.Multiple };
+            if (request.Accept.Count > 0)
+            {
+                options.FileTypeFilter =
+                [
+                    new FilePickerFileType(string.Join(", ", request.Accept))
+                    {
+                        Patterns = [.. request.Accept.Where(a => a.StartsWith('.')).Select(a => "*" + a)],
+                        MimeTypes = [.. request.Accept.Where(a => a.Contains('/'))],
+                    },
+                    FilePickerFileTypes.All,
+                ];
+            }
+
+            var files = await StorageProvider.OpenFilePickerAsync(options);
+            request.Choose([.. files.Select(f => f.TryGetLocalPath()).OfType<string>()]);
+        }
+        catch (Exception exception)
+        {
+            request.Cancel();
+            DemoLog.Error("The file dialog failed.", exception);
+            ShowError($"The file dialog failed: {exception.Message}");
+        }
+    }
 
     private void ShowError(string? message)
     {

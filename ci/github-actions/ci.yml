@@ -72,16 +72,42 @@ jobs:
       # ends, its frames reach the frame sink) run only here;
       # tests/run-autotest.sh leaves them out by name on Linux. WebGL's integration tests (WebGlIntegrationTests) run here
       # on ANGLE of Avalonia's package (D3D11, WARP without a GPU).
+      # The WPF web view's tests (tests/ManagedWebEngine.Host.Wpf.Tests, #1263: control logic, input and IME mapping,
+      # automation peers, the sample window's start page screenshot) need WPF and so run only here; tests/run-autotest.sh
+      # builds the project on Linux but leaves it out of the test run by name. Their screenshot is uploaded below.
       # The html5lib conformance run, the render step
       # of the reference pages and the render comparison against the committed reference images belong to
       # tests/run-autotest.sh and run in the Linux job only. The Windows job skips the comparison: the references are
       # rendered in the Linux container, and that Windows renders them pixel for pixel the same (Skia raster and
       # HarfBuzz shaping on another native build) has not been verified. The comparison's own unit tests
       # (tests/ManagedWebEngine.RenderCompare.Tests) do run here.
+      # Tests that render write their PNGs below this folder (the WinForms sample's screenshots/winforms/start-page.png, #1264);
+      # it is uploaded below.
       - run: >-
           dotnet test --solution ManagedWebEngine.slnx -c Release --no-build
           --filter-not-class "ManagedWebEngine.Contracts.Tests.Media.GStreamerMediaBackendContractTests"
           --filter-not-class "ManagedWebEngine.Contracts.Tests.Gpu.WgpuGpuContract"
+        env:
+          MANAGEDWEBENGINE_SCREENSHOTS: ${{ github.workspace }}/artifacts/screenshots-windows
+      # The WinForms web view's tests (ManagedWebEngine.Host.WinForms.Tests, #1264) run only here, in the step above:
+      # tests/run-autotest.sh builds them on Linux and leaves them out by name. Their screenshots (the sample window with the
+      # start page, winforms/start-page.png) are uploaded, also when a test failed.
+      - name: Upload the Windows screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshots-windows
+          path: artifacts/screenshots-windows/
+          if-no-files-found: warn
+      # The WinForms sample window, published as in CLAUDE.md.
+      - run: >-
+          dotnet publish src/Hosts/ManagedWebEngine.Host.WinForms.Demo -c Release -r win-x64 --self-contained
+          -p:EnableWindowsTargeting=true -o artifacts/winforms-demo-win-x64
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mwe-winforms-demo-win-x64
+          path: artifacts/winforms-demo-win-x64/
+          if-no-files-found: error
 
   demo-win-x64:
     name: Demo window for win-x64
@@ -104,4 +130,27 @@ jobs:
         with:
           name: mwe-demo-win-x64
           path: artifacts/demo-win-x64/
+          if-no-files-found: error
+
+  wpf-demo-win-x64:
+    name: WPF sample window for win-x64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'Directory.Packages.props', '**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+      # The Windows build of the WPF sample from Linux (#1263), as in CLAUDE.md.
+      - run: >-
+          dotnet publish src/Hosts/ManagedWebEngine.Host.Wpf.Demo -c Release -r win-x64 --self-contained
+          -p:EnableWindowsTargeting=true -o artifacts/wpf-demo-win-x64
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mwe-wpf-demo-win-x64
+          path: artifacts/wpf-demo-win-x64/
           if-no-files-found: error

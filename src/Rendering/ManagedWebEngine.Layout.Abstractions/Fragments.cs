@@ -92,6 +92,13 @@ public sealed class BoxFragment : Fragment
     /// <summary>The height of the horizontal scrollbar of a scroll container, above its bottom border (0 for none).</summary>
     public float HorizontalScrollbarHeight { get; init; }
 
+    /// <summary>
+    /// The column rules of a multi-column container (CSS Multicol 1, 4.2), relative to its border box: one rectangle per rule,
+    /// as wide as column-rule-width, painted with the box's column-rule-style and column-rule-color above its border and
+    /// below its content. Empty for other boxes.
+    /// </summary>
+    public IReadOnlyList<Rect> ColumnRules { get; init; } = [];
+
     /// <summary>The scrollport, relative to the border box: the padding box without the scrollbars.</summary>
     public Rect Scrollport => new(Border.Left, Border.Top,
         Math.Max(0, Size.Width - Border.Left - Border.Right - VerticalScrollbarWidth),

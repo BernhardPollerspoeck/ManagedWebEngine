@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Drm.ClearKey</RootNamespace>
+    <Description>The Clear Key key system of ManagedWebEngine (org.w3.clearkey, EME section 9.1): the JSON license request and response format and the decryption of CENC samples, scheme cenc (AES-CTR) and cbcs (AES-CBC with pattern), on the runtime's AES; no package.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Drm.ClearKey.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Drm.Abstractions\ManagedWebEngine.Drm.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

@@ -4,6 +4,10 @@
     <ProjectReference Include="..\ManagedWebEngine.TestDoubles\ManagedWebEngine.TestDoubles.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The local HTTP server of the split view test: a web address with a site, which the mask list needs (#1275). -->
+    <Compile Include="..\ManagedWebEngine.Contracts.Tests\Net\LocalHttpServer.cs" Link="LocalHttpServer.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- Avalonia's headless platform (MIT): renders the window with Skia in memory for the screenshot, no window opens. -->
     <PackageReference Include="Avalonia.Headless" />
   </ItemGroup>

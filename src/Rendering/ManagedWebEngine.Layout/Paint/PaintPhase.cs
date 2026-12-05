@@ -662,6 +662,7 @@ public sealed class PaintPhase : IPaintPhase
             PaintBackground(box.Style, box.Background, borderBox, box.Border, box.Padding, radii, box, position);
             PaintShadows(box.Style, borderBox, box.Border, radii, inset: true);
             PaintBorder(box.Style, borderBox, box.Border, radii);
+            PaintColumnRules(box, borderBox);
             FormControlPainter.PaintMarks(box, borderBox, Items);
             // A focused text control: its text is painted after its decorations, with its selection and caret.
             if (FormControlPainter.FocusedFieldOf(box, borderBox) is { } field)
@@ -924,6 +925,29 @@ public sealed class PaintPhase : IPaintPhase
 
             Items.Add(new PushGlyphClip(glyphs));
             return borderBox;
+        }
+
+        // The column rules of a multi-column container (CSS Multicol 1, 4.2): above its border, below its content; each a
+        // border line as wide as the rule, in the rule's style and color.
+        private void PaintColumnRules(BoxFragment box, Rect borderBox)
+        {
+            var style = box.Style;
+            if (box.ColumnRules.Count == 0 || !HasLine(style.ColumnRuleStyle))
+            {
+                return;
+            }
+
+            var side = Side(style.ColumnRuleColor, style.ColumnRuleStyle);
+            foreach (var rule in box.ColumnRules)
+            {
+                if (rule.Width <= 0 || rule.Height <= 0)
+                {
+                    continue;
+                }
+
+                Items.Add(new DrawBorder(new Rect(borderBox.X + rule.X, borderBox.Y + rule.Y, rule.Width, rule.Height),
+                    new Edges(0, 0, 0, rule.Width), side, side, side, side, default));
+            }
         }
 
         private void PaintBorder(ComputedStyle style, Rect borderBox, Edges widths, CornerRadii radii)

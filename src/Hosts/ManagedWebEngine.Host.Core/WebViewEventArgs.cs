@@ -46,6 +46,52 @@ public sealed class WebViewUnsafeUrlContinueRequestedEventArgs(string url, UrlTh
     public bool Handled { get; set; }
 }
 
+/// <summary>
+/// A script of the page called <c>alert</c>, <c>confirm</c> or <c>prompt</c>, or the page asks whether to leave it
+/// (<c>beforeunload</c>, #1271). The page waits until the dialog is answered with <see cref="Accept"/> or <see cref="Dismiss"/>,
+/// at once or later (set <see cref="Handled"/> and answer after the event, e.g. when the person closed the host's dialog).
+/// Unless a handler answered or set Handled, the defaults apply: alert OK, confirm false, prompt null, beforeunload leave.
+/// Only the first answer counts.
+/// </summary>
+public sealed class WebViewJavaScriptDialogEventArgs(JavaScriptDialogKind kind, string message, string? defaultText, string origin,
+    Action<bool, string?> answer) : EventArgs
+{
+    private int _answered;
+
+    public JavaScriptDialogKind Kind { get; } = kind;
+
+    /// <summary>The text of the dialog; empty for beforeunload (show an own text such as "Leave site?").</summary>
+    public string Message { get; } = message;
+
+    /// <summary>The default text of a prompt; null for the other kinds.</summary>
+    public string? DefaultText { get; } = defaultText;
+
+    /// <summary>The serialized origin of the calling document (e.g. https://example.com), the dialog's title.</summary>
+    public string Origin { get; } = origin;
+
+    /// <summary>The handler answers later; without it (and without an answer) the defaults apply after the event.</summary>
+    public bool Handled { get; set; }
+
+    /// <summary>True once the dialog was answered.</summary>
+    public bool IsAnswered => _answered != 0;
+
+    /// <summary>OK (alert, confirm, prompt) or Leave (beforeunload); <paramref name="text"/> is what prompt returns (null: its default text).</summary>
+    public void Accept(string? text = null) => Answer(true, text);
+
+    /// <summary>Cancel (confirm false, prompt null) or Stay (beforeunload); closes an alert.</summary>
+    public void Dismiss() => Answer(false, null);
+
+    internal void AnswerDefault() => Answer(Kind is JavaScriptDialogKind.Alert or JavaScriptDialogKind.BeforeUnload, null);
+
+    private void Answer(bool accepted, string? text)
+    {
+        if (Interlocked.Exchange(ref _answered, 1) == 0)
+        {
+            answer(accepted, text);
+        }
+    }
+}
+
 /// <summary>The engine reported a fault, or talking to the engine failed unexpectedly.</summary>
 public sealed class WebViewErrorEventArgs(string message, Exception? exception) : EventArgs
 {
@@ -81,4 +127,116 @@ public sealed class WebViewCrashedEventArgs(PageCrashReason reason, string messa
 public sealed class WebViewClipboardEventArgs(string text) : EventArgs
 {
     public string Text { get; } = text;
+}
+
+/// <summary>
+/// "Continue as Firefox" was clicked on the engine's mask warning page for <see cref="Site"/> (#1275). Unless a handler sets
+/// <see cref="Cancel"/>, the view adds the site to its mask list, and the page loads masked.
+/// </summary>
+public sealed class WebViewUserAgentMaskRequestedEventArgs(string site, string ownUserAgent, string maskUserAgent) : EventArgs
+{
+    /// <summary>The site (a scheme-less registrable domain, e.g. "example.com").</summary>
+    public string Site { get; } = site;
+
+    /// <summary>The engine's own User-Agent, as the warning page showed it.</summary>
+    public string OwnUserAgent { get; } = ownUserAgent;
+
+    /// <summary>The masked (Firefox) User-Agent, as the warning page showed it.</summary>
+    public string MaskUserAgent { get; } = maskUserAgent;
+
+    /// <summary>Set it and the site is not added to the mask list.</summary>
+    public bool Cancel { get; set; }
+}
+
+/// <summary>The view's page began or ended sending the masked identity for <see cref="Site"/> (#1275).</summary>
+public sealed class WebViewUserAgentMaskEventArgs(string site, string maskUserAgent) : EventArgs
+{
+    /// <summary>The site (a scheme-less registrable domain, e.g. "example.com").</summary>
+    public string Site { get; } = site;
+
+    /// <summary>The masked (Firefox) User-Agent the page sends, or sent until now.</summary>
+    public string MaskUserAgent { get; } = maskUserAgent;
+}
+
+/// <summary>
+/// The page asks for a new window (#1270): <c>window.open</c>, or a link or form with a target of another window. A handler
+/// that opens one sets <see cref="NewWindow"/> to a new web view core (of any wrapper, not shown yet): the core takes it over
+/// on the same connection (a page id of its own, the opener, the navigation to <see cref="Url"/>) and passes it its page's
+/// messages. Left null, the request is declined and the page's popup reports <c>closed</c>.
+/// </summary>
+public sealed class WebViewNewWindowRequestedEventArgs(string url, string name, WindowFeatures features, bool noOpener, bool userGesture)
+    : EventArgs
+{
+    /// <summary>The absolute URL the new window loads ("about:blank" for none).</summary>
+    public string Url { get; } = url;
+
+    /// <summary>The window's name ("" for <c>_blank</c>).</summary>
+    public string Name { get; } = name;
+
+    /// <summary>The size and position the page asked for, in CSS px (null: not given).</summary>
+    public WindowFeatures Features { get; } = features;
+
+    /// <summary>The new window has no <c>window.opener</c>.</summary>
+    public bool NoOpener { get; } = noOpener;
+
+    /// <summary>The request came from a click or key press (the engine blocks popups without one).</summary>
+    public bool UserGesture { get; } = userGesture;
+
+    /// <summary>The core of the new window; null declines it.</summary>
+    public WebViewCore? NewWindow { get; set; }
+}
+
+/// <summary>
+/// The page asks for files (#1273): <see cref="Accept"/> holds the tokens of the input's accept attribute in lower case (MIME
+/// types such as "image/*", extensions such as ".png"; empty: any file), <see cref="Multiple"/> allows several files,
+/// <see cref="Directory"/> asks for a folder. Answer exactly once, now or later, on any thread: <see cref="Choose"/> with
+/// the local paths, <see cref="ChooseFolder"/> with a folder (its files are passed), or <see cref="Cancel"/>; further
+/// answers are ignored. The engine reads only the files passed here.
+/// </summary>
+public sealed class WebViewFilePickerRequestedEventArgs : EventArgs
+{
+    private readonly Action<ChosenFile[]> _answer;
+    private int _answered;
+
+    internal WebViewFilePickerRequestedEventArgs(IReadOnlyList<string> accept, bool multiple, bool directory, Action<ChosenFile[]> answer)
+    {
+        Accept = accept;
+        Multiple = multiple;
+        Directory = directory;
+        _answer = answer;
+    }
+
+    public IReadOnlyList<string> Accept { get; }
+
+    public bool Multiple { get; }
+
+    public bool Directory { get; }
+
+    /// <summary>The chosen files by their full local paths; an empty list cancels.</summary>
+    public void Choose(IEnumerable<string> paths)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        Answer([.. paths.Select(path => new ChosenFile(Path.GetFullPath(path)))]);
+    }
+
+    /// <summary>The chosen folder: every file below it, with its path relative to the folder's parent (webkitRelativePath).</summary>
+    public void ChooseFolder(string folder)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        var full = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var parent = Path.GetDirectoryName(full) ?? full;
+        Answer([.. System.IO.Directory.EnumerateFiles(full, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal)
+            .Select(path => new ChosenFile(path, Path.GetRelativePath(parent, path).Replace(Path.DirectorySeparatorChar, '/')))]);
+    }
+
+    /// <summary>No file: the input keeps what it had, the page gets a cancel event.</summary>
+    public void Cancel() => Answer([]);
+
+    private void Answer(ChosenFile[] files)
+    {
+        if (Interlocked.Exchange(ref _answered, 1) == 0)
+        {
+            _answer(files);
+        }
+    }
 }

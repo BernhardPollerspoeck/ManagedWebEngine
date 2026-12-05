@@ -40,6 +40,9 @@ internal sealed class BrowserSession : IAsyncDisposable
     private bool _complete;
     private bool _settled;
     private string? _failure;
+
+    // The download the current navigation turned out to be (#1272): named to the agent, never saved.
+    private DownloadStarted? _download;
     private string? _fault;
     private string _title = string.Empty;
     private string _url = string.Empty;
@@ -56,6 +59,11 @@ internal sealed class BrowserSession : IAsyncDisposable
     private string? _clickedLink;
     private FormSubmitted? _submittedForm;
     private NavigationRequested? _requestedNavigation;
+    private NewWindowRequested? _newWindow;
+
+    // A click is waiting for the engine's answer: a new window it asks for is followed (FollowNewWindowAsync); any other
+    // (a timer's window.open, a late one) is declined at once, so the page's window does not wait forever (#1270).
+    private bool _inClick;
     private int? _requestedTraversal;
     private bool _historyLengthChanged;
     private PageText? _pageText;
@@ -67,6 +75,12 @@ internal sealed class BrowserSession : IAsyncDisposable
     private long _treeRequest;
     private AccessibilityTree? _treeAnswer;
     private OptionsSelected? _selectAnswer;
+    private FilePickerRequested? _filePicker;
+
+    // The script dialog the page waits on (#1271): reported by the tool that caused it, answered with handle_dialog; every other
+    // tool fails until then. The history before the running navigation comes back when the page kept its document.
+    private JavaScriptDialogRequested? _dialog;
+    private (HistoryEntry[] Entries, int Index)? _historyBeforeNavigation;
 
     public BrowserSession(IEngineConnection connection, TimeSpan timeout)
     {
@@ -111,6 +125,53 @@ internal sealed class BrowserSession : IAsyncDisposable
             await _connection.SendAsync(new Reload(_page, navigation), cancellationToken);
             return await AwaitLoadAsync(_url, cancellationToken);
         }, cancellationToken);
+
+    /// <summary>
+    /// Answers the open script dialog (#1271): <paramref name="accept"/> is OK (or Leave for a beforeunload question), false
+    /// Cancel (or Stay); <paramref name="text"/> is what an accepted prompt returns (without it its default text). The answer
+    /// says what followed: the navigation a beforeunload let go, the next dialog, a navigation the script asked for.
+    /// </summary>
+    public Task<string> HandleDialogAsync(bool accept, string? text, CancellationToken cancellationToken) =>
+        Serialized(async () =>
+        {
+            JavaScriptDialogRequested dialog;
+            lock (_lock)
+            {
+                dialog = _dialog ?? throw new McpException("No dialog is open.");
+                _dialog = null;
+            }
+
+            await _connection.SendAsync(new JavaScriptDialogClosed(_page, dialog.RequestId, accept, accept ? text : null), cancellationToken);
+            var answered = $"{(accept ? "Accepted" : "Dismissed")} the {DescribeDialog(dialog)}.";
+            if (dialog.Kind == JavaScriptDialogKind.BeforeUnload)
+            {
+                if (accept)
+                {
+                    return $"{answered} {await AwaitLoadAsync(_url, cancellationToken)}";
+                }
+
+                await WaitOrThrowAsync(() => _failure is not null, "the page to stay", cancellationToken);
+                lock (_lock)
+                {
+                    if (_historyBeforeNavigation is { } saved)
+                    {
+                        _history.Clear();
+                        _history.AddRange(saved.Entries);
+                        _historyIndex = saved.Index;
+                    }
+
+                    _failure = null;
+                    _settled = true;
+                }
+
+                await SendHistoryLengthAsync(cancellationToken);
+                return $"{answered} The page stayed: {_url}.";
+            }
+
+            // The page text is answered after the script went on (the engine answers in order).
+            await RequestPageTextAsync(cancellationToken);
+            return await FollowScriptNavigationAsync(cancellationToken) is { } navigated ? $"{answered} {navigated}" : answered;
+        }, cancellationToken, dialogTool: true);
 
     /// <summary>The viewport, or with <paramref name="fullPage"/> the whole document (at most 16384 px tall), as PNG.</summary>
     public Task<byte[]> ScreenshotAsync(bool fullPage, CancellationToken cancellationToken) =>
@@ -247,15 +308,33 @@ internal sealed class BrowserSession : IAsyncDisposable
                 lock (_lock)
                 {
                     _clickedLink = null;
+                    _newWindow = null;
+                    _inClick = true;
                 }
 
-                await _connection.SendAsync(new PerformAccessibilityAction(_page, id, AccessibilityAction.Click), cancellationToken);
-                // The engine handles messages in order, so LinkClicked, if any, comes before this answer.
-                await RequestPageTextAsync(cancellationToken);
                 string? target;
+                try
+                {
+                    await _connection.SendAsync(new PerformAccessibilityAction(_page, id, AccessibilityAction.Click), cancellationToken);
+                    // The engine handles messages in order, so LinkClicked, if any, comes before this answer.
+                    await RequestPageTextAsync(cancellationToken);
+                }
+                finally
+                {
+                    lock (_lock)
+                    {
+                        _inClick = false;
+                    }
+                }
+
                 lock (_lock)
                 {
                     target = _clickedLink;
+                }
+
+                if (await FollowNewWindowAsync(cancellationToken) is { } openedByNode)
+                {
+                    return $"Clicked {Describe(node)}. {openedByNode}";
                 }
 
                 return target is null
@@ -312,6 +391,11 @@ internal sealed class BrowserSession : IAsyncDisposable
             lock (_lock)
             {
                 form = _submittedForm;
+            }
+
+            if (clicked is null && await FollowNewWindowAsync(cancellationToken) is { } opened)
+            {
+                return $"Clicked at {where}. {opened}";
             }
 
             if (clicked is null && form is not null)
@@ -396,6 +480,61 @@ internal sealed class BrowserSession : IAsyncDisposable
     /// <paramref name="values"/> is an option's value or else its label; a single select takes one, a multiple select exactly
     /// the options given. The answer shows the select with its options and their new selection.
     /// </summary>
+    /// <summary>
+    /// Chooses files for the file input <paramref name="nodeRef"/> (#1273): its default action asks for files, the session
+    /// answers the engine's <see cref="FilePickerRequested"/> with <paramref name="paths"/> and waits for the frame that shows them.
+    /// </summary>
+    public Task<string> UploadAsync(int nodeRef, string[] paths, CancellationToken cancellationToken) =>
+        Serialized(async () =>
+        {
+            RequirePage();
+            ArgumentNullException.ThrowIfNull(paths);
+            var node = RequireNode(nodeRef);
+            var files = paths.Select(Path.GetFullPath).ToArray();
+            if (files.FirstOrDefault(file => !File.Exists(file)) is { } missing)
+            {
+                throw new McpException($"The file \"{missing}\" does not exist.");
+            }
+
+            long frame;
+            lock (_lock)
+            {
+                _filePicker = null;
+            }
+
+            await _connection.SendAsync(new PerformAccessibilityAction(_page, nodeRef, AccessibilityAction.Click), cancellationToken);
+            // The engine handles messages in order: a file input has asked for files before it answers this request.
+            await RequestPageTextAsync(cancellationToken);
+            FilePickerRequested? picker;
+            lock (_lock)
+            {
+                picker = _filePicker;
+                frame = _frameId;
+            }
+
+            if (picker is null)
+            {
+                throw new McpException($"{Describe(node)} is not an enabled file input.");
+            }
+
+            if (files.Length > 1 && !picker.Multiple)
+            {
+                await _connection.SendAsync(new FilesChosen(_page, picker.RequestId, []), cancellationToken);
+                throw new McpException($"{Describe(node)} takes only one file.");
+            }
+
+            await _connection.SendAsync(new FilesChosen(_page, picker.RequestId, [.. files.Select(file => new ChosenFile(file))]),
+                cancellationToken);
+            if (files.Length == 0)
+            {
+                return $"Cancelled the file choice of {Describe(node)}.";
+            }
+
+            // The engine reads the files and shows their names: the next frame has them.
+            await WaitOrThrowAsync(() => _frameId > frame, "the chosen files", cancellationToken);
+            return $"Chose {string.Join(", ", files.Select(Path.GetFileName))} for {Describe(node)}.";
+        }, cancellationToken);
+
     public Task<string> SelectOptionAsync(int nodeRef, string[] values, CancellationToken cancellationToken) =>
         Serialized(async () =>
         {
@@ -487,13 +626,29 @@ internal sealed class BrowserSession : IAsyncDisposable
         _gate.Dispose();
     }
 
-    /// <summary>One tool call at a time: the page has one state.</summary>
-    private async Task<T> Serialized<T>(Func<Task<T>> action, CancellationToken cancellationToken)
+    /// <summary>
+    /// One tool call at a time: the page has one state. While a script dialog is open only handle_dialog
+    /// (<paramref name="dialogTool"/>) works; a dialog the call opened ends it with a text that names it.
+    /// </summary>
+    private async Task<T> Serialized<T>(Func<Task<T>> action, CancellationToken cancellationToken, bool dialogTool = false)
     {
         await _gate.WaitAsync(cancellationToken);
         try
         {
+            lock (_lock)
+            {
+                if (!dialogTool && _dialog is { } open)
+                {
+                    throw new McpException($"The page waits for an answer to its {DescribeDialog(open)}. Answer it with handle_dialog first.");
+                }
+            }
+
             return await action();
+        }
+        catch (DialogOpenedException opened)
+        {
+            var report = $"The page opened a {DescribeDialog(opened.Dialog)} and waits for an answer: use handle_dialog(accept, text?).";
+            return typeof(T) == typeof(string) ? (T)(object)report : throw new McpException(report);
         }
         finally
         {
@@ -501,14 +656,34 @@ internal sealed class BrowserSession : IAsyncDisposable
         }
     }
 
+    private static string DescribeDialog(JavaScriptDialogRequested dialog) => dialog.Kind switch
+    {
+        JavaScriptDialogKind.BeforeUnload => $"beforeunload question (leave {dialog.Origin}?)",
+        JavaScriptDialogKind.Prompt => $"prompt \"{dialog.Message}\" (default \"{dialog.DefaultText}\") from {dialog.Origin}",
+        _ => $"{dialog.Kind.ToString().ToLowerInvariant()} \"{dialog.Message}\" from {dialog.Origin}",
+    };
+
+    /// <summary>A script dialog opened while a tool waited for the page.</summary>
+    private sealed class DialogOpenedException(JavaScriptDialogRequested dialog) : Exception("The page opened a dialog.")
+    {
+        public JavaScriptDialogRequested Dialog { get; } = dialog;
+    }
+
     /// <param name="form">A submitted form: the navigation carries its method, body and content type.</param>
     private async Task<string> NavigateCoreAsync(string url, bool addToHistory, CancellationToken cancellationToken,
         FormSubmitted? form = null)
     {
+        lock (_lock)
+        {
+            _historyBeforeNavigation = ([.. _history], _historyIndex);
+        }
+
+        (List<HistoryEntry> Entries, int Index)? before = null;
         if (addToHistory)
         {
             lock (_lock)
             {
+                before = ([.. _history], _historyIndex);
                 _history.RemoveRange(_historyIndex + 1, _history.Count - _historyIndex - 1);
                 _history.Add(new HistoryEntry(url, null, ++_lastDocument));
                 _historyIndex = _history.Count - 1;
@@ -519,8 +694,24 @@ internal sealed class BrowserSession : IAsyncDisposable
 
         var navigation = StartNavigation();
         await _connection.SendAsync(new Navigate(_page, navigation, url, form?.Method, form?.Body, form?.ContentType), cancellationToken);
-        return await AwaitLoadAsync(url, cancellationToken);
+        var loaded = await AwaitLoadAsync(url, cancellationToken);
+        if (loaded.StartsWith(DownloadAnswer, StringComparison.Ordinal) && before is { } previous)
+        {
+            // A download leaves the page and the history as they were.
+            lock (_lock)
+            {
+                _history.Clear();
+                _history.AddRange(previous.Entries);
+                _historyIndex = previous.Index;
+            }
+
+            await SendHistoryLengthAsync(cancellationToken);
+        }
+
+        return loaded;
     }
+
+    private const string DownloadAnswer = "The URL is a download";
 
     /// <summary>
     /// Moves <paramref name="delta"/> entries through the history: to an entry of the shown document with PopState (nothing
@@ -624,6 +815,7 @@ internal sealed class BrowserSession : IAsyncDisposable
             _complete = false;
             _settled = false;
             _failure = null;
+            _download = null;
             return _navigation;
         }
     }
@@ -634,6 +826,13 @@ internal sealed class BrowserSession : IAsyncDisposable
         await WaitOrThrowAsync(() => _settled, $"{url} to load", cancellationToken);
         lock (_lock)
         {
+            if (_download is { } download)
+            {
+                var size = download.TotalBytes is { } total ? $", {total} bytes" : string.Empty;
+                return $"{DownloadAnswer}: the file \"{download.SuggestedFileName}\" ({download.MimeType}{size}). It was not saved; "
+                    + $"the page stays on {_url}.";
+            }
+
             if (_failure is { } failure)
             {
                 throw new McpException($"Navigation to {url} failed: {failure} The engine's error page is shown.");
@@ -743,16 +942,59 @@ internal sealed class BrowserSession : IAsyncDisposable
 
     private static string Quote(string text) => "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
 
+    /// <summary>
+    /// A click that opened a new window (#1270, a target=_blank link, window.open): the session has one page, so the window is
+    /// declined in the engine (the opener sees it closed) and the page itself goes to the window's URL as a new history entry.
+    /// Null when the click opened none.
+    /// </summary>
+    private async Task<string?> FollowNewWindowAsync(CancellationToken cancellationToken)
+    {
+        NewWindowRequested? request;
+        lock (_lock)
+        {
+            request = _newWindow;
+            _newWindow = null;
+        }
+
+        if (request is null)
+        {
+            return null;
+        }
+
+        await _connection.SendAsync(new DeclineNewWindow(_page, request.RequestId), cancellationToken);
+        var form = request.Method is { } method ? new FormSubmitted(_page, request.Url, method, request.Body, request.ContentType) : null;
+        return "It opens a new window; this browser has one page, so the page went to the new window's address instead. "
+            + await NavigateCoreAsync(request.Url, addToHistory: true, cancellationToken, form);
+    }
+
     /// <summary>Move, press and release the left button; returns the link the engine reported, if any.</summary>
     private async Task<string?> ClickPointAsync(float x, float y, CancellationToken cancellationToken)
     {
         lock (_lock)
         {
+            _newWindow = null;
             _clickedLink = null;
             _submittedForm = null;
             _requestedNavigation = null;
             _requestedTraversal = null;
+            _inClick = true;
         }
+
+        try
+        {
+            return await PressAsync(x, y, cancellationToken);
+        }
+        finally
+        {
+            lock (_lock)
+            {
+                _inClick = false;
+            }
+        }
+    }
+
+    private async Task<string?> PressAsync(float x, float y, CancellationToken cancellationToken)
+    {
 
         var time = Environment.TickCount64;
         await _connection.SendAsync(new PointerInput(_page, PointerAction.Move, x, y, MouseButton.None, MouseButtons.None,
@@ -833,6 +1075,12 @@ internal sealed class BrowserSession : IAsyncDisposable
                     throw new McpException($"The engine failed: {fault}");
                 }
 
+                if (_dialog is { } dialog)
+                {
+                    // The page waits for the dialog: nothing else happens until handle_dialog answers it.
+                    throw new DialogOpenedException(dialog);
+                }
+
                 if (condition())
                 {
                     return;
@@ -856,12 +1104,21 @@ internal sealed class BrowserSession : IAsyncDisposable
     {
         await foreach (var message in _connection.ReadMessagesAsync(_stop.Token))
         {
+            bool decline;
             lock (_lock)
             {
                 Apply(message);
+                decline = message is NewWindowRequested request && _newWindow != request;
                 var changed = _changed;
                 _changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 changed.TrySetResult();
+            }
+
+            if (decline)
+            {
+                // A new window outside a click: this browser has one page and nobody follows it.
+                var request = (NewWindowRequested)message;
+                await _connection.SendAsync(new DeclineNewWindow(request.Page, request.RequestId), _stop.Token);
             }
 
             if (message is FrameReady frame)
@@ -878,6 +1135,16 @@ internal sealed class BrowserSession : IAsyncDisposable
             case NavigationCommitted committed when committed.Navigation == _navigation:
                 _url = committed.Url;
                 _status = committed.HttpStatus;
+                break;
+
+            case DownloadStarted download:
+                // The MCP server names a download and does not save it (#1272).
+                _download = download;
+                _ = _connection.SendAsync(new CancelDownload(_page, download.Download)).AsTask();
+                break;
+
+            case NavigationFailed { Error: NavigationError.Download } failed when failed.Navigation == _navigation:
+                _settled = true;
                 break;
 
             case NavigationFailed failed when failed.Navigation == _navigation:
@@ -923,6 +1190,10 @@ internal sealed class BrowserSession : IAsyncDisposable
                 _submittedForm = form;
                 break;
 
+            case NewWindowRequested request when _inClick && _newWindow is null:
+                _newWindow = request;
+                break;
+
             case NavigationRequested requested:
                 _requestedNavigation = requested;
                 break;
@@ -963,6 +1234,10 @@ internal sealed class BrowserSession : IAsyncDisposable
                 _selectAnswer = selected;
                 break;
 
+            case FilePickerRequested picker:
+                _filePicker = picker;
+                break;
+
             case AccessibilityTreeChanged changed when _tree is not null:
                 foreach (var id in changed.Removed)
                 {
@@ -978,6 +1253,10 @@ internal sealed class BrowserSession : IAsyncDisposable
 
             case EngineFault fault:
                 _fault = fault.Message;
+                break;
+
+            case JavaScriptDialogRequested dialog:
+                _dialog = dialog;
                 break;
         }
     }

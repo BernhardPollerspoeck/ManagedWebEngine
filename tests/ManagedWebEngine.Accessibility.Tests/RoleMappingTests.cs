@@ -7,6 +7,8 @@ public sealed class RoleMappingTests
     [InlineData("<a id=t href=x>a</a>", "link")]
     [InlineData("<a id=t>a</a>", null)]
     [InlineData("<button id=t>b</button>", "button")]
+    [InlineData("<svg id=t><circle r=1 /></svg>", "img")]
+    [InlineData("<svg><g id=t></g></svg>", null)]
     [InlineData("<h3 id=t>h</h3>", "heading")]
     [InlineData("<input id=t type=checkbox>", "checkbox")]
     [InlineData("<input id=t type=radio>", "radio")]

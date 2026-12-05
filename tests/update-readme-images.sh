@@ -22,6 +22,7 @@ gallery=(
   "backgrounds/gradient-hero.html|gradients.png|--width 1024 --height 100 --scale 2 --full-page"
   "shadows/cards-button-heading.html|shadows.png|--width 1024 --height 100 --scale 2 --full-page"
   "svg-images/svg-images.html|svg-images.png|--width 1024 --height 100 --scale 2 --full-page"
+  "svg-images/inline-svg.html|inline-svg.png|--width 1024 --height 100 --scale 2 --full-page"
   "transforms/transforms.html|transforms.png|--width 1024 --height 100 --scale 2 --full-page"
   "bidi/mixed.html|bidi.png|--width 680 --height 100 --scale 2 --full-page"
   "grid/spanning-items.html|grid.png|--width 1024 --height 100 --scale 2 --full-page"
@@ -29,6 +30,7 @@ gallery=(
   "webgpu/cube.html|webgpu.png|--width 1024 --height 100 --scale 2 --full-page"
   "effects/clip-and-mask.html|clip-and-mask.png|--width 1024 --height 100 --scale 2 --full-page"
   "transforms/3d.html|transforms-3d.png|--width 1024 --height 100 --scale 2 --full-page"
+  "multicol/article.html|multicol.png|--width 1024 --height 100 --scale 2 --full-page"
 )
 
 failed=0

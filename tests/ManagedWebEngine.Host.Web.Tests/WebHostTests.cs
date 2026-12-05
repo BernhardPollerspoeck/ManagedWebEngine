@@ -31,6 +31,27 @@ public sealed class WebHostTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_prompt_arrives_as_a_dialog_message_and_the_clients_answer_goes_back_to_the_page()
+    {
+        await using var client = await WebHostClient.ConnectAsync(_server.Port);
+
+        // The page asks after its load and then waits: no frame follows until the answer, so only the dialog is awaited.
+        await client.SendAsync(new System.Text.Json.Nodes.JsonObject { ["type"] = "navigate", ["url"] = Page("dialog.html") });
+
+        var dialog = (await client.WaitForTypeAsync("dialog")).Message;
+        Assert.Equal("prompt", dialog["kind"]!.GetValue<string>());
+        Assert.Equal("Your name?", dialog["message"]!.GetValue<string>());
+        Assert.Equal("Ann", dialog["defaultText"]!.GetValue<string>());
+        await client.SendAsync(new System.Text.Json.Nodes.JsonObject
+        {
+            ["type"] = "dialog", ["id"] = dialog["id"]!.GetValue<long>(), ["accept"] = true, ["text"] = "Bob",
+        });
+
+        var line = await client.WaitAsync(m => m.Type == "console" && m.Message["text"]!.GetValue<string>() == "Name Bob", what: "console Name Bob");
+        Assert.NotNull(line);
+    }
+
+    [Fact]
     public async Task The_title_arrives()
     {
         await using var client = await WebHostClient.ConnectAsync(_server.Port);
@@ -39,6 +60,37 @@ public sealed class WebHostTests : IAsyncLifetime
 
         var title = await client.WaitAsync(m => m.Type == "title" && m.Message["title"]!.GetValue<string>() == "Probe", what: "title Probe");
         Assert.NotNull(title);
+    }
+
+    [Fact]
+    public async Task A_file_input_asks_the_client_whose_upload_fills_it_and_a_cancel_leaves_it_empty()
+    {
+        await using var client = await WebHostClient.ConnectAsync(_server.Port);
+        await client.NavigateAsync(Page("file.html"));
+
+        await client.SendAsync(Pointer("down", 30, 18));
+        await client.SendAsync(Pointer("up", 30, 18));
+        var picker = (await client.WaitForTypeAsync("filepicker")).Message;
+        Assert.Equal(".txt", picker["accept"]!.GetValue<string>());
+        Assert.False(picker["multiple"]!.GetValue<bool>());
+
+        using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{_server.Port}") };
+        using var form = new MultipartFormDataContent { { new ByteArrayContent("uploaded text"u8.ToArray()), "files", "note.txt" } };
+        var response = await http.PostAsync(picker["upload"]!.GetValue<string>(), form, TestContext.Current.CancellationToken);
+        Assert.Equal(System.Net.HttpStatusCode.NoContent, response.StatusCode);
+        await client.WaitAsync(m => m.Type == "console" && m.Message["text"]!.GetValue<string>() == "chosen note.txt uploaded text",
+            what: "the page's line for the uploaded file");
+
+        // The token is used up; a second request is cancelled by the client.
+        using var again = new MultipartFormDataContent { { new ByteArrayContent([1]), "files", "x.txt" } };
+        Assert.Equal(System.Net.HttpStatusCode.NotFound,
+            (await http.PostAsync(picker["upload"]!.GetValue<string>(), again, TestContext.Current.CancellationToken)).StatusCode);
+        var count = client.Count;
+        await client.SendAsync(Pointer("down", 30, 18));
+        await client.SendAsync(Pointer("up", 30, 18));
+        await client.WaitForTypeAsync("filepicker", count);
+        await client.SendAsync("files-cancel");
+        await client.WaitAsync(m => m.Type == "console" && m.Message["text"]!.GetValue<string>() == "cancelled", count, "the cancel line");
     }
 
     [Fact]
@@ -129,6 +181,43 @@ public sealed class WebHostTests : IAsyncLifetime
 
         var forward = await client.AwaitLoadAsync(() => client.SendAsync("forward"));
         PngReader.Read(forward.Png!).AssertColor(200, 200, 0, 255, 0);
+    }
+
+    [Fact]
+    public async Task A_popup_becomes_a_second_page_of_the_session_and_closes_itself()
+    {
+        await using var client = await WebHostClient.ConnectAsync(_server.Port);
+        var opener = await client.NavigateAsync(Page("opener.html"));
+        PngReader.Read(opener.Png!).AssertColor(50, 50, 255, 0, 0);
+        var start = client.Count;
+
+        // A target=_blank link: a second page, shown at once, with its own frame.
+        await client.SendAsync(Pointer("down", 100, 100));
+        await client.SendAsync(Pointer("up", 100, 100));
+        var pages = await client.WaitAsync(m => m.Type == "pages" && m.Message["pages"]!.AsArray().Count == 2, start);
+        var root = pages.Message["pages"]![0]!["page"]!.GetValue<int>();
+        var popup = pages.Message["pages"]![1]!["page"]!.GetValue<int>();
+        Assert.Equal(popup, pages.Message["shown"]!.GetValue<int>());
+        var popupFrame = await client.WaitAsync(m => m.Type == "frame" && PngReader.Read(m.Png!).Pixel(50, 50) == (0, 0, 255, 255), pages.Index);
+        Assert.Equal(2, _server.PageCount);
+
+        // The switcher shows the first page again (its last frame), and the popup.
+        var before = client.Count;
+        await client.SendAsync(new JsonObject { ["type"] = "switch", ["page"] = root });
+        await client.WaitAsync(m => m.Type == "frame" && PngReader.Read(m.Png!).Pixel(50, 50) == (255, 0, 0, 255), before);
+        before = client.Count;
+        await client.SendAsync(new JsonObject { ["type"] = "switch", ["page"] = popup });
+        await client.WaitAsync(m => m.Type == "frame" && PngReader.Read(m.Png!).Pixel(50, 50) == (0, 0, 255, 255), before);
+
+        // A click makes the popup call window.close(): its page closes and the client shows the first page.
+        before = client.Count;
+        await client.SendAsync(Pointer("down", 100, 100));
+        await client.SendAsync(Pointer("up", 100, 100));
+        var closed = await client.WaitAsync(m => m.Type == "pages" && m.Message["pages"]!.AsArray().Count == 1, before);
+        Assert.Equal(root, closed.Message["shown"]!.GetValue<int>());
+        await client.WaitAsync(m => m.Type == "frame" && PngReader.Read(m.Png!).Pixel(50, 50) == (255, 0, 0, 255), closed.Index);
+        Assert.Equal(1, _server.PageCount);
+        Assert.True(popupFrame.Index > pages.Index);
     }
 
     [Fact]
@@ -277,4 +366,22 @@ public sealed class WebHostTests : IAsyncLifetime
         ["type"] = "pointer", ["action"] = action, ["x"] = x, ["y"] = y, ["button"] = 0, ["buttons"] = action == "down" ? 1 : 0,
         ["modifiers"] = 0,
     };
+
+    [Fact]
+    public async Task A_download_is_collected_by_the_server_and_handed_whole_to_the_browser_while_the_page_stays()
+    {
+        await using var client = await WebHostClient.ConnectAsync(_server.Port);
+        await client.NavigateAsync(Page("probe.html"));
+        var start = client.Count;
+        var bytes = Enumerable.Range(0, 100_000).Select(i => (byte)i).ToArray();
+
+        await client.SendAsync(new JsonObject { ["type"] = "navigate", ["url"] = "data:application/zip;base64," + Convert.ToBase64String(bytes) });
+        var download = await client.WaitForTypeAsync("download", start);
+        var history = await client.WaitAsync(m => m.Type == "history" && m.Message["url"]!.GetValue<string>() == Page("probe.html"), start,
+            "the history back on the page");
+
+        Assert.Equal(("download", "application/zip"), (download.Message["name"]!.GetValue<string>(), download.Message["mime"]!.GetValue<string>()));
+        Assert.Equal(bytes, download.Png);
+        Assert.False(history.Message["canBack"]!.GetValue<bool>());
+    }
 }

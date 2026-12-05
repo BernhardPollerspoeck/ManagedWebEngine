@@ -306,12 +306,16 @@ public sealed class TextSelectionTests
         }
 
         /// <param name="http">The transport of the page's http requests (default: none); <paramref name="url"/> opens a URL instead of the HTML.</param>
-        public static async Task<Session> OpenAsync(string html, IHttpTransport? http = null, string? url = null)
+        /// <param name="script">The script engine of the page (default: none).</param>
+        /// <param name="scripts">Runs the page's scripts with Jint (instead of <paramref name="script"/>).</param>
+        public static async Task<Session> OpenAsync(string html, IHttpTransport? http = null, string? url = null,
+            ManagedWebEngine.Script.IScriptEngine? script = null, bool scripts = false)
         {
             var fonts = new HarfBuzzFontSystem(useSystemFonts: false);
             var services = Fakes.Services() with
             {
                 Http = http ?? Fakes.Services().Http,
+                Script = script ?? Fakes.Services().Script,
                 Html = new AngleSharpHtmlParser(),
                 CssParser = new AngleSharpCssParser(),
                 StyleEngine = parser => new AngleSharpStyleEngine(parser),
@@ -326,6 +330,11 @@ public sealed class TextSelectionTests
                 Paint = new SkiaPaintBackend(),
                 Compositor = new LayerCompositor(new SkiaPaintBackend()),
             };
+            if (scripts)
+            {
+                services = services with { Script = new ManagedWebEngine.Script.Jint.JintScriptEngine() };
+            }
+
             var session = new Session(InProcessEngine.Start(services));
             await session.SendAsync(new CreatePage(Page, Width, Height, 1));
             await session.SendAsync(new Navigate(Page, new NavigationId(1), url ?? "data:text/html," + Uri.EscapeDataString(html)));

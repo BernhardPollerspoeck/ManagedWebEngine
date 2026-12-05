@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html>
+<head><title>File</title></head>
+<body style="margin:0">
+<input type="file" id="file" accept=".txt" style="position:absolute;left:10px;top:10px">
+<script>
+  const input = document.getElementById('file');
+  input.addEventListener('cancel', () => console.log('cancelled'));
+  input.addEventListener('change', () => {
+    const reader = new FileReader();
+    reader.onload = () => console.log(`chosen ${input.files[0].name} ${reader.result}`);
+    reader.readAsText(input.files[0]);
+  });
+</script>
+</body>
+</html>

@@ -19,6 +19,10 @@ public sealed class BrowserToolsTests : IAsyncLifetime
     private static readonly string SecondPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "second.html")).AbsoluteUri;
     private static readonly string HistoryPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "history.html")).AbsoluteUri;
     private static readonly string SelectPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "select.html")).AbsoluteUri;
+    private static readonly string PopupPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "popup.html")).AbsoluteUri;
+    private static readonly string TimerPopupPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "timer-popup.html")).AbsoluteUri;
+    private static readonly string DialogPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "dialog.html")).AbsoluteUri;
+    private static readonly string UploadPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "upload.html")).AbsoluteUri;
     private static readonly string FormPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "form.html")).AbsoluteUri;
 
     private readonly CancellationTokenSource _stop = new();
@@ -65,7 +69,7 @@ public sealed class BrowserToolsTests : IAsyncLifetime
     {
         var tools = await _client.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken);
 
-        Assert.Equal(["back", "click", "focus", "forward", "navigate", "read_page", "read_tree", "reload", "screenshot", "scroll", "select_option", "type"],
+        Assert.Equal(["back", "click", "focus", "forward", "handle_dialog", "navigate", "read_page", "read_tree", "reload", "screenshot", "scroll", "select_option", "type", "upload"],
             tools.Select(t => t.Name).Order());
     }
 
@@ -76,6 +80,17 @@ public sealed class BrowserToolsTests : IAsyncLifetime
 
         Assert.Contains("title \"First page\"", text);
         Assert.Contains(FirstPage, text);
+    }
+
+    [Fact]
+    public async Task Navigate_to_a_download_names_the_file_does_not_save_it_and_stays_on_the_page()
+    {
+        await CallTextAsync("navigate", new() { ["url"] = FirstPage });
+
+        var text = await CallTextAsync("navigate", new() { ["url"] = "data:application/zip;base64,UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==" });
+
+        Assert.StartsWith("The URL is a download: the file \"download\" (application/zip, 22 bytes). It was not saved;", text);
+        Assert.Contains("title \"First page\"", await CallTextAsync("reload"));
     }
 
     [Fact]
@@ -124,6 +139,35 @@ public sealed class BrowserToolsTests : IAsyncLifetime
         var forward = await CallTextAsync("forward");
         Assert.Contains("same document (popstate)", forward);
         Assert.Contains("Title: pop {\"n\":1} ?pushed", await CallTextAsync("read_page"));
+    }
+
+    [Fact]
+    public async Task A_click_that_opens_a_new_window_navigates_the_page_to_it_and_says_so()
+    {
+        await CallTextAsync("navigate", new() { ["url"] = PopupPage });
+
+        var clicked = await CallTextAsync("click", new() { ["x"] = 50, ["y"] = 50 });
+
+        Assert.Contains("opens a new window", clicked);
+        Assert.Contains("title \"Second page\"", clicked);
+        Assert.Contains("title \"Popup opener\"", await CallTextAsync("back"));
+    }
+
+    [Fact]
+    public async Task A_new_window_a_timer_asks_for_after_the_click_is_declined()
+    {
+        await CallTextAsync("navigate", new() { ["url"] = TimerPopupPage });
+        await CallTextAsync("click", new() { ["x"] = 50, ["y"] = 50 });
+
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        string page;
+        while (!(page = await CallTextAsync("read_page")).Contains("Title: Declined") && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
+
+        Assert.Contains("Title: Declined", page);
+        Assert.Contains("URL: " + TimerPopupPage, page);
     }
 
     [Fact]
@@ -200,6 +244,51 @@ public sealed class BrowserToolsTests : IAsyncLifetime
         var notFocusable = await CallAsync("focus", new() { ["ref"] = heading });
         Assert.True(notFocusable.IsError);
         Assert.Contains("cannot take the focus", TextOf(notFocusable));
+    }
+
+    [Fact]
+    public async Task Upload_chooses_a_file_for_a_file_input_and_the_page_reads_it()
+    {
+        var folder = Directory.CreateTempSubdirectory("mwe-mcp-upload-").FullName;
+        try
+        {
+            var path = Path.Combine(folder, "report.txt");
+            await File.WriteAllTextAsync(path, "42", TestContext.Current.CancellationToken);
+            await CallTextAsync("navigate", new() { ["url"] = UploadPage });
+            var tree = await CallTextAsync("read_tree");
+            var doc = RefOf(tree, "button \"Document\"");
+            var heading = RefOf(tree, "heading \"Upload\"");
+
+            var answer = await CallTextAsync("upload", new() { ["ref"] = doc, ["paths"] = new[] { path } });
+
+            Assert.StartsWith("Chose report.txt for", answer);
+            await WaitForTitleAsync("change report.txt 42");
+            var notAnInput = await CallAsync("upload", new() { ["ref"] = heading, ["paths"] = new[] { path } });
+            Assert.True(notAnInput.IsError);
+            var missing = await CallAsync("upload", new() { ["ref"] = doc, ["paths"] = new[] { Path.Combine(folder, "none.txt") } });
+            Assert.True(missing.IsError);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    private async Task WaitForTitleAsync(string title)
+    {
+        var page = string.Empty;
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            page = await CallTextAsync("read_page");
+            if (page.Contains("Title: " + title, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
+
+        Assert.Fail($"The page's title never became \"{title}\": {page}");
     }
 
     [Fact]
@@ -361,6 +450,43 @@ public sealed class BrowserToolsTests : IAsyncLifetime
 
     private async Task<CallToolResult> CallAsync(string tool, Dictionary<string, object?>? arguments = null) =>
         await _client.CallToolAsync(tool, arguments, cancellationToken: TestContext.Current.CancellationToken);
+
+    [Fact]
+    public async Task A_prompt_is_reported_blocks_other_tools_and_handle_dialog_answers_it()
+    {
+        await CallTextAsync("navigate", new() { ["url"] = DialogPage });
+
+        var clicked = await CallTextAsync("click", new() { ["x"] = 100f, ["y"] = 30f });
+        Assert.Contains("opened a prompt \"Your name?\" (default \"Ann\")", clicked);
+
+        var blocked = await CallAsync("read_page");
+        Assert.True(blocked.IsError);
+        Assert.Contains("waits for an answer to its prompt \"Your name?\"", TextOf(blocked));
+
+        Assert.Contains("Accepted the prompt", await CallTextAsync("handle_dialog", new() { ["accept"] = true, ["text"] = "Bob" }));
+        Assert.Contains("Hello Bob", await CallTextAsync("read_page"));
+
+        var none = await CallAsync("handle_dialog", new() { ["accept"] = true });
+        Assert.True(none.IsError);
+        Assert.Contains("No dialog is open.", TextOf(none));
+    }
+
+    [Fact]
+    public async Task Beforeunload_asks_through_handle_dialog_and_stay_keeps_the_page()
+    {
+        await CallTextAsync("navigate", new() { ["url"] = DialogPage });
+        await CallTextAsync("click", new() { ["x"] = 100f, ["y"] = 30f });
+        await CallTextAsync("handle_dialog", new() { ["accept"] = false });
+
+        Assert.Contains("beforeunload question", await CallTextAsync("navigate", new() { ["url"] = FirstPage }));
+        Assert.Contains("The page stayed", await CallTextAsync("handle_dialog", new() { ["accept"] = false }));
+        Assert.Contains("Title: Dialog page", await CallTextAsync("read_page"));
+        var back = await CallAsync("back");
+        Assert.True(back.IsError, "The page that stayed leaves no history entry behind.");
+
+        Assert.Contains("beforeunload question", await CallTextAsync("navigate", new() { ["url"] = FirstPage }));
+        Assert.Contains("title \"First page\"", await CallTextAsync("handle_dialog", new() { ["accept"] = true }));
+    }
 
     private async Task<string> CallTextAsync(string tool, Dictionary<string, object?>? arguments = null)
     {

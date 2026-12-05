@@ -43,6 +43,24 @@ internal sealed class NetworkBindings
         native.Set("decode", Function("decode", Decode));
         native.Set("openWebSocket", Function("openWebSocket", OpenWebSocket));
         native.Set("openStream", Function("openStream", OpenStream));
+        native.Set("createBlobUrl", Function("createBlobUrl", (_, args) =>
+        {
+            try
+            {
+                return _host.CreateBlobUrl(FromBinary(TypeConverter.ToString(args[0])), TypeConverter.ToString(args[1]));
+            }
+            catch (NotSupportedException)
+            {
+                return JsValue.Null;
+            }
+        }));
+        native.Set("revokeObjectURL", Function("revokeObjectURL", (_, args) =>
+        {
+            _host.RevokeObjectUrl(TypeConverter.ToString(args[0]));
+            return JsValue.Undefined;
+        }));
+        native.Set("inputFiles", Function("inputFiles", InputFiles));
+        native.Set("setInputFiles", Function("setInputFiles", SetInputFiles));
         var install = engine.Evaluate(Prepared);
         engine.Call(install, native);
     }
@@ -299,6 +317,53 @@ internal sealed class NetworkBindings
         return builder?.ToString() ?? text;
     }
 
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IReadOnlyList<Dom.SelectedFile>, object> FileListStamps = [];
+    private static long _lastFileListStamp;
+
+    /// <summary>
+    /// inputFiles(input, stamp): the files chosen for a file input (#1273) as [stamp, [[name, type, lastModified, bytes,
+    /// relativePath], ...]], or null when the input's files are still those of <c>stamp</c>, so its FileList stays the same
+    /// object until the choice changes.
+    /// </summary>
+    private JsValue InputFiles(JsValue thisValue, JsValue[] args)
+    {
+        if (args.Length == 0 || args[0] is not NodeWrapper { Node: Dom.Element input })
+        {
+            return JsValue.Null;
+        }
+
+        IReadOnlyList<Dom.SelectedFile> files = input.FormState?.Files ?? [];
+        var stamp = files.Count == 0 ? 0L : (long)FileListStamps.GetValue(files, _ => Interlocked.Increment(ref _lastFileListStamp));
+        if (args.Length > 1 && args[1].IsNumber() && (long)args[1].AsNumber() == stamp)
+        {
+            return JsValue.Null;
+        }
+
+        var entries = files.Select(file => (JsValue)new JsArray(_engine,
+            [file.Name, file.Type, file.LastModified, Binary(file.Bytes), file.RelativePath])).ToArray();
+        return new JsArray(_engine, [stamp, new JsArray(_engine, entries)]);
+    }
+
+    /// <summary>setInputFiles(input, [[name, type, lastModified, bytes, relativePath], ...]): the files of a FileList a script assigned.</summary>
+    private JsValue SetInputFiles(JsValue thisValue, JsValue[] args)
+    {
+        if (args.Length < 2 || args[0] is not NodeWrapper { Node: Dom.Element input } || args[1] is not JsArray entries)
+        {
+            return JsValue.Undefined;
+        }
+
+        var files = new List<Dom.SelectedFile>();
+        foreach (var entry in entries)
+        {
+            var file = (JsArray)entry;
+            files.Add(new Dom.SelectedFile(TypeConverter.ToString(file[0]), TypeConverter.ToString(file[1]), (long)TypeConverter.ToNumber(file[2]),
+                FromBinary(TypeConverter.ToString(file[3])), TypeConverter.ToString(file[4])));
+        }
+
+        input.GetOrCreateFormState(string.Empty).Files = files;
+        return JsValue.Undefined;
+    }
+
     private static string Binary(byte[] bytes) => Encoding.Latin1.GetString(bytes);
 
     private static byte[] FromBinary(string text)
@@ -432,6 +497,27 @@ internal sealed class NetworkBindings
             text() { return Promise.resolve(decodeUtf8(blobBytes.get(this))); }
             arrayBuffer() { return Promise.resolve(blobBytes.get(this).slice().buffer); }
             bytes() { return Promise.resolve(blobBytes.get(this).slice()); }
+            stream() { return typeof g.ReadableStream === 'function' ? new g.ReadableStream({ start: (c) => { c.enqueue(blobBytes.get(this).slice()); c.close(); } }) : new BlobStream(blobBytes.get(this).slice()); }
+          }
+          // The stream of Blob.stream() where the realm has no ReadableStream (#1273): one chunk of the blob's bytes, read
+          // through a default reader.
+          class BlobStream {
+            constructor(bytes) { state.set(this, { bytes, locked: false }); }
+            get locked() { return S(this).locked; }
+            getReader() {
+              const s = S(this);
+              if (s.locked) throw new TypeError("Failed to execute 'getReader' on 'ReadableStream': ReadableStreamDefaultReader constructor can only accept readable streams that are not yet locked to a reader");
+              s.locked = true;
+              const stream = this;
+              return {
+                read() { const chunk = S(stream).bytes; S(stream).bytes = null; return Promise.resolve(chunk && chunk.length ? { value: chunk, done: false } : { value: undefined, done: true }); },
+                releaseLock() { S(stream).locked = false; },
+                cancel() { S(stream).bytes = null; return Promise.resolve(); },
+                get closed() { return Promise.resolve(); },
+              };
+            }
+            cancel() { S(this).bytes = null; return Promise.resolve(); }
+            async *[Symbol.asyncIterator]() { const reader = this.getReader(); for (;;) { const { value, done } = await reader.read(); if (done) return; yield value; } }
           }
           class File extends Blob {
             constructor(parts, name, options = {}) {
@@ -562,6 +648,18 @@ internal sealed class NetworkBindings
               setHref(this, href, false);
             }
             static canParse(url, base = undefined) { try { new URL(url, base); return true; } catch { return false; } }
+            // URL.createObjectURL(blob) and URL.revokeObjectURL(url) (#1272): a blob: URL of the document's or worker's store.
+            static createObjectURL(obj) {
+              if (arguments.length < 1) throw new TypeError("Failed to execute 'createObjectURL' on 'URL': 1 argument required, but only 0 present.");
+              if (!(obj instanceof Blob)) throw new TypeError("Failed to execute 'createObjectURL' on 'URL': Overload resolution failed.");
+              const url = native.createBlobUrl(bytesToBin(blobBytes.get(obj)), obj.type);
+              if (url === null) throw new DOMException("Failed to execute 'createObjectURL' on 'URL': Object URLs are not available.", 'NotSupportedError');
+              return url;
+            }
+            static revokeObjectURL(url) {
+              if (arguments.length < 1) throw new TypeError("Failed to execute 'revokeObjectURL' on 'URL': 1 argument required, but only 0 present.");
+              native.revokeObjectURL(String(url));
+            }
             static parse(url, base = undefined) { try { return new URL(url, base); } catch { return null; } }
             get href() { return S(this).href; }
             set href(value) { if (!setHref(this, String(value), true)) throw new TypeError(`Failed to set the 'href' property on 'URL': Invalid URL`); }
@@ -630,7 +728,13 @@ internal sealed class NetworkBindings
                   const name = control.getAttribute('name');
                   const type = (control.getAttribute('type') || '').toLowerCase();
                   if (!name || control.hasAttribute('disabled') || control.closest('fieldset[disabled]')) continue;
-                  if (['submit', 'button', 'reset', 'image', 'file'].includes(type)) continue;
+                  if (['submit', 'button', 'reset', 'image'].includes(type)) continue;
+                  if (type === 'file') {
+                    const files = control.files;
+                    if (!files || files.length === 0) list.push([name, new File([], '', { type: 'application/octet-stream' })]);
+                    else for (const file of files) list.push([name, file]);
+                    continue;
+                  }
                   if ((type === 'checkbox' || type === 'radio') && !control.checked) continue;
                   if (control.localName === 'select') {
                     for (const option of control.querySelectorAll('option')) {
@@ -1396,15 +1500,165 @@ internal sealed class NetworkBindings
             Object.defineProperty(EventSource.prototype, name, { value, enumerable: true });
           }
 
+          // FileList and HTMLInputElement.files (#1273): the files Core read for a file input, as File objects; the list stays
+          // the same object until the choice changes.
+          class FileList {
+            constructor() { throw new TypeError('Illegal constructor'); }
+            get length() { return S(this).files.length; }
+            item(index) { const files = S(this).files; index = Number(index) >>> 0; return index < files.length ? files[index] : null; }
+            [Symbol.iterator]() { return S(this).files[Symbol.iterator](); }
+          }
+          function fileList(files) {
+            const list = Object.create(FileList.prototype);
+            state.set(list, { files });
+            files.forEach((file, index) => Object.defineProperty(list, index, { value: file, enumerable: true }));
+            return list;
+          }
+          const inputLists = new WeakMap();
+          if (typeof g.HTMLInputElement === 'function') {
+            Object.defineProperty(g.HTMLInputElement.prototype, 'files', {
+              get() {
+                if (String(this.type).toLowerCase() !== 'file') return null;
+                const cached = inputLists.get(this);
+                const fresh = native.inputFiles(this, cached ? cached.stamp : -1);
+                if (fresh === null && cached) return cached.list;
+                const files = (fresh ? fresh[1] : []).map(([name, type, lastModified, bin, relativePath]) => {
+                  const file = new File([binToBytes(bin)], name, { type, lastModified });
+                  S(file).relativePath = relativePath;
+                  return file;
+                });
+                const list = fileList(files);
+                inputLists.set(this, { stamp: fresh ? fresh[0] : 0, list });
+                return list;
+              },
+              set(value) {
+                // HTML: setting files to a FileList (e.g. of a DataTransfer) replaces the chosen files; null is ignored.
+                if (String(this.type).toLowerCase() !== 'file' || value === null) return;
+                if (!(value instanceof FileList)) throw new TypeError("Failed to set the 'files' property on 'HTMLInputElement': The provided value is not of type 'FileList'.");
+                native.setInputFiles(this, S(value).files.map((file) => [file.name, file.type, file.lastModified, bytesToBin(blobBytes.get(file)), file.webkitRelativePath]));
+              },
+              enumerable: true, configurable: true,
+            });
+          }
+          // DataTransfer as far as files go (#1273): items.add(file) and files, for scripts that assign files to an input.
+          class DataTransferItemList {
+            constructor() { throw new TypeError('Illegal constructor'); }
+            get length() { return S(this).files.length; }
+            add(data, type = undefined) {
+              if (!(data instanceof File)) throw new TypeError("Failed to execute 'add' on 'DataTransferItemList': only files are supported.");
+              S(this).files.push(data);
+              return null;
+            }
+            clear() { S(this).files.length = 0; }
+          }
+          class DataTransfer {
+            constructor() {
+              const files = [];
+              const items = Object.create(DataTransferItemList.prototype);
+              state.set(items, { files });
+              state.set(this, { files, items });
+            }
+            get items() { return S(this).items; }
+            get files() { return fileList(S(this).files.slice()); }
+            get types() { return S(this).files.length ? ['Files'] : []; }
+          }
+          Object.defineProperty(File.prototype, 'webkitRelativePath', { get() { return S(this).relativePath || ''; }, enumerable: true, configurable: true });
+
+          // FileReader (File API 6): reads a Blob in memory, the events in later tasks as the specification orders them.
+          const later = g.setTimeout.bind(g);
+          const FILE_READER_STATES = { EMPTY: 0, LOADING: 1, DONE: 2 };
+          const BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+          function base64(bytes) {
+            let out = '';
+            for (let i = 0; i < bytes.length; i += 3) {
+              const n = (bytes[i] << 16) | ((bytes[i + 1] || 0) << 8) | (bytes[i + 2] || 0);
+              out += BASE64[(n >> 18) & 63] + BASE64[(n >> 12) & 63] + (i + 1 < bytes.length ? BASE64[(n >> 6) & 63] : '=') + (i + 2 < bytes.length ? BASE64[n & 63] : '=');
+            }
+            return out;
+          }
+          // atob and btoa (HTML 8.3): forgiving base64 over Latin-1 strings.
+          function atob(data) {
+            let text = String(data).replace(/[\t\n\f\r ]/g, '');
+            if (text.length % 4 === 0) text = text.replace(/==?$/, '');
+            if (text.length % 4 === 1 || /[^A-Za-z0-9+/]/.test(text)) throw new DOMException("Failed to execute 'atob' on 'Window': The string to be decoded is not correctly encoded.", 'InvalidCharacterError');
+            let out = '', buffer = 0, bits = 0;
+            for (const c of text) {
+              buffer = (buffer << 6) | BASE64.indexOf(c);
+              bits += 6;
+              if (bits >= 8) { bits -= 8; out += String.fromCharCode((buffer >> bits) & 255); }
+            }
+            return out;
+          }
+          function btoa(data) {
+            const text = String(data);
+            if (/[^\x00-\xff]/.test(text)) throw new DOMException("Failed to execute 'btoa' on 'Window': The string to be encoded contains characters outside of the Latin1 range.", 'InvalidCharacterError');
+            return base64(binToBytes(text));
+          }
+          class FileReader extends EventTarget {
+            constructor() { super(); state.set(this, { readyState: 0, result: null, error: null, handlers: null, read: 0 }); }
+            get readyState() { return S(this).readyState; }
+            get result() { return S(this).result; }
+            get error() { return S(this).error; }
+            readAsArrayBuffer(blob) { read(this, blob, 'readAsArrayBuffer', (bytes) => bytes.slice().buffer); }
+            readAsBinaryString(blob) { read(this, blob, 'readAsBinaryString', (bytes) => bytesToBin(bytes)); }
+            readAsText(blob, encoding = undefined) {
+              read(this, blob, 'readAsText', (bytes) => {
+                let label = 'utf-8';
+                if (encoding !== undefined) { try { new TextDecoder(String(encoding)); label = String(encoding); } catch (e) { } }
+                return new TextDecoder(label).decode(bytes);
+              });
+            }
+            readAsDataURL(blob) { read(this, blob, 'readAsDataURL', (bytes) => 'data:' + (blob.type || 'application/octet-stream') + ';base64,' + base64(bytes)); }
+            abort() {
+              const s = S(this);
+              if (s.readyState !== 1) { s.result = null; return; }
+              s.readyState = 2;
+              s.result = null;
+              s.read++;
+              this.dispatchEvent(new ProgressEvent('abort'));
+              if (s.readyState !== 1) this.dispatchEvent(new ProgressEvent('loadend'));
+            }
+          }
+          for (const [name, value] of Object.entries(FILE_READER_STATES)) {
+            Object.defineProperty(FileReader, name, { value, enumerable: true });
+            Object.defineProperty(FileReader.prototype, name, { value, enumerable: true });
+          }
+          handlerProperties(FileReader, ['loadstart', 'progress', 'load', 'abort', 'error', 'loadend']);
+          function read(reader, blob, what, convert) {
+            if (!(blob instanceof Blob)) throw new TypeError(`Failed to execute '${what}' on 'FileReader': parameter 1 is not of type 'Blob'.`);
+            const s = S(reader);
+            if (s.readyState === 1) throw new DOMException(`Failed to execute '${what}' on 'FileReader': The object is already busy reading Blobs.`, 'InvalidStateError');
+            s.readyState = 1;
+            s.result = null;
+            s.error = null;
+            const id = ++s.read;
+            const bytes = blobBytes.get(blob);
+            const total = bytes.length;
+            later(() => {
+              if (s.read !== id) return;
+              reader.dispatchEvent(new ProgressEvent('loadstart', { loaded: 0, total, lengthComputable: true }));
+              later(() => {
+                if (s.read !== id) return;
+                if (total > 0) reader.dispatchEvent(new ProgressEvent('progress', { loaded: total, total, lengthComputable: true }));
+                if (s.read !== id) return;
+                s.readyState = 2;
+                s.result = convert(bytes);
+                reader.dispatchEvent(new ProgressEvent('load', { loaded: total, total, lengthComputable: true }));
+                if (s.readyState !== 1) reader.dispatchEvent(new ProgressEvent('loadend', { loaded: total, total, lengthComputable: true }));
+              }, 0);
+            }, 0);
+          }
+
           for (const [C, name] of [[EventSource, 'EventSource'], [TextEncoder, 'TextEncoder'], [TextDecoder, 'TextDecoder'], [Blob, 'Blob'], [File, 'File'],
             [URLSearchParams, 'URLSearchParams'], [URL, 'URL'], [FormData, 'FormData'], [Headers, 'Headers'], [Request, 'Request'],
-            [Response, 'Response'], [ProgressEvent, 'ProgressEvent'], [XMLHttpRequestEventTarget, 'XMLHttpRequestEventTarget'],
+            [Response, 'Response'], [ProgressEvent, 'ProgressEvent'], [FileList, 'FileList'], [FileReader, 'FileReader'], [DataTransfer, 'DataTransfer'], [DataTransferItemList, 'DataTransferItemList'], [XMLHttpRequestEventTarget, 'XMLHttpRequestEventTarget'],
             [XMLHttpRequestUpload, 'XMLHttpRequestUpload'], [XMLHttpRequest, 'XMLHttpRequest'], [MessageEvent, 'MessageEvent'],
             [CloseEvent, 'CloseEvent'], [WebSocket, 'WebSocket']]) {
             tag(C, name);
             define(name, C);
           }
           define('fetch', fetch);
+          if (typeof g.atob !== 'function') { define('atob', atob); define('btoa', btoa); }
         })
         """;
 }

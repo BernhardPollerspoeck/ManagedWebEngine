@@ -47,6 +47,22 @@ internal sealed class CdpBrowser : IAsyncDisposable
 
     public long NextId() => Interlocked.Increment(ref _nextId);
 
+    /// <summary>
+    /// Browser.setDownloadBehavior (#1272): "allow" saves a download under its suggested name, "allowAndName" under its guid
+    /// (as Playwright asks), both into the folder; anything else, and no call, refuses downloads. The client that set it gets
+    /// Browser.downloadWillBegin and Browser.downloadProgress.
+    /// </summary>
+    public (string Behavior, string? Path, CdpClient Client)? DownloadBehavior { get; set; }
+
+    /// <summary>Sends a Browser domain event of a download to the client that set the download behavior.</summary>
+    public void EmitDownloadEvent(string method, JsonObject parameters)
+    {
+        lock (Gate)
+        {
+            DownloadBehavior?.Client.SendEvent(method, parameters, sessionId: null);
+        }
+    }
+
     public void Start() => _pump = PumpAsync(_stopping.Token);
 
     public void Close() => _closed.TrySetResult();
@@ -67,17 +83,24 @@ internal sealed class CdpBrowser : IAsyncDisposable
         }
     }
 
-    public async Task<CdpTarget> CreateTargetAsync(string url, int? width, int? height)
+    /// <param name="opener">A popup (#1270): the target whose page asked for it with <paramref name="request"/>.</param>
+    /// <returns>The target and its first navigation's commit (the error text, or null when it committed).</returns>
+    public async Task<(CdpTarget Target, Task<string?> Committed)> CreateTargetAsync(string url, int? width, int? height,
+        CdpTarget? opener = null, NewWindowRequested? request = null)
     {
         CdpTarget target;
         lock (Gate)
         {
-            target = new CdpTarget(this, new PageId(++_nextPage), width is > 0 ? width.Value : _width, height is > 0 ? height.Value : _height);
+            target = new CdpTarget(this, new PageId(++_nextPage), width is > 0 ? width.Value : _width, height is > 0 ? height.Value : _height)
+            {
+                OpenerId = opener?.Id,
+            };
             _targets[target.Id] = target;
             _pages[target.Page] = target;
         }
 
-        await Engine.SendAsync(new CreatePage(target.Page, target.DeviceWidth, target.DeviceHeight, 1)).ConfigureAwait(false);
+        await Engine.SendAsync(new CreatePage(target.Page, target.DeviceWidth, target.DeviceHeight, 1, null, opener?.Page, request?.RequestId))
+            .ConfigureAwait(false);
         BroadcastToDiscovering("Target.targetCreated", new JsonObject { ["targetInfo"] = target.InfoJson() });
         List<CdpClient> attaching;
         lock (Gate)
@@ -86,8 +109,25 @@ internal sealed class CdpBrowser : IAsyncDisposable
         }
 
         attaching.ForEach(client => client.AttachSession(target));
-        await target.StartNavigationAsync(url).ConfigureAwait(false);
-        return target;
+        var (_, committed) = await target.StartNavigationAsync(url, request?.Method is { } method
+            ? new FormSubmitted(target.Page, url, method, request.Body, request.ContentType)
+            : null).ConfigureAwait(false);
+        if (url == "about:blank" && opener is null)
+        {
+            // As in Chrome, a new blank target has its document when createTarget answers: a late commit of about:blank
+            // would destroy the context of a client's first evaluation or interrupt its first navigation (#1271). A popup's
+            // target (#1270) is not waited for: its commit arrives through the opener's messages.
+            try
+            {
+                await committed.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                // An engine that does not answer: the target is there all the same.
+            }
+        }
+
+        return (target, committed);
     }
 
     public async Task<bool> CloseTargetAsync(string id)
@@ -125,6 +165,15 @@ internal sealed class CdpBrowser : IAsyncDisposable
             {
                 client.SendEvent(method, (JsonObject)parameters.DeepClone(), sessionId: null);
             }
+        }
+    }
+
+    /// <summary>True when a client listens to the Page domain of <paramref name="target"/> (and so can answer its dialogs).</summary>
+    public bool HasPageListener(CdpTarget target)
+    {
+        lock (Gate)
+        {
+            return _clients.Any(client => client.ListensToPage(target));
         }
     }
 

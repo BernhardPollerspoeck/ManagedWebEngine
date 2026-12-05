@@ -56,6 +56,13 @@ internal sealed class BrowserTools(BrowserSession session)
         CancellationToken cancellationToken) =>
         session.SelectOptionAsync(@ref, values, cancellationToken);
 
+    [McpServerTool(Name = "upload"), Description("Chooses files for the file input ref from read_tree, as a user would in the file dialog: paths are local files (absolute, or relative to the server's working folder); the page's input and change handlers run. An empty list cancels the choice. A ref that is no file input, a disabled one or a missing file is an error.")]
+    public Task<string> Upload(
+        [Description("The ref of a file input from read_tree.")] int @ref,
+        [Description("The local paths of the files to choose.")] string[] paths,
+        CancellationToken cancellationToken) =>
+        session.UploadAsync(@ref, paths, cancellationToken);
+
     [McpServerTool(Name = "scroll"), Description("Scrolls the page vertically by dy CSS px (positive scrolls down), kept inside the document.")]
     public Task<string> Scroll([Description("The distance in CSS px; positive scrolls down.")] float dy, CancellationToken cancellationToken) =>
         session.ScrollAsync(dy, cancellationToken);
@@ -65,6 +72,13 @@ internal sealed class BrowserTools(BrowserSession session)
 
     [McpServerTool(Name = "forward"), Description("Goes forward to the next page in the history.")]
     public Task<string> Forward(CancellationToken cancellationToken) => session.ForwardAsync(cancellationToken);
+
+    [McpServerTool(Name = "handle_dialog"), Description("Answers the dialog the page opened (alert, confirm, prompt, or the question whether to leave a page with unsaved changes). The page waits until then, and every other tool returns an error naming the dialog. accept true is OK (or Leave), false Cancel (or Stay); text is what an accepted prompt returns.")]
+    public Task<string> HandleDialog(
+        [Description("True for OK or Leave, false for Cancel or Stay.")] bool accept,
+        [Description("The text a prompt returns when accepted; without it the prompt's default text.")] string? text = null,
+        CancellationToken cancellationToken = default) =>
+        session.HandleDialogAsync(accept, text, cancellationToken);
 
     [McpServerTool(Name = "reload"), Description("Loads the current page again.")]
     public Task<string> Reload(CancellationToken cancellationToken) => session.ReloadAsync(cancellationToken);

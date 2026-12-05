@@ -50,6 +50,8 @@ internal static partial class StyleComputer
         Dictionary<PropertyId, CssValue>? layerValues = null;
         var outlineWidth = MediumBorder;
         var outlineCurrentColor = true;
+        var columnRuleWidth = MediumBorder;
+        var columnRuleCurrentColor = true;
 
         foreach (var (property, value) in values)
         {
@@ -93,6 +95,14 @@ internal static partial class StyleComputer
                 else if (property == PropertyId.OutlineColor)
                 {
                     outlineCurrentColor = !fromParent;
+                }
+                else if (property == PropertyId.ColumnRuleWidth)
+                {
+                    columnRuleWidth = fromParent ? parentStyle.ColumnRuleWidth : MediumBorder;
+                }
+                else if (property == PropertyId.ColumnRuleColor)
+                {
+                    columnRuleCurrentColor = !fromParent;
                 }
 
                 continue;
@@ -176,6 +186,25 @@ internal static partial class StyleComputer
                     }
 
                     break;
+                case PropertyId.ColumnRuleWidth:
+                    if (BorderWidth(value, lengths) is { } rule)
+                    {
+                        columnRuleWidth = rule;
+                    }
+
+                    break;
+                case PropertyId.ColumnRuleColor:
+                    if (value is CssKeyword { Value: Keyword.CurrentColor })
+                    {
+                        columnRuleCurrentColor = true;
+                    }
+                    else if (value is CssColorValue ruleColor)
+                    {
+                        columnRuleCurrentColor = false;
+                        style = style with { ColumnRuleColor = ruleColor.Value };
+                    }
+
+                    break;
                 default:
                     style = Apply(style, property, value, parentStyle, lengths, isPseudo);
                     break;
@@ -221,6 +250,8 @@ internal static partial class StyleComputer
             BackgroundColor = backgroundCurrentColor ? style.Color : style.BackgroundColor,
             OutlineWidth = style.OutlineStyle != OutlineStyle.None ? outlineWidth : 0,
             OutlineColor = outlineCurrentColor ? style.Color : style.OutlineColor,
+            ColumnRuleWidth = Visible(style.ColumnRuleStyle) ? columnRuleWidth : 0,
+            ColumnRuleColor = columnRuleCurrentColor ? style.Color : style.ColumnRuleColor,
         };
 
         if (layerValues is not null)
@@ -494,7 +525,9 @@ internal static partial class StyleComputer
             case PropertyId.RowGap:
                 return Gap(value, lengths) is { } rowGap ? s with { RowGap = rowGap } : s;
             case PropertyId.ColumnGap:
-                return Gap(value, lengths) is { } columnGap ? s with { ColumnGap = columnGap } : s;
+                return Gap(value, lengths) is { } columnGap
+                    ? s with { ColumnGap = columnGap, ColumnGapIsNormal = value is CssKeyword { Value: Keyword.Normal } }
+                    : s;
             // Grid
             case PropertyId.GridTemplateColumns:
                 return GridTemplate(value, lengths) is { } templateColumns ? s with { GridTemplateColumns = templateColumns } : s;
@@ -623,6 +656,28 @@ internal static partial class StyleComputer
                 return Enum<BlendMode>(value) is { } blendMode ? s with { MixBlendMode = blendMode } : s;
             case PropertyId.Isolation:
                 return Enum<Isolation>(value) is { } isolation ? s with { Isolation = isolation } : s;
+            case PropertyId.ColumnCount:
+                return value switch
+                {
+                    CssInteger { Value: > 0 } count => s with { ColumnCount = count.Value },
+                    CssKeyword { Value: Keyword.Auto } => s with { ColumnCount = null },
+                    _ => s,
+                };
+            case PropertyId.ColumnWidth:
+                return value is CssKeyword { Value: Keyword.Auto } ? s with { ColumnWidth = null }
+                    : lengths.Px(value) is { } columnWidth && columnWidth >= 0 ? s with { ColumnWidth = columnWidth } : s;
+            case PropertyId.ColumnFill:
+                return Enum<ColumnFill>(value) is { } columnFill ? s with { ColumnFill = columnFill } : s;
+            case PropertyId.ColumnSpan:
+                return value is CssKeyword { Value: var span and (Keyword.All or Keyword.None) } ? s with { ColumnSpanAll = span == Keyword.All } : s;
+            case PropertyId.ColumnRuleStyle:
+                return Enum<BorderStyle>(value) is { } ruleStyle ? s with { ColumnRuleStyle = ruleStyle } : s;
+            case PropertyId.BreakBefore:
+                return Enum<BreakBetween>(value) is { } breakBefore ? s with { BreakBefore = breakBefore } : s;
+            case PropertyId.BreakAfter:
+                return Enum<BreakBetween>(value) is { } breakAfter ? s with { BreakAfter = breakAfter } : s;
+            case PropertyId.BreakInside:
+                return Enum<BreakInside>(value) is { } breakInside ? s with { BreakInside = breakInside } : s;
             case PropertyId.ContainerType:
                 return value is CssCustomIdent { Value: var containerType } ? s with
                 {
@@ -640,6 +695,30 @@ internal static partial class StyleComputer
                     CssList list => s with { ContainerName = list.Items.OfType<CssCustomIdent>().Select(i => i.Value).ToArray() },
                     _ => s,
                 };
+            case PropertyId.Fill:
+                return SvgPaintOf(value) is { } fill ? s with { Fill = fill } : s;
+            case PropertyId.Stroke:
+                return SvgPaintOf(value) is { } stroke ? s with { Stroke = stroke } : s;
+            case PropertyId.StrokeWidth:
+                return (value is CssNumber userUnits ? userUnits.Value : lengths.Px(value)) is { } strokeWidth && strokeWidth >= 0
+                    ? s with { StrokeWidth = strokeWidth }
+                    : s;
+            case PropertyId.StrokeLinecap:
+                return Enum<StrokeLinecap>(value) is { } linecap ? s with { StrokeLinecap = linecap } : s;
+            case PropertyId.StrokeLinejoin:
+                return Enum<StrokeLinejoin>(value) is { } linejoin ? s with { StrokeLinejoin = linejoin } : s;
+            case PropertyId.StrokeDasharray:
+                return DashArray(value, lengths) is { } dashes ? s with { StrokeDasharray = dashes.Length == 0 ? null : dashes } : s;
+            case PropertyId.FillOpacity or PropertyId.StrokeOpacity:
+                float? alpha = value switch
+                {
+                    CssNumber alphaNumber => Math.Clamp(alphaNumber.Value, 0, 1),
+                    CssPercentage alphaPercentage => Math.Clamp(alphaPercentage.Value / 100, 0, 1),
+                    _ => null,
+                };
+                return alpha is not { } a ? s : property == PropertyId.FillOpacity ? s with { FillOpacity = a } : s with { StrokeOpacity = a };
+            case PropertyId.FillRule:
+                return Enum<FillRule>(value) is { } fillRule ? s with { FillRule = fillRule } : s;
             case >= PropertyId.TransitionProperty and <= PropertyId.AnimationDelay when value is CssList { Items.Count: > 0 } list:
                 return ApplyAnimationProperty(s, property, list.Items);
             default:
@@ -814,7 +893,7 @@ internal static partial class StyleComputer
         PropertyId.FlexBasis => s with { FlexBasis = source.FlexBasis },
         PropertyId.Order => s with { Order = source.Order },
         PropertyId.RowGap => s with { RowGap = source.RowGap },
-        PropertyId.ColumnGap => s with { ColumnGap = source.ColumnGap },
+        PropertyId.ColumnGap => s with { ColumnGap = source.ColumnGap, ColumnGapIsNormal = source.ColumnGapIsNormal },
         PropertyId.GridTemplateColumns => s with { GridTemplateColumns = source.GridTemplateColumns },
         PropertyId.GridTemplateRows => s with { GridTemplateRows = source.GridTemplateRows },
         PropertyId.GridTemplateAreas => s with { GridTemplateAreas = source.GridTemplateAreas },
@@ -874,8 +953,27 @@ internal static partial class StyleComputer
         PropertyId.BackdropFilter => s with { BackdropFilter = source.BackdropFilter },
         PropertyId.MixBlendMode => s with { MixBlendMode = source.MixBlendMode },
         PropertyId.Isolation => s with { Isolation = source.Isolation },
+        PropertyId.ColumnCount => s with { ColumnCount = source.ColumnCount },
+        PropertyId.ColumnWidth => s with { ColumnWidth = source.ColumnWidth },
+        PropertyId.ColumnFill => s with { ColumnFill = source.ColumnFill },
+        PropertyId.ColumnSpan => s with { ColumnSpanAll = source.ColumnSpanAll },
+        PropertyId.ColumnRuleWidth => s with { ColumnRuleWidth = source.ColumnRuleWidth },
+        PropertyId.ColumnRuleStyle => s with { ColumnRuleStyle = source.ColumnRuleStyle },
+        PropertyId.ColumnRuleColor => s with { ColumnRuleColor = source.ColumnRuleColor },
+        PropertyId.BreakBefore => s with { BreakBefore = source.BreakBefore },
+        PropertyId.BreakAfter => s with { BreakAfter = source.BreakAfter },
+        PropertyId.BreakInside => s with { BreakInside = source.BreakInside },
         PropertyId.ContainerType => s with { ContainerType = source.ContainerType },
         PropertyId.ContainerName => s with { ContainerName = source.ContainerName },
+        PropertyId.Fill => s with { Fill = source.Fill },
+        PropertyId.Stroke => s with { Stroke = source.Stroke },
+        PropertyId.StrokeWidth => s with { StrokeWidth = source.StrokeWidth },
+        PropertyId.StrokeLinecap => s with { StrokeLinecap = source.StrokeLinecap },
+        PropertyId.StrokeLinejoin => s with { StrokeLinejoin = source.StrokeLinejoin },
+        PropertyId.StrokeDasharray => s with { StrokeDasharray = source.StrokeDasharray },
+        PropertyId.FillOpacity => s with { FillOpacity = source.FillOpacity },
+        PropertyId.StrokeOpacity => s with { StrokeOpacity = source.StrokeOpacity },
+        PropertyId.FillRule => s with { FillRule = source.FillRule },
         PropertyId.TransitionProperty => s with { TransitionProperty = source.TransitionProperty },
         PropertyId.TransitionDuration => s with { TransitionDuration = source.TransitionDuration },
         PropertyId.TransitionTimingFunction => s with { TransitionTimingFunction = source.TransitionTimingFunction },
@@ -1215,6 +1313,40 @@ internal static partial class StyleComputer
         }
 
         return number is not null || name is not null ? new GridLine(GridLineKind.Line, number ?? 0, name) : null;
+    }
+
+    // fill and stroke (SVG 2 §13.2): none, currentcolor (kept as the keyword), a color, or url(#id).
+    private static SvgPaint? SvgPaintOf(CssValue value) => value switch
+    {
+        CssKeyword { Value: Keyword.None } => SvgPaint.None,
+        CssKeyword { Value: Keyword.CurrentColor } => new SvgPaint(SvgPaintKind.CurrentColor, default),
+        CssKeyword { Value: Keyword.Transparent } => new SvgPaint(SvgPaintKind.Color, default),
+        CssColorValue color => new SvgPaint(SvgPaintKind.Color, color.Value),
+        CssFunction { Name: "url", Arguments: [CssString { Value: var reference }] } => new SvgPaint(SvgPaintKind.Reference, default, reference),
+        _ => null,
+    };
+
+    // stroke-dasharray: none (empty) or lengths and numbers in px, joined by spaces; null if an item is not a length.
+    private static string? DashArray(CssValue value, Lengths lengths)
+    {
+        if (value is CssKeyword { Value: Keyword.None })
+        {
+            return string.Empty;
+        }
+
+        var items = value is CssList list ? list.Items : [value];
+        var dashes = new List<string>(items.Count);
+        foreach (var item in items)
+        {
+            if ((item is CssNumber number ? number.Value : lengths.Px(item)) is not { } px || px < 0)
+            {
+                return null;
+            }
+
+            dashes.Add(px.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        return string.Join(' ', dashes);
     }
 
     private static T? Enum<T>(CssValue value)

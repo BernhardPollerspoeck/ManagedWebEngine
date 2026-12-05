@@ -42,6 +42,12 @@ public sealed class WebView : Control
     public static readonly DirectProperty<WebView, double> ZoomFactorProperty =
         AvaloniaProperty.RegisterDirect<WebView, double>(nameof(ZoomFactor), o => o.ZoomFactor, (o, v) => o.ZoomFactor = v, 1);
 
+    public static readonly DirectProperty<WebView, bool> IsUserAgentMaskedProperty =
+        AvaloniaProperty.RegisterDirect<WebView, bool>(nameof(IsUserAgentMasked), o => o.IsUserAgentMasked);
+
+    public static readonly DirectProperty<WebView, string?> MaskedSiteProperty =
+        AvaloniaProperty.RegisterDirect<WebView, string?>(nameof(MaskedSite), o => o.MaskedSite);
+
     private readonly PageSurface _surface;
     private readonly ScrollBar _scrollBar = new() { Orientation = Orientation.Vertical, Minimum = 0, Maximum = 0, AllowAutoHide = false };
     private readonly Border _crashPage;
@@ -55,6 +61,8 @@ public sealed class WebView : Control
     private bool _canGoForward;
     private bool _isCrashed;
     private double _zoomFactor = 1;
+    private bool _isUserAgentMasked;
+    private string? _maskedSite;
 
     public WebView()
     {
@@ -99,12 +107,62 @@ public sealed class WebView : Control
         Core.NavigationFailed += (_, e) => NavigationFailed?.Invoke(this, e);
         Core.TitleChanged += (_, e) => TitleChanged?.Invoke(this, e);
         Core.LinkClicked += (_, e) => LinkClicked?.Invoke(this, e);
+        Core.NewWindowRequested += (_, e) => NewWindowRequested?.Invoke(this, e);
+        Core.WindowCloseRequested += (_, e) => WindowCloseRequested?.Invoke(this, e);
         Core.UnsafeUrlContinueRequested += (_, e) => UnsafeUrlContinueRequested?.Invoke(this, e);
+        Core.UserAgentMaskRequested += (_, e) => UserAgentMaskRequested?.Invoke(this, e);
+        Core.UserAgentMaskActive += (_, e) => UserAgentMaskActive?.Invoke(this, e);
+        Core.UserAgentMaskEnded += (_, e) => UserAgentMaskEnded?.Invoke(this, e);
+        Core.FilePickerRequested += (_, e) =>
+        {
+            // Without a handler of the view the choice is cancelled, as on the core: the view has no dialog of its own.
+            if (FilePickerRequested is { } handler)
+            {
+                handler(this, e);
+            }
+            else
+            {
+                e.Cancel();
+            }
+        };
         Core.Error += (_, e) => Error?.Invoke(this, e);
         Core.Crashed += (_, e) => Crashed?.Invoke(this, e);
         Core.ConsoleMessageReceived += (_, e) => ConsoleMessageReceived?.Invoke(this, e);
+        Core.JavaScriptDialogRequested += (_, e) => JavaScriptDialogRequested?.Invoke(this, e);
         Core.EngineMessageReceived += (_, e) => EngineMessageReceived?.Invoke(this, e);
+        // Without a handler of the view's own the download is cancelled, as in the core.
+        Core.DownloadRequested += (_, e) =>
+        {
+            if (DownloadRequested is { } requested)
+            {
+                requested.Invoke(this, e);
+            }
+            else
+            {
+                e.Download.Cancel();
+            }
+        };
+        Core.DownloadProgressChanged += (_, e) => DownloadProgressChanged?.Invoke(this, e);
+        Core.DownloadCompleted += (_, e) => DownloadCompleted?.Invoke(this, e);
     }
+
+    /// <summary>
+    /// The page offers a file for download (#1272): accept it with a target stream or path (e.g. after a save dialog), or
+    /// cancel it; without a handler the view cancels it. The page stays on its document.
+    /// </summary>
+    public event EventHandler<WebViewDownloadRequestedEventArgs>? DownloadRequested;
+
+    /// <summary>Bytes of an accepted download were written.</summary>
+    public event EventHandler<WebViewDownloadEventArgs>? DownloadProgressChanged;
+
+    /// <summary>A download ended: completed, failed or cancelled.</summary>
+    public event EventHandler<WebViewDownloadEventArgs>? DownloadCompleted;
+
+    /// <summary>
+    /// The page asks for files (a file input was activated, #1273): answer with Choose, ChooseFolder or Cancel (e.g. after the
+    /// window's StorageProvider dialog). Without a handler the choice is cancelled.
+    /// </summary>
+    public event EventHandler<WebViewFilePickerRequestedEventArgs>? FilePickerRequested;
 
     /// <summary>A navigation of the view started.</summary>
     public event EventHandler<WebViewNavigationEventArgs>? NavigationStarted;
@@ -121,10 +179,31 @@ public sealed class WebView : Control
     public event EventHandler<WebViewLinkClickedEventArgs>? LinkClicked;
 
     /// <summary>
+    /// The page asks for a new window (#1270), see <see cref="WebViewCore.NewWindowRequested"/>: set
+    /// <see cref="WebViewNewWindowRequestedEventArgs.NewWindow"/> to the <see cref="Core"/> of a new web view to open it.
+    /// </summary>
+    public event EventHandler<WebViewNewWindowRequestedEventArgs>? NewWindowRequested;
+
+    /// <summary>A script closed its window (#1270), see <see cref="WebViewCore.WindowCloseRequested"/>.</summary>
+    public event EventHandler? WindowCloseRequested;
+
+    /// <summary>
     /// "Continue anyway" was clicked on the engine's warning page for a URL the URL check flagged; unless a handler sets
     /// Handled, the view lets the person go on to it.
     /// </summary>
     public event EventHandler<WebViewUnsafeUrlContinueRequestedEventArgs>? UnsafeUrlContinueRequested;
+
+    /// <summary>
+    /// "Continue as Firefox" was clicked on the engine's mask warning page; unless a handler sets Cancel, the view adds the
+    /// site to <see cref="UserAgentMasks"/> and the page loads masked.
+    /// </summary>
+    public event EventHandler<WebViewUserAgentMaskRequestedEventArgs>? UserAgentMaskRequested;
+
+    /// <summary>A document of a site on the mask list committed: the page sends the masked identity from now on.</summary>
+    public event EventHandler<WebViewUserAgentMaskEventArgs>? UserAgentMaskActive;
+
+    /// <summary>The page left the masked site, or the site left the mask list: it sends the own identity again.</summary>
+    public event EventHandler<WebViewUserAgentMaskEventArgs>? UserAgentMaskEnded;
 
     /// <summary>The engine reported a fault, or talking to the engine failed.</summary>
     public event EventHandler<WebViewErrorEventArgs>? Error;
@@ -134,6 +213,17 @@ public sealed class WebView : Control
 
     /// <summary>A console line of the page's scripts (console.log and the others, uncaught script errors).</summary>
     public event EventHandler<WebViewConsoleMessageEventArgs>? ConsoleMessageReceived;
+
+    /// <summary>
+    /// A script called alert, confirm or prompt, or the page asks whether to leave it (beforeunload, #1271): answer it with
+    /// <see cref="WebViewJavaScriptDialogEventArgs.Accept"/> or <see cref="WebViewJavaScriptDialogEventArgs.Dismiss"/>, also
+    /// later after setting <see cref="WebViewJavaScriptDialogEventArgs.Handled"/>; without a handler the defaults apply
+    /// (alert OK, confirm false, prompt null, beforeunload leave).
+    /// </summary>
+    public event EventHandler<WebViewJavaScriptDialogEventArgs>? JavaScriptDialogRequested;
+
+    /// <summary>Asks the page whether it may be closed (beforeunload may ask the person); false: the person chose to stay.</summary>
+    public Task<bool> RequestCloseAsync() => Core.RequestCloseAsync();
 
     /// <summary>
     /// Every engine message of the view's page, on the UI thread, before the view handles it: the view is the connection's
@@ -224,6 +314,37 @@ public sealed class WebView : Control
         set => Core.ZoomFactor = value;
     }
 
+    /// <summary>
+    /// The mask list the view sends to its page (default <see cref="UserAgentMaskList.Default"/>, the one list of the process
+    /// that all views share).
+    /// </summary>
+    public UserAgentMaskList UserAgentMasks
+    {
+        get => Core.UserAgentMasks;
+        set => Core.UserAgentMasks = value;
+    }
+
+    /// <summary>The split view's test side: every request carries the masked identity, no mask events. Set it before navigating.</summary>
+    public bool UserAgentMaskTest
+    {
+        get => Core.UserAgentMaskTest;
+        set => Core.UserAgentMaskTest = value;
+    }
+
+    /// <summary>The page sends the masked (Firefox) identity for <see cref="MaskedSite"/>.</summary>
+    public bool IsUserAgentMasked
+    {
+        get => _isUserAgentMasked;
+        private set => SetAndRaise(IsUserAgentMaskedProperty, ref _isUserAgentMasked, value);
+    }
+
+    /// <summary>The site the page is masked for, while <see cref="IsUserAgentMasked"/>.</summary>
+    public string? MaskedSite
+    {
+        get => _maskedSite;
+        private set => SetAndRaise(MaskedSiteProperty, ref _maskedSite, value);
+    }
+
     /// <summary>The page exists in the engine (the view reported its first viewport).</summary>
     internal bool IsPageCreated => Core.IsPageCreated;
 
@@ -249,6 +370,12 @@ public sealed class WebView : Control
 
     /// <summary>Cancels the running navigation and outstanding loads.</summary>
     public void Stop() => Core.Stop();
+
+    /// <summary>Shows the engine's mask warning page for the current document, in place.</summary>
+    public void ShowUserAgentMaskWarning() => Core.ShowUserAgentMaskWarning();
+
+    /// <summary>Removes the site from <see cref="UserAgentMasks"/> and reloads the page with the own identity.</summary>
+    public void EndUserAgentMask(string site) => Core.EndUserAgentMask(site);
 
     /// <summary>Focus on the view goes to its page surface, which takes the keys.</summary>
     protected override void OnGotFocus(FocusChangedEventArgs e)
@@ -330,6 +457,8 @@ public sealed class WebView : Control
         CanGoForward = Core.CanGoForward;
         IsCrashed = Core.IsCrashed;
         SetAndRaise(ZoomFactorProperty, ref _zoomFactor, Core.ZoomFactor);
+        MaskedSite = Core.MaskedSite;
+        IsUserAgentMasked = Core.IsUserAgentMasked;
 
         var scrollbar = Core.Scrollbar;
         _scrollBar.ViewportSize = scrollbar.ViewportSize;

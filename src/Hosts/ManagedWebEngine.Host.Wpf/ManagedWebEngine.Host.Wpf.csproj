@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- WPF is Windows-only; EnableWindowsTargeting lets the Linux container build it (its tests run in the Windows CI job). -->
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <RootNamespace>ManagedWebEngine.Host.Wpf</RootNamespace>
+    <Description>The WPF web view control of ManagedWebEngine: shows a page of an engine connection the host passes in, with navigation, back/forward history, events, zoom, IME text input, the crash page and UI Automation for screen readers, as a thin wrapper of ManagedWebEngine.Host.Core.</Description>
+    <PackageTags>browser;web-engine;webview;wpf</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Host.Wpf.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The package's own README instead of the repository's. -->
+    <None Remove="$(MSBuildThisFileDirectory)..\..\..\README.md" />
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
+    <!-- The framework-neutral core: the control is its WPF wrapper (input, drawing, automation peers). -->
+    <ProjectReference Include="..\ManagedWebEngine.Host.Core\ManagedWebEngine.Host.Core.csproj" />
+  </ItemGroup>
+</Project>

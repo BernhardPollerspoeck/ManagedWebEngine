@@ -54,6 +54,12 @@ public sealed class Document : Node
     public EventTarget? DefaultView { get; set; }
 
     /// <summary>
+    /// HTML "sticky activation" (#1271): the person pressed a mouse button or a key in the document's page since the document
+    /// was shown. <c>beforeunload</c> asks the person only then.
+    /// </summary>
+    public bool HasStickyUserActivation { get; set; }
+
+    /// <summary>
     /// Called after an attribute without namespace whose name starts with "on" was set, changed or removed on an element of
     /// this document (the element, the attribute's local name, the new value or null): the script layer turns event handler
     /// content attributes into event handlers. One callback per document, engine thread.

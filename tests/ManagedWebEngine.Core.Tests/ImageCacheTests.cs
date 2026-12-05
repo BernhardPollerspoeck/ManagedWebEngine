@@ -1,3 +1,4 @@
+using ManagedWebEngine.Dom;
 using ManagedWebEngine.Images;
 using ManagedWebEngine.Paint;
 using ManagedWebEngine.Primitives;
@@ -78,6 +79,47 @@ public sealed class ImageCacheTests
         var list = new DisplayList([new DrawImage(id, default, new Rect(0, 0, 10, 10), ImageSampling.Smooth)], new Size(100, 100));
 
         Assert.Empty(cache.RasterizeVectorImages(list, 1).Items);
+    }
+
+    [Fact]
+    public void Inline_svg_rasters_reuse_their_slots_when_the_markup_changes_and_a_removed_svg_frees_its_own()
+    {
+        var decoder = new FakeVectorDecoder();
+        var cache = new ImageCache(null!, decoder);
+        var document = new Document(Fakes.Url("https://example.test/"));
+        var html = document.CreateElement("html");
+        document.AppendChild(html);
+        var svg = document.CreateElementNS(Namespaces.Svg, "svg");
+        html.AppendChild(svg);
+        Assert.True(cache.TryGetImage(svg, out _, out var id));
+        var list = new DisplayList([new DrawImage(id, default, new Rect(0, 0, 10, 10), ImageSampling.Smooth)], new Size(100, 100));
+
+        var first = ((DrawImage)cache.RasterizeVectorImages(list, 1).Items[0]).Image;
+        // A changed subtree (as a hover colour transition does each frame) parses a new markup into the same slot.
+        for (var i = 0; i < 5; i++)
+        {
+            svg.SetAttribute("data-frame", i.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            Assert.Equal(first, ((DrawImage)cache.RasterizeVectorImages(list, 1).Items[0]).Image);
+        }
+
+        Assert.Equal(6, decoder.Decoded);
+        html.RemoveChild(svg);
+        cache.RasterizeVectorImages(new DisplayList([], new Size(100, 100)), 1);
+        var other = document.CreateElementNS(Namespaces.Svg, "svg");
+        html.AppendChild(other);
+        Assert.True(cache.TryGetImage(other, out _, out var otherId));
+        Assert.True(otherId == id || otherId == first);
+    }
+
+    private sealed class FakeVectorDecoder : IVectorImageDecoder
+    {
+        public int Decoded { get; private set; }
+
+        public IVectorImage? Decode(ReadOnlySpan<byte> data, string? mimeTypeHint)
+        {
+            Decoded++;
+            return new FakeVector(new NaturalDimensions(10, 10, 1));
+        }
     }
 
     private sealed class FakeVector(NaturalDimensions natural, bool broken = false) : IVectorImage
