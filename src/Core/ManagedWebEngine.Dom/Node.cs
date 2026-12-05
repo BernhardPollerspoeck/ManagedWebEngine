@@ -653,6 +653,11 @@ public abstract partial class Node : EventTarget
             _document.DetailsGroupChanged?.Invoke(node);
         }
 
+        if (node is Element { IsHtml: true, LocalName: "link" } insertedLink)
+        {
+            _document.LinkChanged?.Invoke(insertedLink);
+        }
+
         if (_document.CustomElementReactions is { } reactions && IsConnected)
         {
             reactions.Connected(node);
@@ -701,6 +706,11 @@ public abstract partial class Node : EventTarget
         MarkSubtreeStyleDirty();
         _document.MarkLayoutDirty();
         _document.MutationListener?.ChildrenChanged(this, null, child, previous, next);
+        if (child is Element { IsHtml: true, LocalName: "link" } removedLink)
+        {
+            _document.LinkChanged?.Invoke(removedLink);
+        }
+
         if (_document.HasMutationObservers)
         {
             MutationRecords.AddTransientRegistrations(this, child);

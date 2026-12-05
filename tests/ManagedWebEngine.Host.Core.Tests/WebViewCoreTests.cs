@@ -102,6 +102,34 @@ public sealed class WebViewCoreTests
     }
 
     [Fact]
+    public async Task The_favicon_follows_the_engine_and_a_committed_navigation_resets_it()
+    {
+        await using var harness = CoreHarness.Start();
+        var core = harness.Core;
+        var events = new List<string?>();
+        core.FaviconChanged += (_, e) => events.Add(e.Favicon?.Url);
+        var navigation = harness.LastNavigate.Navigation;
+        harness.Deliver(new NavigationStarted(Page, navigation, "https://start.test/"));
+        harness.Deliver(new NavigationCommitted(Page, navigation, "https://start.test/", 200));
+        Assert.Null(core.Favicon);
+        Assert.Empty(events);
+
+        harness.Deliver(new FaviconChanged(Page, "https://start.test/favicon.ico", [1, 2, 3]));
+        harness.Deliver(new FaviconChanged(Page, "https://start.test/unread.png", [4, 5]));
+        Assert.Equal("https://start.test/unread.png", core.Favicon?.Url);
+        Assert.Equal([4, 5], core.Favicon!.Png);
+
+        core.Navigate("https://next.test/");
+        var next = harness.LastNavigate.Navigation;
+        harness.Deliver(new NavigationStarted(Page, next, "https://next.test/"));
+        Assert.NotNull(core.Favicon);
+        harness.Deliver(new NavigationCommitted(Page, next, "https://next.test/", 200));
+
+        Assert.Null(core.Favicon);
+        Assert.Equal(["https://start.test/favicon.ico", "https://start.test/unread.png", null], events);
+    }
+
+    [Fact]
     public async Task Every_message_of_the_page_is_passed_on_and_other_pages_are_not()
     {
         await using var harness = CoreHarness.Start();

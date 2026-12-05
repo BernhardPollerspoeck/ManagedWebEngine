@@ -31,7 +31,7 @@ public static class IpcSerializer
     private static readonly Type[] EngineMessageTypes =
     [
         typeof(PageCreated), typeof(NavigationStarted), typeof(NavigationCommitted), typeof(NavigationFailed), typeof(LoadStateChanged),
-        typeof(TitleChanged), typeof(FrameReady), typeof(DocumentSizeChanged), typeof(ScrollPositionChanged), typeof(CursorChanged),
+        typeof(TitleChanged), typeof(FaviconChanged), typeof(FrameReady), typeof(DocumentSizeChanged), typeof(ScrollPositionChanged), typeof(CursorChanged),
         typeof(LinkClicked), typeof(NewWindowRequested), typeof(WindowCloseRequested), typeof(FormSubmitted), typeof(NavigationRequested), typeof(HistoryEntryChanged), typeof(HistoryTraversalRequested), typeof(PageText), typeof(DocumentSerialized), typeof(CopyToClipboard), typeof(AccessibilityTree),
         typeof(AccessibilityTreeChanged), typeof(OptionsSelected), typeof(FilePickerRequested), typeof(EngineFault), typeof(ConsoleMessage), typeof(DomChildren), typeof(DomChildrenChanged),
         typeof(DomNodeChanged), typeof(DomDocumentReplaced), typeof(NodeStyles), typeof(NodeBoxModel), typeof(NodeInspected),
@@ -149,6 +149,7 @@ public static class IpcSerializer
 [JsonSerializable(typeof(NavigationFailed))]
 [JsonSerializable(typeof(LoadStateChanged))]
 [JsonSerializable(typeof(TitleChanged))]
+[JsonSerializable(typeof(FaviconChanged))]
 [JsonSerializable(typeof(FrameReady))]
 [JsonSerializable(typeof(DocumentSizeChanged))]
 [JsonSerializable(typeof(ScrollPositionChanged))]

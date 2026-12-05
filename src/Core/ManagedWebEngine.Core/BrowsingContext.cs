@@ -48,6 +48,9 @@ internal sealed class BrowsingContext : IDisposable
     private readonly Dictionary<Element, string> _pendingToggles = [];
     private Action? _createScripts;
     private ImportMap _importMap = new();
+
+    /// <summary>The icon last chosen for the shown document (#1298); null before the first choice.</summary>
+    private Url? _favicon;
     private ServiceWorkerClient? _serviceWorkerClient;
 
     // The referrer policy of the shown document (meta name=referrer, else the Referrer-Policy header of its response, else
@@ -1136,6 +1139,14 @@ internal sealed class BrowsingContext : IDisposable
         FireLoadEvent(document, new Event("DOMContentLoaded") { Bubbles = true, IsTrusted = true });
         _page.RequestFrame();
 
+        // The page's icon (#1298): chosen once the parser-blocking scripts ran, again when a link changes; never delays load.
+        _favicon = null;
+        if (IsTop && !enginePage)
+        {
+            _ = LoadFaviconAsync(document, baseUrl, cancellationToken);
+            document.LinkChanged = link => { _ = LoadFaviconAsync(document, baseUrl, cancellationToken); };
+        }
+
         await Task.WhenAll(images, asyncScripts);
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -1994,6 +2005,60 @@ internal sealed class BrowsingContext : IDisposable
         catch (NetException)
         {
             // A broken image stays broken; the load still counts as done.
+        }
+    }
+
+    /// <summary>
+    /// Chooses the document's icon (<see cref="Favicons.Choose"/>) and, when it is another one than the last chosen, fetches it
+    /// through the page's loader (its cookies and proxy; CSP img-src applies), decodes it, scales it to at most 64 px and
+    /// sends it to the host as PNG (<see cref="FaviconChanged"/>). A failed fetch, an error status or an undecodable icon
+    /// gives no icon and no console message; an icon that is no longer the chosen one when it arrives is dropped.
+    /// </summary>
+    private async Task LoadFaviconAsync(Document document, Url baseUrl, CancellationToken cancellationToken)
+    {
+        var vectors = _page.Services.VectorImages;
+        if (Favicons.Choose(document, baseUrl, _page.DeviceScale, vectors is not null) is not { } url || url.Href == _favicon?.Href)
+        {
+            return;
+        }
+
+        _favicon = url;
+        var csp = CspOf(document);
+        var requested = csp.Upgrade(url);
+        if (Refused(csp.CheckFetch(CspFetch.Image, requested, document.Origin), document))
+        {
+            return;
+        }
+
+        try
+        {
+            var resource = await _loader.LoadAsync(requested, RequestDestination.Image, SubresourceCookies(document), cancellationToken,
+                policy: PolicyFor(document, null), initiator: document.Url.Href);
+            if (resource.Status is < 200 or >= 300 || RefusedAfterRedirect(CspFetch.Image, requested, resource, document))
+            {
+                return;
+            }
+
+            var size = Math.Min(Favicons.MaxPixels, (int)MathF.Round(Favicons.TargetCssPx * _page.DeviceScale));
+            var png = await Task.Run(() =>
+            {
+                var bitmap = ImageCache.IsSvg(resource.Body, resource.MimeType)
+                    ? vectors?.Decode(resource.Body, resource.MimeType)?.Rasterize(size, size)
+                    : _page.Services.Images.Decode(resource.Body, resource.MimeType);
+                return bitmap is null || bitmap.Width == 0 || bitmap.Height == 0 ? null : Favicons.ToPng(bitmap);
+            }, cancellationToken);
+            if (png is not null && !cancellationToken.IsCancellationRequested && Document == document && _favicon?.Href == url.Href)
+            {
+                Publish(new FaviconChanged(_page.Id, url.Href, png));
+            }
+        }
+        catch (NetException)
+        {
+            // No icon.
+        }
+        catch (OperationCanceledException)
+        {
+            // The document went away.
         }
     }
 

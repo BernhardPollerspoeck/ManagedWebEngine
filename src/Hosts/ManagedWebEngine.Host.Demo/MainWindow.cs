@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using ManagedWebEngine.Host.Avalonia;
 using ManagedWebEngine.Host.Avalonia.DevTools;
@@ -29,6 +30,7 @@ internal sealed class MainWindow : Window
     private readonly Button _forward = new() { Content = "→", Width = 36 };
     private readonly Button _reload = new() { Content = "⟳", Width = 36 };
     private readonly TextBox _address = new() { VerticalContentAlignment = VerticalAlignment.Center };
+    private readonly Image _favicon = new() { Width = 16, Height = 16, Margin = new Thickness(8, 0, 6, 0), IsVisible = false };
     private readonly ProgressBar _loading = new() { IsIndeterminate = true, Height = 3, MinHeight = 3, IsVisible = false };
     private readonly TextBlock _error = new() { Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 4) };
     private readonly Border _errorBar;
@@ -112,9 +114,10 @@ internal sealed class MainWindow : Window
         DockPanel.SetDock(_back, Dock.Left);
         DockPanel.SetDock(_forward, Dock.Left);
         DockPanel.SetDock(_reload, Dock.Left);
+        DockPanel.SetDock(_favicon, Dock.Left);
         DockPanel.SetDock(_notWorking, Dock.Right);
         DockPanel.SetDock(_masked, Dock.Right);
-        toolbar.Children.AddRange([_back, _forward, _reload, _notWorking, _masked, _address]);
+        toolbar.Children.AddRange([_back, _forward, _reload, _favicon, _notWorking, _masked, _address]);
 
         _errorBar = new Border { Background = new SolidColorBrush(Color.FromRgb(0xb9, 0x1c, 0x1c)), Child = _error, IsVisible = false };
         _noticeBar = new Border { Background = new SolidColorBrush(Color.FromRgb(0xfe, 0xf3, 0xc7)), Child = _notice, IsVisible = false };
@@ -426,6 +429,22 @@ internal sealed class MainWindow : Window
     }
 
     /// <summary>The window title for a page title.</summary>
+    /// <summary>The page's icon next to the address bar and as the window's icon; the window's own icon when it has none (#1298).</summary>
+    private void ShowFavicon(WebViewFavicon? favicon)
+    {
+        Bitmap? bitmap = null;
+        if (favicon is not null)
+        {
+            using var png = new MemoryStream(favicon.Png);
+            bitmap = new Bitmap(png);
+        }
+
+        (_favicon.Source as IDisposable)?.Dispose();
+        _favicon.Source = bitmap;
+        _favicon.IsVisible = bitmap is not null;
+        Icon = bitmap is null ? null : new WindowIcon(bitmap);
+    }
+
     internal static string WindowTitleFor(string pageTitle) =>
         string.IsNullOrWhiteSpace(pageTitle) ? ProductName : $"{pageTitle.Trim()} - {ProductName}";
 
@@ -502,6 +521,10 @@ internal sealed class MainWindow : Window
         else if (e.Property == WebView.TitleProperty)
         {
             Title = WindowTitleFor(_view.Title);
+        }
+        else if (e.Property == WebView.FaviconProperty)
+        {
+            ShowFavicon(_view.Favicon);
         }
         else if (e.Property == WebView.IsLoadingProperty)
         {

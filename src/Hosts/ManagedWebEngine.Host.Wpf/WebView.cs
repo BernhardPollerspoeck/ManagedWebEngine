@@ -21,6 +21,9 @@ public sealed class WebView : FrameworkElement
     private static readonly DependencyPropertyKey TitlePropertyKey =
         DependencyProperty.RegisterReadOnly(nameof(Title), typeof(string), typeof(WebView), new PropertyMetadata(string.Empty));
 
+    private static readonly DependencyPropertyKey FaviconPropertyKey =
+        DependencyProperty.RegisterReadOnly(nameof(Favicon), typeof(WebViewFavicon), typeof(WebView), new PropertyMetadata(null));
+
     private static readonly DependencyPropertyKey IsLoadingPropertyKey =
         DependencyProperty.RegisterReadOnly(nameof(IsLoading), typeof(bool), typeof(WebView), new PropertyMetadata(false));
 
@@ -37,6 +40,8 @@ public sealed class WebView : FrameworkElement
         new PropertyMetadata(null, (o, e) => ((WebView)o).OnSourceChanged((string?)e.NewValue)));
 
     public static readonly DependencyProperty TitleProperty = TitlePropertyKey.DependencyProperty;
+
+    public static readonly DependencyProperty FaviconProperty = FaviconPropertyKey.DependencyProperty;
 
     public static readonly DependencyProperty IsLoadingProperty = IsLoadingPropertyKey.DependencyProperty;
 
@@ -117,6 +122,11 @@ public sealed class WebView : FrameworkElement
         Core.NavigationCommitted += (_, e) => NavigationCommitted?.Invoke(this, e);
         Core.NavigationFailed += (_, e) => NavigationFailed?.Invoke(this, e);
         Core.TitleChanged += (_, e) => TitleChanged?.Invoke(this, e);
+        Core.FaviconChanged += (_, e) =>
+        {
+            SetValue(FaviconPropertyKey, e.Favicon);
+            FaviconChanged?.Invoke(this, e);
+        };
         Core.LinkClicked += (_, e) => LinkClicked?.Invoke(this, e);
         Core.UnsafeUrlContinueRequested += (_, e) => UnsafeUrlContinueRequested?.Invoke(this, e);
         Core.Error += (_, e) => Error?.Invoke(this, e);
@@ -135,6 +145,11 @@ public sealed class WebView : FrameworkElement
     public event EventHandler<WebViewNavigationFailedEventArgs>? NavigationFailed;
 
     public event EventHandler<WebViewTitleChangedEventArgs>? TitleChanged;
+
+    /// <summary>
+    /// <see cref="Favicon"/> changed (#1298): the page's icon arrived or changed, or a navigation committed and dropped it.
+    /// </summary>
+    public event EventHandler<WebViewFaviconChangedEventArgs>? FaviconChanged;
 
     /// <summary>A link was clicked; unless a handler sets Handled, the view navigates to it.</summary>
     public event EventHandler<WebViewLinkClickedEventArgs>? LinkClicked;
@@ -188,6 +203,9 @@ public sealed class WebView : FrameworkElement
     }
 
     public string Title => (string)GetValue(TitleProperty);
+
+    /// <summary>The page's icon as PNG bytes (at most 64 px) and its URL; null while the page has none (#1298).</summary>
+    public WebViewFavicon? Favicon => (WebViewFavicon?)GetValue(FaviconProperty);
 
     public bool IsLoading => (bool)GetValue(IsLoadingProperty);
 
