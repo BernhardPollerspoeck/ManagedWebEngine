@@ -193,6 +193,49 @@ public sealed class WebViewCoreTests
     }
 
     [Fact]
+    public async Task Popups_keep_getting_their_messages_when_the_opener_stops_reading_or_a_popup_in_between_closes()
+    {
+        await using var harness = CoreHarness.Start();
+        var popups = new List<WebViewCore>();
+        void Open(WebViewCore opener, long request)
+        {
+            var popup = new WebViewCore(harness.Context);
+            opener.NewWindowRequested += (_, e) => e.NewWindow ??= popup;
+            harness.Engine.Deliver(new NewWindowRequested(opener.Page, request, "https://start.test/popup" + request, "", default, false, true));
+            harness.Pump(() => popup.Page != Page && popup.Source is not null);
+            popup.StartReading();
+            popup.SetViewport(200, 100, 1);
+            popups.Add(popup);
+        }
+
+        // The opener opens a popup, which opens one of its own.
+        Open(harness.Core, 1);
+        Open(popups[0], 2);
+        var (first, second) = (popups[0], popups[1]);
+
+        // The opener's window closes: the first popup reads now, and still passes the opener's own messages on.
+        harness.Core.StopReading();
+        harness.Engine.Deliver(new TitleChanged(first.Page, "First"));
+        harness.Engine.Deliver(new TitleChanged(second.Page, "Second"));
+        harness.Engine.Deliver(new TitleChanged(Page, "Opener"));
+        harness.Pump(() => first.Title == "First" && second.Title == "Second" && harness.Core.Title == "Opener");
+
+        // The first popup closes (it was reading): the second keeps its messages, and the opener's view too.
+        first.ClosePage();
+        var closeRequested = 0;
+        second.WindowCloseRequested += (_, _) => closeRequested++;
+        harness.Engine.Deliver(new WindowCloseRequested(second.Page));
+        harness.Engine.Deliver(new TitleChanged(Page, "Opener again"));
+        harness.Pump(() => closeRequested == 1 && harness.Core.Title == "Opener again");
+
+        // The opener's page closes as well: the second popup reads alone.
+        harness.Core.ClosePage();
+        harness.Engine.Deliver(new TitleChanged(second.Page, "Alone"));
+        harness.Pump(() => second.Title == "Alone");
+        second.StopReading();
+    }
+
+    [Fact]
     public async Task Continue_anyway_on_the_warning_page_goes_on_unless_a_handler_takes_it()
     {
         await using var harness = CoreHarness.Start();

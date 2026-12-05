@@ -32,7 +32,7 @@ public sealed class WebViewCore
     private (double Width, double Height, double Scale) _view = (0, 0, 1);
     private float _documentHeight;
     private double? _pendingScrollRatio;
-    private CancellationTokenSource? _reading;
+    private Reader? _reading;
     private double _zoomFactor = 1;
     private bool _accessibilityEnabled;
     private long _nextAccessibilityRequest;
@@ -230,16 +230,48 @@ public sealed class WebViewCore
         _context ??= SynchronizationContext.Current;
         if (_reading is null && _openerCore is null && !_pageClosed && _connection is { } connection)
         {
-            _reading = new CancellationTokenSource();
-            _ = ReadAsync(connection, _reading.Token);
+            _reading = new Reader(new CancellationTokenSource(), this);
+            _ = ReadAsync(connection, _reading);
         }
     }
 
-    /// <summary>Stops reading the connection's messages (the wrapper calls it when the view is hidden or closed).</summary>
+    /// <summary>
+    /// Stops reading the connection's messages (the wrapper calls it when the view is hidden or closed). While popups of the
+    /// view are open the reading goes on (#1270): the first popup takes it over and passes the messages on to the others, and
+    /// to this view as long as its page is open.
+    /// </summary>
     public void StopReading()
     {
-        _reading?.Cancel();
+        if (_reading is not { } reader)
+        {
+            return;
+        }
+
         _reading = null;
+        if (_popups.Count == 0)
+        {
+            reader.Stop.Cancel();
+            return;
+        }
+
+        var heir = _popups[0];
+        _popups.RemoveAt(0);
+        heir._openerCore = null;
+        foreach (var popup in _popups)
+        {
+            popup._openerCore = heir;
+            heir._popups.Add(popup);
+        }
+
+        _popups.Clear();
+        if (!_pageClosed)
+        {
+            _openerCore = heir;
+            heir._popups.Add(this);
+        }
+
+        reader.Root = heir;
+        heir._reading = reader;
     }
 
     /// <summary>
@@ -380,10 +412,22 @@ public sealed class WebViewCore
             Send(new Host.ClosePage(_page));
         }
 
-        // The view stays without a page: no new page, no reading.
+        // The view stays without a page: no new page, no reading. Its own popups stay reachable: the reading goes to the first
+        // of them (StopReading), or their messages come through this view's opener from now on.
         _pageClosed = true;
         StopReading();
-        _openerCore?._popups.Remove(this);
+        if (_openerCore is { } opener)
+        {
+            opener._popups.Remove(this);
+            foreach (var popup in _popups)
+            {
+                popup._openerCore = opener;
+                opener._popups.Add(popup);
+            }
+
+            _popups.Clear();
+        }
+
         _openerCore = null;
     }
 
@@ -655,21 +699,31 @@ public sealed class WebViewCore
         }
     }
 
-    private async Task ReadAsync(IEngineConnection connection, CancellationToken cancellationToken)
+    /// <summary>The read loop of a connection and the core it hands every message to (it moves to a popup, see <see cref="StopReading"/>).</summary>
+    private sealed class Reader(CancellationTokenSource stop, WebViewCore root)
     {
+        public CancellationTokenSource Stop { get; } = stop;
+
+        public WebViewCore Root { get; set; } = root;
+    }
+
+    private static async Task ReadAsync(IEngineConnection connection, Reader reader)
+    {
+        var cancellationToken = reader.Stop.Token;
         try
         {
             await foreach (var message in connection.ReadMessagesAsync(cancellationToken))
             {
-                await OnContextAsync(async () =>
+                var root = reader.Root;
+                await root.OnContextAsync(async () =>
                 {
                     try
                     {
-                        await HandleAsync(message);
+                        await root.HandleAsync(message);
                     }
                     catch (Exception exception) when (exception is not OperationCanceledException)
                     {
-                        RaiseError($"Handling {message.GetType().Name} failed: {exception.Message}", exception);
+                        root.RaiseError($"Handling {message.GetType().Name} failed: {exception.Message}", exception);
                     }
                 });
             }
@@ -679,9 +733,10 @@ public sealed class WebViewCore
         }
         catch (Exception exception)
         {
-            await OnContextAsync(() =>
+            var root = reader.Root;
+            await root.OnContextAsync(() =>
             {
-                RaiseError($"Reading the engine's messages failed: {exception.Message}", exception);
+                root.RaiseError($"Reading the engine's messages failed: {exception.Message}", exception);
                 return Task.CompletedTask;
             });
         }
