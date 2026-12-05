@@ -285,7 +285,7 @@ internal sealed class BrowserTab
 
             case "unmask" when IsCreated() && Text(command, "site") is { Length: > 0 } site:
                 // Off the list (every tab's page ends its mask), then this page loads again with the own identity.
-                await _server.SetMaskedAsync(site, masked: false, cancellationToken).ConfigureAwait(false);
+                await _server.SetMaskedAsync(site, masked: false).ConfigureAwait(false);
                 await ReloadAsync(cancellationToken).ConfigureAwait(false);
                 break;
         }
@@ -796,7 +796,7 @@ internal sealed class BrowserTab
 
                 case UserAgentMaskRequested requested:
                     // "Continue as Firefox" on the warning page: the site goes on the server's list, so the page loads it masked.
-                    await _server.SetMaskedAsync(requested.Site, masked: true, cancellationToken).ConfigureAwait(false);
+                    await _server.SetMaskedAsync(requested.Site, masked: true).ConfigureAwait(false);
                     break;
 
                 case UserAgentMaskActive active:
@@ -822,12 +822,20 @@ internal sealed class BrowserTab
     }
 
     /// <summary>
-    /// The messages of the split view's test page: its frames and cursor (with <c>"side": "test"</c>), and its own navigations
-    /// (links, forms, scripts) without touching the tab's history. Messages of a test page closed meanwhile are dropped.
+    /// The messages of the split view's test page: its frames and cursor, a failed load, a fault and a crash (with
+    /// <c>"side": "test"</c>, so the person sees why the test side shows nothing), and its own navigations (links, forms,
+    /// scripts) without touching the tab's history. Messages of a test page closed meanwhile are dropped.
     /// </summary>
     private async Task DeliverTestAsync(EngineMessage message, CancellationToken cancellationToken)
     {
-        var open = TestPage() == message.Page;
+        bool open;
+        long navigation;
+        lock (_lock)
+        {
+            open = _testPage == message.Page;
+            navigation = _testNavigation;
+        }
+
         switch (message)
         {
             case FrameReady frame when open:
@@ -870,6 +878,32 @@ internal sealed class BrowserTab
 
             case NavigationRequested requested when open:
                 await NavigateTestPageAsync(requested.Url, null, cancellationToken).ConfigureAwait(false);
+                break;
+
+            case NavigationFailed failed when open && failed.Navigation.Value == navigation:
+                await SendAsync(new JsonObject
+                {
+                    ["type"] = "failed",
+                    ["side"] = "test",
+                    ["url"] = failed.Url,
+                    ["error"] = failed.Error.ToString(),
+                    ["message"] = failed.Message,
+                }, cancellationToken).ConfigureAwait(false);
+                break;
+
+            case EngineFault fault when open:
+                await SendAsync(new JsonObject { ["type"] = "fault", ["side"] = "test", ["message"] = fault.Message }, cancellationToken)
+                    .ConfigureAwait(false);
+                break;
+
+            case PageCrashed crashed when open:
+                await SendAsync(new JsonObject
+                {
+                    ["type"] = "crashed",
+                    ["side"] = "test",
+                    ["reason"] = crashed.Reason.ToString().ToLowerInvariant(),
+                    ["message"] = crashed.Message,
+                }, cancellationToken).ConfigureAwait(false);
                 break;
 
             case CopyToClipboard copy when open:

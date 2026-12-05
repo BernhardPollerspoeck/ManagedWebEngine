@@ -64,6 +64,7 @@
   socket.addEventListener('message', event => {
     if (typeof event.data !== 'string') { onBinary(event.data); return; }
     const message = JSON.parse(event.data);
+    if (message.side === 'test' && onTestMessage(message)) return;
     switch (message.type) {
       case 'frame': case 'fullshot': state.pendingBinary = message; break;
       case 'navigation': onNavigation(message); break;
@@ -112,6 +113,7 @@
   function setSplit(open) {
     state.split = open;
     state.sentTestViewport = '';
+    $('test-status').hidden = true;
     $('test-pane').hidden = !open;
     $('split-bar').hidden = !open;
     document.querySelector('#stage .pane .caption').hidden = !open;
@@ -125,7 +127,7 @@
     setSplit(true);
     // The main page shrinks to the left half first; the test page starts at the size of the right half.
     sendViewport();
-    send({ type: 'split-open', ...viewportOf(testView) });
+    send({ ...viewportOf(testView), type: 'split-open' });
   };
   const closeSplit = () => { setSplit(false); send({ type: 'split-close' }); sendViewport(); canvas.focus(); };
   $('split-close').onclick = closeSplit;
@@ -134,6 +136,18 @@
     closeSplit();
     showNotice('Die Seite geht auch mit der Firefox-Kennung nicht: die Ursache liegt in der Engine, nicht an der Browser-Kennung.');
   };
+
+  // A failed test load, a fault or a crash of the test page shows on the right side, so the person can judge it.
+  function onTestMessage(message) {
+    const text = {
+      failed: () => `Testladung fehlgeschlagen (${message.error}): ${message.message}`,
+      fault: () => 'Fehler der Testseite: ' + message.message,
+      crashed: () => 'Die Testseite ist abgestürzt: ' + message.message,
+    }[message.type];
+    if (!text) return false;
+    if (state.split) { $('test-status').textContent = text(); $('test-status').hidden = false; }
+    return true;
+  }
 
   // The indicator while the tab's page is masked; "Maskierung beenden" takes the site off the list and loads it again.
   function showMask(site) {

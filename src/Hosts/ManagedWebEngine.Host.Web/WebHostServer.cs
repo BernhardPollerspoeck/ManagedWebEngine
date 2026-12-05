@@ -74,8 +74,11 @@ internal sealed class WebHostServer : IAsyncDisposable
         }
     }
 
-    /// <summary>Puts a site on the mask list or takes it off; on a change every tab sends the new list to its page.</summary>
-    public async Task SetMaskedAsync(string site, bool masked, CancellationToken cancellationToken)
+    /// <summary>
+    /// Puts a site on the mask list or takes it off; on a change every tab sends the new list to its page. The distribution
+    /// ends only with the server, not with the tab that asked, so no tab keeps an old list.
+    /// </summary>
+    public async Task SetMaskedAsync(string site, bool masked)
     {
         site = site.Trim().TrimEnd('.').ToLowerInvariant();
         bool changed;
@@ -88,7 +91,7 @@ internal sealed class WebHostServer : IAsyncDisposable
         {
             foreach (var tab in _tabs.Values)
             {
-                await tab.SendMasksAsync(cancellationToken).ConfigureAwait(false);
+                await tab.SendMasksAsync(_stop.Token).ConfigureAwait(false);
             }
         }
     }

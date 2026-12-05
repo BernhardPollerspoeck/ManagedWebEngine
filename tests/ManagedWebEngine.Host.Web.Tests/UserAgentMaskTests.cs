@@ -27,9 +27,18 @@ public sealed class UserAgentMaskTests : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         _server = await WebHostServer.StartAsync(new WebHostOptions { Port = 0 }, TestContext.Current.CancellationToken);
-        _http = LocalHttpServer.Respond(request => LocalHttpServer.Response("HTTP/1.1 200 OK",
-            request.Target.StartsWith("/ua.html", StringComparison.Ordinal) ? UaPage : "<!DOCTYPE html><title>Other</title><p>Other</p>",
-            ("Content-Type", "text/html; charset=utf-8"), ("Cache-Control", "no-store")));
+        // /broken.html answers only the own identity: with the Firefox identity the server closes the connection unanswered.
+        _http = new LocalHttpServer(async (request, socket) =>
+        {
+            if (request.Target == "/broken.html" && IsFirefox(request))
+            {
+                return;
+            }
+
+            await socket.SendAsync(LocalHttpServer.Response("HTTP/1.1 200 OK",
+                request.Target.StartsWith("/ua.html", StringComparison.Ordinal) ? UaPage : "<!DOCTYPE html><title>Other</title><p>Other</p>",
+                ("Content-Type", "text/html; charset=utf-8"), ("Cache-Control", "no-store")));
+        });
     }
 
     public async ValueTask DisposeAsync()
@@ -54,7 +63,6 @@ public sealed class UserAgentMaskTests : IAsyncLifetime
         await WaitForRequestAsync(r => r.Target == "/ua.html" && IsFirefox(r), "the test load with the Firefox identity");
         Assert.Equal(1, _server.TestPageCount);
         Assert.Equal(300, PngReader.Read(testFrame.Png!).Width);
-        Save("split-view-test-side.png", testFrame.Png!);
         // The test page reports no mask and changes no list.
         Assert.DoesNotContain(Messages(client, start), m => m.Type is "mask-active" or "navigation");
         Assert.Empty(_server.MaskSites);
@@ -76,6 +84,20 @@ public sealed class UserAgentMaskTests : IAsyncLifetime
         Assert.Equal(1, _server.TestPageCount);
         await client.CloseAsync();
         await WaitUntilAsync(() => _server.PageCount == 0 && _server.TestPageCount == 0, "both pages closed with the tab");
+    }
+
+    [Fact]
+    public async Task A_failed_test_load_is_reported_on_the_test_side_and_not_as_a_failure_of_the_tab()
+    {
+        await using var client = await WebHostClient.ConnectAsync(_server.Port);
+        await client.NavigateAsync(_http.Url("/broken.html"));
+        var start = client.Count;
+
+        await client.SendAsync(SplitOpen(300, 300));
+
+        var failed = await client.WaitAsync(m => m.Type == "failed", start, "the failed test load");
+        Assert.Equal("test", failed.Message["side"]?.GetValue<string>());
+        Assert.Equal(_http.Url("/broken.html"), failed.Message["url"]!.GetValue<string>());
     }
 
     [Fact]
@@ -167,13 +189,4 @@ public sealed class UserAgentMaskTests : IAsyncLifetime
 
     private static JsonObject Key(string action, string key) =>
         new() { ["type"] = "key", ["action"] = action, ["key"] = key, ["code"] = key, ["modifiers"] = 0, ["repeat"] = false };
-
-    private static void Save(string name, byte[] png)
-    {
-        var folder = Path.Combine(Environment.GetEnvironmentVariable("MANAGEDWEBENGINE_SCREENSHOTS") is { Length: > 0 } root
-            ? root
-            : Path.Combine(AppContext.BaseDirectory, "screenshots"), "web-host");
-        Directory.CreateDirectory(folder);
-        File.WriteAllBytes(Path.Combine(folder, name), png);
-    }
 }

@@ -20,6 +20,7 @@ button:disabled { color: #a1a1aa; cursor: default; }
 .mask { display: flex; align-items: center; gap: 6px; padding: 2px 4px 2px 8px; border-radius: 4px; color: #7c2d12; background: #ffedd5; }
 .notice { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; color: #1e3a8a; background: #dbeafe; }
 .notice button { border: none; background: transparent; font-size: 16px; }
+.test-status { padding: 6px 10px; color: #fff; background: #dc2626; }
 .split-bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: #fef9c3; border-bottom: 1px solid #d4d4d8; }
 .crash { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 8px; padding: 24px; background: #f4f4f5; }
 .crash h2 { margin: 0; font-size: 22px; }
