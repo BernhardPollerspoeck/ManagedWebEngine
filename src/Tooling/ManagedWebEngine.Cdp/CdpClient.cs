@@ -105,6 +105,12 @@ internal sealed class CdpClient
         _outgoing.Writer.TryWrite(message.ToJsonString());
     }
 
+    /// <summary>True when a session of this client has the Fetch domain of <paramref name="target"/> enabled; called under the browser's lock.</summary>
+    public bool Intercepts(CdpTarget target) => Sessions().Any(s => s.Target == target && s.FetchEnabled);
+
+    /// <summary>The targets this client intercepts requests of; called under the browser's lock.</summary>
+    public List<CdpTarget> InterceptedTargets() => [.. Sessions().Where(s => s.FetchEnabled).Select(s => s.Target).Distinct()];
+
     /// <summary>True when a session of this client has the Page domain of <paramref name="target"/> enabled; called under the browser's lock.</summary>
     public bool ListensToPage(CdpTarget target) => Sessions().Any(s => s.Target == target && s.PageEnabled);
 
