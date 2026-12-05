@@ -153,6 +153,16 @@ public sealed class MessageSerializabilityTests
     }
 
     [Fact]
+    public void Favicon_compares_its_png_by_content_and_travels_over_the_wire()
+    {
+        var favicon = new FaviconChanged(new PageId(1), "https://example.test/favicon.ico", [0x89, (byte)'P', (byte)'N', (byte)'G']);
+
+        Assert.Equal(favicon, new FaviconChanged(new PageId(1), "https://example.test/favicon.ico", [0x89, (byte)'P', (byte)'N', (byte)'G']));
+        Assert.NotEqual(favicon, favicon with { Png = [1] });
+        Assert.Equal(favicon, IpcSerializer.DeserializeEngineMessage(IpcSerializer.Serialize(favicon)));
+    }
+
+    [Fact]
     public void Navigate_defaults_to_get_and_form_messages_compare_their_body_by_content()
     {
         var plain = new Navigate(new PageId(1), new NavigationId(2), "https://example.test/");

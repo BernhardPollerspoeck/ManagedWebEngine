@@ -78,6 +78,7 @@ public sealed class WebView : Control
         Core.NavigationCommitted += (_, e) => NavigationCommitted?.Invoke(this, e);
         Core.NavigationFailed += (_, e) => NavigationFailed?.Invoke(this, e);
         Core.TitleChanged += (_, e) => TitleChanged?.Invoke(this, e);
+        Core.FaviconChanged += (_, e) => FaviconChanged?.Invoke(this, e);
         Core.LinkClicked += (_, e) => LinkClicked?.Invoke(this, e);
         Core.ContextMenuRequested += (_, e) => ContextMenuRequested?.Invoke(this, e);
         Core.UnsafeUrlContinueRequested += (_, e) => UnsafeUrlContinueRequested?.Invoke(this, e);
@@ -98,6 +99,11 @@ public sealed class WebView : Control
     public event EventHandler<WebViewNavigationFailedEventArgs>? NavigationFailed;
 
     public event EventHandler<WebViewTitleChangedEventArgs>? TitleChanged;
+
+    /// <summary>
+    /// <see cref="Favicon"/> changed (#1298): the page's icon arrived or changed, or a navigation committed and dropped it.
+    /// </summary>
+    public event EventHandler<WebViewFaviconChangedEventArgs>? FaviconChanged;
 
     /// <summary>A link was clicked; unless a handler sets Handled, the view navigates to it.</summary>
     public event EventHandler<WebViewLinkClickedEventArgs>? LinkClicked;
@@ -190,6 +196,9 @@ public sealed class WebView : Control
     /// <summary>The page's title.</summary>
     [Browsable(false)]
     public string Title => Core.Title;
+
+    /// <summary>The page's icon as PNG bytes (at most 64 px) and its URL; null while the page has none (#1298).</summary>
+    public WebViewFavicon? Favicon => Core.Favicon;
 
     [Browsable(false)]
     public bool IsLoading => Core.IsLoading;

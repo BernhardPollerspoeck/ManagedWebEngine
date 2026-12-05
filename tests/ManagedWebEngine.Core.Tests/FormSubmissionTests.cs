@@ -247,13 +247,15 @@ public sealed class FormSubmissionTests
         await FollowAsync(session, new FormSubmitted(Id, server.Url(path), "POST", Encoding.ASCII.GetBytes("a=1"),
             "application/x-www-form-urlencoded"));
 
+        // The pages' icon requests (#1298) are not part of this test.
+        var documents = server.Received.Where(r => r.Target != "/favicon.ico").ToList();
         Assert.Equal([("POST", path, "a=1"), (method, "/echo", body)],
-            server.Received.Skip(1).Select(r => (r.Method, r.Target, Encoding.ASCII.GetString(r.Body))));
+            documents.Skip(1).Select(r => (r.Method, r.Target, Encoding.ASCII.GetString(r.Body))));
 
         // A reload posts again what is still a POST, and loads the page a 303 led to.
         await session.SendAsync(new Reload(Id, new NavigationId(3)));
         await session.ReadUntilAsync<NavigationCommitted>(m => m.Navigation == new NavigationId(3));
         Assert.Equal(method == "POST" ? ("POST", path, "a=1") : ("GET", "/echo", ""),
-            server.Received.Skip(3).Select(r => (r.Method, r.Target, Encoding.ASCII.GetString(r.Body))).First());
+            server.Received.Where(r => r.Target != "/favicon.ico").Skip(3).Select(r => (r.Method, r.Target, Encoding.ASCII.GetString(r.Body))).First());
     }
 }

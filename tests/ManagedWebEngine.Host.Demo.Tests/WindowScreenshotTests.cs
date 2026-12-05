@@ -12,7 +12,7 @@ namespace ManagedWebEngine.Host.Demo.Tests;
 
 /// <summary>
 /// The demo window with the built-in start page, rendered by Avalonia's headless platform with Skia (no window opens) and
-/// saved as screenshots (screenshots/demo/start-page.png, and at 150 % zoom start-page-zoom-150.png), and with all text
+/// saved as screenshots (screenshots/demo/start-page.png with the page's icon next to the address bar, and at 150 % zoom start-page-zoom-150.png), and with all text
 /// selected (screenshots/demo/selection.png), the inspector's Console, Network and Sources tabs (inspector-console.png, inspector-sources.png,
 /// inspector-network.png), with its renderer killed (screenshots/demo/crashed.png, the crash page), and the WebGPU sample
 /// the start page links (screenshots/demo/webgpu-sample.png), on a local web page the split view of "Seite funktioniert
@@ -45,15 +45,25 @@ public sealed class WindowScreenshotTests
             view.ZoomFactor = zoom;
             window.Show();
 
-            // Done when the page is loaded and the last frame, laid out at the zoom, fills the page surface (the window may
-            // still resize at first, and hiding the loading bar at Complete makes the page area taller).
-            RunUntil(window, () => IsDone(view, zoom));
+            // Done when the page is loaded, its icon arrived (#1298: a data: SVG icon, so a file: page has one too) and the last
+            // frame, laid out at the zoom, fills the page surface (the window may still resize at first, and hiding the loading
+            // bar at Complete makes the page area taller).
+            RunUntil(window, () => IsDone(view, zoom) && view.Favicon is not null);
             var last = view.LastFrame;
             Assert.NotNull(last);
             Assert.True(FillsView(view, last), $"The last frame ({last.Width}x{last.Height}) does not fill the page surface.");
             Assert.Equal((float)zoom, last.DeviceScale);
             Assert.False(view.IsLoading);
             Assert.Equal("Start - ManagedWebEngine Demo", window.Title);
+            // The icon next to the address bar and as the window's icon: 32 px at the zoom, at most 64 px.
+            var favicon = Assert.IsType<WebViewFavicon>(view.Favicon);
+            Assert.StartsWith("data:image/svg+xml,", favicon.Url);
+            using (var icon = new global::Avalonia.Media.Imaging.Bitmap(new MemoryStream(favicon.Png)))
+            {
+                Assert.Equal(Math.Min(64, (int)Math.Round(32 * zoom)), icon.PixelSize.Width);
+            }
+
+            Assert.NotNull(window.Icon);
 
             var frame = window.CaptureRenderedFrame();
             Assert.NotNull(frame);
@@ -810,11 +820,12 @@ public sealed class WindowScreenshotTests
         await using var server = LocalHttpServer.Respond(_ =>
             LocalHttpServer.Response("HTTP/1.1 200 OK", IdentityPage, ("Content-Type", "text/html; charset=utf-8")));
         bool Firefox(ReceivedRequest request) => request.Header("User-Agent")?.Contains("Firefox", StringComparison.Ordinal) == true;
+        // The page loads; its icon requests (#1298, /favicon.ico) are not part of this test.
         int Requests()
         {
             lock (server.Received)
             {
-                return server.Received.Count;
+                return server.Received.Count(r => r.Target != "/favicon.ico");
             }
         }
 
@@ -822,7 +833,7 @@ public sealed class WindowScreenshotTests
         {
             lock (server.Received)
             {
-                return Firefox(server.Received[^1]);
+                return Firefox(server.Received.Last(r => r.Target != "/favicon.ico"));
             }
         }
 

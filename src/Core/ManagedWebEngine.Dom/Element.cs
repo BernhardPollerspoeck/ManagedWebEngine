@@ -459,6 +459,11 @@ public class Element : Node
                 }
             }
         }
+
+        if (attribute.NamespaceUri is null && IsHtml && LocalName == "link" && attribute.LocalName is "rel" or "href" or "sizes" or "type")
+        {
+            NodeDocument.LinkChanged?.Invoke(this);
+        }
     }
 
     private void UpdateId(string? newValue)

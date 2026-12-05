@@ -331,6 +331,19 @@ public sealed record LoadStateChanged(PageId Page, NavigationId Navigation, Load
 
 public sealed record TitleChanged(PageId Page, string Title) : EngineMessage(Page);
 
+/// <summary>
+/// The page's icon (#1298): the chosen icon of its link elements (rel contains icon) or /favicon.ico, decoded and scaled to at
+/// most 64 px, as PNG bytes; <paramref name="Url"/> is the icon's URL. Sent again when a script changes the icon links. A page
+/// without an icon sends none; the host drops the icon when a navigation commits.
+/// </summary>
+public sealed record FaviconChanged(PageId Page, string Url, byte[] Png) : EngineMessage(Page)
+{
+    public bool Equals(FaviconChanged? other) =>
+        other is not null && base.Equals(other) && Url == other.Url && Png.AsSpan().SequenceEqual(other.Png);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Url, Png.Length);
+}
+
 /// <summary>A new frame; pixels via <see cref="IFrameBuffers.GetPixels"/>.</summary>
 public sealed record FrameReady(PageId Page, long FrameId, int Width, int Height, float DeviceScale, FrameBufferHandle Buffer)
     : EngineMessage(Page)

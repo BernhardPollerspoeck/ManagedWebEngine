@@ -21,6 +21,15 @@ public sealed class WebViewTitleChangedEventArgs(string title) : EventArgs
     public string Title { get; } = title;
 }
 
+/// <summary>The page's icon (#1298): PNG bytes, at most 64 px on each edge, and the URL it came from.</summary>
+public sealed record WebViewFavicon(string Url, byte[] Png);
+
+/// <summary>The page's icon changed: a new one arrived, or a navigation committed and the page has none (null) yet.</summary>
+public sealed class WebViewFaviconChangedEventArgs(WebViewFavicon? favicon) : EventArgs
+{
+    public WebViewFavicon? Favicon { get; } = favicon;
+}
+
 /// <summary>
 /// A link was clicked; <see cref="Url"/> is already absolute. When a handler sets <see cref="Handled"/>, the view does not
 /// navigate, so the host can open the link elsewhere (a new tab, the system browser).

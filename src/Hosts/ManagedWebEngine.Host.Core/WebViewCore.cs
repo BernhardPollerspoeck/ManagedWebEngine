@@ -75,6 +75,12 @@ public sealed class WebViewCore
 
     public event EventHandler<WebViewTitleChangedEventArgs>? TitleChanged;
 
+    /// <summary>
+    /// <see cref="Favicon"/> changed (#1298): the engine sent the page's icon (also again when a script changes it), or a
+    /// navigation committed and dropped the old one.
+    /// </summary>
+    public event EventHandler<WebViewFaviconChangedEventArgs>? FaviconChanged;
+
     /// <summary>A link was clicked; unless a handler sets Handled, the view navigates to it.</summary>
     public event EventHandler<WebViewLinkClickedEventArgs>? LinkClicked;
 
@@ -203,6 +209,12 @@ public sealed class WebViewCore
     public string? Source { get; private set; }
 
     public string Title { get; private set; } = string.Empty;
+
+    /// <summary>
+    /// The page's icon (#1298) as PNG bytes and its URL, for tabs, the address bar and bookmarks; null while the page has none.
+    /// A committed navigation resets it; storing icons across restarts is the host's business.
+    /// </summary>
+    public WebViewFavicon? Favicon { get; private set; }
 
     public bool IsLoading { get; private set; }
 
@@ -673,6 +685,7 @@ public sealed class WebViewCore
             case Host.NavigationCommitted committed when committed.Navigation == _currentNavigation:
                 _history.ReplaceCurrent(committed.Url);
                 SetSource(committed.Url);
+                SetFavicon(null);
                 NavigationCommitted?.Invoke(this, new WebViewNavigationEventArgs(committed.Url));
                 break;
 
@@ -724,6 +737,10 @@ public sealed class WebViewCore
 
             case LoadStateChanged { State: LoadState.Complete } state when state.Navigation == _currentNavigation:
                 SetLoading(false);
+                break;
+
+            case Host.FaviconChanged favicon:
+                SetFavicon(new WebViewFavicon(favicon.Url, favicon.Png));
                 break;
 
             case Host.TitleChanged title:
@@ -1277,6 +1294,17 @@ public sealed class WebViewCore
             IsCrashed = false;
             OnStateChanged();
         }
+    }
+
+    private void SetFavicon(WebViewFavicon? favicon)
+    {
+        if (favicon is null && Favicon is null)
+        {
+            return;
+        }
+
+        Favicon = favicon;
+        FaviconChanged?.Invoke(this, new WebViewFaviconChangedEventArgs(favicon));
     }
 
     private void SetSource(string url)

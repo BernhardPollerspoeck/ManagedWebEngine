@@ -77,6 +77,42 @@ public sealed class OutOfProcessTests : IDisposable
     }
 
     [Fact]
+    public async Task The_page_icon_arrives_as_png_through_the_process_boundary()
+    {
+        // A file: page with a data: SVG icon (#1298): decoded and rasterised in the renderer, 32 px at scale 1.
+        var path = Path.Combine(_folder, "icon.html");
+        File.WriteAllText(path, "<html><head><link rel=icon href=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' "
+            + "viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='red'/%3E%3C/svg%3E\"></head><body>icon</body></html>");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        await using var connection = HeadlessEngine.StartOutOfProcess();
+        var page = new PageId(1);
+        await connection.SendAsync(new CreatePage(page, 320, 240, 1), timeout.Token);
+        await connection.SendAsync(new Navigate(page, new NavigationId(1), new Uri(path).AbsoluteUri), timeout.Token);
+
+        FaviconChanged? favicon = null;
+        await foreach (var message in connection.ReadMessagesAsync(timeout.Token))
+        {
+            Assert.False(message is EngineFault, (message as EngineFault)?.Message);
+            if (message is FrameReady frame)
+            {
+                await connection.SendAsync(new FrameAck(page, frame.FrameId), timeout.Token);
+            }
+
+            if (message is FaviconChanged icon)
+            {
+                favicon = icon;
+                break;
+            }
+        }
+
+        Assert.NotNull(favicon);
+        Assert.StartsWith("data:image/svg+xml,", favicon.Url);
+        var png = PngReader.Read(favicon.Png);
+        Assert.Equal((32, 32), (png.Width, png.Height));
+    }
+
+    [Fact]
     public async Task A_download_arrives_complete_through_the_process_boundary_and_render_reports_it()
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);

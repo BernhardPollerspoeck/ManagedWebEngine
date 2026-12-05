@@ -27,6 +27,9 @@ public sealed class WebView : Control
     public static readonly DirectProperty<WebView, string> TitleProperty =
         AvaloniaProperty.RegisterDirect<WebView, string>(nameof(Title), o => o.Title);
 
+    public static readonly DirectProperty<WebView, WebViewFavicon?> FaviconProperty =
+        AvaloniaProperty.RegisterDirect<WebView, WebViewFavicon?>(nameof(Favicon), o => o.Favicon);
+
     public static readonly DirectProperty<WebView, bool> IsLoadingProperty =
         AvaloniaProperty.RegisterDirect<WebView, bool>(nameof(IsLoading), o => o.IsLoading);
 
@@ -56,6 +59,7 @@ public sealed class WebView : Control
     private TopLevel? _topLevel;
     private string? _source;
     private string _title = string.Empty;
+    private WebViewFavicon? _favicon;
     private bool _isLoading;
     private bool _canGoBack;
     private bool _canGoForward;
@@ -106,6 +110,11 @@ public sealed class WebView : Control
         Core.NavigationCommitted += (_, e) => NavigationCommitted?.Invoke(this, e);
         Core.NavigationFailed += (_, e) => NavigationFailed?.Invoke(this, e);
         Core.TitleChanged += (_, e) => TitleChanged?.Invoke(this, e);
+        Core.FaviconChanged += (_, e) =>
+        {
+            SetAndRaise(FaviconProperty, ref _favicon, e.Favicon);
+            FaviconChanged?.Invoke(this, e);
+        };
         Core.LinkClicked += (_, e) => LinkClicked?.Invoke(this, e);
         Core.ContextMenuRequested += (_, e) => ContextMenuRequested?.Invoke(this, e);
         Core.NewWindowRequested += (_, e) => NewWindowRequested?.Invoke(this, e);
@@ -176,6 +185,11 @@ public sealed class WebView : Control
     public event EventHandler<WebViewNavigationFailedEventArgs>? NavigationFailed;
 
     public event EventHandler<WebViewTitleChangedEventArgs>? TitleChanged;
+
+    /// <summary>
+    /// <see cref="Favicon"/> changed (#1298): the page's icon arrived or changed, or a navigation committed and dropped it.
+    /// </summary>
+    public event EventHandler<WebViewFaviconChangedEventArgs>? FaviconChanged;
 
     /// <summary>A link was clicked; unless a handler sets Handled, the view navigates to it.</summary>
     public event EventHandler<WebViewLinkClickedEventArgs>? LinkClicked;
@@ -289,6 +303,9 @@ public sealed class WebView : Control
         get => _title;
         private set => SetAndRaise(TitleProperty, ref _title, value);
     }
+
+    /// <summary>The page's icon as PNG bytes (at most 64 px) and its URL; null while the page has none (#1298).</summary>
+    public WebViewFavicon? Favicon => _favicon;
 
     public bool IsLoading
     {
