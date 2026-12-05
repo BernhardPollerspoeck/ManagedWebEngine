@@ -1,7 +1,9 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Layout;
+using Avalonia.Controls.Primitives.PopupPositioning;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using ManagedWebEngine.Host.Avalonia;
@@ -64,7 +66,9 @@ internal sealed class MainWindow : Window
     }
 
     /// <summary>A window on the pages of an engine; a popup's window shares its opener's (#1270).</summary>
-    private MainWindow(PageConnections pages, string? startUrl)
+    /// <param name="page">The page of the window's web view: a page of its own for a window of "Link in neuem Fenster öffnen";
+    /// null for the first window (and a popup, whose page the opener's core assigns).</param>
+    private MainWindow(PageConnections pages, string? startUrl, PageId? page = null)
     {
         Title = WindowTitleFor(string.Empty);
         ChooseDownloadPath = AskForDownloadPathAsync;
@@ -155,6 +159,11 @@ internal sealed class MainWindow : Window
 
         // The tab and the split view's test side are pages of one engine, so they share its cookies.
         _pages = pages;
+        if (page is { } own)
+        {
+            _view.Page = own;
+        }
+
         _view.Connection = _pages.ForPage(_view.Page);
         _devTools.Connection = connection;
         _devTools.Page = _view.Page;
@@ -174,6 +183,7 @@ internal sealed class MainWindow : Window
         _view.JavaScriptDialogRequested += (_, e) => _scriptDialog.Show(e);
         _view.ConsoleMessageReceived += (_, e) => DemoLog.Console(new ConsoleMessage(_view.Page, e.Level, e.Text, e.Source, e.Line));
         _view.DownloadRequested += (_, e) => _ = SaveDownloadAsync(e.Download);
+        _view.ContextMenuRequested += (_, e) => ShowPageMenu(e);
         _view.DownloadProgressChanged += (_, e) => ShowDownload(e.Download);
         _view.DownloadCompleted += (_, e) => ShowDownload(e.Download);
         if (startUrl is not null && AddressNormalizer.Normalize(startUrl) is { } start)
@@ -423,6 +433,114 @@ internal sealed class MainWindow : Window
         _devTools.IsVisible = open;
         _devToolsSplitter.IsVisible = open;
         _devTools.IsInspectorOpen = open;
+    }
+
+    /// <summary>The page's context menu last opened (#1296); null before the first.</summary>
+    internal ContextMenu? PageMenu { get; private set; }
+
+    /// <summary>
+    /// The page's context menu (#1296) at the point the page reported: link, image, selection and text field entries for what
+    /// is under it, else back, forward and reload; "Untersuchen" always, which opens the inspector with the node selected.
+    /// </summary>
+    internal void ShowPageMenu(WebViewContextMenuRequestedEventArgs request)
+    {
+        request.Handled = true;
+        var items = new List<Control>();
+        void Group(params (string Header, Action Action, bool Enabled)[] entries)
+        {
+            if (items.Count > 0)
+            {
+                items.Add(new Separator());
+            }
+
+            foreach (var (header, action, enabled) in entries)
+            {
+                var item = new MenuItem { Header = header, IsEnabled = enabled };
+                item.Click += (_, _) => action();
+                items.Add(item);
+            }
+        }
+
+        if (request.LinkUrl is { } link)
+        {
+            Group(("Link in neuem Fenster öffnen", () => OpenLinkWindow(link), true),
+                ("Link-Adresse kopieren", () => _ = CopyTextAsync(link), true));
+        }
+
+        if (request is { MediaKind: ContextMenuMediaKind.Image, MediaUrl: { } image })
+        {
+            Group(("Bild speichern unter…", () => _view.Core.DownloadUrl(image), true),
+                ("Bildadresse kopieren", () => _ = CopyTextAsync(image), true));
+        }
+
+        // Copy, cut, paste and select all act on the page's focus and selection, as their keys do.
+        if (request.IsEditable)
+        {
+            Group(("Ausschneiden", () => PageShortcut("x"), true), ("Kopieren", () => PageShortcut("c"), true),
+                ("Einfügen", () => PageShortcut("v"), true), ("Alles auswählen", () => PageShortcut("a"), true));
+        }
+        else if (request.SelectionText is not null)
+        {
+            Group(("Kopieren", () => _ = CopyTextAsync(request.SelectionText), true));
+        }
+
+        if (items.Count == 0)
+        {
+            Group(("Zurück", _view.GoBack, _view.CanGoBack), ("Vor", _view.GoForward, _view.CanGoForward), ("Neu laden", _view.Reload, true));
+        }
+
+        Group(("Untersuchen", () =>
+        {
+            if (!_devTools.IsInspectorOpen)
+            {
+                ToggleDevTools();
+            }
+
+            _devTools.Inspect(request.SelectedNodeId!.Value);
+        }, request.SelectedNodeId is not null));
+
+        PageMenu?.Close();
+        PageMenu = new ContextMenu
+        {
+            ItemsSource = items,
+            Placement = PlacementMode.BottomEdgeAlignedRight,
+            PlacementRect = new Rect(request.X, request.Y, 1, 1),
+        };
+        PageMenu.Open(_view);
+    }
+
+    /// <summary>The window "Link in neuem Fenster öffnen" opened last (#1296); null before the first.</summary>
+    internal MainWindow? LastLinkWindow { get; private set; }
+
+    /// <summary>"Link in neuem Fenster öffnen": a demo window with a page of its own on the same engine, closed with its window.</summary>
+    internal MainWindow OpenLinkWindow(string url)
+    {
+        var window = new MainWindow(_pages, url, _pages.NewPage());
+        window.Closed += (_, _) => window._view.Core.ClosePage();
+        LastLinkWindow = window;
+        window.Show();
+        return window;
+    }
+
+    private void PageShortcut(string key)
+    {
+        _view.Core.SendKey(new WebViewKeyInput(KeyAction.Down, key, key, Modifiers.Control));
+        _view.Core.SendKey(new WebViewKeyInput(KeyAction.Up, key, key, Modifiers.Control));
+    }
+
+    private async Task CopyTextAsync(string text)
+    {
+        try
+        {
+            if (Clipboard is { } clipboard)
+            {
+                await clipboard.SetTextAsync(text);
+            }
+        }
+        catch (Exception exception)
+        {
+            DemoLog.Error($"Writing the clipboard failed: {exception.Message}", exception);
+        }
     }
 
     /// <summary>The window title for a page title.</summary>

@@ -169,6 +169,12 @@ public sealed class WebViewCore
     /// <summary>A download ended: completed, failed or cancelled (<see cref="WebViewDownload.State"/>).</summary>
     public event EventHandler<WebViewDownloadEventArgs>? DownloadCompleted;
 
+    /// <summary>
+    /// The person asked for a context menu on the page (#1296) and the page did not cancel it: the host shows its own menu with
+    /// what is under the pointer. "Save image as" goes through <see cref="DownloadUrl"/>.
+    /// </summary>
+    public event EventHandler<WebViewContextMenuRequestedEventArgs>? ContextMenuRequested;
+
     /// <summary>The engine's end of the channel; set it before reading starts. The host owns and disposes it.</summary>
     public IEngineConnection? Connection
     {
@@ -496,6 +502,12 @@ public sealed class WebViewCore
         return request.Task;
     }
 
+    /// <summary>
+    /// Saves <paramref name="url"/> (e.g. "Save image as" of the context menu, #1296): the engine fetches it for the page and
+    /// offers it as a download, which raises <see cref="DownloadRequested"/> as every other download.
+    /// </summary>
+    public void DownloadUrl(string url) => Send(new Host.DownloadUrl(_page, url));
+
     /// <summary>Scrolls the page to a vertical offset in CSS px (the person moved the scrollbar).</summary>
     public void ScrollTo(double y) => Send(new ScrollTo(_page, 0, (float)y));
 
@@ -687,6 +699,12 @@ public sealed class WebViewCore
             case Host.CursorChanged cursor:
                 Cursor = cursor.Cursor;
                 CursorChanged?.Invoke(this, EventArgs.Empty);
+                break;
+
+            case Host.ContextMenuRequested menu:
+                ContextMenuRequested?.Invoke(this, new WebViewContextMenuRequestedEventArgs(menu.X / _view.Scale, menu.Y / _view.Scale,
+                    menu.LinkUrl, menu.LinkText, menu.MediaUrl, menu.MediaKind, menu.SelectionText, menu.IsEditable, menu.PageUrl,
+                    menu.FrameUrl, menu.NodeId));
                 break;
 
             case CopyToClipboard copy:

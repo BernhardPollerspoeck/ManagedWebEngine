@@ -320,7 +320,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             Activate();
         }
 
-        if (!FireKey(context, key) || EscapeKey(context, key) || FieldKey(key) || FormKey(key) || SelectionKey(key))
+        if (!FireKey(context, key) || ContextMenuKey(context, key) || EscapeKey(context, key) || FieldKey(key) || FormKey(key) || SelectionKey(key))
         {
             return;
         }
@@ -617,6 +617,14 @@ internal sealed partial class Page : IFrameLookup, IDisposable
                 }
 
                 context.Input.Press(target, focus: downNotCanceled);
+                break;
+
+            case PointerAction.Down when pointer.Button == MouseButton.Right && downNotCanceled
+                                         && element is { IsHtml: true } field && TextFields.IsTextControl(field):
+                // A right press focuses the text field under it, as in browsers: its context menu (#1296) acts on that field.
+                _focusedContext = context;
+                context.Input.FocusElement(field, visible: true);
+                UpdateCaret();
                 break;
 
             case PointerAction.Up when pointer.Button == MouseButton.Left:

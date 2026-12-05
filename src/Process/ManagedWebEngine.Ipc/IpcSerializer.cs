@@ -25,7 +25,7 @@ public static class IpcSerializer
         typeof(SetNetworkEnabled), typeof(GetResponseBody),
         typeof(SetDebuggerEnabled), typeof(SetBreakpoint), typeof(RemoveBreakpoint), typeof(SetPauseOnExceptions), typeof(PauseScript),
         typeof(ResumeScript), typeof(EvaluateOnCallFrame), typeof(JavaScriptDialogClosed), typeof(RequestClose),
-        typeof(AcceptDownload), typeof(CancelDownload),
+        typeof(AcceptDownload), typeof(CancelDownload), typeof(DownloadUrl), typeof(InspectNode),
     ];
 
     private static readonly Type[] EngineMessageTypes =
@@ -43,7 +43,7 @@ public static class IpcSerializer
         typeof(ResponseBody), typeof(MediaFullscreenRequested),
         typeof(DebuggerScriptParsed), typeof(DebuggerPaused), typeof(DebuggerResumed), typeof(JavaScriptDialogRequested),
         typeof(CloseAllowed), typeof(CloseCancelled),
-        typeof(DownloadStarted), typeof(DownloadData), typeof(DownloadFinished),
+        typeof(DownloadStarted), typeof(DownloadData), typeof(DownloadFinished), typeof(ContextMenuRequested),
     ];
 
     private static readonly JsonSerializerOptions Options = new()
@@ -139,6 +139,8 @@ public static class IpcSerializer
 [JsonSerializable(typeof(SandboxProbeForTest))]
 [JsonSerializable(typeof(AcceptDownload))]
 [JsonSerializable(typeof(CancelDownload))]
+[JsonSerializable(typeof(DownloadUrl))]
+[JsonSerializable(typeof(InspectNode))]
 [JsonSerializable(typeof(EngineMessage))]
 [JsonSerializable(typeof(DownloadStarted))]
 [JsonSerializable(typeof(DownloadData))]
@@ -195,6 +197,7 @@ public static class IpcSerializer
 [JsonSerializable(typeof(ResponseBody))]
 [JsonSerializable(typeof(RemoteProperties))]
 [JsonSerializable(typeof(CopyToClipboard))]
+[JsonSerializable(typeof(ContextMenuRequested))]
 [JsonSerializable(typeof(AccessibilityTree))]
 [JsonSerializable(typeof(AccessibilityTreeChanged))]
 [JsonSerializable(typeof(OptionsSelected))]

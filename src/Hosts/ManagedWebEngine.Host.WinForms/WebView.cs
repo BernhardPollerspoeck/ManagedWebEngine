@@ -79,6 +79,7 @@ public sealed class WebView : Control
         Core.NavigationFailed += (_, e) => NavigationFailed?.Invoke(this, e);
         Core.TitleChanged += (_, e) => TitleChanged?.Invoke(this, e);
         Core.LinkClicked += (_, e) => LinkClicked?.Invoke(this, e);
+        Core.ContextMenuRequested += (_, e) => ContextMenuRequested?.Invoke(this, e);
         Core.UnsafeUrlContinueRequested += (_, e) => UnsafeUrlContinueRequested?.Invoke(this, e);
         Core.Error += (_, e) => Error?.Invoke(this, e);
         Core.Crashed += (_, e) => Crashed?.Invoke(this, e);
@@ -99,6 +100,13 @@ public sealed class WebView : Control
 
     /// <summary>A link was clicked; unless a handler sets Handled, the view navigates to it.</summary>
     public event EventHandler<WebViewLinkClickedEventArgs>? LinkClicked;
+
+    /// <summary>
+    /// The person asked for a context menu on the page (#1296: a right click, Shift+F10 or the context menu key) and the page
+    /// did not cancel it: show your own menu at the event's position with what is under it (link, media, selection, editable
+    /// field). "Save image as" goes through <see cref="WebViewCore.DownloadUrl"/> of <see cref="Core"/>.
+    /// </summary>
+    public event EventHandler<WebViewContextMenuRequestedEventArgs>? ContextMenuRequested;
 
     /// <summary>
     /// "Continue anyway" was clicked on the engine's warning page for a URL the URL check flagged; unless a handler sets
@@ -529,6 +537,9 @@ public sealed class WebView : Control
         Keys.Home => "Home",
         Keys.End => "End",
         Keys.Space => " ",
+        // The context menu key and Shift+F10 open the host's context menu (#1296).
+        Keys.Apps => "ContextMenu",
+        Keys.F10 => "F10",
         Keys.A => "a",
         Keys.C => "c",
         Keys.V => "v",

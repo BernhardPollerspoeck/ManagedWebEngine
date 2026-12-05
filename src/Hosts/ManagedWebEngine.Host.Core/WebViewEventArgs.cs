@@ -130,6 +130,54 @@ public sealed class WebViewClipboardEventArgs(string text) : EventArgs
 }
 
 /// <summary>
+/// The person asked for a context menu (#1296): a right click, Shift+F10 or the context menu key, and the page did not cancel
+/// its <c>contextmenu</c> event. The host shows its own menu at <see cref="X"/>, <see cref="Y"/> (view coordinates; for the
+/// keyboard the focused element's top-left corner) with what is under it. A handler that showed a menu sets
+/// <see cref="Handled"/>, so a later handler leaves it.
+/// </summary>
+public sealed class WebViewContextMenuRequestedEventArgs(double x, double y, string? linkUrl, string? linkText, string? mediaUrl,
+    ContextMenuMediaKind mediaKind, string? selectionText, bool isEditable, string pageUrl, string frameUrl, long? selectedNodeId)
+    : EventArgs
+{
+    /// <summary>The menu's position in the view, in view coordinates.</summary>
+    public double X { get; } = x;
+
+    public double Y { get; } = y;
+
+    /// <summary>The absolute URL of the link under the pointer (the nearest <c>a href</c> or <c>area href</c>), null without.</summary>
+    public string? LinkUrl { get; } = linkUrl;
+
+    /// <summary>The link's text (an area's alt text), null without link.</summary>
+    public string? LinkText { get; } = linkText;
+
+    /// <summary>The current source of the image, video or audio under the pointer, null without.</summary>
+    public string? MediaUrl { get; } = mediaUrl;
+
+    /// <summary>The kind of media under the pointer, <see cref="ContextMenuMediaKind.None"/> without.</summary>
+    public ContextMenuMediaKind MediaKind { get; } = mediaKind;
+
+    /// <summary>The selected text (in a focused text field its selection), null without selection.</summary>
+    public string? SelectionText { get; } = selectionText;
+
+    /// <summary>The menu is over a text field that can be changed (cut, paste).</summary>
+    public bool IsEditable { get; } = isEditable;
+
+    /// <summary>The URL of the top-level document.</summary>
+    public string PageUrl { get; } = pageUrl;
+
+    /// <summary>The URL of the document under the pointer: an iframe's, or the page's.</summary>
+    public string FrameUrl { get; } = frameUrl;
+
+    /// <summary>
+    /// The node for "Inspect", as the DevTools inspector knows it (its <c>SelectedNodeId</c>; an iframe's element for a node
+    /// inside it); null in a cross-site iframe in its own renderer.
+    /// </summary>
+    public long? SelectedNodeId { get; } = selectedNodeId;
+
+    public bool Handled { get; set; }
+}
+
+/// <summary>
 /// "Continue as Firefox" was clicked on the engine's mask warning page for <see cref="Site"/> (#1275). Unless a handler sets
 /// <see cref="Cancel"/>, the view adds the site to its mask list, and the page loads masked.
 /// </summary>
