@@ -23,6 +23,9 @@ internal sealed class CdpSession(string? id, CdpTarget target)
 
     /// <summary>Fetch.enable: the session gets Fetch.requestPaused.</summary>
     public bool FetchEnabled { get; set; }
+
+    /// <summary>Performance.enable: Performance.getMetrics answers with the page's metrics, before it with none.</summary>
+    public bool PerformanceEnabled { get; set; }
 }
 
 /// <summary>
@@ -38,6 +41,9 @@ internal sealed class CdpClient
     private readonly WebSocket _socket;
     private readonly CdpSession? _pageSession;
     private readonly Dictionary<string, CdpSession> _sessions = [];
+
+    // Sessions of Target.attachToBrowserTarget: their commands are the browser's, as without a session (Playwright's newCDPSession).
+    private readonly HashSet<string> _browserSessions = [];
     private readonly Channel<string> _outgoing = Channel.CreateUnbounded<string>(new UnboundedChannelOptions { SingleReader = true });
 
     public CdpClient(CdpBrowser browser, WebSocket socket, CdpTarget? pageTarget)
@@ -173,17 +179,19 @@ internal sealed class CdpClient
             sessionId = request["sessionId"]?.GetValue<string>();
             var parameters = request["params"] as JsonObject ?? [];
             CdpSession? session;
+            bool browserSession;
             lock (_browser.Gate)
             {
                 session = sessionId is null ? _pageSession : _sessions.GetValueOrDefault(sessionId);
+                browserSession = sessionId is not null && _browserSessions.Contains(sessionId);
             }
 
-            if (sessionId is not null && session is null)
+            if (sessionId is not null && session is null && !browserSession)
             {
                 throw new CdpException(-32001, "Session with given id not found.");
             }
 
-            var result = await DispatchAsync(method, parameters, session).ConfigureAwait(false);
+            var result = await DispatchAsync(method, parameters, session, browserSession ? sessionId : null).ConfigureAwait(false);
             response = new JsonObject { ["id"] = id, ["result"] = result };
         }
         catch (Exception exception)
@@ -205,7 +213,7 @@ internal sealed class CdpClient
         _outgoing.Writer.TryWrite(response.ToJsonString());
     }
 
-    private async Task<JsonObject> DispatchAsync(string method, JsonObject parameters, CdpSession? session)
+    private async Task<JsonObject> DispatchAsync(string method, JsonObject parameters, CdpSession? session, string? browserSessionId)
     {
         switch (method)
         {
@@ -285,7 +293,16 @@ internal sealed class CdpClient
                 return new JsonObject { ["success"] = await _browser.CloseTargetAsync(RequiredString(parameters, "targetId")).ConfigureAwait(false) };
 
             case "Target.attachToTarget":
-                return Attach(parameters);
+                return Attach(parameters, browserSessionId);
+
+            case "Target.attachToBrowserTarget" when session is null:
+                var newBrowserSession = CdpBrowser.NewId();
+                lock (_browser.Gate)
+                {
+                    _browserSessions.Add(newBrowserSession);
+                }
+
+                return new JsonObject { ["sessionId"] = newBrowserSession };
 
             case "Target.setDiscoverTargets":
                 var discover = parameters["discover"]?.GetValue<bool>() ?? false;
@@ -493,11 +510,34 @@ internal sealed class CdpClient
                 await target.Network.ResolveAsync(method, parameters).ConfigureAwait(false);
                 return [];
 
+            // The Performance and Memory domains (#1330): a snapshot of the engine's figures of the page per call.
+            case "Performance.enable" or "Performance.disable":
+                lock (_browser.Gate)
+                {
+                    session.PerformanceEnabled = method == "Performance.enable";
+                }
+
+                return [];
+
+            case "Performance.getMetrics":
+                bool performanceEnabled;
+                lock (_browser.Gate)
+                {
+                    performanceEnabled = session.PerformanceEnabled;
+                }
+
+                return performanceEnabled
+                    ? await target.Performance.GetMetricsAsync().ConfigureAwait(false)
+                    : new JsonObject { ["metrics"] = new JsonArray() };
+
+            case "Memory.getDOMCounters":
+                return await target.Performance.GetDomCountersAsync().ConfigureAwait(false);
+
             case "Page.setLifecycleEventsEnabled" or "Page.setBypassCSP" or "Page.bringToFront"
                 or "Page.setDownloadBehavior" or "Page.setFontFamilies" or "Page.setAdBlockingEnabled" or "Page.disable"
                 or "Target.setAutoAttach" or "Log.enable" or "Log.disable" or "Network.setUserAgentOverride"
                 or "Network.emulateNetworkConditions" or "Network.setBypassServiceWorker"
-                or "Security.setIgnoreCertificateErrors" or "Inspector.enable" or "Performance.enable" or "CSS.enable" or "Overlay.enable"
+                or "Security.setIgnoreCertificateErrors" or "Inspector.enable" or "CSS.enable" or "Overlay.enable"
                 or "ServiceWorker.enable" or "Audits.enable" or "Emulation.setFocusEmulationEnabled" or "Emulation.setEmulatedMedia"
                 or "Emulation.setTouchEmulationEnabled" or "Emulation.setUserAgentOverride" or "Emulation.setLocaleOverride"
                 or "Emulation.setTimezoneOverride" or "Emulation.setAutoDarkModeOverride" or "Emulation.setEmulatedVisionDeficiency"
@@ -511,7 +551,7 @@ internal sealed class CdpClient
         }
     }
 
-    private JsonObject Attach(JsonObject parameters)
+    private JsonObject Attach(JsonObject parameters, string? browserSessionId)
     {
         var target = _browser.FindTarget(RequiredString(parameters, "targetId"))
             ?? throw new CdpException(ServerError, "No target with given id found");
@@ -520,13 +560,14 @@ internal sealed class CdpClient
             throw new CdpException(ServerError, "Only flatten sessions are supported (flatten: true).");
         }
 
-        return new JsonObject { ["sessionId"] = NewSession(target) };
+        return new JsonObject { ["sessionId"] = NewSession(target, browserSessionId) };
     }
 
     /// <summary>A session for a new or existing target of a client that auto-attaches (Target.setAutoAttach).</summary>
-    public void AttachSession(CdpTarget target) => NewSession(target);
+    public void AttachSession(CdpTarget target) => NewSession(target, null);
 
-    private string NewSession(CdpTarget target)
+    /// <summary>A new session of a target; Target.attachedToTarget goes to the browser session that attached it, if any.</summary>
+    private string NewSession(CdpTarget target, string? browserSessionId)
     {
         var session = new CdpSession(CdpBrowser.NewId(), target);
         lock (_browser.Gate)
@@ -537,7 +578,7 @@ internal sealed class CdpClient
         var info = target.InfoJson();
         info["attached"] = true;
         SendEvent("Target.attachedToTarget",
-            new JsonObject { ["sessionId"] = session.Id, ["targetInfo"] = info, ["waitingForDebugger"] = false }, null);
+            new JsonObject { ["sessionId"] = session.Id, ["targetInfo"] = info, ["waitingForDebugger"] = false }, browserSessionId);
         return session.Id!;
     }
 
