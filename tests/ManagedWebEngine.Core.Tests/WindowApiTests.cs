@@ -522,18 +522,18 @@ public sealed class WindowApiTests
         await using var session = await Session.OpenAsync("""
             <script>console.log('page', length);</script>
             <iframe id="outer" srcdoc="<script>
-              console.log('outer', parent !== window, top !== window, parent === top, typeof parent.postMessage, frameElement.id, parent.parent === parent, top.top === top, frames === window, length);
+              console.log('outer', parent !== window, top !== window, parent === top, typeof parent.postMessage, frameElement.id, parent.parent === parent, top.top === top, frames === window, length, parent.length);
             </script>
             <iframe srcdoc='&lt;script&gt;
-              console.log(`inner ${parent !== top} ${parent.parent === top} ${top.top === top} ${parent.parent === parent.top} ${frameElement.localName} ${length}`);
+              console.log(`inner ${parent !== top} ${parent.parent === top} ${top.top === top} ${parent.parent === parent.top} ${frameElement.localName} ${length} ${parent.length}`);
             &lt;/script&gt;'></iframe>"></iframe>
             """);
         await session.SyncAsync();
 
         var console = session.Console();
         Assert.Contains("page 1", console);
-        Assert.Contains("outer true true true function outer true true true 1", console);
-        Assert.Contains("inner true true true true iframe 0", console);
+        Assert.Contains("outer true true true function outer true true true 1 1", console);
+        Assert.Contains("inner true true true true iframe 0 1", console);
     }
 
     [Fact]

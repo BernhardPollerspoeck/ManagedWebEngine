@@ -255,7 +255,8 @@ internal sealed partial class ScriptRunner
 
         public IScriptWindow? Opener => runner.Wrap(handle.Opener);
 
-        public int Length => FramesOf(handle.Page?.Top).Count;
+        // Only the frames of this runner's own page: another top-level window's frame tree belongs to its own engine thread.
+        public int Length => handle.Page is { } page && page == runner._context?.Page ? FramesOf(page.Top).Count : 0;
 
         public void Close() => handle.Close();
 
