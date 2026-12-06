@@ -465,6 +465,89 @@ public sealed class DevToolsViewTests
         Assert.Contains(new SetPauseOnExceptions(Page, PauseOnExceptions.All), reopened);
     });
 
+    [Fact]
+    public void Performance_polls_only_while_selected_and_shows_the_rates_the_last_frame_and_the_long_tasks() => Run((view, engine) =>
+    {
+        Assert.Empty(engine.Sent.OfType<GetPerformanceMetrics>());
+        Assert.Equal("Performance", view.Tabs.TabPages[4].Text);
+
+        view.Tabs.SelectedIndex = 4;
+        var first = Assert.Single(engine.Sent.OfType<GetPerformanceMetrics>());
+        view.HandleMessage(Metrics(first.RequestId, new PerformanceCounters(1000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), default,
+            [new LongTask(1, 900, 75, LongTaskKind.Script, "https://site.test/js/app.js")]));
+        Assert.Equal(["75 ms", "Script", "app.js"], Cells(Assert.Single(view.LongTasks.Items.Cast<ListViewItem>()))[1..]);
+
+        // The next snapshot comes about a second later, on the view's own clock.
+        Pump(() => engine.Sent.OfType<GetPerformanceMetrics>().Count() == 2);
+        var second = engine.Sent.OfType<GetPerformanceMetrics>().Last();
+        view.HandleMessage(Metrics(second.RequestId, new PerformanceCounters(2000, 60, 10, 4, 8, 4, 12, 30, 40, 120, 250),
+            new FramePhaseTimings(1, 2, 3, 4),
+            [new LongTask(1, 900, 75, LongTaskKind.Script, "https://site.test/js/app.js"), new LongTask(2, 1500, 120, LongTaskKind.StyleLayout, "")]));
+
+        Assert.Equal("60", view.PerformanceValue("Frames per second"));
+        Assert.Equal("120.0 ms/s", view.PerformanceValue("Script"));
+        Assert.Equal("8.0 ms/s", view.PerformanceValue("Style"));
+        Assert.Equal("12.0 ms/s", view.PerformanceValue("Layout"));
+        Assert.Equal("30.0 ms/s", view.PerformanceValue("Paint"));
+        Assert.Equal("40.0 ms/s", view.PerformanceValue("Raster"));
+        Assert.Equal("style 1 ms · layout 2 ms · paint 3 ms · raster 4 ms", view.PerformanceValue("Last frame"));
+        var tasks = view.LongTasks.Items.Cast<ListViewItem>().Select(Cells).ToList();
+        Assert.Equal([["120 ms", "Style and layout", ""], ["75 ms", "Script", "app.js"]], tasks.Select(t => t[1..]));
+        Assert.All(tasks, t => Assert.Matches(@"^\d\d:\d\d:\d\d\.\d{3}$", t[0]));
+
+        Screenshot(view, 4, "inspector-performance.png");
+
+        view.PerformanceClear.PerformClick();
+        Assert.Empty(view.LongTasks.Items);
+
+        // Another tab stops the polling.
+        view.Tabs.SelectedIndex = 0;
+        Assert.False(view.Inspector.Performance.IsActive);
+        Assert.False(view.Inspector.Memory.IsActive);
+    });
+
+    [Fact]
+    public void Memory_polls_only_while_selected_and_shows_the_process_and_page_figures_with_unknown_values_as_a_dash() => Run((view, engine) =>
+    {
+        Assert.Equal("Memory", view.Tabs.TabPages[5].Text);
+        Assert.All(view.ProcessRows.Concat(view.PageRows), row => Assert.Equal("–", row.Value));
+
+        view.Tabs.SelectedIndex = 5;
+        Assert.True(view.Inspector.Memory.IsActive);
+        Assert.False(view.Inspector.Performance.IsActive);
+        var request = Assert.Single(engine.Sent.OfType<GetPerformanceMetrics>());
+        view.HandleMessage(new PerformanceMetricsReported(Page, request.RequestId, new PerformanceCounters(1000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+            default, [], new PageContentCounts(2, 12_345, 40, 1, 3, null, 1, 480_000),
+            new EngineProcessMemory(1_500_000_000, 120_000_000, 45_000_000, 900_000_000, 12, 3, 1, 0.4f)));
+
+        Assert.Equal(
+            [
+                ("Working set", "1.5 GB"), ("Private bytes", "120 MB"), ("Managed heap", "45 MB"), ("Allocated in total", "900 MB"),
+                ("Garbage collections (gen 0 / 1 / 2)", "12 / 3 / 1"), ("GC pause time", "0.4 %"),
+            ],
+            view.ProcessRows);
+        Assert.Equal(
+            [
+                ("Documents", "2"), ("DOM nodes", "12,345"), ("Event listeners", "40"), ("Workers", "1"), ("Decoded images", "3 (–)"),
+                ("Canvas surfaces", "1 (480 kB)"),
+            ],
+            view.PageRows);
+        Assert.Contains("Process", Texts(view.MemoryPanel));
+        Assert.Contains("Page", Texts(view.MemoryPanel));
+
+        Screenshot(view, 5, "inspector-memory.png");
+
+        // Closing the inspector stops the polling too.
+        view.IsInspectorOpen = false;
+        var before = engine.Sent.Count;
+        view.Tabs.SelectedIndex = 4;
+        Assert.Equal(before, engine.Sent.Count);
+    });
+
+    private static PerformanceMetricsReported Metrics(long requestId, PerformanceCounters counters, FramePhaseTimings lastFrame, LongTask[] tasks) =>
+        new(Page, requestId, counters, lastFrame, tasks, new PageContentCounts(1, 10, 0, 0, 0, 0, 0, 0),
+            new EngineProcessMemory(1, 1, 1, 1, 0, 0, 0, 0));
+
     private static void LoadToParagraph(DevToolsView view, ScriptedEngineConnection engine)
     {
         var open = Assert.IsType<GetDomChildren>(engine.Sent[1]);
