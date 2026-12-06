@@ -40,7 +40,7 @@ results="${1:-artifacts/autotest}"
 rm -rf "$results"
 mkdir -p "$results/trx" "$results/screenshots"
 run_started=$(date +%s)
-# Wall-clock seconds of each phase, as "name|seconds", for the "Times" section of report.md.
+# Wall-clock seconds of each phase, as "name|seconds", for the "Where the time went" section of report.md.
 phases=()
 phase_begin() { phase_name=$1; phase_started=$(date +%s); }
 phase_end() { phases+=("$phase_name|$(($(date +%s) - phase_started))"); }
@@ -52,9 +52,11 @@ if [ "$wpt_all" -eq 1 ]; then
   run_wpt=1
   run_acid2=1
   wpt_prefixes=()
+  build_headless=1
 fi
 # The projects to build and test: the whole solution in a full run; on a ticket branch a solution of its own with the
-# selected test projects, the headless host and the runners of the steps that run.
+# selected test projects, the runners of the steps that run and the headless host only when a step needs it
+# (build_headless, tests/test-scope.sh, #1318).
 to_root=$(realpath --relative-to="$results" .)
 if [ "$scope_mode" = "full" ]; then
   # The whole solution without the Windows-only test projects (tests/test-scope.sh: built on their own below, run in the
@@ -66,11 +68,14 @@ else
   solution="$results/selected.slnx"
   {
     echo "<Solution>"
-    for project in "${selected_tests[@]}" src/Hosts/ManagedWebEngine.Host.Headless/ManagedWebEngine.Host.Headless.csproj \
+    for project in "${selected_tests[@]}" \
       tests/ManagedWebEngine.Conformance.History/ManagedWebEngine.Conformance.History.csproj \
       tests/ManagedWebEngine.Conformance.WasmSpec/ManagedWebEngine.Conformance.WasmSpec.csproj; do
       echo "  <Project Path=\"$to_root/$project\" />"
     done
+    if [ "$build_headless" -eq 1 ]; then
+      echo "  <Project Path=\"$to_root/$headless_project\" />"
+    fi
     if [ "$run_html5lib" -eq 1 ]; then
       echo "  <Project Path=\"$to_root/tests/ManagedWebEngine.Conformance.Html5Lib/ManagedWebEngine.Conformance.Html5Lib.csproj\" />"
     fi
@@ -144,16 +149,22 @@ if [ -n "$gstreamer_missing" ]; then
 fi
 # The GPU contract tests (#1219) need a WebGPU adapter. tests/webgpu-probe.sh asks the engine (built first for that)
 # whether wgpu finds one, with a driver of the machine or with Playwright's SwiftShader; without one they are left out by
-# name, and report.md says why.
-phase_begin "Start (environment probes: GStreamer, WebGPU adapter)"
+# name, and report.md says why. A partial run that does not build the headless host (build_headless=0: no render step,
+# no WPT or Acid2, no selected test project that references the headless host or the WebGPU backend) needs no probe and
+# runs none (#1318); report.md says so.
+if [ "$build_headless" -eq 1 ]; then
+  phase_begin "Start (environment probes: GStreamer, WebGPU adapter)"
+else
+  phase_begin "Start (environment probes: GStreamer; WebGPU probe not needed)"
+fi
 headless="src/Hosts/ManagedWebEngine.Host.Headless/bin/Release/net11.0/ManagedWebEngine.Host.Headless.dll"
 webgpu_adapter=""
 webgpu_driver=""
-if [ -f "$headless" ]; then
+if [ "$build_headless" -eq 1 ] && [ -f "$headless" ]; then
   # shellcheck source=tests/webgpu-probe.sh
   source tests/webgpu-probe.sh
 fi
-if [ -z "$webgpu_adapter" ]; then
+if [ "$build_headless" -eq 1 ] && [ -z "$webgpu_adapter" ]; then
   export MANAGEDWEBENGINE_REFERENCE_VARIANT=no-adapter
   left_out+=(--filter-not-class "ManagedWebEngine.Contracts.Tests.Gpu.WgpuGpuContract")
   left_out+=(--filter-not-class "ManagedWebEngine.Contracts.Tests.Gpu.IpcWgpuGpuContract")
@@ -489,12 +500,15 @@ report="$results/report.md"
     echo
     echo "Test projects: ${#selected_tests[@]} of ${#all_test_projects[@]}$(for project in "${selected_tests[@]}"; do printf ', `%s`' "$(basename "$project" .csproj)"; done)."
     echo "html5lib: $([ "$run_html5lib" -eq 1 ] && echo ran || echo left out); WPT reftests and testharness.js pages: $(if [ "$run_wpt" -eq 0 ]; then echo left out; elif [ ${#wpt_prefixes[@]} -gt 0 ]; then echo "only \`${wpt_prefixes[*]}\`"; else echo ran; fi); Acid2: $([ "$run_acid2" -eq 1 ] && echo ran || echo left out); render step and comparison: $(if [ "$run_render" -eq 0 ]; then echo left out; elif [ ${#render_features[@]} -gt 0 ]; then echo "only \`${render_features[*]}\`"; else echo "every reference page"; fi)."
+    if [ "$build_headless" -eq 0 ]; then
+      echo "Not built in this run (#1318): \`ManagedWebEngine.Host.Headless\` (and the engine projects only it needs): no step that runs and no selected test project needs it."
+    fi
     if [ ${#windows_builds_left_out[@]} -gt 0 ]; then
       echo "Not built in this run (#1282): $(for project in "${windows_builds_left_out[@]}"; do printf '`%s` ' "$(basename "$project" .csproj)"; done | sed 's/ $//; s/ /, /g'), the Windows-only WPF and WinForms projects, because no changed path lies in their own folders; the review package's full run builds them and the Windows CI job runs their tests."
     fi
   fi
   echo
-  echo "## Times"
+  echo "## Where the time went"
   echo
   echo "Wall-clock time of each phase (the whole run: $((run_seconds / 60)):$(printf '%02d' $((run_seconds % 60))) min)."
   echo
@@ -653,7 +667,9 @@ report="$results/report.md"
     esac
   done
   echo "Left out by name: \`MediaFoundationBackendContractTests\` (Contracts.Tests): the Media Foundation media backend needs Windows (Media Foundation, Direct3D 11, the H.264 sink writer of its test video); it runs in the Windows job of \`ci/github-actions/ci.yml\`."
-  if [ -n "$webgpu_adapter" ]; then
+  if [ "$build_headless" -eq 0 ]; then
+    echo "WebGPU probe not needed in this partial run: no step that runs and no selected test project needs the headless host or the WebGPU backend, so the headless host was not built and \`tests/webgpu-probe.sh\` did not run (see \"Scope\"). Nothing is said here about the WebGPU adapter of this machine."
+  elif [ -n "$webgpu_adapter" ]; then
     echo "WebGPU: the GPU contract tests and the \`webgpu\` reference pages ran on the adapter \`$webgpu_adapter\`, found through $webgpu_driver."
   else
     echo "Left out by name: \`ManagedWebEngine.Contracts.Tests.Gpu.WgpuGpuContract\` and \`ManagedWebEngine.Contracts.Tests.Gpu.IpcWgpuGpuContract\` (the WebGPU contract tests against wgpu, directly and through the GPU process's proxies): the engine finds no WebGPU adapter on this machine (no Vulkan or GL driver that wgpu can use, and no SwiftShader of Playwright's Chromium). The WebGPU binding tests (\`GpuTests\`, over a test double) and \`WgpuGpuWithoutAdapterTests\` run, and the \`webgpu\` reference pages are compared with their no-adapter references (\`<page>.no-adapter.png\`)."
