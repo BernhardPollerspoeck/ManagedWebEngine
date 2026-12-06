@@ -4,7 +4,7 @@ namespace ManagedWebEngine.Host.Headless.Tests;
 
 /// <summary>
 /// The responsive images reference page (#1290) through the headless engine at 1024×768: after the load event each img's
-/// <c>currentSrc</c> names the candidate chosen for the device scale, the picture's AVIF source skipped.
+/// <c>currentSrc</c> names the candidate chosen for the device scale, the picture's JPEG XL source skipped.
 /// </summary>
 public sealed class ResponsiveImageTests
 {

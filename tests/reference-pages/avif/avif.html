@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AVIF images</title>
+<!-- AVIF (#1303), decoded by the bundled dav1d. The images are made by tests/make-avif-fixtures.sh from own PNGs. -->
+<style>
+  body { font-family: sans-serif; margin: 24px; }
+  figure { margin: 0 0 24px; }
+  figcaption { font-size: 14px; margin-top: 6px; }
+  img { display: block; }
+  .background { width: 256px; height: 64px; background: #ffd27a url(checks.avif); }
+</style>
+</head>
+<body>
+<h1>AVIF images</h1>
+
+<figure>
+  <img src="quadrants.avif" width="128" height="128" alt="AVIF in an img">
+  <figcaption>img: red, green, blue and yellow quadrants, 128 by 128</figcaption>
+</figure>
+
+<!-- A 64x32 AVIF with alpha: blue squares on transparent ones, repeated over an orange background colour. -->
+<figure>
+  <div class="background"></div>
+  <figcaption>CSS background with alpha: blue and orange checks</figcaption>
+</figure>
+
+<!-- The AVIF source is chosen; the PNG fallback is magenta and must not show. -->
+<figure>
+  <picture>
+    <source srcset="quadrants.avif" type="image/avif">
+    <img src="fallback.png" width="64" height="64" alt="picture with an AVIF source">
+  </picture>
+  <figcaption>picture: the AVIF source before a PNG fallback, the quadrants again, 64 by 64</figcaption>
+</figure>
+</body>
+</html>

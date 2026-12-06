@@ -168,24 +168,98 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
     {
         var resourceType = type ?? TypeOf(destination, request);
         var mixed = new MixedContentClient(client ?? policy?.Origin, resourceType);
-        var entry = network?.Start(request?.Method.ToUpperInvariant() ?? "GET", url, resourceType, initiator);
-        if (entry is null)
-        {
-            return await LoadCoreAsync(url, destination, cookieContext, request, policy, beforeRedirect, mixed, null, authenticate,
-                cancellationToken);
-        }
-
+        var entry = network is { Enabled: true }
+            ? network.Start(request?.Method.ToUpperInvariant() ?? "GET", url, resourceType, initiator, OwnHeaders(request), request?.Body ?? [])
+            : null;
         try
         {
-            var resource = await LoadCoreAsync(url, destination, cookieContext, request, policy, beforeRedirect, mixed, entry, authenticate,
-                cancellationToken);
-            entry.Finish(resource);
+            LoadedResource? fulfilled = null;
+            if (network is { Intercepting: true } && url.Scheme is "http" or "https")
+            {
+                (url, request, fulfilled) = await PauseAsync(network, entry, url, request, resourceType, cancellationToken);
+            }
+
+            var resource = fulfilled
+                ?? await LoadCoreAsync(url, destination, cookieContext, request, policy, beforeRedirect, mixed, entry, authenticate,
+                    cancellationToken);
+            entry?.Finish(resource);
             return resource;
         }
-        catch (Exception exception)
+        catch (Exception exception) when (entry is not null)
         {
             entry.Fail(exception);
             throw;
+        }
+    }
+
+    /// <summary>The request's own headers for the network log and the host's interception: a script's or form's, and its Content-Type.</summary>
+    private static NetworkHeader[] OwnHeaders(DocumentRequest? request) => request is null
+        ? []
+        : [
+            .. request.Headers.Select(header => new NetworkHeader(header.Key, header.Value)),
+            .. request.ContentType is { } contentType && !request.Headers.Any(header => IsContentType(header.Key))
+                ? [new NetworkHeader("Content-Type", contentType)]
+                : Array.Empty<NetworkHeader>(),
+        ];
+
+    private static bool IsContentType(string name) => string.Equals(name, "Content-Type", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The host's interception (<see cref="SetRequestInterception"/>): the request waits for the host's answer, which fails it,
+    /// answers it without the network (a fulfilled resource) or sends it on with the URL, method, headers and body it changed.
+    /// </summary>
+    private static async Task<(Url Url, DocumentRequest? Request, LoadedResource? Fulfilled)> PauseAsync(NetworkLog network,
+        NetworkLog.Entry? entry, Url url, DocumentRequest? request, NetworkResourceType type, CancellationToken cancellationToken)
+    {
+        var method = request?.Method.ToUpperInvariant() ?? "GET";
+        var answer = await network.PauseAsync(entry?.Id ?? 0, method, url, type, OwnHeaders(request), request?.Body ?? [], cancellationToken);
+        switch (answer.Action)
+        {
+            case PausedRequestAction.Fail:
+                throw new NetException(NetErrorKind.Other, $"The request to {url.Href} was failed by the host ({answer.Error ?? "failed"}).");
+
+            case PausedRequestAction.Fulfill:
+                entry?.ResponseArrived();
+                var headers = new HeaderList();
+                foreach (var header in answer.ResponseHeaders ?? [])
+                {
+                    headers.Add(header.Name, header.Value);
+                }
+
+                var (mimeType, charset) = ParseContentType(headers.Get("Content-Type"));
+                var status = answer.Status == 0 ? 200 : answer.Status;
+                return (url, request, new LoadedResource(url, status, mimeType, charset, answer.Body ?? [])
+                {
+                    Method = method, Headers = headers, StatusText = answer.StatusText ?? string.Empty,
+                });
+
+            default:
+                if (answer.Url is { } changed)
+                {
+                    if (!Url.TryParse(changed, null, out var next))
+                    {
+                        throw new NetException(NetErrorKind.Other, $"The host continued the request with an invalid URL \"{changed}\".");
+                    }
+
+                    url = next!;
+                }
+
+                if (answer.Method is null && answer.Headers is null && answer.PostData is null)
+                {
+                    return (url, request, null);
+                }
+
+                var newHeaders = answer.Headers?.Where(header => !IsContentType(header.Name)).Select(header => KeyValuePair.Create(header.Name, header.Value))
+                    .ToArray();
+                var contentType = answer.Headers is null ? request?.ContentType : answer.Headers.FirstOrDefault(header => IsContentType(header.Name)).Value;
+                var continued = (request ?? new DocumentRequest("GET", [], null)) with
+                {
+                    Method = answer.Method ?? request?.Method ?? "GET",
+                    Body = answer.PostData ?? request?.Body ?? [],
+                    ContentType = contentType,
+                    Headers = newHeaders ?? request?.Headers.Where(header => !IsContentType(header.Key)).ToArray() ?? [],
+                };
+                return (url, continued, null);
         }
     }
 
@@ -311,6 +385,15 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
             if (headers.Get("Accept-Language") is null)
             {
                 headers.Add("Accept-Language", AcceptLanguageFor(url, destination));
+            }
+
+            // The host's extra headers (CDP Network.setExtraHTTPHeaders); never a User-Agent of its own (#1274).
+            foreach (var (name, value) in network?.ExtraHeaders ?? [])
+            {
+                if (!string.Equals(name, "User-Agent", StringComparison.OrdinalIgnoreCase) && headers.Get(name) is null)
+                {
+                    headers.Add(name, value);
+                }
             }
 
             var requestCookies = credentials ? cookies.GetCookies(url, cookieContext) : [];
@@ -599,7 +682,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
         }
 
         // Only GET responses come from (and go into) the cache.
-        var cacheable = request.Method == "GET";
+        var cacheable = request.Method == "GET" && network?.CacheDisabled != true;
         var cached = cacheable ? cache?.Lookup(request) : null;
         if (cached is { IsFresh: true })
         {
@@ -757,6 +840,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
         ".jpg" or ".jpeg" => "image/jpeg",
         ".gif" => "image/gif",
         ".webp" => "image/webp",
+        ".avif" => "image/avif",
         ".bmp" => "image/bmp",
         ".ico" => "image/x-icon",
         ".svg" => "image/svg+xml",

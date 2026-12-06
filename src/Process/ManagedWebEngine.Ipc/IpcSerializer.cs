@@ -22,7 +22,8 @@ public static class IpcSerializer
         typeof(HangForTest), typeof(ProbeSandboxForTest), typeof(SandboxProbeForTest),
         typeof(EvaluateScript), typeof(CallScriptFunction), typeof(GetRemoteProperties), typeof(ReleaseRemoteObjects), typeof(SetInitScripts),
         typeof(ContinueToUnsafeUrl), typeof(ContinueWithCertificateError), typeof(SetUserAgentMasks), typeof(SetUserAgentMaskTest), typeof(ShowUserAgentMaskWarning),
-        typeof(SetNetworkEnabled), typeof(GetResponseBody),
+        typeof(SetNetworkEnabled), typeof(GetResponseBody), typeof(SetRequestInterception), typeof(SetExtraRequestHeaders),
+        typeof(SetCacheDisabled), typeof(ResolvePausedRequest),
         typeof(SetDebuggerEnabled), typeof(SetBreakpoint), typeof(RemoveBreakpoint), typeof(SetPauseOnExceptions), typeof(PauseScript),
         typeof(ResumeScript), typeof(EvaluateOnCallFrame), typeof(JavaScriptDialogClosed), typeof(RequestClose),
         typeof(AcceptDownload), typeof(CancelDownload), typeof(DownloadUrl), typeof(InspectNode), typeof(Find), typeof(StopFind), typeof(AuthenticationAnswered),
@@ -40,6 +41,7 @@ public static class IpcSerializer
         typeof(ScriptEvaluated), typeof(RemoteProperties), typeof(UnsafeUrlContinueRequested), typeof(CertificateErrorContinueRequested), typeof(UnsafeUrlBackRequested),
         typeof(UserAgentMaskRequested), typeof(UserAgentMaskActive), typeof(UserAgentMaskEnded),
         typeof(NetworkRequestStarted), typeof(NetworkResponseReceived), typeof(NetworkRequestFinished), typeof(NetworkRequestFailed),
+        typeof(RequestPaused),
         typeof(ResponseBody), typeof(MediaFullscreenRequested),
         typeof(DebuggerScriptParsed), typeof(DebuggerPaused), typeof(DebuggerResumed), typeof(JavaScriptDialogRequested),
         typeof(CloseAllowed), typeof(CloseCancelled), typeof(FindResult),
@@ -188,6 +190,11 @@ public static class IpcSerializer
 [JsonSerializable(typeof(ScriptEvaluated))]
 [JsonSerializable(typeof(SetNetworkEnabled))]
 [JsonSerializable(typeof(GetResponseBody))]
+[JsonSerializable(typeof(SetRequestInterception))]
+[JsonSerializable(typeof(SetExtraRequestHeaders))]
+[JsonSerializable(typeof(SetCacheDisabled))]
+[JsonSerializable(typeof(ResolvePausedRequest))]
+[JsonSerializable(typeof(RequestPaused))]
 [JsonSerializable(typeof(SetDebuggerEnabled))]
 [JsonSerializable(typeof(SetBreakpoint))]
 [JsonSerializable(typeof(RemoveBreakpoint))]

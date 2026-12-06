@@ -54,6 +54,10 @@ internal sealed partial class WasmBindings : IDisposable
 
     private readonly JsValue _wrapModule;
     private readonly JsValue _wrapException;
+
+    // The JS API's own tag (JSTag): a JavaScript exception other than a WebAssembly.Exception crosses into WebAssembly as an
+    // exception of this tag with the thrown value as its externref payload, so catch_all catches it (#1311).
+    private readonly IWasmTag _jsTag;
     private readonly JsValue _wrapMemory;
 
     // A shared memory's SharedArrayBuffer of this realm (with the realm's SharedArrayBuffer prototype, which a realm that is not
@@ -76,6 +80,7 @@ internal sealed partial class WasmBindings : IDisposable
         _createSharedBuffer = createSharedBuffer;
         _host = host;
         _wasm = wasm;
+        _jsTag = wasm.CreateTag(new WasmTagType(new WasmFunctionType([WasmValueType.ExternRef], [])));
         _timeLimit = timeLimit;
         _callTimeout = callTimeout;
         _timer = new Timer(_ => _interrupt.Request());
@@ -317,8 +322,22 @@ internal sealed partial class WasmBindings : IDisposable
         return _wasm.CreateGlobal(type, ToWasm(value, type.ValueType));
     }
 
-    // A JavaScript function imported into a module: its arguments as JS values, its result as the function type's results.
+    // A JavaScript function imported into a module. A WebAssembly.Exception it throws is caught by WebAssembly code by its tag;
+    // any other JavaScript exception crosses as an exception of the JS tag, which catch_all catches (JS API).
     private WasmHostCallback HostCallback(JsValue function, WasmFunctionType type) => (arguments, results) =>
+    {
+        try
+        {
+            CallImport(function, type, arguments, results);
+        }
+        catch (JavaScriptException e)
+        {
+            throw ExceptionOf(e.Error) ?? new WasmTagException(_jsTag, ToWasm(e.Error, WasmValueType.ExternRef));
+        }
+    };
+
+    // Calls an imported JavaScript function: its arguments as JS values, its result as the function type's results.
+    private void CallImport(JsValue function, WasmFunctionType type, ReadOnlySpan<WasmValue> arguments, Span<WasmValue> results)
     {
         var jsArguments = new JsValue[arguments.Length];
         for (var i = 0; i < arguments.Length; i++)
@@ -335,11 +354,6 @@ internal sealed partial class WasmBindings : IDisposable
         try
         {
             result = _engine.Call(function, JsValue.Undefined, jsArguments);
-        }
-        catch (JavaScriptException e) when (ExceptionOf(e.Error) is { } thrown)
-        {
-            // A WebAssembly.Exception thrown by JavaScript: WebAssembly code can catch it by its tag.
-            throw thrown;
         }
         finally
         {
@@ -369,7 +383,7 @@ internal sealed partial class WasmBindings : IDisposable
                 results[i] = ToWasm(items!.Get(i.ToString(CultureInfo.InvariantCulture)), type.Results[i]);
             }
         }
-    };
+    }
 
     private JsValue Export(string name, IWasmExtern value) => value is IWasmFunction function ? FunctionOf(function, name) : Handle(value);
 
@@ -563,6 +577,11 @@ internal sealed partial class WasmBindings : IDisposable
         try
         {
             return body(args);
+        }
+        catch (WasmTagException e) when (e.Tag == _jsTag)
+        {
+            // A JavaScript exception that crossed WebAssembly uncaught (or was rethrown there): its own value again.
+            throw new JavaScriptException(ToJs(e.Payload[0]));
         }
         catch (WasmTagException e)
         {

@@ -37,7 +37,14 @@ public sealed class WasmTests
           (func (export "catchIt") (result i32)
             (block $caught (result i32)
               (try_table (catch $e $caught) (call $boom))
-              (i32.const -1))))
+              (i32.const -1)))
+          ;; catch_all catches a JavaScript exception too, in the legacy form and in try_table (#1311).
+          (func (export "catchAllLegacy") (result i32)
+            (try (result i32) (do (call $boom) (i32.const 0)) (catch_all (i32.const 1))))
+          (func (export "catchAllTable") (result i32)
+            (block $caught (try_table (catch_all $caught) (call $boom)) (return (i32.const 0)))
+            (i32.const 2))
+          (func (export "rethrowLegacy") (try (do (call $boom)) (catch_all (rethrow 0)))))
         """;
 
     // Threads (#1312): a module on a shared memory from JavaScript, and one that exports its own.
@@ -160,9 +167,10 @@ public sealed class WasmTests
     {
         var console = await RunPage("""
             let mode = 'wasm';
+            const jsError = new RangeError('from JavaScript');
             const { instance } = await WebAssembly.instantiate(bytes, { env: { boom: () => {
               if (mode === 'wasm') throw new WebAssembly.Exception(instance.exports.e, [7]);
-              throw new RangeError('from JavaScript');
+              throw jsError;
             } } });
             const e = instance.exports;
             const results = [e.e instanceof WebAssembly.Tag];
@@ -170,13 +178,15 @@ public sealed class WasmTests
             results.push(e.catchIt());
             mode = 'js';
             try { e.catchIt(); } catch (x) { results.push(x instanceof RangeError ? x.message : 'other'); }
+            results.push(e.catchAllLegacy(), e.catchAllTable());
+            try { e.rethrowLegacy(); } catch (x) { results.push(x === jsError); }
             const own = new WebAssembly.Tag({ parameters: ['i32'] });
             const thrown = new WebAssembly.Exception(own, [3]);
             results.push(thrown.is(own), thrown.is(e.e));
             console.log('wasm result ' + results.join(','));
             """, module: WatParser.ParseToBinary(ThrowingModule));
 
-        Assert.Contains("wasm result true,true,true,5,7,from JavaScript,true,false", console);
+        Assert.Contains("wasm result true,true,true,5,7,from JavaScript,1,2,true,true,false", console);
     }
 
     [Fact]

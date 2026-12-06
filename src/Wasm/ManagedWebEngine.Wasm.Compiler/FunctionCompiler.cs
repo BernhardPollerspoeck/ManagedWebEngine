@@ -19,6 +19,11 @@ internal sealed partial class FunctionCompiler
         If,
         Else,
         TryTable,
+
+        /// <summary>A legacy try in its body (a CLR try region is open), and in a catch or catch_all handler.</summary>
+        Try,
+        Catch,
+        CatchAll,
     }
 
     private enum CatchKind : byte
@@ -51,6 +56,13 @@ internal sealed partial class FunctionCompiler
         public CatchClause[] Clauses = [];
         public LocalBuilder? Exception;
         public LocalBuilder? SavedDepth;
+
+        /// <summary>A legacy try's test of its next catch clause (defined while it is in a catch handler).</summary>
+        public Label NextCatch;
+
+        /// <summary>Where a delegate to this frame throws its exception again: inside the frame's own CLR try region while
+        /// one is open (a legacy try's body, a try_table with clauses), else after the frame's end (null when unused).</summary>
+        public Label? DelegateTarget;
 
         public WasmValueType[] LabelTypes => Kind == FrameKind.Loop ? Params : Results;
     }
@@ -87,6 +99,7 @@ internal sealed partial class FunctionCompiler
     private int _parameterCount;
     private LocalBuilder? _results;
     private LocalBuilder? _payload;
+    private LocalBuilder? _delegated;
     private int _tryLevel;
     private readonly List<Action> _outsideTailCalls = [];
     private WasmReader _reader = null!;
@@ -754,6 +767,11 @@ internal sealed partial class FunctionCompiler
                     EndTryTable(frame);
                 }
 
+                if (frame.Live && frame.Kind is FrameKind.Try or FrameKind.Catch)
+                {
+                    EndLegacyTry(frame);
+                }
+
                 if (frame.Live)
                 {
                     if (frame.Kind == FrameKind.If)
@@ -776,6 +794,11 @@ internal sealed partial class FunctionCompiler
                 if (frame.Kind == FrameKind.Function && frame.Live)
                 {
                     Epilogue(frame.Results);
+                }
+
+                if (frame.Live)
+                {
+                    EmitDelegateTarget(frame, afterEnd: frame.Kind != FrameKind.Function);
                 }
 
                 break;
@@ -977,9 +1000,21 @@ internal sealed partial class FunctionCompiler
             case 0x1F:
                 TryTable();
                 break;
-            case 0x06 or 0x07 or 0x09 or 0x18 or 0x19:
-                // The legacy form (try, catch, rethrow, delegate, catch_all), which WebAssembly 3.0 replaced with try_table.
-                throw WasmReader.Unsupported("legacy exception handling", _offset);
+            case 0x06:
+                LegacyTry();
+                break;
+            case 0x07:
+                LegacyCatch(_reader.U32());
+                break;
+            case 0x19:
+                LegacyCatch(null);
+                break;
+            case 0x18:
+                Delegate(_reader.U32());
+                break;
+            case 0x09:
+                Rethrow(_reader.U32());
+                break;
             case 0x12:
             {
                 var index = _reader.U32();
@@ -1457,6 +1492,7 @@ internal sealed partial class FunctionCompiler
     {
         var dispatch = IL.DefineLabel();
         IL.Emit(OpCodes.Leave, frame.Label);
+        EmitDelegateTarget(frame, afterEnd: false);
         IL.BeginCatchBlock(typeof(WasmTagException));
         IL.Emit(OpCodes.Stloc, frame.Exception!);
         IL.Emit(OpCodes.Leave, dispatch);
@@ -1480,26 +1516,7 @@ internal sealed partial class FunctionCompiler
                 LoadElement(TagsField, clause.Tag);
                 IL.Emit(OpCodes.Bne_Un, next);
                 payloadCount = _module.Tags[(int)clause.Tag].Type.Parameters.Count;
-                if (payloadCount > 0)
-                {
-                    _payload ??= IL.DeclareLocal(typeof(object[]));
-                    IL.Emit(OpCodes.Ldloc, frame.Exception!);
-                    Call(nameof(Ops.CatchPayload));
-                    IL.Emit(OpCodes.Stloc, _payload);
-                    for (var i = 0; i < payloadCount; i++)
-                    {
-                        IL.Emit(OpCodes.Ldloc, _payload);
-                        IL.Emit(OpCodes.Ldc_I4, i);
-                        IL.Emit(OpCodes.Ldelem_Ref);
-                        var clr = Values.ClrType(label[i]);
-                        if (clr.IsValueType)
-                        {
-                            IL.Emit(OpCodes.Unbox_Any, clr);
-                        }
-
-                        Store(target.Height + i, label[i]);
-                    }
-                }
+                StorePayload(frame.Exception!, label[..payloadCount], target.Height);
             }
 
             if (clause.Kind is CatchKind.CatchRef or CatchKind.CatchAllRef)
@@ -1514,6 +1531,229 @@ internal sealed partial class FunctionCompiler
 
         IL.Emit(OpCodes.Ldloc, frame.Exception!);
         IL.Emit(OpCodes.Throw);
+    }
+
+    /// <summary>Copies a caught exception's payload into the slots from <paramref name="height"/> on, as the given types.</summary>
+    private void StorePayload(LocalBuilder exception, WasmValueType[] types, int height)
+    {
+        if (types.Length == 0)
+        {
+            return;
+        }
+
+        _payload ??= IL.DeclareLocal(typeof(object[]));
+        IL.Emit(OpCodes.Ldloc, exception);
+        Call(nameof(Ops.CatchPayload));
+        IL.Emit(OpCodes.Stloc, _payload);
+        for (var i = 0; i < types.Length; i++)
+        {
+            IL.Emit(OpCodes.Ldloc, _payload);
+            IL.Emit(OpCodes.Ldc_I4, i);
+            IL.Emit(OpCodes.Ldelem_Ref);
+            var clr = Values.ClrType(types[i]);
+            if (clr.IsValueType)
+            {
+                IL.Emit(OpCodes.Unbox_Any, clr);
+            }
+
+            Store(height + i, types[i]);
+        }
+    }
+
+    // The legacy exception handling (try, catch, catch_all, delegate, rethrow), which WebAssembly 3.0 replaced with
+    // try_table. A try's body is a CLR try region catching WasmTagException only (traps and host exceptions pass), as a
+    // try_table's: its handler leaves to a dispatch after the region that restores the call depth; each catch clause tests
+    // its tag there and its handler code follows the test, so the handlers run outside the region; without a match the
+    // exception is thrown again. delegate leaves the region's handler to its target's delegate target and throws there,
+    // so only the handlers around the target see the exception. rethrow throws the exception its catch caught.
+
+    private void LegacyTry()
+    {
+        var (parameters, results) = BlockType();
+        var frame = PushFrame(FrameKind.Try, parameters, results);
+        if (!frame.Live)
+        {
+            return;
+        }
+
+        frame.Exception = IL.DeclareLocal(typeof(WasmTagException));
+        frame.SavedDepth = IL.DeclareLocal(typeof(int));
+        Call("get_Depth");
+        IL.Emit(OpCodes.Stloc, frame.SavedDepth);
+        IL.BeginExceptionBlock();
+        _tryLevel++;
+    }
+
+    /// <summary>Closes a legacy try's CLR try region: its handler keeps the exception and leaves to the dispatch after it.</summary>
+    private void CloseLegacyTry(Frame frame)
+    {
+        var dispatch = IL.DefineLabel();
+        if (Emitting)
+        {
+            IL.Emit(OpCodes.Leave, frame.Label);
+        }
+
+        EmitDelegateTarget(frame, afterEnd: false);
+        IL.BeginCatchBlock(typeof(WasmTagException));
+        IL.Emit(OpCodes.Stloc, frame.Exception!);
+        IL.Emit(OpCodes.Leave, dispatch);
+        IL.EndExceptionBlock();
+        _tryLevel--;
+
+        IL.MarkLabel(dispatch);
+        // The frames the exception unwound did not run their epilogues.
+        IL.Emit(OpCodes.Ldloc, frame.SavedDepth!);
+        Call("set_Depth");
+    }
+
+    /// <summary>catch x (tag is the index) and catch_all (tag is null): ends the body or the previous handler.</summary>
+    private void LegacyCatch(uint? tag)
+    {
+        var frame = Top;
+        if (frame.Kind is not (FrameKind.Try or FrameKind.Catch))
+        {
+            throw Invalid(tag is null ? "catch_all without try" : "catch without try");
+        }
+
+        WasmValueType[] payload = tag is { } index ? [.. TagType(index).Type.Parameters] : [];
+        CheckFrameEnd(frame);
+        ResetInitialized(frame);
+        if (frame.Live)
+        {
+            if (frame.Kind == FrameKind.Try)
+            {
+                CloseLegacyTry(frame);
+            }
+            else
+            {
+                if (Emitting)
+                {
+                    IL.Emit(OpCodes.Br, frame.Label);
+                }
+
+                IL.MarkLabel(frame.NextCatch);
+            }
+
+            if (tag is { } caught)
+            {
+                frame.NextCatch = IL.DefineLabel();
+                IL.Emit(OpCodes.Ldloc, frame.Exception!);
+                IL.Emit(OpCodes.Callvirt, ExceptionTagGetter);
+                LoadElement(TagsField, caught);
+                IL.Emit(OpCodes.Bne_Un, frame.NextCatch);
+                StorePayload(frame.Exception!, payload, frame.Height);
+            }
+        }
+
+        foreach (var type in payload)
+        {
+            Push(type);
+        }
+
+        frame.Kind = tag is null ? FrameKind.CatchAll : FrameKind.Catch;
+        frame.Unreachable = false;
+    }
+
+    /// <summary>The end of a legacy try without catch_all: an exception no clause matched is thrown again.</summary>
+    private void EndLegacyTry(Frame frame)
+    {
+        if (frame.Kind == FrameKind.Try)
+        {
+            CloseLegacyTry(frame);
+        }
+        else
+        {
+            if (Emitting)
+            {
+                IL.Emit(OpCodes.Br, frame.Label);
+            }
+
+            IL.MarkLabel(frame.NextCatch);
+        }
+
+        IL.Emit(OpCodes.Ldloc, frame.Exception!);
+        IL.Emit(OpCodes.Throw);
+    }
+
+    /// <summary>delegate l: ends a try without handlers; an exception of its body goes to the handlers around label l (of
+    /// the context outside the try; the function's label hands it to the caller).</summary>
+    private void Delegate(uint depth)
+    {
+        var frame = Top;
+        if (frame.Kind != FrameKind.Try)
+        {
+            throw Invalid("delegate without try");
+        }
+
+        CheckFrameEnd(frame);
+        ResetInitialized(frame);
+        _frames.RemoveAt(_frames.Count - 1);
+        var target = Target(depth);
+        if (frame.Live)
+        {
+            _delegated ??= IL.DeclareLocal(typeof(WasmTagException));
+            var delegateTarget = target.DelegateTarget ??= IL.DefineLabel();
+            if (!frame.Unreachable)
+            {
+                IL.Emit(OpCodes.Leave, frame.Label);
+            }
+
+            EmitDelegateTarget(frame, afterEnd: false);
+            IL.BeginCatchBlock(typeof(WasmTagException));
+            IL.Emit(OpCodes.Stloc, _delegated);
+            IL.Emit(OpCodes.Leave, delegateTarget);
+            IL.EndExceptionBlock();
+            _tryLevel--;
+            IL.MarkLabel(frame.Label);
+        }
+
+        foreach (var type in frame.Results)
+        {
+            Push(type);
+        }
+    }
+
+    /// <summary>
+    /// Throws a delegated exception again at the frame's delegate target, if a delegate uses it: inside the frame's open CLR
+    /// try region (its handlers see the exception), or after the frame's end, at the try level of its label (the handlers
+    /// around the frame see it).
+    /// </summary>
+    private void EmitDelegateTarget(Frame frame, bool afterEnd)
+    {
+        if (frame.DelegateTarget is not { } target)
+        {
+            return;
+        }
+
+        frame.DelegateTarget = null;
+        var skip = IL.DefineLabel();
+        if (afterEnd)
+        {
+            IL.Emit(OpCodes.Br, skip);
+        }
+
+        IL.MarkLabel(target);
+        IL.Emit(OpCodes.Ldloc, _delegated!);
+        IL.Emit(OpCodes.Throw);
+        IL.MarkLabel(skip);
+    }
+
+    /// <summary>rethrow l: label l must be a catch or catch_all handler of a legacy try; throws the exception it caught.</summary>
+    private void Rethrow(uint depth)
+    {
+        var target = Target(depth);
+        if (target.Kind is not (FrameKind.Catch or FrameKind.CatchAll))
+        {
+            throw Invalid("invalid rethrow label");
+        }
+
+        if (Emitting)
+        {
+            IL.Emit(OpCodes.Ldloc, target.Exception!);
+            IL.Emit(OpCodes.Throw);
+        }
+
+        SetUnreachable();
     }
 
     private void Select(WasmValueType? declared)

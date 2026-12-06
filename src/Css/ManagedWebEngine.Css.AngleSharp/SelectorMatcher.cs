@@ -16,10 +16,50 @@ internal static class SelectorMatcher
     /// Matches <paramref name="selector"/> against <paramref name="element"/>. <paramref name="scopeHost"/> is the shadow
     /// host when the selector comes from that host's shadow tree (CSS Scoping 3.2): then :host matches the host, which is
     /// featureless otherwise, and combinators reach it from the shadow tree's top elements. A ::slotted() selector never
-    /// matches here (see <see cref="MatchesSlotted"/>).
+    /// matches here (see <see cref="MatchesSlotted"/>), nor does a ::part() selector (see <see cref="MatchesPart"/>).
     /// </summary>
     public static bool Matches(ComplexSelector selector, Element element, Element? scopeHost = null) =>
-        selector.Slotted is null && MatchesFrom(selector, selector.Compounds.Count - 1, element, scopeHost);
+        selector.Slotted is null && selector.Part is null && MatchesFrom(selector, selector.Compounds.Count - 1, element, scopeHost);
+
+    /// <summary>
+    /// A ::part() selector of the tree <paramref name="host"/> is in (<paramref name="scopeHost"/> is that tree's host, or
+    /// <paramref name="host"/> itself for <c>:host::part()</c> in its own shadow tree): the host matches the compounds and
+    /// <paramref name="part"/>, an element of the host's shadow tree whose part names the caller checked, matches the
+    /// pseudo-classes after ::part(). Those that need tree information (structural ones, :has(), :host) never match there
+    /// (CSS Shadow Parts 4.1).
+    /// </summary>
+    public static bool MatchesPart(ComplexSelector selector, Element part, Element host, Element? scopeHost)
+    {
+        if (selector.Part is not { } partSelector)
+        {
+            return false;
+        }
+
+        foreach (var pseudo in partSelector.PseudoClasses)
+        {
+            if (!IsLocal(pseudo) || !MatchesPseudoClass(pseudo, part))
+            {
+                return false;
+            }
+        }
+
+        return MatchesFrom(selector, selector.Compounds.Count - 1, host, scopeHost);
+    }
+
+    // A pseudo-class that looks only at the element itself; :not(), :is() and :where() if their arguments are such
+    // compounds.
+    private static bool IsLocal(PseudoClassSelector pseudo) => pseudo.Kind switch
+    {
+        PseudoClass.Root or PseudoClass.Empty or PseudoClass.FirstChild or PseudoClass.LastChild or PseudoClass.OnlyChild
+            or PseudoClass.FirstOfType or PseudoClass.LastOfType or PseudoClass.OnlyOfType or PseudoClass.NthChild
+            or PseudoClass.NthLastChild or PseudoClass.NthOfType or PseudoClass.NthLastOfType or PseudoClass.Has
+            or PseudoClass.Host or PseudoClass.HostContext => false,
+        PseudoClass.Not or PseudoClass.Is or PseudoClass.Where => pseudo.Argument is { } argument
+            && argument.Selectors.All(s => s.Compounds.Count == 1 && s.Part is null && s.Slotted is null
+                && s.PseudoElement == PseudoElement.None
+                && s.Compounds[0].Simple.All(simple => simple is PseudoClassSelector inner && IsLocal(inner))),
+        _ => true,
+    };
 
     /// <summary>
     /// A ::slotted() selector of the shadow tree of <paramref name="scopeHost"/>: <paramref name="element"/> matches the

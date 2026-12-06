@@ -18,6 +18,7 @@ public sealed class ReportTests
     [InlineData("core/i32.wast", "core")]
     [InlineData("core/simd_lane.wast", "simd")]
     [InlineData("core/try_table.wast", "exceptions")]
+    [InlineData("legacy/try_delegate.wast", "legacy")]
     [InlineData("proposals/threads/atomic.wast", "threads")]
     [InlineData("core/array_copy.wast", "gc")]
     [InlineData("core/struct.wast", "gc")]
@@ -38,7 +39,7 @@ public sealed class ReportTests
         Assert.Equal("| core | 1 | 9 | 1 | 10 | 90.0 |", table[2]);
         Assert.Equal("| simd | 1 | 0 | 5 | 5 | 0.0 |", table[3]);
         Assert.Equal("| exceptions | 0 | 0 | 0 | 0 | - |", table[4]);
-        Assert.Equal(["core", "simd", "exceptions", "threads", "gc", "tail-call", "**all**"], table.Skip(2).Select(row => row.Split(" | ")[0][2..]));
+        Assert.Equal(["core", "simd", "exceptions", "legacy", "threads", "gc", "tail-call", "**all**"], table.Skip(2).Select(row => row.Split(" | ")[0][2..]));
         Assert.Equal("| **all** | 2 | 9 | 6 | 15 | 60.0 |", table[^1]);
         Assert.Equal("file\tfeature\tpassed\ttotal\tnote\ncore/simd_lane.wast\tsimd\t0\t5\tline 1: ...\n", Report.ResultsTsv(files[1..]));
     }

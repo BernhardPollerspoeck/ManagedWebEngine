@@ -58,9 +58,25 @@ internal sealed class CdpTarget
         Width = width;
         Height = height;
         _contexts[string.Empty] = (int)browser.NextId();
+        Network = new CdpNetwork(browser, this);
     }
 
     public string Id { get; } = CdpBrowser.NewId();
+
+    /// <summary>The Network and Fetch domains of the page (#1309).</summary>
+    public CdpNetwork Network { get; }
+
+    /// <summary>The loader id of the current document (Page.frameNavigated's, and the Network events').</summary>
+    public string LoaderId
+    {
+        get
+        {
+            lock (_browser.Gate)
+            {
+                return _loaderId;
+            }
+        }
+    }
 
     public PageId Page { get; }
 
@@ -507,6 +523,11 @@ internal sealed class CdpTarget
     {
         switch (message)
         {
+            case NetworkRequestStarted or NetworkResponseReceived or NetworkRequestFinished or NetworkRequestFailed or ResponseBody
+                or RequestPaused:
+                await Network.HandleAsync(message).ConfigureAwait(false);
+                break;
+
             case DownloadStarted started:
                 await StartDownloadAsync(started).ConfigureAwait(false);
                 break;
@@ -765,6 +786,7 @@ internal sealed class CdpTarget
 
         fail.ForEach(action => action());
         FailRequests(new CdpException(-32000, "Target closed."));
+        Network.Close();
     }
 
     private void FailRequests(Exception exception)

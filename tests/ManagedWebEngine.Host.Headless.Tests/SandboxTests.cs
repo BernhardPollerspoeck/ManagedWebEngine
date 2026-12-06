@@ -119,6 +119,54 @@ public sealed class SandboxTests : IDisposable
         Assert.Equal("00FF00FF", Convert.ToHexString(pixels.AsSpan((75 * stride) + (100 * 4), 4)));
     }
 
+    [Fact]
+    public async Task Sandboxed_renderer_decodes_an_avif_image_with_the_bundled_dav1d()
+    {
+        if (!SeccompFilter.IsSupported)
+        {
+            Assert.Skip("The renderer sandbox exists on Linux (x86-64, arm64) only.");
+        }
+
+        // The AVIF reference page's 64x64 quadrants (#1303): red top left, yellow bottom right.
+        var avif = Path.Combine(RepositoryRoot(), "tests", "reference-pages", "avif", "quadrants.avif");
+        File.Copy(avif, Path.Combine(_folder, "quadrants.avif"));
+        var html = Path.Combine(_folder, "avif.html");
+        await File.WriteAllTextAsync(html, "<html><body style=\"margin:0;background:#00ff00\">"
+            + "<img src=\"quadrants.avif\" style=\"display:block;width:64px;height:64px\"></body></html>",
+            TestContext.Current.CancellationToken);
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        await using var connection = IpcEngineConnection.Start(HeadlessEngine.RendererPath, ["--no-caret-blink"]);
+        Assert.NotEqual(SandboxLevel.None, connection.Sandbox);
+        var (pixels, stride) = await RenderAsync(connection, new Uri(html).AbsoluteUri, timeout.Token);
+
+        // BGRA, within the tolerance of lossy AV1: red (220, 40, 40) and yellow (230, 200, 50).
+        AssertClose([40, 40, 220, 255], pixels.AsSpan((16 * stride) + (16 * 4), 4));
+        AssertClose([50, 200, 230, 255], pixels.AsSpan((48 * stride) + (48 * 4), 4));
+    }
+
+    private static void AssertClose(byte[] expected, ReadOnlySpan<byte> actual)
+    {
+        for (var channel = 0; channel < 4; channel++)
+        {
+            Assert.InRange(actual[channel], expected[channel] - 12, expected[channel] + 12);
+        }
+    }
+
+    private static string RepositoryRoot()
+    {
+        for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder is not null; folder = folder.Parent)
+        {
+            if (File.Exists(Path.Combine(folder.FullName, "ManagedWebEngine.slnx")))
+            {
+                return folder.FullName;
+            }
+        }
+
+        throw new InvalidOperationException("The repository root was not found.");
+    }
+
     private async Task RenderGreenPageAsync(IpcEngineConnection connection, CancellationToken cancellationToken)
     {
         var path = Path.Combine(_folder, "green.html");

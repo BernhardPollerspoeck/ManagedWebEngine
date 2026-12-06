@@ -55,12 +55,14 @@ internal static class SelectorMapper
         return visitor.Result;
     }
 
-    // ::slotted() may only end the selector: its argument moves from the last compound to ComplexSelector.Slotted. Elsewhere
-    // the selector is invalid (null).
+    // ::slotted() and ::part() may only end the selector: the argument of ::slotted() moves from the last compound to
+    // ComplexSelector.Slotted, the names of ::part() and the pseudo-classes after it to ComplexSelector.Part. Elsewhere, both
+    // in one selector or anything but pseudo-classes after ::part(), the selector is invalid (null).
     private static ComplexSelector? ToComplex(List<CompoundNode> compounds, List<Combinator> combinators)
     {
         var pseudoElement = compounds[^1].PseudoElement;
         SelectorList? slotted = null;
+        PartSelector? part = null;
         var result = new CompoundSelector[compounds.Count];
         for (var i = 0; i < compounds.Count; i++)
         {
@@ -76,18 +78,58 @@ internal static class SelectorMapper
                 simple = simple.Where(s => s is not SlottedPlaceholder).ToArray();
             }
 
+            var partIndex = -1;
+            for (var s = 0; s < simple.Count; s++)
+            {
+                if (simple[s] is PartPlaceholder)
+                {
+                    if (partIndex >= 0 || i != compounds.Count - 1)
+                    {
+                        return null;
+                    }
+
+                    partIndex = s;
+                }
+            }
+
+            if (partIndex >= 0)
+            {
+                var after = new List<PseudoClassSelector>();
+                for (var s = partIndex + 1; s < simple.Count; s++)
+                {
+                    if (simple[s] is not PseudoClassSelector pseudo)
+                    {
+                        return null;
+                    }
+
+                    after.Add(pseudo);
+                }
+
+                part = new PartSelector(((PartPlaceholder)simple[partIndex]).Names, after);
+                simple = simple.Take(partIndex).ToArray();
+            }
+
             result[i] = new CompoundSelector(simple);
+        }
+
+        if (part is not null && slotted is not null)
+        {
+            return null;
         }
 
         return new ComplexSelector(result, combinators.ToArray())
         {
             PseudoElement = pseudoElement,
             Slotted = slotted,
+            Part = part,
         };
     }
 
     // ::slotted(argument) between the mapper's visitor and ToComplex.
     private sealed record SlottedPlaceholder(SelectorList Argument) : SimpleSelector;
+
+    // ::part(names) between the mapper's visitor and ToComplex; the simple selectors after it in its compound follow it.
+    private sealed record PartPlaceholder(IReadOnlyList<string> Names) : SimpleSelector;
 
     private abstract record Node;
 
@@ -110,13 +152,18 @@ internal static class SelectorMapper
             : Simple(new ClassSelector(name));
 
         // The original text of an encoded pseudo-class or pseudo-element: "::placeholder", ":user-valid", ":user-invalid",
-        // ":lang(...)", ":has(...)" or ":state(...)".
+        // ":lang(...)", ":has(...)", ":state(...)" or "::part(...)".
         private static Node? Decoded(string original)
         {
             var text = original.ToLowerInvariant();
             if (text == "::placeholder")
             {
                 return new CompoundNode([], Css.PseudoElement.Placeholder);
+            }
+
+            if (text.StartsWith("::part(", StringComparison.Ordinal))
+            {
+                return Part(original[7..^1]);
             }
 
             if (text is ":user-valid" or ":user-invalid")
@@ -132,6 +179,29 @@ internal static class SelectorMapper
             }
 
             return text.StartsWith(":lang(", StringComparison.Ordinal) ? Lang(argument) : Has(argument);
+        }
+
+        // ::part(): one or more identifiers separated by whitespace, case-sensitive (CSS Shadow Parts 4.1).
+        private static Node? Part(string argument)
+        {
+            var names = argument.Split([' ', '\t', '\n', '\r', '\f'], StringSplitOptions.RemoveEmptyEntries);
+            if (names.Length == 0 || !names.All(IsIdentifier))
+            {
+                return null;
+            }
+
+            return Simple(new PartPlaceholder(names));
+        }
+
+        private static bool IsIdentifier(string name)
+        {
+            var start = name.StartsWith("--", StringComparison.Ordinal) ? 2 : name.StartsWith('-') ? 1 : 0;
+            if (start >= name.Length || char.IsAsciiDigit(name[start]) && start < 2)
+            {
+                return false;
+            }
+
+            return name.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' || c > 0x7F);
         }
 
         // :state(): one identifier, a custom state of a custom element's CustomStateSet (CSS Selectors 4, #1307); case-sensitive.
@@ -183,7 +253,7 @@ internal static class SelectorMapper
                 }
 
                 if (text.Length == 0 || Parse(text) is not { Selectors: [var selector] }
-                    || selector.PseudoElement != Css.PseudoElement.None || ContainsHas(selector))
+                    || selector.PseudoElement != Css.PseudoElement.None || selector.Part is not null || ContainsHas(selector))
                 {
                     return null;
                 }
