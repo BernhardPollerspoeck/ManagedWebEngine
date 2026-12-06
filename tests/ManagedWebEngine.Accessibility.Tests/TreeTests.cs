@@ -86,6 +86,34 @@ public sealed class TreeTests
     }
 
     [Fact]
+    public void A_custom_element_gets_its_role_and_states_from_its_internals_and_its_own_attributes_override_them()
+    {
+        // The script bindings set these through attachInternals (internals.role, internals.ariaChecked, ...); here directly.
+        var document = Fixture.Parse("""
+            <label for="t">Wi-Fi</label><x-toggle id="t" tabindex="0"></x-toggle>
+            <x-toggle id="o" role="switch" aria-checked="false" tabindex="0">Own</x-toggle>
+            <fieldset disabled><x-toggle id="d"></x-toggle></fieldset>
+            """);
+        foreach (var id in new[] { "t", "o", "d" })
+        {
+            var element = document.GetElementById(id)!;
+            element.CustomElementState = CustomElementState.Custom;
+            var internals = element.GetOrCreateInternals();
+            internals.FormAssociated = true;
+            internals.SetAria("role", "checkbox");
+            internals.SetAria("aria-checked", "true");
+        }
+
+        var snapshot = Fixture.Builder().Build(document, null);
+        AccessibilityNode NodeOf(string id) => snapshot.Nodes.Single(n => snapshot.Targets[n.Id] == document.GetElementById(id));
+
+        Assert.Equal(("checkbox", "Wi-Fi", AccessibilityStates.Focusable | AccessibilityStates.Checked),
+            (NodeOf("t").Role, NodeOf("t").Name, NodeOf("t").States));
+        Assert.Equal(("switch", AccessibilityStates.Focusable), (NodeOf("o").Role, NodeOf("o").States));
+        Assert.True(NodeOf("d").States.HasFlag(AccessibilityStates.Disabled));
+    }
+
+    [Fact]
     public void Node_ids_stay_the_same_across_builds()
     {
         var document = Fixture.Parse("<button>One</button><button>Two</button>");

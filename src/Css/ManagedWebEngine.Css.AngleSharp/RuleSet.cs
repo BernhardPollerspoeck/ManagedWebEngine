@@ -353,7 +353,7 @@ internal sealed class RuleSet
                 PseudoClass.FocusVisible => ElementState.FocusVisible,
                 PseudoClass.FocusWithin => ElementState.FocusWithin,
                 PseudoClass.Checked or PseudoClass.Indeterminate or PseudoClass.PlaceholderShown or PseudoClass.Valid
-                    or PseudoClass.Invalid or PseudoClass.InRange or PseudoClass.OutOfRange => ElementState.FormState,
+                    or PseudoClass.Invalid or PseudoClass.InRange or PseudoClass.OutOfRange or PseudoClass.State => ElementState.FormState,
                 PseudoClass.UserValid or PseudoClass.UserInvalid => ElementState.FormState | ElementState.UserInteracted,
                 PseudoClass.Target => ElementState.Target,
                 PseudoClass.Modal => ElementState.Modal,

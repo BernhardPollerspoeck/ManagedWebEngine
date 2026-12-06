@@ -4,6 +4,10 @@
     <Description>The layout contracts of ManagedWebEngine: box tree, formatting contexts, fragments, paint phase.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <!-- The layout swaps a box's style for its flow-relative one while it lays out a vertical writing mode (#1294). -->
+    <InternalsVisibleTo Include="ManagedWebEngine.Layout" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\..\Core\ManagedWebEngine.Dom\ManagedWebEngine.Dom.csproj" />
     <ProjectReference Include="..\..\Css\ManagedWebEngine.Css.Abstractions\ManagedWebEngine.Css.Abstractions.csproj" />
     <ProjectReference Include="..\ManagedWebEngine.Text.Abstractions\ManagedWebEngine.Text.Abstractions.csproj" />

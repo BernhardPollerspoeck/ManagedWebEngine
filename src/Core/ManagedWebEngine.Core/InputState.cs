@@ -97,6 +97,12 @@ internal sealed class InputState
             return false;
         }
 
+        // A disabled form-associated custom element takes no focus, not even with a tabindex (#1307).
+        if (FormValidation.IsFormAssociatedCustomElement(element) && FormValidation.IsDisabled(element))
+        {
+            return false;
+        }
+
         if (TabIndex(element) is not null)
         {
             return true;
@@ -126,6 +132,12 @@ internal sealed class InputState
         if (IsFocusable(element))
         {
             Focus(element, visible);
+        }
+        else if (element.ShadowRoot is { DelegatesFocus: true } shadow && FirstFocusable(shadow) is { } focusDelegate)
+        {
+            // A shadow host with delegatesFocus hands the focus to its focus delegate, as a click on it does: the label of a
+            // form-associated custom element, or its validation at submission (#1307).
+            Focus(focusDelegate, visible);
         }
     }
 

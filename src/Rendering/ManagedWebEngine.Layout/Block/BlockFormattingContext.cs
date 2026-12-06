@@ -97,7 +97,8 @@ public sealed class BlockFormattingContext : IFormattingContext
                 continue;
             }
 
-            var fixedWidth = child is BlockContainerBox or FlexContainerBox or GridContainerBox;
+            // A vertical box in this horizontal flow takes the width of its lines, not the line's width (CSS Writing Modes 4, §7.3).
+            var fixedWidth = child is BlockContainerBox or FlexContainerBox or GridContainerBox && !VerticalFlow.IsOrthogonalRoot(child);
             var estimatedY = atTop && collapseTop ? y : y + pending.With(margin.Top).Value;
             var top = estimatedY;
             var cleared = false;

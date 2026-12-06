@@ -40,7 +40,15 @@ internal sealed partial class DomBindings
                     _ => throw TypeError("Failed to execute 'attachShadow': the slotAssignment must be 'named' or 'manual'."),
                 }
                 : SlotAssignmentMode.Named;
-            return Wrap(host.AttachShadow(mode, TypeConverter.ToBoolean(init.Get("delegatesFocus")), slotAssignment));
+            // A custom element whose class lists "shadow" in disabledFeatures has no shadow root (HTML 4.13.4, #1307).
+            if (host.CustomElementDefinition is CustomElementDefinition { DisableShadow: true })
+            {
+                throw DomError("NotSupportedError", "Failed to execute 'attachShadow': the custom element disabled its shadow root");
+            }
+
+            var attached = host.AttachShadow(mode, TypeConverter.ToBoolean(init.Get("delegatesFocus")), slotAssignment);
+            attached.AvailableToElementInternals = host.CustomElementState is CustomElementState.Precustomized or CustomElementState.Custom;
+            return Wrap(attached);
         });
         Accessor(element, "shadowRoot", t => Wrap(This<Element>(t).ShadowRoot is { Mode: ShadowRootMode.Open } root ? root : null));
         Accessor(element, "assignedSlot", t => Wrap(OpenSlot(This<Element>(t))));
