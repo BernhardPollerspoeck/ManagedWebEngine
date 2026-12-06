@@ -128,7 +128,9 @@ internal sealed partial class JintRealm
         {
             if (forwarded.Window is { } window)
             {
-                return window.SameOriginRealm is JintRealm current ? WindowOf(current) : JsValue.Null;
+                // A window the other realm reaches: this realm's object of it. Otherwise the other realm's forwarder stays in
+                // between (a cross-origin frame of the parent, say), and its own checks answer.
+                return window.SameOriginRealm is JintRealm current ? WindowOf(current) : ProxyFor(from, obj);
             }
 
             return forwarded.Owner == this ? forwarded.Target! : Adopt(forwarded.Target!, forwarded.Owner!);

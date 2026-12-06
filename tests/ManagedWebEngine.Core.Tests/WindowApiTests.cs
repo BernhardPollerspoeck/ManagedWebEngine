@@ -8,6 +8,7 @@ using ManagedWebEngine.Layout.Inline;
 using ManagedWebEngine.Layout.Paint;
 using ManagedWebEngine.Net;
 using ManagedWebEngine.Paint.Skia;
+using ManagedWebEngine.Script;
 using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.Text.HarfBuzz;
 using ManagedWebEngine.Text.Unicode;
@@ -751,6 +752,50 @@ public sealed class WindowApiTests
     }
 
     [Fact]
+    public async Task A_frame_reaches_the_document_of_a_parent_without_scripts_of_its_own()
+    {
+        await using var session = await Session.OpenAsync("""
+            <title>No scripts</title>
+            <iframe srcdoc="<script>console.log('frame', parent.document.title, frameElement.ownerDocument === parent.document);</script>"></iframe>
+            """);
+        await session.SyncAsync();
+
+        Assert.Contains("frame No scripts true", session.Console());
+    }
+
+    [Fact]
+    public async Task A_sandboxed_frame_without_allow_same_origin_and_its_page_do_not_reach_each_other()
+    {
+        await using var session = await Session.OpenAsync("""
+            <script>var secret = 'page'; function pageFunction() { return 'reached'; }</script>
+            <iframe sandbox="allow-scripts" srcdoc="<script>
+              var frameSecret = 'frame';
+              const tries = [() => parent.document.body, () => parent.secret, () => parent.pageFunction(), () => top.document];
+              for (const t of tries) { try { console.log('frame reached', t()); } catch (e) { console.log('frame blocked', e.name); } }
+              console.log('frame element', frameElement);
+              parent.postMessage('ready', '*');
+            </script>"></iframe>
+            <script>
+              onmessage = () => {
+                const iframe = document.querySelector('iframe');
+                console.log('page', iframe.contentDocument);
+                for (const t of [() => iframe.contentWindow.document, () => iframe.contentWindow.frameSecret]) {
+                  try { console.log('page reached', t()); } catch (e) { console.log('page blocked', e.name); }
+                }
+              };
+            </script>
+            """);
+        await session.SyncAsync();
+
+        var console = session.Console();
+        Assert.Equal(4, console.Count(line => line == "frame blocked SecurityError"));
+        Assert.Contains("frame element null", console);
+        Assert.Contains("page null", console);
+        Assert.Equal(2, console.Count(line => line == "page blocked SecurityError"));
+        Assert.DoesNotContain(console, line => line.Contains("reached"));
+    }
+
+    [Fact]
     public async Task A_kept_window_is_checked_again_after_its_frame_navigated_to_another_origin()
     {
         await using var session = await Session.OpenAsync("""
@@ -789,7 +834,7 @@ public sealed class WindowApiTests
                 console.log('after', w.alive());
               };
             </script>
-            """);
+            """, new ScriptLimits { Timeout = TimeSpan.FromMilliseconds(300) });
         await session.SyncAsync();
 
         var console = session.Console();
@@ -814,7 +859,7 @@ public sealed class WindowApiTests
 
         public List<string> Console() => All.OfType<ConsoleMessage>().Select(m => m.Text).ToList();
 
-        public static async Task<Session> OpenAsync(string html)
+        public static async Task<Session> OpenAsync(string html, ScriptLimits? limits = null)
         {
             var services = Fakes.Services() with
             {
@@ -833,6 +878,7 @@ public sealed class WindowApiTests
                 Paint = new SkiaPaintBackend(),
                 Compositor = new LayerCompositor(new SkiaPaintBackend()),
                 Script = new JintScriptEngine(),
+                ScriptLimits = limits ?? ScriptLimits.Default,
             };
             var session = new Session(InProcessEngine.Start(services));
             await session.SendAsync(new CreatePage(Page, Width, Height, 1));
