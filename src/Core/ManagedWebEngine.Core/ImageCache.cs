@@ -52,6 +52,32 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
     // The base URLs of the documents of nested browsing contexts (iframes), which share the page's image cache.
     private readonly Dictionary<Document, Url> _documentBases = [];
 
+    /// <summary>
+    /// The decoded images loaded by URL and their pixel bytes (a vector image: those of its rasters), for the Memory tab
+    /// (<see cref="Host.GetPerformanceMetrics"/>). Canvas bitmaps and inline SVG are not counted.
+    /// </summary>
+    public (int Count, long Bytes) DecodedImages()
+    {
+        var bytes = 0L;
+        foreach (var id in _byUrl.Values)
+        {
+            if (_bitmaps[id.Value] is { } bitmap)
+            {
+                bytes += bitmap.Pixels.Length;
+            }
+        }
+
+        foreach (var (key, raster) in _rasters)
+        {
+            if (raster is { } rasterId && _vectors.ContainsKey(key.Image) && _bitmaps[rasterId.Value] is { } bitmap)
+            {
+                bytes += bitmap.Pixels.Length;
+            }
+        }
+
+        return (_byUrl.Count, bytes);
+    }
+
     /// <summary>The base URL against which &lt;img src&gt; is resolved: the current top-level document's.</summary>
     public Url? BaseUrl { get; set; }
 

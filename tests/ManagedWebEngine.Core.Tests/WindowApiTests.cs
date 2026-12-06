@@ -522,18 +522,18 @@ public sealed class WindowApiTests
         await using var session = await Session.OpenAsync("""
             <script>console.log('page', length);</script>
             <iframe id="outer" srcdoc="<script>
-              console.log('outer', parent !== window, top !== window, parent === top, typeof parent.postMessage, frameElement.id, parent.parent === parent, top.top === top, frames === window, length);
+              console.log('outer', parent !== window, top !== window, parent === top, typeof parent.postMessage, frameElement.id, parent.parent === parent, top.top === top, frames === window, length, parent.length);
             </script>
             <iframe srcdoc='&lt;script&gt;
-              console.log(`inner ${parent !== top} ${parent.parent === top} ${top.top === top} ${parent.parent === parent.top} ${frameElement.localName} ${length}`);
+              console.log(`inner ${parent !== top} ${parent.parent === top} ${top.top === top} ${parent.parent === parent.top} ${frameElement.localName} ${length} ${parent.length}`);
             &lt;/script&gt;'></iframe>"></iframe>
             """);
         await session.SyncAsync();
 
         var console = session.Console();
         Assert.Contains("page 1", console);
-        Assert.Contains("outer true true true function outer true true true 1", console);
-        Assert.Contains("inner true true true true iframe 0", console);
+        Assert.Contains("outer true true true function outer true true true 1 1", console);
+        Assert.Contains("inner true true true true iframe 0 1", console);
     }
 
     [Fact]
@@ -557,6 +557,94 @@ public sealed class WindowApiTests
         var console = session.Console();
         Assert.Contains("top got hi true true true", console);
         Assert.Contains("frame got back true", console);
+    }
+
+    [Fact]
+    public async Task Content_window_and_frames_by_index_are_one_window_per_frame_and_null_without_a_frame()
+    {
+        await using var session = await Session.OpenAsync("""
+            <iframe id="a" srcdoc="<p>a"></iframe>
+            <iframe id="b" sandbox="allow-scripts" srcdoc="<p>b"></iframe>
+            <script>
+              const a = document.getElementById('a'), b = document.getElementById('b'), w = a.contentWindow;
+              console.log('identity', w === a.contentWindow, w === frames[0], w === window[0], b.contentWindow === window[1],
+                b.contentWindow !== w, window[2], 0 in window, 2 in window, a.contentDocument);
+              console.log('proxy', typeof w.postMessage, w.parent === window, w.top === window, w.closed, w.window === w,
+                w.self === w, w.frames === w, w.length, typeof w.location.assign);
+              console.log('detached', document.createElement('iframe').contentWindow);
+              const cross = b.contentWindow;
+              b.remove();
+              console.log('removed', b.contentWindow, cross.closed, length, window[1]);
+            </script>
+            """);
+        await session.SyncAsync();
+
+        var console = session.Console();
+        Assert.Contains("identity true true true true true undefined true false null", console);
+        Assert.Contains("proxy function true true false true true true 0 function", console);
+        Assert.Contains("detached null", console);
+        Assert.Contains("removed null true 1 undefined", console);
+    }
+
+    [Theory]
+    [InlineData("srcdoc=\"", "https://window.test")]
+    [InlineData("src=\"data:text/html,", "null")]
+    public async Task The_page_posts_to_a_frame_through_content_window_and_the_frame_answers_through_the_source(string frame, string frameOrigin)
+    {
+        await using var session = await Session.OpenAsync($$"""
+            <script>
+              onmessage = (e) => {
+                console.log('page got', e.data, e.origin, e.source === frames[0], e.source === document.querySelector('iframe').contentWindow);
+                if (e.data !== 'ready') return;
+                const frame = document.querySelector('iframe').contentWindow;
+                frame.postMessage('star', '*');
+                frame.postMessage('exact', '{{frameOrigin}}' === 'null' ? '*' : '{{frameOrigin}}');
+                frame.postMessage('dropped', 'https://other.test');
+                try { frame.postMessage('invalid', 'no origin'); } catch (error) { console.log('invalid', error.name); }
+              };
+            </script>
+            <iframe {{frame}}<script>
+              onmessage = (e) => {
+                console.log('frame got', e.data, e.origin, e.source === parent);
+                e.source.postMessage('re-' + e.data, '*');
+              };
+              parent.postMessage('ready', '*');
+            </script>"></iframe>
+            """);
+        await session.FramePixelsAsync();
+        await session.SyncAsync();
+
+        var console = session.Console();
+        Assert.Contains("frame got star https://window.test true", console);
+        Assert.Contains("frame got exact https://window.test true", console);
+        Assert.Contains($"page got ready {frameOrigin} true true", console);
+        Assert.Contains($"page got re-star {frameOrigin} true true", console);
+        Assert.Contains($"page got re-exact {frameOrigin} true true", console);
+        Assert.Contains("invalid SyntaxError", console);
+        Assert.DoesNotContain(console, line => line.Contains("dropped"));
+    }
+
+    [Fact]
+    public async Task Setting_the_location_of_a_content_window_navigates_the_frame_and_keeps_its_window()
+    {
+        await using var session = await Session.OpenAsync("""
+            <iframe srcdoc="<script>parent.postMessage('first document', '*');</script>"></iframe>
+            <script>
+              const kept = frames[0];
+              onmessage = (e) => {
+                console.log('page got', e.data, e.source === kept, kept === frames[0], kept === document.querySelector('iframe').contentWindow);
+                if (e.data === 'first document') kept.location.href = 'data:text/html,<script>parent.postMessage(`second document`, `*`)<\/script>';
+              };
+            </script>
+            """);
+        await session.FramePixelsAsync();
+        await session.SyncAsync();
+        await session.FramePixelsAsync();
+        await session.SyncAsync();
+
+        var console = session.Console();
+        Assert.Contains("page got first document true true true", console);
+        Assert.Contains("page got second document true true true", console);
     }
 
     private sealed class Session : IAsyncDisposable

@@ -22,7 +22,7 @@ public static class IpcSerializer
         typeof(HangForTest), typeof(ProbeSandboxForTest), typeof(SandboxProbeForTest),
         typeof(EvaluateScript), typeof(CallScriptFunction), typeof(GetRemoteProperties), typeof(ReleaseRemoteObjects), typeof(SetInitScripts),
         typeof(ContinueToUnsafeUrl), typeof(ContinueWithCertificateError), typeof(SetUserAgentMasks), typeof(SetUserAgentMaskTest), typeof(ShowUserAgentMaskWarning),
-        typeof(SetNetworkEnabled), typeof(GetResponseBody), typeof(SetRequestInterception), typeof(SetExtraRequestHeaders),
+        typeof(SetNetworkEnabled), typeof(GetResponseBody), typeof(GetPerformanceMetrics), typeof(SetRequestInterception), typeof(SetExtraRequestHeaders),
         typeof(SetCacheDisabled), typeof(ResolvePausedRequest),
         typeof(SetDebuggerEnabled), typeof(SetBreakpoint), typeof(RemoveBreakpoint), typeof(SetPauseOnExceptions), typeof(PauseScript),
         typeof(ResumeScript), typeof(EvaluateOnCallFrame), typeof(JavaScriptDialogClosed), typeof(RequestClose),
@@ -42,7 +42,7 @@ public static class IpcSerializer
         typeof(UserAgentMaskRequested), typeof(UserAgentMaskActive), typeof(UserAgentMaskEnded),
         typeof(NetworkRequestStarted), typeof(NetworkResponseReceived), typeof(NetworkRequestFinished), typeof(NetworkRequestFailed),
         typeof(RequestPaused),
-        typeof(ResponseBody), typeof(MediaFullscreenRequested),
+        typeof(ResponseBody), typeof(PerformanceMetricsReported), typeof(MediaFullscreenRequested),
         typeof(DebuggerScriptParsed), typeof(DebuggerPaused), typeof(DebuggerResumed), typeof(JavaScriptDialogRequested),
         typeof(CloseAllowed), typeof(CloseCancelled), typeof(FindResult),
         typeof(DownloadStarted), typeof(DownloadData), typeof(DownloadFinished), typeof(ContextMenuRequested), typeof(AuthenticationRequested),
@@ -196,6 +196,7 @@ public static class IpcSerializer
 [JsonSerializable(typeof(ScriptEvaluated))]
 [JsonSerializable(typeof(SetNetworkEnabled))]
 [JsonSerializable(typeof(GetResponseBody))]
+[JsonSerializable(typeof(GetPerformanceMetrics))]
 [JsonSerializable(typeof(SetRequestInterception))]
 [JsonSerializable(typeof(SetExtraRequestHeaders))]
 [JsonSerializable(typeof(SetCacheDisabled))]
@@ -216,6 +217,7 @@ public static class IpcSerializer
 [JsonSerializable(typeof(NetworkRequestFinished))]
 [JsonSerializable(typeof(NetworkRequestFailed))]
 [JsonSerializable(typeof(ResponseBody))]
+[JsonSerializable(typeof(PerformanceMetricsReported))]
 [JsonSerializable(typeof(RemoteProperties))]
 [JsonSerializable(typeof(CopyToClipboard))]
 [JsonSerializable(typeof(ContextMenuRequested))]

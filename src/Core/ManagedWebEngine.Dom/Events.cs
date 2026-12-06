@@ -29,6 +29,9 @@ public class EventTarget
     /// </summary>
     public object? ScriptWrapper { get; set; }
 
+    /// <summary>How many event listeners are registered here (all types).</summary>
+    public int EventListenerCount => _listeners?.Count ?? 0;
+
     /// <summary>True if any listener for <paramref name="type"/> is registered here.</summary>
     public bool HasEventListener(string type) => _listeners?.Exists(listener => listener.Type == type) == true;
 

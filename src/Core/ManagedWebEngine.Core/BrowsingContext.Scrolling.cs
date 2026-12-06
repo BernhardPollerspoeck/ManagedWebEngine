@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Layout;
 using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Script;
 
@@ -233,6 +234,62 @@ internal sealed partial class BrowsingContext
         ElementScroll[container.Element] = clamped;
         _page.RequestFrame();
         return true;
+    }
+
+    /// <summary>
+    /// HTML "scroll to the fragment" of a document that finished parsing (#1332): the viewport scrolls so the top of the
+    /// element the URL's fragment names (<see cref="TargetElement"/>) is at its top, and its left edge to the viewport's
+    /// left where it lies outside horizontally, as a fragment navigation in the document does. A fragment that names no
+    /// element, "top" and an element inside fixed positioning leave the viewport at the top.
+    /// </summary>
+    public void ScrollToFragment(Document document)
+    {
+        var id = Uri.UnescapeDataString(document.Url.Fragment);
+        if (id.Length == 0 || Document != document || TargetElement.Find(document, id) is not { } element)
+        {
+            return;
+        }
+
+        _page.UpdateLayoutNow();
+        if (Fragments is not { } fragments || FindBorderBox(fragments.Root, default, element) is not { } box)
+        {
+            return;
+        }
+
+        var x = box.X < Scroll.X || box.X + box.Width > Scroll.X + Viewport.Width ? box.X : Scroll.X;
+        ScriptScroll(null, new Point(x, box.Y), ScriptScrollBehavior.Auto);
+    }
+
+    // The document position of the first border box of the element, outside fixed positioning; null if it has none.
+    private static Rect? FindBorderBox(Fragment fragment, Point origin, Element element)
+    {
+        var position = new Point(origin.X + fragment.Offset.X, origin.Y + fragment.Offset.Y);
+        IReadOnlyList<Fragment> children;
+        switch (fragment)
+        {
+            case BoxFragment box when box.Style.Position == Position.Fixed:
+                return null;
+            case BoxFragment box when box.Node == element:
+                return new Rect(position.X, position.Y, box.Size.Width, box.Size.Height);
+            case BoxFragment box:
+                children = box.Children;
+                break;
+            case LineFragment line:
+                children = line.Children;
+                break;
+            default:
+                return null;
+        }
+
+        foreach (var child in children)
+        {
+            if (FindBorderBox(child, position, element) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
     }
 
     private static bool Near(Point a, Point b) => Math.Abs(a.X - b.X) < 0.5f && Math.Abs(a.Y - b.Y) < 0.5f;

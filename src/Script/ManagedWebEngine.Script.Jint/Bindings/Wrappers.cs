@@ -155,7 +155,7 @@ internal abstract class ListWrapper : ObjectInstance
     }
 
     /// <summary>An array index property key: a number or its canonical decimal string.</summary>
-    private static bool TryGetIndex(JsValue property, out int index)
+    internal static bool TryGetIndex(JsValue property, out int index)
     {
         index = -1;
         if (property.IsNumber())
@@ -409,4 +409,30 @@ internal sealed class DomTokenListWrapper(DomBindings bindings, ObjectInstance p
         var tokens = Tokens;
         return index >= 0 && index < tokens.Count ? new JsString(tokens[index]) : null;
     }
+}
+
+/// <summary>
+/// The window's frames by index (#1324): <c>window[i]</c> and <c>frames[i]</c> are the i-th frame's window. An object in the
+/// global object's prototype chain between Window.prototype and EventTarget.prototype, where browsers keep the window's named
+/// properties object: Jint's global object cannot answer index keys itself.
+/// </summary>
+internal sealed class WindowFramesWrapper : ObjectInstance
+{
+    private readonly DomBindings _bindings;
+
+    public WindowFramesWrapper(DomBindings bindings, ObjectInstance? prototype) : base(bindings.Engine)
+    {
+        _bindings = bindings;
+        Prototype = prototype;
+    }
+
+    private JsValue? Frame(JsValue property) =>
+        ListWrapper.TryGetIndex(property, out var index) && _bindings.Host.FrameAt(index) is { } frame ? _bindings.WindowObject(frame) : null;
+
+    public override PropertyDescriptor GetOwnProperty(JsValue property) =>
+        Frame(property) is { } frame
+            ? new PropertyDescriptor(frame, writable: false, enumerable: true, configurable: true)
+            : base.GetOwnProperty(property);
+
+    public override JsValue Get(JsValue property, JsValue receiver) => Frame(property) ?? base.Get(property, receiver);
 }

@@ -124,8 +124,11 @@ internal sealed partial class DomBindings
         Reflected(HtmlInterface("HTMLObjectElement", "HTMLElement", "object"), ("name", Reflect.Text));
         Reflected(HtmlInterface("HTMLLabelElement", "HTMLElement", "label"));
         Reflected(HtmlInterface("HTMLScriptElement", "HTMLElement", "script"), ("src", Reflect.Url), ("type", Reflect.Text));
-        Reflected(HtmlInterface("HTMLIFrameElement", "HTMLElement", "iframe"),
-            ("src", Reflect.Url), ("name", Reflect.Text), ("width", Reflect.Text), ("height", Reflect.Text));
+        var iframe = HtmlInterface("HTMLIFrameElement", "HTMLElement", "iframe");
+        Reflected(iframe, ("src", Reflect.Url), ("name", Reflect.Text), ("width", Reflect.Text), ("height", Reflect.Text));
+        // The frame's window (#1324): the restricted WindowProxy whatever the frame's origin; its document is not reachable yet.
+        Accessor(iframe, "contentWindow", t => WindowObject(Host.ContentWindow(This<Element>(t))));
+        Accessor(iframe, "contentDocument", _ => JsValue.Null);
         Reflected(HtmlInterface("HTMLMetaElement", "HTMLElement", "meta"), ("name", Reflect.Text));
         // Setting open opens or closes the details element; the engine closes its name group and fires toggle (#1235).
         Reflected(HtmlInterface("HTMLDetailsElement", "HTMLElement", "details"), ("open", Reflect.Bool), ("name", Reflect.Text));

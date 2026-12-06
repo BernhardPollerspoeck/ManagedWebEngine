@@ -34,6 +34,7 @@ internal sealed class MessagingBindings
     private readonly JsValue _deliverError;
     private readonly JsValue _deliverBroadcast;
     private readonly JsValue _deliverWindow;
+    private readonly JsValue _windowOf;
     private readonly Dictionary<int, IScriptWindow> _windows = [];
     private readonly Dictionary<IScriptWindow, int> _windowHandles = new(ReferenceEqualityComparer.Instance);
     private int _lastHandle;
@@ -140,6 +141,7 @@ internal sealed class MessagingBindings
         _deliverError = installed.Get("deliverError");
         _deliverBroadcast = installed.Get("deliverBroadcast");
         _deliverWindow = installed.Get("deliverWindow");
+        _windowOf = installed.Get("windowOf");
         if (worker is null)
         {
             _host.ListenWindowMessages(new JintRealm.JintCallback(JsValue.Undefined, [], null)
@@ -244,6 +246,7 @@ internal sealed class MessagingBindings
         native.Set("wOpener", Function("wOpener", (_, args) => WindowHandle(WindowAt(args)?.Opener)));
         native.Set("wParent", Function("wParent", (_, args) => WindowHandle(WindowAt(args)?.Parent)));
         native.Set("wTop", Function("wTop", (_, args) => WindowHandle(WindowAt(args)?.Top)));
+        native.Set("wLength", Function("wLength", (_, args) => WindowAt(args)?.Length ?? 0));
         native.Set("wNavigate", Function("wNavigate", (_, args) =>
         {
             if (Url.TryParse(TypeConverter.ToString(args[1]), Url.TryParse(_host.DocumentUrl, null, out var b) ? b : null, out var url))
@@ -254,6 +257,12 @@ internal sealed class MessagingBindings
             return JsValue.Undefined;
         }));
     }
+
+    /// <summary>
+    /// The script object of <paramref name="window"/> in this realm (#1324): the global object for the realm's own window, the
+    /// same WindowProxy object for the same window otherwise; null for none (iframe.contentWindow, frames[i]).
+    /// </summary>
+    public JsValue WindowObject(IScriptWindow? window) => _engine.Call(_windowOf, JsValue.Undefined, [WindowHandle(window)]);
 
     private IScriptWindow? WindowAt(JsValue[] args) => _windows.GetValueOrDefault((int)TypeConverter.ToNumber(args[0]));
 
@@ -633,7 +642,8 @@ internal sealed class MessagingBindings
 
           // Windows (#1270): window.open, opener, name, closed, close and postMessage between the engine's top-level windows.
           // Another window is a small WindowProxy over a handle (0 is this realm's own window): closed, close, focus, blur,
-          // name, opener, location (navigable) and postMessage; its document is not reachable.
+          // name, opener, location (navigable), postMessage, parent, top, frames and length; its document is not reachable.
+          // A frame's window (iframe.contentWindow, frames[i], #1324) is the same proxy.
           const proxies = new Map();
           const postArgs = (targetOrigin, transfer) =>
             targetOrigin !== null && typeof targetOrigin === 'object'
@@ -666,6 +676,7 @@ internal sealed class MessagingBindings
               get window() { return proxy; },
               get self() { return proxy; },
               get frames() { return proxy; },
+              get length() { return native.wLength(handle); },
               get parent() { return windowOf(native.wParent(handle)) ?? proxy; },
               get top() { return windowOf(native.wTop(handle)) ?? proxy; },
             };
@@ -745,6 +756,7 @@ internal sealed class MessagingBindings
           }
 
           return {
+            windowOf,
             makePort: (handle) => new MessagePort(KEY, handle),
             deliver: (target, data, ports) => {
               target.dispatchEvent(new MessageEvent('message', { data, ports }));

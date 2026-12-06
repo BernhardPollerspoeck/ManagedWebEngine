@@ -37,6 +37,9 @@ internal sealed partial class ScriptRunner
         return worker;
     }
 
+    /// <summary>The dedicated workers of the document that have not ended.</summary>
+    internal int WorkerCount => _workers.Count(worker => !worker.Ended);
+
     (IScriptMessagePort Port1, IScriptMessagePort Port2) IScriptHost.CreateMessageChannel() => ScriptMessagePort.CreatePair();
 
     void IScriptHost.StartPort(IScriptMessagePort port, ScriptCallback? onMessage) =>

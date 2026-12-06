@@ -23,6 +23,12 @@ internal sealed partial class DomBindings : ICustomElementReactions
     private readonly JsValue _constructorFactory;
     private readonly Func<JsValue, JsValue, JsValue[], JsValue> _callListener;
 
+    /// <summary>
+    /// The URL of the script running now, kept by the realm (for a listener, the script that added it); null if unknown. A listener
+    /// notes it when it is added, so the host learns which script a long task ran (#1326).
+    /// </summary>
+    internal string? ScriptUrl { get; set; }
+
     /// <param name="callListener">
     /// Calls an event listener's function with its this value and arguments under the realm's limits; reports what it throws
     /// and returns undefined then.
@@ -77,6 +83,12 @@ internal sealed partial class DomBindings : ICustomElementReactions
     public IScriptHost Host { get; }
 
     public Document Document { get; }
+
+    /// <summary>
+    /// The script object of a window in this realm (#1324), given by the messaging bindings, which keep the WindowProxy objects:
+    /// iframe.contentWindow and window[i]. Null until they are there.
+    /// </summary>
+    public Func<IScriptWindow?, JsValue> WindowObject { get; set; } = _ => JsValue.Null;
 
     /// <summary>The script object of <paramref name="node"/>: the same object for the same node, null for null.</summary>
     public JsValue Wrap(Node? node)

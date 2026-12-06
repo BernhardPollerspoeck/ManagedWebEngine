@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -111,6 +112,7 @@ internal sealed partial class JintRealm : IScriptRealm
             _ = new NetworkBindings(_engine, _host, _documentUrl);
             _crypto = new CryptoBindings(_engine, options.SecureContext);
             _messaging = new MessagingBindings(_engine, _host, this, _documentUrl, null);
+            _bindings.WindowObject = _messaging.WindowObject;
             _ = new CanvasBindings(_engine, _host);
             _gpu = new GpuBindings(_engine, _host);
             _ = new WebGlBindings(_engine, _host);
@@ -167,6 +169,7 @@ internal sealed partial class JintRealm : IScriptRealm
         _bindings?.Entering(0);
         // Jint has no line offset option: leading line breaks move every reported position by the offset.
         var text = source.LineOffset > 0 ? new string('\n', source.LineOffset) + source.Text : source.Text;
+        var started = Entered(source.Url, out var previousUrl);
         _depth++;
         try
         {
@@ -182,6 +185,7 @@ internal sealed partial class JintRealm : IScriptRealm
         finally
         {
             _depth--;
+            Left(started, previousUrl);
         }
     }
 
@@ -203,6 +207,7 @@ internal sealed partial class JintRealm : IScriptRealm
             _baseUrls[key] = baseUrl;
         }
 
+        var started = Entered(source.Url, out var previousUrl);
         _depth++;
         try
         {
@@ -217,6 +222,7 @@ internal sealed partial class JintRealm : IScriptRealm
         finally
         {
             _depth--;
+            Left(started, previousUrl);
             _entryTexts.Remove(key);
         }
     }
@@ -229,6 +235,7 @@ internal sealed partial class JintRealm : IScriptRealm
         }
 
         _bindings?.Entering(jint.Microtask);
+        var started = Entered(jint.ScriptUrl, out var previousUrl);
         _depth++;
         try
         {
@@ -259,7 +266,50 @@ internal sealed partial class JintRealm : IScriptRealm
         finally
         {
             _depth--;
+            Left(started, previousUrl);
         }
+    }
+
+    /// <summary>The URL of the script running now (its listener's or callback's script for those), null if unknown.</summary>
+    private string? RunningScriptUrl
+    {
+        get => _bindings?.ScriptUrl;
+        set
+        {
+            if (_bindings is not null)
+            {
+                _bindings.ScriptUrl = value;
+            }
+        }
+    }
+
+    /// <summary>
+    /// An outermost script, callback or listener starts (not one inside a running script): notes its script URL and returns its
+    /// start for <see cref="IScriptHost.ScriptRan"/>; 0 inside a running script.
+    /// </summary>
+    private long Entered(string? scriptUrl, out string? previousUrl)
+    {
+        previousUrl = RunningScriptUrl;
+        if (_depth > 0)
+        {
+            return 0;
+        }
+
+        RunningScriptUrl = scriptUrl ?? previousUrl;
+        return Stopwatch.GetTimestamp();
+    }
+
+    /// <summary>The end of what <see cref="Entered"/> started: reports an outermost one's time to the host.</summary>
+    private void Left(long started, string? previousUrl)
+    {
+        if (started == 0)
+        {
+            return;
+        }
+
+        var url = RunningScriptUrl;
+        RunningScriptUrl = previousUrl;
+        _host.ScriptRan(started, Stopwatch.GetTimestamp(), url);
     }
 
     /// <summary>
@@ -270,6 +320,7 @@ internal sealed partial class JintRealm : IScriptRealm
     private JsValue CallListener(JsValue function, JsValue thisValue, JsValue[] arguments)
     {
         var outermost = _depth == 0;
+        var started = Entered(null, out var previousUrl);
         _depth++;
         try
         {
@@ -289,6 +340,7 @@ internal sealed partial class JintRealm : IScriptRealm
         finally
         {
             _depth--;
+            Left(started, previousUrl);
         }
     }
 
@@ -431,7 +483,7 @@ internal sealed partial class JintRealm : IScriptRealm
     /// <summary>Hands a function to the host as a microtask; returns its number (counted up from 1 per realm, in queue order).</summary>
     private long QueueMicrotask(JsValue function)
     {
-        var callback = new JintCallback(function, [], null) { Microtask = ++_lastMicrotask };
+        var callback = new JintCallback(function, [], null) { Microtask = ++_lastMicrotask, ScriptUrl = RunningScriptUrl };
         _host.QueueMicrotask(callback);
         return callback.Microtask;
     }
@@ -447,8 +499,8 @@ internal sealed partial class JintRealm : IScriptRealm
 
         // A string handler is evaluated as code when the timer fires (legacy form); extra arguments go to a function.
         var callback = handler is global::Jint.Native.Function.Function or global::Jint.Native.Function.BindFunction
-            ? new JintCallback(handler, args.Length > 2 ? args[2..] : [], null)
-            : new JintCallback(JsValue.Undefined, [], TypeConverter.ToString(handler));
+            ? new JintCallback(handler, args.Length > 2 ? args[2..] : [], null) { ScriptUrl = RunningScriptUrl }
+            : new JintCallback(JsValue.Undefined, [], TypeConverter.ToString(handler)) { ScriptUrl = RunningScriptUrl };
         return _host.SetTimer(callback, delay, repeat);
     }
 
@@ -607,7 +659,7 @@ internal sealed partial class JintRealm : IScriptRealm
             return value.AsString();
         }
 
-        return value is global::Jint.Native.Function.Function ? new JintCallback(value, [], null) : Display(value);
+        return value is global::Jint.Native.Function.Function ? new JintCallback(value, [], null) { ScriptUrl = RunningScriptUrl } : Display(value);
     }
 
     /// <summary>The URL to show for a script position: an inline module script's key becomes its document's URL.</summary>
@@ -752,5 +804,8 @@ internal sealed partial class JintRealm : IScriptRealm
 
         /// <summary>A callback of the realm's own bindings (a port's messages, a worker's errors), called with the host's arguments.</summary>
         public Action<IReadOnlyList<object?>>? Native { get; init; }
+
+        /// <summary>The URL of the script that was running when the callback was handed over; null if unknown.</summary>
+        public string? ScriptUrl { get; init; }
     }
 }
