@@ -47,7 +47,7 @@ public sealed class HttpClientTransportTests
     [Theory]
     [InlineData(RequestDestination.Document, "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")]
     [InlineData(RequestDestination.Style, "text/css,*/*;q=0.1")]
-    [InlineData(RequestDestination.Image, "image/avif,image/webp,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5")]
+    [InlineData(RequestDestination.Image, "image/avif,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5")]
     [InlineData(RequestDestination.Font, "*/*")]
     [InlineData(RequestDestination.Other, "*/*")]
     public async Task Accept_default_follows_the_destination(RequestDestination destination, string accept)
