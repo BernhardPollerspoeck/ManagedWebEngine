@@ -46,9 +46,15 @@ internal sealed partial class DomBindings
                 throw DomError("NotSupportedError", "Failed to execute 'attachShadow': the custom element disabled its shadow root");
             }
 
+            // A declarative root that attachShadow hands back keeps the flag the parser gave it (DOM "attach a shadow root").
+            var declarative = host.ShadowRoot is not null;
             var attached = host.AttachShadow(mode, TypeConverter.ToBoolean(init.Get("delegatesFocus")), slotAssignment,
                 TypeConverter.ToBoolean(init.Get("clonable")), TypeConverter.ToBoolean(init.Get("serializable")));
-            attached.AvailableToElementInternals = host.CustomElementState is CustomElementState.Precustomized or CustomElementState.Custom;
+            if (!declarative)
+            {
+                attached.AvailableToElementInternals = host.CustomElementState is CustomElementState.Precustomized or CustomElementState.Custom;
+            }
+
             return Wrap(attached);
         });
         // Declarative shadow DOM (#1305): setHTMLUnsafe parses with declarative shadow roots, getHTML serializes the

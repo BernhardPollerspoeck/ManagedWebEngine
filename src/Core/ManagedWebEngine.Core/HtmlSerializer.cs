@@ -50,7 +50,14 @@ internal static class HtmlSerializer
     public static string SerializeChildren(Node node, bool serializableShadowRoots, IReadOnlyCollection<ShadowRoot> shadowRoots)
     {
         var builder = new StringBuilder();
-        AppendChildren(builder, node, new ShadowRootOptions(serializableShadowRoots, shadowRoots));
+        var options = new ShadowRootOptions(serializableShadowRoots, shadowRoots);
+        // The node's own shadow root comes first, as for every host below it.
+        if (node is Element element)
+        {
+            AppendShadowRoot(builder, element, options);
+        }
+
+        AppendChildren(builder, node, options);
         return builder.ToString();
     }
 
@@ -115,6 +122,15 @@ internal static class HtmlSerializer
             return;
         }
 
+        AppendShadowRoot(builder, element, shadowRoots);
+        AppendChildren(builder, element, shadowRoots);
+        builder.Append("</").Append(name).Append('>');
+    }
+
+    // A shadow host's shadow root as a <template shadowrootmode> when it is serializable and serializableShadowRoots is set, or
+    // when it is one of the named shadow roots.
+    private static void AppendShadowRoot(StringBuilder builder, Element element, ShadowRootOptions? shadowRoots)
+    {
         if (shadowRoots is { } options && element.ShadowRoot is { } root
             && ((options.Serializable && root.Serializable) || options.Roots.Contains(root)))
         {
@@ -138,9 +154,6 @@ internal static class HtmlSerializer
             AppendChildren(builder, root, shadowRoots);
             builder.Append("</template>");
         }
-
-        AppendChildren(builder, element, shadowRoots);
-        builder.Append("</").Append(name).Append('>');
     }
 
     private readonly record struct ShadowRootOptions(bool Serializable, IReadOnlyCollection<ShadowRoot> Roots);

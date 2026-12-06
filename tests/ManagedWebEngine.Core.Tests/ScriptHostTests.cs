@@ -110,6 +110,11 @@ public sealed class ScriptHostTests
             + " shadowrootclonable=\"\"><slot></slot></template><b>x</b> &amp; y<span></span></div>",
             host.GetHtml(main.ParentNode!, serializableShadowRoots: true, []));
         Assert.Equal("<b>x</b> &amp; y<span><template shadowrootmode=\"closed\">n</template></span>", host.GetHtml(main, false, [named]));
+        // The node's own shadow root comes first, when serializable or named.
+        Assert.Equal("<template shadowrootmode=\"open\" shadowrootdelegatesfocus=\"\" shadowrootserializable=\"\" shadowrootclonable=\"\">"
+            + "<slot></slot></template><b>x</b> &amp; y<span></span>", host.GetHtml(main, serializableShadowRoots: true, []));
+        Assert.Equal("<template shadowrootmode=\"closed\">n</template>", host.GetHtml(other, false, [named]));
+        Assert.Equal(string.Empty, host.GetHtml(other, serializableShadowRoots: true, []));
         Assert.Equal("<slot></slot>", host.GetHtml(serializable, true, []));
         // innerHTML never serializes shadow roots.
         Assert.Equal("<b>x</b> &amp; y<span></span>", host.SerializeNode(main, includeNode: false));
