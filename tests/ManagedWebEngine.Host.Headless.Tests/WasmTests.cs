@@ -40,6 +40,25 @@ public sealed class WasmTests
               (i32.const -1))))
         """;
 
+    // Threads (#1312): a module on a shared memory from JavaScript, and one that exports its own.
+    private const string SharedModule = """
+        (module
+          (import "env" "memory" (memory 1 4 shared))
+          (func (export "store") (param i32 i32) (i32.atomic.store (local.get 0) (local.get 1)))
+          (func (export "load") (param i32) (result i32) (i32.atomic.load (local.get 0)))
+          (func (export "grow") (param i32) (result i32) (memory.grow (local.get 0)))
+          (func (export "notify") (param i32 i32) (result i32) (memory.atomic.notify (local.get 0) (local.get 1)))
+          (func (export "wait") (param i32 i32 i64) (result i32) (memory.atomic.wait32 (local.get 0) (local.get 1) (local.get 2))))
+        """;
+
+    private const string OwnSharedModule = """
+        (module
+          (memory (export "memory") 1 2 shared)
+          (func (export "store") (param i32 i32) (i32.atomic.store (local.get 0) (local.get 1))))
+        """;
+
+    private static readonly byte[] SharedModuleBytes = WatParser.ParseToBinary(SharedModule);
+
     private const string Load = "const response = await fetch('/module.wasm');\nconst bytes = await response.arrayBuffer();\n" +
         "const imports = { env: { add: (a, b) => a + b } };\n";
 
@@ -160,12 +179,97 @@ public sealed class WasmTests
         Assert.Contains("wasm result true,true,true,5,7,from JavaScript,true,false", console);
     }
 
+    [Fact]
+    public async Task A_shared_memory_in_an_isolated_page_has_a_shared_array_buffer_over_its_bytes_that_follows_grow()
+    {
+        var console = await RunPage("""
+            const memory = new WebAssembly.Memory({ initial: 1, maximum: 4, shared: true });
+            const { instance } = await WebAssembly.instantiate(bytes, { env: { memory } });
+            const e = instance.exports;
+            const b = memory.buffer;
+            const results = [b instanceof SharedArrayBuffer, b.byteLength, Object.isFrozen(b), memory.buffer === b];
+            e.store(8, 1234);
+            results.push(new Int32Array(b)[2]);
+            new Int32Array(b)[3] = 77;
+            results.push(e.load(12));
+            results.push(memory.grow(1));
+            const g = memory.buffer;
+            results.push(g !== b, b.byteLength, g.byteLength, new Int32Array(g)[2], Object.isFrozen(g));
+            e.store(65540, 5);
+            results.push(new Int32Array(g)[16385]);
+            results.push(e.grow(1), memory.buffer.byteLength, memory.buffer !== g, memory.buffer === memory.buffer);
+            const ownResponse = await fetch('/own.wasm');
+            const ownBytes = await ownResponse.arrayBuffer();
+            const ownResult = await WebAssembly.instantiate(ownBytes);
+            const own = ownResult.instance.exports;
+            own.store(4, 9);
+            const o = own.memory.buffer;
+            results.push(o instanceof SharedArrayBuffer, o.byteLength, new Int32Array(o)[1]);
+            console.log('wasm result ' + results.join(','));
+            """, module: SharedModuleBytes, isolated: true);
+
+        Assert.Contains("wasm result true,65536,true,true,1234,77,1,true,65536,131072,1234,true,5,2,196608,true,true,true,65536,9", console);
+    }
+
+    [Fact]
+    public async Task A_shared_memory_posted_to_a_worker_is_the_same_memory_and_atomics_of_javascript_and_wasm_wake_each_other()
+    {
+        // The worker waits with Atomics.wait on byte 0, which wasm's notify ends, then with memory.atomic.wait32 on byte 16,
+        // which Atomics.notify ends. The page notifies until one waiter woke (the worker may not be waiting yet).
+        var console = await RunPage("""
+            const memory = new WebAssembly.Memory({ initial: 1, maximum: 2, shared: true });
+            const result = await WebAssembly.instantiate(bytes, { env: { memory } });
+            const e = result.instance.exports;
+            const cells = new Int32Array(memory.buffer);
+            cells[10] = 7;
+            const poke = notify => { const woken = notify(); if (woken === 0) setTimeout(() => poke(notify), 5); };
+            const worker = new Worker('/worker.js');
+            worker.onmessage = event => {
+              if (event.data === 'waiting js') { e.store(4, 42); poke(() => e.notify(0, 1)); }
+              else if (event.data === 'waiting wasm') { Atomics.store(cells, 5, 43); poke(() => Atomics.notify(cells, 4, 1)); }
+              else console.log('wasm result ' + event.data + ',' + cells[11]);
+            };
+            worker.postMessage(memory);
+            """, module: SharedModuleBytes, isolated: true, worker: """
+            onmessage = async event => {
+              const memory = event.data;
+              const response = await fetch('/module.wasm');
+              const bytes = await response.arrayBuffer();
+              const result = await WebAssembly.instantiate(bytes, { env: { memory } });
+              const e = result.instance.exports;
+              const cells = new Int32Array(memory.buffer);
+              const results = [memory instanceof WebAssembly.Memory, memory.buffer instanceof SharedArrayBuffer, e.load(40)];
+              e.store(44, 8);
+              postMessage('waiting js');
+              results.push(Atomics.wait(cells, 0, 0, 10000), e.load(4));
+              postMessage('waiting wasm');
+              results.push(e.wait(16, 0, 10000000000n), cells[5]);
+              postMessage(results.join(','));
+            };
+            """);
+
+        Assert.Contains("wasm result true,true,7,ok,42,0,43,8", console);
+    }
+
+    [Fact]
+    public async Task Without_isolation_a_shared_memory_has_a_shared_array_buffer_but_cannot_be_posted()
+    {
+        var console = await RunPage("""
+            const memory = new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true });
+            const results = [crossOriginIsolated, typeof SharedArrayBuffer, Object.prototype.toString.call(memory.buffer), memory.buffer.byteLength];
+            try { new Worker('/worker.js').postMessage(memory); results.push('posted'); } catch (error) { results.push(error.name); }
+            console.log('wasm result ' + results.join(','));
+            """, module: SharedModuleBytes);
+
+        Assert.Contains("wasm result false,undefined,[object SharedArrayBuffer],65536,DataCloneError", console);
+    }
+
     /// <summary>
     /// Loads a page whose async script runs <paramref name="body"/> after fetching the module, and returns the console lines
     /// until one that <paramref name="until"/> accepts (by default the first "wasm result" line) or an uncaught error.
     /// </summary>
     private static async Task<List<string>> RunPage(string body, Func<string, bool>? until = null, string? csp = null,
-        byte[]? module = null, ScriptLimits? limits = null)
+        byte[]? module = null, ScriptLimits? limits = null, bool isolated = false, string? worker = null)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var page = $$"""
@@ -176,7 +280,7 @@ public sealed class WasmTests
             })().catch(error => console.log('wasm failed ' + error));
             </script></body></html>
             """;
-        var worker = """
+        worker ??= """
             onmessage = async event => {
               const instance = await WebAssembly.instantiate(event.data, { env: { add: (a, b) => a * b } });
               postMessage('worker ' + instance.exports.addTwice(3, 7) / 7);
@@ -188,7 +292,8 @@ public sealed class WasmTests
             ["/worker.js"] = ("text/javascript", Encoding.UTF8.GetBytes(worker)),
             ["/module.wasm"] = ("application/wasm", module ?? ModuleBytes),
             ["/module.bin"] = ("application/octet-stream", ModuleBytes),
-        });
+            ["/own.wasm"] = ("application/wasm", WatParser.ParseToBinary(OwnSharedModule)),
+        }, isolated);
         until ??= text => text.StartsWith("wasm result", StringComparison.Ordinal);
 
         await using var connection = HeadlessEngine.Start(scriptLimits: limits);
@@ -227,9 +332,13 @@ public sealed class WasmTests
         private readonly Task _loop;
         private readonly int _port;
 
-        public Server(Dictionary<string, (string ContentType, byte[] Body)> files)
+        private readonly bool _isolated;
+
+        /// <summary><paramref name="isolated"/>: every response sends COOP and COEP, so the page and its worker are cross-origin isolated.</summary>
+        public Server(Dictionary<string, (string ContentType, byte[] Body)> files, bool isolated = false)
         {
             _files = files;
+            _isolated = isolated;
             var probe = new TcpListener(IPAddress.Loopback, 0);
             probe.Start();
             _port = ((IPEndPoint)probe.LocalEndpoint).Port;
@@ -273,6 +382,12 @@ public sealed class WasmTests
                     if (_files.TryGetValue(context.Request.Url!.AbsolutePath, out var file))
                     {
                         context.Response.ContentType = file.ContentType;
+                        if (_isolated)
+                        {
+                            context.Response.Headers["Cross-Origin-Opener-Policy"] = "same-origin";
+                            context.Response.Headers["Cross-Origin-Embedder-Policy"] = "require-corp";
+                        }
+
                         context.Response.ContentLength64 = file.Body.Length;
                         await context.Response.OutputStream.WriteAsync(file.Body);
                     }

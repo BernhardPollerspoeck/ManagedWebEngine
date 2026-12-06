@@ -10,7 +10,12 @@ namespace ManagedWebEngine.RealSites.Tests;
 /// </summary>
 public sealed class RunTests : IDisposable
 {
-    private static readonly RunOptions Fast = new(TimeSpan.FromSeconds(4), TimeSpan.FromMilliseconds(200));
+    // Each site starts a fresh engine process, which under the load of the whole parallel test run can take well over 4 s to
+    // its load event and first frame: the pages that load get the real run's timeout, the page that never loads one well
+    // below its image's 30 s; both a short settle time.
+    private static readonly RunOptions Loading = new(RunOptions.Default.SiteTimeout, TimeSpan.FromMilliseconds(200));
+
+    private static readonly RunOptions Hanging = new(TimeSpan.FromSeconds(10), TimeSpan.FromMilliseconds(200));
 
     private readonly string _folder = Path.Combine(Path.GetTempPath(), "mwe-real-sites-" + Guid.NewGuid().ToString("N"));
 
@@ -67,7 +72,7 @@ public sealed class RunTests : IDisposable
         await using var server = Pages();
         var sites = new[] { new Site("first", server.Url("/first.html")), new Site("second", server.Url("/second.html")) };
 
-        var results = await RealSiteRun.RunAsync(sites, _folder, Fast);
+        var results = await RealSiteRun.RunAsync(sites, _folder, Loading);
 
         var chromium = await ChromiumInstalledAsync();
         var summary = await File.ReadAllTextAsync(Path.Combine(_folder, "summary.md"), TestContext.Current.CancellationToken);
@@ -121,12 +126,12 @@ public sealed class RunTests : IDisposable
         closed.Stop();
         var sites = new[] { new Site("hanging", server.Url("/hanging.html")), new Site("closed", $"http://127.0.0.1:{port}/") };
 
-        var results = await RealSiteRun.RunAsync(sites, _folder, Fast);
+        var results = await RealSiteRun.RunAsync(sites, _folder, Hanging);
 
         var hanging = results[0];
         Assert.Equal(PageStatus.TimedOut, hanging.Engine.Status);
         Assert.Null(hanging.Engine.LoadSeconds);
-        Assert.Equal("no load event within 4 s", hanging.Engine.Reason);
+        Assert.Equal("no load event within 10 s", hanging.Engine.Reason);
         // What was there by the timeout is still shown.
         Assert.Equal(Path.Combine("hanging", "engine.png"), hanging.Engine.Screenshot);
         var closedSite = results[1];

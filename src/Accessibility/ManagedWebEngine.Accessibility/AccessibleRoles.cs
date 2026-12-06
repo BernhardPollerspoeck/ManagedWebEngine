@@ -26,7 +26,8 @@ public static class AccessibleRoles
     public static string Of(Element element, bool focusable)
     {
         ArgumentNullException.ThrowIfNull(element);
-        if (element.GetAttribute("role") is { } attribute)
+        // The role attribute, else the default role of the custom element's internals (internals.role, #1307).
+        if ((element.GetAttribute("role") ?? element.Internals?.Aria("role")) is { } attribute)
         {
             foreach (var token in attribute.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
             {
@@ -62,7 +63,7 @@ public static class AccessibleRoles
             return 0;
         }
 
-        if (int.TryParse(element.GetAttribute("aria-level")?.Trim(), out var level) && level > 0)
+        if (int.TryParse(AccessibilityTreeBuilder.Attribute(element, "aria-level"), out var level) && level > 0)
         {
             return level;
         }
