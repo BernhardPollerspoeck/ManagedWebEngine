@@ -363,6 +363,85 @@ public sealed class DevToolsViewTests
         Assert.Empty(view.Requests.Items);
     });
 
+    [Fact]
+    public Task Performance_polls_while_its_tab_is_selected_and_shows_the_rates_the_last_frame_and_the_long_tasks() => Run((view, engine) =>
+    {
+        var performance = view.Inspector.Performance;
+        Assert.Empty(engine.Sent.OfType<GetPerformanceMetrics>());
+
+        view.Tabs.SelectedIndex = 4;
+        Assert.True(performance.IsActive);
+        Assert.False(view.Inspector.Memory.IsActive);
+        var first = Assert.Single(engine.Sent.OfType<GetPerformanceMetrics>());
+        view.HandleMessage(Metrics(first.RequestId, 1000, frames: 10, scriptMs: 100,
+            [new LongTask(1, 400, 205, LongTaskKind.Script, "https://site.test/app.js"), new LongTask(2, 900, 60, LongTaskKind.StyleLayout, "")]));
+
+        Assert.Equal("style 1 ms, layout 2 ms, paint 3 ms, raster 4 ms", view.PerformanceValue("Last frame"));
+        var rows = view.LongTasks.Items.Cast<ListBoxItem>().ToList();
+        Assert.Equal([2L, 1L], rows.Select(r => (long)r.Tag!));
+        Assert.Equal(["60 ms", "Style & layout", "–"], Texts(rows[0])[1..]);
+        Assert.Equal(["205 ms", "Script", "https://site.test/app.js"], Texts(rows[1])[1..]);
+
+        // Another tab stops the polling; coming back asks again at once (the timer's once-a-second requests are the core's
+        // tests, on a manual clock). The rates come from the two snapshots.
+        view.Tabs.SelectedIndex = 1;
+        Assert.False(performance.IsActive);
+        view.Tabs.SelectedIndex = 4;
+        Assert.Equal(2, engine.Sent.OfType<GetPerformanceMetrics>().Count());
+        var second = engine.Sent.OfType<GetPerformanceMetrics>().Last();
+        view.HandleMessage(Metrics(second.RequestId, 1500, frames: 40, scriptMs: 150, []));
+        Assert.Equal("60", view.PerformanceValue("Frames per second"));
+        Assert.Equal("100.0 ms/s", view.PerformanceValue("Script"));
+        Assert.Equal("20.0 ms/s", view.PerformanceValue("Layout"));
+
+        var clear = ((TabItem)view.Tabs.Items[4]!).GetLogicalDescendants().OfType<Button>().Single(b => (string?)b.Content == "Clear");
+        clear.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Assert.Empty(view.LongTasks.Items);
+        Assert.Empty(performance.LongTasks);
+
+        // Another tab: the model stops polling.
+        view.Tabs.SelectedIndex = 0;
+        Assert.False(performance.IsActive);
+    });
+
+    [Fact]
+    public Task Memory_polls_while_its_tab_is_selected_and_shows_the_process_and_page_figures() => Run((view, engine) =>
+    {
+        var memory = view.Inspector.Memory;
+        Assert.Equal(["Waiting for the first figures of the page…"], Texts(view.MemoryPanel));
+
+        view.Tabs.SelectedIndex = 5;
+        Assert.True(memory.IsActive);
+        Assert.False(view.Inspector.Performance.IsActive);
+        var request = Assert.Single(engine.Sent.OfType<GetPerformanceMetrics>());
+        view.HandleMessage(Metrics(request.RequestId, 1000, frames: 1, scriptMs: 0, []));
+
+        var texts = Texts(view.MemoryPanel);
+        Assert.Equal("Process", texts[0]);
+        Assert.Equal(["Working set", "1.5 GB"], texts[1..3]);
+        Assert.Equal(["Garbage collections (gen 0 / 1 / 2)", "1,200 / 30 / 2"], texts[9..11]);
+        Assert.Equal(["GC pause time", "0.4 %"], texts[11..13]);
+        Assert.Equal("Page", texts[13]);
+        Assert.Equal(["DOM nodes", "12,345"], texts[16..18]);
+        Assert.Equal(["Decoded images", "3 (1.2 MB)"], texts[22..24]);
+        // The engine does not know the canvases' bytes.
+        Assert.Equal(["Canvas surfaces", "1 (–)"], texts[24..26]);
+
+        // Closing the inspector stops the polling until it opens again; another tab stops it for good.
+        view.IsInspectorOpen = false;
+        var sent = engine.Sent.Count;
+        view.IsInspectorOpen = true;
+        Assert.Single(engine.Sent.Skip(sent).OfType<GetPerformanceMetrics>());
+        view.Tabs.SelectedIndex = 1;
+        Assert.False(memory.IsActive);
+    });
+
+    private static PerformanceMetricsReported Metrics(long request, long timestampMs, long frames, float scriptMs, LongTask[] tasks) =>
+        new(Page, request, new PerformanceCounters(timestampMs, frames, 0, frames, frames / 10f, frames, frames / 3f, 0, 0, scriptMs, scriptMs),
+            new FramePhaseTimings(1, 2, 3, 4), tasks,
+            new PageContentCounts(2, 12345, 70, 1, 3, 1_200_000, 1, null),
+            new EngineProcessMemory(1_500_000_000, 200_000_000, 40_500_000, 2_000_000_000, 1200, 30, 2, 0.4f));
+
     private static string HeaderText(TreeViewItem item)
     {
         var block = Assert.IsType<TextBlock>(Assert.IsType<Border>(item.Header).Child);

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RootNamespace>ManagedWebEngine.Host.Avalonia.DevTools</RootNamespace>
-    <Description>The native F12 inspector of ManagedWebEngine for Avalonia: the DOM tree, the highlight of the hovered element in the page, the matched CSS rules, the computed style and the box model of the selected element, the console with JavaScript evaluation, the network requests of the page and the JavaScript debugger, over the host messages of an engine connection.</Description>
+    <Description>The native F12 inspector of ManagedWebEngine for Avalonia: the DOM tree, the highlight of the hovered element in the page, the matched CSS rules, the computed style and the box model of the selected element, the console with JavaScript evaluation, the network requests of the page, the JavaScript debugger, the live performance figures with the long tasks and the memory figures, over the host messages of an engine connection.</Description>
     <PackageTags>browser;web-engine;devtools;inspector;avalonia</PackageTags>
   </PropertyGroup>
   <ItemGroup>
