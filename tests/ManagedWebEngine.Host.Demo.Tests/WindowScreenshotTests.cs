@@ -13,8 +13,8 @@ namespace ManagedWebEngine.Host.Demo.Tests;
 /// <summary>
 /// The demo window with the built-in start page, rendered by Avalonia's headless platform with Skia (no window opens) and
 /// saved as screenshots (screenshots/demo/start-page.png with the page's icon next to the address bar, and at 150 % zoom start-page-zoom-150.png), and with all text
-/// selected (screenshots/demo/selection.png), the inspector's Console, Network and Sources tabs (inspector-console.png, inspector-sources.png,
-/// inspector-network.png), with its renderer killed (screenshots/demo/crashed.png, the crash page), and the WebGPU sample
+/// selected (screenshots/demo/selection.png), the inspector's Console, Network, Sources, Performance and Memory tabs (inspector-console.png,
+/// inspector-sources.png, inspector-network.png, inspector-performance.png with the long task of a click, inspector-memory.png), with its renderer killed (screenshots/demo/crashed.png, the crash page), and the WebGPU sample
 /// the start page links (screenshots/demo/webgpu-sample.png), on a local web page the split view of "Seite funktioniert
 /// nicht?" (split-view.png), the hint after "Geht beides nicht" (identity-hint.png) and the masked tab with the menu of its
 /// indicator (masked.png), and a popup a page opened with window.open in a demo window of its own
@@ -339,6 +339,59 @@ public sealed class WindowScreenshotTests
         await result.Connection.DisposeAsync();
 
         Assert.All(result.Files, file => Assert.True(new FileInfo(file).Length > 0));
+    }
+
+    [Fact]
+    public async Task The_performance_tab_lists_the_long_task_of_a_click_and_the_memory_tab_shows_the_process_and_page_figures()
+    {
+        // A fixed name: the address bar in the screenshots stays the same from run to run.
+        var page = Path.Combine(Path.GetTempPath(), "managedwebengine-long-task.html");
+        await File.WriteAllTextAsync(page, """
+            <!DOCTYPE html><title>Long task</title>
+            <body style="font-family:sans-serif;margin:24px">
+            <button id="busy" style="width:200px;height:40px" onclick="var end = performance.now() + 200; while (performance.now() < end) {}">Busy for 200 ms</button>
+            </body>
+            """, TestContext.Current.CancellationToken);
+        try
+        {
+            var result = await Session.Dispatch(() =>
+            {
+                var connection = DemoEngine.Start();
+                var window = new MainWindow(connection, new Uri(page).AbsoluteUri) { Width = 1024, Height = 768 };
+                var view = window.WebView;
+                var devTools = window.DevTools;
+                var performance = devTools.Inspector.Performance;
+                window.Show();
+                RunUntil(window, () => IsDone(view, 1) && view.Title == "Long task");
+                window.ToggleDevTools();
+                devTools.Tabs.SelectedIndex = 4;
+                RunUntil(window, () => IsDone(view, 1));
+
+                static bool IsClickLoop(LongTask task) => task.Kind == LongTaskKind.Script && task.DurationMs >= 200;
+
+                // A click on the button: its 200 ms loop is a long task, which the tab's next snapshot brings.
+                view.Core.SendPointer(new WebViewPointerInput(PointerAction.Down, 100, 44, MouseButton.Left, MouseButtons.Left, Modifiers.None, 1000));
+                view.Core.SendPointer(new WebViewPointerInput(PointerAction.Up, 100, 44, MouseButton.Left, MouseButtons.None, Modifiers.None, 1050));
+                RunUntil(window, () => performance.LongTasks.Any(IsClickLoop) && devTools.LongTasks.Items.Count > 0);
+                Assert.Contains(performance.LongTasks, IsClickLoop);
+                var performanceFile = Save(window, "inspector-performance.png");
+
+                devTools.Tabs.SelectedIndex = 5;
+                RunUntil(window, () => devTools.MemoryPanel.GetLogicalDescendants().OfType<global::Avalonia.Controls.TextBlock>().Any(t => t.Text == "Process"));
+                Assert.False(performance.IsActive);
+                var memoryFile = Save(window, "inspector-memory.png");
+                window.Close();
+                return (Files: new[] { performanceFile, memoryFile }, Connection: connection);
+            }, TestContext.Current.CancellationToken);
+
+            await result.Connection.DisposeAsync();
+
+            Assert.All(result.Files, file => Assert.True(new FileInfo(file).Length > 0));
+        }
+        finally
+        {
+            File.Delete(page);
+        }
     }
 
     [Fact]

@@ -40,18 +40,25 @@ public sealed partial class DevToolsView
             return;
         }
 
-        foreach (var (group, figures) in new[] { ("Process", memory.ProcessFigures), ("Page", memory.PageFigures) })
+        // The two groups side by side, so both fit into the docked inspector's height.
+        var groups = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*") };
+        foreach (var (column, group, figures) in new[] { (0, "Process", memory.ProcessFigures), (1, "Page", memory.PageFigures) })
         {
-            _memory.Children.Add(Heading(group));
+            var panel = new StackPanel { Margin = new Thickness(0, 0, 12, 0), Children = { Heading(group) } };
             foreach (var figure in figures)
             {
-                var row = new Grid { ColumnDefinitions = new ColumnDefinitions("260,*") };
+                var row = new Grid { ColumnDefinitions = new ColumnDefinitions("240,*") };
                 var value = new TextBlock { Text = figure.Value, FontFamily = Monospace };
                 Grid.SetColumn(value, 1);
                 row.Children.Add(new TextBlock { Text = figure.Name, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
                 row.Children.Add(value);
-                _memory.Children.Add(row);
+                panel.Children.Add(row);
             }
+
+            Grid.SetColumn(panel, column);
+            groups.Children.Add(panel);
         }
+
+        _memory.Children.Add(groups);
     }
 }
