@@ -150,6 +150,9 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
     /// <summary>The realm's debugger; null unless the runner was created with a debug host (the top-level document).</summary>
     public IScriptDebugger? Debugger => _realm.Debugger;
 
+    /// <summary>The document's realm: a same-origin page or frame reaches it (#1325).</summary>
+    internal IScriptRealm Realm => _realm;
+
     /// <summary>Runs a classic script, reports an error to the console, then performs a microtask checkpoint.</summary>
     public void Run(ScriptSource source)
     {

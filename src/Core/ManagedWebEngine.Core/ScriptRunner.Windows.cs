@@ -217,6 +217,14 @@ internal sealed partial class ScriptRunner
 
         public int Length => FramesOf(target).Count;
 
+        public bool SamePage => true;
+
+        // The frame's realm while its document is of the runner's origin (#1325), asked on every access.
+        public IScriptRealm? SameOriginRealm =>
+            !Closed && target.Scripts is { } scripts && target.Document is { } document && document.Origin.IsSameOrigin(runner._document.Origin)
+                ? scripts.Realm
+                : null;
+
         public void Close()
         {
             // A frame is no window a script may close.
@@ -257,6 +265,14 @@ internal sealed partial class ScriptRunner
 
         // Only the frames of this runner's own page: another top-level window's frame tree belongs to its own engine thread.
         public int Length => handle.Page is { } page && page == runner._context?.Page ? FramesOf(page.Top).Count : 0;
+
+        public bool SamePage => handle.Page is { } page && page == runner._context?.Page;
+
+        // The top-level document's realm, for a frame of the same page and origin (#1325).
+        public IScriptRealm? SameOriginRealm =>
+            SamePage && handle.Page!.Top is { Scripts: { } scripts, Document: { } document } && document.Origin.IsSameOrigin(runner._document.Origin)
+                ? scripts.Realm
+                : null;
 
         public void Close() => handle.Close();
 

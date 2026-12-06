@@ -247,6 +247,8 @@ internal sealed class MessagingBindings
         native.Set("wParent", Function("wParent", (_, args) => WindowHandle(WindowAt(args)?.Parent)));
         native.Set("wTop", Function("wTop", (_, args) => WindowHandle(WindowAt(args)?.Top)));
         native.Set("wLength", Function("wLength", (_, args) => WindowAt(args)?.Length ?? 0));
+        native.Set("wSamePage", Function("wSamePage", (_, args) => WindowAt(args)?.SamePage ?? false));
+        native.Set("wForwarder", Function("wForwarder", (_, args) => _realm.WindowForwarder(WindowAt(args)!, (ObjectInstance)args[1])));
         native.Set("wNavigate", Function("wNavigate", (_, args) =>
         {
             if (Url.TryParse(TypeConverter.ToString(args[1]), Url.TryParse(_host.DocumentUrl, null, out var b) ? b : null, out var url))
@@ -660,6 +662,9 @@ internal sealed class MessagingBindings
               assign(url) { navigate(url); },
               replace(url) { navigate(url); },
             });
+            // A window of this page's frame tree goes through the realm's forwarder (#1325): full access while it is of the same
+            // origin, this restricted window otherwise.
+            let outer;
             proxy = {
               get closed() { return native.wClosed(handle); },
               close() { native.wClose(handle); },
@@ -673,16 +678,17 @@ internal sealed class MessagingBindings
               set location(url) { navigate(url); },
               get name() { return native.wName(handle); },
               get opener() { return windowOf(native.wOpener(handle)); },
-              get window() { return proxy; },
-              get self() { return proxy; },
-              get frames() { return proxy; },
+              get window() { return outer; },
+              get self() { return outer; },
+              get frames() { return outer; },
               get length() { return native.wLength(handle); },
-              get parent() { return windowOf(native.wParent(handle)) ?? proxy; },
-              get top() { return windowOf(native.wTop(handle)) ?? proxy; },
+              get parent() { return windowOf(native.wParent(handle)) ?? outer; },
+              get top() { return windowOf(native.wTop(handle)) ?? outer; },
             };
             Object.freeze(proxy);
-            proxies.set(handle, proxy);
-            return proxy;
+            outer = native.wSamePage(handle) ? native.wForwarder(handle, proxy) : proxy;
+            proxies.set(handle, outer);
+            return outer;
           };
 
           if (native.scope === undefined) {

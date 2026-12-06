@@ -59,7 +59,9 @@ internal sealed partial class DomBindings
         // document.hasFocus() (HTML 6.6.4): the engine has no window that loses the system focus, so the document of a browsing
         // context (this realm's) has it; a document without one (createHTMLDocument, DOMParser) does not. Playwright's press needs it.
         Method(document, "hasFocus", 0, (t, _) => This<Document>(t) == Document ? JsBoolean.True : JsBoolean.False);
-        Accessor(document, "defaultView", t => This<Document>(t) == Document ? Engine.Global : JsValue.Null);
+        // A frame's document (#1325) answers with its own realm's window, as this realm sees it.
+        Accessor(document, "defaultView", t => This<Document>(t) is var own && own == Document ? Engine.Global
+            : Realm is { } realm && JintRealm.RealmOf(own) is { } owner ? realm.WindowOf(owner) : JsValue.Null);
 
         Method(document, "createElement", 1, (t, args) =>
             CreateElement(This<Document>(t).CreateElement(Text(args, 0, "createElement")), IsOption(args, 1)));

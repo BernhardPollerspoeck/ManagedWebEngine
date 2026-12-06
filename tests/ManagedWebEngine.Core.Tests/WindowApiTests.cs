@@ -647,6 +647,156 @@ public sealed class WindowApiTests
         Assert.Contains("page got second document true true true", console);
     }
 
+    [Fact]
+    public async Task The_page_reads_writes_and_calls_into_a_same_origin_frame_and_its_document()
+    {
+        await using var session = await Session.OpenAsync("""
+            <iframe id="f" srcdoc="<body style='margin:0'><div id='box' style='margin:7px;width:30px;height:20px'></div><script>
+              var counter = 1;
+              function add(a, b) { return a + b + counter; }
+              function callBack(f, v) { return f(v); }
+              function fail() { null.x; }
+              const box = document.getElementById('box');
+              box.mark = 'frame-own';
+              function own() { return document.getElementById('box').mark + ' ' + (document.getElementById('box') === box); }
+              function rect() { const r = box.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].join(); }
+              box.addEventListener('ping', (e) => console.log('frame heard', e.detail));
+              parent.postMessage('ready', '*');
+            </script>"></iframe>
+            <script>
+              onmessage = () => {
+                const iframe = document.getElementById('f'), w = iframe.contentWindow, d = iframe.contentDocument;
+                const box = d.getElementById('box');
+                console.log('doc', d === w.document, d === iframe.contentDocument, d.body.localName, d.querySelector('#box') === box,
+                  box.ownerDocument === d, d.defaultView === w, box.ownerDocument.defaultView === w);
+                console.log('read', w.counter, typeof w.add, w.add(2, 3), w['add'](1, 1), typeof w.requestAnimationFrame);
+                w.counter = 10;
+                w.fromParent = 'set';
+                console.log('write', w.counter, w.add(0, 0), w.eval('typeof fromParent + fromParent'), w.callBack((x) => x * 2, 21));
+                try { w.fail(); } catch (e) { console.log('error', e instanceof TypeError, e.name); }
+                box.mark = 'parent';
+                console.log('identity', w.own(), box.mark, box === d.getElementById('box'));
+                box.addEventListener('ping', (e) => console.log('parent heard', e.detail, e.target === box));
+                box.dispatchEvent(new CustomEvent('ping', { detail: 1 }));
+                box.dispatchEvent(new w.CustomEvent('ping', { detail: 2 }));
+                const click = new w.MouseEvent('click', { clientX: 5 });
+                console.log('event', click.clientX, click instanceof MouseEvent, click.type);
+                const r = box.getBoundingClientRect();
+                console.log('rect', [r.x, r.y, r.width, r.height].join() === w.rect(), w.rect(), getComputedStyle(box).width);
+              };
+            </script>
+            """);
+        await session.SyncAsync();
+
+        var console = session.Console();
+        Assert.Contains("doc true true body true true true true", console);
+        Assert.Contains("read 1 function 6 3 function", console);
+        Assert.Contains("write 10 10 stringset 42", console);
+        Assert.Contains("error true TypeError", console);
+        Assert.Contains("identity frame-own true parent true", console);
+        Assert.Equal(["frame heard 1", "parent heard 1 true", "frame heard 2", "parent heard 2 true"],
+            console.Where(line => line.Contains("heard")));
+        Assert.Contains("event 5 true click", console);
+        Assert.Contains("rect true 7,7,30,20 30px", console);
+    }
+
+    [Fact]
+    public async Task A_same_origin_frame_reaches_its_parent_and_top_two_levels_down()
+    {
+        await using var session = await Session.OpenAsync("""
+            <title>Top</title>
+            <script>var greeting = 'hello'; function shout(s) { return s.toUpperCase(); } var got = [];</script>
+            <iframe srcdoc="<script>
+              console.log('outer', parent.greeting, parent.shout('a'), parent.document.title, frameElement.ownerDocument === parent.document,
+                top.document === parent.document, frameElement.ownerDocument.defaultView === parent);
+              parent.got.push('outer');
+            </script>
+            <iframe srcdoc='&lt;script&gt;
+              console.log(`inner ${top.greeting} ${top.shout(`b`)} ${parent.parent === top} ${parent.document.body.localName} ${top.document.querySelector(`iframe`) === parent.frameElement}`);
+              top.got.push(`inner`);
+              top.postMessage(`done`, `*`);
+            &lt;/script&gt;'></iframe>"></iframe>
+            <script>onmessage = () => console.log('got', got.join());</script>
+            """);
+        await session.SyncAsync();
+
+        var console = session.Console();
+        Assert.Contains("outer hello A Top true true true", console);
+        Assert.Contains("inner hello B true body true", console);
+        Assert.Contains("got outer,inner", console);
+    }
+
+    [Fact]
+    public async Task A_cross_origin_frame_throws_a_security_error_beyond_its_restricted_window()
+    {
+        await using var session = await Session.OpenAsync("""
+            <iframe src="data:text/html,<script>var secret = 1; parent.postMessage('ready', '*');</script>"></iframe>
+            <script>
+              onmessage = () => {
+                const iframe = document.querySelector('iframe'), w = iframe.contentWindow;
+                console.log('restricted', iframe.contentDocument, typeof w.postMessage, w.closed, w.parent === window, typeof w.location);
+                for (const access of [() => w.document, () => w.secret, () => { w.secret = 2; }, () => w.alert('x')]) {
+                  try { access(); console.log('reached'); } catch (e) { console.log('blocked', e.name, e instanceof DOMException, e.message); }
+                }
+              };
+            </script>
+            """);
+        await session.SyncAsync();
+
+        var console = session.Console();
+        Assert.Contains("restricted null function false true object", console);
+        Assert.Equal(4, console.Count(line =>
+            line == "blocked SecurityError true Blocked a frame with origin \"https://window.test\" from accessing a cross-origin frame."));
+        Assert.DoesNotContain("reached", console);
+    }
+
+    [Fact]
+    public async Task A_kept_window_is_checked_again_after_its_frame_navigated_to_another_origin()
+    {
+        await using var session = await Session.OpenAsync("""
+            <iframe srcdoc="<script>var value = 'same'; parent.postMessage('first', '*');</script>"></iframe>
+            <script>
+              const iframe = document.querySelector('iframe'), kept = frames[0];
+              onmessage = (e) => {
+                if (e.data === 'first') {
+                  console.log('before', kept.value, iframe.contentDocument !== null);
+                  kept.location.href = 'data:text/html,<script>parent.postMessage(`second`, `*`)<\/script>';
+                  return;
+                }
+                try { console.log('after', kept.value); } catch (error) { console.log('after', error.name, iframe.contentDocument, kept === frames[0]); }
+              };
+            </script>
+            """);
+        await session.FramePixelsAsync();
+        await session.SyncAsync();
+        await session.FramePixelsAsync();
+        await session.SyncAsync();
+
+        var console = session.Console();
+        Assert.Contains("before same true", console);
+        Assert.Contains("after SecurityError null true", console);
+    }
+
+    [Fact]
+    public async Task An_endless_loop_in_a_frame_function_is_stopped_by_the_frame_limit_and_surfaces_in_the_page()
+    {
+        await using var session = await Session.OpenAsync("""
+            <iframe srcdoc="<script>function spin() { for (;;) {} } function alive() { return 'alive'; } parent.postMessage('ready', '*');</script>"></iframe>
+            <script>
+              onmessage = () => {
+                const w = frames[0];
+                try { w.spin(); console.log('returned'); } catch (e) { console.log('stopped', e.message); }
+                console.log('after', w.alive());
+              };
+            </script>
+            """);
+        await session.SyncAsync();
+
+        var console = session.Console();
+        Assert.Contains("stopped The script ran longer than the time limit and was stopped.", console);
+        Assert.Contains("after alive", console);
+    }
+
     private sealed class Session : IAsyncDisposable
     {
         private readonly IEngineConnection _connection;

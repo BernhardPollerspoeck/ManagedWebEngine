@@ -113,6 +113,8 @@ internal sealed partial class JintRealm : IScriptRealm
             _crypto = new CryptoBindings(_engine, options.SecureContext);
             _messaging = new MessagingBindings(_engine, _host, this, _documentUrl, null);
             _bindings.WindowObject = _messaging.WindowObject;
+            _bindings.Realm = this;
+            RegisterDocument(document);
             _ = new CanvasBindings(_engine, _host);
             _gpu = new GpuBindings(_engine, _host);
             _ = new WebGlBindings(_engine, _host);
@@ -363,6 +365,7 @@ internal sealed partial class JintRealm : IScriptRealm
     public void Dispose()
     {
         // The page's WebGPU devices go with its realm (#1219).
+        _disposed = true;
         _gpu?.Dispose();
         _wasm?.Dispose();
         FailPendingPromises();

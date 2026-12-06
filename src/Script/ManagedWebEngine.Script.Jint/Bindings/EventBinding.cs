@@ -51,8 +51,9 @@ internal sealed partial class DomBindings
         Node node => Wrap(node),
         _ when target == Window => Engine.Global,
         _ when target.ScriptWrapper is TargetWrapper existing && existing.Bindings == this => existing,
-        _ => (JsValue)(target.ScriptWrapper = new TargetWrapper(this, target,
-            _prototypes[target is AbortSignal ? "AbortSignal" : "EventTarget"])),
+        _ when Realm is { } realm && JintRealm.RealmOfWindow(target) is { } owner => realm.WindowOf(owner),
+        _ => Wrapper(target, target.ScriptWrapper, wrapper => target.ScriptWrapper = wrapper,
+            () => new TargetWrapper(this, target, _prototypes[target is AbortSignal ? "AbortSignal" : "EventTarget"])),
     };
 
     /// <summary>The script object of an event: the same object for the same event.</summary>
@@ -80,9 +81,7 @@ internal sealed partial class DomBindings
             MediaEncryptedEvent => "MediaEncryptedEvent",
             _ => "Event",
         };
-        var wrapper = new EventWrapper(this, @event, _prototypes[name]);
-        @event.ScriptWrapper = wrapper;
-        return wrapper;
+        return Wrapper(@event, @event.ScriptWrapper, wrapper => @event.ScriptWrapper = wrapper, () => new EventWrapper(this, @event, _prototypes[name]));
     }
 
     private void DefineEvents(string globalInterface)
