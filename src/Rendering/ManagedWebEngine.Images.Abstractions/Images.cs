@@ -10,7 +10,7 @@ public interface IImageDecoder
     Bitmap? Decode(ReadOnlySpan<byte> data, string? mimeTypeHint);
 }
 
-/// <summary>Format: "png", "jpeg", "gif", "webp", "bmp", "ico".</summary>
+/// <summary>Format: "png", "jpeg", "gif", "webp", "bmp", "ico", "avif".</summary>
 public readonly record struct ImageInfo(string Format, int Width, int Height, bool IsAnimated);
 
 /// <summary>Decoded pixels, BGRA8 premultiplied. Immutable after creation, safe to share across threads.</summary>
