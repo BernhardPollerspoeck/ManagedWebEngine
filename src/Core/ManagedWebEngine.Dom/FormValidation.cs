@@ -290,13 +290,13 @@ public static class FormValidation
         : element.LocalName == "input" && InputType(element) is "submit" or "image");
 
     /// <summary>
-    /// A candidate for constraint validation (HTML 4.10.20.1, willValidate): a submittable element that is not barred: no
-    /// object, no input of type hidden, reset or button, no button of type reset or button, not disabled, not readonly (a select
-    /// ignores readonly) and not inside a datalist.
+    /// A candidate for constraint validation (HTML 4.10.20.1, willValidate): a submittable element or a form-associated custom
+    /// element (#1307) that is not barred: no object, no input of type hidden, reset or button, no button of type reset or
+    /// button, not disabled, not readonly (a select ignores readonly) and not inside a datalist.
     /// </summary>
     public static bool WillValidate(Element control)
     {
-        if (!IsSubmittable(control) || control.LocalName == "object"
+        if (!(IsSubmittable(control) || IsFormAssociatedCustomElement(control)) || control.LocalName == "object"
             || control.LocalName == "input" && InputType(control) is "hidden" or "reset" or "button"
             || control.LocalName == "button" && !IsSubmitButton(control)
             || IsDisabled(control) || control.HasAttribute("readonly") && control.LocalName != "select")
