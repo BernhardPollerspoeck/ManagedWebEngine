@@ -64,7 +64,8 @@ public sealed class FormSubmissionTests
         Assert.Equal((server.Url("/echo?q=a+b%26c&h=x&c=on&go=Go"), "GET", (byte[]?)null, (string?)null),
             (form.Url, form.Method, form.Body, form.ContentType));
         await FollowAsync(session, form);
-        Assert.Equal(("GET", "/echo?q=a+b%26c&h=x&c=on&go=Go"), (server.Received[^1].Method, server.Received[^1].Target));
+        var received = server.Received.ToArray().Last(r => r.Target != "/favicon.ico");
+        Assert.Equal(("GET", "/echo?q=a+b%26c&h=x&c=on&go=Go"), (received.Method, received.Target));
     }
 
     [Fact]
@@ -91,7 +92,7 @@ public sealed class FormSubmissionTests
         Assert.Equal(("POST", "application/x-www-form-urlencoded"), (form.Method, form.ContentType));
         Assert.Equal("r=2&agree=on&s=A&s=c&d=one", Encoding.ASCII.GetString(form.Body!));
         await FollowAsync(session, form);
-        var received = server.Received[^1];
+        var received = server.Received.ToArray().Last(r => r.Target != "/favicon.ico");
         Assert.Equal(("POST", "/echo", "application/x-www-form-urlencoded", "r=2&agree=on&s=A&s=c&d=one"),
             (received.Method, received.Target, received.Header("Content-Type"), Encoding.ASCII.GetString(received.Body)));
     }
@@ -129,7 +130,8 @@ public sealed class FormSubmissionTests
         }
 
         await FollowAsync(session, form);
-        Assert.Equal((form.ContentType, body), (server.Received[^1].Header("Content-Type"), Encoding.UTF8.GetString(server.Received[^1].Body)));
+        var received = server.Received.ToArray().Last(r => r.Target != "/favicon.ico");
+        Assert.Equal((form.ContentType, body), (received.Header("Content-Type"), Encoding.UTF8.GetString(received.Body)));
     }
 
     [Fact]
