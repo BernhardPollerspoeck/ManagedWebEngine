@@ -197,15 +197,16 @@ public sealed class DependencyRuleTests
         Assert.Empty(project.PackageReferences);
     }
 
-    // #1261: the host core is framework-neutral (Host.Abstractions only, no package); the raw Skia host adds only SkiaSharp.
+    // #1261: the host core is framework-neutral (Host.Abstractions only, no UI framework); its only package is the D-Bus client
+    // of the Linux print dialog (#1304: Tmds.DBus.Protocol, as the ticket names it). The raw Skia host adds only SkiaSharp.
     [Fact]
-    public void The_host_core_references_only_host_abstractions_and_the_skia_host_only_the_core_and_skiasharp()
+    public void The_host_core_references_only_host_abstractions_and_the_dbus_client_and_the_skia_host_only_the_core_and_skiasharp()
     {
         var core = Projects["ManagedWebEngine.Host.Core"];
         var skia = Projects["ManagedWebEngine.Host.Skia"];
 
         Assert.Equal(["ManagedWebEngine.Host.Abstractions"], core.ProjectReferences);
-        Assert.Empty(core.PackageReferences);
+        Assert.Equal(["Tmds.DBus.Protocol"], core.PackageReferences);
         Assert.Equal(["ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.Host.Core"], skia.ProjectReferences.Order());
         Assert.All(skia.PackageReferences, name => Assert.StartsWith("SkiaSharp", name, StringComparison.Ordinal));
     }
