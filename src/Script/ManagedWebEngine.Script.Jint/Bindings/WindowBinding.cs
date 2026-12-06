@@ -183,6 +183,9 @@ internal sealed partial class DomBindings
         Accessor(window, "length", _ => Host.FrameCount, (_, value) =>
             window.DefineOwnProperty("length", new PropertyDescriptor(value, writable: true, enumerable: true, configurable: true)));
         Accessor(window, "frameElement", _ => Wrap(Host.FrameElement));
+        // window[i] and frames[i] (#1324): the frames' windows, from an object below Window.prototype.
+        var windowPrototype = window.Prototype!;
+        windowPrototype.Prototype = new WindowFramesWrapper(this, windowPrototype.Prototype);
         Accessor(window, "innerWidth", _ => Host.GetViewport().InnerWidth);
         Accessor(window, "innerHeight", _ => Host.GetViewport().InnerHeight);
         Accessor(window, "outerWidth", _ => Host.GetViewport().InnerWidth);

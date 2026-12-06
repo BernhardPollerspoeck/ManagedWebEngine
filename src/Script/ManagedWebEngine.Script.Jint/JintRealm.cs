@@ -111,6 +111,7 @@ internal sealed partial class JintRealm : IScriptRealm
             _ = new NetworkBindings(_engine, _host, _documentUrl);
             _crypto = new CryptoBindings(_engine, options.SecureContext);
             _messaging = new MessagingBindings(_engine, _host, this, _documentUrl, null);
+            _bindings.WindowObject = _messaging.WindowObject;
             _ = new CanvasBindings(_engine, _host);
             _gpu = new GpuBindings(_engine, _host);
             _ = new WebGlBindings(_engine, _host);

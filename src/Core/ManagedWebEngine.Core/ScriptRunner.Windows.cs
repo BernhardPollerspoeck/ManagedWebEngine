@@ -69,7 +69,21 @@ internal sealed partial class ScriptRunner
         : context.IsTop ? ((IScriptHost)this).OwnWindow
         : Wrap(context.Page.Window);
 
-    int IScriptHost.FrameCount => _context?.Children.Count ?? 0;
+    int IScriptHost.FrameCount => FramesOf(_context).Count;
+
+    // A frame's window (#1324): the same restricted window as a frame's parent, for every iframe of the document that has a frame,
+    // same-origin or not. A frame in another renderer (site isolation) has no document here: its window takes no messages.
+    IScriptWindow? IScriptHost.ContentWindow(Element iframe) =>
+        FramesOf(_context).FirstOrDefault(child => child.Container == iframe) is { } frame ? WindowOf(frame) : null;
+
+    IScriptWindow? IScriptHost.FrameAt(int index) =>
+        FramesOf(_context) is var frames && index >= 0 && index < frames.Count ? WindowOf(frames[index]) : null;
+
+    /// <summary>The frames of a context's document in document order: the nested contexts whose iframe is still in that document.</summary>
+    private static List<BrowsingContext> FramesOf(BrowsingContext? context) =>
+        context is { Document: { } document }
+            ? [.. context.Children.Where(child => child.Container is { IsConnected: true } iframe && iframe.OwnerDocument == document)]
+            : [];
 
     Element? IScriptHost.FrameElement =>
         _context is { Parent.Document: { } parentDocument, Container: { } container } && parentDocument.Origin.IsSameOrigin(_document.Origin)
@@ -184,10 +198,14 @@ internal sealed partial class ScriptRunner
         }
     }
 
-    /// <summary>An ancestor frame of this runner's frame, below the top-level window: <c>window.parent</c> of a frame two levels down.</summary>
+    /// <summary>
+    /// A frame of this runner's page below the top-level window: <c>window.parent</c> of a frame two levels down, and
+    /// <c>iframe.contentWindow</c> (#1324). Closed once the frame is gone: its iframe left the document, or the document around
+    /// it was replaced.
+    /// </summary>
     private sealed class ContextWindow(ScriptRunner runner, BrowsingContext target) : IScriptWindow
     {
-        public bool Closed => runner._disposed || target.Document is null;
+        public bool Closed => runner._disposed || target.Parent is not { } parent || !FramesOf(parent).Contains(target);
 
         public string Name => target.Name;
 
@@ -196,6 +214,8 @@ internal sealed partial class ScriptRunner
         public IScriptWindow? Parent => target.Parent is { } parent ? runner.WindowOf(parent) : null;
 
         public IScriptWindow? Top => runner.Wrap(target.Page.Window);
+
+        public int Length => FramesOf(target).Count;
 
         public void Close()
         {
@@ -212,7 +232,8 @@ internal sealed partial class ScriptRunner
 
         public void PostMessage(StructuredData data, string targetOrigin)
         {
-            if (target.Scripts is { } scripts && target.Document is { } document)
+            // A frame in another renderer (site isolation) has neither here: the message is dropped (no relay, contracts.md).
+            if (!Closed && target.Scripts is { } scripts && target.Document is { } document)
             {
                 var origin = document.Origin.Serialize();
                 if (targetOrigin == "*" || targetOrigin == origin)
@@ -233,6 +254,9 @@ internal sealed partial class ScriptRunner
         public string Name => handle.Name;
 
         public IScriptWindow? Opener => runner.Wrap(handle.Opener);
+
+        // Only the frames of this runner's own page: another top-level window's frame tree belongs to its own engine thread.
+        public int Length => handle.Page is { } page && page == runner._context?.Page ? FramesOf(page.Top).Count : 0;
 
         public void Close() => handle.Close();
 

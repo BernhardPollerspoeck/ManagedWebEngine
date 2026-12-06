@@ -874,6 +874,20 @@ public interface IScriptHost
     int FrameCount => 0;
 
     /// <summary>
+    /// <c>iframe.contentWindow</c> (#1324): the window of the frame of <paramref name="iframe"/>, the restricted proxy of
+    /// <see cref="IScriptWindow"/> whatever the frame's origin, the same object while the iframe keeps its frame (also after the
+    /// frame navigated); null for an iframe that is not in this realm's document or has no frame, and for a host without frames.
+    /// </summary>
+    IScriptWindow? ContentWindow(Element iframe) => null;
+
+    /// <summary>
+    /// <c>window[index]</c> and <c>frames[index]</c> (#1324): the window of the document's <paramref name="index"/>-th frame in
+    /// document order, the same object as <see cref="ContentWindow"/> of its iframe; null past <see cref="FrameCount"/> and for a
+    /// host without frames.
+    /// </summary>
+    IScriptWindow? FrameAt(int index) => null;
+
+    /// <summary>
     /// <c>window.frameElement</c> (#1287): the &lt;iframe&gt; element that embeds this document, when the document around it is
     /// of the same origin; null for a top-level document, a cross-origin frame and a host without frames.
     /// </summary>
@@ -935,7 +949,8 @@ public interface IScriptStorage
 
 /// <summary>
 /// Another top-level window of the engine as a realm sees it (#1270): the WindowProxy of <c>window.open</c>,
-/// <c>window.opener</c> and a message's <c>source</c>. The host keeps one object per window and realm, so the realm can keep
+/// <c>window.opener</c> and a message's <c>source</c>; also a frame's window (<c>parent</c>, <c>top</c>, #1287;
+/// <c>iframe.contentWindow</c> and <c>frames[i]</c>, #1324). The host keeps one object per window and realm, so the realm can keep
 /// identity. Used on the realm's thread.
 /// </summary>
 public interface IScriptWindow
@@ -957,6 +972,9 @@ public interface IScriptWindow
 
     /// <summary><c>top</c> of the window (#1287): the top-level window of its frame tree; null for the window itself.</summary>
     IScriptWindow? Top => null;
+
+    /// <summary><c>length</c> of the window (#1324): the number of frames of its document; 0 where the host does not know it.</summary>
+    int Length => 0;
 
     /// <summary><c>close()</c>: asks the host to close the window, if a script may close it (it was opened by a script).</summary>
     void Close();
