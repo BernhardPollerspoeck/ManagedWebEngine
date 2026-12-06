@@ -2777,7 +2777,7 @@ Not done: the CDP server does not map these messages to the CDP `Debugger` domai
 ### 9.64 Shadow DOM (#1243)
 
 Shadow roots, slots, the flat tree, event retargeting and the scoping cascade (DOM standard 4.2.2, 4.8, 2.9; CSS Scoping 3).
-Out of scope: declarative shadow DOM, `::part`/`exportparts`, form-associated custom elements, custom element definitions.
+Out of scope: declarative shadow DOM, `::part`/`exportparts` (since #1306, section 9.87), form-associated custom elements, custom element definitions.
 
 | Section | Contract change | Where and how | Notes |
 |---|---|---|---|
@@ -3083,3 +3083,16 @@ address), or answers `RequestClose` with `CloseCancelled`. A page without handle
 | 4.2 Html | AngleSharp's document parse attached `<template shadowrootmode>` roots in its own tree, and the conversion dropped them with their content | `HtmlParseOptions.AllowDeclarativeShadowRoots` (fragment parse only; a document parse always allows them). The document parse records every template AngleSharp creates and matches its detached ones to the hosts of AngleSharp's shadow roots by source position (AngleSharp drops `shadowrootdelegatesfocus`, `shadowrootclonable` and `shadowrootserializable`); the conversion attaches them with `Element.AttachDeclarativeShadow`, or keeps an ordinary template where our DOM cannot host the root. A fragment parse with declarative roots allowed attaches them while converting (a template with a valid mode whose parent can host a root and has none) | AngleSharp attaches them itself and has no switch to turn it off; the whole document is parsed at once, so there is no streaming case |
 | 4.1 Dom | `ShadowRoot(Mode, DelegatesFocus, SlotAssignment)` | `ShadowRoot.Clonable`, `Serializable`, `IsDeclarative`; `Element.AttachShadow(…, clonable, serializable)` returns a declarative root of the same mode emptied and no longer declarative; `Element.AttachDeclarativeShadow` (the root is available to element internals), `Element.CanHostShadowRoot`; `CloneNode` clones a clonable shadow root with its children | DOM standard "attach a shadow root" and "clone a node" |
 | 4.8 Script | `IScriptHost.ParseFragment(markup, context)` | `ParseFragment(markup, context, bool allowDeclarativeShadowRoots = false)` (`setHTMLUnsafe`), `Document ParseHtmlUnsafe(string)` (`Document.parseHTMLUnsafe`: a new document at about:blank, nothing runs), `string GetHtml(Node, bool serializableShadowRoots, IReadOnlyCollection<ShadowRoot>)` (`getHTML`: a serialized shadow root is a `<template shadowrootmode>` first in its host); innerHTML and outerHTML keep ignoring shadow roots | parsing and serialization stay Core's (section 6) |
+
+### 9.88 CSS Shadow Parts: ::part() and exportparts (#1306)
+
+`::part()` and `exportparts` (CSS Shadow Parts, now in `css/css-shadow`). Out of scope: `::theme`, declarative shadow DOM.
+
+| Section | Was | Now | Why |
+|---|---|---|---|
+| 2.1 Dom | — | `Element.Part` (`ClassList` of the `part` attribute); a changed `exportparts` attribute marks the subtree style dirty | the cascade and the bindings read the part names |
+| 4.3 Css | no `::part` | `ComplexSelector.Part` (`PartSelector(Names, PseudoClasses)`, null without): the names of `::part(ident+)` and the pseudo-classes after it; a pseudo-element after it stays in `ComplexSelector.PseudoElement`. Specificity: `::part()` counts as a pseudo-element. The mapper hides `::part(...)` from AngleSharp as an encoded class (`SelectorEncoding`, as `:has()`); after it only pseudo-classes and one pseudo-element are valid, `::part()` may only end the selector | the ticket |
+| 4.3.2 Css | — | `AngleSharpStyleEngine`: an element of a shadow tree matches the `::part()` rules of its own tree (`:host::part()`), of its host's tree and, with the part names mapped through each host's `exportparts` (`a`, `a: b`), of the trees further out; `exportparts="::before: name"` exposes an element's pseudo-element as a part. Each tree further out is one cascade context further out (normal: outer wins; `!important`: inner wins). Pseudo-classes after `::part()` test the part element; structural ones, `:has()` and `:host` never match there. The inspector's matched rules include them | CSS Shadow Parts 4.1, 4.2 |
+| 3.3 Script.Jint | `DOMTokenList` only for `classList` | `element.part` is a live `DOMTokenList` of the `part` attribute (`[PutForwards=value]`) | the ticket |
+| tests | — | `PartTests` (Css: parsing, matching, exportparts over two levels, cascade, pseudo-classes, pseudo-element forwarding), `DomBindingTests.Part_is_a_live_DOMTokenList_of_the_part_attribute` (Core), reference page `web-components/themed-button` | — |
+| — | — | not in #1306: the serialisation of escaped part names in `selectorText` | follow-up |

@@ -19,6 +19,9 @@ internal sealed class RuleSet
     private readonly List<MatchedRule> _hostRules = [];
     private readonly List<MatchedRule> _slottedRules = [];
 
+    // The ::part() rules of the set (#1306): matched only against the elements of the shadow trees of hosts in this tree.
+    private readonly List<MatchedRule> _partRules = [];
+
     /// <summary>The @keyframes rules by name (case-sensitive); the last one of a name wins (CSS Animations 1, §3).</summary>
     public Dictionary<string, KeyframesRule> Keyframes { get; } = new(StringComparer.Ordinal);
 
@@ -71,8 +74,41 @@ internal sealed class RuleSet
     /// <summary>Some :has() argument looks at following siblings: a change re-checks the siblings of the changed element too.</summary>
     public bool HasLooksAtSiblings { get; private set; }
 
-    /// <summary>True if some rule of the set is for a shadow host (:host) or slotted elements (::slotted()).</summary>
-    public bool HasShadowRules => _hostRules.Count > 0 || _slottedRules.Count > 0;
+    /// <summary>True if some rule of the set is for a shadow host (:host), slotted elements (::slotted()) or parts (::part()).</summary>
+    public bool HasShadowRules => _hostRules.Count > 0 || _slottedRules.Count > 0 || _partRules.Count > 0;
+
+    /// <summary>True if some rule of the set has ::part().</summary>
+    public bool HasPartRules => _partRules.Count > 0;
+
+    /// <summary>The state flags the pseudo-classes after ::part() test on a part element of a shadow tree below.</summary>
+    public ElementState PartStates { get; private set; }
+
+    /// <summary>
+    /// The ::part() rules of the set that match <paramref name="part"/>, an element in the shadow tree of
+    /// <paramref name="host"/>, added with <paramref name="context"/> as cascade context. <paramref name="names"/> are the
+    /// part's names as this tree sees them, by the pseudo-element they stand for (None for the element itself, Before for a
+    /// ::before exposed through exportparts, ...); <paramref name="scopeHost"/> is the host of this set's tree.
+    /// </summary>
+    public void MatchPart(Element part, Element host, Element? scopeHost, IReadOnlyList<(PseudoElement Target, HashSet<string> Names)> names,
+        int context, List<MatchedRule> result)
+    {
+        foreach (var rule in _partRules)
+        {
+            foreach (var (target, set) in names)
+            {
+                if (target != PseudoElement.None && rule.Selector.PseudoElement != PseudoElement.None
+                    || !rule.Selector.Part!.Names.All(set.Contains)
+                    || !SelectorMatcher.MatchesPart(rule.Selector, part, host, scopeHost))
+                {
+                    continue;
+                }
+
+                result.Add(target == PseudoElement.None
+                    ? rule with { Context = context }
+                    : rule with { Context = context, Selector = rule.Selector with { PseudoElement = target } });
+            }
+        }
+    }
 
     /// <summary>The :host rules of a shadow tree's sets that match its host, added to <paramref name="result"/> as inner context.</summary>
     public void MatchHost(Element host, List<MatchedRule> result)
@@ -195,6 +231,13 @@ internal sealed class RuleSet
         NoteStates(rule.Selector);
         NoteHas(rule.Selector, nested: false);
         var rightmost = rule.Selector.Compounds[^1].Simple;
+        if (rule.Selector.Part is { } part)
+        {
+            PartStates |= StatesIn(new CompoundSelector(part.PseudoClasses)).InCompound;
+            _partRules.Add(rule);
+            return;
+        }
+
         if (rule.Selector.Slotted is not null)
         {
             _slottedRules.Add(rule);

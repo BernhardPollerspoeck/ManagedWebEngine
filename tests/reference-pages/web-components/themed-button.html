@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Web components: a themed button component with ::part and exportparts</title>
+<style>
+  html { background: #f4f4f8; }
+  body { margin: 0; padding: 20px; font: 16px sans-serif; color: #222; }
+  h1 { font-size: 20px; margin: 0 0 16px; }
+  p { margin: 20px 0 8px; color: #444; }
+  /* The page's theme of the button component, through the parts it exposes. Without ::part the buttons keep the
+     component's grey default look. */
+  x-button::part(base) { background: rgb(37, 99, 235); border-color: rgb(29, 78, 216); border-radius: 8px; }
+  x-button::part(label) { color: white; font-weight: 700; }
+  x-button::part(icon) { background: white; }
+  x-button[variant="danger"]::part(base) { background: rgb(220, 38, 38); border-color: rgb(153, 27, 27); }
+  x-button::part(label)::after { content: " \2192"; }
+  /* The toolbar forwards its buttons' parts with exportparts: base renamed to button-base, label as it is. */
+  x-toolbar::part(button-base) { background: rgb(22, 163, 74); border-color: rgb(21, 128, 61); border-radius: 20px; }
+  x-toolbar::part(label) { text-transform: uppercase; }
+  x-toolbar::part(frame) { background: white; border-color: rgb(22, 163, 74); }
+</style>
+</head>
+<body>
+<!-- A page for testers: blue and red buttons themed from the page, green rounded buttons inside a toolbar component
+     themed through exportparts. A grey button with dark text means ::part did not reach it. -->
+<h1>Themed button component</h1>
+<p>Buttons themed with ::part(base), ::part(label) and ::part(icon):</p>
+<x-button>Save</x-button>
+<x-button variant="danger">Delete</x-button>
+<p>The same buttons inside a toolbar component, themed through exportparts:</p>
+<x-toolbar></x-toolbar>
+<script>
+  class XButton extends HTMLElement {
+    constructor() {
+      super();
+      const root = this.attachShadow({ mode: 'open' });
+      root.innerHTML = `
+        <style>
+          :host { display: inline-block; margin: 0 8px 8px 0; }
+          .base { display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; font: 16px sans-serif;
+                  background: rgb(220, 220, 220); color: rgb(40, 40, 40); border: 2px solid rgb(160, 160, 160); }
+          .icon { width: 12px; height: 12px; border-radius: 50%; background: rgb(120, 120, 120); }
+        </style>
+        <button class="base" part="base"><span class="icon" part="icon"></span><span part="label"><slot></slot></span></button>`;
+    }
+  }
+  class XToolbar extends HTMLElement {
+    constructor() {
+      super();
+      const root = this.attachShadow({ mode: 'open' });
+      root.innerHTML = `
+        <style>
+          div { display: inline-block; padding: 12px 12px 4px; border: 2px dashed rgb(160, 160, 160); }
+        </style>
+        <div part="frame">
+          <x-button exportparts="base: button-base, label">Publish</x-button>
+          <x-button exportparts="base: button-base, label, icon">Share</x-button>
+        </div>`;
+    }
+  }
+  customElements.define('x-button', XButton);
+  customElements.define('x-toolbar', XToolbar);
+</script>
+</body>
+</html>
