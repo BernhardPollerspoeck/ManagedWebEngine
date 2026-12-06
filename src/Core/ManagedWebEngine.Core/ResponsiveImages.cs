@@ -113,7 +113,7 @@ internal static partial class ResponsiveImages
     public static bool IsSupportedType(string type)
     {
         var essence = type.Split(';')[0].Trim().ToLowerInvariant();
-        return essence is "image/png" or "image/apng" or "image/jpeg" or "image/jpg" or "image/pjpeg" or "image/gif" or "image/webp"
+        return essence is "image/png" or "image/apng" or "image/jpeg" or "image/jpg" or "image/pjpeg" or "image/gif" or "image/webp" or "image/avif"
             or "image/bmp" or "image/x-bmp" or "image/x-icon" or "image/vnd.microsoft.icon" or "image/svg+xml";
     }
 

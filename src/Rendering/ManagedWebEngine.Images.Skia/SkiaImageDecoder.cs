@@ -1,8 +1,12 @@
+using ManagedWebEngine.Images.Skia.Avif;
 using SkiaSharp;
 
 namespace ManagedWebEngine.Images.Skia;
 
-/// <summary>Decodes PNG, JPEG, GIF (first frame), WebP, BMP and ICO through Skia's codecs into <see cref="Bitmap"/>.</summary>
+/// <summary>
+/// Decodes PNG, JPEG, GIF (first frame), WebP, BMP and ICO through Skia's codecs, and AVIF (stills, and the first frame of
+/// a sequence) through <see cref="AvifDecoder"/> with the bundled dav1d, into <see cref="Bitmap"/>.
+/// </summary>
 public sealed class SkiaImageDecoder : IImageDecoder
 {
     public ImageInfo? Probe(ReadOnlySpan<byte> data)
@@ -10,6 +14,11 @@ public sealed class SkiaImageDecoder : IImageDecoder
         if (data.IsEmpty)
         {
             return null;
+        }
+
+        if (AvifContainer.HasAvifBrand(data))
+        {
+            return AvifDecoder.Probe(data);
         }
 
         using var skData = SKData.CreateCopy(data);
@@ -28,6 +37,11 @@ public sealed class SkiaImageDecoder : IImageDecoder
         if (data.IsEmpty)
         {
             return null;
+        }
+
+        if (AvifContainer.HasAvifBrand(data))
+        {
+            return AvifDecoder.Decode(data);
         }
 
         using var skData = SKData.CreateCopy(data);
