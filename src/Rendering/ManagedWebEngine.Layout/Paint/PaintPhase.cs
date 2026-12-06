@@ -1,5 +1,6 @@
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Layout.Inline;
 using ManagedWebEngine.Paint;
 using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Text;
@@ -999,6 +1000,68 @@ public sealed class PaintPhase : IPaintPhase
 
         private void PaintText(TextFragment text, Point position, Decoration[] decorations)
         {
+            if (!text.IsInVerticalLine)
+            {
+                PaintTextRun(text, position, text.Size, decorations, null);
+                return;
+            }
+
+            // A run of a vertical line (ticket #1294): painted in the line's own horizontal coordinates, turned clockwise into
+            // the fragment; the characters text-orientation keeps upright are painted afterwards, standing in their cells.
+            var style = text.Style;
+            var upright = new bool[text.Text.Length];
+            var anyUpright = false;
+            for (var i = 0; i < upright.Length; i++)
+            {
+                upright[i] = VerticalOrientation.IsUpright(style, text.Text, i);
+                anyUpright |= upright[i];
+            }
+
+            Items.Add(new PushTransform(new Matrix2D(0, 1, -1, 0, position.X + text.Size.Width, position.Y)));
+            PaintTextRun(text, default, new Size(text.Size.Height, text.Size.Width), decorations,
+                anyUpright ? cluster => (uint)cluster >= (uint)upright.Length || !upright[cluster] : null);
+            Items.Add(new PopTransform());
+            if (anyUpright && style.Visibility == Visibility.Visible)
+            {
+                PaintUprightGlyphs(text, position, upright);
+            }
+        }
+
+        // The upright glyphs of a vertical run: each centred on the line's central baseline (the middle of the em box, about
+        // 0.38em above the alphabetic baseline), in the cell of 1em layout gave it along the line.
+        private void PaintUprightGlyphs(TextFragment text, Point position, bool[] upright)
+        {
+            var run = text.Glyphs;
+            var central = run.SizePx * 0.38f;
+            var columnCenter = text.Size.Width - (text.Baseline - central);
+            var glyphs = new List<ushort>();
+            var placed = new List<Point>();
+            var pen = 0f;
+            for (var i = 0; i < run.GlyphIds.Length; i++)
+            {
+                var advance = i < run.Advances.Length ? run.Advances[i] : 0;
+                var cluster = i < run.Clusters.Length ? run.Clusters[i] : run.TextStart;
+                if ((uint)cluster < (uint)upright.Length && upright[cluster])
+                {
+                    // Layout gave the glyph a cell of 1em and centred it in the cell by its horizontal offset.
+                    var offset = i < run.Offsets.Length ? run.Offsets[i].X : 0;
+                    glyphs.Add(run.GlyphIds[i]);
+                    placed.Add(new Point(columnCenter - run.SizePx / 2 + offset, pen + advance / 2 + central));
+                }
+
+                pen += advance;
+            }
+
+            if (glyphs.Count > 0)
+            {
+                Items.Add(new DrawGlyphs(run.Font, run.SizePx, position, [.. glyphs], [.. placed], text.Style.Color) { Synthesis = run.Synthesis });
+            }
+        }
+
+        // The glyphs of a run whose cluster passes includeCluster (all when null), its decorations, shadows and selection,
+        // in a box of the given size at position.
+        private void PaintTextRun(TextFragment text, Point position, Size size, Decoration[] decorations, Func<int, bool>? includeCluster)
+        {
             var style = text.Style;
             if (style.Visibility != Visibility.Visible)
             {
@@ -1050,7 +1113,7 @@ public sealed class PaintPhase : IPaintPhase
             {
                 var (left, right) = SelectionGeometry.SpanX(text, span.From, span.To);
                 var (background, foreground) = SelectionColors(text.Node, style.Color);
-                Items.Add(new FillRect(new Rect(position.X + left, position.Y, right - left, text.Size.Height), background));
+                Items.Add(new FillRect(new Rect(position.X + left, position.Y, right - left, size.Height), background));
                 selectedColor = foreground;
             }
 
@@ -1068,12 +1131,12 @@ public sealed class PaintPhase : IPaintPhase
                 {
                     if (decoration.Line.HasFlag(TextDecorationLine.Underline))
                     {
-                        AddLineShadow(position.X, text.Size.Width, underlineY, thickness, decoration, shadow);
+                        AddLineShadow(position.X, size.Width, underlineY, thickness, decoration, shadow);
                     }
 
                     if (decoration.Line.HasFlag(TextDecorationLine.Overline))
                     {
-                        AddLineShadow(position.X, text.Size.Width, overlineY, thickness, decoration, shadow);
+                        AddLineShadow(position.X, size.Width, overlineY, thickness, decoration, shadow);
                     }
                 }
 
@@ -1087,7 +1150,7 @@ public sealed class PaintPhase : IPaintPhase
                 {
                     if (decoration.Line.HasFlag(TextDecorationLine.LineThrough))
                     {
-                        AddLineShadow(position.X, text.Size.Width, lineThroughY, thickness, decoration, shadow);
+                        AddLineShadow(position.X, size.Width, lineThroughY, thickness, decoration, shadow);
                     }
                 }
             }
@@ -1097,12 +1160,12 @@ public sealed class PaintPhase : IPaintPhase
             {
                 if (decoration.Line.HasFlag(TextDecorationLine.Underline))
                 {
-                    AddLine(position.X, text.Size.Width, underlineY, thickness, decoration);
+                    AddLine(position.X, size.Width, underlineY, thickness, decoration);
                 }
 
                 if (decoration.Line.HasFlag(TextDecorationLine.Overline))
                 {
-                    AddLine(position.X, text.Size.Width, overlineY, thickness, decoration);
+                    AddLine(position.X, size.Width, overlineY, thickness, decoration);
                 }
             }
 
@@ -1110,8 +1173,14 @@ public sealed class PaintPhase : IPaintPhase
             {
                 if (selected is { From: var first, To: var last })
                 {
-                    AddGlyphs(run, baseline, positions, style.Color, cluster => cluster < first || cluster >= last);
-                    AddGlyphs(run, baseline, positions, selectedColor, cluster => cluster >= first && cluster < last);
+                    AddGlyphs(run, baseline, positions, style.Color,
+                        cluster => (cluster < first || cluster >= last) && includeCluster?.Invoke(cluster) != false);
+                    AddGlyphs(run, baseline, positions, selectedColor,
+                        cluster => cluster >= first && cluster < last && includeCluster?.Invoke(cluster) != false);
+                }
+                else if (includeCluster is not null)
+                {
+                    AddGlyphs(run, baseline, positions, style.Color, includeCluster);
                 }
                 else
                 {
@@ -1122,7 +1191,7 @@ public sealed class PaintPhase : IPaintPhase
             // The caret of a focused text control, on top of its glyphs.
             if (field is { ShowCaret: true, CaretText: { } caretText } && caretText == text)
             {
-                Items.Add(new FillRect(new Rect(position.X + field.CaretX, position.Y, BoxTreeBuilder.CaretWidth, text.Size.Height),
+                Items.Add(new FillRect(new Rect(position.X + field.CaretX, position.Y, BoxTreeBuilder.CaretWidth, size.Height),
                     field.CaretColor));
             }
 
@@ -1130,7 +1199,7 @@ public sealed class PaintPhase : IPaintPhase
             {
                 if (decoration.Line.HasFlag(TextDecorationLine.LineThrough))
                 {
-                    AddLine(position.X, text.Size.Width, lineThroughY, thickness, decoration);
+                    AddLine(position.X, size.Width, lineThroughY, thickness, decoration);
                 }
             }
         }

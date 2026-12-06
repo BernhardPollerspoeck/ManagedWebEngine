@@ -23,10 +23,10 @@ internal sealed partial class DomBindings
     private static readonly string[] HandlerEvents =
     [
         "abort", "auxclick", "beforeinput", "beforetoggle", "beforeunload", "blur", "cancel", "change", "click", "close", "contextmenu", "dblclick",
-        "error", "focus", "input",
+        "error", "focus", "input", "invalid",
         "keydown", "keypress", "keyup", "load", "mousedown", "mouseenter", "mouseleave", "mousemove", "mouseout", "mouseover",
         "mouseup", "pointercancel", "pointerdown", "pointerenter", "pointerleave", "pointermove", "pointerout", "pointerover",
-        "pointerup", "resize", "scroll", "scrollend", "submit", "wheel",
+        "pointerup", "reset", "resize", "scroll", "scrollend", "submit", "wheel",
     ];
 
     /// <summary>The handlers of body (and frameset) that are the window's (HTML "window-reflecting body element event handler set").</summary>

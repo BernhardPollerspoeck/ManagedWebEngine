@@ -18,6 +18,7 @@ public sealed class LayoutDispatcher : ILayoutContext
 {
     private readonly FormattingContextSet _contexts;
     private readonly Dictionary<Box, float> _gutters = [];
+    private readonly HashSet<Box> _logicalRoots = [];
     private MulticolFormattingContext? _multicol;
 
     public LayoutDispatcher(FormattingContextSet contexts, IFontSystem fonts, ITextShaper shaper, ILineBreaker lineBreaker,
@@ -47,6 +48,11 @@ public sealed class LayoutDispatcher : ILayoutContext
     public LayoutResult LayoutChild(Box child, in ConstraintSpace space)
     {
         ArgumentNullException.ThrowIfNull(child);
+        if (VerticalFlow.IsOrthogonalRoot(child) && !_logicalRoots.Contains(child))
+        {
+            return LayoutOrthogonal(child, space);
+        }
+
         return child switch
         {
             ReplacedBox replaced => LayoutReplaced(replaced, space),
@@ -71,6 +77,38 @@ public sealed class LayoutDispatcher : ILayoutContext
         var edges = BoxModel.ResolveEdges(style, space.PercentageResolutionInlineSize);
         var height = BoxModel.ResolveBlockSize(style, edges, 0, space.PercentageResolutionBlockSize);
         return space with { AvailableBlockSize = height, IsFixedBlockSize = true, IsContentBlockSize = false };
+    }
+
+    // A vertical block container in a horizontal parent (CSS Writing Modes 4, §7.3): laid out in its logical coordinates,
+    // then mapped onto the page. Its inline size (the height) is fit-content in the containing block's height where that is
+    // definite, else in the viewport's; its block size (the width) follows its lines unless the parent fixes it.
+    private LayoutResult LayoutOrthogonal(Box root, in ConstraintSpace space)
+    {
+        var physical = root.Style;
+        var available = space.PercentageResolutionBlockSize ?? Environment.ViewportCssPx.Height;
+        var edges = BoxModel.ResolveEdges(physical, space.PercentageResolutionInlineSize);
+        var inlineSpace = Math.Max(0, available - edges.Margin.Top - edges.Margin.Bottom);
+        var logicalSpace = new ConstraintSpace(inlineSpace, space.IsFixedInlineSize ? space.AvailableInlineSize : null, available,
+            space.PercentageResolutionInlineSize)
+        {
+            IsFixedBlockSize = space.IsFixedInlineSize,
+        };
+
+        var swapped = VerticalFlow.SwapToLogical(root);
+        _logicalRoots.Add(root);
+        LayoutResult result;
+        try
+        {
+            result = LayoutChild(root, logicalSpace);
+        }
+        finally
+        {
+            _logicalRoots.Remove(root);
+            VerticalFlow.Restore(swapped);
+        }
+
+        // A vertical root establishes a block formatting context: no margins of its content escape it.
+        return new LayoutResult(VerticalFlow.ToPhysical(result.Fragment, physical.WritingMode));
     }
 
     /// <summary>The vertical scrollbar gutter of <paramref name="box"/> while the dispatcher lays it out (0 for none).</summary>
@@ -214,6 +252,14 @@ public sealed class LayoutDispatcher : ILayoutContext
     public IntrinsicSizes GetIntrinsicSizes(Box child)
     {
         ArgumentNullException.ThrowIfNull(child);
+        if (VerticalFlow.IsOrthogonalRoot(child) && !_logicalRoots.Contains(child))
+        {
+            // The width of a vertical box in a horizontal parent is its block size: the extent of its lines.
+            var width = Environment.ViewportCssPx.Width;
+            var laidOut = LayoutOrthogonal(child, new ConstraintSpace(width, null, width, null)).Fragment.Size.Width;
+            return new IntrinsicSizes(laidOut, laidOut);
+        }
+
         switch (child)
         {
             case ReplacedBox replaced:

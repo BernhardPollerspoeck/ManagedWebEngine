@@ -166,6 +166,14 @@ public sealed class TextFragment : Fragment
     public float Baseline { get; }
 
     /// <summary>
+    /// True for a run in a vertical line (writing-mode vertical-rl or vertical-lr, ticket #1294): layout shaped and placed it
+    /// in the line's own horizontal coordinates, where <see cref="Baseline"/> is measured from the line's over side and the
+    /// run's length is <see cref="Fragment.Size"/>'s height. The paint phase turns it clockwise into the fragment and sets the
+    /// characters that text-orientation keeps upright back upright.
+    /// </summary>
+    public bool IsInVerticalLine { get; init; }
+
+    /// <summary>
     /// The rendered text (white space collapsed, transformed) the glyph run was shaped from: GlyphRun.TextStart, TextLength
     /// and Clusters index into it. Empty if not known (generated text such as list markers).
     /// </summary>

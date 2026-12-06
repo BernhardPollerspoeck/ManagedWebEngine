@@ -27,6 +27,12 @@ public static class HeadlessRenderer
     /// <summary>The tallest full-page image in device pixels.</summary>
     public const int MaxFullPageHeight = 16384;
 
+    /// <summary>
+    /// How often the full-page step grows the viewport: the layout at the taller viewport can make the document taller still
+    /// (a vertical writing mode takes its height from the viewport, #1294), so it grows again until the height holds.
+    /// </summary>
+    private const int MaxFullPageResizes = 4;
+
     /// <summary>After the full-page resize, the page is settled when no frame came for this long (ms).</summary>
     private const int FullPageQuietMilliseconds = 300;
 
@@ -99,6 +105,7 @@ public static class HeadlessRenderer
         var complete = false;
         var documentHeight = 0f;
         int? resizedTo = null;
+        var fullPageResizes = 0;
         // After the full-page resize: the last frame at the full height (its pixels, already acknowledged) while the page
         // settles, and until when it may still settle.
         (byte[] Pixels, int Width, int Height, int Stride)? settled = null;
@@ -144,6 +151,7 @@ public static class HeadlessRenderer
                     complete = false;
                     documentHeight = 0f;
                     resizedTo = null;
+                    fullPageResizes = 0;
                     settled = null;
                     settleUntil = DateTime.MaxValue;
                     await connection.SendAsync(new Navigate(page, navigation, requested.Url), cancellationToken);
@@ -188,12 +196,16 @@ public static class HeadlessRenderer
                     break;
 
                 case FrameReady frame:
-                    if (complete && resizedTo is null && fullPage)
+                    // Full page: the viewport grows to the document's height, and again while the document grows with it.
+                    if (complete && fullPage && (resizedTo is null || frame.Height == resizedTo) && fullPageResizes < MaxFullPageResizes)
                     {
                         var target = Math.Min(MaxFullPageHeight, (int)MathF.Ceiling(documentHeight * scale));
                         if (target > frame.Height)
                         {
                             resizedTo = target;
+                            fullPageResizes++;
+                            settled = null;
+                            settleUntil = DateTime.MaxValue;
                             await connection.SendAsync(new FrameAck(page, frame.FrameId), cancellationToken);
                             await connection.SendAsync(new Resize(page, deviceWidth, target, scale), cancellationToken);
                             break;

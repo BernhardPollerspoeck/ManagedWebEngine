@@ -21,7 +21,11 @@ public abstract class Box
     /// <summary>Null for anonymous boxes.</summary>
     public Node? Node { get; }
 
-    public ComputedStyle Style { get; }
+    /// <remarks>
+    /// Layout swaps it for the flow-relative style of a vertical writing mode while it lays the box out (ticket #1294), and
+    /// back afterwards.
+    /// </remarks>
+    public ComputedStyle Style { get; internal set; }
 
     /// <summary>
     /// One entry per layer of Style.BackgroundLayers: its url image resolved through IImageLookup by the builder; null for

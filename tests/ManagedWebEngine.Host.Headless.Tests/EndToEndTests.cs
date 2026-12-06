@@ -395,6 +395,31 @@ public class EndToEndTests : IDisposable
     }
 
     [Fact]
+    public async Task Full_page_grows_again_while_the_document_grows_with_the_viewport()
+    {
+        // #1294: a vertical box in a page takes its height from the viewport (CSS Writing Modes 4, §7.3), so the document
+        // grows with every resize: 400px at the 100px viewport, 700px at 400px, 840px at 700px, where it holds. Six 90px
+        // inline-blocks stand in its one vertical line, 20px wide at the left.
+        var blocks = string.Concat(Enumerable.Repeat("<span style=\"display:inline-block;width:20px;height:90px;background-color:#00ff00\"></span> ", 6));
+        var files = new Dictionary<string, (string ContentType, byte[] Body)>
+        {
+            ["/vertical.html"] = ("text/html; charset=utf-8", Encoding.UTF8.GetBytes(
+                "<html><body style=\"margin:0\"><div style=\"height:300px;background-color:#ff0000\"></div>"
+                + $"<div style=\"writing-mode:vertical-rl;font-size:0\">{blocks}</div></body></html>")),
+        };
+        await using var server = LocalServer.Start(files);
+        var output = Path.Combine(_folder, "vertical.png");
+
+        var result = await Render(server.Url("/vertical.html"), 200, 100, 1, fullPage: true, output,
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.Succeeded, result.Error);
+        var png = PngReader.Read(await File.ReadAllBytesAsync(output, TestContext.Current.CancellationToken));
+        Assert.Equal((200, 840), (png.Width, png.Height));
+        png.AssertColor(10, 835, 0, 255, 0);
+    }
+
+    [Fact]
     public async Task A_page_that_refreshes_to_a_second_page_after_0_seconds_ends_on_the_second_page()
     {
         // #1293: the meta refresh asks the host to navigate (replace); the render follows it and writes the second page, red
