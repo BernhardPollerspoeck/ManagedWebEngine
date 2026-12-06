@@ -135,4 +135,36 @@ public sealed class ComputedStyleTests
         Assert.NotEqual(a, new LengthPercentage(0, true));
         Assert.Throws<InvalidOperationException>(() => new CalcLength(1, LengthUnit.Em).Resolve(100));
     }
+
+    [Theory]
+    [InlineData(WritingMode.HorizontalTb, Direction.Ltr, PhysicalSide.Top, PhysicalSide.Bottom, PhysicalSide.Left, PhysicalSide.Right)]
+    [InlineData(WritingMode.HorizontalTb, Direction.Rtl, PhysicalSide.Top, PhysicalSide.Bottom, PhysicalSide.Right, PhysicalSide.Left)]
+    [InlineData(WritingMode.VerticalRl, Direction.Ltr, PhysicalSide.Right, PhysicalSide.Left, PhysicalSide.Top, PhysicalSide.Bottom)]
+    [InlineData(WritingMode.VerticalRl, Direction.Rtl, PhysicalSide.Right, PhysicalSide.Left, PhysicalSide.Bottom, PhysicalSide.Top)]
+    [InlineData(WritingMode.VerticalLr, Direction.Ltr, PhysicalSide.Left, PhysicalSide.Right, PhysicalSide.Top, PhysicalSide.Bottom)]
+    [InlineData(WritingMode.SidewaysLr, Direction.Ltr, PhysicalSide.Left, PhysicalSide.Right, PhysicalSide.Bottom, PhysicalSide.Top)]
+    public void Logical_sides_map_to_physical_sides_by_writing_mode_and_direction(WritingMode mode, Direction direction,
+        PhysicalSide blockStart, PhysicalSide blockEnd, PhysicalSide inlineStart, PhysicalSide inlineEnd)
+    {
+        Assert.Equal(blockStart, WritingModes.Physical(LogicalSide.BlockStart, mode, direction));
+        Assert.Equal(blockEnd, WritingModes.Physical(LogicalSide.BlockEnd, mode, direction));
+        Assert.Equal(inlineStart, WritingModes.Physical(LogicalSide.InlineStart, mode, direction));
+        Assert.Equal(inlineEnd, WritingModes.Physical(LogicalSide.InlineEnd, mode, direction));
+    }
+
+    [Fact]
+    public void Flow_relative_properties_map_to_physical_ones_and_writing_mode_is_inherited()
+    {
+        Assert.Equal(PropertyId.Height, WritingModes.Physical(PropertyId.InlineSize, WritingMode.VerticalRl, Direction.Ltr));
+        Assert.Equal(PropertyId.Width, WritingModes.Physical(PropertyId.InlineSize, WritingMode.HorizontalTb, Direction.Ltr));
+        Assert.Equal(PropertyId.MarginRight, WritingModes.Physical(PropertyId.MarginBlockStart, WritingMode.VerticalRl, Direction.Ltr));
+        Assert.Equal(PropertyId.Color, WritingModes.Physical(PropertyId.Color, WritingMode.VerticalRl, Direction.Ltr));
+        Assert.True(WritingModes.IsLogical(PropertyId.MaxBlockSize));
+        Assert.False(WritingModes.IsLogical(PropertyId.WritingMode));
+        Assert.True(ComputedStyle.IsInherited(PropertyId.WritingMode));
+        var parent = ComputedStyle.Initial with { WritingMode = WritingMode.VerticalRl, TextOrientation = TextOrientation.Upright };
+        Assert.Equal(WritingMode.VerticalRl, ComputedStyle.InheritFrom(parent).WritingMode);
+        Assert.Equal(TextOrientation.Upright, ComputedStyle.InheritFrom(parent).TextOrientation);
+        Assert.True(parent.IsVerticalWritingMode);
+    }
 }

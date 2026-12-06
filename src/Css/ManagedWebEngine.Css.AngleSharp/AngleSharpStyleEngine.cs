@@ -566,26 +566,33 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
     private ComputedStyle ComputeWithVariables(Element element, ComputedStyle? parent, List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? hints, DeclarationBlock? styleAttribute, StyleContext context, out Dictionary<PropertyId, CssValue> values, Dictionary<PropertyId, CssValue>? overlay = null)
     {
         var customProperties = VarSubstitution.CustomProperties(matched, pseudo, styleAttribute, (parent ?? ComputedStyle.Initial).CustomProperties);
-        values = Cascade(matched, pseudo, hints, styleAttribute);
+        values = Cascade(matched, pseudo, hints, styleAttribute, out var cascadeOrder);
         foreach (var (property, value) in overlay ?? [])
         {
             values[property] = value;
+            cascadeOrder[property] = int.MaxValue;
         }
 
         VarSubstitution.Substitute(values, customProperties, _parser, element.NodeDocument.Mode);
-        var style = StyleComputer.Compute(element, parent, values, context, pseudo != PseudoElement.None);
+        var style = StyleComputer.Compute(element, parent, values, context, pseudo != PseudoElement.None, cascadeOrder);
         return ReferenceEquals(style.CustomProperties, customProperties) ? style : style with { CustomProperties = customProperties };
     }
 
     // CSS Cascade 5, 6.1: origin and importance, then the style attribute, cascade layers, specificity and order.
     // The winning declaration per property is the last one in this order. Presentational hints are author declarations
     // with specificity 0 before every author sheet and layer (HTML standard, 15.1), so any author rule overrides them.
-    private static Dictionary<PropertyId, CssValue> Cascade(List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? hints, DeclarationBlock? styleAttribute)
+    // order: the place of each winning declaration in that order, so a flow-relative property and the physical property it
+    // maps to are decided by cascade order once the element's writing-mode is known (CSS Logical Properties 1, §4; #1294).
+    private static Dictionary<PropertyId, CssValue> Cascade(List<MatchedRule> matched, PseudoElement pseudo, DeclarationBlock? hints,
+        DeclarationBlock? styleAttribute, out Dictionary<PropertyId, int> order)
     {
         var winners = new Dictionary<PropertyId, CssValue>();
+        order = [];
+        var position = 0;
         foreach (var entry in CascadeEntries(matched, pseudo, hints, styleAttribute))
         {
             winners[entry.Declaration.Property] = entry.Declaration.Value;
+            order[entry.Declaration.Property] = position++;
         }
 
         return winners;
