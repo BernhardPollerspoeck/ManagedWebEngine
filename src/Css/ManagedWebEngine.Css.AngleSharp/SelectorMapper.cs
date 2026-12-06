@@ -152,7 +152,7 @@ internal static class SelectorMapper
             : Simple(new ClassSelector(name));
 
         // The original text of an encoded pseudo-class or pseudo-element: "::placeholder", ":user-valid", ":user-invalid",
-        // ":lang(...)", ":has(...)" or "::part(...)".
+        // ":lang(...)", ":has(...)", ":state(...)" or "::part(...)".
         private static Node? Decoded(string original)
         {
             var text = original.ToLowerInvariant();
@@ -173,6 +173,11 @@ internal static class SelectorMapper
 
             var open = original.IndexOf('(', StringComparison.Ordinal);
             var argument = original[(open + 1)..^1];
+            if (text.StartsWith(":state(", StringComparison.Ordinal))
+            {
+                return State(argument);
+            }
+
             return text.StartsWith(":lang(", StringComparison.Ordinal) ? Lang(argument) : Has(argument);
         }
 
@@ -197,6 +202,15 @@ internal static class SelectorMapper
             }
 
             return name.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' || c > 0x7F);
+        }
+
+        // :state(): one identifier, a custom state of a custom element's CustomStateSet (CSS Selectors 4, #1307); case-sensitive.
+        private static Node? State(string argument)
+        {
+            var state = argument.Trim().Replace("\\", string.Empty, StringComparison.Ordinal);
+            return state.Length == 0 || char.IsAsciiDigit(state[0]) || state.Any(c => !(char.IsLetterOrDigit(c) || c is '-' or '_' || c > 0x7F))
+                ? null
+                : Simple(new PseudoClassSelector(Css.PseudoClass.State, null, null) { Values = [state] });
         }
 
         // :lang(): a comma-separated list of language ranges, identifiers or strings (Selectors 4, 7.2).

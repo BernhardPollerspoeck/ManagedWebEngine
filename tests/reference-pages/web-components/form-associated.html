@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Web components: form-associated custom elements</title>
+<style>
+  body { margin: 0; font: 16px sans-serif; background: #f4f4f8; }
+  form { position: absolute; left: 20px; top: 20px; width: 560px; margin: 0; }
+  fieldset { margin: 0 0 12px; padding: 10px 14px; border: 2px solid #99a; background: white; }
+  legend { padding: 0 6px; color: #335; }
+  .row { display: flex; align-items: center; height: 40px; }
+  label { flex: none; width: 150px; color: #222; }
+
+  /* A custom toggle (#1307): red until it is upgraded, then grey; :state(checked) turns it green and moves the knob. */
+  x-toggle { display: inline-block; position: relative; width: 56px; height: 28px; border-radius: 14px; background: rgb(255, 0, 0); }
+  x-toggle:defined { background: #8a8a96; }
+  x-toggle:state(checked) { background: rgb(0, 140, 70); }
+  x-toggle::after { content: ""; position: absolute; left: 3px; top: 3px; width: 22px; height: 22px; border-radius: 11px; background: white; }
+  x-toggle:state(checked)::after { left: 31px; }
+  x-toggle:disabled { opacity: 0.4; }
+
+  /* A custom text field: its value is its text; :invalid from setValidity gives it a red border and a message. */
+  x-text { display: inline-block; width: 220px; height: 26px; padding: 2px 8px; border: 2px solid rgb(0, 140, 70);
+           background: white; line-height: 26px; color: #111; }
+  x-text:invalid { border-color: rgb(200, 0, 0); background: rgb(255, 235, 235); }
+  x-text:disabled { border-color: #bbb; color: #999; background: #eee; }
+  .message { margin-left: 12px; color: rgb(200, 0, 0); font-size: 14px; white-space: nowrap; }
+  #log { margin: 4px 0 0; color: #444; font-size: 14px; }
+</style>
+</head>
+<body>
+<!-- Form-associated custom elements: a toggle and a text field that take part in the form through ElementInternals
+     (setFormValue, setValidity), styled by :state(checked), :invalid and :disabled. The second fieldset is disabled, so
+     its elements are disabled as built-in controls are. The line below the form shows what the form would submit
+     (new FormData(form)) and form.elements. Red toggles mean the element was not upgraded. -->
+<form id="settings">
+  <fieldset>
+    <legend>Valid</legend>
+    <div class="row"><label for="wifi">Wi-Fi</label><x-toggle id="wifi" name="wifi" checked></x-toggle></div>
+    <div class="row"><label for="city">City</label><x-text id="city" name="city">Vienna</x-text></div>
+  </fieldset>
+  <fieldset>
+    <legend>Invalid</legend>
+    <div class="row"><label for="bt">Bluetooth</label><x-toggle id="bt" name="bt"></x-toggle></div>
+    <div class="row"><label for="zip">Postcode</label><x-text id="zip" name="zip" required></x-text><span class="message" id="zip-message"></span></div>
+  </fieldset>
+  <fieldset disabled>
+    <legend>Disabled</legend>
+    <div class="row"><label for="nfc">NFC</label><x-toggle id="nfc" name="nfc" checked></x-toggle></div>
+    <div class="row"><label for="note">Note</label><x-text id="note" name="note">read only here</x-text></div>
+  </fieldset>
+  <p id="log">not upgraded</p>
+</form>
+<script>
+  class XToggle extends HTMLElement {
+    static formAssociated = true;
+    constructor() {
+      super();
+      this.internals = this.attachInternals();
+      this.internals.role = 'switch';
+      this.addEventListener('click', () => this.checked = !this.checked);
+    }
+    connectedCallback() { this.checked = this.hasAttribute('checked'); }
+    get checked() { return this.internals.states.has('checked'); }
+    set checked(value) {
+      if (value) this.internals.states.add('checked'); else this.internals.states.delete('checked');
+      this.internals.ariaChecked = String(Boolean(value));
+      this.internals.setFormValue(value ? 'on' : null);
+    }
+    formResetCallback() { this.checked = this.hasAttribute('checked'); }
+  }
+
+  class XText extends HTMLElement {
+    static formAssociated = true;
+    constructor() {
+      super();
+      this.internals = this.attachInternals();
+      this.internals.role = 'textbox';
+    }
+    connectedCallback() { this.update(); }
+    update() {
+      const value = this.textContent.trim();
+      this.internals.setFormValue(value);
+      if (this.hasAttribute('required') && value === '') {
+        this.internals.setValidity({ valueMissing: true }, 'Please fill in the postcode.');
+      } else {
+        this.internals.setValidity({});
+      }
+    }
+  }
+
+  customElements.define('x-toggle', XToggle);
+  customElements.define('x-text', XText);
+
+  const form = document.getElementById('settings');
+  const zip = document.getElementById('zip');
+  document.getElementById('zip-message').textContent = zip.internals.validationMessage;
+  document.getElementById('log').textContent = 'submits: '
+    + [...new FormData(form)].map(([name, value]) => name + '=' + value).join('&')
+    + ' · form.elements: ' + form.elements.length
+    + ' · valid: ' + zip.internals.checkValidity();
+</script>
+</body>
+</html>

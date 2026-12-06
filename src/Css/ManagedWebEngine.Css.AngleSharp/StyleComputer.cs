@@ -14,7 +14,10 @@ internal static partial class StyleComputer
 
     private enum Side { Top, Right, Bottom, Left }
 
-    public static ComputedStyle Compute(Element element, ComputedStyle? parent, Dictionary<PropertyId, CssValue> values, StyleContext context, bool isPseudo)
+    /// <param name="cascadeOrder">The place of each cascaded value in cascade order (higher wins): decides between a flow-relative
+    /// property and the physical one it maps to; without it the flow-relative one wins.</param>
+    public static ComputedStyle Compute(Element element, ComputedStyle? parent, Dictionary<PropertyId, CssValue> values, StyleContext context, bool isPseudo,
+        IReadOnlyDictionary<PropertyId, int>? cascadeOrder = null)
     {
         var environment = context.Environment;
 
@@ -53,6 +56,7 @@ internal static partial class StyleComputer
         var columnRuleWidth = MediumBorder;
         var columnRuleCurrentColor = true;
 
+        values = ResolveFlowRelative(values, parentStyle, cascadeOrder);
         foreach (var (property, value) in values)
         {
             if (property == PropertyId.FontSize)
@@ -471,6 +475,10 @@ internal static partial class StyleComputer
                 return Enum<Direction>(value) is { } direction ? s with { Direction = direction } : s;
             case PropertyId.UnicodeBidi:
                 return Enum<UnicodeBidi>(value) is { } unicodeBidi ? s with { UnicodeBidi = unicodeBidi } : s;
+            case PropertyId.WritingMode:
+                return Enum<WritingMode>(value) is { } writingMode ? s with { WritingMode = writingMode } : s;
+            case PropertyId.TextOrientation:
+                return Enum<TextOrientation>(value) is { } textOrientation ? s with { TextOrientation = textOrientation } : s;
             case PropertyId.BackgroundColor:
                 return value switch
                 {
@@ -932,6 +940,8 @@ internal static partial class StyleComputer
         PropertyId.VerticalAlign => s with { VerticalAlign = source.VerticalAlign },
         PropertyId.Direction => s with { Direction = source.Direction },
         PropertyId.UnicodeBidi => s with { UnicodeBidi = source.UnicodeBidi },
+        PropertyId.WritingMode => s with { WritingMode = source.WritingMode },
+        PropertyId.TextOrientation => s with { TextOrientation = source.TextOrientation },
         PropertyId.BackgroundColor => s with { BackgroundColor = source.BackgroundColor },
         PropertyId.ListStyleType => s with { ListStyleType = source.ListStyleType },
         PropertyId.ListStylePosition => s with { ListStylePosition = source.ListStylePosition },
@@ -1056,6 +1066,52 @@ internal static partial class StyleComputer
         PropertyId.AnimationDelay => s with { AnimationDelay = source.AnimationDelay },
         _ => s,
     };
+
+    // The flow-relative longhands set the physical property they map to by this element's writing-mode and direction (CSS
+    // Logical Properties 1, §4), so they compute like it; of a flow-relative and a physical declaration of the same side the
+    // later in cascade order wins. Without a cascade order the flow-relative one wins.
+    private static Dictionary<PropertyId, CssValue> ResolveFlowRelative(Dictionary<PropertyId, CssValue> values, ComputedStyle parentStyle,
+        IReadOnlyDictionary<PropertyId, int>? cascadeOrder)
+    {
+        if (!values.Keys.Any(WritingModes.IsLogical))
+        {
+            return values;
+        }
+
+        var mode = !values.TryGetValue(PropertyId.WritingMode, out var modeValue) ? parentStyle.WritingMode
+            : modeValue is CssWideKeyword { Value: WideKeyword.Initial } ? WritingMode.HorizontalTb
+            : Enum<WritingMode>(modeValue) ?? parentStyle.WritingMode;
+        var direction = !values.TryGetValue(PropertyId.Direction, out var directionValue) ? parentStyle.Direction
+            : directionValue is CssWideKeyword { Value: WideKeyword.Initial } ? Direction.Ltr
+            : Enum<Direction>(directionValue) ?? parentStyle.Direction;
+        var resolved = new Dictionary<PropertyId, CssValue>(values.Count);
+        foreach (var (property, value) in values)
+        {
+            if (!WritingModes.IsLogical(property))
+            {
+                resolved[property] = value;
+            }
+        }
+
+        foreach (var (property, value) in values)
+        {
+            if (!WritingModes.IsLogical(property))
+            {
+                continue;
+            }
+
+            var physical = WritingModes.Physical(property, mode, direction);
+            if (values.ContainsKey(physical) && cascadeOrder is not null && cascadeOrder.TryGetValue(physical, out var physicalOrder)
+                && cascadeOrder.TryGetValue(property, out var logicalOrder) && physicalOrder > logicalOrder)
+            {
+                continue;
+            }
+
+            resolved[physical] = value;
+        }
+
+        return resolved;
+    }
 
     private static Side? BorderSide(PropertyId property, string part) => (property, part) switch
     {

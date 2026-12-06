@@ -409,6 +409,7 @@ internal static class SelectorMatcher
         PseudoClass.Lang => pseudo.Values is { } ranges && MatchesLang(element, ranges),
         PseudoClass.Dir => pseudo.Values is [var direction] && direction == (IsRtl(element) ? "rtl" : "ltr"),
         PseudoClass.Has => pseudo.Argument is { } relative && MatchesHas(relative, element),
+        PseudoClass.State => pseudo.Values is [var state] && element.Internals?.HasState(state) == true,
         PseudoClass.Modal => (element.State & ElementState.Modal) != 0,
         PseudoClass.PopoverOpen => (element.State & ElementState.PopoverOpen) != 0,
         _ => false,
@@ -477,7 +478,8 @@ internal static class SelectorMatcher
 
     // The elements that can be disabled: button, input, select, textarea, optgroup, option, fieldset (HTML 4.16.3).
     private static bool CanBeDisabled(Element element) =>
-        element.IsHtml && element.LocalName is "button" or "input" or "select" or "textarea" or "optgroup" or "option" or "fieldset";
+        element.IsHtml && element.LocalName is "button" or "input" or "select" or "textarea" or "optgroup" or "option" or "fieldset"
+        || FormValidation.IsFormAssociatedCustomElement(element);
 
     // :required/:optional apply to input (types with required), select and textarea.
     private static bool SupportsRequired(Element element) => element.IsHtml && (element.LocalName is "select" or "textarea"
@@ -507,9 +509,10 @@ internal static class SelectorMatcher
         FormValidation.IsTextControl(element) && element.HasAttribute("placeholder") && FormValidation.ValueOf(element).Length == 0;
 
     // Candidates for constraint validation: listed, submittable elements that are not barred (HTML 4.10.20.1).
-    private static bool IsValidationCandidate(Element element) => element.IsHtml
+    private static bool IsValidationCandidate(Element element) => (element.IsHtml
         && (element.LocalName is "select" or "textarea"
             || element.LocalName == "input" && FormValidation.InputType(element) is not ("hidden" or "reset" or "button" or "submit" or "image"))
+            || FormValidation.IsFormAssociatedCustomElement(element))
         && !FormValidation.IsDisabled(element) && !(element.HasAttribute("readonly") && element.LocalName != "select");
 
     // :in-range/:out-of-range: an input of type number or range with a min or max; null when neither applies.

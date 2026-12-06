@@ -229,6 +229,26 @@ public class Element : Node
         MarkStateStyleDirty();
     }
 
+    /// <summary>
+    /// The custom validity error message of a form control (HTML 4.10.20.3, setCustomValidity); empty for none. A message makes
+    /// the control invalid (:invalid, submission, the message bubble); a change notes a form state change.
+    /// </summary>
+    public string CustomValidityMessage
+    {
+        get => _customValidityMessage;
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            if (_customValidityMessage != value)
+            {
+                _customValidityMessage = value;
+                NoteFormStateChanged();
+            }
+        }
+    }
+
+    private string _customValidityMessage = string.Empty;
+
     /// <summary>Called by the style engine after it handled the state changes.</summary>
     public void ClearChangedState() => ChangedState = ElementState.None;
 
@@ -256,6 +276,19 @@ public class Element : Node
         ArgumentNullException.ThrowIfNull(initialValue);
         NodeDocument.VerifyAccess();
         return FormState ??= new FormControlState(this, initialValue);
+    }
+
+    /// <summary>
+    /// The state of a custom element's ElementInternals and of a form-associated custom element (#1307): null until the
+    /// script bindings create it (a form-associated definition, attachInternals).
+    /// </summary>
+    public ElementInternals? Internals { get; private set; }
+
+    /// <summary>The element's internals state, created on first use.</summary>
+    public ElementInternals GetOrCreateInternals()
+    {
+        NodeDocument.VerifyAccess();
+        return Internals ??= new ElementInternals(this);
     }
 
     public string? GetAttribute(string qualifiedName)
@@ -446,6 +479,12 @@ public class Element : Node
         if (_customElementState == CustomElementState.Custom)
         {
             NodeDocument.CustomElementReactions?.AttributeChanged(this, attribute.NamespaceUri, attribute.LocalName, oldValue, newValue);
+        }
+
+        // The form owner (id, form) and the disabled state (disabled) of form-associated custom elements may change (#1307).
+        if (attribute.NamespaceUri is null && attribute.LocalName is "id" or "form" or "disabled")
+        {
+            NodeDocument.CustomElementReactions?.FormAssociationMayHaveChanged(this);
         }
 
         if (attribute.NamespaceUri is null && IsHtml && LocalName == HtmlNames.Img && attribute.LocalName is "src" or "srcset" or "sizes")
