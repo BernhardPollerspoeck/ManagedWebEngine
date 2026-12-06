@@ -137,7 +137,7 @@ internal sealed class PagePerformance
     }
 
     /// <summary>The counters now.</summary>
-    public PerformanceCounters Counters() => new(Ms(Stopwatch.GetTimestamp()), _frames, _compositedFrames, _styleRecalcs, Ms(_styleTicks),
+    public PerformanceCounters Counters() => new(Whole(Stopwatch.GetTimestamp()), _frames, _compositedFrames, _styleRecalcs, Ms(_styleTicks),
         _layouts, Ms(_layoutTicks), Ms(_paintTicks), Ms(_rasterTicks), Ms(_scriptTicks), Ms(_taskTicks));
 
     public FramePhaseTimings LastFrame => _lastFrame;
@@ -174,10 +174,13 @@ internal sealed class PagePerformance
             _longTasks.Dequeue();
         }
 
-        _longTasks.Enqueue(new LongTask(++_lastLongTaskId, Ms(start), Ms(duration), kind, _taskScriptUrl ?? ""));
+        _longTasks.Enqueue(new LongTask(++_lastLongTaskId, Whole(start), Ms(duration), kind, _taskScriptUrl ?? ""));
     }
 
     private static long ToTicks(TimeSpan time) => time.Ticks * Stopwatch.Frequency / TimeSpan.TicksPerSecond;
 
-    private static double Ms(long ticks) => ticks * 1000d / Stopwatch.Frequency;
+    private static float Ms(long ticks) => (float)(ticks * 1000d / Stopwatch.Frequency);
+
+    // A timestamp in whole milliseconds.
+    private static long Whole(long ticks) => (long)(ticks * 1000d / Stopwatch.Frequency);
 }

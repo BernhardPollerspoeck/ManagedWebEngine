@@ -32,18 +32,18 @@ public sealed record PerformanceMetricsReported(PageId Page, long RequestId, Per
 /// ScriptMs: the page's scripts, callbacks (timers, event listeners, animation frames) and microtasks; TaskMs: the engine-thread
 /// tasks the page worked in (its scripts, parsing, host messages, its rendering update). Durations in milliseconds.
 /// </summary>
-public readonly record struct PerformanceCounters(double TimestampMs, long Frames, long CompositedFrames, long StyleRecalcs, double StyleMs,
-    long Layouts, double LayoutMs, double PaintMs, double RasterMs, double ScriptMs, double TaskMs);
+public readonly record struct PerformanceCounters(long TimestampMs, long Frames, long CompositedFrames, long StyleRecalcs, float StyleMs,
+    long Layouts, float LayoutMs, float PaintMs, float RasterMs, float ScriptMs, float TaskMs);
 
 /// <summary>The phase durations of the page's latest frame in milliseconds (style and layout since the frame before, also forced ones).</summary>
-public readonly record struct FramePhaseTimings(double StyleMs, double LayoutMs, double PaintMs, double RasterMs);
+public readonly record struct FramePhaseTimings(float StyleMs, float LayoutMs, float PaintMs, float RasterMs);
 
 /// <summary>
 /// A task of the page that took longer than 50 ms: Id increases per page, StartMs on the clock of
 /// <see cref="PerformanceCounters.TimestampMs"/>, the kind of work that took most of it and the URL of the script that ran in it
 /// (empty if none or unknown).
 /// </summary>
-public readonly record struct LongTask(long Id, double StartMs, double DurationMs, LongTaskKind Kind, string Source);
+public readonly record struct LongTask(long Id, long StartMs, float DurationMs, LongTaskKind Kind, string Source);
 
 /// <summary>What took most of a long task.</summary>
 public enum LongTaskKind : byte { Script, StyleLayout, Paint, Parse, Other }
@@ -62,4 +62,4 @@ public readonly record struct PageContentCounts(int Documents, int DomNodes, int
 /// the process's time spent paused by garbage collections, in percent (GCMemoryInfo.PauseTimePercentage).
 /// </summary>
 public readonly record struct EngineProcessMemory(long WorkingSetBytes, long PrivateBytes, long ManagedHeapBytes, long TotalAllocatedBytes,
-    int Gen0Collections, int Gen1Collections, int Gen2Collections, double GcPauseTimePercent);
+    int Gen0Collections, int Gen1Collections, int Gen2Collections, float GcPauseTimePercent);

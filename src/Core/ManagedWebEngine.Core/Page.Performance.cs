@@ -72,7 +72,7 @@ internal sealed partial class Page
     {
         using var process = Process.GetCurrentProcess();
         var gc = GC.GetGCMemoryInfo();
-        return new EngineProcessMemory(process.WorkingSet64, process.PrivateMemorySize64, gc.HeapSizeBytes, GC.GetTotalAllocatedBytes(),
-            GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2), gc.PauseTimePercentage);
+        return new EngineProcessMemory(process.WorkingSet64, process.PrivateMemorySize64, GC.GetTotalMemory(false), GC.GetTotalAllocatedBytes(),
+            GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2), (float)gc.PauseTimePercentage);
     }
 }

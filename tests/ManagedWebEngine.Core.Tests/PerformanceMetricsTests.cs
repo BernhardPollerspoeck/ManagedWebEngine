@@ -61,7 +61,7 @@ public sealed class PerformanceMetricsTests
         var second = await MetricsAsync(session, 2);
 
         // The engine renders an animation as fast as the host takes the frames: the frames it counts are those the host got.
-        var seconds = (second.Counters.TimestampMs - first.Counters.TimestampMs) / 1000;
+        var seconds = (second.Counters.TimestampMs - first.Counters.TimestampMs) / 1000d;
         var fps = (second.Counters.Frames - first.Counters.Frames) / seconds;
         Assert.InRange(fps, received / seconds * 0.9, received / seconds * 1.1 + 2);
         Assert.True(fps > 10);

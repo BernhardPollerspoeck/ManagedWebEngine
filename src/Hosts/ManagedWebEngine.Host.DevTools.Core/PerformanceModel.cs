@@ -87,7 +87,7 @@ public sealed class PerformanceModel : MetricsModel
 
         if (_previous is { } before && counters.TimestampMs > before.TimestampMs)
         {
-            var perSecond = 1000 / (counters.TimestampMs - before.TimestampMs);
+            var perSecond = 1000d / (counters.TimestampMs - before.TimestampMs);
             FramesPerSecond = (counters.Frames - before.Frames) * perSecond;
             ScriptMsPerSecond = (counters.ScriptMs - before.ScriptMs) * perSecond;
             StyleMsPerSecond = (counters.StyleMs - before.StyleMs) * perSecond;
