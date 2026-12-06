@@ -142,6 +142,14 @@ fi
 if [ -n "$gstreamer_missing" ]; then
   left_out+=(--filter-not-class "ManagedWebEngine.Contracts.Tests.Media.GStreamerMediaBackendContractTests")
 fi
+# The AOT Blazor tests (#1313) publish the template app with RunAOTCompilation, which needs the wasm-tools workload
+# (with Emscripten; installing it needs network). Where it is not installed they are left out by name, and report.md says why.
+wasm_tools_missing=""
+if ! dotnet workload list 2> /dev/null | grep -Eq '^wasm-tools[[:space:]]'; then
+  wasm_tools_missing=1
+  left_out+=(--filter-not-class "ManagedWebEngine.Host.Headless.Tests.AotBlazorTests"
+    --filter-not-class "ManagedWebEngine.Host.Headless.Tests.OutOfProcessAotBlazorTests")
+fi
 # The GPU contract tests (#1219) need a WebGPU adapter. tests/webgpu-probe.sh asks the engine (built first for that)
 # whether wgpu finds one, with a driver of the machine or with Playwright's SwiftShader; without one they are left out by
 # name, and report.md says why.
@@ -564,10 +572,10 @@ report="$results/report.md"
   if compgen -G "$results/reports/blazor-*.md" > /dev/null; then
     echo "## Blazor WebAssembly"
     echo
-    echo "The Blazor WebAssembly template app (\`tests/fixtures/BlazorSample\`, BlazorTests): seconds from the navigation to the rendered Home page and to an interactive Counter (its first click counted), on this machine."
+    echo "The Blazor WebAssembly template app (\`tests/fixtures/BlazorSample\`, BlazorTests; published with AOT compilation by AotBlazorTests, #1313): the size of the runtime's module \`dotnet.native.<hash>.wasm\` and the seconds from the navigation to the rendered Home page and to an interactive Counter (its first click counted), on this machine."
     echo
-    echo "| Engine | Home rendered | Counter interactive |"
-    echo "|---|---|---|"
+    echo "| Build | Engine | Module | Home rendered | Counter interactive |"
+    echo "|---|---|---|---|---|"
     cat "$results/reports"/blazor-*.md
     echo
   fi
@@ -638,6 +646,9 @@ report="$results/report.md"
   fi
   if [ -n "$gstreamer_missing" ]; then
     echo "Left out by name: \`GStreamerMediaBackendContractTests\` (the media backend contract against the GStreamer backend: a clip generated with \`videotestsrc\` opens, plays, seeks and ends with red frames probed, and a clip whose codec no plugin decodes reports the missing plugin with its installation page): $gstreamer_missing. The unit tests of the bus message mapping and the installation pages run, the contract runs against the test backend, and the missing-plugin hint is shown from a simulated error (\`screenshots/media/missing-plugin.png\`)."
+  fi
+  if [ -n "$wasm_tools_missing" ] && [[ " ${selected_tests[*]} " == *"ManagedWebEngine.Host.Headless.Tests.csproj"* ]]; then
+    echo "Left out by name: \`AotBlazorTests\` and \`OutOfProcessAotBlazorTests\` (#1313: the Blazor template app published with AOT compilation, \`-p:RunAOTCompilation=true\`, with the checks of BlazorTests in process and out of process): the \`wasm-tools\` workload is not installed on this machine (\`dotnet workload list\`), and the AOT publish needs it (with Emscripten). It is not in the NuGet cache and installing it needs network; the agent container's .NET SDK is read-only, so it cannot be installed there. The Linux job of \`ci/github-actions/ci.yml\` installs it and runs them. The interpreted Blazor tests run."
   fi
   if [[ " ${selected_tests[*]} " == *" $wpf_tests "* ]]; then
     echo "Left out by name: the project \`ManagedWebEngine.Host.Wpf.Tests\` (the WPF web view and sample window: control logic, input mapping with the IME, automation peers, the screenshot \`screenshots/wpf/start-page.png\`): WPF needs Windows. It is built here (\`EnableWindowsTargeting\`) but its tests run only in the Windows job of \`ci/github-actions/ci.yml\`."
