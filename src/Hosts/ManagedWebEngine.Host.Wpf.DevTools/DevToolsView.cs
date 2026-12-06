@@ -12,10 +12,11 @@ namespace ManagedWebEngine.Host.Wpf.DevTools;
 
 /// <summary>
 /// The F12 inspector: the DOM tree of a page and the matched rules, box model and computed style of the selected element
-/// (Elements tab), the page's console with an input line (Console tab), its requests (Network tab) and the JavaScript debugger
-/// (Sources tab), a view over the framework-neutral <see cref="DevToolsInspector"/>. It talks to the engine only through the
-/// host messages: it sends on <see cref="Connection"/>, and the host passes the engine's messages of the page to
-/// <see cref="HandleMessage"/> (the connection has one reader, usually the web view, which forwards them).
+/// (Elements tab), the page's console with an input line (Console tab), its requests (Network tab), the JavaScript debugger
+/// (Sources tab), its live performance figures and long tasks (Performance tab) and its memory (Memory tab), a view over the
+/// framework-neutral <see cref="DevToolsInspector"/>. It talks to the engine only through the host messages: it sends on
+/// <see cref="Connection"/>, and the host passes the engine's messages of the page to <see cref="HandleMessage"/> (the connection
+/// has one reader, usually the web view, which forwards them).
 /// </summary>
 public sealed partial class DevToolsView : UserControl
 {
@@ -84,6 +85,17 @@ public sealed partial class DevToolsView : UserControl
         _tabs.Items.Add(new TabItem { Header = "Console", Content = CreateConsole() });
         _tabs.Items.Add(new TabItem { Header = "Network", Content = CreateNetwork() });
         _tabs.Items.Add(new TabItem { Header = "Sources", Content = CreateSources() });
+        var performanceTab = new TabItem { Header = "Performance", Content = CreatePerformance() };
+        var memoryTab = new TabItem { Header = "Memory", Content = CreateMemory() };
+        _tabs.Items.Add(performanceTab);
+        _tabs.Items.Add(memoryTab);
+        // The figures are asked for only while their tab is selected. The lists and boxes inside the tabs raise
+        // SelectionChanged too; setting IsActive again to the same value changes nothing.
+        _tabs.SelectionChanged += (_, _) =>
+        {
+            _inspector.Performance.IsActive = _tabs.SelectedItem == performanceTab;
+            _inspector.Memory.IsActive = _tabs.SelectedItem == memoryTab;
+        };
         _tabs.SelectedIndex = 0;
         Content = _tabs;
         ShowStyles();

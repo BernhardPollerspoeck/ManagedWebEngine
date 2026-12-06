@@ -130,7 +130,7 @@ public sealed class MetricsModelTests : IAsyncDisposable
             model.ProcessFigures.Select(f => (f.Name, f.Value)));
         Assert.Equal(
             [("Documents", "2"), ("DOM nodes", "12,345"), ("Event listeners", "70"), ("Workers", "1"), ("Decoded images", "3 (1.2 MB)"),
-             ("Canvas surfaces", "1 (unknown)")],
+             ("Canvas surfaces", "1 (–)")],
             model.PageFigures.Select(f => (f.Name, f.Value)));
     }
 
