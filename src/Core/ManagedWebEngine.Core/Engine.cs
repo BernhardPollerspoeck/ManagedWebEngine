@@ -31,6 +31,9 @@ internal sealed class Engine : IAsyncDisposable
     // The script dialogs of every page, answered from the host's thread while the engine thread waits (Page.Dialogs.cs).
     private readonly System.Collections.Concurrent.ConcurrentDictionary<PageId, Page.ScriptDialogHost> _dialogHosts = [];
 
+    // The network logs of every page, reached from the host's thread with the answers to paused requests (NetworkLog.Resolve).
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<PageId, NetworkLog> _networkLogs = [];
+
     public Engine(EngineServices services, InProcessConnection connection)
     {
         Services = services;
@@ -57,6 +60,17 @@ internal sealed class Engine : IAsyncDisposable
 
         if (_dialogHosts.TryGetValue(message.Page, out var dialogHost) && dialogHost.TryDeliver(message))
         {
+            return;
+        }
+
+        // The answer to a paused request goes straight to its page's network log: the engine thread may wait on the load.
+        if (message is ResolvePausedRequest answer)
+        {
+            if (_networkLogs.TryGetValue(answer.Page, out var log))
+            {
+                log.Resolve(answer);
+            }
+
             return;
         }
 
@@ -101,6 +115,7 @@ internal sealed class Engine : IAsyncDisposable
                 created.Windows = _windows;
                 created.Window = _windows.Attach(created, create.Opener, create.OpenerRequest);
                 _dialogHosts[create.Page] = created.ScriptDialogs;
+                _networkLogs[create.Page] = created.Network;
                 _connection.Publish(new PageCreated(create.Page));
                 break;
 
@@ -108,6 +123,8 @@ internal sealed class Engine : IAsyncDisposable
                 _debugHosts.TryRemove(close.Page, out _);
                 _windows.Detach(closed.Window);
                 _dialogHosts.TryRemove(close.Page, out _);
+                _networkLogs.TryRemove(close.Page, out _);
+                closed.Network.Intercepting = false;
                 closed.Dispose();
                 break;
 
@@ -268,6 +285,18 @@ internal sealed class Engine : IAsyncDisposable
 
             case SetNetworkEnabled network when _pages.TryGetValue(network.Page, out var page):
                 page.Network.Enabled = network.Enabled;
+                break;
+
+            case SetRequestInterception interception when _pages.TryGetValue(interception.Page, out var page):
+                page.Network.Intercepting = interception.Enabled;
+                break;
+
+            case SetExtraRequestHeaders headers when _pages.TryGetValue(headers.Page, out var page):
+                page.Network.ExtraHeaders = headers.Headers;
+                break;
+
+            case SetCacheDisabled cache when _pages.TryGetValue(cache.Page, out var page):
+                page.Network.CacheDisabled = cache.Disabled;
                 break;
 
             case GetResponseBody request when _pages.TryGetValue(request.Page, out var page):

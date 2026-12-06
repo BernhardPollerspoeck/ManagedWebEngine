@@ -204,9 +204,17 @@ internal sealed class CdpBrowser : IAsyncDisposable
         }
         finally
         {
+            List<CdpTarget> released;
             lock (Gate)
             {
                 _clients.Remove(client);
+                released = [.. client.InterceptedTargets().Where(target => !_clients.Any(other => other.Intercepts(target)))];
+            }
+
+            // A client that goes away while it intercepts would leave the page's requests waiting: they continue, as in Chrome.
+            foreach (var target in released)
+            {
+                await target.Network.SetInterceptionAsync(null, false).ConfigureAwait(false);
             }
         }
     }
