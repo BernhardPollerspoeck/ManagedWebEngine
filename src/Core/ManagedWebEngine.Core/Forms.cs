@@ -57,23 +57,16 @@ internal static class Forms
 
     public static IEnumerable<Element> Descendants(Node root) => FormValidation.Descendants(root);
 
-    /// <summary>The listed elements (input, select, textarea, button) whose form owner is <paramref name="form"/>, in tree order.</summary>
+    /// <summary>
+    /// The listed elements (input, select, textarea, button and form-associated custom elements, #1307) whose form owner is
+    /// <paramref name="form"/>, in tree order.
+    /// </summary>
     public static List<Element> Controls(Element form) =>
-        [.. Descendants(form.NodeDocument).Where(e => e.IsHtml && ListedNames.Contains(e.LocalName) && FormOwner(e) == form)];
+        [.. Descendants(form.NodeDocument).Where(e => (e.IsHtml && ListedNames.Contains(e.LocalName)
+            || FormValidation.IsFormAssociatedCustomElement(e)) && FormOwner(e) == form)];
 
-    /// <summary>The control a label labels (HTML 4.10.4): the element its for attribute names, else its first labelable descendant.</summary>
-    public static Element? LabeledControl(Element label)
-    {
-        if (label.GetAttribute("for") is { } id)
-        {
-            return FindById(label.NodeDocument, id) is { } target && IsLabelable(target) ? target : null;
-        }
-
-        return Descendants(label).FirstOrDefault(IsLabelable);
-    }
-
-    private static bool IsLabelable(Element element) => element.IsHtml
-        && (element.LocalName is "select" or "textarea" or "button" || element.LocalName == "input" && InputType(element) != "hidden");
+    /// <summary>The control a label labels (HTML 4.10.4), see <see cref="FormValidation.LabeledControl"/>.</summary>
+    public static Element? LabeledControl(Element label) => FormValidation.LabeledControl(label);
 
     /// <summary>The checkbox's or radio button's state, created on first use (checkedness from the checked attribute).</summary>
     public static FormControlState StateOf(Element control) =>
@@ -214,7 +207,12 @@ internal static class Forms
     {
         foreach (var control in Controls(form))
         {
-            if (TextFields.IsTextControl(control))
+            if (FormValidation.IsFormAssociatedCustomElement(control))
+            {
+                // A form-associated custom element resets itself in its formResetCallback (#1307).
+                control.NodeDocument.CustomElementReactions?.FormReset(control);
+            }
+            else if (TextFields.IsTextControl(control))
             {
                 TextFields.StateOf(control).Reset(TextFields.IsMultiline(control)
                     ? (control.TextContent ?? string.Empty).Replace("\r\n", "\n").Replace('\r', '\n')
@@ -268,6 +266,18 @@ internal static class Forms
         var entries = new List<(string, string, SelectedFile?)>();
         foreach (var control in Controls(form))
         {
+            // A form-associated custom element (#1307): the entries of its FormData value, or its string or file under its
+            // name; a disabled one adds none.
+            if (FormValidation.IsFormAssociatedCustomElement(control))
+            {
+                if (!IsDisabled(control))
+                {
+                    entries.AddRange(control.Internals!.Entries().Select(e => (e.Name, e.Value, e.File)));
+                }
+
+                continue;
+            }
+
             var name = control.GetAttribute("name");
             if (string.IsNullOrEmpty(name) || IsDisabled(control))
             {

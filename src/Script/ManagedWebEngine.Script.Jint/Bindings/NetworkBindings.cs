@@ -66,6 +66,8 @@ internal sealed class NetworkBindings
         }));
         native.Set("inputFiles", Function("inputFiles", InputFiles));
         native.Set("setInputFiles", Function("setInputFiles", SetInputFiles));
+        native.Set("setFormValue", Function("setFormValue", SetFormValue));
+        native.Set("formAssociatedEntries", Function("formAssociatedEntries", FormAssociatedEntries));
         var install = engine.Evaluate(Prepared);
         engine.Call(install, native);
     }
@@ -367,6 +369,72 @@ internal sealed class NetworkBindings
 
         input.GetOrCreateFormState(string.Empty).Files = files;
         return JsValue.Undefined;
+    }
+
+    /// <summary>
+    /// setFormValue(internals, value, state) of ElementInternals (#1307): each of value and state is null, a string, ['file',
+    /// [name, type, lastModified, bytes]] or ['entries', [[name, string or [name, type, lastModified, bytes]], ...]].
+    /// </summary>
+    private JsValue SetFormValue(JsValue thisValue, JsValue[] args)
+    {
+        if (args.Length < 3 || args[0] is not InternalsWrapper internals)
+        {
+            throw new JavaScriptException(_engine.Intrinsics.TypeError, "Illegal invocation");
+        }
+
+        internals.Bindings.SetFormValue(internals, ToFormValue(args[1]), ToFormValue(args[2]));
+        return JsValue.Undefined;
+    }
+
+    private static Dom.FormValue? ToFormValue(JsValue value)
+    {
+        if (value.IsNull() || value.IsUndefined())
+        {
+            return null;
+        }
+
+        if (value is not JsArray tagged)
+        {
+            return new Dom.FormValue(TypeConverter.ToString(value), null, null);
+        }
+
+        if (TypeConverter.ToString(tagged[0]) == "file")
+        {
+            return new Dom.FormValue(null, ToSelectedFile((JsArray)tagged[1]), null);
+        }
+
+        var entries = new List<Dom.FormEntry>();
+        foreach (var item in (JsArray)tagged[1])
+        {
+            var entry = (JsArray)item;
+            var name = TypeConverter.ToString(entry[0]);
+            entries.Add(entry[1] is JsArray fileTuple
+                ? new Dom.FormEntry(name, TypeConverter.ToString(fileTuple[0]), ToSelectedFile(fileTuple))
+                : new Dom.FormEntry(name, TypeConverter.ToString(entry[1]), null));
+        }
+
+        return new Dom.FormValue(null, null, entries);
+    }
+
+    private static Dom.SelectedFile ToSelectedFile(JsArray file) =>
+        new(TypeConverter.ToString(file[0]), TypeConverter.ToString(file[1]), (long)TypeConverter.ToNumber(file[2]),
+            FromBinary(TypeConverter.ToString(file[3])));
+
+    /// <summary>
+    /// formAssociatedEntries(element): null for an element that is no form-associated custom element, else the entries it adds
+    /// to new FormData(form), each [name, string] or [name, [name, type, lastModified, bytes]] (#1307).
+    /// </summary>
+    private JsValue FormAssociatedEntries(JsValue thisValue, JsValue[] args)
+    {
+        if (args.Length == 0 || args[0] is not NodeWrapper { Node: Dom.Element element }
+            || DomBindings.FormAssociatedEntries(element) is not { } entries)
+        {
+            return JsValue.Null;
+        }
+
+        return new JsArray(_engine, [.. entries.Select(entry => (JsValue)new JsArray(_engine, [entry.Name, entry.File is { } file
+            ? new JsArray(_engine, [file.Name, file.Type, file.LastModified, Binary(file.Bytes)])
+            : new JsString(entry.Value)]))]);
     }
 
     private static string Binary(byte[] bytes) => Encoding.Latin1.GetString(bytes);
@@ -720,7 +788,15 @@ internal sealed class NetworkBindings
               const list = [];
               if (form !== undefined) {
                 if (!form || form.localName !== 'form') throw new TypeError("Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.");
-                for (const control of form.querySelectorAll('input, select, textarea')) {
+                // The form's listed elements in tree order, those outside it with a form attribute included (#1307).
+                for (const control of Array.from(form.elements)) {
+                  // A form-associated custom element (#1307): the entries of its setFormValue value.
+                  const custom = native.formAssociatedEntries(control);
+                  if (custom !== null) {
+                    for (const [n, v] of custom) list.push([n, Array.isArray(v) ? fileFromTuple(v) : v]);
+                    continue;
+                  }
+                  if (control.localName !== 'input' && control.localName !== 'select' && control.localName !== 'textarea') continue;
                   const name = control.getAttribute('name');
                   const type = (control.getAttribute('type') || '').toLowerCase();
                   if (!name || control.hasAttribute('disabled') || control.closest('fieldset[disabled]')) continue;
@@ -762,6 +838,26 @@ internal sealed class NetworkBindings
             keys() { return iterate(S(this).list, 'keys'); }
             values() { return iterate(S(this).list, 'values'); }
             [Symbol.iterator]() { return this.entries(); }
+          }
+          // setFormValue of ElementInternals (#1307): a File or a FormData goes to the engine as plain data, anything else as
+          // a string; null and undefined submit nothing. Without a state the value is the state.
+          const fileTuple = (file) => [file.name, file.type, file.lastModified, bytesToBin(blobBytes.get(file))];
+          const fileFromTuple = ([name, type, lastModified, bin]) => new File([binToBytes(bin)], name, { type, lastModified });
+          const formValue = (value) => {
+            if (value === null || value === undefined) return null;
+            if (value instanceof File) return ['file', fileTuple(value)];
+            if (value instanceof FormData) return ['entries', S(value).list.map(([n, v]) => [n, v instanceof File ? fileTuple(v) : v])];
+            return String(value);
+          };
+          if (typeof g.ElementInternals === 'function') {
+            Object.defineProperty(g.ElementInternals.prototype, 'setFormValue', {
+              value: function setFormValue(value, state = undefined) {
+                if (arguments.length < 1) throw new TypeError("Failed to execute 'setFormValue' on 'ElementInternals': 1 argument required, but only 0 present.");
+                const converted = formValue(value);
+                native.setFormValue(this, converted, arguments.length > 1 && state !== undefined ? formValue(state) : converted);
+              },
+              writable: true, enumerable: true, configurable: true,
+            });
           }
           function multipart(formData) {
             const boundary = '----ManagedWebEngineFormBoundary' + Math.random().toString(36).slice(2, 14);

@@ -850,12 +850,15 @@ internal sealed partial class Page
                 UserChanged(control);
             }
 
-            var state = TextFields.IsTextControl(invalid) ? TextFields.StateOf(invalid)
+            // A form-associated custom element (#1307) shows its message and gets the focus at its validation anchor, if any.
+            var custom = FormValidation.IsFormAssociatedCustomElement(invalid);
+            var state = custom ? invalid.GetOrCreateFormState(string.Empty)
+                : TextFields.IsTextControl(invalid) ? TextFields.StateOf(invalid)
                 : Forms.IsSelect(invalid) ? Forms.SelectStateOf(invalid)
                 : Forms.StateOf(invalid);
             state.ValidationMessage = message;
             _invalidShown = invalid;
-            context.Input.FocusElement(invalid, visible: true);
+            context.Input.FocusElement(custom ? invalid.Internals!.ValidationAnchor ?? invalid : invalid, visible: true);
             UpdateCaret();
             return;
         }

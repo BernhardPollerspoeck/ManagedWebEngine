@@ -662,9 +662,14 @@ public abstract partial class Node : EventTarget
             _document.LinkChanged?.Invoke(insertedLink);
         }
 
-        if (_document.CustomElementReactions is { } reactions && IsConnected)
+        if (_document.CustomElementReactions is { } reactions)
         {
-            reactions.Connected(node);
+            if (IsConnected)
+            {
+                reactions.Connected(node);
+            }
+
+            reactions.FormAssociationMayHaveChanged(node);
         }
     }
 
@@ -724,9 +729,14 @@ public abstract partial class Node : EventTarget
             }
         }
 
-        if (wasConnected && _document.CustomElementReactions is { } reactions)
+        if (_document.CustomElementReactions is { } reactions)
         {
-            reactions.Disconnected(child);
+            if (wasConnected)
+            {
+                reactions.Disconnected(child);
+            }
+
+            reactions.FormAssociationMayHaveChanged(child);
         }
     }
 
