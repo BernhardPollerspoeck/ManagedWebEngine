@@ -19,8 +19,8 @@ public sealed class WebViewCore
 
     private readonly NavigationHistory _history = new();
     private readonly Dictionary<DownloadId, WebViewDownload> _downloads = [];
-    // The running PrintToPdfAsync calls by request id (#1301).
-    private readonly Dictionary<long, (Stream Output, TaskCompletionSource<int> Done)> _prints = [];
+    // The running PrintToPdfAsync calls (#1301) and the system print dialog's raster prints (#1304) by request id.
+    private readonly Dictionary<long, (Stream? Output, Action<PrintBand>? Bands, TaskCompletionSource<int> Done)> _prints = [];
     private long _lastPrintRequest;
     private (NavigationId Navigation, NavigationHistory.Snapshot History, string? Source)? _beforeNavigation;
     private SynchronizationContext? _context;
@@ -205,8 +205,8 @@ public sealed class WebViewCore
     public event EventHandler<WebViewDownloadEventArgs>? DownloadCompleted;
 
     /// <summary>
-    /// The page's script called window.print() (#1301): the host may print it, e.g. with <see cref="PrintToPdfAsync"/> after
-    /// asking where to save; without a handler nothing happens.
+    /// The page's script called window.print() (#1301): the host may print it, e.g. with <see cref="PrintAsync"/> (the system
+    /// print dialog, #1304) or with <see cref="PrintToPdfAsync"/> after asking where to save; without a handler nothing happens.
     /// </summary>
     public event EventHandler? PrintRequested;
 
@@ -564,7 +564,46 @@ public sealed class WebViewCore
     public Task<int> PrintToPdfAsync(Stream output, PdfPrintOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(output);
-        options ??= new PdfPrintOptions();
+        return StartPrint(output, null, options ?? new PdfPrintOptions(), 0);
+    }
+
+    /// <summary>
+    /// Prints the page through the operating system's print dialog (#1304): the person picks the printer, copies, pages and
+    /// the printer's settings, and the page is printed with the same print layout and pagination as
+    /// <see cref="PrintToPdfAsync"/> on the paper and orientation chosen there. On Windows the dialog is PrintDlgEx and the
+    /// pages go to the printer through GDI at its resolution; on Linux it is xdg-desktop-portal's Print portal, which gets the
+    /// PDF. Call it on the UI thread; <see cref="SystemPrintOptions.OwnerWindow"/> owns the dialog (the wrappers fill it in).
+    /// Returns <see cref="SystemPrintResult.NotAvailable"/> without a dialog (no portal, no printer, another system), so the
+    /// host can offer printing to PDF instead. Fails with <see cref="InvalidOperationException"/> when the page cannot be
+    /// printed (no page yet, crashed) or the printer fails.
+    /// </summary>
+    public Task<SystemPrintResult> PrintAsync(SystemPrintOptions? options = null)
+    {
+        options ??= new SystemPrintOptions();
+        if (!IsPageCreated || IsCrashed || _connection is null)
+        {
+            return Task.FromException<SystemPrintResult>(new InvalidOperationException("The page cannot be printed: it does not exist or crashed."));
+        }
+
+        if (OperatingSystem.IsWindows())
+        {
+            return Printing.WindowsPrinter.PrintAsync(this, options);
+        }
+
+        return OperatingSystem.IsLinux()
+            ? Printing.PortalPrinter.PrintAsync(this, options, Environment.GetEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS"))
+            : Task.FromResult(SystemPrintResult.NotAvailable);
+    }
+
+    /// <summary>
+    /// Prints the page as <see cref="PrintToPdfAsync"/> does, but hands each page to <paramref name="bands"/> as pixels at
+    /// <paramref name="rasterScale"/> device pixels per CSS px, band by band on the core's context (#1304, GDI printing).
+    /// </summary>
+    internal Task<int> PrintToRasterAsync(PdfPrintOptions options, float rasterScale, Action<PrintBand> bands) =>
+        StartPrint(null, bands, options, rasterScale);
+
+    private Task<int> StartPrint(Stream? output, Action<PrintBand>? bands, PdfPrintOptions options, float rasterScale)
+    {
         if (!IsPageCreated || IsCrashed || _connection is null)
         {
             return Task.FromException<int>(new InvalidOperationException("The page cannot be printed: it does not exist or crashed."));
@@ -573,12 +612,12 @@ public sealed class WebViewCore
         const double PxPerMm = 96 / 25.4;
         var done = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         var id = ++_lastPrintRequest;
-        _prints[id] = (output, done);
+        _prints[id] = (output, bands, done);
         var margins = options.Margins;
         Send(new PrintToPdf(_page, id, (float)(options.PaperSize.WidthMm * PxPerMm), (float)(options.PaperSize.HeightMm * PxPerMm),
             options.Orientation == PdfOrientation.Landscape, (float?)(margins?.TopMm * PxPerMm), (float?)(margins?.RightMm * PxPerMm),
             (float?)(margins?.BottomMm * PxPerMm), (float?)(margins?.LeftMm * PxPerMm), (float)options.Scale, options.PrintBackground,
-            options.PageRanges));
+            options.PageRanges) { RasterScale = rasterScale });
         return done.Task;
     }
 
@@ -773,15 +812,29 @@ public sealed class WebViewCore
                 PrintRequested?.Invoke(this, EventArgs.Empty);
                 break;
 
-            case PrintData data when _prints.TryGetValue(data.RequestId, out var printing):
+            case PrintData data when _prints.TryGetValue(data.RequestId, out var printing) && printing.Output is { } output:
                 try
                 {
-                    await printing.Output.WriteAsync(data.Chunk);
+                    await output.WriteAsync(data.Chunk);
                 }
                 catch (Exception exception) when (exception is IOException or ObjectDisposedException or NotSupportedException)
                 {
                     _prints.Remove(data.RequestId);
                     printing.Done.TrySetException(exception);
+                }
+
+                break;
+
+            case PrintBand band when _prints.TryGetValue(band.RequestId, out var rastering) && rastering.Bands is { } bands:
+                try
+                {
+                    bands(band);
+                }
+                catch (Exception exception)
+                {
+                    // The printer failed (e.g. GDI refused a page): the rest of the bands of this print are dropped.
+                    _prints.Remove(band.RequestId);
+                    rastering.Done.TrySetException(exception);
                 }
 
                 break;
@@ -1084,7 +1137,7 @@ public sealed class WebViewCore
             case PageCrashed crashed:
                 // A crashed page asks nothing any more: a waiting close may go on, a running print fails.
                 CompleteCloseRequest();
-                foreach (var (_, (_, done)) in _prints)
+                foreach (var (_, (_, _, done)) in _prints)
                 {
                     done.TrySetException(new InvalidOperationException(crashed.Message));
                 }

@@ -46,7 +46,7 @@ public static class IpcSerializer
         typeof(DebuggerScriptParsed), typeof(DebuggerPaused), typeof(DebuggerResumed), typeof(JavaScriptDialogRequested),
         typeof(CloseAllowed), typeof(CloseCancelled), typeof(FindResult),
         typeof(DownloadStarted), typeof(DownloadData), typeof(DownloadFinished), typeof(ContextMenuRequested), typeof(AuthenticationRequested),
-        typeof(PrintData), typeof(PrintFinished), typeof(PrintRequested),
+        typeof(PrintData), typeof(PrintBand), typeof(PrintFinished), typeof(PrintRequested),
     ];
 
     private static readonly JsonSerializerOptions Options = new()
@@ -125,6 +125,7 @@ public static class IpcSerializer
 [JsonSerializable(typeof(SerializeDocument))]
 [JsonSerializable(typeof(PrintToPdf))]
 [JsonSerializable(typeof(PrintData))]
+[JsonSerializable(typeof(PrintBand))]
 [JsonSerializable(typeof(PrintFinished))]
 [JsonSerializable(typeof(PrintRequested))]
 [JsonSerializable(typeof(EvaluateScript))]
