@@ -174,7 +174,7 @@ Snapshot of the committed baselines as of 2026-12-06:
 | Suite | Passed | Runs in |
 |---|---|---|
 | [html5lib tree construction](tests/data/html5lib-tests) | **1704 of 1784** (95.5 %) | every run |
-| [WPT reftests](tests/data/wpt) (`css/`: CSS2, backgrounds, flexbox, grid, text decoration, transforms, values, nesting, container queries, masking, multi-column; the reftests of `dom/` and `html/dom`, scripts included; the inline SVG reftests of `svg/`) | **4550 of 11209** (40.6 %) | only the WPT folders a change touches; all with `--wpt-all` (nightly) |
+| [WPT reftests](tests/data/wpt) (`css/`: CSS2, backgrounds, flexbox, grid, text decoration, transforms, values, nesting, container queries, masking, multi-column; the reftests of `dom/` and `html/dom`, scripts included; the inline SVG reftests of `svg/`) | **4572 of 11209** (40.8 %) | only the WPT folders a change touches; all with `--wpt-all` (nightly) |
 | [WPT testharness.js](tests/data/wpt), `dom/events` (its `.any.js` and `.window.js` tests included) | **209 of 741** subtests (28.2 %) | only the WPT folders a change touches; all with `--wpt-all` (nightly) |
 | [WPT testharness.js](tests/data/wpt), every vendored page, incl. the `.any.js` and `.window.js` tests of DOM, HTML DOM, IndexedDB, URL, Encoding, WebCrypto, structured clone, BroadcastChannel, EventSource, WebAssembly (`wasm/jsapi`, `wasm/webapi`), the Clear Key pages of `encrypted-media`, blob URLs (`FileAPI/url`), downloads (`html/semantics/links/downloading-resources`) and the File API (`FileAPI`) | **14052 of 51834** subtests (27.1 %) | nightly only |
 | [test262](tests/data/test262) (`language` and `built-ins`) | **44859 of 46373** (96.7 %) | nightly only |
