@@ -103,6 +103,9 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   so missing here: `/resources/WebIDLParser.js` (served by the WPT server, used by `css/css-shadow/idlharness.html`) and
   `shadow-dom/focus/resources/shadow-dom.js` (a wrong path in `shadow-dom/focus/focus-method-with-delegatesFocus.html`).
   Many `shadow-dom/` pages need `testdriver.js` (user input) to pass.
+  The CSS Shadow Parts tests (#1306, `::part()` and `exportparts`), which upstream moved from `css/css-shadow-parts/` to
+  `css/css-shadow/part/` (`css/css-shadow-parts/` no longer exists at this commit), came with this selection already: all
+  of `css/css-shadow/part/` upstream is here except its `META.yml`.
 - Custom elements (#1244), at the same commit: `custom-elements/` with all its testharness.js pages, reftests and
   non-test files, and the files they name outside it (`/common/gc.js`, `/common/object-association.js`,
   `/html/semantics/forms/form-submission-0/resources/targetted-form.js`, `/images/green-2x2.png`). Left out as above:

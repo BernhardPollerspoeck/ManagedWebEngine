@@ -19,15 +19,17 @@ public sealed class AngleSharpHtmlParser : IHtmlParser
         var text = sniffed.Encoding.GetString(bytes[sniffed.BomLength..]);
 
         var errors = new List<HtmlParseError>();
-        var parser = CreateParser(options, options.CollectErrors ? errors : null);
+        var shadowRoots = new DeclarativeShadowRoots();
+        var parser = CreateParser(options, options.CollectErrors ? errors : null, shadowRoots);
         using var source = parser.ParseDocument(text);
+        shadowRoots.Match(source);
 
         var document = new Document(options.DocumentUrl)
         {
             CharacterSet = sniffed.Name,
             Mode = ToDocumentMode(source),
         };
-        DomConverter.CopyChildren(source, document);
+        DomConverter.CopyChildren(source, document, shadowRoots);
 
         return new HtmlParseResult(document, sniffed.Name, sniffed.Confidence) { Errors = errors };
     }
@@ -37,7 +39,7 @@ public sealed class AngleSharpHtmlParser : IHtmlParser
         ArgumentNullException.ThrowIfNull(markup);
         ArgumentNullException.ThrowIfNull(context);
 
-        var parser = CreateParser(options, null);
+        var parser = CreateParser(options, null, null);
         using var scratch = parser.ParseDocument(string.Empty);
         if (scratch is IConstructableDocument constructable)
         {
@@ -56,9 +58,10 @@ public sealed class AngleSharpHtmlParser : IHtmlParser
 
         var document = context.NodeDocument;
         var holder = document.CreateDocumentFragment();
+        var shadowRoots = new DeclarativeShadowRoots { FromTemplates = options.AllowDeclarativeShadowRoots };
         foreach (var node in parsed)
         {
-            DomConverter.CopyNode(node, holder, document);
+            DomConverter.CopyNode(node, holder, document, shadowRoots);
         }
 
         var result = new List<Node>(holder.ChildNodes.Count);
@@ -70,9 +73,14 @@ public sealed class AngleSharpHtmlParser : IHtmlParser
         return result;
     }
 
-    private static HtmlParser CreateParser(in HtmlParseOptions options, List<HtmlParseError>? errors)
+    private static HtmlParser CreateParser(in HtmlParseOptions options, List<HtmlParseError>? errors, DeclarativeShadowRoots? shadowRoots)
     {
-        var parser = new HtmlParser(new HtmlParserOptions { IsScripting = options.ScriptingEnabled, IsKeepingSourceReferences = true });
+        var parser = new HtmlParser(new HtmlParserOptions
+        {
+            IsScripting = options.ScriptingEnabled,
+            IsKeepingSourceReferences = true,
+            OnCreated = shadowRoots is null ? null : (element, _) => shadowRoots.Created(element),
+        });
         if (errors is not null)
         {
             parser.Error += (_, e) =>

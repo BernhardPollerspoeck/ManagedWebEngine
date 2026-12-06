@@ -262,6 +262,25 @@ public sealed class DomBindingTests
     }
 
     [Fact]
+    public void Part_is_a_live_DOMTokenList_of_the_part_attribute()
+    {
+        var (log, _) = Run("""
+            const main = document.getElementById('main');
+            const list = main.part;
+            log(list.length, list.value === '', list === main.part, main.hasAttribute('part'));
+            list.add('label', 'icon');
+            log(main.getAttribute('part'), list.contains('icon'), list.contains('box'), main.className);
+            main.part = 'a b a';
+            log(list.length, [...list].join('|'), String(list), list.toggle('b'), main.getAttribute('part'));
+            list.replace('a', 'c');
+            main.setAttribute('part', main.getAttribute('part') + ' d');
+            log(list.length, list.item(1));
+            """);
+
+        Assert.Equal(["0 true true false", "label icon true false box wide", "2 a|b a b a false a", "2 d"], log);
+    }
+
+    [Fact]
     public void Selector_queries_matches_and_closest_use_the_style_engine()
     {
         var (log, _) = Run("""

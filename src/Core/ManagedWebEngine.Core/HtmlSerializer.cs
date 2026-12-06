@@ -28,7 +28,7 @@ internal static class HtmlSerializer
         }
         else
         {
-            AppendNode(builder, node);
+            AppendNode(builder, node, null);
         }
 
         return builder.ToString();
@@ -42,21 +42,40 @@ internal static class HtmlSerializer
         return builder.ToString();
     }
 
-    private static void AppendChildren(StringBuilder builder, Node parent)
+    /// <summary>
+    /// <c>getHTML</c> (HTML "serializing HTML fragments" with shadow roots): the children of the node, a shadow host's
+    /// shadow root as a <c>&lt;template shadowrootmode&gt;</c> before its children when it is serializable and
+    /// <paramref name="serializableShadowRoots"/> is set, or when it is one of <paramref name="shadowRoots"/>.
+    /// </summary>
+    public static string SerializeChildren(Node node, bool serializableShadowRoots, IReadOnlyCollection<ShadowRoot> shadowRoots)
+    {
+        var builder = new StringBuilder();
+        var options = new ShadowRootOptions(serializableShadowRoots, shadowRoots);
+        // The node's own shadow root comes first, as for every host below it.
+        if (node is Element element)
+        {
+            AppendShadowRoot(builder, element, options);
+        }
+
+        AppendChildren(builder, node, options);
+        return builder.ToString();
+    }
+
+    private static void AppendChildren(StringBuilder builder, Node parent, ShadowRootOptions? shadowRoots = null)
     {
         var children = parent is TemplateElement template ? template.Content : parent;
         for (var child = children.FirstChild; child is not null; child = child.NextSibling)
         {
-            AppendNode(builder, child);
+            AppendNode(builder, child, shadowRoots);
         }
     }
 
-    private static void AppendNode(StringBuilder builder, Node node)
+    private static void AppendNode(StringBuilder builder, Node node, ShadowRootOptions? shadowRoots)
     {
         switch (node)
         {
             case Element element:
-                AppendElement(builder, element);
+                AppendElement(builder, element, shadowRoots);
                 break;
 
             case Comment comment:
@@ -86,7 +105,7 @@ internal static class HtmlSerializer
         }
     }
 
-    private static void AppendElement(StringBuilder builder, Element element)
+    private static void AppendElement(StringBuilder builder, Element element, ShadowRootOptions? shadowRoots)
     {
         var name = IsHtmlSvgOrMathMl(element) || element.Prefix is null ? element.LocalName : element.Prefix + ":" + element.LocalName;
         builder.Append('<').Append(name);
@@ -103,9 +122,41 @@ internal static class HtmlSerializer
             return;
         }
 
-        AppendChildren(builder, element);
+        AppendShadowRoot(builder, element, shadowRoots);
+        AppendChildren(builder, element, shadowRoots);
         builder.Append("</").Append(name).Append('>');
     }
+
+    // A shadow host's shadow root as a <template shadowrootmode> when it is serializable and serializableShadowRoots is set, or
+    // when it is one of the named shadow roots.
+    private static void AppendShadowRoot(StringBuilder builder, Element element, ShadowRootOptions? shadowRoots)
+    {
+        if (shadowRoots is { } options && element.ShadowRoot is { } root
+            && ((options.Serializable && root.Serializable) || options.Roots.Contains(root)))
+        {
+            builder.Append("<template shadowrootmode=\"").Append(root.Mode == ShadowRootMode.Open ? "open" : "closed").Append('"');
+            if (root.DelegatesFocus)
+            {
+                builder.Append(" shadowrootdelegatesfocus=\"\"");
+            }
+
+            if (root.Serializable)
+            {
+                builder.Append(" shadowrootserializable=\"\"");
+            }
+
+            if (root.Clonable)
+            {
+                builder.Append(" shadowrootclonable=\"\"");
+            }
+
+            builder.Append('>');
+            AppendChildren(builder, root, shadowRoots);
+            builder.Append("</template>");
+        }
+    }
+
+    private readonly record struct ShadowRootOptions(bool Serializable, IReadOnlyCollection<ShadowRoot> Roots);
 
     private static bool IsHtmlSvgOrMathMl(Element element) =>
         element.NamespaceUri is Namespaces.Html or Namespaces.Svg or Namespaces.MathML;

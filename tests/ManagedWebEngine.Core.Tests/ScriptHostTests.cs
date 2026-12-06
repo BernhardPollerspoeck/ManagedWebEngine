@@ -61,6 +61,66 @@ public sealed class ScriptHostTests
     }
 
     [Fact]
+    public void ParseFragment_attaches_declarative_shadow_roots_only_when_allowed_as_for_setHTMLUnsafe_but_not_innerHTML()
+    {
+        var (host, document) = Create();
+        const string markup = "<x-card><template shadowrootmode=open shadowrootclonable><slot></slot></template>light</x-card>";
+
+        var inner = host.ParseFragment(markup, document.Body!);
+        var unsafeFragment = host.ParseFragment(markup, document.Body!, allowDeclarativeShadowRoots: true);
+
+        var plain = Assert.IsType<Element>(inner.FirstChild);
+        Assert.Null(plain.ShadowRoot);
+        Assert.Equal("template", Assert.IsType<TemplateElement>(plain.FirstChild).LocalName);
+        var card = Assert.IsType<Element>(unsafeFragment.FirstChild);
+        Assert.True(card.ShadowRoot!.IsDeclarative);
+        Assert.True(card.ShadowRoot.Clonable);
+        Assert.Equal("slot", Assert.IsType<SlotElement>(card.ShadowRoot.FirstChild).LocalName);
+        Assert.Equal("light", card.TextContent);
+    }
+
+    [Fact]
+    public void ParseHtmlUnsafe_parses_a_new_document_with_declarative_shadow_roots()
+    {
+        var (host, document) = Create();
+
+        var parsed = host.ParseHtmlUnsafe("<div id=a><template shadowrootmode=closed>shadow</template></div>");
+
+        Assert.NotSame(document, parsed);
+        Assert.Equal("about:blank", parsed.Url.ToString());
+        var div = parsed.GetElementById("a")!;
+        Assert.Equal(ShadowRootMode.Closed, div.ShadowRoot!.Mode);
+        Assert.Equal("shadow", div.ShadowRoot.TextContent);
+    }
+
+    [Fact]
+    public void GetHtml_serializes_serializable_and_named_shadow_roots_as_declarative_templates()
+    {
+        var (host, document) = Create();
+        var main = document.GetElementById("main")!;
+        var serializable = main.AttachShadow(ShadowRootMode.Open, delegatesFocus: true, serializable: true, clonable: true);
+        serializable.AppendChild(document.CreateElement("slot"));
+        var other = document.CreateElement("span");
+        main.AppendChild(other);
+        var named = other.AttachShadow(ShadowRootMode.Closed);
+        named.AppendChild(document.CreateTextNode("n"));
+
+        Assert.Equal("<b>x</b> &amp; y<span></span>", host.GetHtml(main, false, []));
+        Assert.Equal("<div id=\"main\"><template shadowrootmode=\"open\" shadowrootdelegatesfocus=\"\" shadowrootserializable=\"\""
+            + " shadowrootclonable=\"\"><slot></slot></template><b>x</b> &amp; y<span></span></div>",
+            host.GetHtml(main.ParentNode!, serializableShadowRoots: true, []));
+        Assert.Equal("<b>x</b> &amp; y<span><template shadowrootmode=\"closed\">n</template></span>", host.GetHtml(main, false, [named]));
+        // The node's own shadow root comes first, when serializable or named.
+        Assert.Equal("<template shadowrootmode=\"open\" shadowrootdelegatesfocus=\"\" shadowrootserializable=\"\" shadowrootclonable=\"\">"
+            + "<slot></slot></template><b>x</b> &amp; y<span></span>", host.GetHtml(main, serializableShadowRoots: true, []));
+        Assert.Equal("<template shadowrootmode=\"closed\">n</template>", host.GetHtml(other, false, [named]));
+        Assert.Equal(string.Empty, host.GetHtml(other, serializableShadowRoots: true, []));
+        Assert.Equal("<slot></slot>", host.GetHtml(serializable, true, []));
+        // innerHTML never serializes shadow roots.
+        Assert.Equal("<b>x</b> &amp; y<span></span>", host.SerializeNode(main, includeNode: false));
+    }
+
+    [Fact]
     public void ParseStyleDeclarations_keeps_the_valid_declarations_in_order_and_the_last_of_a_name()
     {
         var (host, _) = Create();

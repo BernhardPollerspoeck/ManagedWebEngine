@@ -314,6 +314,20 @@ public sealed class FormAssociatedCustomElementTests
         _ => LocalHttpServer.Response("HTTP/1.1 200 OK", "<p>" + request.Method + " " + request.Target, ("Content-Type", "text/html")),
     });
 
+    [Fact]
+    public void A_declarative_root_that_attachShadow_hands_back_stays_available_to_the_internals_of_the_upgraded_element()
+    {
+        var log = Run("""
+            document.body.setHTMLUnsafe('<x-late id="late"><template shadowrootmode="open"><b>x</b></template></x-late>');
+            const late = document.getElementById('late');
+            const root = late.attachShadow({ mode: 'open' });
+            customElements.define('x-late', class extends HTMLElement { constructor() { super(); this.internals = this.attachInternals(); } });
+            log('late', root.childNodes.length, late.internals.shadowRoot === root);
+            """);
+
+        Assert.Equal(["late 0 true"], log);
+    }
+
     private static List<string> Run(string script)
     {
         var url = Url.TryParse("https://dom.test/page.html", null, out var parsed) ? parsed! : throw new InvalidOperationException();

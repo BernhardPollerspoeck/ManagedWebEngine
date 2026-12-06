@@ -315,10 +315,11 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
         return matches;
     }
 
-    DocumentFragment IScriptHost.ParseFragment(string markup, Element context)
+    DocumentFragment IScriptHost.ParseFragment(string markup, Element context, bool allowDeclarativeShadowRoots)
     {
         // Scripting stays off as for the document's own parse (noscript content is parsed as markup there too).
-        var nodes = _htmlParser.ParseFragment(markup, context, new HtmlParseOptions(context.NodeDocument.Url));
+        var nodes = _htmlParser.ParseFragment(markup, context,
+            new HtmlParseOptions(context.NodeDocument.Url) { AllowDeclarativeShadowRoots = allowDeclarativeShadowRoots });
         var fragment = context.NodeDocument.CreateDocumentFragment();
         foreach (var node in nodes)
         {
@@ -330,6 +331,15 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
 
     string IScriptHost.SerializeNode(Node node, bool includeNode) =>
         includeNode ? HtmlSerializer.Serialize(node) : HtmlSerializer.SerializeChildren(node);
+
+    Document IScriptHost.ParseHtmlUnsafe(string html)
+    {
+        ManagedWebEngine.Primitives.Url.TryParse("about:blank", null, out var blank);
+        return _htmlParser.ParseDocument(System.Text.Encoding.UTF8.GetBytes(html), new HtmlParseOptions(blank!) { TransportEncoding = "utf-8" }).Document;
+    }
+
+    string IScriptHost.GetHtml(Node node, bool serializableShadowRoots, IReadOnlyCollection<ShadowRoot> shadowRoots) =>
+        HtmlSerializer.SerializeChildren(node, serializableShadowRoots, shadowRoots);
 
     IReadOnlyList<StyleDeclaration> IScriptHost.ParseStyleDeclarations(string text)
     {

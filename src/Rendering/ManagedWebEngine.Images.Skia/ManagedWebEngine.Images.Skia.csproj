@@ -1,9 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RootNamespace>ManagedWebEngine.Images.Skia</RootNamespace>
-    <Description>Image decoding of ManagedWebEngine with SkiaSharp's codecs.</Description>
+    <Description>Image decoding of ManagedWebEngine with SkiaSharp's codecs, and AVIF with an own reader of the container and the bundled dav1d AV1 decoder.</Description>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Contracts.Tests" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Core\ManagedWebEngine.Dom\ManagedWebEngine.Dom.csproj" />
     <ProjectReference Include="..\ManagedWebEngine.Images.Abstractions\ManagedWebEngine.Images.Abstractions.csproj" />
@@ -12,5 +15,7 @@
     <PackageReference Include="SkiaSharp" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" />
     <PackageReference Include="SkiaSharp.NativeAssets.Win32" />
+    <!-- dav1d's native libraries only (runtimes/<rid>/native), next to SkiaSharp's in every host that renders images. -->
+    <PackageReference Include="CodeBrix.VideoPlayback.Dav1d.BsdLicenseForever" IncludeAssets="native" />
   </ItemGroup>
 </Project>

@@ -83,6 +83,8 @@ jobs:
       # rendered in the Linux container, and that Windows renders them pixel for pixel the same (Skia raster and
       # HarfBuzz shaping on another native build) has not been verified. The comparison's own unit tests
       # (tests/ManagedWebEngine.RenderCompare.Tests) do run here.
+      # AVIF (#1303): the decoder tests (AvifDecodingTests in the contract tests) run here too, on the win-x64 dav1d.dll of
+      # the dav1d package, so the Windows build of the bundled decoder is tested in every run.
       # Tests that render write their PNGs below this folder (the WinForms sample's screenshots/winforms/start-page.png, #1264,
       # and the WinForms inspector's winforms/inspector-*.png, #1266); it is uploaded below.
       - run: >-
