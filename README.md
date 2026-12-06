@@ -174,12 +174,20 @@ Snapshot of the committed baselines as of 2026-12-06:
 | Suite | Passed | Runs in |
 |---|---|---|
 | [html5lib tree construction](tests/data/html5lib-tests) | **1704 of 1784** (95.5 %) | every run |
-| [WPT reftests](tests/data/wpt) (`css/`: CSS2, backgrounds, flexbox, grid, text decoration, transforms, values, nesting, container queries, masking, multi-column; the reftests of `dom/` and `html/dom`, scripts included; the inline SVG reftests of `svg/`) | **4550 of 11209** (40.6 %) | only the WPT folders a change touches; all with `--wpt-all` (nightly) |
+| [WPT reftests](tests/data/wpt) (`css/`: CSS2, backgrounds, flexbox, grid, text decoration, transforms, values, nesting, container queries, masking, multi-column; the reftests of `dom/` and `html/dom`, scripts included; the inline SVG reftests of `svg/`) | **4572 of 11209** (40.8 %) | only the WPT folders a change touches; all with `--wpt-all` (nightly) |
 | [WPT testharness.js](tests/data/wpt), `dom/events` (its `.any.js` and `.window.js` tests included) | **209 of 741** subtests (28.2 %) | only the WPT folders a change touches; all with `--wpt-all` (nightly) |
 | [WPT testharness.js](tests/data/wpt), every vendored page, incl. the `.any.js` and `.window.js` tests of DOM, HTML DOM, IndexedDB, URL, Encoding, WebCrypto, structured clone, BroadcastChannel, EventSource, WebAssembly (`wasm/jsapi`, `wasm/webapi`), the Clear Key pages of `encrypted-media`, blob URLs (`FileAPI/url`), downloads (`html/semantics/links/downloading-resources`) and the File API (`FileAPI`) | **14052 of 51834** subtests (27.1 %) | nightly only |
 | [test262](tests/data/test262) (`language` and `built-ins`) | **44859 of 46373** (96.7 %) | nightly only |
 | [WebAssembly spec tests](tests/data/wasm-spec) (core 3.0 with SIMD, exceptions, GC and tail calls; threads) | **48074 of 49731** assertions (96.7 %) | every run |
-| [Acid2](tests/data/acid/acid2) | **not passed** (288047 of 480000 pixels differ, autotest run of 2026-12-04) | every run |
+| [Acid2](tests/data/acid/acid2) | **not passed** (7272 of 480000 pixels differ, Acid2 step of 2026-12-06; 288047 before #1332) | every run |
+
+Acid2 as the engine renders it now (left, `docs/images/acid2.png`, written by `tests/update-readme-images.sh`) and the
+reference rendering (right). What is still wrong, part by part of the face, is in
+[tests/data/acid/acid2/README.md](tests/data/acid/acid2/README.md), section "Current state".
+
+| ManagedWebEngine | Reference |
+|---|---|
+| ![Acid2 as ManagedWebEngine renders it](docs/images/acid2.png) | ![Acid2 reference rendering](tests/data/acid/acid2/reference.png) |
 
 `tests/run-autotest.sh` runs the suites of every run and writes the numbers to `artifacts/autotest/report.md`; the WPT rows (all WPT reftests and testharness.js pages, #1282; every other run takes only the WPT folders it changes) and the rows marked "nightly only" come from `tests/run-autotest.sh --test262 --wpt-all --wpt-testharness-all`, which the nightly workflow ([ci/github-actions/nightly.yml](ci/github-actions/nightly.yml), daily once the owner has activated it, see [ci/github-actions/README.md](ci/github-actions/README.md)) runs. The nightly run also adds the conformance history: the passed share of each suite over time, drawn from the history of the baseline files, as `conformance-history.csv` and one SVG chart per suite. Where a run spends its time is in the section "Where the time went" of `report.md`: the wall-clock seconds of every phase and of the whole run, the test classes and every test.
 

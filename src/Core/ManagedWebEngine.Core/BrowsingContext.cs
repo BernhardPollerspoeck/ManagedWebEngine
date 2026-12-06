@@ -1252,6 +1252,8 @@ internal sealed partial class BrowsingContext : IDisposable
         _page.Media.Discover(this, document);
         SetReadyState(document, DocumentReadyState.Interactive);
         FireLoadEvent(document, new Event("DOMContentLoaded") { Bubbles = true, IsTrusted = true });
+        // HTML: once the parser stopped, the viewport scrolls to the fragment of the document's URL (#1332).
+        ScrollToFragment(document);
         _page.RequestFrame();
 
         // The page's icon (#1298): chosen once the parser-blocking scripts ran, again when a link changes; never delays load.

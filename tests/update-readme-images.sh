@@ -4,6 +4,8 @@
 # - the hero image: the demo window with the F12 inspector, taken by the demo's own screenshot test;
 # - the Blazor image: the template app's Counter page, taken by the Blazor end-to-end test;
 # - the printing images: the first two printed pages of print/article, taken by the Core print test (#1301).
+# - the Acid2 image: the engine's rendering of tests/data/acid/acid2/test.html#top, taken by the WPT runner's Acid2 step
+#   from its local server (#1332).
 # Run it when a ticket changes what a person sees, then check the changed images and commit them (CLAUDE.md, "README").
 # Needs no network, no Docker and no secrets. Exits non-zero when an image fails to render.
 # Usage: tests/update-readme-images.sh
@@ -92,6 +94,19 @@ if MANAGEDWEBENGINE_SCREENSHOTS="$screenshots" dotnet test --project tests/Manag
 else
   cat "$screenshots/print.log" >&2
   echo "Failed to take the printed pages (print/page-1.png, print/page-2.png)" >&2
+  failed=1
+fi
+# The Acid2 image (#1332): the engine's current rendering of test.html#top, from the WPT runner's Acid2 step, which serves the
+# vendored folder from its local server (the test's /404/ object needs it), so no network.
+if dotnet build tests/ManagedWebEngine.Conformance.Wpt -c Release -v quiet > "$screenshots/acid2-build.log" 2>&1 \
+  && dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release --no-build -- \
+    --acid2 tests/data/acid/acid2 "$screenshots/acid2" "$screenshots/acid" > "$screenshots/acid2.log" 2>&1 \
+  && [ -f "$screenshots/acid/acid2-test.png" ]; then
+  cp "$screenshots/acid/acid2-test.png" docs/images/acid2.png
+  echo "docs/images/acid2.png"
+else
+  cat "$screenshots/acid2-build.log" "$screenshots/acid2.log" >&2 2> /dev/null || true
+  echo "Failed to render Acid2 (acid/acid2-test.png)" >&2
   failed=1
 fi
 exit "$failed"
