@@ -8,10 +8,11 @@ namespace ManagedWebEngine.Host.WinForms.DevTools;
 
 /// <summary>
 /// The F12 inspector: the DOM tree of a page and the matched rules, box model and computed style of the selected element
-/// (Elements tab), the page's console with an input line (Console tab), its requests (Network tab) and the JavaScript debugger
-/// (Sources tab), a view over the framework-neutral <see cref="DevToolsInspector"/>. It talks to the engine only through the
-/// host messages: it sends on <see cref="Connection"/>, and the host passes the engine's messages of the page to
-/// <see cref="HandleMessage"/> (the connection has one reader, usually the web view, which forwards them).
+/// (Elements tab), the page's console with an input line (Console tab), its requests (Network tab), the JavaScript debugger
+/// (Sources tab) and the live performance and memory figures (Performance and Memory tabs), a view over the framework-neutral
+/// <see cref="DevToolsInspector"/>. It talks to the engine only through the host messages: it sends on <see cref="Connection"/>,
+/// and the host passes the engine's messages of the page to <see cref="HandleMessage"/> (the connection has one reader, usually
+/// the web view, which forwards them).
 /// </summary>
 [DesignerCategory("Code")]
 public sealed partial class DevToolsView : UserControl
@@ -102,7 +103,16 @@ public sealed partial class DevToolsView : UserControl
         var elementsPage = new TabPage("Elements");
         elementsPage.Controls.AddRange([split, toolbar]);
         SplitAt(split, width => width * 3 / 5);
-        _tabs.TabPages.AddRange([elementsPage, TabPage("Console", CreateConsole()), TabPage("Network", CreateNetwork()), TabPage("Sources", CreateSources())]);
+        var performancePage = TabPage("Performance", CreatePerformance());
+        var memoryPage = TabPage("Memory", CreateMemory());
+        _tabs.TabPages.AddRange([elementsPage, TabPage("Console", CreateConsole()), TabPage("Network", CreateNetwork()), TabPage("Sources", CreateSources()),
+            performancePage, memoryPage]);
+        // The Performance and Memory models ask the engine for figures only while their tab is selected.
+        _tabs.SelectedIndexChanged += (_, _) =>
+        {
+            _inspector.Performance.IsActive = _tabs.SelectedTab == performancePage;
+            _inspector.Memory.IsActive = _tabs.SelectedTab == memoryPage;
+        };
         Controls.Add(_tabs);
         ShowStyles();
     }
@@ -151,7 +161,11 @@ public sealed partial class DevToolsView : UserControl
     internal TreeNode? ItemOf(long nodeId) => _inspector.Elements.Find(nodeId) is { } node ? _items.GetValueOrDefault(node) : null;
 
     /// <summary>Handles an engine message of the page (the host calls it on the UI thread for every message it reads).</summary>
-    public void HandleMessage(EngineMessage message) => _inspector.HandleMessage(message);
+    public void HandleMessage(EngineMessage message)
+    {
+        NoteSnapshot(message);
+        _inspector.HandleMessage(message);
+    }
 
     /// <summary>F8, F10, F11 and Shift+F11 work wherever the focus is in the inspector.</summary>
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
