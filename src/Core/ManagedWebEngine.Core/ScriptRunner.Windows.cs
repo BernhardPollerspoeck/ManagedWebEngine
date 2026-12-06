@@ -86,9 +86,16 @@ internal sealed partial class ScriptRunner
             : [];
 
     Element? IScriptHost.FrameElement =>
-        _context is { Parent.Document: { } parentDocument, Container: { } container } && parentDocument.Origin.IsSameOrigin(_document.Origin)
+        _context is { Parent: { Document: { } parentDocument } parent, Container: { } container } && SameOrigin(parent, parentDocument)
             ? container
             : null;
+
+    /// <summary>
+    /// Whether this runner's document may reach the document of <paramref name="other"/>: the same origin, and neither of them in a
+    /// sandboxed iframe without allow-same-origin (#1325), whose document has an opaque origin for this access.
+    /// </summary>
+    private bool SameOrigin(BrowsingContext other, Document otherDocument) =>
+        _context is { SandboxedOrigin: false } && !other.SandboxedOrigin && otherDocument.Origin.IsSameOrigin(_document.Origin);
 
     IScriptWindow? IScriptHost.Opener => Wrap(OwnHandle?.Opener);
 
@@ -217,6 +224,13 @@ internal sealed partial class ScriptRunner
 
         public int Length => FramesOf(target).Count;
 
+        public bool SamePage => true;
+
+        // The frame's realm while its document is of the runner's origin (#1325), asked on every access; created now for a
+        // document without scripts of its own, as a tool's evaluation does.
+        public IScriptRealm? SameOriginRealm =>
+            !Closed && target.Document is { } document && runner.SameOrigin(target, document) ? target.EnsureScripts()?.Realm : null;
+
         public void Close()
         {
             // A frame is no window a script may close.
@@ -257,6 +271,12 @@ internal sealed partial class ScriptRunner
 
         // Only the frames of this runner's own page: another top-level window's frame tree belongs to its own engine thread.
         public int Length => handle.Page is { } page && page == runner._context?.Page ? FramesOf(page.Top).Count : 0;
+
+        public bool SamePage => handle.Page is { } page && page == runner._context?.Page;
+
+        // The top-level document's realm, for a frame of the same page and origin (#1325); created now if it has none yet.
+        public IScriptRealm? SameOriginRealm =>
+            SamePage && handle.Page!.Top is { Document: { } document } top && runner.SameOrigin(top, document) ? top.EnsureScripts()?.Realm : null;
 
         public void Close() => handle.Close();
 

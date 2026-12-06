@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Jint;
 using Jint.Native;
 using Jint.Native.Object;
@@ -90,6 +91,38 @@ internal sealed partial class DomBindings : ICustomElementReactions
     /// </summary>
     public Func<IScriptWindow?, JsValue> WindowObject { get; set; } = _ => JsValue.Null;
 
+    /// <summary>The realm of a document's bindings (#1325): a frame's document and window are reached through it. Null in a worker.</summary>
+    public JintRealm? Realm { get; set; }
+
+    // The wrappers of nodes, events and targets whose single slot another realm's wrapper holds (#1325): a page's script reaching
+    // into its same-origin frame, or a frame into its parent. Each realm keeps its own wrapper (and its expandos) this way.
+    private readonly ConditionalWeakTable<object, ObjectInstance> _foreignWrappers = new();
+
+    /// <summary>
+    /// The script host that answers for <paramref name="node"/>'s layout and style: the host of the realm of the node's document,
+    /// so a frame's node is measured in the frame's own layout and viewport (#1325); this realm's host otherwise.
+    /// </summary>
+    public IScriptHost HostOf(Node node) => JintRealm.HostOf(node) ?? Host;
+
+    private ElementLayout? LayoutOf(Element element) => HostOf(element).GetElementLayout(element);
+
+    /// <summary>
+    /// The wrapper of a DOM object in this realm: the one in its slot when it is this realm's, or this realm's own one beside
+    /// the slot when another realm's wrapper holds it; <paramref name="create"/> makes a new one, kept in the free slot.
+    /// </summary>
+    private T Wrapper<T>(object domObject, object? slot, Action<T> setSlot, Func<T> create)
+        where T : ObjectInstance
+    {
+        if (slot is null)
+        {
+            var created = create();
+            setSlot(created);
+            return created;
+        }
+
+        return (T)_foreignWrappers.GetValue(domObject, _ => create());
+    }
+
     /// <summary>The script object of <paramref name="node"/>: the same object for the same node, null for null.</summary>
     public JsValue Wrap(Node? node)
     {
@@ -103,9 +136,7 @@ internal sealed partial class DomBindings : ICustomElementReactions
             return existing;
         }
 
-        var wrapper = new NodeWrapper(this, node, PrototypeOf(node));
-        node.ScriptWrapper = wrapper;
-        return wrapper;
+        return Wrapper(node, node.ScriptWrapper, wrapper => node.ScriptWrapper = wrapper, () => new NodeWrapper(this, node, PrototypeOf(node)));
     }
 
     /// <summary>The interface prototype a node's wrapper gets; for HTML elements chosen by local name, as the DOM has no subclasses.</summary>

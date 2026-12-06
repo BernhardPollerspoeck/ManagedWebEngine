@@ -438,6 +438,16 @@ internal sealed partial class BrowsingContext : IDisposable
             && !sandbox.Split((char[])[' ', '\t', '\n', '\f', '\r'], StringSplitOptions.RemoveEmptyEntries)
                 .Any(token => token.Equals("allow-scripts", StringComparison.OrdinalIgnoreCase)));
 
+    /// <summary>
+    /// The document of an iframe with a sandbox attribute without the allow-same-origin token, and of everything nested in it,
+    /// counts as of an opaque origin for script access between documents (#1325: HTML, sandboxed origin browsing context flag):
+    /// it reaches no other document, and no other document reaches it, whatever its URL's origin.
+    /// </summary>
+    public bool SandboxedOrigin => Parent?.SandboxedOrigin == true
+        || (Container?.GetAttribute("sandbox") is { } sandbox
+            && !sandbox.Split((char[])[' ', '\t', '\n', '\f', '\r'], StringSplitOptions.RemoveEmptyEntries)
+                .Any(token => token.Equals("allow-same-origin", StringComparison.OrdinalIgnoreCase)));
+
     /// <summary>All contexts of this subtree, this one first, in tree order.</summary>
     public IEnumerable<BrowsingContext> Descendants()
     {
