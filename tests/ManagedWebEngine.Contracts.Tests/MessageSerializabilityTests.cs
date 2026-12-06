@@ -213,6 +213,23 @@ public sealed class MessageSerializabilityTests
     }
 
     [Fact]
+    public void Raster_print_requests_and_their_bands_travel_over_the_wire()
+    {
+        // The system print dialog (#1304): the printer's resolution in the request, the pages' pixels in bands.
+        var request = new PrintToPdf(new PageId(1), 4, 793.7f, 1122.5f, false, null, null, null, null, 1, false, "2") { RasterScale = 6.25f };
+        var back = Assert.IsType<PrintToPdf>(IpcSerializer.DeserializeHostMessage(IpcSerializer.Serialize(request)));
+        Assert.Equal(request, back);
+        Assert.Equal(6.25f, back.RasterScale);
+        Assert.NotEqual(request, request with { RasterScale = 0 });
+
+        var band = new PrintBand(new PageId(1), 4, 1, 2, 3, 2, [1, 2, 3, 4, 5, 6, 7, 8]);
+        Assert.Equal(band, new PrintBand(new PageId(1), 4, 1, 2, 3, 2, [1, 2, 3, 4, 5, 6, 7, 8]));
+        Assert.NotEqual(band, band with { Pixels = [1, 2, 3, 4, 5, 6, 7, 9] });
+        Assert.NotEqual(band, band with { Top = 0 });
+        Assert.Equal(band, IpcSerializer.DeserializeEngineMessage(IpcSerializer.Serialize(band)));
+    }
+
+    [Fact]
     public void Select_options_compares_its_choices_by_content_and_travels_over_the_wire()
     {
         SelectOptions Request(params string[] choices) => new(new PageId(1), 5, 9, [.. choices.Select(c => new OptionChoice(c))]);

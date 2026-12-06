@@ -91,6 +91,45 @@ public sealed class PrintTests
     }
 
     [Fact]
+    public async Task A_raster_print_sends_the_same_pages_as_pixel_bands_at_the_printers_resolution()
+    {
+        // The system print dialog (#1304): two 400 x 300 pages at 300 DPI (3.125 device px per CSS px), a red block on page 1.
+        await using var session = await Session.StartAsync("""
+            <style>@page { size: 400px 300px; margin: 50px } body { margin: 0 } div { height: 200px }</style>
+            <div style="background:red"></div><div></div>
+            """);
+
+        var (finished, messages) = await session.PrintAsync(Request() with { RasterScale = 3.125f, Backgrounds = true });
+        var bands = messages.OfType<PrintBand>().ToList();
+
+        Assert.Equal((2, (string?)null), (finished.PageCount, finished.Error));
+        Assert.Empty(messages.OfType<PrintData>());
+        Assert.Equal([0, 1], bands.Select(band => band.PageIndex).Distinct());
+        Assert.All(bands, band => Assert.Equal((1250, 938, 7L), (band.Width, band.Height, band.RequestId)));
+        foreach (var page in bands.GroupBy(band => band.PageIndex))
+        {
+            // The bands of a page follow each other without a gap and end at its height.
+            var top = 0;
+            foreach (var band in page)
+            {
+                Assert.Equal(top, band.Top);
+                top += band.Pixels.Length / (band.Width * 4);
+            }
+
+            Assert.Equal(938, top);
+        }
+
+        // The red block starts at the margin: 50 CSS px, so 156 device px from the top and left of page 1.
+        var first = Pixels(bands.Where(band => band.PageIndex == 0));
+        var red = (300 * 1250 + 300) * 4;
+        Assert.Equal((0, 0, 255, 255), (first[red], first[red + 1], first[red + 2], first[red + 3]));
+        var margin = (100 * 1250 + 100) * 4;
+        Assert.NotEqual((0, 0, 255), (first[margin], first[margin + 1], first[margin + 2]));
+    }
+
+    private static byte[] Pixels(IEnumerable<PrintBand> bands) => bands.SelectMany(band => band.Pixels).ToArray();
+
+    [Fact]
     public async Task Page_ranges_select_pages_and_invalid_ones_fail()
     {
         await using var session = await Session.StartAsync("""
