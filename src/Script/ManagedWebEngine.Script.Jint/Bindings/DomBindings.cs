@@ -78,6 +78,12 @@ internal sealed partial class DomBindings : ICustomElementReactions
 
     public Document Document { get; }
 
+    /// <summary>
+    /// The script object of a window in this realm (#1324), given by the messaging bindings, which keep the WindowProxy objects:
+    /// iframe.contentWindow and window[i]. Null until they are there.
+    /// </summary>
+    public Func<IScriptWindow?, JsValue> WindowObject { get; set; } = _ => JsValue.Null;
+
     /// <summary>The script object of <paramref name="node"/>: the same object for the same node, null for null.</summary>
     public JsValue Wrap(Node? node)
     {
