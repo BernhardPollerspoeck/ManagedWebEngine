@@ -24,15 +24,15 @@
   <figcaption>x descriptors: a green square, 80 by 80</figcaption>
 </figure>
 
-<!-- picture: the AVIF source is skipped, the wide PNG source matches by media, the img's own src is not used. -->
+<!-- picture: the JPEG XL source is skipped (a type the engine does not decode), the wide PNG source matches by media, the img's own src is not used. -->
 <figure>
   <picture>
-    <source srcset="wrong.png" type="image/avif">
+    <source srcset="wrong.png" type="image/jxl">
     <source srcset="wrong.png" media="(max-width: 600px)" type="image/png">
     <source srcset="wide.png" media="(min-width: 601px)" type="image/png">
     <img id="picture" src="wrong.png" alt="picture">
   </picture>
-  <figcaption>picture with an AVIF source and media queries: an orange bar, 400 by 100</figcaption>
+  <figcaption>picture with a JPEG XL source and media queries: an orange bar, 400 by 100</figcaption>
 </figure>
 
 <script>

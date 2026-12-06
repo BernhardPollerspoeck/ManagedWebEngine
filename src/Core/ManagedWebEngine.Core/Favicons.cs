@@ -19,7 +19,7 @@ internal static class Favicons
     private static readonly HashSet<string> RasterTypes = new(StringComparer.OrdinalIgnoreCase)
     {
         "image/png", "image/x-icon", "image/vnd.microsoft.icon", "image/ico", "image/icon", "image/gif", "image/jpeg", "image/jpg",
-        "image/webp", "image/bmp",
+        "image/webp", "image/bmp", "image/avif",
     };
 
     /// <summary>
