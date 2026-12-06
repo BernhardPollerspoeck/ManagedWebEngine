@@ -93,7 +93,6 @@ internal sealed partial class DomBindings
     private readonly List<WeakReference<Element>> _formAssociated = [];
     private readonly ConditionalWeakTable<Element, InternalsWrapper> _internalsWrappers = [];
     private readonly ConditionalWeakTable<Element, ValidityWrapper> _validityWrappers = [];
-    private readonly ConditionalWeakTable<Element, HtmlCollectionWrapper> _formElements = [];
 
     private void DefineElementInternals()
     {
@@ -120,8 +119,8 @@ internal sealed partial class DomBindings
             return IsValidationCandidate(target) ? target.Internals!.ValidationMessage : string.Empty;
         });
         Method(internals, "setValidity", 0, (t, args) => SetValidity(FormAssociatedTarget(t, "setValidity"), args));
-        Method(internals, "checkValidity", 0, (t, _) => CheckValidity(FormAssociatedTarget(t, "checkValidity"), report: false));
-        Method(internals, "reportValidity", 0, (t, _) => CheckValidity(FormAssociatedTarget(t, "reportValidity"), report: true));
+        Method(internals, "checkValidity", 0, (t, _) => CheckInternalsValidity(FormAssociatedTarget(t, "checkValidity"), report: false));
+        Method(internals, "reportValidity", 0, (t, _) => CheckInternalsValidity(FormAssociatedTarget(t, "reportValidity"), report: true));
         Accessor(internals, "states", t =>
         {
             var wrapper = ThisInternals(t);
@@ -147,23 +146,9 @@ internal sealed partial class DomBindings
                 (t, value) => ThisInternals(t).AriaElements[property] = value.IsUndefined() ? JsValue.Null : value);
         }
 
-        var validity = Interface("ValidityState", null);
-        foreach (var (name, flag) in ValidityMembers)
-        {
-            Accessor(validity, name, t => (ThisValidity(t).Internals!.Validity & flag) != 0);
-        }
-
-        Accessor(validity, "valid", t => ThisValidity(t).Internals!.Validity == ValidityFlags.None);
-
+        // internals.validity shares the ValidityState interface of the form controls (#1315), and form.elements and
+        // fieldset.elements of #1315 list form-associated custom elements too (IsListedElement).
         DefineCustomStateSet();
-
-        // form.elements and fieldset.elements (HTML 4.10.3, 4.10.15): the listed elements, form-associated custom elements included.
-        Accessor(_prototypes["HTMLFormElement"], "elements", t => _formElements.GetValue(This<Element>(t), form =>
-            new HtmlCollectionWrapper(this, _prototypes["HTMLCollection"], form.GetRootNode(false), childrenOnly: false,
-                element => IsListedElement(element) && !(element.LocalName == "input" && FormValidation.InputType(element) == "image")
-                    && FormValidation.FormOwner(element) == form)));
-        Accessor(_prototypes["HTMLFieldSetElement"], "elements", t => _formElements.GetValue(This<Element>(t), fieldset =>
-            new HtmlCollectionWrapper(this, _prototypes["HTMLCollection"], fieldset, childrenOnly: false, IsListedElement)));
     }
 
     private void DefineCustomStateSet()
@@ -212,9 +197,6 @@ internal sealed partial class DomBindings
 
     private ElementInternals ThisStates(JsValue thisObject) =>
         thisObject is StateSetWrapper wrapper ? wrapper.Target.GetOrCreateInternals() : throw TypeError("Illegal invocation");
-
-    private Element ThisValidity(JsValue thisObject) =>
-        thisObject is ValidityWrapper wrapper ? wrapper.Target : throw TypeError("Illegal invocation");
 
     /// <summary>The target of a form member of ElementInternals: a NotSupportedError unless it is a form-associated custom element.</summary>
     private Element FormAssociatedTarget(JsValue thisObject, string member)
@@ -320,7 +302,7 @@ internal sealed partial class DomBindings
     /// checkValidity() and reportValidity() (HTML 4.10.20.3): an invalid candidate fires a cancelable invalid event; an
     /// uncanceled one of reportValidity focuses the validation anchor (or the element).
     /// </summary>
-    private JsValue CheckValidity(Element target, bool report)
+    private JsValue CheckInternalsValidity(Element target, bool report)
     {
         if (!IsValidationCandidate(target) || target.Internals!.Validity == ValidityFlags.None)
         {
@@ -371,7 +353,7 @@ internal sealed partial class DomBindings
         FormValidation.Descendants(element.GetRootNode(false)).Where(e => e.IsHtml && e.LocalName == "label" && FormValidation.LabeledControl(e) == element);
 
     // HTML 4.10.2: the listed elements; a form-associated custom element once its constructor ran.
-    private static bool IsListedElement(Element element) =>
+    internal static bool IsListedElement(Element element) =>
         element.IsHtml && element.LocalName is "button" or "fieldset" or "input" or "object" or "output" or "select" or "textarea"
         || FormValidation.IsFormAssociatedCustomElement(element) && element.CustomElementState == CustomElementState.Custom;
 

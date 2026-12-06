@@ -226,6 +226,26 @@ public class Element : Node
         MarkStateStyleDirty();
     }
 
+    /// <summary>
+    /// The custom validity error message of a form control (HTML 4.10.20.3, setCustomValidity); empty for none. A message makes
+    /// the control invalid (:invalid, submission, the message bubble); a change notes a form state change.
+    /// </summary>
+    public string CustomValidityMessage
+    {
+        get => _customValidityMessage;
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            if (_customValidityMessage != value)
+            {
+                _customValidityMessage = value;
+                NoteFormStateChanged();
+            }
+        }
+    }
+
+    private string _customValidityMessage = string.Empty;
+
     /// <summary>Called by the style engine after it handled the state changes.</summary>
     public void ClearChangedState() => ChangedState = ElementState.None;
 

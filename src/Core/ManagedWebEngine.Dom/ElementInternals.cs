@@ -1,6 +1,9 @@
 namespace ManagedWebEngine.Dom;
 
-/// <summary>The validity flags of a form-associated custom element (ElementInternals.setValidity, HTML 4.10.20.1).</summary>
+/// <summary>
+/// The validity states of a form control (HTML 4.10.20.3, ValidityState; none is valid), also the flags of a form-associated
+/// custom element's ElementInternals.setValidity (HTML 4.10.20.1).
+/// </summary>
 [Flags]
 public enum ValidityFlags : ushort
 {

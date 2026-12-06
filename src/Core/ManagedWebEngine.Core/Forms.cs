@@ -468,23 +468,24 @@ internal static class Forms
     private static string EscapeMultipartName(string name) => name.Replace("\n", "%0A").Replace("\r", "%0D").Replace("\"", "%22");
 
     /// <summary>
-    /// Statically validates the constraints of the form's controls (HTML 4.10.20.2, the subset of #1180): the first invalid
-    /// control in tree order and its message, or null if every control is valid.
+    /// Statically validates the constraints of the form's controls (HTML 4.10.20.2): every invalid control in tree order with its
+    /// message; empty if every control is valid.
     /// </summary>
-    public static (Element Control, string Message)? FirstInvalid(Element form)
+    public static List<(Element Control, string Message)> InvalidControls(Element form)
     {
+        var invalid = new List<(Element, string)>();
         foreach (var control in Controls(form))
         {
             if (ValidationMessage(control) is { } message)
             {
-                return (control, message);
+                invalid.Add((control, message));
             }
         }
 
-        return null;
+        return invalid;
     }
 
-    /// <summary>The message of the first constraint the control breaks, null if it is valid or barred from validation.</summary>
+    /// <summary>The message of the control's validity (its custom validity message first), null if it is valid or barred from validation.</summary>
     public static string? ValidationMessage(Element control)
     {
         if (IsSelect(control))
