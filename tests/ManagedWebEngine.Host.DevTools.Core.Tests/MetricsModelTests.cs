@@ -99,6 +99,7 @@ public sealed class MetricsModelTests : IAsyncDisposable
         Assert.Equal(100, model.ScriptMsPerSecond, 3);
         Assert.Equal(20, model.LayoutMsPerSecond, 3);
         Assert.Equal(new FramePhaseTimings(1, 2, 3, 4), model.LastFrame);
+        Assert.Equal(1500, model.TimestampMs);
         Assert.Equal([3L, 2L, 1L], model.LongTasks.Select(t => t.Id));
 
         // An answer to another request changes nothing.
@@ -130,7 +131,7 @@ public sealed class MetricsModelTests : IAsyncDisposable
             model.ProcessFigures.Select(f => (f.Name, f.Value)));
         Assert.Equal(
             [("Documents", "2"), ("DOM nodes", "12,345"), ("Event listeners", "70"), ("Workers", "1"), ("Decoded images", "3 (1.2 MB)"),
-             ("Canvas surfaces", "1 (unknown)")],
+             ("Canvas surfaces", "1 (–)")],
             model.PageFigures.Select(f => (f.Name, f.Value)));
     }
 

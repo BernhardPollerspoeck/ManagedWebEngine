@@ -11,7 +11,8 @@ namespace ManagedWebEngine.Host.Avalonia.DevTools;
 
 /// <summary>
 /// The F12 inspector: the DOM tree of a page and the matched rules, box model and computed style of the selected element
-/// (Elements tab), the page's console with an input line (Console tab), its requests (Network tab) and the JavaScript debugger (Sources tab), a view over the framework-neutral <see cref="DevToolsInspector"/>. It talks to the engine only through the host messages: it sends on <see cref="Connection"/>, and the
+/// (Elements tab), the page's console with an input line (Console tab), its requests (Network tab), the JavaScript debugger (Sources tab), the
+/// live performance figures and long tasks (Performance tab) and the memory figures (Memory tab), a view over the framework-neutral <see cref="DevToolsInspector"/>. It talks to the engine only through the host messages: it sends on <see cref="Connection"/>, and the
 /// host passes the engine's messages of the page to <see cref="HandleMessage"/> (the connection has one reader, usually
 /// the web view, which forwards them).
 /// </summary>
@@ -23,6 +24,8 @@ public sealed partial class DevToolsView : UserControl
     private static readonly FontFamily Monospace = new("Cascadia Mono, Consolas, DejaVu Sans Mono, Noto Sans Mono, monospace");
 
     private const int SourcesTabIndex = 3;
+    private const int PerformanceTabIndex = 4;
+    private const int MemoryTabIndex = 5;
 
     private readonly DevToolsInspector _inspector;
     private readonly TabControl _tabs = new();
@@ -89,6 +92,17 @@ public sealed partial class DevToolsView : UserControl
         _tabs.Items.Add(new TabItem { Header = "Console", Content = CreateConsole() });
         _tabs.Items.Add(new TabItem { Header = "Network", Content = CreateNetwork() });
         _tabs.Items.Add(new TabItem { Header = "Sources", Content = CreateSources() });
+        _tabs.Items.Add(new TabItem { Header = "Performance", Content = CreatePerformance() });
+        _tabs.Items.Add(new TabItem { Header = "Memory", Content = CreateMemory() });
+        // The Performance and Memory models ask the engine for figures only while their tab is selected (and the inspector is open).
+        _tabs.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == SelectingItemsControl.SelectedIndexProperty)
+            {
+                _inspector.Performance.IsActive = _tabs.SelectedIndex == PerformanceTabIndex;
+                _inspector.Memory.IsActive = _tabs.SelectedIndex == MemoryTabIndex;
+            }
+        };
         Content = _tabs;
         ShowStyles();
     }
