@@ -44,7 +44,7 @@ internal sealed partial class DomBindings
     };
 
     /// <summary>A custom element definition: its name, the local name it applies to, its constructor and callbacks.</summary>
-    private sealed class CustomElementDefinition(string name, string localName, ObjectInstance constructor, HashSet<string> observedAttributes)
+    internal sealed class CustomElementDefinition(string name, string localName, ObjectInstance constructor, HashSet<string> observedAttributes)
     {
         public string Name { get; } = name;
 
@@ -63,6 +63,23 @@ internal sealed partial class DomBindings
         public JsValue AdoptedCallback { get; init; } = JsValue.Undefined;
 
         public JsValue AttributeChangedCallback { get; init; } = JsValue.Undefined;
+
+        /// <summary>The class's static formAssociated was true: its elements take part in forms (#1307).</summary>
+        public bool FormAssociated { get; init; }
+
+        /// <summary>disabledFeatures lists "internals": attachInternals throws.</summary>
+        public bool DisableInternals { get; init; }
+
+        /// <summary>disabledFeatures lists "shadow": attachShadow throws.</summary>
+        public bool DisableShadow { get; init; }
+
+        public JsValue FormAssociatedCallback { get; init; } = JsValue.Undefined;
+
+        public JsValue FormResetCallback { get; init; } = JsValue.Undefined;
+
+        public JsValue FormDisabledCallback { get; init; } = JsValue.Undefined;
+
+        public JsValue FormStateRestoreCallback { get; init; } = JsValue.Undefined;
 
         /// <summary>The elements being upgraded; null is the "already constructed" marker.</summary>
         public List<Element?> ConstructionStack { get; } = [];
@@ -238,12 +255,43 @@ internal sealed partial class DomBindings
                 }
             }
 
+            // disabledFeatures, formAssociated and the form callbacks (HTML 4.13.4, element definition steps 14.6 to 14.11, #1307).
+            var disabledFeatures = new HashSet<string>(StringComparer.Ordinal);
+            var features = (ObjectInstance)Helper("strings", constructor.Get("disabledFeatures"));
+            var featureCount = (int)TypeConverter.ToNumber(features.Get("length"));
+            for (var i = 0; i < featureCount; i++)
+            {
+                disabledFeatures.Add(TypeConverter.ToString(features.Get(i.ToString(System.Globalization.CultureInfo.InvariantCulture))));
+            }
+
+            var formAssociated = TypeConverter.ToBoolean(constructor.Get("formAssociated"));
+            if (formAssociated)
+            {
+                foreach (var callbackName in new[] { "formAssociatedCallback", "formResetCallback", "formDisabledCallback", "formStateRestoreCallback" })
+                {
+                    var callback = prototype.Get(callbackName);
+                    if (!callback.IsUndefined() && !Helper("isCallable", callback).AsBoolean())
+                    {
+                        throw TypeError($"Failed to execute 'define': the '{callbackName}' property of the prototype is not a function.");
+                    }
+
+                    callbacks[callbackName] = callback;
+                }
+            }
+
             definition = new CustomElementDefinition(name, localName, constructor, observed)
             {
                 ConnectedCallback = callbacks["connectedCallback"],
                 DisconnectedCallback = callbacks["disconnectedCallback"],
                 AdoptedCallback = callbacks["adoptedCallback"],
                 AttributeChangedCallback = callbacks["attributeChangedCallback"],
+                FormAssociated = formAssociated,
+                DisableInternals = disabledFeatures.Contains("internals"),
+                DisableShadow = disabledFeatures.Contains("shadow"),
+                FormAssociatedCallback = callbacks.GetValueOrDefault("formAssociatedCallback", JsValue.Undefined),
+                FormResetCallback = callbacks.GetValueOrDefault("formResetCallback", JsValue.Undefined),
+                FormDisabledCallback = callbacks.GetValueOrDefault("formDisabledCallback", JsValue.Undefined),
+                FormStateRestoreCallback = callbacks.GetValueOrDefault("formStateRestoreCallback", JsValue.Undefined),
             };
         }
         finally
@@ -294,6 +342,7 @@ internal sealed partial class DomBindings
             var created = Document.CreateElement(definition.LocalName);
             created.CustomElementDefinition = definition;
             created.CustomElementState = CustomElementState.Custom;
+            TrackFormAssociated(created, definition);
             var wrapper = new NodeWrapper(this, created, prototype);
             created.ScriptWrapper = wrapper;
             return wrapper;
@@ -409,7 +458,8 @@ internal sealed partial class DomBindings
     /// <summary>"Try to upgrade an element": enqueues an upgrade if the element has a definition.</summary>
     private void TryUpgrade(Element element, bool anyDocument)
     {
-        if (!element.IsHtml || element.CustomElementState is CustomElementState.Custom or CustomElementState.Failed)
+        if (!element.IsHtml || element.CustomElementState is CustomElementState.Custom or CustomElementState.Failed
+            or CustomElementState.Precustomized)
         {
             return;
         }
@@ -451,6 +501,14 @@ internal sealed partial class DomBindings
         definition.ConstructionStack.Add(element);
         try
         {
+            if (definition.DisableShadow && element.ShadowRoot is not null)
+            {
+                throw DomError("NotSupportedError", "Failed to upgrade the custom element: it has a shadow root but disabled shadow roots");
+            }
+
+            // HTML 4.13.5, step 9.2: precustomized while the constructor runs, so it may call attachInternals (#1307).
+            element.CustomElementState = CustomElementState.Precustomized;
+            TrackFormAssociated(element, definition);
             var result = Engine.Construct(definition.Constructor, []);
             if (!ReferenceEquals(result, Wrap(element)))
             {
@@ -459,6 +517,7 @@ internal sealed partial class DomBindings
         }
         catch (JavaScriptException)
         {
+            element.CustomElementState = CustomElementState.Failed;
             element.CustomElementDefinition = null;
             _reactionQueues.Remove(element);
             throw;
@@ -469,6 +528,9 @@ internal sealed partial class DomBindings
         }
 
         element.CustomElementState = CustomElementState.Custom;
+
+        // HTML 4.13.5, step 12: a form-associated element gets its form owner and its disabled state (#1307).
+        SyncFormAssociated(element);
     }
 
     /// <summary>Runs <paramref name="body"/> as a [CEReactions] method: the reactions it enqueues run when it returns.</summary>

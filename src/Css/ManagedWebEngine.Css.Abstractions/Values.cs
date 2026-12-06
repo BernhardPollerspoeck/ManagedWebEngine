@@ -216,4 +216,7 @@ public enum Keyword : ushort
     // display: -webkit-box and -webkit-inline-box, -webkit-box-orient (ticket #1291; the display values are mapped from their
     // prefixed names only)
     WebkitBox, WebkitInlineBox, Horizontal, Vertical,
+
+    // writing-mode and text-orientation (ticket #1294)
+    HorizontalTb, VerticalRl, VerticalLr, SidewaysRl, SidewaysLr, Mixed, Upright, Sideways,
 }

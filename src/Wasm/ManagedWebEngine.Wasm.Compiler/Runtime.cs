@@ -10,10 +10,11 @@ namespace ManagedWebEngine.Wasm.Compiler;
 /// so a memory reaches at most <see cref="MaximumPages"/> pages (just under 2 GiB, the largest array .NET allows). Compiled code
 /// reads <see cref="Base"/> and <see cref="Length"/> on every access and checks the bounds before it touches a byte. Growing
 /// allocates a new array and copies; the old one stays as it was (a JS buffer on it is detached by the binding).
-/// A shared memory (threads, #1256) is one block in native memory used by instances on several threads: it is allocated at its
-/// maximum up front, so <see cref="Base"/> never moves, and grows only its <see cref="Length"/> (under a lock, published with a
-/// volatile write); its waiters of memory.atomic.wait32/wait64 queue per address under <see cref="WaitLock"/>. It has no
-/// <see cref="Bytes"/>.
+/// A shared memory (threads, #1256, #1312) is used by instances on several threads: its pinned array is allocated at its
+/// maximum up front (capped as above; the operating system backs its pages only once they are touched), so <see cref="Base"/>
+/// never moves, and it grows only its <see cref="Length"/> (under a lock, published with a volatile write). Its JS buffer is a
+/// SharedArrayBuffer over that array. Its waiters of memory.atomic.wait32/wait64 queue per address under
+/// <see cref="WaitLock"/>, or in the host's <see cref="WaiterList"/> once it has one.
 /// </summary>
 internal sealed unsafe class Memory : IWasmMemory
 {
@@ -34,43 +35,48 @@ internal sealed unsafe class Memory : IWasmMemory
         var length = checked((long)type.Limits.Minimum * WasmMemoryType.PageSize);
         if (type.Shared)
         {
-            // A shared memory takes its maximum at once (calloc: on Linux its pages are backed only once touched; on Windows the
-            // whole block is committed). The GC hears only of the pages in use, as for other memories.
-            Base = (byte*)NativeMemory.AllocZeroed((nuint)Math.Max((long)_maximumPages * WasmMemoryType.PageSize, 1));
+            Attach(GC.AllocateArray<byte>((int)((long)_maximumPages * WasmMemoryType.PageSize), pinned: true));
             Length = length;
-            GC.AddMemoryPressure(Math.Max(length, 1));
             return;
         }
 
-        GC.SuppressFinalize(this);
         Attach(GC.AllocateArray<byte>((int)length, pinned: true));
-    }
-
-    ~Memory()
-    {
-        NativeMemory.Free(Base);
-        GC.RemoveMemoryPressure(Math.Max(Length, 1));
     }
 
     internal byte* Base;
 
     internal long Length;
 
-    /// <summary>The memory's bytes; a pinned array on the pinned object heap, so <see cref="Base"/> never moves. A shared memory
-    /// lives in native memory and has none.</summary>
-    public byte[] Bytes
-    {
-        get => Type.Shared ? throw new NotSupportedException("A shared memory does not expose its bytes as an array.") : _bytes;
-        private set => _bytes = value;
-    }
-
-    private byte[] _bytes = [];
+    /// <summary>The memory's bytes; a pinned array on the pinned object heap, so <see cref="Base"/> never moves. A shared
+    /// memory's is as long as its maximum, of which the first <see cref="Length"/> bytes are the memory.</summary>
+    public byte[] Bytes { get; private set; } = [];
 
     /// <summary>The lock of the waiters of a shared memory.</summary>
     internal readonly object WaitLock = new();
 
     /// <summary>The waiters of a shared memory by effective address, oldest first; guarded by <see cref="WaitLock"/>.</summary>
     internal readonly Dictionary<ulong, List<Waiter>> Waiters = [];
+
+    private IWasmWaiterList? _waiterList;
+
+    /// <summary>The host's waiter list of a shared memory (JavaScript's Atomics on the same bytes), set once.</summary>
+    public IWasmWaiterList? WaiterList
+    {
+        get => Volatile.Read(ref _waiterList);
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            if (!Type.Shared)
+            {
+                throw new NotSupportedException("Only a shared memory takes a waiter list.");
+            }
+
+            if (Interlocked.CompareExchange(ref _waiterList, value, null) is { } current && !ReferenceEquals(current, value))
+            {
+                throw new InvalidOperationException("The memory has a waiter list already.");
+            }
+        }
+    }
 
     public WasmMemoryType Type { get; }
 
@@ -93,11 +99,6 @@ internal sealed unsafe class Memory : IWasmMemory
                 }
 
                 var grown = (long)(current + deltaPages) * WasmMemoryType.PageSize;
-                if (grown > Math.Max(Length, 1))
-                {
-                    GC.AddMemoryPressure(grown - Math.Max(Length, 1));
-                }
-
                 Volatile.Write(ref Length, grown);
                 return (long)current;
             }

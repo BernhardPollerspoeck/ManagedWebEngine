@@ -59,7 +59,7 @@ internal sealed partial class DomBindings
                      ("HTMLQuoteElement", ["blockquote", "q"]), ("HTMLTableElement", ["table"]),
                      ("HTMLTableRowElement", ["tr"]), ("HTMLTableCellElement", ["td", "th"]),
                      ("HTMLTableSectionElement", ["thead", "tbody", "tfoot"]), ("HTMLTableCaptionElement", ["caption"]),
-                     ("HTMLLabelElement", ["label"]), ("HTMLStyleElement", ["style"]),
+                     ("HTMLStyleElement", ["style"]),
                  })
         {
             HtmlInterface(name, "HTMLElement", localNames);
@@ -120,6 +120,9 @@ internal sealed partial class DomBindings
         Reflected(HtmlInterface("HTMLFieldSetElement", "HTMLElement", "fieldset"), ("name", Reflect.Text), ("disabled", Reflect.Bool));
         Reflected(HtmlInterface("HTMLFormElement", "HTMLElement", "form"),
             ("name", Reflect.Text), ("target", Reflect.Text), ("rel", Reflect.Text));
+        Reflected(HtmlInterface("HTMLOutputElement", "HTMLElement", "output"), ("name", Reflect.Text));
+        Reflected(HtmlInterface("HTMLObjectElement", "HTMLElement", "object"), ("name", Reflect.Text));
+        Reflected(HtmlInterface("HTMLLabelElement", "HTMLElement", "label"));
         Reflected(HtmlInterface("HTMLScriptElement", "HTMLElement", "script"), ("src", Reflect.Url), ("type", Reflect.Text));
         Reflected(HtmlInterface("HTMLIFrameElement", "HTMLElement", "iframe"),
             ("src", Reflect.Url), ("name", Reflect.Text), ("width", Reflect.Text), ("height", Reflect.Text));
@@ -137,6 +140,265 @@ internal sealed partial class DomBindings
         DefineDialog();
         var template = HtmlInterface("HTMLTemplateElement", "HTMLElement", "template");
         Accessor(template, "content", t => Wrap(This<TemplateElement>(t).Content));
+    }
+
+    // The form API of #1315 on the engine's form logic (FormValidation, and through the host Core's submission, reset and entry
+    // list): form.elements and length, submit(), requestSubmit(), reset(), checkValidity() and reportValidity();
+    // fieldset.elements and type; form on the listed elements; labels on the labelable ones; label.control, form and htmlFor;
+    // and the constraint validation API (willValidate, validity, validationMessage, setCustomValidity(), checkValidity(),
+    // reportValidity()) on the listed elements.
+    // After DefineCollections: HTMLFormControlsCollection and RadioNodeList extend HTMLCollection and NodeList.
+    private void DefineForms()
+    {
+        var controls = Interface("HTMLFormControlsCollection", "HTMLCollection");
+        Method(controls, "namedItem", 1, (t, args) =>
+            FormControlsNamedItem(This<FormControlsCollectionWrapper>(t, "HTMLFormControlsCollection"), Text(args, 0, "namedItem")));
+        var radios = Interface("RadioNodeList", "NodeList");
+        Accessor(radios, "value", t => RadioListValue(This<NodeListWrapper>(t, "RadioNodeList")),
+            (t, value) => SetRadioListValue(This<NodeListWrapper>(t, "RadioNodeList"), TypeConverter.ToString(value)));
+        var validity = Interface("ValidityState", null);
+        foreach (var (name, flag) in new[]
+                 {
+                     ("valueMissing", ValidityFlags.ValueMissing), ("typeMismatch", ValidityFlags.TypeMismatch),
+                     ("patternMismatch", ValidityFlags.PatternMismatch), ("tooLong", ValidityFlags.TooLong),
+                     ("tooShort", ValidityFlags.TooShort), ("rangeUnderflow", ValidityFlags.RangeUnderflow),
+                     ("rangeOverflow", ValidityFlags.RangeOverflow), ("stepMismatch", ValidityFlags.StepMismatch),
+                     ("badInput", ValidityFlags.BadInput), ("customError", ValidityFlags.CustomError),
+                 })
+        {
+            Accessor(validity, name, t => (FormValidation.Validity(ThisValidity(t)) & flag) != 0);
+        }
+
+        Accessor(validity, "valid", t => FormValidation.Validity(ThisValidity(t)) == ValidityFlags.None);
+
+        var form = _prototypes["HTMLFormElement"];
+        Accessor(form, "elements", t =>
+        {
+            var wrapper = ThisWrapper(t);
+            return wrapper.FormElements ??= new FormControlsCollectionWrapper(this, controls, This<Element>(t));
+        });
+        Accessor(form, "length", t => FormControls(This<Element>(t)).Count());
+        Method(form, "submit", 0, (t, _) =>
+        {
+            Host.SubmitForm(This<Element>(t), null, requested: false);
+            return JsValue.Undefined;
+        });
+        Method(form, "requestSubmit", 0, (t, args) =>
+        {
+            var element = This<Element>(t);
+            Element? submitter = null;
+            if (args.Length > 0 && !args[0].IsNull() && !args[0].IsUndefined())
+            {
+                // HTML 4.10.3: the submitter must be a submit button of this form.
+                submitter = args[0] is NodeWrapper { Node: Element candidate } && FormValidation.IsSubmitButton(candidate)
+                    ? candidate
+                    : throw TypeError("Failed to execute 'requestSubmit' on 'HTMLFormElement': The specified element is not a submit button.");
+                if (FormValidation.FormOwner(submitter) != element)
+                {
+                    throw new DomException("NotFoundError", "The specified element is not owned by this form element.");
+                }
+            }
+
+            Host.SubmitForm(element, submitter, requested: true);
+            return JsValue.Undefined;
+        });
+        Method(form, "reset", 0, (t, _) =>
+        {
+            // HTML 4.10.3: a form locked for reset (a reset() inside its own reset listener) does nothing.
+            var element = This<Element>(t);
+            if (!_lockedForReset.Add(element))
+            {
+                return JsValue.Undefined;
+            }
+
+            try
+            {
+                if (element.DispatchEvent(new Event("reset") { Bubbles = true, Cancelable = true, IsTrusted = true }))
+                {
+                    Host.ResetForm(element);
+                }
+            }
+            finally
+            {
+                _lockedForReset.Remove(element);
+            }
+
+            return JsValue.Undefined;
+        });
+        Method(form, "checkValidity", 0, (t, _) => CheckFormValidity(This<Element>(t), report: false));
+        Method(form, "reportValidity", 0, (t, _) => CheckFormValidity(This<Element>(t), report: true));
+
+        var fieldset = _prototypes["HTMLFieldSetElement"];
+        Accessor(fieldset, "elements", t =>
+        {
+            var wrapper = ThisWrapper(t);
+            return wrapper.FormElements ??= new HtmlCollectionWrapper(this, _prototypes["HTMLCollection"], wrapper.Node, childrenOnly: false,
+                IsListedElement);
+        });
+        Accessor(fieldset, "type", _ => "fieldset");
+        Accessor(_prototypes["HTMLOutputElement"], "type", _ => "output");
+
+        foreach (var name in new[]
+                 {
+                     "HTMLButtonElement", "HTMLFieldSetElement", "HTMLInputElement", "HTMLObjectElement", "HTMLOutputElement",
+                     "HTMLSelectElement", "HTMLTextAreaElement",
+                 })
+        {
+            var listed = _prototypes[name];
+            Accessor(listed, "form", t => Wrap(FormValidation.FormOwner(This<Element>(t))));
+            Accessor(listed, "willValidate", t => FormValidation.WillValidate(This<Element>(t)));
+            Accessor(listed, "validity", t =>
+            {
+                var wrapper = ThisWrapper(t);
+                return wrapper.Validity ??= new ValidityStateWrapper(this, validity, This<Element>(t));
+            });
+            Accessor(listed, "validationMessage", t => FormValidation.ValidationMessage(This<Element>(t)) ?? string.Empty);
+            Method(listed, "setCustomValidity", 1, (t, args) =>
+            {
+                This<Element>(t).CustomValidityMessage = Text(args, 0, "setCustomValidity");
+                return JsValue.Undefined;
+            });
+            Method(listed, "checkValidity", 0, (t, _) => CheckValidity(This<Element>(t), report: false));
+            Method(listed, "reportValidity", 0, (t, _) => CheckValidity(This<Element>(t), report: true));
+        }
+
+        foreach (var name in new[] { "HTMLButtonElement", "HTMLInputElement", "HTMLOutputElement", "HTMLSelectElement", "HTMLTextAreaElement" })
+        {
+            Accessor(_prototypes[name], "labels", t =>
+            {
+                var wrapper = ThisWrapper(t);
+                var element = This<Element>(t);
+                if (!FormValidation.IsLabelable(element))
+                {
+                    // An input of type hidden is not labelable: no NodeList.
+                    return JsValue.Null;
+                }
+
+                return wrapper.Labels ??= new NodeListWrapper(this, _prototypes["NodeList"], () => FormValidation.Labels(element));
+            });
+        }
+
+        var label = _prototypes["HTMLLabelElement"];
+        Accessor(label, "control", t => Wrap(FormValidation.LabeledControl(This<Element>(t))));
+        Accessor(label, "form", t => Wrap(FormValidation.LabeledControl(This<Element>(t)) is { } control && FormValidation.IsListed(control)
+            ? FormValidation.FormOwner(control)
+            : null));
+        Accessor(label, "htmlFor", t => This<Element>(t).GetAttribute("for") ?? string.Empty,
+            (t, value) => This<Element>(t).SetAttribute("for", TypeConverter.ToString(value)));
+    }
+
+    // The forms whose reset() runs now (HTML: locked for reset).
+    private readonly HashSet<Element> _lockedForReset = [];
+
+    private Element ThisValidity(JsValue thisObject) =>
+        thisObject switch
+        {
+            ValidityStateWrapper wrapper when wrapper.Bindings == this => wrapper.Control,
+            ValidityWrapper internals => internals.Target, // internals.validity of a form-associated custom element (#1307)
+            _ => throw TypeError("Illegal invocation"),
+        };
+
+    // The listed elements of the form's tree whose form owner is the form, in tree order, without image buttons (as form.elements);
+    // form-associated custom elements included (#1307).
+    private static IEnumerable<Element> FormControls(Element form) =>
+        FormValidation.Descendants(form.GetRootNode()).Where(e => IsListedElement(e) && FormValidation.FormOwner(e) == form
+            && !(e.LocalName == "input" && FormValidation.InputType(e) == "image"));
+
+    // The submittable elements whose form owner is the form, image buttons included: the controls the submission validates.
+    private static IEnumerable<Element> SubmittableControls(Element form) =>
+        FormValidation.Descendants(form.GetRootNode()).Where(e => FormValidation.IsSubmittable(e) && FormValidation.FormOwner(e) == form);
+
+    // Invalid for checkValidity, reportValidity and submission: a candidate for constraint validation with a validity state.
+    private static bool IsInvalid(Element control) => FormValidation.WillValidate(control) && FormValidation.Validity(control) != ValidityFlags.None;
+
+    /// <summary>
+    /// namedItem of form.elements (HTML 2.7.2.2): null without a match, the element for one, else a live RadioNodeList of the
+    /// controls whose id or name is <paramref name="name"/>.
+    /// </summary>
+    public JsValue FormControlsNamedItem(FormControlsCollectionWrapper collection, string name)
+    {
+        if (name.Length == 0)
+        {
+            return JsValue.Null;
+        }
+
+        bool Matches(Element e) => e.Id == name || e.GetAttribute("name") == name;
+        var matches = collection.Elements().Where(Matches).Take(2).ToList();
+        return matches.Count switch
+        {
+            0 => JsValue.Null,
+            1 => Wrap(matches[0]),
+            _ => new NodeListWrapper(this, _prototypes["RadioNodeList"], () => [.. collection.Elements().Where(Matches)]),
+        };
+    }
+
+    // RadioNodeList.value (HTML 2.7.2.2): the value of the first checked radio button of the list ("on" without a value attribute).
+    private static string RadioListValue(NodeListWrapper list)
+    {
+        for (var i = 0; i < list.Length; i++)
+        {
+            if (list.Item(i) is NodeWrapper { Node: Element radio } && FormValidation.IsRadio(radio) && FormControlState.IsChecked(radio))
+            {
+                return radio.GetAttribute("value") ?? "on";
+            }
+        }
+
+        return string.Empty;
+    }
+
+    // Setting RadioNodeList.value checks the first radio button with that value, which unchecks the others of its group.
+    private static void SetRadioListValue(NodeListWrapper list, string value)
+    {
+        for (var i = 0; i < list.Length; i++)
+        {
+            if (list.Item(i) is NodeWrapper { Node: Element radio } && FormValidation.IsRadio(radio) && (radio.GetAttribute("value") ?? "on") == value)
+            {
+                foreach (var other in FormValidation.RadioGroup(radio))
+                {
+                    other.GetOrCreateFormState(other.GetAttribute("value") ?? string.Empty).Checked = other == radio;
+                    other.NoteFormStateChanged();
+                }
+
+                return;
+            }
+        }
+    }
+
+    // checkValidity() and reportValidity() of a control (HTML 4.10.20.3): an invalid candidate gets a cancelable invalid event;
+    // reportValidity() then shows the message bubble unless the event was canceled.
+    private JsValue CheckValidity(Element control, bool report)
+    {
+        if (!IsInvalid(control))
+        {
+            return true;
+        }
+
+        if (control.DispatchEvent(new Event("invalid") { Cancelable = true, IsTrusted = true }) && report
+            && FormValidation.ValidationMessage(control) is { } message)
+        {
+            Host.ReportValidity(control, message);
+        }
+
+        return false;
+    }
+
+    // checkValidity() and reportValidity() of a form (HTML 4.10.20.2, statically validate the constraints): an invalid event at every
+    // invalid submittable element of the form; reportValidity() shows the message of the first one whose event was not canceled.
+    private JsValue CheckFormValidity(Element form, bool report)
+    {
+        var invalid = SubmittableControls(form).Where(IsInvalid).ToList();
+        var reported = false;
+        foreach (var control in invalid)
+        {
+            if (control.DispatchEvent(new Event("invalid") { Cancelable = true, IsTrusted = true }) && report && !reported
+                && FormValidation.ValidationMessage(control) is { } message)
+            {
+                reported = true;
+                Host.ReportValidity(control, message);
+            }
+        }
+
+        return invalid.Count == 0;
     }
 
     // The selection API of text controls (HTML 4.10.18.6, #1308): select(), setSelectionRange() and selectionStart, selectionEnd and

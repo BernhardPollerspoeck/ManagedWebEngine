@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>Writing modes: a Japanese vertical column with Latin words</title>
+<style>
+  /* The test machines have no CJK system font: a subset of Noto Sans JP (OFL-1.1, NotoSansJP-LICENSE.txt) with the
+     characters of this page. Latin falls back to the engine's Noto Sans. */
+  @font-face { font-family: "Noto Sans JP subset"; src: url(NotoSansJP-subset.ttf) format("truetype"); }
+  body { margin: 16px; font-size: 20px; font-family: "Noto Sans JP subset", sans-serif; }
+  .column { writing-mode: vertical-rl; height: 320px; padding: 8px; background: #f6f1e7; border: 2px solid #8a6d3b; border-right-width: 8px; }
+  .lr { writing-mode: vertical-lr; height: 200px; margin-top: 16px; background: #e7f0f6; border: 2px solid #3b6d8a; border-left-width: 8px; }
+  .upright { text-orientation: upright; }
+  u { text-decoration: underline; }
+</style>
+</head>
+<body>
+<div class="column">
+<p>日本語の文章は縦に書かれます。行は上から下へ進み、右から左へ並びます。</p>
+<p>English words like <u>HTML</u> and CSS turn sideways in the line.</p>
+<p class="upright">ABC 123 upright</p>
+</div>
+<div class="lr">
+<p>縦書き vertical-lr: lines stack from left to right.</p>
+<p>二行目 second line.</p>
+</div>
+</body>
+</html>
