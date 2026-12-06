@@ -230,6 +230,27 @@ public sealed class MessageSerializabilityTests
     }
 
     [Fact]
+    public void Performance_metrics_compare_their_long_tasks_by_content_and_travel_over_the_wire()
+    {
+        var request = new GetPerformanceMetrics(new PageId(3), 4);
+        Assert.Equal(request, IpcSerializer.DeserializeHostMessage(IpcSerializer.Serialize(request)));
+
+        PerformanceMetricsReported Answer(params LongTask[] tasks) => new(new PageId(3), 4,
+            new PerformanceCounters(1234, 60, 12, 61, 7.25f, 60, 9.5f, 11, 13.75f, 250.5f, 300),
+            new FramePhaseTimings(0.5f, 1.25f, 2, 3.5f), tasks,
+            new PageContentCounts(2, 150, 7, 1, 3, 120_000, 1, null),
+            new EngineProcessMemory(100_000_000, 120_000_000, 40_000_000, 900_000_000, 12, 3, 1, 0.4f));
+        var answer = Answer(new LongTask(1, 1000, 210.5f, LongTaskKind.Script, "http://example.test/app.js"),
+            new LongTask(2, 1300, 60, LongTaskKind.Other, ""));
+
+        Assert.Equal(answer, Answer(answer.LongTasks.ToArray()));
+        Assert.NotEqual(answer, Answer(answer.LongTasks[0]));
+        var json = IpcSerializer.Serialize(answer);
+        Assert.Contains("\"$type\":\"PerformanceMetricsReported\"", System.Text.Encoding.UTF8.GetString(json), StringComparison.Ordinal);
+        Assert.Equal(answer, IpcSerializer.DeserializeEngineMessage(json));
+    }
+
+    [Fact]
     public void Select_options_compares_its_choices_by_content_and_travels_over_the_wire()
     {
         SelectOptions Request(params string[] choices) => new(new PageId(1), 5, 9, [.. choices.Select(c => new OptionChoice(c))]);

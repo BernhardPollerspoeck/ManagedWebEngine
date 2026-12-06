@@ -301,6 +301,16 @@ public interface IScriptHost
     /// </summary>
     bool AllowsEventHandlerAttribute(Element element, string source) => true;
 
+    /// <summary>
+    /// An outermost script, callback (timer, microtask, animation frame and the like) or event listener the host called ran from
+    /// <paramref name="startTimestamp"/> to <paramref name="endTimestamp"/> (<see cref="System.Diagnostics.Stopwatch.GetTimestamp"/>);
+    /// <paramref name="scriptUrl"/> is its script's URL (for a listener or callback, the script that handed it over), null if
+    /// unknown. For the page's performance counters (#1326); scripts inside a running script are part of its time.
+    /// </summary>
+    void ScriptRan(long startTimestamp, long endTimestamp, string? scriptUrl)
+    {
+    }
+
     /// <summary><c>setTimeout</c> (<paramref name="repeat"/> false) and <c>setInterval</c>; returns the timer id (above 0).</summary>
     int SetTimer(ScriptCallback callback, double delayMilliseconds, bool repeat);
 

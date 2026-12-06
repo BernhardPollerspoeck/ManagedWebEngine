@@ -106,6 +106,11 @@ internal sealed class Engine : IAsyncDisposable
 
     private void Handle(HostMessage message)
     {
+        if (_pages.TryGetValue(message.Page, out var target))
+        {
+            target.Performance.Touch();
+        }
+
         switch (message)
         {
             case CreatePage create:
@@ -312,6 +317,10 @@ internal sealed class Engine : IAsyncDisposable
                 _connection.Publish(page.Network.Body(request.RequestId, request.NetworkRequestId));
                 break;
 
+            case GetPerformanceMetrics request when _pages.TryGetValue(request.Page, out var page):
+                _connection.Publish(page.PerformanceMetrics(request.RequestId));
+                break;
+
             case HostMessage debug when Page.IsDebuggerMessage(debug) && _pages.TryGetValue(debug.Page, out var page):
                 page.Debugging.Handle(debug);
                 break;
@@ -394,10 +403,17 @@ internal sealed class Engine : IAsyncDisposable
     /// <summary>See <see cref="Page.AnimatesAfterLastFrame"/>; for tests.</summary>
     internal bool AnimatesAfterLastFrame(PageId page) => _pages.TryGetValue(page, out var found) && found.AnimatesAfterLastFrame;
 
-    private void RenderPages()
+    /// <summary>
+    /// The rendering update after every task, and the end of the task for each page's task timing: a page that worked in the
+    /// task counts it up to here, every page its own rendering update.
+    /// </summary>
+    private void RenderPages(long taskStart)
     {
+        var callbackEnd = System.Diagnostics.Stopwatch.GetTimestamp();
         foreach (var (id, page) in _pages)
         {
+            var touched = page.Performance.Touched;
+            var renderStart = System.Diagnostics.Stopwatch.GetTimestamp();
             try
             {
                 page.RenderIfNeeded();
@@ -406,6 +422,8 @@ internal sealed class Engine : IAsyncDisposable
             {
                 _connection.Publish(new EngineFault(id, $"The rendering update failed: {exception.Message}"));
             }
+
+            page.Performance.EndTask(taskStart, callbackEnd, System.Diagnostics.Stopwatch.GetTimestamp() - renderStart, touched);
         }
     }
 

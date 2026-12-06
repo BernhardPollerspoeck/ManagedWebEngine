@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Threading.Channels;
 
 namespace ManagedWebEngine.Core;
@@ -5,17 +6,18 @@ namespace ManagedWebEngine.Core;
 /// <summary>
 /// The event loop skeleton: one dedicated thread with a task queue and a SynchronizationContext that posts
 /// continuations back to it, so <c>await</c> inside Core returns to the engine thread. After each task the
-/// <c>afterTask</c> hook runs (the rendering update check).
+/// <c>afterTask</c> hook runs (the rendering update check), with the task's start (<see cref="Stopwatch.GetTimestamp"/>) for
+/// the pages' task timing.
 /// </summary>
 internal sealed class EngineThread : IDisposable
 {
     private readonly Channel<(SendOrPostCallback Callback, object? State)> _queue =
         Channel.CreateUnbounded<(SendOrPostCallback, object?)>(new UnboundedChannelOptions { SingleReader = true });
-    private readonly Action? _afterTask;
+    private readonly Action<long>? _afterTask;
     private readonly Action<Exception> _onError;
     private readonly Thread _thread;
 
-    public EngineThread(string name, Action? afterTask, Action<Exception> onError)
+    public EngineThread(string name, Action<long>? afterTask, Action<Exception> onError)
     {
         _afterTask = afterTask;
         _onError = onError;
@@ -45,8 +47,9 @@ internal sealed class EngineThread : IDisposable
             {
                 try
                 {
+                    var start = _afterTask is null ? 0 : Stopwatch.GetTimestamp();
                     item.Callback(item.State);
-                    _afterTask?.Invoke();
+                    _afterTask?.Invoke(start);
                 }
                 catch (Exception exception)
                 {

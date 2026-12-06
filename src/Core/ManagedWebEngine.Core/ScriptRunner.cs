@@ -480,6 +480,10 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
         ? TimeSpan.FromMilliseconds(Math.Max(0, timeout.TotalMilliseconds - (Now - _callStarted)))
         : null;
 
+    /// <summary>The page's scripts count for its performance counters; a worker's run on its own thread and do not.</summary>
+    void IScriptHost.ScriptRan(long startTimestamp, long endTimestamp, string? scriptUrl) =>
+        _context?.Page.Performance.AddScript(endTimestamp - startTimestamp, scriptUrl);
+
     /// <summary>A script or callback in the realm, with its start noted for <see cref="TimeLeft"/>.</summary>
     private ScriptResult Timed(Func<ScriptResult> call)
     {

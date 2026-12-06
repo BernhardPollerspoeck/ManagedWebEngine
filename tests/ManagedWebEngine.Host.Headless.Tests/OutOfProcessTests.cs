@@ -233,6 +233,66 @@ public sealed class OutOfProcessTests : IDisposable
     }
 
     [Fact]
+    public async Task Performance_metrics_answer_with_the_same_figures_in_and_out_of_process()
+    {
+        var path = Path.Combine(_folder, "metrics.html");
+        File.WriteAllText(path, "<!DOCTYPE html><html><head></head><body><p>one</p><p>two</p></body></html>");
+        await using var inProcess = HeadlessEngine.Start();
+        await using var outOfProcess = HeadlessEngine.StartOutOfProcess();
+
+        var local = await MetricsAsync(inProcess, new Uri(path).AbsoluteUri);
+        var remote = await MetricsAsync(outOfProcess, new Uri(path).AbsoluteUri);
+
+        // The document, doctype, html, head, body, two p and their texts.
+        Assert.Equal(new PageContentCounts(1, 9, 0, 0, 0, 0, 0, 0), local.Content);
+        Assert.Equal(local.Content, remote.Content);
+        Assert.All([local, remote], metrics =>
+        {
+            Assert.True(metrics.Counters.Frames >= 1);
+            Assert.True(metrics.Counters.Layouts >= 1);
+            Assert.True(metrics.Counters.TaskMs > 0);
+            Assert.True(metrics.Process.WorkingSetBytes > 0);
+            Assert.True(metrics.Process.ManagedHeapBytes > 0);
+        });
+    }
+
+    private static async Task<PerformanceMetricsReported> MetricsAsync(IEngineConnection connection, string url)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        var page = new PageId(1);
+        await connection.SendAsync(new CreatePage(page, 320, 240, 1), timeout.Token);
+        await connection.SendAsync(new Navigate(page, new NavigationId(1), url), timeout.Token);
+        var complete = false;
+        await foreach (var message in connection.ReadMessagesAsync(timeout.Token))
+        {
+            switch (message)
+            {
+                case EngineFault fault:
+                    Assert.Fail(fault.Message);
+                    break;
+                case LoadStateChanged { State: LoadState.Complete }:
+                    complete = true;
+                    break;
+                case FrameReady frame:
+                    await connection.SendAsync(new FrameAck(page, frame.FrameId), timeout.Token);
+                    if (complete)
+                    {
+                        // The first frame after the load: the page is laid out and painted.
+                        complete = false;
+                        await connection.SendAsync(new GetPerformanceMetrics(page, 5), timeout.Token);
+                    }
+
+                    break;
+                case PerformanceMetricsReported metrics when metrics.RequestId == 5:
+                    return metrics;
+            }
+        }
+
+        throw new TimeoutException("No performance metrics.");
+    }
+
+    [Fact]
     public async Task Find_in_page_counts_and_moves_through_the_matches_across_the_process_boundary()
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);

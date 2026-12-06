@@ -35,6 +35,35 @@ internal sealed class CanvasElements(ImageCache images, ICanvas2DBackend? backen
     private readonly HashSet<Element> _dirty = [];
     private readonly HashSet<Element> _gpuDirty = [];
 
+    /// <summary>
+    /// The page's canvas surfaces (2D, WebGL and WebGPU) and their pixel bytes (width × height × 4), for the Memory tab
+    /// (<see cref="Host.GetPerformanceMetrics"/>).
+    /// </summary>
+    public (int Count, long Bytes) Surfaces()
+    {
+        var count = 0;
+        var bytes = 0L;
+        foreach (var (_, surface) in _surfaces)
+        {
+            count++;
+            bytes += (long)surface.Width * surface.Height * 4;
+        }
+
+        foreach (var (_, context) in _gpuContexts)
+        {
+            count++;
+            bytes += (long)context.Width * context.Height * 4;
+        }
+
+        foreach (var (_, context) in _webGl)
+        {
+            count++;
+            bytes += (long)context.Width * context.Height * 4;
+        }
+
+        return (count, bytes);
+    }
+
     /// <summary>True if a canvas was drawn on since the last frame.</summary>
     public bool HasDrawn => _dirty.Count > 0 || _gpuDirty.Count > 0;
 
