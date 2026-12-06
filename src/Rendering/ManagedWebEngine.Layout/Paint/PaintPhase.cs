@@ -69,6 +69,15 @@ public sealed class PaintPhase : IPaintPhase
         var builder = new Builder(new Rect(0, 0, viewportCssPx.Width, viewportCssPx.Height), selection is { IsCollapsed: false } ? selection : null,
             scrollOffsets, layers is { Count: > 0 } ? layers : null, highlights is { Count: > 0 } ? highlights : null) { PaintBackgrounds = backgrounds };
         var root = fragments.Root;
+        // The canvas background (CSS Backgrounds 3, §2.11.2; #1332): the root element's background colour covers the whole
+        // canvas, so the viewport too where the document is shorter than it; the root element's box does not paint it again.
+        if (backgrounds && root.Children.OfType<BoxFragment>().FirstOrDefault(child => child.Node is Element { ParentNode: Document })
+                is { Style.BackgroundColor.A: > 0 } rootElement)
+        {
+            builder.CanvasColorOwner = rootElement;
+            builder.Items.Add(new FillRect(new Rect(0, 0, viewportCssPx.Width, viewportCssPx.Height), rootElement.Style.BackgroundColor));
+        }
+
         var origin = new Point(root.Offset.X - viewportCssPx.X, root.Offset.Y - viewportCssPx.Y);
         builder.PaintStackingContext(root, origin, [], new Point(viewportCssPx.X, viewportCssPx.Y),
             new Rect(0, 0, viewportCssPx.Width, viewportCssPx.Height));
@@ -243,6 +252,9 @@ public sealed class PaintPhase : IPaintPhase
     {
         /// <summary>False for a printed page without background graphics (#1301): no background colours and images.</summary>
         public bool PaintBackgrounds { get; init; } = true;
+
+        /// <summary>The root element's box whose background colour the canvas painted already (#1332); null if none.</summary>
+        public BoxFragment? CanvasColorOwner { get; set; }
 
         private List<PushClip> _clips = [];
 
@@ -793,7 +805,7 @@ public sealed class PaintPhase : IPaintPhase
 
             var layers = style.BackgroundLayers;
             List<DrawGlyphs>? glyphs = null;
-            if (style.BackgroundColor.A > 0)
+            if (style.BackgroundColor.A > 0 && (textBox is null || textBox != CanvasColorOwner))
             {
                 var clip = layers[^1].Clip;
                 if (PushLayerClip(clip, borderBox, border, padding, textBox, position, ref glyphs) is { } area)
