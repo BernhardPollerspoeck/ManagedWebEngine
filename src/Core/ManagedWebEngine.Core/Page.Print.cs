@@ -19,6 +19,20 @@ internal sealed partial class Page
 
     public void PrintToPdf(PrintToPdf request)
     {
+        if (request.RasterScale > 0)
+        {
+            // The system print dialog (#1304): the same pages as pixels at the printer's resolution, band by band.
+            int rasterCount;
+            string? rasterError;
+            using (var bands = new RasterBands(Services.Paint, request.RasterScale, band => Publish(band with { Page = _id, RequestId = request.RequestId })))
+            {
+                (rasterCount, rasterError) = Print(request, bands, request.RasterScale);
+            }
+
+            Publish(new PrintFinished(_id, request.RequestId, rasterCount, rasterError));
+            return;
+        }
+
         using var output = new MemoryStream();
         int pageCount;
         string? error;
@@ -50,7 +64,7 @@ internal sealed partial class Page
         return error is null ? pages.Pages : throw new InvalidOperationException(error);
     }
 
-    private (int PageCount, string? Error) Print(PrintToPdf request, IPdfDocument pdf)
+    private (int PageCount, string? Error) Print(PrintToPdf request, IPdfDocument pdf, float devicePixelRatio = 1)
     {
         if (_top.Document is null)
         {
@@ -117,7 +131,7 @@ internal sealed partial class Page
                 var pageContent = new Size(content.Width, Math.Max(1, (box.Size.Height - box.Top - box.Bottom) / scale));
                 var toPage = new Matrix2D(scale, 0, 0, scale, box.Left, box.Top);
                 var surface = pdf.BeginPage(box.Size);
-                pipeline.PaintPrintedPage(fragments, surface, pageContent, top, bottom, toPage, request.Backgrounds);
+                pipeline.PaintPrintedPage(fragments, surface, pageContent, top, bottom, toPage, request.Backgrounds, devicePixelRatio);
                 foreach (var link in links)
                 {
                     var visibleTop = Math.Max(link.Y, top);
@@ -179,6 +193,50 @@ internal sealed partial class Page
             Pages.Add((pixels, page.Size.Width, page.Size.Height));
             page.Dispose();
             _page = null;
+        }
+
+        public void Close()
+        {
+        }
+
+        public void Dispose() => _page?.Dispose();
+    }
+
+    /// <summary>
+    /// Pages painted at <paramref name="scale"/> device pixels per CSS px and handed on as bands of rows (#1304), for the
+    /// system print dialog; RequestId and Page of the bands are filled in by the caller.
+    /// </summary>
+    private sealed class RasterBands(IPaintBackend backend, float scale, Action<PrintBand> publish) : IPdfDocument
+    {
+        private IRenderSurface? _page;
+        private int _index;
+
+        public IRenderSurface BeginPage(Size sizeCssPx)
+        {
+            _page = backend.CreateSurface(new PixelSize((int)Math.Ceiling(sizeCssPx.Width * scale), (int)Math.Ceiling(sizeCssPx.Height * scale)));
+            return _page;
+        }
+
+        public void AddLink(Rect rectCssPx, string url)
+        {
+        }
+
+        public void EndPage()
+        {
+            var page = _page ?? throw new InvalidOperationException("No page has begun.");
+            var (width, height) = (page.Size.Width, page.Size.Height);
+            var pixels = new byte[width * height * 4];
+            page.ReadPixels(pixels, width * 4);
+            page.Dispose();
+            _page = null;
+            var rows = Math.Max(1, PrintBand.MaxBytes / (width * 4));
+            for (var top = 0; top < height; top += rows)
+            {
+                var count = Math.Min(rows, height - top);
+                publish(new PrintBand(default, 0, _index, width, height, top, pixels.AsSpan(top * width * 4, count * width * 4).ToArray()));
+            }
+
+            _index++;
         }
 
         public void Close()

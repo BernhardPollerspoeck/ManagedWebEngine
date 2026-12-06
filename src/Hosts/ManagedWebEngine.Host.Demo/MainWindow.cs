@@ -52,8 +52,11 @@ internal sealed class MainWindow : Window
         Margin = new Thickness(6, 0), IsVisible = false,
     };
     private readonly Button _masked = new() { Content = "Maskiert als Firefox", Margin = new Thickness(4, 0, 0, 0), IsVisible = false };
+    /// <summary>The menu entry "Drucken…" of the window's menu "⋮": the system print dialog, also Ctrl+P (#1304).</summary>
+    internal MenuItem PrintMenuItem { get; } = new() { Header = "Drucken…", InputGesture = new KeyGesture(Key.P, KeyModifiers.Control) };
+
     /// <summary>The menu entry "Als PDF drucken…" of the window's menu "⋮" (#1301).</summary>
-    internal MenuItem PrintToPdfMenuItem { get; } = new() { Header = "Als PDF drucken…", InputGesture = new KeyGesture(Key.P, KeyModifiers.Control) };
+    internal MenuItem PrintToPdfMenuItem { get; } = new() { Header = "Als PDF drucken…" };
 
     private readonly Button _menu = new() { Content = "⋮", Width = 36, Margin = new Thickness(4, 0, 0, 0), HorizontalContentAlignment = HorizontalAlignment.Center };
     private readonly Grid _split = new() { ColumnDefinitions = new ColumnDefinitions("*,0,0"), RowDefinitions = new RowDefinitions("Auto,*") };
@@ -95,6 +98,7 @@ internal sealed class MainWindow : Window
         Title = WindowTitleFor(string.Empty);
         ChooseDownloadPath = AskForDownloadPathAsync;
         ChoosePdfPath = AskForPdfPathAsync;
+        Printer = _view.PrintAsync;
         Width = 1100;
         Height = 800;
         var connection = pages.Engine;
@@ -122,9 +126,10 @@ internal sealed class MainWindow : Window
             }
         };
         _masked.Flyout = new MenuFlyout { Items = { endMask } };
-        // The window's menu (#1301): printing to PDF, also Ctrl+P and the page's window.print().
+        // The window's menu: the system print dialog (#1304; also Ctrl+P and the page's window.print()) and printing to PDF (#1301).
+        PrintMenuItem.Click += (_, _) => _ = PrintAsync();
         PrintToPdfMenuItem.Click += (_, _) => _ = PrintToPdfAsync();
-        _menu.Flyout = new MenuFlyout { Items = { PrintToPdfMenuItem } };
+        _menu.Flyout = new MenuFlyout { Items = { PrintMenuItem, PrintToPdfMenuItem } };
         ToolTip.SetTip(_menu, "Menü");
         _address.KeyDown += (_, e) =>
         {
@@ -250,7 +255,7 @@ internal sealed class MainWindow : Window
         _view.AuthenticationRequested += (_, e) => _authDialog.Show(e);
         _view.ConsoleMessageReceived += (_, e) => DemoLog.Console(new ConsoleMessage(_view.Page, e.Level, e.Text, e.Source, e.Line));
         _view.DownloadRequested += (_, e) => _ = SaveDownloadAsync(e.Download);
-        _view.PrintRequested += (_, _) => _ = PrintToPdfAsync();
+        _view.PrintRequested += (_, _) => _ = PrintAsync();
         _view.ContextMenuRequested += (_, e) => ShowPageMenu(e);
         _view.DownloadProgressChanged += (_, e) => ShowDownload(e.Download);
         _view.DownloadCompleted += (_, e) => ShowDownload(e.Download);
@@ -330,7 +335,37 @@ internal sealed class MainWindow : Window
         return file?.TryGetLocalPath();
     }
 
-    /// <summary>Ctrl+P, the menu entry and window.print() (#1301): asks for a file and prints the page into it as PDF (A4).</summary>
+    /// <summary>The window's menu "⋮" (#1301, #1304).</summary>
+    internal Button MenuButton => _menu;
+
+    /// <summary>Prints the page through the system print dialog (#1304): the web view's PrintAsync. Tests replace it.</summary>
+    internal Func<SystemPrintOptions?, Task<SystemPrintResult>> Printer { get; set; }
+
+    /// <summary>
+    /// Ctrl+P, the menu entry "Drucken…" and window.print() (#1304): the system print dialog with the page's title as the job's
+    /// name. Without one (Linux without xdg-desktop-portal, Windows without a printer) it prints to PDF instead.
+    /// </summary>
+    internal async Task PrintAsync()
+    {
+        SystemPrintResult result;
+        try
+        {
+            result = await Printer(new SystemPrintOptions { Title = _view.Title });
+        }
+        catch (InvalidOperationException exception)
+        {
+            DemoLog.Error($"Printing failed: {exception.Message}", exception);
+            ShowNotice($"Drucken fehlgeschlagen: {exception.Message}");
+            return;
+        }
+
+        if (result == SystemPrintResult.NotAvailable)
+        {
+            await PrintToPdfAsync();
+        }
+    }
+
+    /// <summary>The menu entry "Als PDF drucken…", and Ctrl+P without a system print dialog (#1301): asks for a file and prints the page into it as PDF (A4).</summary>
     internal async Task PrintToPdfAsync()
     {
         var title = string.Concat(_view.Title.Split(Path.GetInvalidFileNameChars())).Trim();
@@ -751,7 +786,7 @@ internal sealed class MainWindow : Window
         }
         else if (e.Key == Key.P && e.KeyModifiers == KeyModifiers.Control)
         {
-            _ = PrintToPdfAsync();
+            _ = PrintAsync();
         }
         else if (e.Key == Key.L && e.KeyModifiers == KeyModifiers.Control)
         {

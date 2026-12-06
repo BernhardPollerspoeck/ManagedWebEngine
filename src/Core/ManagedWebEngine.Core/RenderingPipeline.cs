@@ -161,7 +161,7 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
     /// slice (never beyond the page's content height) and mapped onto the page by <paramref name="toPage"/>.
     /// </summary>
     public void PaintPrintedPage(FragmentTree fragments, IRenderSurface surface, Size content, float top, float bottom, Matrix2D toPage,
-        bool backgrounds)
+        bool backgrounds, float devicePixelRatio = 1)
     {
         var list = paintPhase.BuildPrintDisplayList(fragments, new Rect(0, top, content.Width, content.Height), backgrounds);
         list = list with
@@ -171,10 +171,11 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
         if (images is not null)
         {
             // Vector images at print resolution.
-            list = images.RasterizeVectorImages(list, 3);
+            list = images.RasterizeVectorImages(list, Math.Max(3, devicePixelRatio));
         }
 
-        compositor.Composite(list, surface, 1, resources);
+        // Above 1 for the system print dialog's pages at the printer's resolution (#1304).
+        compositor.Composite(list, surface, devicePixelRatio, resources);
     }
 
     /// <summary>Ends a print layout: styles the document for the screen again, and its next frame lays it out again.</summary>

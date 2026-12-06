@@ -537,7 +537,7 @@ public sealed class WindowScreenshotTests
     }
 
     [Fact]
-    public async Task A_confirm_of_the_page_shows_the_demos_dialog_and_its_answer_goes_back_to_the_script_and_print_saves_a_pdf()
+    public async Task A_confirm_of_the_page_shows_the_demos_dialog_and_its_answer_goes_back_to_the_script_and_print_opens_the_print_dialog()
     {
         // The page draws first and asks after its load, so the screenshot shows the page under the dialog (#1271).
         // A fixed name: the address bar in the screenshot stays the same from run to run.
@@ -564,6 +564,13 @@ public sealed class WindowScreenshotTests
                 view.ConsoleMessageReceived += (_, e) => lines.Add(e.Text);
                 // Printing to PDF (#1301): every route asks for a file; each print goes into a file of its own.
                 var pdfs = new List<string>();
+                // The system print dialog (#1304): a fake that has no dialog for window.print(), then prints.
+                var printed = new List<string>();
+                window.Printer = options =>
+                {
+                    printed.Add(options!.Title);
+                    return Task.FromResult(printed.Count == 1 ? SystemPrintResult.NotAvailable : SystemPrintResult.Printed);
+                };
                 window.ChoosePdfPath = name =>
                 {
                     var path = Path.Combine(pdfFolder, $"{pdfs.Count + 1}-{name}");
@@ -584,24 +591,34 @@ public sealed class WindowScreenshotTests
                 window.ScriptDialog.Close(accept: true);
                 RunUntil(window, () => lines.Contains("confirm true"));
 
-                // window.print() after the confirm, then Ctrl+P, then the menu entry "Als PDF drucken…": three PDFs.
+                // window.print() after the confirm opens the print dialog; without one it prints to PDF (#1304).
                 RunUntil(window, () => pdfs.Count == 1 && window.Notice is not null);
+                // Ctrl+P and the menu entry "Drucken…" open the print dialog, "Als PDF drucken…" asks for a file: one more PDF.
                 window.KeyPressQwerty(PhysicalKey.P, RawInputModifiers.Control);
-                RunUntil(window, () => pdfs.Count == 2 && File.Exists(pdfs[1]) && window.Notice!.Contains(Path.GetFileName(pdfs[1]), StringComparison.Ordinal));
+                RunUntil(window, () => printed.Count == 2);
+                window.PrintMenuItem.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
+                RunUntil(window, () => printed.Count == 3);
                 window.PrintToPdfMenuItem.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
-                RunUntil(window, () => pdfs.Count == 3 && window.Notice!.Contains(Path.GetFileName(pdfs[2]), StringComparison.Ordinal));
+                RunUntil(window, () => pdfs.Count == 2 && File.Exists(pdfs[1]) && window.Notice!.Contains(Path.GetFileName(pdfs[1]), StringComparison.Ordinal));
                 var notice = window.Notice;
+                // The window's menu "⋮" with both entries.
+                window.MenuButton.Flyout!.ShowAt(window.MenuButton);
+                RunUntil(window, () => window.MenuButton.Flyout.IsOpen);
+                var menu = Save(window, "print-menu.png");
+                window.MenuButton.Flyout.Hide();
                 window.Close();
-                return (File: file, Lines: lines, Pdfs: pdfs, Notice: notice, Connection: connection);
+                return (File: file, Menu: menu, Lines: lines, Pdfs: pdfs, Printed: printed, Notice: notice, Connection: connection);
             }, TestContext.Current.CancellationToken);
 
             await result.Connection.DisposeAsync();
 
             Assert.True(new FileInfo(result.File).Length > 0);
+            Assert.True(new FileInfo(result.Menu).Length > 0);
             Assert.Contains("confirm true", result.Lines);
-            Assert.Equal(["1-Drafts.pdf", "2-Drafts.pdf", "3-Drafts.pdf"], result.Pdfs.Select(Path.GetFileName));
+            Assert.Equal(["Drafts", "Drafts", "Drafts"], result.Printed);
+            Assert.Equal(["1-Drafts.pdf", "2-Drafts.pdf"], result.Pdfs.Select(Path.GetFileName));
             Assert.All(result.Pdfs, pdf => Assert.Equal("%PDF-"u8.ToArray(), File.ReadAllBytes(pdf)[..5]));
-            Assert.Equal("Als PDF gespeichert: 3-Drafts.pdf (1 Seite)", result.Notice);
+            Assert.Equal("Als PDF gespeichert: 2-Drafts.pdf (1 Seite)", result.Notice);
         }
         finally
         {

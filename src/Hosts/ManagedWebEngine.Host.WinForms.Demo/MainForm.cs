@@ -9,7 +9,7 @@ namespace ManagedWebEngine.Host.WinForms.Demo;
 /// <summary>
 /// One window: back, forward, reload, the address bar and a loading indicator above the web view (the page and its
 /// scrollbar). Ctrl+Plus, Ctrl+Minus and Ctrl+0 zoom the page; F5 or Ctrl+R reload, Alt+Left and Alt+Right go back and
-/// forward, Ctrl+L selects the address. F12 docks the inspector (<see cref="DevToolsView"/>) below the page and closes it again.
+/// forward, Ctrl+L selects the address, Ctrl+P prints through the print dialog (#1304). F12 docks the inspector (<see cref="DevToolsView"/>) below the page and closes it again.
 /// </summary>
 [DesignerCategory("Code")]
 internal sealed class MainForm : Form
@@ -85,6 +85,9 @@ internal sealed class MainForm : Form
         // The web view shows the crash page with Reload; the log keeps why.
         _view.Crashed += (_, e) => DemoLog.Error($"The page's renderer is gone ({e.Reason}): {e.Message}");
         _view.ConsoleMessageReceived += (_, e) => DemoLog.Console(new ConsoleMessage(_view.Page, e.Level, e.Text, e.Source, e.Line));
+        // The page's window.print() opens the print dialog, as Ctrl+P does (#1304).
+        Printer = _view.PrintAsync;
+        _view.PrintRequested += (_, _) => _ = PrintAsync();
         if (startUrl is not null && AddressNormalizer.Normalize(startUrl) is { } start)
         {
             _view.Navigate(start);
@@ -139,6 +142,27 @@ internal sealed class MainForm : Form
     }
 
     /// <summary>The window's shortcuts; returns whether the key was one of them.</summary>
+    /// <summary>Prints the page through Windows' print dialog (#1304): the web view's PrintAsync; tests put a fake in.</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    internal Func<SystemPrintOptions?, Task<SystemPrintResult>> Printer { get; set; }
+
+    /// <summary>Ctrl+P and window.print() (#1304): the print dialog with the page's title as the job's name; failures show in the red bar.</summary>
+    internal async Task PrintAsync()
+    {
+        try
+        {
+            if (await Printer(new SystemPrintOptions { Title = _view.Title }) == SystemPrintResult.NotAvailable)
+            {
+                ShowError("Printing is not available: no printer is installed.");
+            }
+        }
+        catch (InvalidOperationException exception)
+        {
+            DemoLog.Error($"Printing failed: {exception.Message}", exception);
+            ShowError($"Printing failed: {exception.Message}");
+        }
+    }
+
     internal bool HandleShortcut(Keys keyData)
     {
         var key = keyData & Keys.KeyCode;
@@ -159,6 +183,10 @@ internal sealed class MainForm : Form
         else if (key == Keys.F12 && modifiers == Keys.None)
         {
             ToggleDevTools();
+        }
+        else if (key == Keys.P && modifiers == Keys.Control)
+        {
+            _ = PrintAsync();
         }
         else if (key == Keys.L && modifiers == Keys.Control)
         {
