@@ -112,22 +112,35 @@ public class Element : Node
     /// <summary>
     /// The DOM standard's <c>attachShadow</c>: NotSupportedError unless the element is an HTML element that can host a
     /// shadow root (a valid custom element name or one of the listed elements) and has none yet. The host's children
-    /// become slottables; the shadow root starts empty.
+    /// become slottables; the shadow root starts empty. A declarative shadow root of the same mode (one the parser
+    /// attached) is emptied, loses its declarative flag and is returned instead.
     /// </summary>
-    public ShadowRoot AttachShadow(ShadowRootMode mode, bool delegatesFocus = false, SlotAssignmentMode slotAssignment = SlotAssignmentMode.Named)
+    public ShadowRoot AttachShadow(ShadowRootMode mode, bool delegatesFocus = false, SlotAssignmentMode slotAssignment = SlotAssignmentMode.Named,
+        bool clonable = false, bool serializable = false)
     {
         NodeDocument.VerifyAccess();
-        if (!IsHtml || !(ShadowHostNames.Contains(LocalName) || NameValidation.IsValidCustomElementName(LocalName)))
+        if (!CanHostShadowRoot)
         {
             throw new DomException("NotSupportedError", $"<{LocalName}> cannot have a shadow root.");
         }
 
-        if (ShadowRoot is not null)
+        if (ShadowRoot is { } current)
         {
-            throw new DomException("NotSupportedError", "The element has a shadow root already.");
+            if (!current.IsDeclarative || current.Mode != mode)
+            {
+                throw new DomException("NotSupportedError", "The element has a shadow root already.");
+            }
+
+            while (current.FirstChild is { } child)
+            {
+                current.RemoveChild(child);
+            }
+
+            current.IsDeclarative = false;
+            return current;
         }
 
-        var root = new ShadowRoot(this, mode, delegatesFocus, slotAssignment);
+        var root = new ShadowRoot(this, mode, delegatesFocus, slotAssignment, clonable, serializable);
         ShadowRoot = root;
         NodeDocument.HasShadowRoots = true;
         root.MarkStyleSheetsDirty();
@@ -136,6 +149,28 @@ public class Element : Node
         NodeDocument.MarkLayoutDirty();
         return root;
     }
+
+    /// <summary>
+    /// The HTML parser's declarative shadow root (<c>&lt;template shadowrootmode&gt;</c>): attaches a shadow root with the
+    /// declarative flag, or returns null when the element cannot host one or is a shadow host already, so the template
+    /// stays an ordinary template.
+    /// </summary>
+    public ShadowRoot? AttachDeclarativeShadow(ShadowRootMode mode, bool delegatesFocus, bool clonable, bool serializable)
+    {
+        if (!CanHostShadowRoot || ShadowRoot is not null)
+        {
+            return null;
+        }
+
+        var root = AttachShadow(mode, delegatesFocus, SlotAssignmentMode.Named, clonable, serializable);
+        root.IsDeclarative = true;
+        // HTML "in head", a template start tag: a declarative shadow root is available to element internals.
+        root.AvailableToElementInternals = true;
+        return root;
+    }
+
+    /// <summary>True if <c>attachShadow</c> may attach a shadow root to this element (DOM standard, valid shadow host name).</summary>
+    public bool CanHostShadowRoot => IsHtml && (ShadowHostNames.Contains(LocalName) || NameValidation.IsValidCustomElementName(LocalName));
 
     private static readonly HashSet<string> ShadowHostNames = new(StringComparer.Ordinal)
     {

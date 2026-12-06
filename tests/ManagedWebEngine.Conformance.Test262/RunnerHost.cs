@@ -64,9 +64,15 @@ internal sealed class RunnerHost : IScriptHost
     public IReadOnlyList<Element> QuerySelectorAll(Node root, string selectors) =>
         throw new NotSupportedException("No DOM in test262 realms.");
 
-    public DocumentFragment ParseFragment(string markup, Element context) => throw new NotSupportedException("No DOM in test262 realms.");
+    public DocumentFragment ParseFragment(string markup, Element context, bool allowDeclarativeShadowRoots) =>
+        throw new NotSupportedException("No DOM in test262 realms.");
+
+    public Document ParseHtmlUnsafe(string html) => throw new NotSupportedException("No DOM in test262 realms.");
 
     public string SerializeNode(Node node, bool includeNode) => throw new NotSupportedException("No DOM in test262 realms.");
+
+    public string GetHtml(Node node, bool serializableShadowRoots, IReadOnlyCollection<ShadowRoot> shadowRoots) =>
+        throw new NotSupportedException("No DOM in test262 realms.");
 
     public IReadOnlyList<StyleDeclaration> ParseStyleDeclarations(string text) =>
         throw new NotSupportedException("No DOM in test262 realms.");

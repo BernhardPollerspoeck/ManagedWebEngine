@@ -21,6 +21,13 @@ public readonly record struct HtmlParseOptions(Url DocumentUrl)
     /// <summary>Affects &lt;noscript&gt;; false in M1 (no JS).</summary>
     public bool ScriptingEnabled { get; init; }
 
+    /// <summary>
+    /// The fragment parser's "allow declarative shadow roots" (HTML 13.4): a <c>&lt;template shadowrootmode&gt;</c> in
+    /// the markup attaches a shadow root to its parent (<c>setHTMLUnsafe</c>); off for <c>innerHTML</c> and the other
+    /// fragment paths, where it stays a template. A document parse always allows them.
+    /// </summary>
+    public bool AllowDeclarativeShadowRoots { get; init; }
+
     /// <summary>Fill <see cref="HtmlParseResult.Errors"/>.</summary>
     public bool CollectErrors { get; init; }
 }
