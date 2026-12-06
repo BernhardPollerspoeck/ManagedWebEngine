@@ -23,6 +23,8 @@ view.ZoomFactor = 1.5;                                // 0.25 to 5
 
 Every member must be used on the UI thread; the control reads the connection's messages there while its handle exists.
 
+Printing (#1304): `PrintAsync()` opens the operating system's print dialog owned by its form and prints the page with the same pages as `PrintToPdfAsync`; without a dialog it returns `NotAvailable`. See `WebViewCore.PrintAsync` in ManagedWebEngine.Host.Core.
+
 ## What the control does
 
 - Draws the engine's frames (BGRA, premultiplied) from a bitmap at the control's DPI; use the per-monitor V2 DPI mode

@@ -24,6 +24,8 @@ view.Core.CursorChanged += (_, _) => { };              // the core: every featur
 - With a renderer process per page (`RendererProcessManager` of `ManagedWebEngine.Ipc`), a crashed or hung page shows a crash page over the view with a Reload button.
 - The view reads the connection's messages while it is loaded (`Loaded` to `Unloaded`), on the UI thread; one view per connection.
 
+Printing (#1304): `PrintAsync()` opens the operating system's print dialog owned by its window and prints the page with the same pages as `PrintToPdfAsync`; without a dialog it returns `NotAvailable`. See `WebViewCore.PrintAsync` in ManagedWebEngine.Host.Core.
+
 ## Screen readers
 
 `WebView` exposes the page to Narrator and NVDA through UI Automation peers. When an automation client first reaches the view, the core asks the engine for the page's accessibility tree and from then on applies every change; without a screen reader nothing is requested.

@@ -48,6 +48,15 @@ public sealed class SampleWindowTests
         Assert.True(window.HandleShortcut(Key.F12, ModifierKeys.None));
         Assert.Equal(Visibility.Collapsed, window.InspectorDock.Visibility);
         Assert.False(window.HandleShortcut(Key.Q, ModifierKeys.None));
+        // Ctrl+P opens the print dialog (#1304), here a fake, with the page's title as the job's name.
+        var printed = new List<SystemPrintOptions?>();
+        window.Printer = options =>
+        {
+            printed.Add(options);
+            return Task.FromResult(SystemPrintResult.Cancelled);
+        };
+        Assert.True(window.HandleShortcut(Key.P, ModifierKeys.Control));
+        Assert.Equal(view.Title, Assert.Single(printed)!.Title);
 
         view.Core.StopReading();
         await engine.DisposeAsync();
