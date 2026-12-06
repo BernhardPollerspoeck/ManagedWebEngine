@@ -382,8 +382,13 @@ public sealed class DevToolsViewTests
         Assert.Equal(["60 ms", "Style & layout", "–"], Texts(rows[0])[1..]);
         Assert.Equal(["205 ms", "Script", "https://site.test/app.js"], Texts(rows[1])[1..]);
 
-        // About a second later the tab asks again; the rates come from the two snapshots.
-        var second = WaitForRequest(engine, 2);
+        // Another tab stops the polling; coming back asks again at once (the timer's once-a-second requests are the core's
+        // tests, on a manual clock). The rates come from the two snapshots.
+        view.Tabs.SelectedIndex = 1;
+        Assert.False(performance.IsActive);
+        view.Tabs.SelectedIndex = 4;
+        Assert.Equal(2, engine.Sent.OfType<GetPerformanceMetrics>().Count());
+        var second = engine.Sent.OfType<GetPerformanceMetrics>().Last();
         view.HandleMessage(Metrics(second.RequestId, 1500, frames: 40, scriptMs: 150, []));
         Assert.Equal("60", view.PerformanceValue("Frames per second"));
         Assert.Equal("100.0 ms/s", view.PerformanceValue("Script"));
@@ -430,19 +435,6 @@ public sealed class DevToolsViewTests
         view.Tabs.SelectedIndex = 1;
         Assert.False(memory.IsActive);
     });
-
-    /// <summary>Runs the UI thread until the tab's timer sent its next request (at most 10 s).</summary>
-    private static GetPerformanceMetrics WaitForRequest(ScriptedEngineConnection engine, int count)
-    {
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
-        while (engine.Sent.OfType<GetPerformanceMetrics>().Count() < count && DateTime.UtcNow < deadline)
-        {
-            Dispatcher.UIThread.RunJobs();
-            Thread.Sleep(20);
-        }
-
-        return engine.Sent.OfType<GetPerformanceMetrics>().ElementAt(count - 1);
-    }
 
     private static PerformanceMetricsReported Metrics(long request, long timestampMs, long frames, float scriptMs, LongTask[] tasks) =>
         new(Page, request, new PerformanceCounters(timestampMs, frames, 0, frames, frames / 10f, frames, frames / 3f, 0, 0, scriptMs, scriptMs),
