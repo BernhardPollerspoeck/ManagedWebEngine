@@ -366,6 +366,20 @@ public sealed class IpcEngineConnection : IEngineConnection
             }
         }
 
+        // A certificate exception the person agreed to (#1300): the host adds it at the network process over its control
+        // connection (a renderer may not), before the renderer hears of it and loads the page.
+        if (message is ContinueWithCertificateError proceed)
+        {
+            try
+            {
+                await _network.AllowCertificateAsync(proceed.Host, proceed.Sha256Fingerprint, cancellationToken).ConfigureAwait(false);
+            }
+            catch (IOException)
+            {
+                // The network process is gone for now: the page shows the warning page again.
+            }
+        }
+
         // The files the user chose for a file input (#1273): exactly these files, not their folders, before the renderer reads them.
         if (_token is not null && message is FilesChosen { Paths: var chosen })
         {

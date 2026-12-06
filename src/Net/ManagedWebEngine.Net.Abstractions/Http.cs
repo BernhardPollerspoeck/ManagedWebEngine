@@ -84,6 +84,12 @@ public sealed class HttpResponse : IAsyncDisposable
     /// <summary>Decoded body, read once; disposing the response releases the connection.</summary>
     public required Stream Body { get; init; }
 
+    /// <summary>
+    /// True when the response came over a TLS connection whose invalid certificate the engine's certificate exceptions let
+    /// through (#1300): the page is not secure.
+    /// </summary>
+    public bool CertificateErrorAllowed { get; init; }
+
     public ValueTask DisposeAsync() => Body.DisposeAsync();
 }
 
@@ -126,6 +132,9 @@ public sealed class NetException : Exception
     public NetException(NetErrorKind kind, string message, Exception? inner = null) : base(message, inner) => Kind = kind;
 
     public NetErrorKind Kind { get; }
+
+    /// <summary>The refused server certificate of a <see cref="NetErrorKind.Tls"/> failure, when the transport knows it (#1300).</summary>
+    public CertificateError? Certificate { get; init; }
 }
 
 public enum NetErrorKind : byte { NameResolution, ConnectionRefused, ConnectionReset, Timeout, Tls, Protocol, UnsupportedScheme, Other }

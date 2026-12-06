@@ -45,6 +45,12 @@ internal sealed class MainWindow : Window
     private readonly Grid _pageArea = new() { RowDefinitions = new RowDefinitions("*,Auto,0") };
     private readonly PageConnections _pages;
     private readonly Button _notWorking = new() { Content = "Seite funktioniert nicht?", Margin = new Thickness(4, 0, 0, 0) };
+    // The page's security state (#1300): shown next to the address bar while the page's invalid certificate was accepted.
+    private readonly TextBlock _notSecure = new()
+    {
+        Text = "Nicht sicher", Foreground = Brushes.Firebrick, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center,
+        Margin = new Thickness(6, 0), IsVisible = false,
+    };
     private readonly Button _masked = new() { Content = "Maskiert als Firefox", Margin = new Thickness(4, 0, 0, 0), IsVisible = false };
     private readonly Grid _split = new() { ColumnDefinitions = new ColumnDefinitions("*,0,0"), RowDefinitions = new RowDefinitions("Auto,*") };
     private readonly TextBlock _ownCaption = new() { Text = "Eigene Kennung", FontWeight = FontWeight.SemiBold, Margin = new Thickness(8, 4), IsVisible = false };
@@ -131,7 +137,8 @@ internal sealed class MainWindow : Window
         DockPanel.SetDock(_favicon, Dock.Left);
         DockPanel.SetDock(_notWorking, Dock.Right);
         DockPanel.SetDock(_masked, Dock.Right);
-        toolbar.Children.AddRange([_back, _forward, _reload, _favicon, _notWorking, _masked, _address]);
+        DockPanel.SetDock(_notSecure, Dock.Left);
+        toolbar.Children.AddRange([_back, _forward, _reload, _favicon, _notSecure, _notWorking, _masked, _address]);
 
         _errorBar = new Border { Background = new SolidColorBrush(Color.FromRgb(0xb9, 0x1c, 0x1c)), Child = _error, IsVisible = false };
         _noticeBar = new Border { Background = new SolidColorBrush(Color.FromRgb(0xfe, 0xf3, 0xc7)), Child = _notice, IsVisible = false };
@@ -376,6 +383,8 @@ internal sealed class MainWindow : Window
 
     /// <summary>"Maskiert als Firefox" next to the address bar, with its menu "Maskierung beenden".</summary>
     internal Button MaskIndicator => _masked;
+
+    internal TextBlock NotSecureIndicator => _notSecure;
 
     /// <summary>The hint below the toolbar (after "Geht beides nicht"), or null while it is hidden.</summary>
     internal string? Notice => _noticeBar.IsVisible ? _notice.Text : null;
@@ -711,6 +720,10 @@ internal sealed class MainWindow : Window
         {
             _masked.IsVisible = _view.IsUserAgentMasked;
             ToolTip.SetTip(_masked, _view.MaskedSite is { } site ? $"{site} erhält die Kennung von Firefox" : null);
+        }
+        else if (e.Property == WebView.IsCertificateErrorAllowedProperty)
+        {
+            _notSecure.IsVisible = _view.IsCertificateErrorAllowed;
         }
         else if (e.Property == WebView.TitleProperty)
         {

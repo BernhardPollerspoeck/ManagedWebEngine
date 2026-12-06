@@ -992,6 +992,7 @@ internal sealed class CdpTarget
         NavigationError.ConnectionFailed => "net::ERR_CONNECTION_REFUSED",
         NavigationError.Timeout => "net::ERR_TIMED_OUT",
         NavigationError.Tls => "net::ERR_SSL_PROTOCOL_ERROR",
+        NavigationError.Certificate => "net::ERR_CERT_INVALID",
         NavigationError.InvalidUrl => "net::ERR_INVALID_URL",
         NavigationError.UnsupportedScheme => "net::ERR_UNKNOWN_URL_SCHEME",
         NavigationError.Cancelled => "net::ERR_ABORTED",

@@ -82,6 +82,7 @@ public sealed class WebView : Control
         Core.LinkClicked += (_, e) => LinkClicked?.Invoke(this, e);
         Core.ContextMenuRequested += (_, e) => ContextMenuRequested?.Invoke(this, e);
         Core.UnsafeUrlContinueRequested += (_, e) => UnsafeUrlContinueRequested?.Invoke(this, e);
+        Core.CertificateErrorContinueRequested += (_, e) => CertificateErrorContinueRequested?.Invoke(this, e);
         Core.AuthenticationRequested += (_, e) => AuthenticationRequested?.Invoke(this, e);
         Core.Error += (_, e) => Error?.Invoke(this, e);
         Core.Crashed += (_, e) => Crashed?.Invoke(this, e);
@@ -121,6 +122,18 @@ public sealed class WebView : Control
     /// Handled, the view lets the person go on to it.
     /// </summary>
     public event EventHandler<WebViewUnsafeUrlContinueRequestedEventArgs>? UnsafeUrlContinueRequested;
+
+    /// <summary>
+    /// "Continue to host (unsafe)" was clicked on the engine's certificate warning page (#1300); unless a handler sets Cancel,
+    /// the engine accepts exactly that certificate for that host until it ends and loads the page.
+    /// </summary>
+    public event EventHandler<WebViewCertificateErrorContinueRequestedEventArgs>? CertificateErrorContinueRequested;
+
+    /// <summary>
+    /// The page's security state (#1300): the shown document came over a connection whose invalid certificate the person
+    /// accepted on the certificate warning page, so the page is not secure.
+    /// </summary>
+    public bool IsCertificateErrorAllowed => Core.IsCertificateErrorAllowed;
 
     /// <summary>
     /// A navigation needs an HTTP login (#1299, Basic or Digest): set UserName and Password or Cancel, at once or later

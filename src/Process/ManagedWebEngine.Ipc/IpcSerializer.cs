@@ -21,7 +21,7 @@ public static class IpcSerializer
         typeof(GetBoxModel), typeof(HighlightNode), typeof(ClearHighlight), typeof(SetInspectMode), typeof(RemoteFrameStateChanged), typeof(Heartbeat),
         typeof(HangForTest), typeof(ProbeSandboxForTest), typeof(SandboxProbeForTest),
         typeof(EvaluateScript), typeof(CallScriptFunction), typeof(GetRemoteProperties), typeof(ReleaseRemoteObjects), typeof(SetInitScripts),
-        typeof(ContinueToUnsafeUrl), typeof(SetUserAgentMasks), typeof(SetUserAgentMaskTest), typeof(ShowUserAgentMaskWarning),
+        typeof(ContinueToUnsafeUrl), typeof(ContinueWithCertificateError), typeof(SetUserAgentMasks), typeof(SetUserAgentMaskTest), typeof(ShowUserAgentMaskWarning),
         typeof(SetNetworkEnabled), typeof(GetResponseBody), typeof(SetRequestInterception), typeof(SetExtraRequestHeaders),
         typeof(SetCacheDisabled), typeof(ResolvePausedRequest),
         typeof(SetDebuggerEnabled), typeof(SetBreakpoint), typeof(RemoveBreakpoint), typeof(SetPauseOnExceptions), typeof(PauseScript),
@@ -38,7 +38,7 @@ public static class IpcSerializer
         typeof(DomNodeChanged), typeof(DomDocumentReplaced), typeof(NodeStyles), typeof(NodeBoxModel), typeof(NodeInspected),
         typeof(PageCrashed), typeof(RemoteFrameChanged), typeof(RemoteFrameRemoved), typeof(RemoteFramePointer), typeof(RemoteFrameWheel),
         typeof(RemoteFrameKey), typeof(RemoteFrameText), typeof(HeartbeatReply), typeof(SandboxProbeResult), typeof(SandboxProbeReply),
-        typeof(ScriptEvaluated), typeof(RemoteProperties), typeof(UnsafeUrlContinueRequested), typeof(UnsafeUrlBackRequested),
+        typeof(ScriptEvaluated), typeof(RemoteProperties), typeof(UnsafeUrlContinueRequested), typeof(CertificateErrorContinueRequested), typeof(UnsafeUrlBackRequested),
         typeof(UserAgentMaskRequested), typeof(UserAgentMaskActive), typeof(UserAgentMaskEnded),
         typeof(NetworkRequestStarted), typeof(NetworkResponseReceived), typeof(NetworkRequestFinished), typeof(NetworkRequestFailed),
         typeof(RequestPaused),
@@ -166,6 +166,8 @@ public static class IpcSerializer
 [JsonSerializable(typeof(UnsafeUrlContinueRequested))]
 [JsonSerializable(typeof(UnsafeUrlBackRequested))]
 [JsonSerializable(typeof(ContinueToUnsafeUrl))]
+[JsonSerializable(typeof(ContinueWithCertificateError))]
+[JsonSerializable(typeof(CertificateErrorContinueRequested))]
 [JsonSerializable(typeof(SetUserAgentMasks))]
 [JsonSerializable(typeof(SetUserAgentMaskTest))]
 [JsonSerializable(typeof(ShowUserAgentMaskWarning))]
