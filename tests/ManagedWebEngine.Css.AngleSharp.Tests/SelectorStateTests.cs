@@ -87,6 +87,35 @@ public sealed class SelectorStateTests
     }
 
     [Fact]
+    public void State_matches_the_custom_states_of_the_element_s_internals_and_form_pseudo_classes_its_validity()
+    {
+        var document = new Document(PageUrl);
+        var form = document.CreateElement("form");
+        var fieldset = document.CreateElement("fieldset");
+        var toggle = document.CreateElement("x-toggle");
+        document.AppendChild(form);
+        form.AppendChild(fieldset);
+        fieldset.AppendChild(toggle);
+        toggle.CustomElementState = CustomElementState.Custom;
+        var internals = toggle.GetOrCreateInternals();
+        internals.FormAssociated = true;
+
+        Assert.False(Matches(toggle, ":state(checked)"));
+        Assert.True(Matches(toggle, ":valid") && Matches(toggle, ":enabled"));
+        internals.AddState("checked");
+        internals.SetValidity(ValidityFlags.ValueMissing, "Pick one", null);
+        Assert.True(Matches(toggle, "x-toggle:state(checked)"));
+        Assert.False(Matches(toggle, ":state(Checked)"));
+        Assert.True(Matches(toggle, ":invalid"));
+        fieldset.SetAttribute("disabled", "");
+        Assert.True(Matches(toggle, ":disabled"));
+        Assert.False(Matches(toggle, ":invalid"));
+        internals.RemoveState("checked");
+        Assert.False(Matches(toggle, ":state(checked)"));
+        Assert.Null(SelectorMapper.Parse(":state()"));
+    }
+
+    [Fact]
     public void Checked_matches_checked_checkboxes_radios_and_selected_options()
     {
         var page = new StyledDocument();

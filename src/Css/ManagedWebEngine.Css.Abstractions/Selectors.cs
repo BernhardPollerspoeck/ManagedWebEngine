@@ -109,7 +109,10 @@ public sealed record AttributeSelector(string LocalName, AttributeMatch Match, s
 /// </summary>
 public sealed record PseudoClassSelector(PseudoClass Kind, NthPattern? Nth, SelectorList? Argument) : SimpleSelector
 {
-    /// <summary>The language ranges of :lang() (unquoted, as written) or the direction of :dir() (ltr, rtl); null for the others.</summary>
+    /// <summary>
+    /// The language ranges of :lang() (unquoted, as written), the direction of :dir() (ltr, rtl) or the custom state of
+    /// :state(); null for the others.
+    /// </summary>
     public IReadOnlyList<string>? Values { get; init; }
 }
 
@@ -132,6 +135,9 @@ public enum PseudoClass : byte
     // #1234: form states, :target, :lang(), :dir() and :has().
     Checked, Indeterminate, Default, Disabled, Enabled, Required, Optional, ReadOnly, ReadWrite, PlaceholderShown, Valid,
     Invalid, InRange, OutOfRange, UserValid, UserInvalid, Target, Lang, Dir, Has,
+
+    /// <summary><c>:state(ident)</c> (#1307): a custom state in the custom element's CustomStateSet; the state is in <see cref="PseudoClassSelector.Values"/>.</summary>
+    State,
 }
 
 /// <summary>an+b.</summary>

@@ -40,6 +40,12 @@ public sealed class ShadowRoot : DocumentFragment
     public SlotAssignmentMode SlotAssignment { get; }
 
     /// <summary>
+    /// The shadow root was attached to a custom element while its constructor ran or later, so the element's
+    /// ElementInternals hands it out (internals.shadowRoot, #1307).
+    /// </summary>
+    public bool AvailableToElementInternals { get; set; }
+
+    /// <summary>
     /// The constructed style sheets adopted by this shadow root (CSSOM <c>adoptedStyleSheets</c>), after its own
     /// <c>&lt;style&gt;</c> and <c>&lt;link&gt;</c> sheets in the cascade.
     /// </summary>

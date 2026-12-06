@@ -504,6 +504,53 @@ public abstract class ScriptEngineContract
         Assert.Equal([$"Log null @{PageUrl}:1"], host.Console);
     }
 
+    [Fact]
+    public void The_form_api_hands_submission_reset_reported_validity_and_the_entry_list_to_the_host()
+    {
+        // #1315: the realm checks the submitter and fires reset and invalid; the host submits, resets, shows the bubble and
+        // builds the entry list.
+        var (realm, host) = CreateRealm(document: DocumentWithBody());
+        host.FormEntries = [new ScriptFormEntry("q", "v", null), new ScriptFormEntry("doc", "a.txt", new SelectedFile("a.txt", "text/plain", 5, [104, 105]))];
+
+        var result = realm.Evaluate(new ScriptSource("""
+            const form = document.createElement('form');
+            form.id = 'f';
+            const field = document.createElement('input');
+            field.id = 'field';
+            field.setAttribute('required', '');
+            const go = document.createElement('button');
+            go.id = 'go';
+            const other = document.createElement('button');
+            form.append(field, go);
+            document.body.append(form, other);
+            form.submit();
+            try { form.requestSubmit(field); } catch (e) { console.log(e.name); }
+            try { form.requestSubmit(other); } catch (e) { console.log(e.name); }
+            form.requestSubmit(go);
+            form.requestSubmit();
+            let cancel = true;
+            form.addEventListener('reset', e => { if (cancel) e.preventDefault(); });
+            form.reset();
+            cancel = false;
+            form.reset();
+            cancel = true;
+            field.addEventListener('invalid', e => { if (cancel) e.preventDefault(); });
+            console.log(field.reportValidity());
+            cancel = false;
+            console.log(field.reportValidity(), form.reportValidity(), form.checkValidity());
+            const data = new FormData(form, go);
+            const file = data.get('doc');
+            console.log([...data.keys()].join(), data.get('q'), file instanceof File, file.name, file.type, file.size);
+            """, PageUrl));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal(["TypeError", "NotFoundError", "false", "false false false", "q,doc v true a.txt text/plain 2"],
+            host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
+        Assert.Equal(["submit f null False", "submit f go True", "submit f null True", "reset f",
+            "reportValidity field Please fill in this field.", "reportValidity field Please fill in this field.", "entries f go"],
+            host.Window.Where(line => line.Split(' ')[0] is "submit" or "reset" or "reportValidity" or "entries"));
+    }
+
     private static Document DocumentWithBody()
     {
         var document = new Document(Primitives.Url.TryParse(PageUrl, null, out var url) ? url! : throw new InvalidOperationException());
@@ -947,10 +994,10 @@ public abstract class ScriptEngineContract
     // Cross-origin isolation (#1256): ScriptRealmOptions.CrossOriginIsolated and ClonedArrayBuffer.Shared.
 
     /// <summary>A window realm (with a document) or a worker realm, isolated or not.</summary>
-    private IScriptRealm IsolationRealm(bool isolated, bool window, out RecordingHost host)
+    private IScriptRealm IsolationRealm(bool isolated, bool window, out RecordingHost host, IWasmEngine? wasm = null)
     {
         var document = new Document(ManagedWebEngine.Primitives.Url.TryParse(Url, null, out var url) ? url! : throw new InvalidOperationException());
-        host = new RecordingHost { Document = document };
+        host = new RecordingHost { Document = document, Wasm = wasm };
         return CreateEngine().CreateRealm(new ScriptRealmOptions(Url, host)
         {
             Document = window ? document : null,
@@ -998,6 +1045,32 @@ public abstract class ScriptEngineContract
         Assert.Equal("[true,0]", Check(to, clone, "(v) => { const old = Atomics.exchange(v, 1, 42); return [v.buffer instanceof SharedArrayBuffer, old]; }"));
         Assert.Equal("42", from.EvaluateValue("Atomics.load(cells, 1)", new ScriptValueOptions(true)).Settled().Value!.Json);
         Assert.Equal("DataCloneError", Assert.Throws<DomException>(() => closed.Deserialize(data, new ScriptValueOptions())).Name);
+    }
+
+    [Fact]
+    public void A_shared_webassembly_memory_is_cloned_as_the_same_memory_and_only_between_isolated_realms()
+    {
+        // #1312: the memory itself crosses (ClonedWasmMemory), as a SharedArrayBuffer's does.
+        var wasm = new WasmCompilerEngine();
+        using var from = IsolationRealm(isolated: true, window: true, out _, wasm);
+        using var to = IsolationRealm(isolated: true, window: false, out _, wasm);
+        using var closed = IsolationRealm(isolated: false, window: false, out _, wasm);
+        var memory = from.EvaluateValue(
+            "globalThis.memory = new WebAssembly.Memory({ initial: 1, maximum: 2, shared: true }); new Int32Array(memory.buffer)[1] = 42; memory",
+            new ScriptValueOptions(ObjectGroup: "g")).Settled().Value!;
+
+        var data = from.Serialize(new ScriptArgument(ObjectId: memory.ObjectId));
+
+        Assert.True(Assert.IsType<ClonedWasmMemory>(data.Value).Memory.Type.Shared);
+        var clone = to.Deserialize(data, new ScriptValueOptions(ObjectGroup: "g"));
+        Assert.Equal("[true,true,42]", Check(to, clone,
+            "m => { const v = new Int32Array(m.buffer); v[2] = 7; return [m instanceof WebAssembly.Memory, m.buffer instanceof SharedArrayBuffer, v[1]]; }"));
+        Assert.Equal("7", from.EvaluateValue("new Int32Array(memory.buffer)[2]", new ScriptValueOptions(true)).Settled().Value!.Json);
+        Assert.Equal("DataCloneError", Assert.Throws<DomException>(() => closed.Deserialize(data, new ScriptValueOptions())).Name);
+
+        var unisolated = closed.EvaluateValue("new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true })", new ScriptValueOptions(ObjectGroup: "g"))
+            .Settled().Value!;
+        Assert.Equal("DataCloneError", Assert.Throws<DomException>(() => closed.Serialize(new ScriptArgument(ObjectId: unisolated.ObjectId))).Name);
     }
 
     [Fact]
@@ -1806,6 +1879,23 @@ public abstract class ScriptEngineContract
         public bool MatchMedia(string query) => query == "(min-width: 600px)";
 
         public string ImageCurrentSrc(Element img) => "https://example.test/chosen/" + img.GetAttribute("id") + ".png";
+
+        // The form members (#1315): recorded in Window; the entry list is what the test puts in FormEntries.
+
+        public IReadOnlyList<ScriptFormEntry> FormEntries { get; set; } = [];
+
+        public void SubmitForm(Element form, Element? submitter, bool requested) =>
+            Window.Add($"submit {form.Id} {submitter?.Id ?? "null"} {requested}");
+
+        public void ResetForm(Element form) => Window.Add($"reset {form.Id}");
+
+        public IReadOnlyList<ScriptFormEntry> FormEntryList(Element form, Element? submitter)
+        {
+            Window.Add($"entries {form.Id} {submitter?.Id ?? "null"}");
+            return FormEntries;
+        }
+
+        public void ReportValidity(Element control, string message) => Window.Add($"reportValidity {control.Id} {message}");
 
         public string DocumentUrl { get; set; } = "https://example.test/dir/page.html?q=1#top";
 

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Writing modes: a vertical sidebar label</title>
+<style>
+  body { margin: 16px; font-size: 16px; }
+  .card { display: flow-root; width: 520px; border: 1px solid #999; }
+  .label { float: left; writing-mode: vertical-rl; background: #24527a; color: white; padding: 12px 6px; margin-right: 12px;
+           font-weight: bold; letter-spacing: 1px; }
+  .label.lr { writing-mode: vertical-lr; background: #7a2452; }
+  .heading { writing-mode: vertical-rl; margin-inline-start: 20px; padding-block: 4px; border-block-start: 4px solid #24527a;
+             font-size: 22px; }
+  p { margin: 12px; }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="label">Section one</div>
+  <p>The label on the left runs top to bottom in writing-mode: vertical-rl. Its height follows its text, its width the line.</p>
+  <p>A second paragraph flows beside the label.</p>
+</div>
+<div class="card" style="margin-top: 16px">
+  <div class="label lr">vertical-lr label</div>
+  <p>The same label in vertical-lr: the text is turned the same way, lines would stack from left to right.</p>
+</div>
+<div class="heading">Vertical heading</div>
+</body>
+</html>

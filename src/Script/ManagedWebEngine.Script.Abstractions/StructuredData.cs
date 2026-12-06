@@ -123,6 +123,15 @@ public sealed class ClonedWasmModule(ManagedWebEngine.Wasm.IWasmModule module)
 }
 
 /// <summary>
+/// A shared <c>WebAssembly.Memory</c> (#1312): the memory itself, which the realm that receives it wraps as the same memory (only
+/// between cross-origin isolated realms, as a SharedArrayBuffer). It never leaves the process: storing it fails.
+/// </summary>
+public sealed class ClonedWasmMemory(ManagedWebEngine.Wasm.IWasmMemory memory)
+{
+    public ManagedWebEngine.Wasm.IWasmMemory Memory { get; } = memory;
+}
+
+/// <summary>
 /// One end of a message channel (a MessagePort, or the implicit port of a worker), kept by the host and opaque to the realm.
 /// Every member is thread-safe.
 /// </summary>

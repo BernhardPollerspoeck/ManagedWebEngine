@@ -291,28 +291,86 @@ public sealed class InlineFormattingContext : IFormattingContext
         }
     }
 
-    // One shaping call per run of one bidi level, in that level's direction; clusters are indices into the item's text.
+    // In a vertical line, a character that stands upright takes a cell of 1em along the line (ticket #1294).
     private static ShapedText Shape(InlineItem item, ILayoutContext context)
     {
-        var options = LayoutHelpers.ShapeOptionsOf(item.Box.Style);
-        if (item.Levels.Length == 0)
+        var shaped = ShapeRuns(item, context);
+        return item.Box.Style.IsVerticalWritingMode ? WithUprightCells(shaped, item.Text, item.Box.Style) : shaped;
+    }
+
+    // Each upright character advances by 1em (its vertical advance in an em-square font) and is centred in its cell by its
+    // horizontal offset; the paint phase stands it upright there. The other characters keep their advances.
+    private static ShapedText WithUprightCells(ShapedText shaped, string text, ComputedStyle style)
+    {
+        var runs = new List<GlyphRun>(shaped.Runs.Count);
+        var width = 0f;
+        foreach (var run in shaped.Runs)
+        {
+            var advances = (float[])run.Advances.Clone();
+            var offsets = (Point[])run.Offsets.Clone();
+            for (var i = 0; i < run.GlyphIds.Length && i < advances.Length; i++)
+            {
+                var cluster = i < run.Clusters.Length ? run.Clusters[i] : -1;
+                var sameCluster = i > 0 && i - 1 < run.Clusters.Length && run.Clusters[i - 1] == cluster;
+                if (cluster < 0 || sameCluster || !VerticalOrientation.IsUpright(style, text, cluster))
+                {
+                    continue;
+                }
+
+                var offset = i < offsets.Length ? offsets[i] : default;
+                if (i < offsets.Length)
+                {
+                    offsets[i] = new Point(offset.X + (run.SizePx - advances[i]) / 2, offset.Y);
+                }
+
+                advances[i] = run.SizePx;
+            }
+
+            var runWidth = advances.Sum();
+            runs.Add(run with { Advances = advances, Offsets = offsets, Width = runWidth });
+            width += runWidth;
+        }
+
+        return new ShapedText(runs, width);
+    }
+
+    // One shaping call per run of one bidi level, in that level's direction; clusters are indices into the item's text. In a
+    // vertical line the runs also split where characters turn upright: those are shaped with the font's vertical forms (the
+    // OpenType feature vert, CSS Writing Modes 4 §5.1), so CJK punctuation sits where vertical text puts it (ticket #1294).
+    private static ShapedText ShapeRuns(InlineItem item, ILayoutContext context)
+    {
+        var style = item.Box.Style;
+        var options = LayoutHelpers.ShapeOptionsOf(style);
+        var vertical = style.IsVerticalWritingMode;
+        if (item.Levels.Length == 0 && !vertical)
         {
             return context.Shaper.Shape(item.Text, options);
         }
 
+        var text = item.Text;
+        int LevelAt(int index) => item.Levels.Length == 0 ? -1 : item.Levels[index];
+        bool UprightAt(int index) => vertical && VerticalOrientation.IsUpright(style, text, index);
         var runs = new List<GlyphRun>();
         var width = 0f;
-        for (var start = 0; start < item.Text.Length;)
+        for (var start = 0; start < text.Length;)
         {
+            var level = LevelAt(start);
+            var upright = UprightAt(start);
             var end = start + 1;
-            while (end < item.Text.Length && item.Levels[end] == item.Levels[start])
+            while (end < text.Length
+                && (char.IsLowSurrogate(text[end]) || (LevelAt(end) == level && UprightAt(end) == upright)))
             {
                 end++;
             }
 
-            var rtl = (item.Levels[start] & 1) == 1;
-            var shaped = context.Shaper.Shape(item.Text.AsSpan(start, end - start),
-                options with { Direction = rtl ? TextDirection.Rtl : TextDirection.Ltr });
+            var rtl = level < 0 ? options.Direction == TextDirection.Rtl : (level & 1) == 1;
+            var runOptions = options with { Direction = rtl ? TextDirection.Rtl : TextDirection.Ltr };
+            if (upright)
+            {
+                runOptions = runOptions with { Features = [.. options.Features ?? [], new FontFeature("vert", 1)] };
+            }
+
+            var shaped = context.Shaper.Shape(text.AsSpan(start, end - start), runOptions);
             var levelRuns = shaped.Runs.Select(run => new GlyphRun(run.Font, run.SizePx, run.TextStart + start, run.TextLength,
                 run.GlyphIds, run.Advances, run.Offsets, [.. run.Clusters.Select(c => c + start)], run.Width)).ToList();
             if (rtl)

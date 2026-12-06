@@ -12,6 +12,7 @@ internal sealed partial class WasmBindings
           const H = new WeakMap();        // wrapper -> native handle
           const W = new WeakMap();        // native handle -> wrapper (one wrapper per object)
           const B = new WeakMap();        // Memory -> its current ArrayBuffer
+          const freeze = Object.freeze;
           const VALUE_TYPES = ['i32', 'i64', 'f32', 'f64', 'v128', 'externref', 'funcref', 'anyfunc', 'exnref'];
           const REF_TYPES = { anyfunc: 'funcref', funcref: 'funcref', externref: 'externref' };
           const REF_VALUE_TYPES = { ...REF_TYPES, exnref: 'exnref' };
@@ -178,8 +179,10 @@ internal sealed partial class WasmBindings
             const current = B.get(memory);
             const buffer = native.memoryBuffer(h, always ? undefined : current);
             if (buffer !== current) {
-              // Detaching takes the old buffer's bytes away from it; the memory's own array stays as it is.
-              if (current !== undefined && !current.detached) current.transfer(0);
+              // Detaching takes the old buffer's bytes away from it; the memory's own array stays as it is. A shared memory's
+              // old SharedArrayBuffer stays as it is, and the new one is frozen (JS API, "refresh the memory buffer").
+              if (native.memoryShared(h)) freeze(buffer);
+              else if (current !== undefined && !current.detached) current.transfer(0);
               B.set(memory, buffer);
             }
             return buffer;
@@ -339,7 +342,7 @@ internal sealed partial class WasmBindings
             Module, Instance, Memory, Table, Global, Tag, Exception, CompileError, LinkError, RuntimeError,
           })) hidden(WebAssembly, name, value);
           hidden(globalThis, 'WebAssembly', WebAssembly);
-          return { Module: h => wrap(Module, h), Exception: h => wrap(Exception, h) };
+          return { Module: h => wrap(Module, h), Exception: h => wrap(Exception, h), Memory: h => wrap(Memory, h) };
         })
         """;
 }

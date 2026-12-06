@@ -15,8 +15,10 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 /// <see cref="IWasmEngine"/>. The interfaces, the import object's reading and the promises are written in JavaScript
 /// (<see cref="Source"/>); this class compiles, instantiates and converts values (JS API, ToWebAssemblyValue and ToJSValue).
 /// Contract objects cross as opaque handle objects. Exported functions are JS functions of their own, one per function, and a
-/// memory's buffer is an ArrayBuffer over the memory's own bytes (<see cref="IWasmMemory.Bytes"/>). Every instance of the
-/// realm shares one interrupt, which the realm's time limit requests.
+/// memory's buffer is an ArrayBuffer over the memory's own bytes (<see cref="IWasmMemory.Bytes"/>); a shared memory's is a
+/// frozen SharedArrayBuffer over them (#1312), and its wait and notify instructions use Jint's Atomics waiters of the same
+/// bytes (<see cref="JintSharedBuffers.WaiterList"/>). Every instance of the realm shares one interrupt, which the realm's
+/// time limit requests.
 /// </summary>
 internal sealed partial class WasmBindings : IDisposable
 {
@@ -52,6 +54,12 @@ internal sealed partial class WasmBindings : IDisposable
 
     private readonly JsValue _wrapModule;
     private readonly JsValue _wrapException;
+    private readonly JsValue _wrapMemory;
+
+    // A shared memory's SharedArrayBuffer of this realm (with the realm's SharedArrayBuffer prototype, which a realm that is not
+    // cross-origin isolated no longer has on its global), and the memory length each buffer was made for.
+    private readonly Func<byte[], uint, uint, ObjectInstance> _createSharedBuffer;
+    private readonly ConditionalWeakTable<ObjectInstance, StrongBox<long>> _sharedLengths = new();
 
     // The script's WebAssembly objects (Module, Instance, Memory, Table, Global, Tag, Exception) and the contract object each
     // wraps: the structured clone and thrown exceptions look them up here, without calling into the script.
@@ -61,9 +69,11 @@ internal sealed partial class WasmBindings : IDisposable
     private JsValue _linkError = JsValue.Undefined;
     private JsValue _runtimeError = JsValue.Undefined;
 
-    public WasmBindings(Engine engine, IScriptHost host, IWasmEngine wasm, ScriptTimeLimit timeLimit, TimeSpan? callTimeout)
+    public WasmBindings(Engine engine, IScriptHost host, IWasmEngine wasm, ScriptTimeLimit timeLimit, TimeSpan? callTimeout,
+        Func<byte[], uint, uint, ObjectInstance> createSharedBuffer)
     {
         _engine = engine;
+        _createSharedBuffer = createSharedBuffer;
         _host = host;
         _wasm = wasm;
         _timeLimit = timeLimit;
@@ -144,10 +154,25 @@ internal sealed partial class WasmBindings : IDisposable
         {
             var memory = Get<IWasmMemory>(args[0]);
             var bytes = memory.Bytes;
+            if (memory.Type.Shared)
+            {
+                // JS API, "get buffer": the current SharedArrayBuffer while the memory has its length, a new one once it grew.
+                var length = memory.Length;
+                if (args[1] is ObjectInstance current && _sharedLengths.TryGetValue(current, out var made) && made.Value == length)
+                {
+                    return current;
+                }
+
+                var buffer = _createSharedBuffer(bytes, (uint)length, (uint)bytes.Length);
+                _sharedLengths.AddOrUpdate(buffer, new StrongBox<long>(length));
+                return buffer;
+            }
+
             return args[1].IsArrayBuffer() && ReferenceEquals(args[1].AsArrayBuffer(), bytes)
                 ? args[1]
                 : _engine.Intrinsics.ArrayBuffer.Construct(bytes);
         });
+        Set("memoryShared", args => Get<IWasmMemory>(args[0]).Type.Shared);
         Set("memoryGrow", args =>
         {
             var old = Get<IWasmMemory>(args[0]).Grow(UInt(args[1]));
@@ -236,19 +261,26 @@ internal sealed partial class WasmBindings : IDisposable
         var api = (ObjectInstance)engine.Call(install, native);
         _wrapModule = api.Get("Module");
         _wrapException = api.Get("Exception");
+        _wrapMemory = api.Get("Memory");
     }
 
     /// <summary>
-    /// For the structured clone: the compiled module behind a <c>WebAssembly.Module</c> (shared, not copied); null for any value
-    /// that is not a WebAssembly object. Throws a DataCloneError for the other WebAssembly objects (a shared Memory comes with
-    /// the threads ticket).
+    /// For the structured clone: the compiled module behind a <c>WebAssembly.Module</c> or the shared memory behind a shared
+    /// <c>WebAssembly.Memory</c> (#1312), shared, not copied; null for any value that is not a WebAssembly object. Throws a
+    /// DataCloneError for the other WebAssembly objects (an unshared Memory, a Table, a Global, ...).
     /// </summary>
-    public IWasmModule? ModuleOf(ObjectInstance value) => _wrappers.TryGetValue(value, out var target)
-        ? target as IWasmModule ?? throw new Dom.DomException("DataCloneError", "This WebAssembly object could not be cloned.")
-        : null;
+    public object? CloneOf(ObjectInstance value) => !_wrappers.TryGetValue(value, out var target) ? null : target switch
+    {
+        IWasmModule module => module,
+        IWasmMemory { Type.Shared: true } memory => memory,
+        _ => throw new Dom.DomException("DataCloneError", "This WebAssembly object could not be cloned."),
+    };
 
     /// <summary>A <c>WebAssembly.Module</c> of this realm over a module compiled elsewhere (posted from another realm).</summary>
     public JsValue WrapModule(IWasmModule module) => _engine.Call(_wrapModule, Handle(module));
+
+    /// <summary>A <c>WebAssembly.Memory</c> of this realm over a shared memory of another realm (posted to this one).</summary>
+    public JsValue WrapMemory(IWasmMemory memory) => _engine.Call(_wrapMemory, Handle(memory));
 
     public void Dispose() => _timer.Dispose();
 
@@ -571,6 +603,12 @@ internal sealed partial class WasmBindings : IDisposable
         if (_handles.TryGetValue(value, out var existing))
         {
             return existing;
+        }
+
+        if (value is IWasmMemory { Type.Shared: true } shared)
+        {
+            // A shared memory that reaches JavaScript waits and notifies in Jint's waiters of its bytes from now on.
+            shared.WaiterList ??= JintSharedBuffers.WaiterList(shared.Bytes);
         }
 
         var handle = new JsObject(_engine);

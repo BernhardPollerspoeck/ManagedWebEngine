@@ -5,6 +5,7 @@ using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Wasm;
 
 namespace ManagedWebEngine.Script.Jint;
 
@@ -172,10 +173,16 @@ internal sealed partial class JintRealm
             return memo[obj] = cryptoKey;
         }
 
-        // A WebAssembly.Module (#1253): the compiled module itself, shared with the realm that receives it.
-        if (obj.GetType() == typeof(JsObject) && _wasm?.ModuleOf(obj) is { } module)
+        // A WebAssembly.Module (#1253): the compiled module itself, shared with the realm that receives it. A shared
+        // WebAssembly.Memory (#1312): the memory itself, posted only as a SharedArrayBuffer is.
+        switch (obj.GetType() == typeof(JsObject) ? _wasm?.CloneOf(obj) : null)
         {
-            return memo[obj] = new ClonedWasmModule(module);
+            case IWasmModule module:
+                return memo[obj] = new ClonedWasmModule(module);
+            case IWasmMemory memory:
+                return _crossOriginIsolated
+                    ? memo[obj] = new ClonedWasmMemory(memory)
+                    : throw CloneError("A shared WebAssembly.Memory can only be posted with self.crossOriginIsolated.");
         }
 
         switch (obj)
@@ -361,6 +368,11 @@ internal sealed partial class JintRealm
             case ClonedWasmModule wasmModule:
                 return memo[value] = _wasm?.WrapModule(wasmModule.Module) ?? throw CloneError("A WebAssembly.Module could not be recreated.");
 
+            case ClonedWasmMemory wasmMemory:
+                return memo[value] = !_crossOriginIsolated
+                    ? throw CloneError("A shared WebAssembly.Memory cannot be received without self.crossOriginIsolated.")
+                    : _wasm?.WrapMemory(wasmMemory.Memory) ?? throw CloneError("A WebAssembly.Memory could not be recreated.");
+
             case ClonedObject plain:
             {
                 var result = new JsObject(_engine);
@@ -400,9 +412,14 @@ internal sealed partial class JintRealm
     }
 
     /// <summary>A SharedArrayBuffer of this realm over <paramref name="data"/>, the memory of one in another realm.</summary>
-    private ObjectInstance CreateSharedBuffer(byte[] data)
+    private ObjectInstance CreateSharedBuffer(byte[] data) => CreateSharedBuffer(data, (uint)data.Length, null);
+
+    /// <summary>A SharedArrayBuffer of this realm over the first <paramref name="length"/> bytes of <paramref name="data"/>, a shared WebAssembly memory's.</summary>
+    private ObjectInstance CreateSharedBuffer(byte[] data, uint length, uint maxLength) => CreateSharedBuffer(data, length, (uint?)maxLength);
+
+    private ObjectInstance CreateSharedBuffer(byte[] data, uint length, uint? maxLength)
     {
-        var buffer = JintSharedBuffers.Create(_engine, data);
+        var buffer = JintSharedBuffers.Create(_engine, data, length, maxLength);
         _engine.Call(_setPrototypeOf, JsValue.Undefined, [buffer, _constructors["SharedArrayBuffer"].Get("prototype")]);
         return buffer;
     }

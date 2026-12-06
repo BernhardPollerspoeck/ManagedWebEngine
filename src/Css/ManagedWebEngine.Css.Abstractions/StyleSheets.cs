@@ -256,4 +256,16 @@ public enum PropertyId : ushort
     // Multi-column layout (ticket #1241); AngleSharp expands columns and column-rule into these.
     ColumnCount, ColumnWidth, ColumnFill, ColumnSpan, ColumnRuleWidth, ColumnRuleStyle, ColumnRuleColor,
     BreakBefore, BreakAfter, BreakInside,
+
+    // Writing modes (ticket #1294): writing-mode and text-orientation are inherited keywords. The flow-relative longhands
+    // keep their own ids through the cascade; the style computer maps each onto its physical property by the element's
+    // writing-mode and direction (CSS Logical Properties 1, §4), and of the two the later in cascade order wins.
+    WritingMode, TextOrientation,
+    MarginBlockStart, MarginBlockEnd, MarginInlineStart, MarginInlineEnd,
+    PaddingBlockStart, PaddingBlockEnd, PaddingInlineStart, PaddingInlineEnd,
+    InsetBlockStart, InsetBlockEnd, InsetInlineStart, InsetInlineEnd,
+    InlineSize, BlockSize, MinInlineSize, MinBlockSize, MaxInlineSize, MaxBlockSize,
+    BorderBlockStartWidth, BorderBlockEndWidth, BorderInlineStartWidth, BorderInlineEndWidth,
+    BorderBlockStartStyle, BorderBlockEndStyle, BorderInlineStartStyle, BorderInlineEndStyle,
+    BorderBlockStartColor, BorderBlockEndColor, BorderInlineStartColor, BorderInlineEndColor,
 }

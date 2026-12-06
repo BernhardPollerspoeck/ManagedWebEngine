@@ -89,6 +89,8 @@ public sealed record ComputedStyle
             LetterSpacing = parent.LetterSpacing,
             WordSpacing = parent.WordSpacing,
             Direction = parent.Direction,
+            WritingMode = parent.WritingMode,
+            TextOrientation = parent.TextOrientation,
             ListStyleType = parent.ListStyleType,
             ListStylePosition = parent.ListStylePosition,
             ListStyleImage = parent.ListStyleImage,
@@ -131,7 +133,7 @@ public sealed record ComputedStyle
             or PropertyId.UserSelect or PropertyId.PointerEvents
             or PropertyId.Fill or PropertyId.Stroke or PropertyId.StrokeWidth or PropertyId.StrokeLinecap
             or PropertyId.StrokeLinejoin or PropertyId.StrokeDasharray or PropertyId.FillOpacity or PropertyId.StrokeOpacity
-            or PropertyId.FillRule => true,
+            or PropertyId.FillRule or PropertyId.WritingMode or PropertyId.TextOrientation => true,
         _ => false,
     };
 
@@ -260,6 +262,15 @@ public sealed record ComputedStyle
 
     /// <summary>Not inherited; how an inline box takes part in the bidi algorithm (CSS Writing Modes 3 §2.2).</summary>
     public UnicodeBidi UnicodeBidi { get; init; }
+
+    /// <summary>Inherited; the block flow direction and the orientation of lines (CSS Writing Modes 4 §3.1).</summary>
+    public WritingMode WritingMode { get; init; }
+
+    /// <summary>Inherited; the orientation of the characters in a vertical line (CSS Writing Modes 4 §5.1).</summary>
+    public TextOrientation TextOrientation { get; init; }
+
+    /// <summary>True for vertical-rl, vertical-lr, sideways-rl and sideways-lr: lines run top to bottom.</summary>
+    public bool IsVerticalWritingMode => WritingMode != WritingMode.HorizontalTb;
 
     // Backgrounds
     public Color BackgroundColor { get; init; }
@@ -1141,6 +1152,12 @@ public enum Direction : byte { Ltr, Rtl }
 public enum BoxOrient : byte { Horizontal, Vertical }
 
 public enum UnicodeBidi : byte { Normal, Embed, Isolate, BidiOverride, IsolateOverride, Plaintext }
+
+/// <summary>writing-mode (CSS Writing Modes 4 §3.1): horizontal-tb, or vertical lines whose blocks stack right to left (rl) or left to right (lr).</summary>
+public enum WritingMode : byte { HorizontalTb, VerticalRl, VerticalLr, SidewaysRl, SidewaysLr }
+
+/// <summary>text-orientation (CSS Writing Modes 4 §5.1): mixed sets CJK upright and turns the rest, upright and sideways set all characters one way.</summary>
+public enum TextOrientation : byte { Mixed, Upright, Sideways }
 
 public enum BackgroundRepeat : byte { Repeat, RepeatX, RepeatY, NoRepeat, Space, Round }
 
