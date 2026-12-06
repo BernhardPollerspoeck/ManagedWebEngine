@@ -98,6 +98,9 @@ internal sealed partial class Page : IFrameLookup, IDisposable
 
     public PageId Id => _id;
 
+    /// <summary>The page's cumulative performance counters (<see cref="GetPerformanceMetrics"/>), over its whole lifetime.</summary>
+    internal PagePerformance Performance { get; } = new();
+
     /// <summary>The page's downloads (#1272): reported to the host, sent once it accepts.</summary>
     internal PageDownloads Downloads { get; }
 
@@ -1233,6 +1236,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         _paintTime += paint;
         _rasterTime += raster;
         _compositedFrames += composited ? 1 : 0;
+        Performance.AddFrame(paint, raster, composited);
         var documentSize = fragments.DocumentSize;
         if (documentSize != _publishedDocumentSize)
         {
@@ -1338,6 +1342,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         LayoutsSkipped += laidOut.LaidOut ? 0 : 1;
         _styleTime += laidOut.Style;
         _layoutTime += laidOut.Layout;
+        Performance.AddLayout(laidOut.Style, laidOut.Layout, laidOut.LaidOut);
         context.Fragments = laidOut.Fragments;
         context.ScrollContainers = laidOut.ScrollContainers;
         context.DocumentSize = laidOut.Fragments.DocumentSize;
@@ -1460,9 +1465,17 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     private bool DocumentsNeedUpdate() =>
         _top.Descendants().Any(context => context.Document is { } document && context.IsLaidOut && RenderingPipeline.NeedsUpdate(document));
 
-    internal void AddParseTime(TimeSpan time) => _parseTime += time;
+    internal void AddParseTime(TimeSpan time)
+    {
+        _parseTime += time;
+        Performance.AddParse(time);
+    }
 
-    internal void AddStyleTime(TimeSpan time) => _styleTime += time;
+    internal void AddStyleTime(TimeSpan time)
+    {
+        _styleTime += time;
+        Performance.AddStyle(time);
+    }
 
     public void Dispose()
     {

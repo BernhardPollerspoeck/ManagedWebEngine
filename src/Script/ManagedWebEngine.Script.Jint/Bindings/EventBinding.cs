@@ -697,7 +697,24 @@ internal sealed partial class DomBindings
     /// <summary>A listener's script callback: a function, called with the current target as this, or an object with handleEvent.</summary>
     private sealed class ScriptListener(DomBindings bindings, ObjectInstance callback) : IEventListener
     {
+        // The script that added the listener: the one its calls are reported under.
+        private readonly string? _scriptUrl = bindings.ScriptUrl;
+
         public void HandleEvent(Event @event)
+        {
+            var previous = bindings.ScriptUrl;
+            bindings.ScriptUrl = _scriptUrl ?? previous;
+            try
+            {
+                Call(@event);
+            }
+            finally
+            {
+                bindings.ScriptUrl = previous;
+            }
+        }
+
+        private void Call(Event @event)
         {
             // Callable (WebIDL callback interface): a function or a bound function (Blazor's event delegator).
             if (callback is Function or BindFunction)
