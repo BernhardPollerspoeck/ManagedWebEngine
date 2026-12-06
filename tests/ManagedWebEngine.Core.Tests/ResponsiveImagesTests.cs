@@ -118,7 +118,7 @@ public sealed class ResponsiveImagesTests
     {
         var img = Parse("""
             <picture>
-              <source srcset="photo.avif" type="image/avif">
+              <source srcset="photo.jxl" type="image/jxl">
               <source srcset="no-candidates.png 0w">
               <source srcset="wide.png" media="(min-width: 700px)" type="image/png">
               <source srcset="narrow.png" type="image/webp; codecs=x">
@@ -132,9 +132,17 @@ public sealed class ResponsiveImagesTests
     [Fact]
     public void A_picture_without_a_usable_source_takes_the_img()
     {
-        var img = Parse("<picture><source srcset=a.avif type=image/avif><img src=fallback.png></picture>").Img();
+        var img = Parse("<picture><source srcset=a.jxl type=image/jxl><img src=fallback.png></picture>").Img();
 
         Assert.Equal(Fakes.Url("https://img.test/page/fallback.png"), ResponsiveImages.Select(img, Environment(1), Base)?.Url);
+    }
+
+    [Fact]
+    public void A_picture_takes_its_avif_source_now_that_avif_decodes()
+    {
+        var img = Parse("<picture><source srcset=photo.avif type=image/avif><img src=fallback.png></picture>").Img();
+
+        Assert.Equal(Fakes.Url("https://img.test/page/photo.avif"), ResponsiveImages.Select(img, Environment(1), Base)?.Url);
     }
 
     [Fact]

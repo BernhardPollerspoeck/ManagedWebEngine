@@ -1618,30 +1618,28 @@ public abstract partial class WasmEngineContract
         Assert.Throws<ArgumentException>(() => new WasmTagException(engine.CreateTag(new WasmTagType(Fn([I32]))), WasmValue.I64(1)));
     }
 
-    // Features of later tickets.
+    // The legacy exception handling (#1311), once a feature of a later ticket that failed as Unsupported.
 
-    public static TheoryData<string, string> UnsupportedFeatures() => new()
+    [Fact]
+    public void A_module_with_the_legacy_try_compiles_and_its_catch_all_catches()
     {
-        { "legacy-try", "legacy exception handling" },
-    };
-
-    [Theory]
-    [MemberData(nameof(UnsupportedFeatures))]
-    public void Modules_with_features_of_later_tickets_fail_with_a_compile_error_naming_the_feature(string module, string feature)
-    {
+        var engine = CreateEngine();
+        var tag = engine.CreateTag(new WasmTagType(Fn([])));
+        var thrower = engine.CreateFunction(Fn([]), (_, _) => throw new WasmTagException(tag));
         byte[] header = [0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00];
-        byte[] typeVoid = [0x01, 0x04, 0x01, 0x60, 0x00, 0x00];
-        byte[] Body(params byte[] code) => [0x03, 0x02, 0x01, 0x00, 0x0A, (byte)(code.Length + 4), 0x01, (byte)(code.Length + 2), 0x00, .. code, 0x0B];
-        byte[] bytes = module switch
-        {
-            _ => [.. header, .. typeVoid, .. Body(0x06, 0x40, 0x0B)],
-        };
+        // Types: () -> (), () -> i32; import "host" "throw"; one function of type 1, exported as "f".
+        byte[] types = [0x01, 0x08, 0x02, 0x60, 0x00, 0x00, 0x60, 0x00, 0x01, 0x7F];
+        byte[] imports = [0x02, 0x0E, 0x01, 0x04, (byte)'h', (byte)'o', (byte)'s', (byte)'t', 0x05, (byte)'t', (byte)'h', (byte)'r', (byte)'o', (byte)'w', 0x00, 0x00];
+        byte[] functions = [0x03, 0x02, 0x01, 0x01];
+        byte[] exports = [0x07, 0x05, 0x01, 0x01, (byte)'f', 0x00, 0x01];
+        // try (result i32) call 0; i32.const 0 catch_all i32.const 1 end end
+        byte[] code = [0x06, 0x7F, 0x10, 0x00, 0x41, 0x00, 0x19, 0x41, 0x01, 0x0B];
+        byte[] body = [0x0A, (byte)(code.Length + 4), 0x01, (byte)(code.Length + 2), 0x00, .. code, 0x0B];
+        byte[] bytes = [.. header, .. types, .. imports, .. functions, .. exports, .. body];
 
-        var error = Assert.Throws<WasmCompileError>(() => CreateEngine().Compile(bytes));
-
-        Assert.Equal(WasmCompileErrorKind.Unsupported, error.Kind);
-        Assert.StartsWith(feature, error.Feature);
-        Assert.Contains(feature, error.Message);
+        Assert.Null(engine.Validate(bytes));
+        var instance = engine.Instantiate(engine.Compile(bytes), _ => thrower);
+        Assert.Equal(1, Call(instance, "f").Single().AsI32());
     }
 
     [Fact]

@@ -19,6 +19,12 @@
     <PackageVersion Include="Silk.NET.WebGPU" Version="2.23.0" />
     <PackageVersion Include="Silk.NET.WebGPU.Extensions.WGPU" Version="2.23.0" />
     <PackageVersion Include="Silk.NET.WebGPU.Native.WGPU" Version="2.23.0" />
+    <!--
+      AVIF (#1303): dav1d 1.5.4 (BSD-2-Clause), the AV1 decoder, as native libraries for linux-x64 and win-x64 (and more),
+      chosen by the CEO. Only its native libraries are used (own P/Invoke in Images.Skia); its managed binding and the
+      CodeBrix playback packages it depends on are not.
+    -->
+    <PackageVersion Include="CodeBrix.VideoPlayback.Dav1d.BsdLicenseForever" Version="1.0.271.1206" />
   </ItemGroup>
   <ItemGroup>
     <!--
