@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RootNamespace>ManagedWebEngine.Host</RootNamespace>
+    <!-- The Windows print dialog and GDI printing (#1304): source-generated P/Invoke. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Description>The framework-neutral web view core of ManagedWebEngine: drives a page of an engine connection the host passes in (navigation, back/forward history, link and navigation decisions, zoom, scrolling, input, frames, crash page state, the accessibility mirror) and raises its events on the host's UI thread, for thin wrappers in any UI framework.</Description>
     <PackageTags>browser;web-engine;webview</PackageTags>
   </PropertyGroup>
@@ -21,5 +23,9 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The Linux print dialog (#1304): xdg-desktop-portal's Print interface over D-Bus (MIT; the version Avalonia brings). -->
+    <PackageReference Include="Tmds.DBus.Protocol" />
   </ItemGroup>
 </Project>

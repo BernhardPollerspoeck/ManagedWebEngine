@@ -157,6 +157,20 @@ public sealed class WebView : Control
     /// </summary>
     public Task<int> PrintToPdfAsync(Stream output, PdfPrintOptions? options = null) => Core.PrintToPdfAsync(output, options);
 
+    /// <summary>
+    /// Prints the page through Windows' print dialog (#1304), owned by this control's form, see <see cref="WebViewCore.PrintAsync"/>.
+    /// </summary>
+    public Task<SystemPrintResult> PrintAsync(SystemPrintOptions? options = null)
+    {
+        options ??= new SystemPrintOptions();
+        if (options.OwnerWindow == 0)
+        {
+            options = options with { OwnerWindow = FindForm()?.Handle ?? Handle };
+        }
+
+        return Core.PrintAsync(options);
+    }
+
     /// <summary>The page's renderer process died or stopped responding; the view shows its crash page with Reload.</summary>
     public event EventHandler<WebViewCrashedEventArgs>? Crashed;
 

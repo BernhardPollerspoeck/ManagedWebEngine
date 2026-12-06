@@ -63,6 +63,15 @@ public sealed class MainFormTests
         Assert.False(form.DevTools.IsInspectorOpen);
         Assert.Equal(new SetInspectorEnabled(Page, false), engine.Sent[^1]);
         Assert.False(form.HandleShortcut(Keys.A));
+        // Ctrl+P opens the print dialog (#1304), here a fake, with the page's title as the job's name.
+        var printed = new List<SystemPrintOptions?>();
+        form.Printer = options =>
+        {
+            printed.Add(options);
+            return Task.FromResult(SystemPrintResult.Cancelled);
+        };
+        Assert.True(form.HandleShortcut(Keys.Control | Keys.P));
+        Assert.Equal(view.Title, Assert.Single(printed)!.Title);
 
         DeliverAndWait(view, engine, new TitleChanged(Page, "Docs"));
         Assert.Equal($"Docs - {MainForm.WindowProductName}", form.Text);

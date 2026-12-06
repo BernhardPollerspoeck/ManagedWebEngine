@@ -337,7 +337,32 @@ public sealed record DownloadFinished(PageId Page, DownloadId Download, bool Fai
 /// <see cref="PrintData"/> chunks, then <see cref="PrintFinished"/>.
 /// </summary>
 public sealed record PrintToPdf(PageId Page, long RequestId, float PaperWidth, float PaperHeight, bool Landscape, float? MarginTop,
-    float? MarginRight, float? MarginBottom, float? MarginLeft, float Scale, bool Backgrounds, string PageRanges) : HostMessage(Page);
+    float? MarginRight, float? MarginBottom, float? MarginLeft, float Scale, bool Backgrounds, string PageRanges) : HostMessage(Page)
+{
+    /// <summary>
+    /// The system print dialog (#1304): 0 (default) answers with the PDF; above 0 the same pages are painted as pixels at
+    /// this many device pixels per CSS px (the printer's DPI / 96) and sent as <see cref="PrintBand"/>s instead of
+    /// <see cref="PrintData"/>, then <see cref="PrintFinished"/>.
+    /// </summary>
+    public float RasterScale { get; init; }
+}
+
+/// <summary>
+/// Rows of a printed page as pixels (#1304), for <see cref="PrintToPdf"/> with a RasterScale: page PageIndex (0-based among
+/// the written pages) is Width x Height device pixels; Pixels are its rows from Top on, BGRA8 premultiplied, Width * 4 bytes
+/// each, at most <see cref="MaxBytes"/>. The bands of a page come in order; the last one ends at Height.
+/// </summary>
+public sealed record PrintBand(PageId Page, long RequestId, int PageIndex, int Width, int Height, int Top, byte[] Pixels) : EngineMessage(Page)
+{
+    /// <summary>The largest band: 4 MiB.</summary>
+    public const int MaxBytes = 4 * 1024 * 1024;
+
+    public bool Equals(PrintBand? other) =>
+        other is not null && base.Equals(other) && RequestId == other.RequestId && PageIndex == other.PageIndex && Width == other.Width
+        && Height == other.Height && Top == other.Top && Pixels.AsSpan().SequenceEqual(other.Pixels);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, PageIndex, Top, Pixels.Length);
+}
 
 /// <summary>A chunk of a PDF of <see cref="PrintToPdf"/> (#1301), at most <see cref="MaxChunk"/> bytes, in order.</summary>
 public sealed record PrintData(PageId Page, long RequestId, byte[] Chunk) : EngineMessage(Page)
