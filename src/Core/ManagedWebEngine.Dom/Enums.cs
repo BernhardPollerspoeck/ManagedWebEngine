@@ -130,6 +130,9 @@ public enum CustomElementState : byte
     /// <summary>Its constructor threw (or returned another object); it stays this way.</summary>
     Failed,
 
+    /// <summary>Its constructor runs for an upgrade (attachInternals is allowed); custom once it returned (#1307).</summary>
+    Precustomized,
+
     /// <summary>Upgraded or constructed: its definition's constructor ran.</summary>
     Custom,
 }
@@ -151,4 +154,14 @@ public interface ICustomElementReactions
     void Adopted(Node node, Document oldDocument);
 
     void AttributeChanged(Element element, string? namespaceUri, string localName, string? oldValue, string? newValue);
+
+    /// <summary>
+    /// The form owner or the disabled state of form-associated custom elements may have changed (#1307): <paramref name="node"/>
+    /// was inserted or removed (connected or not), or its id, form or disabled attribute changed. Told after
+    /// <see cref="Connected"/>, <see cref="Disconnected"/> and <see cref="AttributeChanged"/>.
+    /// </summary>
+    void FormAssociationMayHaveChanged(Node node);
+
+    /// <summary>The form's reset algorithm reached <paramref name="element"/>, a form-associated custom element (formResetCallback).</summary>
+    void FormReset(Element element);
 }

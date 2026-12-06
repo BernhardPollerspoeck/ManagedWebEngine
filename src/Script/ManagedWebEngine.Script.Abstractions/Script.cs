@@ -106,6 +106,9 @@ public interface IScriptRealm : IDisposable
     IScriptDebugger? Debugger => null;
 }
 
+/// <summary>An entry of a form's entry list (HTML 4.10.21.4): its name and value, and for a file input the chosen file (an empty one when none is chosen).</summary>
+public sealed record ScriptFormEntry(string Name, string Value, SelectedFile? File);
+
 /// <summary>
 /// How a value comes back: by value as JSON, or as a handle in an object group (released together); with
 /// <see cref="AwaitPromise"/> a promise is awaited first.
@@ -634,6 +637,34 @@ public interface IScriptHost
     /// picture; the empty string before one was chosen.
     /// </summary>
     string ImageCurrentSrc(Element img) => string.Empty;
+
+    /// <summary>
+    /// <c>form.requestSubmit(submitter)</c> (<paramref name="requested"/> true): the engine's submission with constraint
+    /// validation (invalid events, the message bubble) and the submit event; <c>form.submit()</c> (false): the submission without
+    /// either (HTML 4.10.21.3). The realm has checked <paramref name="submitter"/>.
+    /// </summary>
+    void SubmitForm(Element form, Element? submitter, bool requested)
+    {
+    }
+
+    /// <summary><c>form.reset()</c> after its reset event was not canceled: the engine's reset of every control of the form (HTML 4.10.21.4).</summary>
+    void ResetForm(Element form)
+    {
+    }
+
+    /// <summary>
+    /// The entry list of <paramref name="form"/> with <paramref name="submitter"/> (HTML 4.10.21.4), the same one a submission
+    /// sends: <c>new FormData(form, submitter)</c>.
+    /// </summary>
+    IReadOnlyList<ScriptFormEntry> FormEntryList(Element form, Element? submitter) => [];
+
+    /// <summary>
+    /// <c>reportValidity()</c> of an invalid control whose invalid event was not canceled: the engine shows
+    /// <paramref name="message"/> in its message bubble at the control and focuses it.
+    /// </summary>
+    void ReportValidity(Element control, string message)
+    {
+    }
 
     /// <summary>
     /// The URL of the document as script sees it in <c>location</c> and <c>document.URL</c>; it changes with

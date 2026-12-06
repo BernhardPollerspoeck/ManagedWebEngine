@@ -36,6 +36,14 @@ public static class FormValidation
         element.IsHtml && (element.LocalName == "textarea"
             || (element.LocalName == "input" && !NonTextTypes.Contains(InputType(element))));
 
+    /// <summary>
+    /// A form-associated custom element (HTML 4.13.7, #1307): an autonomous custom element whose definition is
+    /// form-associated, while its constructor runs for an upgrade and once it ran.
+    /// </summary>
+    public static bool IsFormAssociatedCustomElement(Element element) =>
+        element.Internals is { FormAssociated: true }
+        && element.CustomElementState is CustomElementState.Custom or CustomElementState.Precustomized;
+
     /// <summary>A select shown as a drop-down box: neither multiple nor a size above 1.</summary>
     public static bool IsDropDown(Element select) => !select.HasAttribute("multiple")
         && !(int.TryParse(select.GetAttribute("size")?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var size) && size > 1);
@@ -82,12 +90,15 @@ public static class FormValidation
         return null;
     }
 
-    /// <summary>The form owner (HTML 4.10.17.3): the form the form attribute names by id, else the nearest form ancestor.</summary>
+    /// <summary>
+    /// The form owner (HTML 4.10.17.3): the form the form attribute names by id (only while the control is connected), else the
+    /// nearest form ancestor.
+    /// </summary>
     public static Element? FormOwner(Element control)
     {
         if (control.GetAttribute("form") is { } id)
         {
-            return id.Length > 0 && FindById(control.NodeDocument, id) is { LocalName: "form" } named ? named : null;
+            return id.Length > 0 && control.IsConnected && FindById(control.NodeDocument, id) is { LocalName: "form" } named ? named : null;
         }
 
         for (var ancestor = control.ParentElement; ancestor is not null; ancestor = ancestor.ParentElement)
@@ -132,6 +143,86 @@ public static class FormValidation
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The labelable elements (HTML 4.10.2): button, input other than hidden, meter, output, progress, select, textarea and
+    /// form-associated custom elements (#1307).
+    /// </summary>
+    public static bool IsLabelable(Element element) => element.IsHtml
+        && (element.LocalName is "button" or "meter" or "output" or "progress" or "select" or "textarea"
+            || element.LocalName == "input" && InputType(element) != "hidden"
+            || IsFormAssociatedCustomElement(element));
+
+    /// <summary>The control a label labels (HTML 4.10.4): the element its for attribute names, else its first labelable descendant.</summary>
+    public static Element? LabeledControl(Element label)
+    {
+        if (label.GetAttribute("for") is { } id)
+        {
+            return label.GetRootNode() is var root && Descendants(root).FirstOrDefault(e => e.GetAttribute("id") == id) is { } target
+                && IsLabelable(target) ? target : null;
+        }
+
+        return Descendants(label).FirstOrDefault(IsLabelable);
+    }
+
+    /// <summary>
+    /// The labels of a labelable element (HTML 4.10.4, labels): the label elements of its tree that label it, in tree order. One
+    /// walk over the tree: a label with a for attribute labels it when the for names its id and it is the first element with that
+    /// id; a label without one only when it is an ancestor whose first labelable descendant it is.
+    /// </summary>
+    public static List<Element> Labels(Element control)
+    {
+        var labels = new List<Element>();
+        if (!IsLabelable(control))
+        {
+            return labels;
+        }
+
+        var id = control.GetAttribute("id");
+        var firstWithId = false;
+        var seenId = false;
+        foreach (var element in Descendants(control.GetRootNode()))
+        {
+            if (!seenId && id is { Length: > 0 } && element.GetAttribute("id") == id)
+            {
+                seenId = true;
+                firstWithId = element == control;
+            }
+
+            if (!element.IsHtml || element.LocalName != "label")
+            {
+                continue;
+            }
+
+            if (element.GetAttribute("for") is { } target)
+            {
+                if (target.Length > 0 && target == id)
+                {
+                    labels.Add(element);
+                }
+            }
+            else if (IsAncestor(element, control) && Descendants(element).FirstOrDefault(IsLabelable) == control)
+            {
+                labels.Add(element);
+            }
+        }
+
+        // The for labels count only when the control is the first element with the id, which the walk knows only at its end.
+        return firstWithId ? labels : [.. labels.Where(label => label.GetAttribute("for") is null)];
+    }
+
+    private static bool IsAncestor(Element ancestor, Element node)
+    {
+        for (var parent = node.ParentElement; parent is not null; parent = parent.ParentElement)
+        {
+            if (parent == ancestor)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>The radio button group (HTML 4.10.5.1.18): radio buttons with the same non-empty name and form owner.</summary>
@@ -185,30 +276,122 @@ public static class FormValidation
         ? (control.TextContent ?? string.Empty).Replace("\r\n", "\n").Replace('\r', '\n')
         : (control.GetAttribute("value") ?? string.Empty).Replace("\r", string.Empty).Replace("\n", string.Empty));
 
-    /// <summary>The message of the first constraint the control breaks, null if it is valid or barred from validation.</summary>
+    /// <summary>The listed elements (HTML 4.10.2): button, fieldset, input, object, output, select, textarea.</summary>
+    public static bool IsListed(Element element) =>
+        element.IsHtml && element.LocalName is "button" or "fieldset" or "input" or "object" or "output" or "select" or "textarea";
+
+    /// <summary>The submittable elements (HTML 4.10.2): button, input, object, select, textarea.</summary>
+    public static bool IsSubmittable(Element element) =>
+        element.IsHtml && element.LocalName is "button" or "input" or "object" or "select" or "textarea";
+
+    /// <summary>A submit button: a button without type or with type submit (or an unknown type), an input of type submit or image.</summary>
+    public static bool IsSubmitButton(Element element) => element.IsHtml && (element.LocalName == "button"
+        ? (element.GetAttribute("type")?.Trim().ToLowerInvariant() ?? "submit") is not ("reset" or "button")
+        : element.LocalName == "input" && InputType(element) is "submit" or "image");
+
+    /// <summary>
+    /// A candidate for constraint validation (HTML 4.10.20.1, willValidate): a submittable element that is not barred: no
+    /// object, no input of type hidden, reset or button, no button of type reset or button, not disabled, not readonly (a select
+    /// ignores readonly) and not inside a datalist.
+    /// </summary>
+    public static bool WillValidate(Element control)
+    {
+        if (!IsSubmittable(control) || control.LocalName == "object"
+            || control.LocalName == "input" && InputType(control) is "hidden" or "reset" or "button"
+            || control.LocalName == "button" && !IsSubmitButton(control)
+            || IsDisabled(control) || control.HasAttribute("readonly") && control.LocalName != "select")
+        {
+            return false;
+        }
+
+        for (var ancestor = control.ParentElement; ancestor is not null; ancestor = ancestor.ParentElement)
+        {
+            if (ancestor.IsHtml && ancestor.LocalName == "datalist")
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// The validity states the control is in (HTML 4.10.20.3, ValidityState): <see cref="ValidityFlags.CustomError"/> for a
+    /// custom validity message, whether or not the control is barred (as browsers report it), and every constraint it breaks
+    /// while it is a candidate for constraint validation. Whether it is invalid for checkValidity and submission also needs
+    /// <see cref="WillValidate"/>.
+    /// </summary>
+    public static ValidityFlags Validity(Element control)
+    {
+        // A form-associated custom element (#1307): the flags of its setValidity.
+        if (IsFormAssociatedCustomElement(control))
+        {
+            return control.Internals!.Validity;
+        }
+
+        var flags = control.CustomValidityMessage.Length > 0 ? ValidityFlags.CustomError : ValidityFlags.None;
+        if (!WillValidate(control))
+        {
+            return flags;
+        }
+
+        foreach (var (flag, _) in Failures(control))
+        {
+            flags |= flag;
+        }
+
+        return flags;
+    }
+
+    /// <summary>
+    /// The message of the control's validity (HTML 4.10.20.3, validationMessage): its custom validity message, else the message of
+    /// the first constraint it breaks; null if it is valid or barred from validation.
+    /// </summary>
     public static string? ValidationMessage(Element control)
     {
-        if (IsDisabled(control) || control.HasAttribute("readonly") && control.LocalName != "select")
+        if (!WillValidate(control))
         {
             return null;
         }
 
+        // A form-associated custom element is invalid while a flag of its setValidity is set; its message may be empty.
+        if (IsFormAssociatedCustomElement(control))
+        {
+            return control.Internals!.Validity == ValidityFlags.None ? null : control.Internals.ValidationMessage;
+        }
+
+        return control.CustomValidityMessage.Length > 0 ? control.CustomValidityMessage : Failures(control).Select(f => f.Message).FirstOrDefault();
+    }
+
+    // The constraints the control breaks, in the order a message is chosen.
+    private static IEnumerable<(ValidityFlags Flag, string Message)> Failures(Element control)
+    {
         var required = control.HasAttribute("required");
         if (IsCheckbox(control))
         {
-            return required && !FormControlState.IsChecked(control) ? "Please tick this box if you want to proceed." : null;
+            if (required && !FormControlState.IsChecked(control))
+            {
+                yield return (ValidityFlags.ValueMissing, "Please tick this box if you want to proceed.");
+            }
+
+            yield break;
         }
 
         if (IsRadio(control))
         {
-            return required && !RadioGroup(control).Any(FormControlState.IsChecked) ? "Please select one of these options." : null;
+            if (required && !RadioGroup(control).Any(FormControlState.IsChecked))
+            {
+                yield return (ValidityFlags.ValueMissing, "Please select one of these options.");
+            }
+
+            yield break;
         }
 
         if (IsSelect(control))
         {
             if (!required)
             {
-                return null;
+                yield break;
             }
 
             var options = Options(control);
@@ -223,33 +406,48 @@ public static class FormValidation
             var placeholder = IsDropDown(control) && options.Count > 0 && options[0].ParentElement == control && OptionValue(options[0]).Length == 0
                 ? options[0]
                 : null;
-            return selected.Count == 0 || selected.All(o => o == placeholder) ? "Please select an item in the list." : null;
+            if (selected.Count == 0 || selected.All(o => o == placeholder))
+            {
+                yield return (ValidityFlags.ValueMissing, "Please select an item in the list.");
+            }
+
+            yield break;
         }
 
         if (control.LocalName == "input" && InputType(control) == "file")
         {
-            return required && (control.FormState?.Files.Count ?? 0) == 0 ? "Please select a file." : null;
+            if (required && (control.FormState?.Files.Count ?? 0) == 0)
+            {
+                yield return (ValidityFlags.ValueMissing, "Please select a file.");
+            }
+
+            yield break;
         }
 
         if (!IsTextControl(control))
         {
-            return null;
+            yield break;
         }
 
         var value = ValueOf(control);
         if (value.Length == 0)
         {
-            return required ? "Please fill in this field." : null;
+            if (required)
+            {
+                yield return (ValidityFlags.ValueMissing, "Please fill in this field.");
+            }
+
+            yield break;
         }
 
-        if (LengthMessage(control, value) is { } lengthMessage)
+        foreach (var failure in LengthFailures(control, value))
         {
-            return lengthMessage;
+            yield return failure;
         }
 
         if (control.LocalName == "textarea")
         {
-            return null;
+            yield break;
         }
 
         switch (InputType(control))
@@ -258,7 +456,7 @@ public static class FormValidation
                 var addresses = control.HasAttribute("multiple") ? value.Split(',').Select(a => a.Trim()) : [value];
                 if (!addresses.All(IsValidEmail))
                 {
-                    return "Please enter an email address.";
+                    yield return (ValidityFlags.TypeMismatch, "Please enter an email address.");
                 }
 
                 break;
@@ -266,14 +464,14 @@ public static class FormValidation
                 // The own URL parser without a base: a path like "/foo" is no absolute URL (Uri would take it as a file path).
                 if (!Url.TryParse(value, null, out _))
                 {
-                    return "Please enter a URL.";
+                    yield return (ValidityFlags.TypeMismatch, "Please enter a URL.");
                 }
 
                 break;
             case "number" or "range":
-                if (NumberMessage(control, value) is { } numberMessage)
+                foreach (var failure in NumberFailures(control, value))
                 {
-                    return numberMessage;
+                    yield return failure;
                 }
 
                 break;
@@ -281,12 +479,10 @@ public static class FormValidation
 
         if (control.GetAttribute("pattern") is { Length: > 0 } pattern && !MatchesPattern(pattern, value))
         {
-            return control.GetAttribute("title") is { Length: > 0 } title
+            yield return (ValidityFlags.PatternMismatch, control.GetAttribute("title") is { Length: > 0 } title
                 ? "Please match the requested format: " + title
-                : "Please match the requested format.";
+                : "Please match the requested format.");
         }
-
-        return null;
     }
 
     // HTML 4.10.5.1.5: a valid email address (the standard's own expression).
@@ -314,28 +510,29 @@ public static class FormValidation
         }
     }
 
-    private static string? NumberMessage(Element control, string value)
+    private static IEnumerable<(ValidityFlags Flag, string Message)> NumberFailures(Element control, string value)
     {
         if (!TryNumber(value, out var number))
         {
-            return "Please enter a number.";
+            yield return (ValidityFlags.BadInput, "Please enter a number.");
+            yield break;
         }
 
         var hasMin = TryNumber(control.GetAttribute("min"), out var min);
         if (hasMin && number < min)
         {
-            return "Value must be greater than or equal to " + Format(min) + ".";
+            yield return (ValidityFlags.RangeUnderflow, "Value must be greater than or equal to " + Format(min) + ".");
         }
 
         if (TryNumber(control.GetAttribute("max"), out var max) && number > max)
         {
-            return "Value must be less than or equal to " + Format(max) + ".";
+            yield return (ValidityFlags.RangeOverflow, "Value must be less than or equal to " + Format(max) + ".");
         }
 
         var stepText = control.GetAttribute("step")?.Trim();
         if (string.Equals(stepText, "any", StringComparison.OrdinalIgnoreCase))
         {
-            return null;
+            yield break;
         }
 
         var step = TryNumber(stepText, out var parsed) && parsed > 0 ? parsed : 1;
@@ -344,10 +541,9 @@ public static class FormValidation
         if (Math.Abs(steps - Math.Round(steps)) > 1e-9)
         {
             var lower = stepBase + Math.Floor(steps) * step;
-            return "Please enter a valid value. The two nearest valid values are " + Format(lower) + " and " + Format(lower + step) + ".";
+            yield return (ValidityFlags.StepMismatch,
+                "Please enter a valid value. The two nearest valid values are " + Format(lower) + " and " + Format(lower + step) + ".");
         }
-
-        return null;
     }
 
     /// <summary>A valid floating-point number (HTML 2.3.4.3), finite.</summary>
@@ -358,22 +554,23 @@ public static class FormValidation
     private static string Format(double number) => number.ToString("0.##########", CultureInfo.InvariantCulture);
 
     // HTML 4.10.18.3: minlength and maxlength only constrain a value the user edited (the dirty value flag).
-    private static string? LengthMessage(Element control, string value)
+    private static IEnumerable<(ValidityFlags Flag, string Message)> LengthFailures(Element control, string value)
     {
         if (control.FormState is not { Dirty: true })
         {
-            return null;
+            yield break;
         }
 
         var length = value.EnumerateRunes().Count();
         if (Length(control, "minlength") is { } min && length < min)
         {
-            return "Please lengthen this text to " + min + " characters or more.";
+            yield return (ValidityFlags.TooShort, "Please lengthen this text to " + min + " characters or more.");
         }
 
-        return Length(control, "maxlength") is { } max && length > max
-            ? "Please shorten this text to " + max + " characters or less."
-            : null;
+        if (Length(control, "maxlength") is { } max && length > max)
+        {
+            yield return (ValidityFlags.TooLong, "Please shorten this text to " + max + " characters or less.");
+        }
     }
 
     private static int? Length(Element control, string name) =>

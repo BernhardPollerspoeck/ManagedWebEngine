@@ -40,8 +40,16 @@ internal sealed partial class DomBindings
                     _ => throw TypeError("Failed to execute 'attachShadow': the slotAssignment must be 'named' or 'manual'."),
                 }
                 : SlotAssignmentMode.Named;
-            return Wrap(host.AttachShadow(mode, TypeConverter.ToBoolean(init.Get("delegatesFocus")), slotAssignment,
-                TypeConverter.ToBoolean(init.Get("clonable")), TypeConverter.ToBoolean(init.Get("serializable"))));
+            // A custom element whose class lists "shadow" in disabledFeatures has no shadow root (HTML 4.13.4, #1307).
+            if (host.CustomElementDefinition is CustomElementDefinition { DisableShadow: true })
+            {
+                throw DomError("NotSupportedError", "Failed to execute 'attachShadow': the custom element disabled its shadow root");
+            }
+
+            var attached = host.AttachShadow(mode, TypeConverter.ToBoolean(init.Get("delegatesFocus")), slotAssignment,
+                TypeConverter.ToBoolean(init.Get("clonable")), TypeConverter.ToBoolean(init.Get("serializable")));
+            attached.AvailableToElementInternals = host.CustomElementState is CustomElementState.Precustomized or CustomElementState.Custom;
+            return Wrap(attached);
         });
         // Declarative shadow DOM (#1305): setHTMLUnsafe parses with declarative shadow roots, getHTML serializes the
         // serializable ones and those named in shadowRoots; innerHTML does neither.

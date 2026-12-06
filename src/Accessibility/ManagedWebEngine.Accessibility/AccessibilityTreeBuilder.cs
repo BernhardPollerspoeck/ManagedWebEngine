@@ -197,6 +197,12 @@ public sealed class AccessibilityTreeBuilder(Func<Element, bool> isFocusable)
     // HTML 4.10.18.2: a form control with disabled, or inside a disabled fieldset (not inside its first legend).
     private static bool IsDisabledControl(Element element)
     {
+        // A form-associated custom element is disabled as a form control is (#1307).
+        if (FormValidation.IsFormAssociatedCustomElement(element))
+        {
+            return FormValidation.IsDisabled(element);
+        }
+
         if (!element.IsHtml || element.LocalName is not ("button" or "input" or "select" or "textarea" or "option" or "optgroup"
             or "fieldset"))
         {
@@ -223,7 +229,12 @@ public sealed class AccessibilityTreeBuilder(Func<Element, bool> isFocusable)
 
     internal static string InputType(Element element) => (element.GetAttribute("type") ?? "text").Trim().ToLowerInvariant();
 
-    internal static string? Attribute(Element element, string name) => element.GetAttribute(name)?.Trim().ToLowerInvariant();
+    /// <summary>
+    /// An ARIA attribute, trimmed and in lower case; without the attribute the default of the custom element's internals
+    /// (internals.ariaChecked, ..., #1307), which the element's own attribute overrides.
+    /// </summary>
+    internal static string? Attribute(Element element, string name) =>
+        (element.GetAttribute(name) ?? element.Internals?.Aria(name))?.Trim().ToLowerInvariant();
 
     private static bool IsVisible(Element element) =>
         ElementStyle.Of(element) is not { } style || style.Style.Visibility == Visibility.Visible;

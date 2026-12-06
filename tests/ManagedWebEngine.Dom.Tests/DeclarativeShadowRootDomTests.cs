@@ -16,6 +16,7 @@ public sealed class DeclarativeShadowRootDomTests
         var host = document.CreateElement("x-card");
         var root = host.AttachDeclarativeShadow(ShadowRootMode.Open, delegatesFocus: false, clonable: false, serializable: true)!;
         root.AppendChild(document.CreateElement("b"));
+        Assert.True(root.AvailableToElementInternals);
 
         Assert.Null(host.AttachDeclarativeShadow(ShadowRootMode.Open, false, false, false));
         var closed = Assert.Throws<DomException>(() => host.AttachShadow(ShadowRootMode.Closed));

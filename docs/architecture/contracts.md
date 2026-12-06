@@ -780,6 +780,12 @@ public sealed record ComputedStyle
     public VerticalAlign VerticalAlign { get; init; }             // keyword or length/percentage; also used by table cells
     public Direction Direction { get; init; }                     // Ltr, Rtl (see Q16)
     public UnicodeBidi UnicodeBidi { get; init; }                 // not inherited; Normal, Embed, Isolate, BidiOverride, IsolateOverride, Plaintext (#1142)
+    public WritingMode WritingMode { get; init; }                 // inherited; HorizontalTb, VerticalRl, VerticalLr, SidewaysRl, SidewaysLr (#1294)
+    public TextOrientation TextOrientation { get; init; }         // inherited; Mixed, Upright, Sideways (#1294)
+    // The flow-relative longhands (margin-inline-start, padding-block-end, inset-inline-start, inline-size, max-block-size,
+    // border-block-start-width, ...) keep their own PropertyId through the cascade and set their physical property by the
+    // element's writing-mode and direction (WritingModes.Physical, CSS Logical Properties 1 §4); where both are declared,
+    // the one later in cascade order (origin, importance, specificity, order) wins (#1294).
 
     // Backgrounds (M1: one layer)
     public Color BackgroundColor { get; init; }
@@ -1037,7 +1043,8 @@ public abstract class Box
 {
     protected Box(Node? node, ComputedStyle style, BackgroundImage? background = null);
     public Node? Node { get; }                      // null for anonymous boxes
-    public ComputedStyle Style { get; }
+    public ComputedStyle Style { get; internal set; } // layout swaps in the flow-relative style of a vertical writing mode while it
+                                                    // lays the box out, and back afterwards (#1294)
     public BackgroundImage? Background { get; }     // Style.BackgroundImage resolved by the box tree builder through IImageLookup;
                                                     // null if none, loading or broken. Contexts copy it into the BoxFragment.
     public Box? Parent { get; }
@@ -1212,6 +1219,8 @@ public sealed class TextFragment : Fragment
     public ComputedStyle Style { get; }
     public GlyphRun Glyphs { get; }                  // already shaped; slice of the run for this line
     public float Baseline { get; }
+    public bool IsInVerticalLine { get; init; }      // a run of a vertical line (#1294): shaped and placed in the line's horizontal
+                                                     // coordinates, painted turned clockwise, upright characters standing in 1em cells
 }
 public sealed class ImageFragment : Fragment { public ComputedStyle Style { get; } public ImageId Image { get; } public Rect ContentRect { get; } }
 ```
@@ -3058,10 +3067,19 @@ address), or answers `RequestClose` with `CloseCancelled`. A page without handle
 | Host.Core | — | `WebViewCore.Find(text, FindOptions)`, `FindNext(forward)`, `StopFind(keepSelection)`, `FindResultChanged` (`WebViewFindResultEventArgs`); the Avalonia, WPF and WinForms web views forward them | the ticket |
 | — | — | not in #1297: text inside form fields' values, cross-site iframes in other renderer processes, accent-insensitive matching, regex, `::search-text` | not cheap here, or out of scope |
 
-### 9.86 Declarative shadow DOM (#1305)
+### 9.86 WebAssembly: a shared Memory's buffer, posting shared Memories, Atomics across JavaScript and wasm (#1312)
+
+| Where | Was | Now | Why |
+|---|---|---|---|
+| Wasm.Abstractions | `IWasmMemory.Bytes` exactly `Length` long; a shared memory had none | a shared memory's `Bytes` is one array for its whole life, as long as its maximum (capped at the 32,767 pages of 9.73): its first `Length` bytes are the memory, growing makes more of it the memory, the rest is zero unless a host wrote there. New `IWasmMemory.WaiterList` (`IWasmWaiterList?`, default getter null, default setter throws `NotSupportedException`) and `IWasmWaiterList` (`Add(address)` → waiter, `Wait(waiter, milliseconds)` → notified, `Remove(address, waiter)` → notified, `Notify(address, count)` → woken; a waiter that leaves without having been woken but was notified passes the notify on): the waiters a shared memory's wait and notify instructions use once a host sets them, set once | the JS API's `buffer` of a shared memory is a SharedArrayBuffer over the memory itself, and Jint's can only sit on a managed array; Atomics of JavaScript and wasm on the same bytes must wake each other |
+| Wasm.Compiler | a shared memory in native memory (`NativeMemory.AllocZeroed` at its maximum) | a pinned managed array of its maximum (`GC.AllocateArray(pinned: true)`), so the base still never moves; growing moves only the length (locked, volatile write). With a waiter list, `memory.atomic.wait32`/`wait64` add the waiter to it before comparing the value and wait there (the interrupt still ends a wait); a waiter that returns not-equal, timed-out or interrupted after a notify picked it passes that notify on to the next waiter; `memory.atomic.notify` wakes the memory's own waiters first, then the list's. On Linux the array's untouched pages take no memory: a shared memory with a 1 GiB maximum and 1 page added about 6 MB to the resident set; on Windows the whole array is committed (not measured here) | the ticket |
+| Script.Jint | posting a shared `WebAssembly.Memory` was a DataCloneError | `Memory.prototype.buffer` of a shared memory is a frozen SharedArrayBuffer over `Bytes` (byteLength the memory's length, maxByteLength the array's length, the realm's SharedArrayBuffer prototype also where the global has none), the same object until the memory grew, a new one after every `grow` (the old one stays). Its maxByteLength makes it growable (`growable` is true): a script that calls `buffer.grow(n)` gets a view past the memory's length without growing the memory, and what it writes there shows in the pages a later `memory.grow` adds (browsers hand out a fixed-length buffer; the ticket asked for maxByteLength the array's length). A shared memory that reaches JavaScript gets `JintSharedBuffers.WaiterList(bytes)`: Jint's process-wide Atomics waiters of that array, by reflection, so `Atomics.wait`/`notify` and the wasm instructions wake each other. The structured clone posts a shared Memory as `ClonedWasmMemory` (Script.Abstractions) between cross-origin isolated realms only, as a SharedArrayBuffer (DataCloneError otherwise); the receiving realm wraps the same memory; storing it fails (StructuredDataCodec) | the ticket; the owner allowed the reflection on #1256 also for the JS API's shared memories |
+| tests | — | `WasmEngineContract`: a shared memory's array of its maximum, written and grown into; wait and notify through a host's waiter list; a notify of count 1 that picked a wasm waiter that then does not wait (different value, timeout) is passed on. `ScriptEngineContract`: a shared Memory serializes as `ClonedWasmMemory` between isolated realms and is the same memory there; a realm that is not isolated can neither post nor receive it. `WasmTests` (Host.Headless.Tests): in an isolated page a shared memory's buffer, writes both ways, grow from JavaScript and wasm, an exported shared memory; posted to a worker as the same memory with `Atomics.wait` woken by wasm's notify and `memory.atomic.wait32` woken by `Atomics.notify`; without isolation the buffer is still a SharedArrayBuffer but posting the Memory is a DataCloneError | the ticket |
+
+### 9.87 Declarative shadow DOM (#1305)
 
 | Section | Was | Now | Why |
 |---|---|---|---|
 | 4.2 Html | AngleSharp's document parse attached `<template shadowrootmode>` roots in its own tree, and the conversion dropped them with their content | `HtmlParseOptions.AllowDeclarativeShadowRoots` (fragment parse only; a document parse always allows them). The document parse records every template AngleSharp creates and matches its detached ones to the hosts of AngleSharp's shadow roots by source position (AngleSharp drops `shadowrootdelegatesfocus`, `shadowrootclonable` and `shadowrootserializable`); the conversion attaches them with `Element.AttachDeclarativeShadow`, or keeps an ordinary template where our DOM cannot host the root. A fragment parse with declarative roots allowed attaches them while converting (a template with a valid mode whose parent can host a root and has none) | AngleSharp attaches them itself and has no switch to turn it off; the whole document is parsed at once, so there is no streaming case |
-| 4.1 Dom | `ShadowRoot(Mode, DelegatesFocus, SlotAssignment)` | `ShadowRoot.Clonable`, `Serializable`, `IsDeclarative`; `Element.AttachShadow(…, clonable, serializable)` returns a declarative root of the same mode emptied and no longer declarative; `Element.AttachDeclarativeShadow`, `Element.CanHostShadowRoot`; `CloneNode` clones a clonable shadow root with its children | DOM standard "attach a shadow root" and "clone a node" |
+| 4.1 Dom | `ShadowRoot(Mode, DelegatesFocus, SlotAssignment)` | `ShadowRoot.Clonable`, `Serializable`, `IsDeclarative`; `Element.AttachShadow(…, clonable, serializable)` returns a declarative root of the same mode emptied and no longer declarative; `Element.AttachDeclarativeShadow` (the root is available to element internals), `Element.CanHostShadowRoot`; `CloneNode` clones a clonable shadow root with its children | DOM standard "attach a shadow root" and "clone a node" |
 | 4.8 Script | `IScriptHost.ParseFragment(markup, context)` | `ParseFragment(markup, context, bool allowDeclarativeShadowRoots = false)` (`setHTMLUnsafe`), `Document ParseHtmlUnsafe(string)` (`Document.parseHTMLUnsafe`: a new document at about:blank, nothing runs), `string GetHtml(Node, bool serializableShadowRoots, IReadOnlyCollection<ShadowRoot>)` (`getHTML`: a serialized shadow root is a `<template shadowrootmode>` first in its host); innerHTML and outerHTML keep ignoring shadow roots | parsing and serialization stay Core's (section 6) |
