@@ -797,12 +797,35 @@ public abstract class CssParserContract
     public void Unsupported_at_rules_are_dropped()
     {
         var sheet = CreateParser().ParseStyleSheet(
-            "@font-face { font-family: x; src: url(x.woff) } @page { margin: 1cm } @keyframes k { from { opacity: 0 } } p { color: red }",
+            "@font-face { font-family: x; src: url(x.woff) } @page { margin: 1cm } @keyframes k { from { opacity: 0 } } @frob x { a: b } p { color: red }",
             Author());
 
-        // @font-face is supported since #1153, @keyframes since #1184; @page is still dropped.
-        Assert.Collection(sheet.Rules, rule => Assert.IsType<FontFaceRule>(rule), rule => Assert.IsType<KeyframesRule>(rule),
-            rule => Assert.IsType<StyleRule>(rule));
+        // @font-face is supported since #1153, @keyframes since #1184, @page since #1301; @frob is dropped.
+        Assert.Collection(sheet.Rules, rule => Assert.IsType<FontFaceRule>(rule), rule => Assert.IsType<PageRule>(rule),
+            rule => Assert.IsType<KeyframesRule>(rule), rule => Assert.IsType<StyleRule>(rule));
+    }
+
+    [Fact]
+    public void Page_rule_keeps_its_selector_size_and_margins()
+    {
+        var sheet = CreateParser().ParseStyleSheet(
+            "@page :first { size: A5 landscape; margin: 1cm 2cm } @page :left { size: 100mm 50mm } @page :blank { margin: 0 }", Author());
+
+        Assert.Collection(sheet.Rules,
+            rule =>
+            {
+                var first = Assert.IsType<PageRule>(rule);
+                Assert.Equal(PageSelector.First, first.Selector);
+                Assert.Equal(new PageSize(new CssLength(148, LengthUnit.Mm), new CssLength(210, LengthUnit.Mm), PageOrientation.Landscape), first.Size);
+                Assert.Equal(new CssLength(1, LengthUnit.Cm), first.Declarations.Declarations.Single(d => d.Property == PropertyId.MarginTop).Value);
+                Assert.Equal(new CssLength(2, LengthUnit.Cm), first.Declarations.Declarations.Single(d => d.Property == PropertyId.MarginLeft).Value);
+            },
+            rule =>
+            {
+                var left = Assert.IsType<PageRule>(rule);
+                Assert.Equal(PageSelector.Left, left.Selector);
+                Assert.Equal(new PageSize(new CssLength(100, LengthUnit.Mm), new CssLength(50, LengthUnit.Mm), null), left.Size);
+            });
     }
 
     [Fact]

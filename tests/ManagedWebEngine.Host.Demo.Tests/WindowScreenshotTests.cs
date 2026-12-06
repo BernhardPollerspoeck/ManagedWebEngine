@@ -19,10 +19,10 @@ namespace ManagedWebEngine.Host.Demo.Tests;
 /// nicht?" (split-view.png), the hint after "Geht beides nicht" (identity-hint.png) and the masked tab with the menu of its
 /// indicator (masked.png), and a popup a page opened with window.open in a demo window of its own
 /// (screenshots/demo/popup.png, #1270), a confirm dialog of a page (screenshots/demo/js-dialog.png), a finished download's line below the page
-/// (screenshots/demo/popup.png, #1270), a confirm dialog of a page (screenshots/demo/js-dialog.png), a finished download's line below the page
 /// (screenshots/demo/download.png), the context menu of a right click on a link (screenshots/demo/context-menu.png, #1296), the find bar
-/// with the page's matches highlighted (screenshots/demo/find-in-page.png, #1297), and the login dialog of a page behind HTTP authentication
-/// (screenshots/demo/http-auth.png, #1299).
+/// with the page's matches highlighted (screenshots/demo/find-in-page.png, #1297), the login dialog of a page behind HTTP authentication
+/// (screenshots/demo/http-auth.png, #1299),
+/// and "Nicht sicher" at the address bar after continuing past an invalid certificate (screenshots/demo/not-secure.png, #1300).
 /// </summary>
 public sealed class WindowScreenshotTests
 {
@@ -537,7 +537,7 @@ public sealed class WindowScreenshotTests
     }
 
     [Fact]
-    public async Task A_confirm_of_the_page_shows_the_demos_dialog_and_its_answer_goes_back_to_the_script()
+    public async Task A_confirm_of_the_page_shows_the_demos_dialog_and_its_answer_goes_back_to_the_script_and_print_saves_a_pdf()
     {
         // The page draws first and asks after its load, so the screenshot shows the page under the dialog (#1271).
         // A fixed name: the address bar in the screenshot stays the same from run to run.
@@ -546,9 +546,13 @@ public sealed class WindowScreenshotTests
             <!DOCTYPE html><title>Drafts</title>
             <body style="font-family:sans-serif;margin:24px"><h1>Drafts</h1><p>One draft, last saved 5 minutes ago.</p>
             <script>
-              onload = () => setTimeout(() => console.log('confirm ' + confirm('Delete the draft "Holiday plans"?')), 50);
+              onload = () => setTimeout(() => {
+                console.log('confirm ' + confirm('Delete the draft "Holiday plans"?'));
+                print();
+              }, 50);
             </script></body>
             """);
+        var pdfFolder = Directory.CreateTempSubdirectory("mwe-demo-print-").FullName;
         try
         {
             var result = await Session.Dispatch(() =>
@@ -558,6 +562,14 @@ public sealed class WindowScreenshotTests
                 var view = window.WebView;
                 var lines = new List<string>();
                 view.ConsoleMessageReceived += (_, e) => lines.Add(e.Text);
+                // Printing to PDF (#1301): every route asks for a file; each print goes into a file of its own.
+                var pdfs = new List<string>();
+                window.ChoosePdfPath = name =>
+                {
+                    var path = Path.Combine(pdfFolder, $"{pdfs.Count + 1}-{name}");
+                    pdfs.Add(path);
+                    return Task.FromResult<string?>(path);
+                };
                 window.Show();
 
                 RunUntil(window, () => window.ScriptDialog.Open is not null && !view.IsLoading && view.LastFrame is not null);
@@ -571,18 +583,30 @@ public sealed class WindowScreenshotTests
 
                 window.ScriptDialog.Close(accept: true);
                 RunUntil(window, () => lines.Contains("confirm true"));
+
+                // window.print() after the confirm, then Ctrl+P, then the menu entry "Als PDF drucken…": three PDFs.
+                RunUntil(window, () => pdfs.Count == 1 && window.Notice is not null);
+                window.KeyPressQwerty(PhysicalKey.P, RawInputModifiers.Control);
+                RunUntil(window, () => pdfs.Count == 2 && File.Exists(pdfs[1]) && window.Notice!.Contains(Path.GetFileName(pdfs[1]), StringComparison.Ordinal));
+                window.PrintToPdfMenuItem.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
+                RunUntil(window, () => pdfs.Count == 3 && window.Notice!.Contains(Path.GetFileName(pdfs[2]), StringComparison.Ordinal));
+                var notice = window.Notice;
                 window.Close();
-                return (File: file, Lines: lines, Connection: connection);
+                return (File: file, Lines: lines, Pdfs: pdfs, Notice: notice, Connection: connection);
             }, TestContext.Current.CancellationToken);
 
             await result.Connection.DisposeAsync();
 
             Assert.True(new FileInfo(result.File).Length > 0);
             Assert.Contains("confirm true", result.Lines);
+            Assert.Equal(["1-Drafts.pdf", "2-Drafts.pdf", "3-Drafts.pdf"], result.Pdfs.Select(Path.GetFileName));
+            Assert.All(result.Pdfs, pdf => Assert.Equal("%PDF-"u8.ToArray(), File.ReadAllBytes(pdf)[..5]));
+            Assert.Equal("Als PDF gespeichert: 3-Drafts.pdf (1 Seite)", result.Notice);
         }
         finally
         {
             File.Delete(page);
+            Directory.Delete(pdfFolder, recursive: true);
         }
     }
 
@@ -857,6 +881,38 @@ public sealed class WindowScreenshotTests
         <script>document.getElementById('ua').textContent = navigator.userAgent;</script>
         </body></html>
         """;
+
+    [Fact]
+    public async Task A_page_whose_invalid_certificate_was_accepted_shows_nicht_sicher_next_to_the_address_bar()
+    {
+        await using var server = await LocalTlsServer.StartAsync(LocalTlsServer.SelfSigned());
+        server.Pages["/index.html"] = ("<!DOCTYPE html><html><head><title>Router</title></head><body><h1>Router</h1>"
+            + "<p>The admin page of a router with a self-signed certificate.</p></body></html>", null);
+        var url = server.Url("/index.html");
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, url) { Width = 1024, Height = 768 };
+            var view = window.WebView;
+            window.Show();
+            RunUntil(window, () => view.Title == "Your connection is not private" && IsDone(view, 1));
+            Assert.False(window.NotSecureIndicator.IsVisible);
+
+            // "Continue to localhost (unsafe)" on the warning page: the view lets the person go on, the page loads not secure.
+            _ = view.Core.HandleAsync(new CertificateErrorContinueRequested(view.Page, url, "localhost", CertificateErrorKind.Untrusted,
+                server.Certificate.Issuer, server.Certificate.Subject, new DateTimeOffset(server.Certificate.NotBefore).ToUnixTimeMilliseconds(),
+                new DateTimeOffset(server.Certificate.NotAfter).ToUnixTimeMilliseconds(), server.Fingerprint));
+            RunUntil(window, () => view.Title == "Router" && view.IsCertificateErrorAllowed && IsDone(view, 1));
+            Assert.True(window.NotSecureIndicator.IsVisible);
+            var file = Save(window, "not-secure.png");
+            window.Close();
+            return (File: file, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.True(new FileInfo(result.File).Length > 0);
+    }
 
     [Fact]
     public async Task A_page_that_does_not_work_is_tested_as_firefox_in_the_split_view_and_after_confirming_the_tab_is_masked()

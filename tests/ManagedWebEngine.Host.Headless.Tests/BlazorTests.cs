@@ -18,6 +18,9 @@ namespace ManagedWebEngine.Host.Headless.Tests;
 /// to 3, and Weather fetches its JSON file. Writes <c>screenshots/blazor/home.png</c> and <c>screenshots/blazor/counter.png</c>
 /// and the time from the navigation to the rendered Home page and to an interactive Counter (report.md, "Blazor WebAssembly").
 /// <see cref="OutOfProcessBlazorTests"/> runs it again with the engine in the renderer process, sandboxed on Linux.
+/// <see cref="AotBlazorTests"/> and <see cref="OutOfProcessAotBlazorTests"/> (#1313) do the same checks against the app
+/// published with AOT compilation (<c>-p:RunAOTCompilation=true</c>), which needs the wasm-tools workload;
+/// <c>tests/run-autotest.sh</c> leaves them out by name where it is not installed.
 /// </summary>
 [Collection(nameof(BlazorTests))]
 public class BlazorTests
@@ -25,15 +28,19 @@ public class BlazorTests
     private const int Width = 1024;
     private const int Height = 768;
     private static readonly PageId Page = new(1);
-    private static readonly Lazy<Task<string>> Published = new(PublishAsync);
+    private static readonly Lazy<Task<string>> Published = new(() => PublishAsync(aot: false));
+    private static readonly Lazy<Task<string>> PublishedAot = new(() => PublishAsync(aot: true));
 
     /// <summary>True to run the engine in its own process (the renderer program) instead of in the test process.</summary>
     protected virtual bool OutOfProcess => false;
 
+    /// <summary>True to run the app published with AOT compilation instead of the interpreted build.</summary>
+    protected virtual bool Aot => false;
+
     [Fact]
     public async Task Template_app_renders_home_counts_on_the_counter_page_and_loads_the_weather()
     {
-        var root = await Published.Value.WaitAsync(TestContext.Current.CancellationToken);
+        var root = await (Aot ? PublishedAot : Published).Value.WaitAsync(TestContext.Current.CancellationToken);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         timeout.CancelAfter(TimeSpan.FromMinutes(3));
         var token = timeout.Token;
@@ -70,14 +77,14 @@ public class BlazorTests
         await session.WaitForAsync("location.pathname === '/weather' && document.querySelectorAll('table tbody tr').length === 5");
         Assert.Equal("\"none\"", await session.EvaluateAsync("getComputedStyle(document.getElementById('blazor-error-ui')).display"));
 
-        await WriteTimingsAsync(home, counter, token);
+        await WriteTimingsAsync(root, home, counter, token);
     }
 
     private async Task SaveScreenshotAsync(Session session, string name, CancellationToken token)
     {
-        if (OutOfProcess)
+        if (OutOfProcess || Aot)
         {
-            // The in-process run writes the screenshots; the frames are the same.
+            // The interpreted in-process run writes the screenshots; the frames are the same.
             return;
         }
 
@@ -87,23 +94,30 @@ public class BlazorTests
         await File.WriteAllBytesAsync(Path.Combine(folder, name), png, token);
     }
 
-    private async Task WriteTimingsAsync(TimeSpan home, TimeSpan counter, CancellationToken token)
+    private async Task WriteTimingsAsync(string root, TimeSpan home, TimeSpan counter, CancellationToken token)
     {
         var folder = Environment.GetEnvironmentVariable("MANAGEDWEBENGINE_REPORTS") is { Length: > 0 } reports
             ? reports
             : Path.Combine(AppContext.BaseDirectory, "reports");
         Directory.CreateDirectory(folder);
         var mode = OutOfProcess ? "out of process" : "in process";
+        var build = Aot ? "AOT" : "interpreted";
+        // The runtime's module (dotnet.native.<hash>.wasm): with AOT it holds the compiled app and framework too.
+        var module = new FileInfo(Directory.GetFiles(Path.Combine(root, "_framework"), "dotnet.native.*wasm").Single());
         var line = string.Create(CultureInfo.InvariantCulture,
-            $"| {mode} | {home.TotalSeconds:F1} s | {counter.TotalSeconds:F1} s |{Environment.NewLine}");
-        await File.WriteAllTextAsync(Path.Combine(folder, $"blazor-{(OutOfProcess ? "out-of-process" : "in-process")}.md"), line, token);
+            $"| {build} | {mode} | {module.Length / 1048576.0:F1} MB | {home.TotalSeconds:F1} s | {counter.TotalSeconds:F1} s |{Environment.NewLine}");
+        var name = $"blazor-{(Aot ? "aot-" : "")}{(OutOfProcess ? "out-of-process" : "in-process")}.md";
+        await File.WriteAllTextAsync(Path.Combine(folder, name), line, token);
     }
 
-    /// <summary>Publishes the fixture once per test run into the test's output folder; returns its wwwroot.</summary>
-    private static async Task<string> PublishAsync()
+    /// <summary>
+    /// Publishes the fixture once per test run into the test's output folder; returns its wwwroot. The AOT publish keeps its
+    /// own intermediate and output folders below the fixture's obj and bin, so it never mixes with the interpreted build.
+    /// </summary>
+    private static async Task<string> PublishAsync(bool aot)
     {
         var project = Path.Combine(RepositoryRoot(), "tests", "fixtures", "BlazorSample", "BlazorSample.csproj");
-        var output = Path.Combine(AppContext.BaseDirectory, "blazor-sample");
+        var output = Path.Combine(AppContext.BaseDirectory, aot ? "blazor-sample-aot" : "blazor-sample");
         var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") is { Length: > 0 } dotnet ? dotnet : "dotnet")
         {
             RedirectStandardOutput = true,
@@ -114,11 +128,19 @@ public class BlazorTests
             start.ArgumentList.Add(argument);
         }
 
+        if (aot)
+        {
+            foreach (var argument in new[] { "-p:RunAOTCompilation=true", "-p:IntermediateOutputPath=obj/Release/aot/", "-p:OutputPath=bin/Release/aot/" })
+            {
+                start.ArgumentList.Add(argument);
+            }
+        }
+
         using var process = Process.Start(start)!;
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
         await process.WaitForExitAsync();
-        Assert.True(process.ExitCode == 0, $"Publishing the Blazor sample failed:\n{await stdout}\n{await stderr}");
+        Assert.True(process.ExitCode == 0, $"Publishing the Blazor sample{(aot ? " with AOT compilation" : "")} failed:\n{await stdout}\n{await stderr}");
         return Path.Combine(output, "wwwroot");
     }
 
@@ -256,6 +278,23 @@ public class BlazorTests
 /// <summary>The Blazor test with the engine in the renderer process (sandboxed on Linux); after the in-process one, not beside it.</summary>
 [Collection(nameof(BlazorTests))]
 public sealed class OutOfProcessBlazorTests : BlazorTests
+{
+    protected override bool OutOfProcess => true;
+}
+
+/// <summary>
+/// The Blazor test against the app published with AOT compilation (#1313), in process. Needs the wasm-tools workload:
+/// tests/run-autotest.sh leaves it out by name where the workload is not installed.
+/// </summary>
+[Collection(nameof(BlazorTests))]
+public class AotBlazorTests : BlazorTests
+{
+    protected override bool Aot => true;
+}
+
+/// <summary>The AOT Blazor test with the engine in the renderer process (sandboxed on Linux).</summary>
+[Collection(nameof(BlazorTests))]
+public sealed class OutOfProcessAotBlazorTests : AotBlazorTests
 {
     protected override bool OutOfProcess => true;
 }

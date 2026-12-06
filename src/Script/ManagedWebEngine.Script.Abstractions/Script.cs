@@ -699,6 +699,14 @@ public interface IScriptHost
     /// </summary>
     ScriptDialogAnswer ShowDialog(ScriptDialogKind kind, string message, string? defaultText) => new(kind == ScriptDialogKind.Alert, null);
 
+    /// <summary>
+    /// <c>print()</c> of a window (#1301): asks the host to print the document; returns at once. Without a host that prints,
+    /// nothing happens.
+    /// </summary>
+    void Print()
+    {
+    }
+
     /// <summary><c>history.length</c>: the number of entries in the host's session history (1 until the host tells otherwise).</summary>
     int HistoryLength { get; }
 

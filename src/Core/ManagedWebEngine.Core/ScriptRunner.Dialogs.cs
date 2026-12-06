@@ -32,6 +32,33 @@ internal sealed partial class ScriptRunner
         return new ScriptDialogAnswer(accepted, text ?? (kind == ScriptDialogKind.Prompt && accepted ? defaultText : null));
     }
 
+    /// <summary><c>print()</c> (#1301): the top-level page asks its host; as in Chrome a cross-origin iframe may not print.</summary>
+    void IScriptHost.Print()
+    {
+        if (_disposed || _context is null)
+        {
+            return;
+        }
+
+        var top = _context.Page.Top.Document;
+        if (!_context.IsTop && (top is null || !top.Origin.IsSameOrigin(_document.Origin)))
+        {
+            return;
+        }
+
+        _context.Page.Publish(new PrintRequested(_context.Page.Id));
+    }
+
+    /// <summary>Fires the event <paramref name="type"/> (beforeprint, afterprint) at the window and runs the microtasks.</summary>
+    public void FireWindowEvent(string type)
+    {
+        if (!_disposed && _document.DefaultView is { } window)
+        {
+            window.DispatchEvent(new Event(type) { IsTrusted = true });
+            RunMicrotasks();
+        }
+    }
+
     /// <summary>Fires <c>beforeunload</c> at the window and runs the microtasks; null when the document is gone.</summary>
     public BeforeUnloadEvent? FireBeforeUnload()
     {

@@ -12,6 +12,9 @@ public sealed record HeadlessRenderResult(string? Error, bool PngWritten)
     public bool Succeeded => Error is null;
 
     public RenderTimings? Timings { get; init; }
+
+    /// <summary>The pages of the PDF written with a PDF path (#1301); 0 without one.</summary>
+    public int PdfPages { get; init; }
 }
 
 /// <summary>
@@ -50,14 +53,28 @@ public static class HeadlessRenderer
     /// <paramref name="animationTime"/> every CSS transition and animation is shown that long after it started (#1184). With
     /// <paramref name="outOfProcess"/> the engine runs in its own process (the renderer program); the result then has no timings.
     /// A script dialog (alert, confirm, prompt, beforeunload; #1271) gets the defaults at once (alert OK, confirm false, prompt
-    /// null, beforeunload leave) and goes to <paramref name="dialog"/>, if given.
+    /// null, beforeunload leave) and goes to <paramref name="dialog"/>, if given. With <paramref name="pdfPath"/> the loaded page
+    /// is also printed to that PDF (#1301: A4, default margins, no backgrounds) before its PNG is written; an empty
+    /// <paramref name="outputPath"/> then writes no PNG. A PDF path with <paramref name="fullPage"/>, or neither a PDF path
+    /// nor an output path, throws <see cref="ArgumentException"/>.
     /// </summary>
     public static async Task<HeadlessRenderResult> RenderToPngAsync(string url, int width, int height, float scale, bool fullPage,
         string outputPath, CancellationToken cancellationToken = default, Action<ConsoleMessage>? console = null,
-        TimeSpan? animationTime = null, bool outOfProcess = false, Action<JavaScriptDialogRequested>? dialog = null)
+        TimeSpan? animationTime = null, bool outOfProcess = false, Action<JavaScriptDialogRequested>? dialog = null,
+        string? pdfPath = null)
     {
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(outputPath);
+        if (pdfPath is not null && fullPage)
+        {
+            throw new ArgumentException("A PDF prints the page as laid out for print: it cannot be combined with a full-page PNG.", nameof(fullPage));
+        }
+
+        if (pdfPath is null && outputPath.Length == 0)
+        {
+            throw new ArgumentException("Without a PDF path the PNG needs an output path.", nameof(outputPath));
+        }
+
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(scale);
@@ -207,7 +224,23 @@ public static class HeadlessRenderer
                     {
                         var pixels = connection.Frames.GetPixels(frame.Buffer).ToArray();
                         await connection.SendAsync(new FrameAck(page, frame.FrameId), cancellationToken);
-                        return await WritePngAsync(pixels, frame.Width, frame.Height, frame.Buffer.Stride);
+                        var pdfPages = 0;
+                        if (pdfPath is not null)
+                        {
+                            var (pages, printError) = await PrintAsync(pdfPath);
+                            if (printError is not null)
+                            {
+                                return new HeadlessRenderResult($"Printing failed: {printError}", PngWritten: false);
+                            }
+
+                            pdfPages = pages;
+                            if (outputPath.Length == 0)
+                            {
+                                return new HeadlessRenderResult(error, PngWritten: false) { PdfPages = pdfPages, Timings = Volatile.Read(ref timings) };
+                            }
+                        }
+
+                        return await WritePngAsync(pixels, frame.Width, frame.Height, frame.Buffer.Stride) with { PdfPages = pdfPages };
                     }
 
                     await connection.SendAsync(new FrameAck(page, frame.FrameId), cancellationToken);
@@ -218,6 +251,47 @@ public static class HeadlessRenderer
         return settled is { } last
             ? await WritePngAsync(last.Pixels, last.Width, last.Height, last.Stride)
             : new HeadlessRenderResult("The engine closed the connection before the page was rendered.", PngWritten: false);
+
+        // Prints the page to the PDF file (#1301): its chunks are written as they come; frames in between are acknowledged.
+        async Task<(int Pages, string? Error)> PrintAsync(string path)
+        {
+            var folder = Path.GetDirectoryName(Path.GetFullPath(path));
+            if (folder is not null)
+            {
+                Directory.CreateDirectory(folder);
+            }
+
+            await using var file = File.Create(path);
+            const float PxPerMm = 96 / 25.4f;
+            await connection.SendAsync(new PrintToPdf(page, 1, 210 * PxPerMm, 297 * PxPerMm, false, null, null, null, null, 1, false,
+                string.Empty), cancellationToken);
+            while (await messages.MoveNextAsync())
+            {
+                switch (messages.Current)
+                {
+                    case PrintData data:
+                        await file.WriteAsync(data.Chunk, cancellationToken);
+                        break;
+                    case PrintFinished finished:
+                        return (finished.PageCount, finished.Error);
+                    case EngineFault fault:
+                        return (0, fault.Message);
+                    case JavaScriptDialogRequested request:
+                        dialog?.Invoke(request);
+                        await connection.SendAsync(new JavaScriptDialogClosed(page, request.RequestId,
+                            request.Kind is JavaScriptDialogKind.Alert or JavaScriptDialogKind.BeforeUnload), cancellationToken);
+                        break;
+                    case ConsoleMessage line:
+                        console?.Invoke(line);
+                        break;
+                    case FrameReady frame:
+                        await connection.SendAsync(new FrameAck(page, frame.FrameId), cancellationToken);
+                        break;
+                }
+            }
+
+            return (0, "The engine closed the connection while printing.");
+        }
 
         async Task<HeadlessRenderResult> WritePngAsync(byte[] pixels, int frameWidth, int frameHeight, int stride)
         {

@@ -6,6 +6,11 @@
   <ItemGroup>
     <!-- The local HTTP server of the split view test: a web address with a site, which the mask list needs (#1275). -->
     <Compile Include="..\ManagedWebEngine.Contracts.Tests\Net\LocalHttpServer.cs" Link="LocalHttpServer.cs" />
+    <!-- The https server with a self-signed test certificate of the "Nicht sicher" screenshot (#1300). -->
+    <Compile Include="..\ManagedWebEngine.Contracts.Tests\Net\LocalTlsServer.cs" Link="LocalTlsServer.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
   <ItemGroup>
     <!-- Avalonia's headless platform (MIT): renders the window with Skia in memory for the screenshot, no window opens. -->

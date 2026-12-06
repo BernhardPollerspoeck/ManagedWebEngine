@@ -131,6 +131,63 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
             laidOutAgain);
     }
 
+    /// <summary>
+    /// The print layout (#1301): styles the document for print (media type print) and lays it out at the pages' content size
+    /// (CSS px), apart from the screen layout, which runs again after <see cref="EndPrint"/>.
+    /// </summary>
+    public FragmentTree LayOutForPrint(Document document, Size content)
+    {
+        var environment = PrintEnvironment(content);
+        beforeStyle?.Invoke(document);
+        styleEngine.UpdateStyles(document, environment);
+        var fragments = layoutEngine.Layout(document, new LayoutEnvironment(content, 1));
+        fragments = ApplyContainerQueries(document, environment, 1, fragments);
+        _lastFragments = null;
+        _lastList = null;
+        _paintNeeded = true;
+        return fragments;
+    }
+
+    /// <summary>The @page box of page <paramref name="index"/> for a print layout at <paramref name="content"/> on <paramref name="paper"/>.</summary>
+    public PageStyle PageStyle(Document document, Size content, int index, Size paper) =>
+        styleEngine.GetPageStyle(document, PrintEnvironment(content), index, paper);
+
+    /// <summary>The page tops of a print layout, each page at most <paramref name="pageHeight"/>(index) high.</summary>
+    public IReadOnlyList<float> Paginate(FragmentTree fragments, Func<int, float> pageHeight) => layoutEngine.Paginate(fragments, pageHeight);
+
+    /// <summary>
+    /// Paints the slice of the print layout from <paramref name="top"/> to <paramref name="bottom"/> onto a PDF page's surface:
+    /// the viewport (<paramref name="content"/>, fixed boxes in it on every page) scrolled to the slice's top, clipped to the
+    /// slice (never beyond the page's content height) and mapped onto the page by <paramref name="toPage"/>.
+    /// </summary>
+    public void PaintPrintedPage(FragmentTree fragments, IRenderSurface surface, Size content, float top, float bottom, Matrix2D toPage,
+        bool backgrounds)
+    {
+        var list = paintPhase.BuildPrintDisplayList(fragments, new Rect(0, top, content.Width, content.Height), backgrounds);
+        list = list with
+        {
+            Items = [new PushTransform(toPage), new PushClip(new Rect(0, 0, content.Width, Math.Min(bottom - top, content.Height)), default), .. list.Items, new PopClip(), new PopTransform()],
+        };
+        if (images is not null)
+        {
+            // Vector images at print resolution.
+            list = images.RasterizeVectorImages(list, 3);
+        }
+
+        compositor.Composite(list, surface, 1, resources);
+    }
+
+    /// <summary>Ends a print layout: styles the document for the screen again, and its next frame lays it out again.</summary>
+    public void EndPrint(Document document, Size viewport, float devicePixelRatio)
+    {
+        beforeStyle?.Invoke(document);
+        styleEngine.UpdateStyles(document, new StyleEnvironment(viewport, devicePixelRatio));
+        document.MarkLayoutDirty();
+        _lastFragments = null;
+    }
+
+    private static StyleEnvironment PrintEnvironment(Size content) => new(content, 1) { MediaType = CssMediaType.Print };
+
     // A container's size can depend on the container queries of the containers around it: one more pass per nesting level.
     private const int MaxContainerPasses = 4;
 

@@ -484,6 +484,24 @@ internal sealed partial class BrowsingContext : IDisposable
         }
     }
 
+    private (string Url, CertificateError Certificate, bool CanContinue, Document Document)? _certificateWarning;
+
+    /// <summary>
+    /// The URL, refused certificate and whether "Continue" is offered of the certificate warning page (#1300) while the context
+    /// shows it; null otherwise.
+    /// </summary>
+    public (string Url, CertificateError Certificate, bool CanContinue)? CertificateWarning =>
+        _certificateWarning is { } warning && Document == warning.Document ? (warning.Url, warning.Certificate, warning.CanContinue) : null;
+
+    /// <summary>Loads the URL of the shown certificate warning page again, under the same navigation, once its certificate is allowed.</summary>
+    public void ContinueWithCertificateError()
+    {
+        if (CertificateWarning is { } warning)
+        {
+            Navigate(_navigation, warning.Url, revalidate: false, warning.Url == _currentUrl ? CurrentRequest : null, skipUrlCheck: true);
+        }
+    }
+
     private (string Url, string Site, Document Document)? _maskWarning;
 
     /// <summary>The URL and site of the mask warning page (#1274) while the context shows it; null otherwise.</summary>
@@ -807,6 +825,7 @@ internal sealed partial class BrowsingContext : IDisposable
         CancellationToken cancellationToken, DocumentRequest? request = null, bool skipUrlCheck = false)
     {
         _urlWarning = null;
+        _certificateWarning = null;
         // A Refresh header belongs to the response it came with: a navigation cancelled before its document was shown must not
         // leave it to the next document (for example the URL check's warning page).
         _responseRefresh = null;
@@ -873,6 +892,11 @@ internal sealed partial class BrowsingContext : IDisposable
                 await ShowUrlWarningAsync(navigation, blocked.Url.Href, blocked.Url, blocked.Threat, cancellationToken);
                 return;
             }
+            catch (NetException exception) when (exception.Certificate is { } certificate)
+            {
+                await ShowCertificateWarningAsync(navigation, urlText, url!, certificate, cancellationToken);
+                return;
+            }
             catch (NetException exception)
             {
                 await ShowErrorAsync(navigation, urlText, url, ErrorOf(exception.Kind), exception.Message, cancellationToken);
@@ -936,7 +960,10 @@ internal sealed partial class BrowsingContext : IDisposable
                 return;
             }
 
-            Publish(new NavigationCommitted(_page.Id, navigation, resource.Url.Href, resource.Status));
+            Publish(new NavigationCommitted(_page.Id, navigation, resource.Url.Href, resource.Status)
+            {
+                CertificateErrorAllowed = resource.CertificateErrorAllowed,
+            });
             if (IsTop)
             {
                 _page.TopDocumentCommitted(resource.Url);
@@ -1040,6 +1067,26 @@ internal sealed partial class BrowsingContext : IDisposable
         _page.AddParseTime(parseTime);
         _urlWarning = (url.Href, threat, parsed.Document);
         await ShowDocumentAsync(parsed.Document, null, cancellationToken);
+    }
+
+    /// <summary>
+    /// Reports the refused certificate and shows the engine's certificate warning page in place of the document (#1300). An HSTS
+    /// host, and an engine without certificate exceptions, get no "Continue".
+    /// </summary>
+    private async Task ShowCertificateWarningAsync(NavigationId navigation, string urlText, Url url, CertificateError certificate,
+        CancellationToken cancellationToken)
+    {
+        DropServiceWorkerClient();
+        var canContinue = _page.Services.CertificateExceptions is not null && !_page.Hsts.IsKnownHost(certificate.Host);
+        // The warning page's URL, as its continue request names it (#1300).
+        Publish(new NavigationFailed(_page.Id, navigation, url.Href, NavigationError.Certificate,
+            $"{CertificateWarningPage.Title}: {CertificateWarningPage.ReasonText(certificate.Reason)}"));
+        var bytes = CertificateWarningPage.Build(certificate, canContinue);
+        var (parsed, parseTime) = await Task.Run(() => TimedParse(bytes, new HtmlParseOptions(url)), cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        _page.AddParseTime(parseTime);
+        _certificateWarning = (url.Href, certificate, canContinue, parsed.Document);
+        await ShowDocumentAsync(parsed.Document, null, cancellationToken, enginePage: true);
     }
 
     /// <summary>Parses the document and measures how long it took (runs on the thread pool).</summary>
@@ -1983,8 +2030,20 @@ internal sealed partial class BrowsingContext : IDisposable
         headers.Add("User-Agent", _page.Identity.UserAgent);
         headers.Add("Accept-Language", _page.AcceptLanguage);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(abort, pageCancellation);
-        var connection = await transport.ConnectAsync(
-            new WebSocketRequest(url) { Subprotocols = protocols, Headers = headers, Proxy = _loader.Proxy }, linked.Token);
+        IWebSocketConnection connection;
+        try
+        {
+            connection = await transport.ConnectAsync(
+                new WebSocketRequest(url) { Subprotocols = protocols, Headers = headers, Proxy = _loader.Proxy }, linked.Token);
+        }
+        catch (NetException exception) when (exception.Certificate is { } certificate)
+        {
+            // A wss: server behind an invalid certificate that is not on the exception list (#1300).
+            _page.Publish(new ConsoleMessage(_page.Id, ConsoleLevel.Error,
+                $"WebSocket connection to {url.Href} failed: {CertificateWarningPage.ConsoleText(certificate)}", document.Url.Href, 0));
+            throw;
+        }
+
         _page.Services.Cookies.SetCookies(httpUrl!, connection.ResponseHeaders, cookieContext);
         return connection;
     }

@@ -308,6 +308,60 @@ public sealed class WebViewCoreTests
     }
 
     [Fact]
+    public async Task Continue_on_the_certificate_warning_page_goes_on_unless_a_handler_cancels_and_the_page_reports_not_secure()
+    {
+        await using var harness = CoreHarness.Start();
+        var core = harness.Core;
+        var requested = new List<WebViewCertificateErrorContinueRequestedEventArgs>();
+        var unsafeUrl = 0;
+        core.UnsafeUrlContinueRequested += (_, _) => unsafeUrl++;
+        core.CertificateErrorContinueRequested += (_, e) =>
+        {
+            requested.Add(e);
+            e.Cancel = e.Reason == CertificateErrorKind.NameMismatch;
+        };
+        var from = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+        CertificateErrorContinueRequested Request(string url, string host, CertificateErrorKind reason, string fingerprint) =>
+            new(Page, url, host, reason, "CN=" + host, "CN=" + host, from.ToUnixTimeMilliseconds(), from.AddYears(1).ToUnixTimeMilliseconds(),
+                fingerprint);
+
+        // Without a certificate error of the current navigation, a request (only the renderer sends it) goes nowhere.
+        core.Navigate("https://router.test/");
+        harness.Deliver(Request("https://router.test/", "router.test", CertificateErrorKind.Untrusted, "AB12"));
+        Assert.Empty(requested);
+
+        // The current navigation ended on the warning page: its URL's request reaches the handler, another URL's does not.
+        harness.Deliver(new NavigationFailed(Page, harness.LastNavigate.Navigation, "https://router.test/", NavigationError.Certificate, "untrusted"));
+        harness.Deliver(Request("https://bank.test/", "bank.test", CertificateErrorKind.Untrusted, "EF56"));
+        harness.Deliver(Request("https://router.test/", "router.test", CertificateErrorKind.Untrusted, "AB12"));
+        core.Navigate("https://nas.test/");
+        harness.Deliver(new NavigationFailed(Page, harness.LastNavigate.Navigation, "https://nas.test/", NavigationError.Certificate, "name"));
+        harness.Deliver(Request("https://nas.test/", "nas.test", CertificateErrorKind.NameMismatch, "CD34"));
+
+        // The URL check's event and answer stay apart from the certificate's; the cancelled one sends nothing.
+        Assert.Equal(new ContinueWithCertificateError(Page, "https://router.test/", "router.test", "AB12"),
+            Assert.Single(harness.Engine.Sent.OfType<ContinueWithCertificateError>()));
+        Assert.Empty(harness.Engine.Sent.OfType<ContinueToUnsafeUrl>());
+        Assert.Equal(0, unsafeUrl);
+        Assert.Equal(["router.test", "nas.test"], requested.Select(e => e.Host));
+        Assert.Equal(("CN=router.test", from, "AB12"), (requested[0].Subject, requested[0].NotBefore, requested[0].Sha256Fingerprint));
+
+        // The security state: not secure while the committed document came through an accepted invalid certificate.
+        core.Navigate("https://router.test/");
+        var navigation = harness.LastNavigate.Navigation;
+        var changes = 0;
+        core.StateChanged += (_, _) => changes++;
+        harness.Deliver(new NavigationCommitted(Page, navigation, "https://router.test/", 200) { CertificateErrorAllowed = true });
+        Assert.True(core.IsCertificateErrorAllowed);
+        Assert.True(changes > 0);
+
+        core.Navigate("https://example.test/");
+        harness.Deliver(new NavigationCommitted(Page, harness.LastNavigate.Navigation, "https://example.test/", 200));
+        Assert.False(core.IsCertificateErrorAllowed);
+    }
+
+    [Fact]
     public async Task Back_to_safety_goes_back_when_the_history_allows_it_and_otherwise_replaces_the_entry_with_about_blank()
     {
         await using var harness = CoreHarness.Start();

@@ -31,6 +31,10 @@ jobs:
       # Mesa's EGL and GLES with llvmpipe (#1220): WebGL's integration tests (WebGlIntegrationTests) render on the CPU here.
       - name: Install Mesa EGL and GLES
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri
+      # The wasm-tools workload (with Emscripten, #1313): the AOT Blazor tests (AotBlazorTests, OutOfProcessAotBlazorTests)
+      # publish the template app with -p:RunAOTCompilation=true. Without it tests/run-autotest.sh leaves them out by name.
+      - name: Install the wasm-tools workload
+        run: dotnet workload install wasm-tools
       # The same script as the review packages, so the results match.
       - name: Run tests/run-autotest.sh
         run: tests/run-autotest.sh artifacts/autotest
@@ -83,6 +87,8 @@ jobs:
       # rendered in the Linux container, and that Windows renders them pixel for pixel the same (Skia raster and
       # HarfBuzz shaping on another native build) has not been verified. The comparison's own unit tests
       # (tests/ManagedWebEngine.RenderCompare.Tests) do run here.
+      # The AOT Blazor tests (AotBlazorTests, OutOfProcessAotBlazorTests, #1313) are left out by name here: they need the
+      # wasm-tools workload and a long AOT publish; they run in the Linux job, which installs the workload.
       # AVIF (#1303): the decoder tests (AvifDecodingTests in the contract tests) run here too, on the win-x64 dav1d.dll of
       # the dav1d package, so the Windows build of the bundled decoder is tested in every run.
       # Tests that render write their PNGs below this folder (the WinForms sample's screenshots/winforms/start-page.png, #1264,
@@ -91,6 +97,8 @@ jobs:
           dotnet test --solution ManagedWebEngine.slnx -c Release --no-build
           --filter-not-class "ManagedWebEngine.Contracts.Tests.Media.GStreamerMediaBackendContractTests"
           --filter-not-class "ManagedWebEngine.Contracts.Tests.Gpu.WgpuGpuContract"
+          --filter-not-class "ManagedWebEngine.Host.Headless.Tests.AotBlazorTests"
+          --filter-not-class "ManagedWebEngine.Host.Headless.Tests.OutOfProcessAotBlazorTests"
         env:
           MANAGEDWEBENGINE_SCREENSHOTS: ${{ github.workspace }}/artifacts/screenshots-windows
       # The WinForms web view's tests (ManagedWebEngine.Host.WinForms.Tests, #1264) and the WinForms inspector's tests

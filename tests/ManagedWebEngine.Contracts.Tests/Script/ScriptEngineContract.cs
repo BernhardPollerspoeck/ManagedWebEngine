@@ -957,9 +957,10 @@ public abstract class ScriptEngineContract
             (ScriptDialogKind.Alert, "Hi", (string?)null), (ScriptDialogKind.Confirm, "Sure?", null), (ScriptDialogKind.Confirm, "Really?", null),
             (ScriptDialogKind.Prompt, "Name?", "Ann"), (ScriptDialogKind.Prompt, "Again?", ""), (ScriptDialogKind.Prompt, "", ""),
         ], host.Dialogs);
-        // An accepted prompt without text returns an empty string; print shows no dialog.
+        // An accepted prompt without text returns an empty string; print shows no dialog, it asks the host to print (#1301).
         Assert.Equal(["undefined", "true false", "Bob null \"\"", "undefined function"],
             host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
+        Assert.Equal(1, host.PrintCalls);
     }
 
     [Fact]
@@ -1662,6 +1663,11 @@ public abstract class ScriptEngineContract
         public List<(ScriptDialogKind Kind, string Message, string? DefaultText)> Dialogs { get; } = [];
 
         public Func<ScriptDialogKind, string, string?, ScriptDialogAnswer>? AnswerDialog { get; set; }
+
+        /// <summary>How often scripts called print() (#1301).</summary>
+        public int PrintCalls { get; private set; }
+
+        public void Print() => PrintCalls++;
 
         public ScriptDialogAnswer ShowDialog(ScriptDialogKind kind, string message, string? defaultText)
         {

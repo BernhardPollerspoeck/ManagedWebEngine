@@ -63,6 +63,14 @@ public sealed record Navigate(PageId Page, NavigationId Navigation, string Url, 
 public sealed record ContinueToUnsafeUrl(PageId Page, string Url) : HostMessage(Page);
 
 /// <summary>
+/// The host's answer to <see cref="CertificateErrorContinueRequested"/> (#1300): the person goes on to Url although the
+/// certificate of Host is invalid. The engine accepts exactly the certificate with this SHA-256 fingerprint for Host until it
+/// ends, and loads Url in every frame of the page that shows its certificate warning page for that certificate; for the
+/// top-level frame under the navigation that was blocked. Without such a warning page, or for an HSTS host, nothing happens.
+/// </summary>
+public sealed record ContinueWithCertificateError(PageId Page, string Url, string Host, string Sha256Fingerprint) : HostMessage(Page);
+
+/// <summary>
 /// The engine-wide mask list the host keeps (#1274): the sites (scheme-less registrable domains, e.g. "example.com") whose
 /// pages are sent the masked (Firefox) identity. The complete list, sent to each page at creation and on every change. A page
 /// whose top-level document belongs to a listed site sends the masked User-Agent with every request (subresources, iframes and
@@ -321,13 +329,50 @@ public sealed record DownloadData(PageId Page, DownloadId Download, byte[] Chunk
 /// </summary>
 public sealed record DownloadFinished(PageId Page, DownloadId Download, bool Failed, string Reason) : EngineMessage(Page);
 
+/// <summary>
+/// Prints the page to a PDF (#1301): the engine fires beforeprint, lays the document out for print (media type print, the
+/// @page rules) on pages of the paper (CSS px; Landscape turns it) unless the page's @page size names one, with the margins
+/// (CSS px; null takes the page's @page margin, else 1 cm), scaled by Scale (0.1 to 2), with background colours and images
+/// only if Backgrounds, writes the pages of PageRanges ("1-3, 5"; empty: all) and fires afterprint. The answer is
+/// <see cref="PrintData"/> chunks, then <see cref="PrintFinished"/>.
+/// </summary>
+public sealed record PrintToPdf(PageId Page, long RequestId, float PaperWidth, float PaperHeight, bool Landscape, float? MarginTop,
+    float? MarginRight, float? MarginBottom, float? MarginLeft, float Scale, bool Backgrounds, string PageRanges) : HostMessage(Page);
+
+/// <summary>A chunk of a PDF of <see cref="PrintToPdf"/> (#1301), at most <see cref="MaxChunk"/> bytes, in order.</summary>
+public sealed record PrintData(PageId Page, long RequestId, byte[] Chunk) : EngineMessage(Page)
+{
+    /// <summary>The largest chunk: 64 KiB.</summary>
+    public const int MaxChunk = 64 * 1024;
+
+    public bool Equals(PrintData? other) =>
+        other is not null && base.Equals(other) && RequestId == other.RequestId && Chunk.AsSpan().SequenceEqual(other.Chunk);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Chunk.Length);
+}
+
+/// <summary>
+/// The end of a <see cref="PrintToPdf"/> (#1301): PageCount pages written (Error null), or Error says why nothing was
+/// (no document, invalid page ranges, a crashed renderer). Always the last message of the request.
+/// </summary>
+public sealed record PrintFinished(PageId Page, long RequestId, int PageCount, string? Error) : EngineMessage(Page);
+
+/// <summary>The page's script called window.print() (#1301): the host may print it, e.g. with <see cref="PrintToPdf"/>.</summary>
+public sealed record PrintRequested(PageId Page) : EngineMessage(Page);
+
 /// <summary>The page exists and accepts messages.</summary>
 public sealed record PageCreated(PageId Page) : EngineMessage(Page);
 
 public sealed record NavigationStarted(PageId Page, NavigationId Navigation, string Url) : EngineMessage(Page);
 
-/// <summary>The new document replaces the old one; Url after redirects.</summary>
-public sealed record NavigationCommitted(PageId Page, NavigationId Navigation, string Url, int HttpStatus) : EngineMessage(Page);
+/// <summary>
+/// The new document replaces the old one; Url after redirects. CertificateErrorAllowed (#1300): the document came over a
+/// connection whose invalid certificate the person accepted on the certificate warning page, so the page is not secure.
+/// </summary>
+public sealed record NavigationCommitted(PageId Page, NavigationId Navigation, string Url, int HttpStatus) : EngineMessage(Page)
+{
+    public bool CertificateErrorAllowed { get; init; }
+}
 
 /// <summary>The engine shows nothing new; the host shows the error.</summary>
 public sealed record NavigationFailed(PageId Page, NavigationId Navigation, string Url, NavigationError Error, string Message)
@@ -459,7 +504,17 @@ public sealed record FormSubmitted(PageId Page, string Url, string Method, byte[
 public sealed record UnsafeUrlContinueRequested(PageId Page, string Url, UrlThreat Threat) : EngineMessage(Page);
 
 /// <summary>
-/// "Back to safety" was clicked on the engine's warning page in the top-level frame (Url is the flagged URL). The host, which
+/// "Continue to Host (unsafe)" was clicked on the engine's certificate warning page (#1300): the server certificate of Host is
+/// invalid for Reason; Issuer, Subject, NotBefore and NotAfter (Unix time in milliseconds, UTC) and Sha256Fingerprint (upper-case hex)
+/// describe it. The engine does
+/// not load Url on its own: the host decides and answers with <see cref="ContinueWithCertificateError"/>, or does nothing.
+/// </summary>
+public sealed record CertificateErrorContinueRequested(PageId Page, string Url, string Host, CertificateErrorKind Reason, string Issuer,
+    string Subject, long NotBefore, long NotAfter, string Sha256Fingerprint) : EngineMessage(Page);
+
+/// <summary>
+/// "Back to safety" was clicked on one of the engine's warning pages in the top-level frame: the URL check's (Url is the
+/// flagged URL) or the certificate warning page (#1300, Url is the URL whose certificate is invalid). The host, which
 /// knows where in its history the page is, leaves it: back to the previous entry if there is one, otherwise for example to
 /// about:blank in place of the current entry. In an iframe the engine shows about:blank in the frame itself and sends nothing.
 /// </summary>
@@ -512,6 +567,12 @@ public sealed record CloseCancelled(PageId Page) : EngineMessage(Page);
 
 /// <summary>What the host's URL check found at a URL the engine blocked.</summary>
 public enum UrlThreat : byte { Malware, Phishing, UnwantedSoftware }
+
+/// <summary>
+/// Why a server certificate is invalid (#1300): expired, not yet valid, issued for another host name, issued by an untrusted
+/// root or self-signed, a chain without its intermediate certificates, or another error of the system's chain validation.
+/// </summary>
+public enum CertificateErrorKind : byte { Expired, NotYetValid, NameMismatch, Untrusted, IncompleteChain, Other }
 
 /// <summary>
 /// A script asked to load another document (<c>location.assign</c>, <c>location.replace</c>, <c>location.reload</c>, setting
@@ -801,8 +862,10 @@ public enum KeyAction : byte { Down, Up }
 /// Why a navigation failed. UnsafeUrl: the host's URL check flagged the URL; the engine shows its warning page instead of the
 /// document (see <see cref="UnsafeUrlContinueRequested"/>).
 /// Download: the response is a file to save (#1272, <see cref="DownloadStarted"/>); the page keeps its document and its history.
+/// Certificate: the server certificate is invalid; the engine shows its certificate warning page (#1300, see
+/// <see cref="CertificateErrorContinueRequested"/>). Tls stays for the other TLS failures.
 /// </summary>
-public enum NavigationError : byte { NameResolution, ConnectionFailed, Timeout, Tls, InvalidUrl, UnsupportedScheme, Cancelled, Other, UnsafeUrl, Download }
+public enum NavigationError : byte { NameResolution, ConnectionFailed, Timeout, Tls, InvalidUrl, UnsupportedScheme, Cancelled, Other, UnsafeUrl, Download, Certificate }
 
 public enum LoadState : byte { Loading, Interactive, Complete }
 

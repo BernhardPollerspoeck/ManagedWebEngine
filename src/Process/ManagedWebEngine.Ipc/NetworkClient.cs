@@ -36,6 +36,7 @@ public sealed class NetworkClient : IAsyncDisposable
         Credentials = new CredentialStore(this);
         WebSockets = new WebSocketTransport(this);
         Cache = new HttpCache(this);
+        CertificateExceptions = new AddedByHost();
     }
 
     /// <summary>
@@ -52,6 +53,7 @@ public sealed class NetworkClient : IAsyncDisposable
         Credentials = new CredentialStore(this);
         WebSockets = new WebSocketTransport(this);
         Cache = new HttpCache(this);
+        CertificateExceptions = new AddedByHost();
     }
 
     public IHttpTransport Http { get; }
@@ -65,6 +67,13 @@ public sealed class NetworkClient : IAsyncDisposable
     public IWebSocketTransport WebSockets { get; }
 
     public IHttpCache Cache { get; }
+
+    /// <summary>
+    /// The certificate exceptions as the renderer sees them (#1300): the network process keeps them, and only the host adds one,
+    /// over its control connection, before it passes ContinueWithCertificateError on to the renderer (IpcEngineConnection).
+    /// Adding one here therefore sends nothing.
+    /// </summary>
+    public ICertificateExceptions CertificateExceptions { get; }
 
     public async ValueTask DisposeAsync()
     {
@@ -318,7 +327,7 @@ public sealed class NetworkClient : IAsyncDisposable
         protected static NetException Failure(ArraySegment<byte> payload)
         {
             using var reader = NetworkWire.Reader(payload);
-            return new NetException((NetErrorKind)reader.ReadByte(), reader.ReadString());
+            return new NetException((NetErrorKind)reader.ReadByte(), reader.ReadString()) { Certificate = reader.ReadCertificateError() };
         }
     }
 
@@ -580,6 +589,13 @@ public sealed class NetworkClient : IAsyncDisposable
                 base.Dispose(disposing);
             }
         }
+    }
+
+    // The renderer's end: the host already added the exception over its control connection (a renderer may not), before the
+    // renderer heard of ContinueWithCertificateError; there is nothing left to send.
+    private sealed class AddedByHost : ICertificateExceptions
+    {
+        public Task AllowAsync(string host, string sha256Fingerprint, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
     private sealed class Transport(NetworkClient client) : IHttpTransport

@@ -26,7 +26,8 @@
 # Sets: scope_mode (full, ticket or narrow), scope_reason, changed_source, selected_tests (the test projects' .csproj
 # paths), run_html5lib, run_wpt (WPT reftests and testharness.js pages), run_acid2, run_render (0 or 1), wpt_prefixes
 # (the WPT directories the WPT runs take, e.g. css/css-masking/; empty with run_wpt=1 only after --wpt-all: every
-# reftest and the default testharness pages) and render_features (empty: every feature folder).
+# reftest and the default testharness pages), render_features (empty: every feature folder) and build_headless (0 or 1:
+# whether the headless host is built and the WebGPU probe runs, at the end of this file).
 
 scope_mode=full
 scope_reason="full run"
@@ -294,3 +295,25 @@ for csproj in "${all_test_projects[@]}"; do
   [[ " ${windows_only_tests[*]} " == *" $csproj "* ]] || kept+=("$csproj")
 done
 all_test_projects=("${kept[@]}")
+
+# The headless host (#1318): it references almost all of src, so building it builds the whole engine. A full run always
+# builds it. A ticket or narrow run builds it (and runs tests/webgpu-probe.sh, which renders through it) only when a step
+# needs it: the render step and its comparison (the probe picks the comparison's reference variant), the WPT runs and
+# Acid2 (the WPT runner renders through it), or a selected test project that references it or the WebGPU backend (the
+# probe's adapter, or the SwiftShader it sets up, is what their WebGPU tests see: Contracts.Tests' WgpuGpuContract, the
+# demo's WebGPU sample, the headless host's GPU process tests). Sets build_headless (0 or 1).
+headless_project=src/Hosts/ManagedWebEngine.Host.Headless/ManagedWebEngine.Host.Headless.csproj
+webgpu_project=src/Gpu/ManagedWebEngine.Gpu.WebGpu/ManagedWebEngine.Gpu.WebGpu.csproj
+build_headless=1
+if [ "$scope_mode" != "full" ] && [ "$run_render" -eq 0 ] && [ "$run_wpt" -eq 0 ] && [ "$run_acid2" -eq 0 ]; then
+  build_headless=0
+  for csproj in "${selected_tests[@]}"; do
+    # The WPF web view's tests only build here (their tests run in the Windows CI job), so they need no probe.
+    [ "$csproj" = tests/ManagedWebEngine.Host.Wpf.Tests/ManagedWebEngine.Host.Wpf.Tests.csproj ] && continue
+    scope_closure "$csproj"
+    if [[ " ${scope_projects[*]} " == *" $headless_project "* || " ${scope_projects[*]} " == *" $webgpu_project "* ]]; then
+      build_headless=1
+      break
+    fi
+  done
+fi

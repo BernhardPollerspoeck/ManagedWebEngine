@@ -48,6 +48,9 @@ public sealed class WebView : Control
     public static readonly DirectProperty<WebView, bool> IsUserAgentMaskedProperty =
         AvaloniaProperty.RegisterDirect<WebView, bool>(nameof(IsUserAgentMasked), o => o.IsUserAgentMasked);
 
+    public static readonly DirectProperty<WebView, bool> IsCertificateErrorAllowedProperty =
+        AvaloniaProperty.RegisterDirect<WebView, bool>(nameof(IsCertificateErrorAllowed), o => o.IsCertificateErrorAllowed);
+
     public static readonly DirectProperty<WebView, string?> MaskedSiteProperty =
         AvaloniaProperty.RegisterDirect<WebView, string?>(nameof(MaskedSite), o => o.MaskedSite);
 
@@ -66,6 +69,7 @@ public sealed class WebView : Control
     private bool _isCrashed;
     private double _zoomFactor = 1;
     private bool _isUserAgentMasked;
+    private bool _isCertificateErrorAllowed;
     private string? _maskedSite;
 
     public WebView()
@@ -120,6 +124,7 @@ public sealed class WebView : Control
         Core.NewWindowRequested += (_, e) => NewWindowRequested?.Invoke(this, e);
         Core.WindowCloseRequested += (_, e) => WindowCloseRequested?.Invoke(this, e);
         Core.UnsafeUrlContinueRequested += (_, e) => UnsafeUrlContinueRequested?.Invoke(this, e);
+        Core.CertificateErrorContinueRequested += (_, e) => CertificateErrorContinueRequested?.Invoke(this, e);
         Core.AuthenticationRequested += (_, e) => AuthenticationRequested?.Invoke(this, e);
         Core.UserAgentMaskRequested += (_, e) => UserAgentMaskRequested?.Invoke(this, e);
         Core.UserAgentMaskActive += (_, e) => UserAgentMaskActive?.Invoke(this, e);
@@ -140,6 +145,7 @@ public sealed class WebView : Control
         Core.Error += (_, e) => Error?.Invoke(this, e);
         Core.Crashed += (_, e) => Crashed?.Invoke(this, e);
         Core.ConsoleMessageReceived += (_, e) => ConsoleMessageReceived?.Invoke(this, e);
+        Core.PrintRequested += (_, e) => PrintRequested?.Invoke(this, e);
         Core.JavaScriptDialogRequested += (_, e) => JavaScriptDialogRequested?.Invoke(this, e);
         Core.EngineMessageReceived += (_, e) => EngineMessageReceived?.Invoke(this, e);
         // Without a handler of the view's own the download is cancelled, as in the core.
@@ -218,6 +224,12 @@ public sealed class WebView : Control
     public event EventHandler<WebViewUnsafeUrlContinueRequestedEventArgs>? UnsafeUrlContinueRequested;
 
     /// <summary>
+    /// "Continue to host (unsafe)" was clicked on the engine's certificate warning page (#1300); unless a handler sets Cancel,
+    /// the engine accepts exactly that certificate for that host until it ends and loads the page.
+    /// </summary>
+    public event EventHandler<WebViewCertificateErrorContinueRequestedEventArgs>? CertificateErrorContinueRequested;
+
+    /// <summary>
     /// A navigation needs an HTTP login (#1299, Basic or Digest): set UserName and Password or Cancel, at once or later
     /// through a deferral; without a handler the server's 401 page is shown.
     /// </summary>
@@ -240,6 +252,18 @@ public sealed class WebView : Control
 
     /// <summary>The engine reported a fault, or talking to the engine failed.</summary>
     public event EventHandler<WebViewErrorEventArgs>? Error;
+
+    /// <summary>
+    /// The page's script called window.print() (#1301): print it, e.g. with <see cref="PrintToPdfAsync"/> after a save dialog;
+    /// without a handler nothing happens.
+    /// </summary>
+    public event EventHandler? PrintRequested;
+
+    /// <summary>
+    /// Prints the page to a PDF written to <paramref name="output"/> (#1301), see <see cref="WebViewCore.PrintToPdfAsync"/>;
+    /// returns the number of pages.
+    /// </summary>
+    public Task<int> PrintToPdfAsync(Stream output, PdfPrintOptions? options = null) => Core.PrintToPdfAsync(output, options);
 
     /// <summary>The page's renderer process died or stopped responding; the view shows its crash page with Reload.</summary>
     public event EventHandler<WebViewCrashedEventArgs>? Crashed;
@@ -374,6 +398,16 @@ public sealed class WebView : Control
         private set => SetAndRaise(IsUserAgentMaskedProperty, ref _isUserAgentMasked, value);
     }
 
+    /// <summary>
+    /// The page's security state (#1300): the shown document came over a connection whose invalid certificate the person
+    /// accepted on the certificate warning page, so the page is not secure.
+    /// </summary>
+    public bool IsCertificateErrorAllowed
+    {
+        get => _isCertificateErrorAllowed;
+        private set => SetAndRaise(IsCertificateErrorAllowedProperty, ref _isCertificateErrorAllowed, value);
+    }
+
     /// <summary>The site the page is masked for, while <see cref="IsUserAgentMasked"/>.</summary>
     public string? MaskedSite
     {
@@ -504,6 +538,7 @@ public sealed class WebView : Control
         SetAndRaise(ZoomFactorProperty, ref _zoomFactor, Core.ZoomFactor);
         MaskedSite = Core.MaskedSite;
         IsUserAgentMasked = Core.IsUserAgentMasked;
+        IsCertificateErrorAllowed = Core.IsCertificateErrorAllowed;
 
         var scrollbar = Core.Scrollbar;
         _scrollBar.ViewportSize = scrollbar.ViewportSize;

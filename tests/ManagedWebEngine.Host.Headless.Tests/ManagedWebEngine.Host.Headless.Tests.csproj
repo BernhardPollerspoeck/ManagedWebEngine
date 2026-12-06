@@ -11,6 +11,10 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The https and wss server with test certificates of the out-of-process certificate error test (#1300). -->
+    <Compile Include="..\ManagedWebEngine.Contracts.Tests\Net\LocalTlsServer.cs" Link="LocalTlsServer.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- Liberation Mono (SIL OFL 1.1) of the web fonts reference page: the web font of the end-to-end test. -->
     <None Include="..\reference-pages\web-fonts\LiberationMono-Regular.ttf" Link="Fonts\LiberationMono-Regular.ttf" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

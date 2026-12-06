@@ -91,8 +91,8 @@ internal sealed class MulticolFormattingContext(FormattingContextSet contexts) :
         // what lies below it.
         float LayoutSegment(IReadOnlyList<Fragment> flowChildren, float start, float end, float? fixedHeight = null, bool last = false)
         {
-            var breaks = new List<Break>();
-            CollectBreaks(flowChildren, -contentTop, false, breaks);
+            var breaks = new List<Fragmentation.Break>();
+            Fragmentation.CollectBreaks(flowChildren, -contentTop, false, breaks, pages: false);
             breaks.RemoveAll(b => b.Y <= start + Epsilon || b.Y >= end - Epsilon);
             breaks.Sort((a, b) => a.Y.CompareTo(b.Y));
 
@@ -100,7 +100,7 @@ internal sealed class MulticolFormattingContext(FormattingContextSet contexts) :
             float height;
             if (fixedHeight is { } given && style.ColumnFill == ColumnFill.Auto)
             {
-                starts = Fill(breaks, start, end, given, out _);
+                starts = Fragmentation.Fill(breaks, start, end, _ => given, out _);
                 height = given;
             }
             else
@@ -108,7 +108,7 @@ internal sealed class MulticolFormattingContext(FormattingContextSet contexts) :
                 starts = Balance(breaks, start, end, count, out height);
                 if (fixedHeight is { } limit && height > limit + Epsilon)
                 {
-                    starts = Fill(breaks, start, end, limit, out _);
+                    starts = Fragmentation.Fill(breaks, start, end, _ => limit, out _);
                     height = limit;
                 }
                 else if (fixedHeight is { } definite)
@@ -217,130 +217,19 @@ internal sealed class MulticolFormattingContext(FormattingContextSet contexts) :
         return context.LayoutChild(spanner, new ConstraintSpace(width, null, contentWidth, definiteHeight) { IsFixedInlineSize = fixedWidth }).Fragment;
     }
 
-    /// <summary>A break opportunity in the one-column flow: its position (the top of what follows), forced or to avoid.</summary>
-    private readonly record struct Break(float Y, bool Forced, bool Avoid);
-
-    // The break opportunities between the children of a fragmentable box (whose border box starts at originY).
-    private static void CollectBreaks(IReadOnlyList<Fragment> children, float originY, bool avoidInside, List<Break> breaks)
-    {
-        Fragment? previous = null;
-        foreach (var fragment in children)
-        {
-            var box = fragment as BoxFragment;
-            if (box is not null && (BoxTreeBuilder.IsOutOfFlow(box.Style) || BoxTreeBuilder.IsFloat(box.Box)))
-            {
-                continue;
-            }
-
-            var top = originY + fragment.Offset.Y;
-            if (previous is not null)
-            {
-                var before = box?.Style.BreakBefore ?? BreakBetween.Auto;
-                var after = (previous as BoxFragment)?.Style.BreakAfter ?? BreakBetween.Auto;
-                breaks.Add(new Break(top, IsForced(before) || IsForced(after), avoidInside || IsAvoid(before) || IsAvoid(after)));
-            }
-
-            if (box is not null && IsFragmentable(box))
-            {
-                CollectBreaks(box.Children, top, avoidInside || box.Style.BreakInside != BreakInside.Auto, breaks);
-            }
-
-            previous = fragment;
-        }
-    }
-
-    private static bool IsForced(BreakBetween value) => value is BreakBetween.Column or BreakBetween.Page or BreakBetween.Left
-        or BreakBetween.Right or BreakBetween.Recto or BreakBetween.Verso;
-
-    private static bool IsAvoid(BreakBetween value) => value is BreakBetween.Avoid or BreakBetween.AvoidColumn;
-
-    // Block containers and tables break between their children; everything else (lines, replaced elements, table rows, flex
-    // and grid containers, scroll containers, nested multi-column containers) is monolithic.
-    private static bool IsFragmentable(BoxFragment box) =>
-        box.Children.Count > 0 && !box.IsScrollContainer && !box.Style.IsMulticolContainer
-        && box.Box is BlockContainerBox or TableWrapperBox or TableBox or TableRowGroupBox;
-
-    // The column starts that fill columns of the given height one after the other: each column ends at the last break that
-    // fits (one to avoid only if no other fits), at a forced break, or, when nothing fits, at the first break after it.
-    private static List<float> Fill(List<Break> breaks, float start, float end, float height, out float used)
-    {
-        var starts = new List<float> { start };
-        used = 0;
-        var columnStart = start;
-        var index = 0;
-        while (true)
-        {
-            while (index < breaks.Count && breaks[index].Y <= columnStart + Epsilon)
-            {
-                index++;
-            }
-
-            var limit = columnStart + Math.Max(height, Epsilon);
-            int? forced = null, fitting = null, avoided = null;
-            for (var i = index; i < breaks.Count; i++)
-            {
-                var candidate = breaks[i];
-                if (candidate.Forced)
-                {
-                    forced = i;
-                    break;
-                }
-
-                if (candidate.Y > limit + Epsilon)
-                {
-                    break;
-                }
-
-                if (candidate.Avoid)
-                {
-                    avoided = i;
-                }
-                else
-                {
-                    fitting = i;
-                }
-            }
-
-            int? chosen;
-            if (forced is { } f && breaks[f].Y <= limit + Epsilon)
-            {
-                chosen = f;
-            }
-            else if (end <= limit + Epsilon && forced is null)
-            {
-                used = Math.Max(used, end - columnStart);
-                return starts;
-            }
-            else
-            {
-                chosen = fitting ?? avoided ?? (index < breaks.Count ? index : null);
-            }
-
-            if (chosen is not { } next)
-            {
-                used = Math.Max(used, end - columnStart);
-                return starts;
-            }
-
-            used = Math.Max(used, breaks[next].Y - columnStart);
-            columnStart = breaks[next].Y;
-            starts.Add(columnStart);
-        }
-    }
-
     // column-fill: balance: the smallest column height with which the contents fit into the column count (binary search, as
     // the number of columns only falls as the height grows); with more forced breaks than columns, the extra columns overflow.
-    private static List<float> Balance(List<Break> breaks, float start, float end, int count, out float height)
+    private static List<float> Balance(List<Fragmentation.Break> breaks, float start, float end, int count, out float height)
     {
         var low = Math.Max(0, (end - start) / count);
         var high = Math.Max(low, end - start);
-        var best = Fill(breaks, start, end, high, out var bestUsed);
+        var best = Fragmentation.Fill(breaks, start, end, _ => high, out var bestUsed);
         if (best.Count <= count)
         {
             for (var step = 0; step < 24 && high - low > 0.05f; step++)
             {
                 var middle = (low + high) / 2;
-                var starts = Fill(breaks, start, end, middle, out var used);
+                var starts = Fragmentation.Fill(breaks, start, end, _ => middle, out var used);
                 if (starts.Count <= count)
                 {
                     high = middle;
@@ -374,7 +263,7 @@ internal sealed class MulticolFormattingContext(FormattingContextSet contexts) :
             }
 
             var startsHere = top >= from - Epsilon && top < to - Epsilon;
-            if (fragment is BoxFragment container && IsFragmentable(container) && !BoxTreeBuilder.IsFloat(container.Box)
+            if (fragment is BoxFragment container && Fragmentation.IsFragmentable(container) && !BoxTreeBuilder.IsFloat(container.Box)
                 && !BoxTreeBuilder.IsOutOfFlow(container.Style) && (top < from - Epsilon || bottom > to + Epsilon))
             {
                 if (!(top < to - Epsilon && bottom > from + Epsilon) && !startsHere)

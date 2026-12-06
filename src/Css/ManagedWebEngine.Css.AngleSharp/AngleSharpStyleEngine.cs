@@ -136,6 +136,93 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
 
     public bool MatchesMedia(MediaQueryList media, in StyleEnvironment environment) => MediaEvaluator.Matches(media, environment);
 
+    public PageStyle GetPageStyle(Document document, in StyleEnvironment environment, int pageIndex, Size paper)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        var rules = new List<PageRule>();
+        if (_documents.TryGetValue(document, out var state) && state.Sheets is { } sheets)
+        {
+            foreach (var sheet in sheets)
+            {
+                CollectPageRules(sheet.Rules, environment, rules);
+            }
+        }
+
+        // Paged Media 3, 7.2: :first weighs more than :left and :right, which weigh more than no selector; the later rule
+        // wins among equals (a stable sort keeps the document order).
+        var side = pageIndex % 2 == 0 ? PageSelector.Right : PageSelector.Left;
+        var applying = rules.Where(rule => rule.Selector == PageSelector.None || rule.Selector == side
+                                           || rule.Selector == PageSelector.First && pageIndex == 0)
+            .OrderBy(rule => rule.Selector switch { PageSelector.None => 0, PageSelector.First => 2, _ => 1 });
+        PageSize? size = null;
+        var margins = new Dictionary<PropertyId, CssValue>();
+        foreach (var rule in applying)
+        {
+            size = rule.Size ?? size;
+            foreach (var declaration in rule.Declarations.Declarations)
+            {
+                if (declaration.Property is PropertyId.MarginTop or PropertyId.MarginRight or PropertyId.MarginBottom or PropertyId.MarginLeft)
+                {
+                    margins[declaration.Property] = declaration.Value;
+                }
+            }
+        }
+
+        var env = environment;
+        var box = PageBoxSize(size, paper, environment);
+        var page = box ?? paper;
+        return new PageStyle(box, Margin(PropertyId.MarginTop, page.Height), Margin(PropertyId.MarginRight, page.Width),
+            Margin(PropertyId.MarginBottom, page.Height), Margin(PropertyId.MarginLeft, page.Width));
+
+        float? Margin(PropertyId property, float basis) => margins.GetValueOrDefault(property) switch
+        {
+            CssLength length => MediaEvaluator.ToPx(length, env),
+            CssPercentage percentage => percentage.Value * basis / 100,
+            _ => null,
+        };
+    }
+
+    private static Size? PageBoxSize(PageSize? size, Size paper, StyleEnvironment environment)
+    {
+        if (size is null)
+        {
+            return null;
+        }
+
+        var width = size.Width is { } w ? MediaEvaluator.ToPx(w, environment) : null;
+        var height = size.Height is { } h ? MediaEvaluator.ToPx(h, environment) : null;
+        var box = width is { } bw && height is { } bh ? new Size(bw, bh) : paper;
+        return size.Orientation switch
+        {
+            PageOrientation.Landscape when box.Height > box.Width => new Size(box.Height, box.Width),
+            PageOrientation.Portrait when box.Width > box.Height => new Size(box.Height, box.Width),
+            null when width is null => null,
+            _ => box,
+        };
+    }
+
+    private void CollectPageRules(IReadOnlyList<CssRule> rules, StyleEnvironment environment, List<PageRule> result)
+    {
+        foreach (var rule in rules)
+        {
+            switch (rule)
+            {
+                case PageRule page:
+                    result.Add(page);
+                    break;
+                case MediaRule media when MediaEvaluator.Matches(media.Media, environment):
+                    CollectPageRules(media.Rules, environment, result);
+                    break;
+                case SupportsRule { Supported: true } supports:
+                    CollectPageRules(supports.Rules, environment, result);
+                    break;
+                case LayerBlockRule layer:
+                    CollectPageRules(layer.Rules, environment, result);
+                    break;
+            }
+        }
+    }
+
     public bool Matches(SelectorList selectors, Element element)
     {
         ArgumentNullException.ThrowIfNull(selectors);

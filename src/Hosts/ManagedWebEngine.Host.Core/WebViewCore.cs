@@ -19,12 +19,17 @@ public sealed class WebViewCore
 
     private readonly NavigationHistory _history = new();
     private readonly Dictionary<DownloadId, WebViewDownload> _downloads = [];
+    // The running PrintToPdfAsync calls by request id (#1301).
+    private readonly Dictionary<long, (Stream Output, TaskCompletionSource<int> Done)> _prints = [];
+    private long _lastPrintRequest;
     private (NavigationId Navigation, NavigationHistory.Snapshot History, string? Source)? _beforeNavigation;
     private SynchronizationContext? _context;
     private IEngineConnection? _connection;
     private PageId _page = new(1);
     private long _nextNavigation;
     private NavigationId _currentNavigation;
+    // The current navigation's certificate error (#1300): its navigation and the URL the engine's warning page stands for.
+    private (NavigationId Navigation, string Url)? _certificateFailure;
     private (string Url, string? Method, byte[]? Body, string? ContentType)? _pendingNavigation;
     private readonly List<WebViewCore> _popups = [];
     private WebViewCore? _openerCore;
@@ -91,6 +96,12 @@ public sealed class WebViewCore
     public event EventHandler<WebViewUnsafeUrlContinueRequestedEventArgs>? UnsafeUrlContinueRequested;
 
     /// <summary>
+    /// "Continue to host (unsafe)" was clicked on the engine's certificate warning page (#1300); unless a handler sets Cancel,
+    /// the engine accepts exactly that certificate for that host until it ends and loads the page.
+    /// </summary>
+    public event EventHandler<WebViewCertificateErrorContinueRequestedEventArgs>? CertificateErrorContinueRequested;
+
+    /// <summary>
     /// "Continue as Firefox" was clicked on the engine's mask warning page (#1275); unless a handler sets Cancel, the view
     /// adds the site to <see cref="UserAgentMasks"/> and the page loads masked.
     /// </summary>
@@ -147,7 +158,7 @@ public sealed class WebViewCore
     /// <summary>
     /// A state property changed (<see cref="Source"/>, <see cref="Title"/>, <see cref="IsLoading"/>, <see cref="CanGoBack"/>,
     /// <see cref="CanGoForward"/>, <see cref="IsCrashed"/>, <see cref="ZoomFactor"/>, <see cref="IsUserAgentMasked"/>,
-    /// <see cref="MaskedSite"/>, the scrollbar's range): the wrapper
+    /// <see cref="MaskedSite"/>, <see cref="IsCertificateErrorAllowed"/>, the scrollbar's range): the wrapper
     /// updates its own properties and controls.
     /// </summary>
     public event EventHandler? StateChanged;
@@ -192,6 +203,12 @@ public sealed class WebViewCore
 
     /// <summary>A download ended: completed, failed or cancelled (<see cref="WebViewDownload.State"/>).</summary>
     public event EventHandler<WebViewDownloadEventArgs>? DownloadCompleted;
+
+    /// <summary>
+    /// The page's script called window.print() (#1301): the host may print it, e.g. with <see cref="PrintToPdfAsync"/> after
+    /// asking where to save; without a handler nothing happens.
+    /// </summary>
+    public event EventHandler? PrintRequested;
 
     /// <summary>
     /// The person asked for a context menu on the page (#1296) and the page did not cancel it: the host shows its own menu with
@@ -359,6 +376,12 @@ public sealed class WebViewCore
 
     /// <summary>The site the page is masked for, while <see cref="IsUserAgentMasked"/>.</summary>
     public string? MaskedSite { get; private set; }
+
+    /// <summary>
+    /// The page's security state (#1300): the shown document came over a connection whose invalid certificate the person
+    /// accepted on the certificate warning page. A host shows the page as not secure, e.g. "Not secure" at the address bar.
+    /// </summary>
+    public bool IsCertificateErrorAllowed { get; private set; }
 
     internal NavigationHistory History => _history;
 
@@ -533,6 +556,33 @@ public sealed class WebViewCore
     }
 
     /// <summary>
+    /// Prints the page to a PDF written to <paramref name="output"/> (#1301): the page gets beforeprint, is laid out for print
+    /// (@media print, @page), split into pages and written with selectable text and clickable links; then afterprint. Returns
+    /// the number of pages written. Fails with <see cref="InvalidOperationException"/> when the page cannot be printed (no page
+    /// yet, crashed, invalid page ranges).
+    /// </summary>
+    public Task<int> PrintToPdfAsync(Stream output, PdfPrintOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(output);
+        options ??= new PdfPrintOptions();
+        if (!IsPageCreated || IsCrashed || _connection is null)
+        {
+            return Task.FromException<int>(new InvalidOperationException("The page cannot be printed: it does not exist or crashed."));
+        }
+
+        const double PxPerMm = 96 / 25.4;
+        var done = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var id = ++_lastPrintRequest;
+        _prints[id] = (output, done);
+        var margins = options.Margins;
+        Send(new PrintToPdf(_page, id, (float)(options.PaperSize.WidthMm * PxPerMm), (float)(options.PaperSize.HeightMm * PxPerMm),
+            options.Orientation == PdfOrientation.Landscape, (float?)(margins?.TopMm * PxPerMm), (float?)(margins?.RightMm * PxPerMm),
+            (float?)(margins?.BottomMm * PxPerMm), (float?)(margins?.LeftMm * PxPerMm), (float)options.Scale, options.PrintBackground,
+            options.PageRanges));
+        return done.Task;
+    }
+
+    /// <summary>
     /// Saves <paramref name="url"/> (e.g. "Save image as" of the context menu, #1296): the engine fetches it for the page and
     /// offers it as a download, which raises <see cref="DownloadRequested"/> as every other download.
     /// </summary>
@@ -685,6 +735,7 @@ public sealed class WebViewCore
         switch (message)
         {
             case Host.NavigationStarted started when started.Navigation == _currentNavigation:
+                _certificateFailure = null;
                 _navigationStarted = true;
                 SetLoading(true);
                 NavigationStarted?.Invoke(this, new WebViewNavigationEventArgs(started.Url));
@@ -692,6 +743,7 @@ public sealed class WebViewCore
 
             case Host.NavigationCommitted committed when committed.Navigation == _currentNavigation:
                 _history.ReplaceCurrent(committed.Url);
+                SetCertificateErrorAllowed(committed.CertificateErrorAllowed);
                 SetSource(committed.Url);
                 SetFavicon(null);
                 NavigationCommitted?.Invoke(this, new WebViewNavigationEventArgs(committed.Url));
@@ -717,6 +769,35 @@ public sealed class WebViewCore
                 OnDownloadStarted(started);
                 break;
 
+            case Host.PrintRequested:
+                PrintRequested?.Invoke(this, EventArgs.Empty);
+                break;
+
+            case PrintData data when _prints.TryGetValue(data.RequestId, out var printing):
+                try
+                {
+                    await printing.Output.WriteAsync(data.Chunk);
+                }
+                catch (Exception exception) when (exception is IOException or ObjectDisposedException or NotSupportedException)
+                {
+                    _prints.Remove(data.RequestId);
+                    printing.Done.TrySetException(exception);
+                }
+
+                break;
+
+            case PrintFinished finished when _prints.Remove(finished.RequestId, out var printed):
+                if (finished.Error is { } error)
+                {
+                    printed.Done.TrySetException(new InvalidOperationException(error));
+                }
+                else
+                {
+                    printed.Done.TrySetResult(finished.PageCount);
+                }
+
+                break;
+
             case DownloadData data when _downloads.TryGetValue(data.Download, out var receiving):
                 await receiving.WriteAsync(data.Chunk);
                 DownloadProgressChanged?.Invoke(this, new WebViewDownloadEventArgs(receiving));
@@ -738,6 +819,17 @@ public sealed class WebViewCore
                         // address go back to it.
                         KeepDocument();
                     }
+                }
+
+                if (failed.Error != NavigationError.Cancelled)
+                {
+                    // An engine page (error or warning page) replaced the document.
+                    SetCertificateErrorAllowed(false);
+                }
+
+                if (failed.Error == NavigationError.Certificate)
+                {
+                    _certificateFailure = (failed.Navigation, failed.Url);
                 }
 
                 NavigationFailed?.Invoke(this, new WebViewNavigationFailedEventArgs(failed.Url, failed.Error, failed.Message));
@@ -829,6 +921,22 @@ public sealed class WebViewCore
                 {
                     // The warning page already holds the URL's history entry: the engine loads the document in its place.
                     Send(new ContinueToUnsafeUrl(_page, proceed.Url));
+                }
+
+                break;
+
+            case Host.CertificateErrorContinueRequested certificate
+                when _certificateFailure is { } failure && failure.Navigation == _currentNavigation && failure.Url == certificate.Url:
+                // Only while the current navigation ended on the certificate warning page for this URL: the request comes from
+                // the renderer, which must not get certificates accepted on its own.
+                var certificateArgs = new WebViewCertificateErrorContinueRequestedEventArgs(certificate.Url, certificate.Host, certificate.Reason,
+                    certificate.Issuer, certificate.Subject, DateTimeOffset.FromUnixTimeMilliseconds(certificate.NotBefore),
+                    DateTimeOffset.FromUnixTimeMilliseconds(certificate.NotAfter), certificate.Sha256Fingerprint);
+                CertificateErrorContinueRequested?.Invoke(this, certificateArgs);
+                if (!certificateArgs.Cancel)
+                {
+                    // The warning page already holds the URL's history entry: the engine loads the document in its place.
+                    Send(new ContinueWithCertificateError(_page, certificate.Url, certificate.Host, certificate.Sha256Fingerprint));
                 }
 
                 break;
@@ -974,8 +1082,14 @@ public sealed class WebViewCore
                 break;
 
             case PageCrashed crashed:
-                // A crashed page asks nothing any more: a waiting close may go on.
+                // A crashed page asks nothing any more: a waiting close may go on, a running print fails.
                 CompleteCloseRequest();
+                foreach (var (_, (_, done)) in _prints)
+                {
+                    done.TrySetException(new InvalidOperationException(crashed.Message));
+                }
+
+                _prints.Clear();
                 IsLoading = false;
                 IsCrashed = true;
                 CrashReason = crashed.Reason;
@@ -1239,6 +1353,15 @@ public sealed class WebViewCore
 
         _sentUserAgentMasks = sites;
         Send(new SetUserAgentMasks(_page, [.. sites.Select(site => new UserAgentMaskSite(site))]));
+    }
+
+    private void SetCertificateErrorAllowed(bool allowed)
+    {
+        if (IsCertificateErrorAllowed != allowed)
+        {
+            IsCertificateErrorAllowed = allowed;
+            OnStateChanged();
+        }
     }
 
     private void SetMasked(string? site)

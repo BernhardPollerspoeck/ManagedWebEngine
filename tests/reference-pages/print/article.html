@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Print: an article on pages</title>
+<!-- #1301: the screen shows this page as it is; printed (A6 pages from @page), the screen-only note goes, the print-only
+     line comes, the fixed header repeats on every page, the figure is not split and the second part starts a new page. -->
+<style>
+  @page { size: 105mm 148mm; margin: 12mm 10mm; }
+  @page :first { margin-top: 20mm; }
+  body { margin: 0; font: 13px/1.4 sans-serif; color: #222; }
+  header { position: fixed; top: 0; left: 0; right: 0; height: 22px; border-bottom: 2px solid #2a6; color: #2a6; font-weight: bold; }
+  main { padding-top: 30px; }
+  h1 { font-size: 20px; margin: 0 0 8px; }
+  h2 { font-size: 16px; margin: 12px 0 6px; break-before: page; break-after: avoid; }
+  p { margin: 0 0 8px; }
+  figure { margin: 8px 0; padding: 8px; border: 2px solid #36c; background: #def; break-inside: avoid; }
+  .box { height: 90px; background: #36c; }
+  .print-only { display: none; }
+  @media print {
+    .screen-only { display: none; }
+    .print-only { display: block; border: 1px dashed #c63; padding: 4px; }
+  }
+  @media screen { body { background: #f4f4f4; } }
+</style>
+</head>
+<body>
+<header>The Printed Gazette</header>
+<main>
+  <h1>Printing a page</h1>
+  <p class="screen-only">This note shows on screen only.</p>
+  <p class="print-only">This line shows in print only.</p>
+  <p>Pages break between lines and between blocks. A line, an image or a table row is never cut in two where another break fits, and a box with break-inside: avoid moves to the next page as a whole.</p>
+  <p>The header above is fixed: in print it repeats at the top of every page, as in Chrome. Links stay clickable in the PDF: <a href="https://example.com/print">example.com</a>.</p>
+  <p>The first page has a wider top margin from @page :first. Every page is A6 in size from the page's own @page rule, whatever paper the host chose.</p>
+  <figure><div class="box"></div><figcaption>Figure 1: a box with break-inside: avoid.</figcaption></figure>
+  <p>More text follows the figure to fill the page. Pagination reuses the fragmentation of the multi-column layout: break opportunities between block-level boxes and lines, filled into pages of the content height.</p>
+  <figure><div class="box"></div><figcaption>Figure 2: moved to the next page rather than split.</figcaption></figure>
+  <h2>Second part</h2>
+  <p>This part starts a new page: its heading has break-before: page, and break-after: avoid keeps it with this paragraph.</p>
+</main>
+</body>
+</html>

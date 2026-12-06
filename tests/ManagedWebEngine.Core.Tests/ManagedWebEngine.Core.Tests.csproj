@@ -14,6 +14,8 @@
     <Compile Include="..\ManagedWebEngine.Contracts.Tests\Net\LocalHttpServer.cs" Link="LocalHttpServer.cs" />
     <!-- The Kestrel WebSocket echo server of the WebSocket tests (WebSocketTests.cs). -->
     <Compile Include="..\ManagedWebEngine.Contracts.Tests\Net\LocalWebSocketServer.cs" Link="LocalWebSocketServer.cs" />
+    <!-- The https and wss server with test certificates of the certificate error tests (CertificateErrorTests.cs, #1300). -->
+    <Compile Include="..\ManagedWebEngine.Contracts.Tests\Net\LocalTlsServer.cs" Link="LocalTlsServer.cs" />
   </ItemGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />

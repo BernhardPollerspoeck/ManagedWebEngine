@@ -18,6 +18,8 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
 
     public IRenderSurface CreateSurface(PixelSize size) => new SkiaRenderSurface(size);
 
+    public IPdfDocument CreatePdf(Stream output) => new SkiaPdfDocument(output);
+
     public void Render(DisplayList list, IRenderSurface surface, float devicePixelRatio, IPaintResources resources)
     {
         ArgumentNullException.ThrowIfNull(list);
@@ -38,7 +40,11 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
         var baseCount = canvas.Save();
         try
         {
-            canvas.Clear(SKColors.Transparent);
+            if (!skiaSurface.IsDocumentPage)
+            {
+                canvas.Clear(SKColors.Transparent);
+            }
+
             canvas.Scale(devicePixelRatio);
             // One entry per open push; a mask entry holds the mask drawn over its group when it is popped.
             var open = new Stack<PushMask?>();

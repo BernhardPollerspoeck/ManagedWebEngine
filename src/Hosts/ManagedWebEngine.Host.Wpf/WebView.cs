@@ -36,6 +36,9 @@ public sealed class WebView : FrameworkElement
     private static readonly DependencyPropertyKey IsCrashedPropertyKey =
         DependencyProperty.RegisterReadOnly(nameof(IsCrashed), typeof(bool), typeof(WebView), new PropertyMetadata(false));
 
+    private static readonly DependencyPropertyKey IsCertificateErrorAllowedPropertyKey =
+        DependencyProperty.RegisterReadOnly(nameof(IsCertificateErrorAllowed), typeof(bool), typeof(WebView), new PropertyMetadata(false));
+
     public static readonly DependencyProperty SourceProperty = DependencyProperty.Register(nameof(Source), typeof(string), typeof(WebView),
         new PropertyMetadata(null, (o, e) => ((WebView)o).OnSourceChanged((string?)e.NewValue)));
 
@@ -50,6 +53,8 @@ public sealed class WebView : FrameworkElement
     public static readonly DependencyProperty CanGoForwardProperty = CanGoForwardPropertyKey.DependencyProperty;
 
     public static readonly DependencyProperty IsCrashedProperty = IsCrashedPropertyKey.DependencyProperty;
+
+    public static readonly DependencyProperty IsCertificateErrorAllowedProperty = IsCertificateErrorAllowedPropertyKey.DependencyProperty;
 
     public static readonly DependencyProperty ZoomFactorProperty = DependencyProperty.Register(nameof(ZoomFactor), typeof(double), typeof(WebView),
         new PropertyMetadata(1.0, (o, e) => ((WebView)o).Core.ZoomFactor = (double)e.NewValue));
@@ -130,10 +135,12 @@ public sealed class WebView : FrameworkElement
         Core.LinkClicked += (_, e) => LinkClicked?.Invoke(this, e);
         Core.ContextMenuRequested += (_, e) => ContextMenuRequested?.Invoke(this, e);
         Core.UnsafeUrlContinueRequested += (_, e) => UnsafeUrlContinueRequested?.Invoke(this, e);
+        Core.CertificateErrorContinueRequested += (_, e) => CertificateErrorContinueRequested?.Invoke(this, e);
         Core.AuthenticationRequested += (_, e) => AuthenticationRequested?.Invoke(this, e);
         Core.Error += (_, e) => Error?.Invoke(this, e);
         Core.Crashed += (_, e) => Crashed?.Invoke(this, e);
         Core.ConsoleMessageReceived += (_, e) => ConsoleMessageReceived?.Invoke(this, e);
+        Core.PrintRequested += (_, e) => PrintRequested?.Invoke(this, e);
         Core.FindResultChanged += (_, e) => FindResultChanged?.Invoke(this, e);
         Core.EngineMessageReceived += (_, e) => EngineMessageReceived?.Invoke(this, e);
     }
@@ -171,6 +178,19 @@ public sealed class WebView : FrameworkElement
     public event EventHandler<WebViewUnsafeUrlContinueRequestedEventArgs>? UnsafeUrlContinueRequested;
 
     /// <summary>
+    /// "Continue to host (unsafe)" was clicked on the engine's certificate warning page (#1300); unless a handler sets Cancel,
+    /// the engine accepts exactly that certificate for that host until it ends and loads the page.
+    /// </summary>
+    public event EventHandler<WebViewCertificateErrorContinueRequestedEventArgs>? CertificateErrorContinueRequested;
+
+    /// <summary>
+    /// The page's security state (#1300): the shown document came over a connection whose invalid certificate the person
+    /// accepted on the certificate warning page, so the page is not secure. A read-only dependency property, so a host binds
+    /// to it (for example to show "Not secure" at its address bar).
+    /// </summary>
+    public bool IsCertificateErrorAllowed => (bool)GetValue(IsCertificateErrorAllowedProperty);
+
+    /// <summary>
     /// A navigation needs an HTTP login (#1299, Basic or Digest): set UserName and Password or Cancel, at once or later
     /// through a deferral; without a handler the server's 401 page is shown.
     /// </summary>
@@ -178,6 +198,18 @@ public sealed class WebView : FrameworkElement
 
     /// <summary>The engine reported a fault, or talking to the engine failed.</summary>
     public event EventHandler<WebViewErrorEventArgs>? Error;
+
+    /// <summary>
+    /// The page's script called window.print() (#1301): print it, e.g. with <see cref="PrintToPdfAsync"/> after a save dialog;
+    /// without a handler nothing happens.
+    /// </summary>
+    public event EventHandler? PrintRequested;
+
+    /// <summary>
+    /// Prints the page to a PDF written to <paramref name="output"/> (#1301), see <see cref="WebViewCore.PrintToPdfAsync"/>;
+    /// returns the number of pages.
+    /// </summary>
+    public Task<int> PrintToPdfAsync(System.IO.Stream output, PdfPrintOptions? options = null) => Core.PrintToPdfAsync(output, options);
 
     /// <summary>The page's renderer process died or stopped responding; the view shows its crash page with Reload.</summary>
     public event EventHandler<WebViewCrashedEventArgs>? Crashed;
@@ -368,6 +400,7 @@ public sealed class WebView : FrameworkElement
         SetValue(CanGoBackPropertyKey, Core.CanGoBack);
         SetValue(CanGoForwardPropertyKey, Core.CanGoForward);
         SetValue(IsCrashedPropertyKey, Core.IsCrashed);
+        SetValue(IsCertificateErrorAllowedPropertyKey, Core.IsCertificateErrorAllowed);
 
         var scrollbar = Core.Scrollbar;
         _scrollBar.ViewportSize = scrollbar.ViewportSize;

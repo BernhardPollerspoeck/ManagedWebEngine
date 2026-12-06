@@ -21,10 +21,15 @@ public static class NetworkServer
     /// one no connection can grant, and no renderer reads files through this process.
     /// </param>
     /// <param name="webSockets">The WebSocket transport of the renderers' pages; without one every WebSocket connection fails.</param>
+    /// <param name="certificateExceptions">
+    /// The certificate exceptions of the transports (#1300), which only the host adds to, over its control connection; without one
+    /// none is kept.
+    /// </param>
     /// <param name="credentials">The known HTTP credentials of every renderer (#1299); null keeps them in this server's memory.</param>
     public static async Task ServeAsync(IHttpTransport http, ICookieStore cookies, IHttpCache cache, string endpoint,
         Action? listening = null, CancellationToken cancellationToken = default, string? allowedIdentity = null,
-        string? controlSecret = null, IWebSocketTransport? webSockets = null, IHttpCredentialStore? credentials = null)
+        string? controlSecret = null, IWebSocketTransport? webSockets = null, IHttpCredentialStore? credentials = null,
+        CertificateExceptionList? certificateExceptions = null)
     {
         credentials ??= new MemoryHttpCredentialStore();
         var grants = new FileGrants();
@@ -41,7 +46,8 @@ public static class NetworkServer
                 lock (connections)
                 {
                     connections.RemoveAll(c => c.IsCompleted);
-                    connections.Add(Task.Run(() => ServeConnectionAsync(http, cookies, cache, credentials, stream, grants, controlSecret, webSockets, cancellationToken), CancellationToken.None));
+                    connections.Add(Task.Run(() => ServeConnectionAsync(http, cookies, cache, credentials, stream, grants, controlSecret, webSockets,
+                        certificateExceptions, cancellationToken), CancellationToken.None));
                 }
             }, cancellationToken, allowedIdentity).ConfigureAwait(false);
         }
@@ -60,7 +66,8 @@ public static class NetworkServer
 
     private static async Task ServeConnectionAsync(IHttpTransport http, ICookieStore cookies, IHttpCache cache,
         IHttpCredentialStore credentials, Stream stream,
-        FileGrants grants, string? controlSecret, IWebSocketTransport? webSockets, CancellationToken cancellationToken)
+        FileGrants grants, string? controlSecret, IWebSocketTransport? webSockets, CertificateExceptionList? certificateExceptions,
+        CancellationToken cancellationToken)
     {
         // Set by the connection's first message only: the host's, before it hands the connection to a renderer or uses it itself.
         string? token = null;
@@ -121,6 +128,31 @@ public static class NetworkServer
                         else
                         {
                             await Write(Failure(id, NetErrorKind.Other, "Only the host grants folders.")).ConfigureAwait(false);
+                        }
+
+                        continue;
+                    }
+
+                    if (kind == NetworkMessageKind.AllowCertificate)
+                    {
+                        // A certificate exception the person agreed to on the engine's warning page (#1300): it applies to every
+                        // renderer, so only the host adds one, never a renderer, and only for a certificate this process's
+                        // transports really refused for that host (a renderer's message names host and fingerprint itself).
+                        using var reader = NetworkWire.Reader(payload);
+                        var host = reader.ReadString();
+                        var fingerprint = reader.ReadString();
+                        if (!control)
+                        {
+                            await Write(Failure(id, NetErrorKind.Other, "Only the host adds certificate exceptions.")).ConfigureAwait(false);
+                        }
+                        else if (certificateExceptions is null || !certificateExceptions.WasRefused(host, fingerprint))
+                        {
+                            await Write(Failure(id, NetErrorKind.Other, $"No connection to {host} met that certificate.")).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            certificateExceptions.Allow(host, fingerprint);
+                            await Write(NetworkWire.Message(NetworkMessageKind.Reply, id)).ConfigureAwait(false);
                         }
 
                         continue;
@@ -230,7 +262,7 @@ public static class NetworkServer
         }
         catch (NetException exception)
         {
-            await TryWrite(write, Failure(id, exception.Kind, exception.Message)).ConfigureAwait(false);
+            await TryWrite(write, Failure(id, exception.Kind, exception.Message, exception.Certificate)).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or ArgumentException
             or InvalidOperationException or OperationCanceledException)
@@ -292,7 +324,7 @@ public static class NetworkServer
         }
         catch (NetException exception)
         {
-            await TryWrite(write, Failure(id, exception.Kind, exception.Message)).ConfigureAwait(false);
+            await TryWrite(write, Failure(id, exception.Kind, exception.Message, exception.Certificate)).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or ArgumentException
             or InvalidOperationException or OperationCanceledException)
@@ -344,11 +376,12 @@ public static class NetworkServer
         }
     }
 
-    private static byte[] Failure(int id, NetErrorKind kind, string message) =>
+    private static byte[] Failure(int id, NetErrorKind kind, string message, CertificateError? certificate = null) =>
         NetworkWire.Message(NetworkMessageKind.Failed, id, w =>
         {
             w.Write((byte)kind);
             w.Write(message);
+            w.WriteCertificateError(certificate);
         });
 
     private static byte[] Answer(ICookieStore cookies, IHttpCache cache, IHttpCredentialStore credentials, NetworkMessageKind kind, int id,

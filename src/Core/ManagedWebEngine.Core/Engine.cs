@@ -175,6 +175,11 @@ internal sealed class Engine : IAsyncDisposable
                 page.ContinueToUnsafeUrl(proceed.Url);
                 break;
 
+            case ContinueWithCertificateError proceed when _pages.TryGetValue(proceed.Page, out var page):
+                // Out of process the exception travels to the network process first; the page goes on on this thread.
+                _ = page.ContinueWithCertificateErrorAsync(proceed.Url, proceed.Host, proceed.Sha256Fingerprint);
+                break;
+
             case SetUserAgentMasks masks:
                 // The list is engine-wide (the host keeps it): service workers follow it by the site of their scope.
                 _serviceWorkers?.SetUserAgentMasks(masks.Sites.Select(site => site.Site));
@@ -244,6 +249,10 @@ internal sealed class Engine : IAsyncDisposable
 
             case SerializeDocument serialize when _pages.TryGetValue(serialize.Page, out var page):
                 _connection.Publish(new DocumentSerialized(serialize.Page, serialize.RequestId, page.SerializeDocument()));
+                break;
+
+            case PrintToPdf print when _pages.TryGetValue(print.Page, out var page):
+                page.PrintToPdf(print);
                 break;
 
             case EvaluateScript evaluate when _pages.TryGetValue(evaluate.Page, out var page):
@@ -362,6 +371,24 @@ internal sealed class Engine : IAsyncDisposable
                 _connection.Publish(new EngineFault(other.Page, $"{other.GetType().Name} for an unknown page."));
                 break;
         }
+    }
+
+    /// <summary>See <see cref="Page.RenderPrintedPages"/>, run on the engine thread; for the page screenshots of the tests (#1301).</summary>
+    internal Task<IReadOnlyList<(byte[] Pixels, int Width, int Height)>> RenderPrintedPagesAsync(PrintToPdf request)
+    {
+        var done = new TaskCompletionSource<IReadOnlyList<(byte[] Pixels, int Width, int Height)>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _thread.Post(() =>
+        {
+            try
+            {
+                done.SetResult(_pages[request.Page].RenderPrintedPages(request));
+            }
+            catch (Exception exception)
+            {
+                done.SetException(exception);
+            }
+        });
+        return done.Task;
     }
 
     /// <summary>See <see cref="Page.AnimatesAfterLastFrame"/>; for tests.</summary>

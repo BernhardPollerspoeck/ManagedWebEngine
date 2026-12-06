@@ -498,7 +498,7 @@ internal sealed class CascadeLayer
 }
 
 /// <summary>
-/// Media Queries 4: media types all/screen, not/only, comma lists; width, height, aspect-ratio and resolution with
+/// Media Queries 4: media types all and screen, or print while laying out for print (#1301), not/only, comma lists; width, height, aspect-ratio and resolution with
 /// min-/max- and ranges; orientation; prefers-color-scheme; prefers-reduced-motion (no-preference); hover, any-hover
 /// (hover); pointer, any-pointer (fine).
 /// </summary>
@@ -513,7 +513,8 @@ internal static class MediaEvaluator
 
         foreach (var query in list.Queries)
         {
-            var type = query.MediaType is "all" or "screen";
+            var type = query.MediaType == "all"
+                || query.MediaType == (environment.MediaType == CssMediaType.Print ? "print" : "screen");
             var matches = type && query.Features.All(f => Matches(f, environment));
             if (matches != query.Not)
             {
@@ -602,7 +603,7 @@ internal static class MediaEvaluator
     };
 
     // Relative units in media queries refer to the initial font size (Media Queries 4, 1.3).
-    private static float? ToPx(CssLength length, StyleEnvironment environment) => length.Unit switch
+    internal static float? ToPx(CssLength length, StyleEnvironment environment) => length.Unit switch
     {
         LengthUnit.Em or LengthUnit.Rem => length.Value * environment.DefaultFontSizePx,
         LengthUnit.Vw => length.Value * environment.ViewportCssPx.Width / 100,
