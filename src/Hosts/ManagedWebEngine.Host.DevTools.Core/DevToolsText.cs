@@ -73,6 +73,20 @@ public static class DevToolsText
         _ => (bytes / 1000d / 1000d).ToString("0.#", CultureInfo.InvariantCulture) + " MB",
     };
 
+    /// <summary>A byte count of the Memory tab: "512 B", "1.5 kB", "2.3 MB", "1.2 GB"; "unknown" for null.</summary>
+    public static string Bytes(long? bytes) => bytes switch
+    {
+        null => "unknown",
+        >= 1000L * 1000 * 1000 => (bytes.Value / 1e9).ToString("0.#", CultureInfo.InvariantCulture) + " GB",
+        _ => Size(bytes.Value),
+    };
+
+    /// <summary>A count with thousands separators: "12,345".</summary>
+    public static string Count(long count) => count.ToString("#,0", CultureInfo.InvariantCulture);
+
+    /// <summary>A percentage with one decimal: "0.4 %".</summary>
+    public static string Percent(double percent) => percent.ToString("0.0", CultureInfo.InvariantCulture) + " %";
+
     /// <summary>"12 ms" (never negative).</summary>
     public static string Milliseconds(float ms) => Math.Max(0, ms).ToString("0", CultureInfo.InvariantCulture) + " ms";
 

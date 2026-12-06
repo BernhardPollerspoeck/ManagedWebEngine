@@ -1,0 +1,105 @@
+using System.Diagnostics;
+using ManagedWebEngine.Contracts.Tests.Net;
+using ManagedWebEngine.Host;
+using ManagedWebEngine.Net.HttpClient;
+using ManagedWebEngine.Script.Jint;
+using static ManagedWebEngine.Core.Tests.TextSelectionTests;
+
+namespace ManagedWebEngine.Core.Tests;
+
+/// <summary>
+/// The page's performance and memory figures on request (#1326, <see cref="GetPerformanceMetrics"/>) with the real
+/// implementations: long tasks with their kind and script, the frame rate of an animation, the page's content and the process.
+/// </summary>
+public sealed class PerformanceMetricsTests
+{
+    private static readonly PageId Id = TextSelectionTests.Page;
+
+    [Fact]
+    public async Task A_busy_click_handler_is_one_long_script_task_with_its_script_url()
+    {
+        await using var server = LocalHttpServer.Respond(request => request.Target switch
+        {
+            "/app.js" => LocalHttpServer.Response("HTTP/1.1 200 OK",
+                "document.getElementById('box').addEventListener('click', () => { const end = performance.now() + 200; while (performance.now() < end) {} });",
+                ("Content-Type", "text/javascript")),
+            _ => LocalHttpServer.Response("HTTP/1.1 200 OK",
+                "<!DOCTYPE html><body style=margin:0><div id=box style=width:100px;height:100px>box</div><script src=/app.js></script>",
+                ("Content-Type", "text/html")),
+        });
+        await using var session = await Session.OpenAsync(string.Empty, new HttpClientTransport(), server.Url("/page"), new JintScriptEngine());
+        var before = await MetricsAsync(session, 1);
+
+        await session.ClickAsync(20, 20, 1000);
+        var after = await MetricsAsync(session, 2);
+
+        var task = Assert.Single(after.LongTasks, t => t.Id > before.LongTasks.Select(b => b.Id).DefaultIfEmpty().Max());
+        Assert.Equal(LongTaskKind.Script, task.Kind);
+        Assert.Equal(server.Url("/app.js"), task.Source);
+        Assert.InRange(task.DurationMs, 195, 5000);
+        Assert.InRange(task.StartMs, before.Counters.TimestampMs, after.Counters.TimestampMs);
+        Assert.True(after.Counters.ScriptMs - before.Counters.ScriptMs >= 195);
+        Assert.True(after.Counters.TaskMs - before.Counters.TaskMs >= 195);
+        Assert.True(after.Counters.TaskMs >= after.Counters.ScriptMs);
+    }
+
+    [Fact]
+    public async Task A_running_animation_frame_loop_gives_about_the_engine_frame_rate()
+    {
+        await using var session = await Session.OpenAsync("""
+            <!DOCTYPE html><div id=box style="width:50px;height:50px;background:red"></div>
+            <script>
+              let n = 0;
+              function step() { document.getElementById('box').style.width = (50 + (++n % 50)) + 'px'; requestAnimationFrame(step); }
+              requestAnimationFrame(step);
+            </script>
+            """, scripts: true);
+        var first = await MetricsAsync(session, 1);
+        var clock = Stopwatch.StartNew();
+        var received = 0;
+        await session.ReadUntilAsync<FrameReady>(_ => ++received > 0 && clock.Elapsed > TimeSpan.FromSeconds(1));
+        var second = await MetricsAsync(session, 2);
+
+        // The engine renders an animation as fast as the host takes the frames: the frames it counts are those the host got.
+        var seconds = (second.Counters.TimestampMs - first.Counters.TimestampMs) / 1000;
+        var fps = (second.Counters.Frames - first.Counters.Frames) / seconds;
+        Assert.InRange(fps, received / seconds * 0.9, received / seconds * 1.1 + 2);
+        Assert.True(fps > 10);
+        Assert.True(second.Counters.Layouts > first.Counters.Layouts);
+        Assert.True(second.Counters.StyleRecalcs > first.Counters.StyleRecalcs);
+        Assert.True(second.Counters.ScriptMs > first.Counters.ScriptMs);
+        Assert.True(second.LastFrame.LayoutMs > 0);
+    }
+
+    [Fact]
+    public async Task Documents_nodes_and_listeners_match_the_page()
+    {
+        // Top document: the document, its doctype, html, head, body, div, iframe, script and the script's text: 9 nodes. The
+        // iframe's document: the document, html, head, body, p and its text: 6 nodes.
+        await using var session = await Session.OpenAsync(
+            "<!DOCTYPE html><html><head></head><body><div id=a></div><iframe srcdoc=\"<p>x</p>\"></iframe><script>"
+            + "var f = () => {};</script></body></html>", scripts: true);
+        await session.SyncAsync();
+        var before = await MetricsAsync(session, 1);
+
+        // Three listeners more: on the div, the window and the document; the same function twice on the div counts once.
+        await session.SendAsync(new EvaluateScript(Id, 2, "document.getElementById('a').addEventListener('click', f);"
+            + "document.getElementById('a').addEventListener('click', f); window.addEventListener('resize', f);"
+            + "document.addEventListener('x', f); document.body.appendChild(document.createElement('span')); 1", true, false, null));
+        await session.ReadUntilAsync<ScriptEvaluated>(m => m.RequestId == 2);
+        var metrics = await MetricsAsync(session, 3);
+
+        Assert.Equal(new PageContentCounts(2, 15, before.Content.EventListeners, 0, 0, 0, 0, 0), before.Content);
+        Assert.Equal(before.Content with { DomNodes = 16, EventListeners = before.Content.EventListeners + 3 }, metrics.Content);
+        Assert.True(metrics.Process.WorkingSetBytes > 0);
+        Assert.True(metrics.Process.ManagedHeapBytes > 0);
+        Assert.True(metrics.Process.TotalAllocatedBytes >= metrics.Process.ManagedHeapBytes / 2);
+        Assert.True(metrics.Counters.Frames > 0);
+    }
+
+    private static async Task<PerformanceMetricsReported> MetricsAsync(Session session, long request)
+    {
+        await session.SendAsync(new GetPerformanceMetrics(Id, request));
+        return await session.ReadUntilAsync<PerformanceMetricsReported>(m => m.RequestId == request);
+    }
+}

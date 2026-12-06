@@ -1,0 +1,117 @@
+using System.Collections.ObjectModel;
+
+namespace ManagedWebEngine.Host.DevTools;
+
+/// <summary>
+/// The Performance tab's live figures: frames per second and the milliseconds per second of script, style, layout, paint and
+/// raster, computed from the latest two snapshots; the latest frame's phase durations; and the page's long tasks, newest first
+/// (at most <see cref="MaxLongTasks"/>, each once). Polls while <see cref="MetricsModel.IsActive"/> and the inspector is open.
+/// </summary>
+public sealed class PerformanceModel : MetricsModel
+{
+    /// <summary>How many long tasks the tab keeps.</summary>
+    public const int MaxLongTasks = 100;
+
+    private PerformanceCounters? _previous;
+    private long _lastLongTaskId;
+    private double _framesPerSecond;
+    private double _scriptMsPerSecond;
+    private double _styleMsPerSecond;
+    private double _layoutMsPerSecond;
+    private double _paintMsPerSecond;
+    private double _rasterMsPerSecond;
+    private FramePhaseTimings _lastFrame;
+
+    internal PerformanceModel(DevToolsInspector inspector, TimeProvider time) : base(inspector, time)
+    {
+    }
+
+    public double FramesPerSecond
+    {
+        get => _framesPerSecond;
+        private set => Set(ref _framesPerSecond, value);
+    }
+
+    public double ScriptMsPerSecond
+    {
+        get => _scriptMsPerSecond;
+        private set => Set(ref _scriptMsPerSecond, value);
+    }
+
+    public double StyleMsPerSecond
+    {
+        get => _styleMsPerSecond;
+        private set => Set(ref _styleMsPerSecond, value);
+    }
+
+    public double LayoutMsPerSecond
+    {
+        get => _layoutMsPerSecond;
+        private set => Set(ref _layoutMsPerSecond, value);
+    }
+
+    public double PaintMsPerSecond
+    {
+        get => _paintMsPerSecond;
+        private set => Set(ref _paintMsPerSecond, value);
+    }
+
+    public double RasterMsPerSecond
+    {
+        get => _rasterMsPerSecond;
+        private set => Set(ref _rasterMsPerSecond, value);
+    }
+
+    /// <summary>The phase durations of the page's latest frame.</summary>
+    public FramePhaseTimings LastFrame
+    {
+        get => _lastFrame;
+        private set => Set(ref _lastFrame, value);
+    }
+
+    /// <summary>The long tasks, newest first.</summary>
+    public ObservableCollection<LongTask> LongTasks { get; } = [];
+
+    /// <summary>Empties the long task list; tasks already seen do not come back.</summary>
+    public void Clear() => LongTasks.Clear();
+
+    private protected override void Apply(PerformanceMetricsReported metrics)
+    {
+        var counters = metrics.Counters;
+        if (_previous is { } previous && counters.Frames < previous.Frames)
+        {
+            // A new engine process (the renderer was restarted): its counters and task ids start again.
+            _previous = null;
+            _lastLongTaskId = 0;
+        }
+
+        if (_previous is { } before && counters.TimestampMs > before.TimestampMs)
+        {
+            var perSecond = 1000 / (counters.TimestampMs - before.TimestampMs);
+            FramesPerSecond = (counters.Frames - before.Frames) * perSecond;
+            ScriptMsPerSecond = (counters.ScriptMs - before.ScriptMs) * perSecond;
+            StyleMsPerSecond = (counters.StyleMs - before.StyleMs) * perSecond;
+            LayoutMsPerSecond = (counters.LayoutMs - before.LayoutMs) * perSecond;
+            PaintMsPerSecond = (counters.PaintMs - before.PaintMs) * perSecond;
+            RasterMsPerSecond = (counters.RasterMs - before.RasterMs) * perSecond;
+        }
+
+        _previous = counters;
+        LastFrame = metrics.LastFrame;
+        foreach (var task in metrics.LongTasks)
+        {
+            if (task.Id <= _lastLongTaskId)
+            {
+                continue;
+            }
+
+            _lastLongTaskId = task.Id;
+            LongTasks.Insert(0, task);
+        }
+
+        while (LongTasks.Count > MaxLongTasks)
+        {
+            LongTasks.RemoveAt(LongTasks.Count - 1);
+        }
+    }
+}

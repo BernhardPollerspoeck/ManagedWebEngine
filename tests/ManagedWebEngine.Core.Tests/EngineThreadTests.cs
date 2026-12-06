@@ -8,7 +8,7 @@ public sealed class EngineThreadTests
         var log = new List<string>();
         var threads = new HashSet<int>();
         var done = new TaskCompletionSource();
-        using var thread = new EngineThread("test", afterTask: () => log.Add("after"), onError: _ => { });
+        using var thread = new EngineThread("test", afterTask: _ => log.Add("after"), onError: _ => { });
 
         thread.Post(() => { log.Add("a"); threads.Add(Environment.CurrentManagedThreadId); });
         thread.Post(() => { log.Add("b"); threads.Add(Environment.CurrentManagedThreadId); });
