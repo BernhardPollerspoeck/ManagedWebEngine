@@ -143,6 +143,7 @@ internal sealed class MainForm : Form
 
     /// <summary>The window's shortcuts; returns whether the key was one of them.</summary>
     /// <summary>Prints the page through Windows' print dialog (#1304): the web view's PrintAsync; tests put a fake in.</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     internal Func<SystemPrintOptions?, Task<SystemPrintResult>> Printer { get; set; }
 
     /// <summary>Ctrl+P and window.print() (#1304): the print dialog with the page's title as the job's name; failures show in the red bar.</summary>
