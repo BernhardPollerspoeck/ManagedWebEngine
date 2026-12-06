@@ -3,7 +3,8 @@ namespace ManagedWebEngine.Host.DevTools;
 /// <summary>
 /// The polling of the Performance and Memory tabs: while <see cref="IsActive"/> (a view sets it while its tab is selected) and
 /// the inspector is open, it asks the engine for a snapshot (<see cref="GetPerformanceMetrics"/>) at once and then once per
-/// second, with at most one request outstanding (a paused debugger may delay the answer).
+/// second, with at most one request outstanding (a paused debugger may delay the answer). A fault or crash of the page gives
+/// the outstanding request up: a crashed renderer never answers it.
 /// </summary>
 public abstract class MetricsModel : ObservableModel
 {
@@ -61,10 +62,18 @@ public abstract class MetricsModel : ObservableModel
 
     internal void Handle(EngineMessage message)
     {
-        if (message is PerformanceMetricsReported metrics && _outstanding != 0 && metrics.RequestId == _outstanding)
+        switch (message)
         {
-            _outstanding = 0;
-            Apply(metrics);
+            case PerformanceMetricsReported metrics when _outstanding != 0 && metrics.RequestId == _outstanding:
+                _outstanding = 0;
+                Apply(metrics);
+                break;
+
+            case PageCrashed or EngineFault:
+                // A crashed renderer never answers the request it had, and answers new ones with a fault without a request id:
+                // the request is given up, so the next tick asks again (and, after a reload, the new renderer answers).
+                _outstanding = 0;
+                break;
         }
     }
 

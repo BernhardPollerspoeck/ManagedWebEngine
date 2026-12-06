@@ -89,8 +89,10 @@ public sealed class PerformanceMetricsTests
         await session.ReadUntilAsync<ScriptEvaluated>(m => m.RequestId == 2);
         var metrics = await MetricsAsync(session, 3);
 
-        Assert.Equal(new PageContentCounts(2, 15, before.Content.EventListeners, 0, 0, 0, 0, 0), before.Content);
-        Assert.Equal(before.Content with { DomNodes = 16, EventListeners = before.Content.EventListeners + 3 }, metrics.Content);
+        // One listener is the engine's own: the script bindings' resize listener of matchMedia on the window of a document whose
+        // scripts ran (the iframe's document runs none, so its window has none).
+        Assert.Equal(new PageContentCounts(2, 15, 1, 0, 0, 0, 0, 0), before.Content);
+        Assert.Equal(new PageContentCounts(2, 16, 4, 0, 0, 0, 0, 0), metrics.Content);
         Assert.True(metrics.Process.WorkingSetBytes > 0);
         Assert.True(metrics.Process.ManagedHeapBytes > 0);
         Assert.True(metrics.Process.TotalAllocatedBytes >= metrics.Process.ManagedHeapBytes / 2);

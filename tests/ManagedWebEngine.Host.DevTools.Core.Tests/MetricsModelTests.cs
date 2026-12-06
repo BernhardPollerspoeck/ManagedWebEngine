@@ -56,6 +56,33 @@ public sealed class MetricsModelTests : IAsyncDisposable
     }
 
     [Fact]
+    public void A_crash_gives_the_outstanding_request_up_and_the_restarted_renderer_starts_the_rates_again()
+    {
+        _inspector.IsOpen = true;
+        _inspector.Performance.IsActive = true;
+        _inspector.HandleMessage(Metrics(Requests[^1].RequestId, 5000, frames: 300, tasks: [Task(1), Task(2)]));
+        _time.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(2, Requests.Count);
+
+        // The renderer dies with the request: no answer will come for it.
+        _inspector.HandleMessage(new PageCrashed(Page, PageCrashReason.Exited, "The renderer died."));
+        _time.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(3, Requests.Count);
+
+        // While it is down the manager answers with a fault without a request id; the next tick asks again.
+        _inspector.HandleMessage(new EngineFault(Page, "The page crashed."));
+        _time.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(4, Requests.Count);
+
+        // After the reload the new renderer's counters and task ids start from the beginning.
+        _inspector.HandleMessage(Metrics(Requests[^1].RequestId, 9000, frames: 5, tasks: [Task(1)]));
+        _time.Advance(TimeSpan.FromSeconds(1));
+        _inspector.HandleMessage(Metrics(Requests[^1].RequestId, 10000, frames: 35, tasks: [Task(1), Task(2)]));
+        Assert.Equal(30, _inspector.Performance.FramesPerSecond, 3);
+        Assert.Equal([2L, 1L, 2L, 1L], _inspector.Performance.LongTasks.Select(t => t.Id));
+    }
+
+    [Fact]
     public void Performance_computes_rates_from_two_snapshots_and_keeps_long_tasks_once_newest_first()
     {
         _inspector.IsOpen = true;
