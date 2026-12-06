@@ -446,6 +446,32 @@ public interface IPaintBackend
 
     /// <summary>Rasterizes the display list onto the surface, scaled by devicePixelRatio.</summary>
     void Render(DisplayList list, IRenderSurface surface, float devicePixelRatio, IPaintResources resources);
+
+    /// <summary>
+    /// Starts a PDF document written to <paramref name="output"/> (#1301), whose pages take display lists. The default
+    /// throws <see cref="NotSupportedException"/>: a backend without PDF output.
+    /// </summary>
+    IPdfDocument CreatePdf(Stream output) => throw new NotSupportedException("This paint backend writes no PDF.");
+}
+
+/// <summary>
+/// A PDF document being written (#1301): one page after the other, each the surface of <see cref="BeginPage"/>, which takes
+/// <see cref="IPaintBackend.Render"/> (or the compositor's Composite) of display lists in CSS px at device pixel ratio 1.
+/// Glyph runs stay text (selectable and searchable), the rest is drawn as vectors where the backend can. Synchronous.
+/// </summary>
+public interface IPdfDocument : IDisposable
+{
+    /// <summary>Starts a page of <paramref name="sizeCssPx"/> (1 CSS px is 0.75 pt) and returns its surface; its pixels cannot be read.</summary>
+    IRenderSurface BeginPage(Size sizeCssPx);
+
+    /// <summary>A link annotation on the current page: <paramref name="rectCssPx"/> (page coordinates) opens <paramref name="url"/>.</summary>
+    void AddLink(Rect rectCssPx, string url);
+
+    /// <summary>Ends the current page.</summary>
+    void EndPage();
+
+    /// <summary>Writes the end of the document; the output is a complete PDF file after it.</summary>
+    void Close();
 }
 
 public interface IRenderSurface : IDisposable

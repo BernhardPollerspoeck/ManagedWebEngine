@@ -329,6 +329,37 @@ public sealed record DownloadData(PageId Page, DownloadId Download, byte[] Chunk
 /// </summary>
 public sealed record DownloadFinished(PageId Page, DownloadId Download, bool Failed, string Reason) : EngineMessage(Page);
 
+/// <summary>
+/// Prints the page to a PDF (#1301): the engine fires beforeprint, lays the document out for print (media type print, the
+/// @page rules) on pages of the paper (CSS px; Landscape turns it) unless the page's @page size names one, with the margins
+/// (CSS px; null takes the page's @page margin, else 1 cm), scaled by Scale (0.1 to 2), with background colours and images
+/// only if Backgrounds, writes the pages of PageRanges ("1-3, 5"; empty: all) and fires afterprint. The answer is
+/// <see cref="PrintData"/> chunks, then <see cref="PrintFinished"/>.
+/// </summary>
+public sealed record PrintToPdf(PageId Page, long RequestId, float PaperWidth, float PaperHeight, bool Landscape, float? MarginTop,
+    float? MarginRight, float? MarginBottom, float? MarginLeft, float Scale, bool Backgrounds, string PageRanges) : HostMessage(Page);
+
+/// <summary>A chunk of a PDF of <see cref="PrintToPdf"/> (#1301), at most <see cref="MaxChunk"/> bytes, in order.</summary>
+public sealed record PrintData(PageId Page, long RequestId, byte[] Chunk) : EngineMessage(Page)
+{
+    /// <summary>The largest chunk: 64 KiB.</summary>
+    public const int MaxChunk = 64 * 1024;
+
+    public bool Equals(PrintData? other) =>
+        other is not null && base.Equals(other) && RequestId == other.RequestId && Chunk.AsSpan().SequenceEqual(other.Chunk);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Chunk.Length);
+}
+
+/// <summary>
+/// The end of a <see cref="PrintToPdf"/> (#1301): PageCount pages written (Error null), or Error says why nothing was
+/// (no document, invalid page ranges, a crashed renderer). Always the last message of the request.
+/// </summary>
+public sealed record PrintFinished(PageId Page, long RequestId, int PageCount, string? Error) : EngineMessage(Page);
+
+/// <summary>The page's script called window.print() (#1301): the host may print it, e.g. with <see cref="PrintToPdf"/>.</summary>
+public sealed record PrintRequested(PageId Page) : EngineMessage(Page);
+
 /// <summary>The page exists and accepts messages.</summary>
 public sealed record PageCreated(PageId Page) : EngineMessage(Page);
 

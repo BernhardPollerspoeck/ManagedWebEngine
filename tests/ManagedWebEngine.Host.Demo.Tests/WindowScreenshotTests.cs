@@ -537,7 +537,7 @@ public sealed class WindowScreenshotTests
     }
 
     [Fact]
-    public async Task A_confirm_of_the_page_shows_the_demos_dialog_and_its_answer_goes_back_to_the_script()
+    public async Task A_confirm_of_the_page_shows_the_demos_dialog_and_its_answer_goes_back_to_the_script_and_print_saves_a_pdf()
     {
         // The page draws first and asks after its load, so the screenshot shows the page under the dialog (#1271).
         // A fixed name: the address bar in the screenshot stays the same from run to run.
@@ -546,9 +546,13 @@ public sealed class WindowScreenshotTests
             <!DOCTYPE html><title>Drafts</title>
             <body style="font-family:sans-serif;margin:24px"><h1>Drafts</h1><p>One draft, last saved 5 minutes ago.</p>
             <script>
-              onload = () => setTimeout(() => console.log('confirm ' + confirm('Delete the draft "Holiday plans"?')), 50);
+              onload = () => setTimeout(() => {
+                console.log('confirm ' + confirm('Delete the draft "Holiday plans"?'));
+                print();
+              }, 50);
             </script></body>
             """);
+        var pdfFolder = Directory.CreateTempSubdirectory("mwe-demo-print-").FullName;
         try
         {
             var result = await Session.Dispatch(() =>
@@ -558,6 +562,14 @@ public sealed class WindowScreenshotTests
                 var view = window.WebView;
                 var lines = new List<string>();
                 view.ConsoleMessageReceived += (_, e) => lines.Add(e.Text);
+                // Printing to PDF (#1301): every route asks for a file; each print goes into a file of its own.
+                var pdfs = new List<string>();
+                window.ChoosePdfPath = name =>
+                {
+                    var path = Path.Combine(pdfFolder, $"{pdfs.Count + 1}-{name}");
+                    pdfs.Add(path);
+                    return Task.FromResult<string?>(path);
+                };
                 window.Show();
 
                 RunUntil(window, () => window.ScriptDialog.Open is not null && !view.IsLoading && view.LastFrame is not null);
@@ -571,18 +583,30 @@ public sealed class WindowScreenshotTests
 
                 window.ScriptDialog.Close(accept: true);
                 RunUntil(window, () => lines.Contains("confirm true"));
+
+                // window.print() after the confirm, then Ctrl+P, then the menu entry "Als PDF drucken…": three PDFs.
+                RunUntil(window, () => pdfs.Count == 1 && window.Notice is not null);
+                window.KeyPressQwerty(PhysicalKey.P, RawInputModifiers.Control);
+                RunUntil(window, () => pdfs.Count == 2 && File.Exists(pdfs[1]) && window.Notice!.Contains(Path.GetFileName(pdfs[1]), StringComparison.Ordinal));
+                window.PrintToPdfMenuItem.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
+                RunUntil(window, () => pdfs.Count == 3 && window.Notice!.Contains(Path.GetFileName(pdfs[2]), StringComparison.Ordinal));
+                var notice = window.Notice;
                 window.Close();
-                return (File: file, Lines: lines, Connection: connection);
+                return (File: file, Lines: lines, Pdfs: pdfs, Notice: notice, Connection: connection);
             }, TestContext.Current.CancellationToken);
 
             await result.Connection.DisposeAsync();
 
             Assert.True(new FileInfo(result.File).Length > 0);
             Assert.Contains("confirm true", result.Lines);
+            Assert.Equal(["1-Drafts.pdf", "2-Drafts.pdf", "3-Drafts.pdf"], result.Pdfs.Select(Path.GetFileName));
+            Assert.All(result.Pdfs, pdf => Assert.Equal("%PDF-"u8.ToArray(), File.ReadAllBytes(pdf)[..5]));
+            Assert.Equal("Als PDF gespeichert: 3-Drafts.pdf (1 Seite)", result.Notice);
         }
         finally
         {
             File.Delete(page);
+            Directory.Delete(pdfFolder, recursive: true);
         }
     }
 

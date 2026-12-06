@@ -455,7 +455,10 @@ internal sealed partial class ScriptRunner
     {
         var sheet = _cssParser.ParseStyleSheet("@media " + query + " {}", new CssParseOptions(_document.Url, CssOrigin.Author));
         return sheet.Rules is [MediaRule rule]
-               && _styleEngine.MatchesMedia(rule.Media, new StyleEnvironment(Viewport(), DevicePixelRatio));
+               && _styleEngine.MatchesMedia(rule.Media, new StyleEnvironment(Viewport(), DevicePixelRatio)
+               {
+                   MediaType = _context?.Page.Printing == true ? CssMediaType.Print : CssMediaType.Screen,
+               });
     }
 
     string IScriptHost.ImageCurrentSrc(Element img) => _context?.Page.Images.CurrentSource(img)?.Url.Href ?? string.Empty;

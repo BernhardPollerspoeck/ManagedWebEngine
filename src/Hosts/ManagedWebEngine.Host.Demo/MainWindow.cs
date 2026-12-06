@@ -52,6 +52,10 @@ internal sealed class MainWindow : Window
         Margin = new Thickness(6, 0), IsVisible = false,
     };
     private readonly Button _masked = new() { Content = "Maskiert als Firefox", Margin = new Thickness(4, 0, 0, 0), IsVisible = false };
+    /// <summary>The menu entry "Als PDF drucken…" of the window's menu "⋮" (#1301).</summary>
+    internal MenuItem PrintToPdfMenuItem { get; } = new() { Header = "Als PDF drucken…", InputGesture = new KeyGesture(Key.P, KeyModifiers.Control) };
+
+    private readonly Button _menu = new() { Content = "⋮", Width = 36, Margin = new Thickness(4, 0, 0, 0), HorizontalContentAlignment = HorizontalAlignment.Center };
     private readonly Grid _split = new() { ColumnDefinitions = new ColumnDefinitions("*,0,0"), RowDefinitions = new RowDefinitions("Auto,*") };
     private readonly TextBlock _ownCaption = new() { Text = "Eigene Kennung", FontWeight = FontWeight.SemiBold, Margin = new Thickness(8, 4), IsVisible = false };
     private readonly TextBlock _testCaption = new() { Text = "Als Firefox (Test)", FontWeight = FontWeight.SemiBold, Margin = new Thickness(8, 4), IsVisible = false };
@@ -90,6 +94,7 @@ internal sealed class MainWindow : Window
     {
         Title = WindowTitleFor(string.Empty);
         ChooseDownloadPath = AskForDownloadPathAsync;
+        ChoosePdfPath = AskForPdfPathAsync;
         Width = 1100;
         Height = 800;
         var connection = pages.Engine;
@@ -117,6 +122,10 @@ internal sealed class MainWindow : Window
             }
         };
         _masked.Flyout = new MenuFlyout { Items = { endMask } };
+        // The window's menu (#1301): printing to PDF, also Ctrl+P and the page's window.print().
+        PrintToPdfMenuItem.Click += (_, _) => _ = PrintToPdfAsync();
+        _menu.Flyout = new MenuFlyout { Items = { PrintToPdfMenuItem } };
+        ToolTip.SetTip(_menu, "Menü");
         _address.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Enter)
@@ -135,10 +144,11 @@ internal sealed class MainWindow : Window
         DockPanel.SetDock(_forward, Dock.Left);
         DockPanel.SetDock(_reload, Dock.Left);
         DockPanel.SetDock(_favicon, Dock.Left);
+        DockPanel.SetDock(_menu, Dock.Right);
         DockPanel.SetDock(_notWorking, Dock.Right);
         DockPanel.SetDock(_masked, Dock.Right);
         DockPanel.SetDock(_notSecure, Dock.Left);
-        toolbar.Children.AddRange([_back, _forward, _reload, _favicon, _notSecure, _notWorking, _masked, _address]);
+        toolbar.Children.AddRange([_back, _forward, _reload, _favicon, _notSecure, _menu, _notWorking, _masked, _address]);
 
         _errorBar = new Border { Background = new SolidColorBrush(Color.FromRgb(0xb9, 0x1c, 0x1c)), Child = _error, IsVisible = false };
         _noticeBar = new Border { Background = new SolidColorBrush(Color.FromRgb(0xfe, 0xf3, 0xc7)), Child = _notice, IsVisible = false };
@@ -240,6 +250,7 @@ internal sealed class MainWindow : Window
         _view.AuthenticationRequested += (_, e) => _authDialog.Show(e);
         _view.ConsoleMessageReceived += (_, e) => DemoLog.Console(new ConsoleMessage(_view.Page, e.Level, e.Text, e.Source, e.Line));
         _view.DownloadRequested += (_, e) => _ = SaveDownloadAsync(e.Download);
+        _view.PrintRequested += (_, _) => _ = PrintToPdfAsync();
         _view.ContextMenuRequested += (_, e) => ShowPageMenu(e);
         _view.DownloadProgressChanged += (_, e) => ShowDownload(e.Download);
         _view.DownloadCompleted += (_, e) => ShowDownload(e.Download);
@@ -299,6 +310,62 @@ internal sealed class MainWindow : Window
 
     /// <summary>The download line's text, e.g. "report.pdf – 12 KB of 200 KB".</summary>
     internal string DownloadLine => _downloadText.Text ?? string.Empty;
+
+    /// <summary>
+    /// Asks where to save the page as PDF (#1301): the save dialog of the window's storage provider, with the page's title as
+    /// file name; null cancels it. Tests replace it.
+    /// </summary>
+    internal Func<string, Task<string?>> ChoosePdfPath { get; set; }
+
+    private async Task<string?> AskForPdfPathAsync(string suggestedName)
+    {
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Als PDF drucken",
+            SuggestedFileName = suggestedName,
+            DefaultExtension = "pdf",
+            FileTypeChoices = [new FilePickerFileType("PDF") { Patterns = ["*.pdf"] }],
+            SuggestedStartLocation = await StorageProvider.TryGetWellKnownFolderAsync(WellKnownFolder.Documents),
+        });
+        return file?.TryGetLocalPath();
+    }
+
+    /// <summary>Ctrl+P, the menu entry and window.print() (#1301): asks for a file and prints the page into it as PDF (A4).</summary>
+    internal async Task PrintToPdfAsync()
+    {
+        var title = string.Concat(_view.Title.Split(Path.GetInvalidFileNameChars())).Trim();
+        string? path;
+        try
+        {
+            path = await ChoosePdfPath((title.Length > 0 ? title : "Seite") + ".pdf");
+        }
+        catch (Exception exception)
+        {
+            DemoLog.Error($"The save dialog failed: {exception.Message}", exception);
+            return;
+        }
+
+        if (path is null)
+        {
+            return;
+        }
+
+        try
+        {
+            int pages;
+            await using (var file = File.Create(path))
+            {
+                pages = await _view.PrintToPdfAsync(file);
+            }
+
+            ShowNotice($"Als PDF gespeichert: {Path.GetFileName(path)} ({pages} {(pages == 1 ? "Seite" : "Seiten")})");
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            DemoLog.Error($"Printing to PDF failed: {exception.Message}", exception);
+            ShowNotice($"Drucken fehlgeschlagen: {exception.Message}");
+        }
+    }
 
     private async Task<string?> AskForDownloadPathAsync(WebViewDownload download)
     {
@@ -681,6 +748,10 @@ internal sealed class MainWindow : Window
         else if (e.Key == Key.F12 && e.KeyModifiers == KeyModifiers.None)
         {
             ToggleDevTools();
+        }
+        else if (e.Key == Key.P && e.KeyModifiers == KeyModifiers.Control)
+        {
+            _ = PrintToPdfAsync();
         }
         else if (e.Key == Key.L && e.KeyModifiers == KeyModifiers.Control)
         {

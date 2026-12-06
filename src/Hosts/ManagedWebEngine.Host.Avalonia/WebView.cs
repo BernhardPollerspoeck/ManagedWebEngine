@@ -145,6 +145,7 @@ public sealed class WebView : Control
         Core.Error += (_, e) => Error?.Invoke(this, e);
         Core.Crashed += (_, e) => Crashed?.Invoke(this, e);
         Core.ConsoleMessageReceived += (_, e) => ConsoleMessageReceived?.Invoke(this, e);
+        Core.PrintRequested += (_, e) => PrintRequested?.Invoke(this, e);
         Core.JavaScriptDialogRequested += (_, e) => JavaScriptDialogRequested?.Invoke(this, e);
         Core.EngineMessageReceived += (_, e) => EngineMessageReceived?.Invoke(this, e);
         // Without a handler of the view's own the download is cancelled, as in the core.
@@ -251,6 +252,18 @@ public sealed class WebView : Control
 
     /// <summary>The engine reported a fault, or talking to the engine failed.</summary>
     public event EventHandler<WebViewErrorEventArgs>? Error;
+
+    /// <summary>
+    /// The page's script called window.print() (#1301): print it, e.g. with <see cref="PrintToPdfAsync"/> after a save dialog;
+    /// without a handler nothing happens.
+    /// </summary>
+    public event EventHandler? PrintRequested;
+
+    /// <summary>
+    /// Prints the page to a PDF written to <paramref name="output"/> (#1301), see <see cref="WebViewCore.PrintToPdfAsync"/>;
+    /// returns the number of pages.
+    /// </summary>
+    public Task<int> PrintToPdfAsync(Stream output, PdfPrintOptions? options = null) => Core.PrintToPdfAsync(output, options);
 
     /// <summary>The page's renderer process died or stopped responding; the view shows its crash page with Reload.</summary>
     public event EventHandler<WebViewCrashedEventArgs>? Crashed;

@@ -50,6 +50,27 @@ public interface ILayoutEngine
     /// fragment with selected characters, in tree order, as high as the fragment. Text with user-select: none is left out.
     /// </summary>
     IReadOnlyList<Rect> GetSelectionRects(FragmentTree fragments, TextRange range);
+
+    /// <summary>
+    /// Splits fragments laid out for print at the page's width into pages (#1301): the top of each page in document
+    /// coordinates (CSS px), the first at 0. Page <c>i</c> holds the content from its top to the next page's top and is at most
+    /// <paramref name="pageHeight"/>(i) high. Pages break between block-level boxes and between lines, never inside a line, an
+    /// image, a table row or another monolithic box that fits a page; forced breaks (break-before and break-after: page,
+    /// left, right) start a new page; break-inside, break-before and break-after: avoid (avoid-page) are kept where another
+    /// break fits. The default cuts the document into slices of the page height.
+    /// </summary>
+    IReadOnlyList<float> Paginate(FragmentTree fragments, Func<int, float> pageHeight)
+    {
+        ArgumentNullException.ThrowIfNull(fragments);
+        ArgumentNullException.ThrowIfNull(pageHeight);
+        var tops = new List<float> { 0 };
+        while (tops[^1] + pageHeight(tops.Count - 1) < fragments.DocumentSize.Height)
+        {
+            tops.Add(tops[^1] + Math.Max(1, pageHeight(tops.Count - 1)));
+        }
+
+        return tops;
+    }
 }
 
 public readonly record struct LayoutEnvironment(Size ViewportCssPx, float DevicePixelRatio);
@@ -148,4 +169,12 @@ public interface IPaintPhase
     /// opacity group or the transform). The default always returns null.
     /// </summary>
     DisplayList? UpdateLayers(DisplayList previous, IReadOnlyDictionary<LayerId, ComputedStyle> styles) => null;
+
+    /// <summary>
+    /// The display list of a printed page (#1301): <see cref="BuildDisplayList(FragmentTree, in Rect, TextRange?)"/> of the
+    /// page's slice of fragments laid out for print, without background colours and images unless
+    /// <paramref name="backgrounds"/> (as Chrome prints by default). The default always paints the backgrounds.
+    /// </summary>
+    DisplayList BuildPrintDisplayList(FragmentTree fragments, in Rect viewportCssPx, bool backgrounds) =>
+        BuildDisplayList(fragments, viewportCssPx);
 }

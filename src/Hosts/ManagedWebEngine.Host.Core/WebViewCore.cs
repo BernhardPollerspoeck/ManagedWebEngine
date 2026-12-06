@@ -19,6 +19,9 @@ public sealed class WebViewCore
 
     private readonly NavigationHistory _history = new();
     private readonly Dictionary<DownloadId, WebViewDownload> _downloads = [];
+    // The running PrintToPdfAsync calls by request id (#1301).
+    private readonly Dictionary<long, (Stream Output, TaskCompletionSource<int> Done)> _prints = [];
+    private long _lastPrintRequest;
     private (NavigationId Navigation, NavigationHistory.Snapshot History, string? Source)? _beforeNavigation;
     private SynchronizationContext? _context;
     private IEngineConnection? _connection;
@@ -200,6 +203,12 @@ public sealed class WebViewCore
 
     /// <summary>A download ended: completed, failed or cancelled (<see cref="WebViewDownload.State"/>).</summary>
     public event EventHandler<WebViewDownloadEventArgs>? DownloadCompleted;
+
+    /// <summary>
+    /// The page's script called window.print() (#1301): the host may print it, e.g. with <see cref="PrintToPdfAsync"/> after
+    /// asking where to save; without a handler nothing happens.
+    /// </summary>
+    public event EventHandler? PrintRequested;
 
     /// <summary>
     /// The person asked for a context menu on the page (#1296) and the page did not cancel it: the host shows its own menu with
@@ -547,6 +556,33 @@ public sealed class WebViewCore
     }
 
     /// <summary>
+    /// Prints the page to a PDF written to <paramref name="output"/> (#1301): the page gets beforeprint, is laid out for print
+    /// (@media print, @page), split into pages and written with selectable text and clickable links; then afterprint. Returns
+    /// the number of pages written. Fails with <see cref="InvalidOperationException"/> when the page cannot be printed (no page
+    /// yet, crashed, invalid page ranges).
+    /// </summary>
+    public Task<int> PrintToPdfAsync(Stream output, PdfPrintOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(output);
+        options ??= new PdfPrintOptions();
+        if (!IsPageCreated || IsCrashed || _connection is null)
+        {
+            return Task.FromException<int>(new InvalidOperationException("The page cannot be printed: it does not exist or crashed."));
+        }
+
+        const double PxPerMm = 96 / 25.4;
+        var done = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var id = ++_lastPrintRequest;
+        _prints[id] = (output, done);
+        var margins = options.Margins;
+        Send(new PrintToPdf(_page, id, (float)(options.PaperSize.WidthMm * PxPerMm), (float)(options.PaperSize.HeightMm * PxPerMm),
+            options.Orientation == PdfOrientation.Landscape, (float?)(margins?.TopMm * PxPerMm), (float?)(margins?.RightMm * PxPerMm),
+            (float?)(margins?.BottomMm * PxPerMm), (float?)(margins?.LeftMm * PxPerMm), (float)options.Scale, options.PrintBackground,
+            options.PageRanges));
+        return done.Task;
+    }
+
+    /// <summary>
     /// Saves <paramref name="url"/> (e.g. "Save image as" of the context menu, #1296): the engine fetches it for the page and
     /// offers it as a download, which raises <see cref="DownloadRequested"/> as every other download.
     /// </summary>
@@ -731,6 +767,35 @@ public sealed class WebViewCore
 
             case DownloadStarted started:
                 OnDownloadStarted(started);
+                break;
+
+            case Host.PrintRequested:
+                PrintRequested?.Invoke(this, EventArgs.Empty);
+                break;
+
+            case PrintData data when _prints.TryGetValue(data.RequestId, out var printing):
+                try
+                {
+                    await printing.Output.WriteAsync(data.Chunk);
+                }
+                catch (Exception exception) when (exception is IOException or ObjectDisposedException or NotSupportedException)
+                {
+                    _prints.Remove(data.RequestId);
+                    printing.Done.TrySetException(exception);
+                }
+
+                break;
+
+            case PrintFinished finished when _prints.Remove(finished.RequestId, out var printed):
+                if (finished.Error is { } error)
+                {
+                    printed.Done.TrySetException(new InvalidOperationException(error));
+                }
+                else
+                {
+                    printed.Done.TrySetResult(finished.PageCount);
+                }
+
                 break;
 
             case DownloadData data when _downloads.TryGetValue(data.Download, out var receiving):
@@ -1017,8 +1082,14 @@ public sealed class WebViewCore
                 break;
 
             case PageCrashed crashed:
-                // A crashed page asks nothing any more: a waiting close may go on.
+                // A crashed page asks nothing any more: a waiting close may go on, a running print fails.
                 CompleteCloseRequest();
+                foreach (var (_, (_, done)) in _prints)
+                {
+                    done.TrySetException(new InvalidOperationException(crashed.Message));
+                }
+
+                _prints.Clear();
                 IsLoading = false;
                 IsCrashed = true;
                 CrashReason = crashed.Reason;

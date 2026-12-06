@@ -495,8 +495,12 @@ internal sealed partial class JintRealm : IScriptRealm
         _engine.SetValue("alert", Function("alert", (_, args) => Show(ScriptDialogKind.Alert, args)));
         _engine.SetValue("confirm", Function("confirm", (_, args) => Show(ScriptDialogKind.Confirm, args)));
         _engine.SetValue("prompt", Function("prompt", (_, args) => Show(ScriptDialogKind.Prompt, args)));
-        // Printing is out of scope: print() exists so pages that call it go on.
-        _engine.SetValue("print", Function("print", (_, _) => JsValue.Undefined));
+        // print() asks the host (#1301), which prints with beforeprint and afterprint around it; the script goes on at once.
+        _engine.SetValue("print", Function("print", (_, _) =>
+        {
+            _host.Print();
+            return JsValue.Undefined;
+        }));
     }
 
     private PropertyDescriptor Method(string name, Func<JsValue, JsValue[], JsValue> body) =>

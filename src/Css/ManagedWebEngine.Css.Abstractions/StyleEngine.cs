@@ -71,6 +71,15 @@ public interface IStyleEngine
     bool MatchesMedia(MediaQueryList media, in StyleEnvironment environment) => media.Queries.Count == 0;
 
     /// <summary>
+    /// The page box of page <paramref name="pageIndex"/> (0 is the first page, a right page; odd indexes are left pages) from
+    /// the document's @page rules that apply in the environment (#1301): <c>size</c> resolved against
+    /// <paramref name="paper"/> (the host's paper, CSS px: an orientation keyword turns it), the margins in CSS px
+    /// (percentages of the page's width or height). :first beats :left and :right, which beat a rule without selector; the
+    /// later rule wins among equals. The default applies no @page rule.
+    /// </summary>
+    PageStyle GetPageStyle(Document document, in StyleEnvironment environment, int pageIndex, Size paper) => PageStyle.None;
+
+    /// <summary>
     /// The rules that match the element (not its pseudo-elements) in the environment of the last <see cref="UpdateStyles"/>,
     /// for the inspector: highest precedence first, as the cascade orders them, the style attribute as a rule without
     /// selector first of all. Each declaration says whether a declaration of higher precedence (including the presentational
@@ -100,9 +109,24 @@ public readonly record struct StyleEnvironment(Size ViewportCssPx, float DeviceP
 
     /// <summary>For prefers-color-scheme media queries.</summary>
     public ColorScheme PreferredColorScheme { get; init; }
+
+    /// <summary>The media type of @media and matchMedia (#1301): screen, or print while the document is laid out for print.</summary>
+    public CssMediaType MediaType { get; init; }
 }
 
 public enum ColorScheme : byte { Light, Dark }
+
+/// <summary>The media types the engine renders for (#1301).</summary>
+public enum CssMediaType : byte { Screen, Print }
+
+/// <summary>
+/// The page box of one printed page from the @page rules (CSS Paged Media 3, #1301), in CSS px. Size is null when no rule
+/// names a size (the host's paper applies); a margin is null when no rule sets it (the host's margin applies).
+/// </summary>
+public sealed record PageStyle(Size? Size, float? MarginTop, float? MarginRight, float? MarginBottom, float? MarginLeft)
+{
+    public static PageStyle None { get; } = new(null, null, null, null, null);
+}
 
 /// <summary>
 /// The properties of ::selection that apply to selected text: the colour of the text and the background colour; null for

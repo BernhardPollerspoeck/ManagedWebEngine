@@ -72,6 +72,21 @@ public sealed class LayoutEngine : ILayoutEngine
         return SelectionGeometry.Rects(fragments, range);
     }
 
+    public IReadOnlyList<float> Paginate(FragmentTree fragments, Func<int, float> pageHeight)
+    {
+        ArgumentNullException.ThrowIfNull(fragments);
+        ArgumentNullException.ThrowIfNull(pageHeight);
+
+        // The fragmentation of multi-column layout, with page breaks: the whole document is one flow.
+        var end = fragments.DocumentSize.Height;
+        var breaks = new List<Fragmentation.Break>();
+        Fragmentation.CollectBreaks([fragments.Root], 0, false, breaks, pages: true);
+        breaks.RemoveAll(b => b.Y <= 0.01f || b.Y >= end - 0.01f);
+        breaks.Sort((a, b) => a.Y.CompareTo(b.Y));
+        // A monolithic box taller than its page is cut where the page ends; each page keeps its own height.
+        return Fragmentation.Fill(breaks, 0, end, pageHeight, out _, cutAtLimit: true);
+    }
+
     // The scrollable size: the viewport grown to the right and bottom edges of every fragment, not into clipped content
     // and not by fixed boxes, which stay in the viewport. An absolute box escapes the clips between it and its containing
     // block (CSS 2.2 §11.1.1): clipped is whether the current content is clipped away, containingBlockClipped whether the

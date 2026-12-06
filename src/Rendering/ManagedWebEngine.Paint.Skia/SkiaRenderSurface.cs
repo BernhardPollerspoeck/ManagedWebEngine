@@ -8,6 +8,7 @@ public sealed class SkiaRenderSurface : IRenderSurface
 {
     private readonly SKImageInfo _info;
     private SKSurface? _surface;
+    private readonly SKCanvas? _pageCanvas;
 
     internal SkiaRenderSurface(PixelSize size)
     {
@@ -18,14 +19,29 @@ public sealed class SkiaRenderSurface : IRenderSurface
         Size = size;
     }
 
+    // A page of a PDF document (#1301): its canvas draws into the document, it has no pixels.
+    internal SkiaRenderSurface(SKCanvas pageCanvas, PixelSize size)
+    {
+        _pageCanvas = pageCanvas;
+        Size = size;
+    }
+
     public PixelSize Size { get; }
 
-    internal SKCanvas Canvas => Surface.Canvas;
+    /// <summary>True for the page of a PDF document, which is not cleared before a render.</summary>
+    internal bool IsDocumentPage => _pageCanvas is not null;
+
+    internal SKCanvas Canvas => _pageCanvas ?? Surface.Canvas;
 
     private SKSurface Surface => _surface ?? throw new ObjectDisposedException(nameof(SkiaRenderSurface));
 
     public unsafe void ReadPixels(Span<byte> destination, int stride)
     {
+        if (_pageCanvas is not null)
+        {
+            throw new NotSupportedException("A PDF page has no pixels to read.");
+        }
+
         ArgumentOutOfRangeException.ThrowIfLessThan(stride, Size.Width * 4);
         ArgumentOutOfRangeException.ThrowIfLessThan((long)destination.Length, (long)stride * (Size.Height - 1) + Size.Width * 4, nameof(destination));
         fixed (byte* pixels = destination)

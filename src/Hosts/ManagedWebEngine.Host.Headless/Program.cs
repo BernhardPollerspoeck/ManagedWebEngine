@@ -5,9 +5,9 @@ using ManagedWebEngine.Host;
 using ManagedWebEngine.Host.Headless;
 using ManagedWebEngine.Net.HttpClient;
 
-// render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page] [--console] [--timings] [--animation-time <ms>] [--out-of-process]
+// render <url-or-file> --out <file.png> | --pdf <file.pdf> [--width 1024] [--height 768] [--scale 1] [--full-page] [--console] [--timings] [--animation-time <ms>] [--out-of-process]
 // serve --cdp-port <port> [--width 1024] [--height 768] [--out-of-process]
-const string Usage = "Usage: render <url-or-file> --out <file.png> [--width 1024] [--height 768] [--scale 1] [--full-page] [--console] [--timings] [--animation-time <ms>] [--out-of-process]\n"
+const string Usage = "Usage: render <url-or-file> [--out <file.png>] [--pdf <file.pdf>] [--width 1024] [--height 768] [--scale 1] [--full-page] [--console] [--timings] [--animation-time <ms>] [--out-of-process]\n"
     + "       serve --cdp-port <port> [--width 1024] [--height 768] [--out-of-process]";
 
 if (args.Length >= 1 && args[0] == "serve")
@@ -23,6 +23,7 @@ if (args.Length < 2 || args[0] != "render")
 
 string? target = null;
 string? output = null;
+string? pdf = null;
 var width = 1024;
 var height = 768;
 var scale = 1f;
@@ -39,6 +40,9 @@ for (var i = 1; i < args.Length; i++)
     {
         case "--out" when hasValue:
             output = args[++i];
+            break;
+        case "--pdf" when hasValue:
+            pdf = args[++i];
             break;
         case "--width" when hasValue && int.TryParse(args[i + 1], CultureInfo.InvariantCulture, out var w) && w > 0:
             width = w;
@@ -81,7 +85,7 @@ for (var i = 1; i < args.Length; i++)
     }
 }
 
-if (target is null || output is null)
+if (target is null || output is null && pdf is null)
 {
     Console.Error.WriteLine(Usage);
     return 2;
@@ -93,9 +97,9 @@ var url = File.Exists(target) ? new Uri(Path.GetFullPath(target)).AbsoluteUri : 
 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
 try
 {
-    var result = await HeadlessRenderer.RenderToPngAsync(url, width, height, scale, fullPage, output, timeout.Token,
+    var result = await HeadlessRenderer.RenderToPngAsync(url, width, height, scale, fullPage && pdf is null, output ?? string.Empty, timeout.Token,
         printConsole ? message => Console.WriteLine(ConsoleLine.Format(message)) : null, animationTime, outOfProcess,
-        printConsole ? request => Console.WriteLine(ConsoleLine.Format(request)) : null);
+        printConsole ? request => Console.WriteLine(ConsoleLine.Format(request)) : null, pdf);
     if (printTimings && result.Timings is { } timings)
     {
         Console.WriteLine(HeadlessRenderer.FormatTimings(timings));
@@ -112,7 +116,16 @@ try
         return 1;
     }
 
-    Console.WriteLine($"Rendered {url} to {output}.");
+    if (pdf is not null)
+    {
+        Console.WriteLine($"Printed {url} to {pdf} ({result.PdfPages} pages).");
+    }
+
+    if (output is not null)
+    {
+        Console.WriteLine($"Rendered {url} to {output}.");
+    }
+
     return 0;
 }
 catch (OperationCanceledException) when (timeout.IsCancellationRequested)

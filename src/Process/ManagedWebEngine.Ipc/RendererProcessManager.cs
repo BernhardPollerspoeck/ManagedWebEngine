@@ -211,6 +211,9 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                     // A request gets an answer instead of silence; input and the rest wait for the reload.
                     _toHost.Writer.TryWrite(new EngineFault(message.Page, page.CrashMessage!));
                     break;
+                case PrintToPdf print:
+                    _toHost.Writer.TryWrite(new PrintFinished(print.Page, print.RequestId, 0, page.CrashMessage));
+                    break;
             }
         }
 

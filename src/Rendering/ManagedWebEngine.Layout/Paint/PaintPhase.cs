@@ -55,11 +55,19 @@ public sealed class PaintPhase : IPaintPhase
 
     public DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx, TextRange? selection,
         IReadOnlyDictionary<Node, Point>? scrollOffsets, IReadOnlyDictionary<Node, LayerId>? layers,
-        IReadOnlyDictionary<Node, IReadOnlyList<TextHighlight>>? highlights)
+        IReadOnlyDictionary<Node, IReadOnlyList<TextHighlight>>? highlights) =>
+        Build(fragments, viewportCssPx, selection, scrollOffsets, layers, highlights, backgrounds: true);
+
+    public DisplayList BuildPrintDisplayList(FragmentTree fragments, in Rect viewportCssPx, bool backgrounds) =>
+        Build(fragments, viewportCssPx, null, null, null, null, backgrounds);
+
+    private static DisplayList Build(FragmentTree fragments, in Rect viewportCssPx, TextRange? selection,
+        IReadOnlyDictionary<Node, Point>? scrollOffsets, IReadOnlyDictionary<Node, LayerId>? layers,
+        IReadOnlyDictionary<Node, IReadOnlyList<TextHighlight>>? highlights, bool backgrounds)
     {
         ArgumentNullException.ThrowIfNull(fragments);
         var builder = new Builder(new Rect(0, 0, viewportCssPx.Width, viewportCssPx.Height), selection is { IsCollapsed: false } ? selection : null,
-            scrollOffsets, layers is { Count: > 0 } ? layers : null, highlights is { Count: > 0 } ? highlights : null);
+            scrollOffsets, layers is { Count: > 0 } ? layers : null, highlights is { Count: > 0 } ? highlights : null) { PaintBackgrounds = backgrounds };
         var root = fragments.Root;
         var origin = new Point(root.Offset.X - viewportCssPx.X, root.Offset.Y - viewportCssPx.Y);
         builder.PaintStackingContext(root, origin, [], new Point(viewportCssPx.X, viewportCssPx.Y),
@@ -233,6 +241,9 @@ public sealed class PaintPhase : IPaintPhase
     private sealed class Builder(Rect viewport, TextRange? selection, IReadOnlyDictionary<Node, Point>? offsets,
         IReadOnlyDictionary<Node, LayerId>? layerIds = null, IReadOnlyDictionary<Node, IReadOnlyList<TextHighlight>>? highlights = null)
     {
+        /// <summary>False for a printed page without background graphics (#1301): no background colours and images.</summary>
+        public bool PaintBackgrounds { get; init; } = true;
+
         private List<PushClip> _clips = [];
 
         // The stacking context being painted with its perspective, which its child boxes take into their transforms.
@@ -775,6 +786,11 @@ public sealed class PaintPhase : IPaintPhase
         private void PaintBackground(ComputedStyle style, IReadOnlyList<BackgroundImage?> images, Rect borderBox, Edges border, Edges padding,
             CornerRadii radii, BoxFragment? textBox, Point position)
         {
+            if (!PaintBackgrounds)
+            {
+                return;
+            }
+
             var layers = style.BackgroundLayers;
             List<DrawGlyphs>? glyphs = null;
             if (style.BackgroundColor.A > 0)
