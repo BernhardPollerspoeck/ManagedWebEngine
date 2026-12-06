@@ -1090,7 +1090,8 @@ public sealed class WatParser
         return new Expression(output);
     }
 
-    /// <summary>Parses instructions until the end of the cursor or a block keyword (end, else), which it leaves.</summary>
+    /// <summary>Parses instructions until the end of the cursor or a block keyword (end, else, and the legacy try's catch,
+    /// catch_all and delegate), which it leaves.</summary>
     private string? ParseSequence(Cursor c, List<Instruction> output, FunctionContext context)
     {
         while (!c.AtEnd)
@@ -1108,7 +1109,7 @@ public sealed class WatParser
                 throw new WatException($"unexpected token {Cursor.Describe(node)}", node.Line);
             }
 
-            if (keyword.Text is "end" or "else")
+            if (keyword.Text is "end" or "else" or "catch" or "catch_all" or "delegate")
             {
                 return keyword.Text;
             }
@@ -1166,6 +1167,46 @@ public sealed class WatParser
                     output.Add(Instr("end"));
                     return;
                 }
+            case Imm.Try:
+                {
+                    // try bt instr* (catch x instr*)* (catch_all instr*)? end, or try bt instr* delegate l.
+                    var label = c.TryId();
+                    output.Add(new Instruction(info.Name, info.Opcode, [ParseBlockType(c)]));
+                    context.Labels.Add(label);
+                    var stop = ParseSequence(c, output, context);
+                    if (stop == "delegate")
+                    {
+                        c.Next();
+                        context.Labels.RemoveAt(context.Labels.Count - 1);
+                        output.Add(Instr("delegate", new U32Immediate(ReadLabel(c, context))));
+                        return;
+                    }
+
+                    while (stop == "catch")
+                    {
+                        c.Next();
+                        output.Add(Instr("catch", new U32Immediate(ReadIndex(c, _tags))));
+                        stop = ParseSequence(c, output, context);
+                    }
+
+                    if (stop == "catch_all")
+                    {
+                        c.Next();
+                        output.Add(Instr("catch_all"));
+                        stop = ParseSequence(c, output, context);
+                    }
+
+                    if (stop != "end")
+                    {
+                        throw new WatException($"expected end of {info.Name}", c.LastLine);
+                    }
+
+                    c.Next();
+                    MatchLabel(c, label);
+                    context.Labels.RemoveAt(context.Labels.Count - 1);
+                    output.Add(Instr("end"));
+                    return;
+                }
             default:
                 output.Add(new Instruction(info.Name, AdjustOpcode(info, c, out var immediates, context), immediates));
                 return;
@@ -1188,7 +1229,7 @@ public sealed class WatParser
             throw new WatException("expected an instruction", list.Line);
         }
 
-        if (keyword.Text is "end" or "else")
+        if (keyword.Text is "end" or "else" or "catch" or "catch_all" or "delegate")
         {
             throw new WatException($"unexpected token {keyword.Text}", keyword.Line);
         }
@@ -1212,6 +1253,50 @@ public sealed class WatParser
                         throw new WatException($"unexpected {stop}", c.LastLine);
                     }
 
+                    context.Labels.RemoveAt(context.Labels.Count - 1);
+                    output.Add(Instr("end"));
+                    return;
+                }
+            case Imm.Try:
+                {
+                    // (try bt (do instr*) (catch x instr*)* (catch_all instr*)?), or (try bt (do instr*) (delegate l)).
+                    var label = c.TryId();
+                    output.Add(new Instruction(info.Name, info.Opcode, [ParseBlockType(c)]));
+                    context.Labels.Add(label);
+                    var body = c.Next() as SList;
+                    if (body?.Head != "do")
+                    {
+                        throw new WatException("expected (do ...)", list.Line);
+                    }
+
+                    ParseFoldedBody(Cursor.Of(body), body, output, context);
+                    if (c.PeekList("delegate") is { } delegation)
+                    {
+                        c.Next();
+                        context.Labels.RemoveAt(context.Labels.Count - 1);
+                        var dc = Cursor.Of(delegation);
+                        output.Add(Instr("delegate", new U32Immediate(ReadLabel(dc, context))));
+                        dc.ExpectEnd();
+                        c.ExpectEnd();
+                        return;
+                    }
+
+                    while (c.PeekList("catch") is { } handler)
+                    {
+                        c.Next();
+                        var hc = Cursor.Of(handler);
+                        output.Add(Instr("catch", new U32Immediate(ReadIndex(hc, _tags))));
+                        ParseFoldedBody(hc, handler, output, context);
+                    }
+
+                    if (c.PeekList("catch_all") is { } all)
+                    {
+                        c.Next();
+                        output.Add(Instr("catch_all"));
+                        ParseFoldedBody(Cursor.Of(all), all, output, context);
+                    }
+
+                    c.ExpectEnd();
                     context.Labels.RemoveAt(context.Labels.Count - 1);
                     output.Add(Instr("end"));
                     return;
@@ -1272,6 +1357,15 @@ public sealed class WatParser
                     output.Add(new Instruction(info.Name, opcode, immediates));
                     return;
                 }
+        }
+    }
+
+    /// <summary>The instructions of a folded clause (then, else, do, catch, catch_all) up to its closing parenthesis.</summary>
+    private void ParseFoldedBody(Cursor c, SList clause, List<Instruction> output, FunctionContext context)
+    {
+        if (ParseSequence(c, output, context) is { } stop)
+        {
+            throw new WatException($"unexpected {stop}", clause.Line);
         }
     }
 
