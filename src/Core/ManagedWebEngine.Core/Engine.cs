@@ -403,6 +403,9 @@ internal sealed class Engine : IAsyncDisposable
     /// <summary>See <see cref="Page.AnimatesAfterLastFrame"/>; for tests.</summary>
     internal bool AnimatesAfterLastFrame(PageId page) => _pages.TryGetValue(page, out var found) && found.AnimatesAfterLastFrame;
 
+    /// <summary>See <see cref="Page.LayoutsSkipped"/>; for tests.</summary>
+    internal int LayoutsSkipped(PageId page) => _pages.TryGetValue(page, out var found) ? found.LayoutsSkipped : 0;
+
     /// <summary>
     /// The rendering update after every task, and the end of the task for each page's task timing: a page that worked in the
     /// task counts it up to here, every page its own rendering update.

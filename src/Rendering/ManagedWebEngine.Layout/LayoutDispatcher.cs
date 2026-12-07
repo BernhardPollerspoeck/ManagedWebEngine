@@ -1,4 +1,3 @@
-using System.Globalization;
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Layout.Inline;
@@ -340,8 +339,9 @@ public sealed class LayoutDispatcher : ILayoutContext
         _ => throw new InvalidOperationException($"A {child.GetType().Name} is laid out by its parent's formatting context."),
     };
 
-    // Replaced element sizing, CSS 2.2 §10.3.2, §10.4, §10.6.2, §10.7: natural size and ratio combined with width,
-    // height (or the width/height attributes when the CSS value is auto), min/max and box-sizing; 300×150 without a natural size.
+    // Replaced element sizing, CSS 2.2 §10.3.2, §10.4, §10.6.2, §10.7: natural size and ratio combined with width, height,
+    // aspect-ratio, min/max and box-sizing; 300×150 without a natural size. The width and height attributes reach this as
+    // presentational hints in the cascade (HTML rendering 15.4.3), so an author's width, height or auto wins over them.
     private static LayoutResult LayoutReplaced(ReplacedBox box, in ConstraintSpace space)
     {
         if (space.IsContentBlockSize && !space.IsFixedBlockSize)
@@ -355,7 +355,6 @@ public sealed class LayoutDispatcher : ILayoutContext
         var edges = BoxModel.ResolveEdges(style, space.PercentageResolutionInlineSize);
         var extrasW = edges.Border.Left + edges.Border.Right + edges.Padding.Left + edges.Padding.Right;
         var extrasH = edges.Border.Top + edges.Border.Bottom + edges.Padding.Top + edges.Padding.Bottom;
-        var element = box.Node as Element;
         var natural = box.NaturalSize;
         float? naturalRatio = natural is { Width: > 0, Height: > 0 } n ? n.Width / n.Height : box.NaturalRatio;
 
@@ -364,24 +363,21 @@ public sealed class LayoutDispatcher : ILayoutContext
         float? ratio = preferred.Ratio > 0 && !(preferred.PreferNatural && naturalRatio is not null) ? preferred.Ratio : naturalRatio;
 
         var cssWidth = BoxModel.ResolveInlineSize(style, edges, space.PercentageResolutionInlineSize);
-        var attrWidth = cssWidth is null ? Attribute(element, AttributeNames.Width) : null;
         var cssHeightDefinite = style.Height.Kind == LengthKind.Length
             || (style.Height.Kind == LengthKind.Percentage && space.PercentageResolutionBlockSize is not null);
-        var attrHeight = cssHeightDefinite ? null : Attribute(element, AttributeNames.Height);
-        var hasWidth = space.IsFixedInlineSize || cssWidth is not null || attrWidth is not null;
-        var hasHeight = (space.IsFixedBlockSize && space.AvailableBlockSize is not null) || cssHeightDefinite || attrHeight is not null;
+        var hasWidth = space.IsFixedInlineSize || cssWidth is not null;
+        var hasHeight = (space.IsFixedBlockSize && space.AvailableBlockSize is not null) || cssHeightDefinite;
 
         float borderWidth;
         float contentHeight;
         if (hasWidth)
         {
-            borderWidth = space.IsFixedInlineSize ? space.AvailableInlineSize
-                : cssWidth ?? BoxModel.ClampInlineSize(style, edges, attrWidth!.Value + extrasW, space.PercentageResolutionInlineSize);
-            contentHeight = attrHeight ?? (ratio is { } r ? (borderWidth - extrasW) / r : natural?.Height ?? 150);
+            borderWidth = space.IsFixedInlineSize ? space.AvailableInlineSize : cssWidth!.Value;
+            contentHeight = ratio is { } r ? (borderWidth - extrasW) / r : natural?.Height ?? 150;
         }
         else
         {
-            contentHeight = attrHeight ?? natural?.Height ?? 150;
+            contentHeight = natural?.Height ?? 150;
             var contentWidth = hasHeight && ratio is { } r && !cssHeightDefinite ? contentHeight * r
                 : natural?.Width ?? StretchWidth(box, edges, extrasW, space);
             if (cssHeightDefinite && ratio is { } r2)
@@ -469,12 +465,6 @@ public sealed class LayoutDispatcher : ILayoutContext
     }
 
     private static float Position(LengthPercentage position, float free) => position.Resolve(free);
-
-    private static float? Attribute(Element? element, string name) =>
-        element?.GetAttribute(name) is { } value
-        && float.TryParse(value.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var number) && number >= 0
-            ? number
-            : null;
 
     // An outside list marker: the shaped marker text in a box of its content-area height.
     private LayoutResult LayoutMarker(ListMarkerBox box)

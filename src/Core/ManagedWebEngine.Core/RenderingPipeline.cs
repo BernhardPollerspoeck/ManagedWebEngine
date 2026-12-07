@@ -30,10 +30,12 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
     private DisplayList? _lastList;
     private PaintInputs _lastInputs;
 
-    // The last layout, reused when only paint-only animated values changed (opacity, transforms, colours of boxes).
+    // The last layout, reused when the document is not dirty and only paint-only animated values changed (opacity,
+    // transforms, colours of boxes), or nothing at all (#1341), at the same viewport and device pixel ratio.
     private FragmentTree? _lastFragments;
     private Document? _lastDocument;
     private Size _lastViewport;
+    private float _lastDevicePixelRatio;
 
     /// <summary>True if the document needs a rendering update.</summary>
     public static bool NeedsUpdate(Document document) =>
@@ -71,8 +73,10 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
     /// containers, how long style and layout took, and whether layout ran (false: only paint-only values changed).
     /// </summary>
     /// <remarks>
-    /// <paramref name="reuseLayout"/>: the frame was asked for only by drawn canvases (#1200), so a document that is not dirty
-    /// keeps its last fragments, which paint the canvases' new pixels.
+    /// <paramref name="reuseLayout"/>: a document that is not dirty keeps its last fragments when the viewport and the device
+    /// pixel ratio are those of its last layout (#1341): a frame asked for by a scroll, a requestAnimationFrame callback that
+    /// changed nothing, the frame clock or drawn canvases (#1200, whose new pixels the last fragments paint). The scroll
+    /// containers are collected again from those fragments with the current <paramref name="scrollOffsets"/>.
     /// </remarks>
     public LaidOutDocument LayOut(Document document, Size viewport, float devicePixelRatio, Dictionary<Node, Point> scrollOffsets,
         AnimationTimeline? animations = null, bool reuseLayout = false)
@@ -98,11 +102,17 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
 
         var styled = Stopwatch.GetTimestamp();
         FragmentTree fragments;
-        var laidOutAgain = dirty || (!animated.Changed && !reuseLayout) || animated.NeedsLayout || _lastFragments is null || _lastDocument != document || _lastViewport != viewport;
+        var laidOutAgain = dirty || (!animated.Changed && !reuseLayout) || animated.NeedsLayout || _lastFragments is null || _lastDocument != document || _lastViewport != viewport
+            || _lastDevicePixelRatio != devicePixelRatio;
         if (laidOutAgain)
         {
             fragments = layoutEngine.Layout(document, new LayoutEnvironment(viewport, devicePixelRatio));
             fragments = ApplyContainerQueries(document, environment, devicePixelRatio, fragments);
+        }
+        else if (animated.PaintChanged.Count == 0)
+        {
+            // Nothing changed (#1341): the last fragments as they are, so a parent's layout sees an iframe's content unchanged.
+            fragments = _lastFragments!;
         }
         else
         {
@@ -117,6 +127,7 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
         _lastFragments = fragments;
         _lastDocument = document;
         _lastViewport = viewport;
+        _lastDevicePixelRatio = devicePixelRatio;
         var laidOut = Stopwatch.GetTimestamp();
 
         var containers = ScrollContainers.Collect(fragments, scrollOffsets);

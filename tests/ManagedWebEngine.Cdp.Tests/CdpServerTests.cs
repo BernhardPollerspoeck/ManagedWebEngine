@@ -125,6 +125,71 @@ public sealed class CdpServerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Mouse_wheel_scrolls_the_scroll_container_under_the_pointer_else_the_page_and_reaches_wheel_listeners()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await File.WriteAllTextAsync(Path.Combine(_folder, "wheel.html"), """
+            <!DOCTYPE html>
+            <html><head><title>CDP wheel</title></head>
+            <body style="margin:0">
+            <div id="box" style="width:200px;height:100px;overflow:auto"><div style="height:1000px"></div></div>
+            <div style="height:2000px"></div>
+            <script>
+            window.wheels = [];
+            window.addEventListener('wheel', function (e) { window.wheels.push(e.deltaX + ',' + e.deltaY + ',' + e.deltaMode); });
+            </script>
+            </body></html>
+            """, ct);
+        await using var client = await CdpTestClient.ConnectAsync(_server.BrowserWebSocketUrl, ct);
+        var targetId = (await client.SendAsync("Target.createTarget", new JsonObject { ["url"] = "about:blank" }))["targetId"]!.GetValue<string>();
+        var sessionId = (await client.SendAsync("Target.attachToTarget",
+            new JsonObject { ["targetId"] = targetId, ["flatten"] = true }))["sessionId"]!.GetValue<string>();
+        await client.SendAsync("Page.enable", sessionId: sessionId);
+        var navigated = await client.SendAsync("Page.navigate",
+            new JsonObject { ["url"] = new Uri(Path.Combine(_folder, "wheel.html")).AbsoluteUri }, sessionId);
+        await client.WaitForLoadAsync(navigated["loaderId"]!.GetValue<string>(), sessionId);
+        // The scroll containers come from a laid out frame.
+        await client.SendAsync("Page.captureScreenshot", new JsonObject { ["format"] = "png" }, sessionId);
+
+        async Task<string> Evaluate(string expression) => (await client.SendAsync("Runtime.evaluate",
+            new JsonObject { ["expression"] = expression, ["returnByValue"] = true }, sessionId))["result"]!["value"]!.ToString();
+
+        async Task Wheel(int x, int y, int deltaY) => await client.SendAsync("Input.dispatchMouseEvent", new JsonObject
+        {
+            ["type"] = "mouseWheel", ["x"] = x, ["y"] = y, ["deltaX"] = 0, ["deltaY"] = deltaY,
+        }, sessionId);
+
+        // Until the scroll has ended (a smooth wheel would take a few frames).
+        async Task WaitFor(string expression, string expected)
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            while (await Evaluate(expression) != expected)
+            {
+                await Task.Delay(20, timeout.Token);
+            }
+        }
+
+        // Over the scrollable element: it scrolls, not the page.
+        await Wheel(50, 50, 300);
+        await WaitFor("document.getElementById('box').scrollTop", "300");
+        Assert.Equal("0", await Evaluate("window.scrollY"));
+
+        // Outside of it: the page scrolls by the CSS px of the wheel.
+        await Wheel(250, 150, 300);
+        await WaitFor("window.scrollY", "300");
+        Assert.Equal("300", await Evaluate("document.getElementById('box').scrollTop"));
+
+        // The page's listeners saw both wheels with the CDP delta (CSS px, deltaMode 0 for pixels).
+        Assert.Equal("""["0,300,0","0,300,0"]""", await Evaluate("JSON.stringify(window.wheels)"));
+
+        // Other types stay as they are: an unknown one is refused.
+        var unknown = await client.SendRawAsync("Input.dispatchMouseEvent",
+            new JsonObject { ["type"] = "mouseSpin", ["x"] = 1, ["y"] = 1 }, sessionId);
+        Assert.Equal(-32602, unknown["error"]!["code"]!.GetValue<int>());
+    }
+
+    [Fact]
     public async Task Unknown_methods_and_page_methods_without_a_session_answer_with_errors()
     {
         var ct = TestContext.Current.CancellationToken;

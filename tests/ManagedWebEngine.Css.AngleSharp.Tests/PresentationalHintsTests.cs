@@ -1,4 +1,5 @@
 using ManagedWebEngine.Css;
+using ManagedWebEngine.Dom;
 using ManagedWebEngine.Primitives;
 
 namespace ManagedWebEngine.Css.AngleSharp.Tests;
@@ -225,6 +226,90 @@ public sealed class PresentationalHintsTests
         Assert.Equal(new LengthPercentageAuto(50, LengthKind.Percentage), StyledDocument.Of(percent).Width);
         Assert.Equal(new LengthPercentageAuto(0, LengthKind.Length), StyledDocument.Of(percent).Height);
         Assert.Equal(new LengthPercentageAuto(100, LengthKind.Length), StyledDocument.Of(styled).Width);
+    }
+
+    [Fact]
+    public void Width_and_height_on_embedded_content_map_to_the_dimension_properties_and_the_aspect_ratio()
+    {
+        var page = new StyledDocument();
+        var img = page.Add("img", ("width", "512"), ("height", "512"));
+        var percent = page.Add("img", ("width", "50%"), ("height", "100"));
+        var widthOnly = page.Add("img", ("width", "40"));
+        var zero = page.Add("img", ("width", "0"), ("height", "10"));
+        var video = page.Add("video", ("width", "320"), ("height", "180"));
+        var input = page.Add("input", ("type", "IMAGE"), ("width", "30"), ("height", "20"));
+        var text = page.Add("input", ("width", "30"), ("height", "20"));
+        var embed = page.Add("embed", ("width", "200"), ("height", "100"));
+        var obj = page.Add("object", ("width", "25%"), ("height", "60"));
+        var canvas = page.Add("canvas", ("width", "120"), ("height", "40"));
+        page.Style();
+
+        Assert.Equal(new LengthPercentageAuto(512, LengthKind.Length), StyledDocument.Of(img).Width);
+        Assert.Equal(new LengthPercentageAuto(512, LengthKind.Length), StyledDocument.Of(img).Height);
+        Assert.Equal(new AspectRatio(1, true), StyledDocument.Of(img).AspectRatio);
+        Assert.Equal(new LengthPercentageAuto(50, LengthKind.Percentage), StyledDocument.Of(percent).Width);
+        Assert.Equal(new LengthPercentageAuto(100, LengthKind.Length), StyledDocument.Of(percent).Height);
+        Assert.Equal(default, StyledDocument.Of(percent).AspectRatio);
+        Assert.Equal(new LengthPercentageAuto(40, LengthKind.Length), StyledDocument.Of(widthOnly).Width);
+        Assert.Equal(LengthKind.Auto, StyledDocument.Of(widthOnly).Height.Kind);
+        Assert.Equal(default, StyledDocument.Of(widthOnly).AspectRatio);
+        Assert.Equal(new LengthPercentageAuto(0, LengthKind.Length), StyledDocument.Of(zero).Width);
+        Assert.Equal(default, StyledDocument.Of(zero).AspectRatio);
+        Assert.Equal(new LengthPercentageAuto(320, LengthKind.Length), StyledDocument.Of(video).Width);
+        Assert.Equal(new AspectRatio(320f / 180f, true), StyledDocument.Of(video).AspectRatio);
+        Assert.Equal(new LengthPercentageAuto(30, LengthKind.Length), StyledDocument.Of(input).Width);
+        Assert.Equal(new AspectRatio(1.5f, true), StyledDocument.Of(input).AspectRatio);
+        Assert.Equal(LengthKind.Auto, StyledDocument.Of(text).Width.Kind);
+        Assert.Equal(new LengthPercentageAuto(200, LengthKind.Length), StyledDocument.Of(embed).Width);
+        Assert.Equal(new LengthPercentageAuto(100, LengthKind.Length), StyledDocument.Of(embed).Height);
+        Assert.Equal(default, StyledDocument.Of(embed).AspectRatio);
+        Assert.Equal(new LengthPercentageAuto(25, LengthKind.Percentage), StyledDocument.Of(obj).Width);
+        Assert.Equal(new LengthPercentageAuto(60, LengthKind.Length), StyledDocument.Of(obj).Height);
+        // A canvas's attributes are its bitmap size, its natural size, not a hint.
+        Assert.Equal(LengthKind.Auto, StyledDocument.Of(canvas).Width.Kind);
+        Assert.Equal(LengthKind.Auto, StyledDocument.Of(canvas).Height.Kind);
+    }
+
+    [Fact]
+    public void An_authors_height_auto_wins_over_the_height_attribute_of_an_img()
+    {
+        var page = new StyledDocument();
+        var sheet = page.Add("img", ("width", "512"), ("height", "512"), ("class", "qr"));
+        var inline = page.Add("img", ("width", "512"), ("height", "512"), ("style", "width: 176px; height: auto"));
+        var ratio = page.Add("img", ("width", "512"), ("height", "512"), ("class", "square"));
+        page.Style("img { max-width: 100%; height: auto } .qr { width: 100%; max-width: 11rem } .square { aspect-ratio: 2 }");
+
+        Assert.Equal(new LengthPercentageAuto(100, LengthKind.Percentage), StyledDocument.Of(sheet).Width);
+        Assert.Equal(LengthKind.Auto, StyledDocument.Of(sheet).Height.Kind);
+        Assert.Equal(new AspectRatio(1, true), StyledDocument.Of(sheet).AspectRatio);
+        Assert.Equal(new LengthPercentageAuto(176, LengthKind.Length), StyledDocument.Of(inline).Width);
+        Assert.Equal(LengthKind.Auto, StyledDocument.Of(inline).Height.Kind);
+        Assert.Equal(new AspectRatio(2, false), StyledDocument.Of(ratio).AspectRatio);
+    }
+
+    [Fact]
+    public void Width_and_height_of_an_outer_svg_are_presentation_attributes_below_author_styles()
+    {
+        var page = new StyledDocument();
+        var svg = page.Document.CreateElementNS(Namespaces.Svg, "svg");
+        svg.SetAttribute("width", "24");
+        svg.SetAttribute("height", "24");
+        svg.SetAttribute("style", "width: 48px");
+        page.Body.AppendChild(svg);
+        var inner = page.Document.CreateElementNS(Namespaces.Svg, "svg");
+        inner.SetAttribute("width", "10");
+        svg.AppendChild(inner);
+        var units = page.Document.CreateElementNS(Namespaces.Svg, "svg");
+        units.SetAttribute("width", "2em");
+        units.SetAttribute("height", "50%");
+        page.Body.AppendChild(units);
+        page.Style();
+
+        Assert.Equal(new LengthPercentageAuto(48, LengthKind.Length), StyledDocument.Of(svg).Width);
+        Assert.Equal(new LengthPercentageAuto(24, LengthKind.Length), StyledDocument.Of(svg).Height);
+        Assert.Equal(LengthKind.Auto, StyledDocument.Of(inner).Width.Kind);
+        Assert.Equal(new LengthPercentageAuto(32, LengthKind.Length), StyledDocument.Of(units).Width);
+        Assert.Equal(new LengthPercentageAuto(50, LengthKind.Percentage), StyledDocument.Of(units).Height);
     }
 
     [Theory]

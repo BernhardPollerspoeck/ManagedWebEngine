@@ -1171,7 +1171,6 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             context.TickScrollAnimations();
         }
 
-        var requested = _needsFrame;
         _needsFrame = false;
         RunRenderingSteps();
         if (_top.Document is null || _unackedFrame is not null)
@@ -1192,19 +1191,24 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             _surface = Services.Paint.CreateSurface(size);
         }
 
-        // A frame asked for only by drawn canvases keeps the last layout: their new pixels go to the image cache under the
-        // same ids, so the last fragments paint them (#1200). A canvas that got (or lost) its id since then is not in those
-        // fragments: then the frame lays out again.
+        // A frame for which no laid-out document is dirty keeps the last layout (#1341): scrolling, requestAnimationFrame
+        // callbacks that change nothing, the frame clock and drawn canvases ask for a frame, not for a layout. Scroll offsets
+        // (of the viewport and of scroll containers) and sticky offsets are applied by the paint phase; a change of viewport or
+        // device pixel ratio lays out again (RenderingPipeline.LayOut). Whoever needs a new layout without changing the DOM
+        // marks the document dirty (Document.MarkLayoutDirty).
+        // Drawn canvases' new pixels go to the image cache under the same ids, so the last fragments paint them (#1200). A
+        // canvas that got (or lost) its id since then is not in those fragments: then the frame lays out again.
         // New video frames are drawn from their surfaces by the compositor: no new layout for them (#1202).
         Media.Sweep();
         Media.TakeNewFrames();
         var idsChanged = Canvases.Flush(_top.Descendants().Select(context => context.Document).OfType<Document>().ToHashSet());
-        var reuseLayout = !requested && !_needsFrame && !idsChanged && !DocumentsNeedUpdate();
+        var reuseLayout = !idsChanged && !DocumentsNeedUpdate();
         LayOut(_top, Viewport, reuseLayout);
         if (RunObservationSteps())
         {
-            // An observer callback changed a document: the frame shows the change.
-            LayOut(_top, Viewport);
+            // An observer callback changed a document: the frame shows the change. The documents it did not change keep the
+            // layout of the pass above.
+            LayOut(_top, Viewport, reuseLayout: true);
         }
 
         if (_top.Document is null || _top.Fragments is null)
@@ -1309,7 +1313,9 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             }
         }
 
-        LayOutDocument(context, reuseLayout);
+        // The parent's fragments hold a copy of each iframe's content: a nested document that shows something else since the
+        // parent's last layout (scrolled, selected, highlighted, laid out or restyled) lays the parent out again (#1341).
+        LayOutDocument(context, reuseLayout && context.Children.All(child => FrameContentOf(child) == child.ContentInParentLayout));
         var resized = false;
         foreach (var child in context.Children)
         {
@@ -1333,7 +1339,15 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         {
             LayOutDocument(context);
         }
+
+        foreach (var child in context.Children)
+        {
+            child.ContentInParentLayout = FrameContentOf(child);
+        }
     }
+
+    private FrameContent? FrameContentOf(BrowsingContext child) =>
+        child.Container is { } iframe && TryGetFrame(iframe, out var content) ? content : null;
 
     private void LayOutDocument(BrowsingContext context, bool reuseLayout = false)
     {
@@ -1457,7 +1471,10 @@ internal sealed partial class Page : IFrameLookup, IDisposable
 
     internal void RequestFrame() => _needsFrame = true;
 
-    /// <summary>How many document layouts a frame skipped because only paint-only values or canvases changed (tests).</summary>
+    /// <summary>
+    /// How many document layouts a frame skipped because no document was dirty, or only paint-only values or canvases changed
+    /// (tests).
+    /// </summary>
     internal int LayoutsSkipped { get; private set; }
 
     // Only documents that are laid out can ask for a frame: the document of an iframe without a content box (display: none,

@@ -16,7 +16,9 @@ internal sealed class CdpPerformance(CdpBrowser browser, CdpTarget target)
     /// <summary>
     /// Performance.getMetrics: Timestamp and the durations in seconds; Documents and Frames are the page's documents (frames
     /// included); JSHeapUsedSize and JSHeapTotalSize are the managed heap of the engine's process (the script engine has no
-    /// heap of its own).
+    /// heap of its own). Not Chrome's, appended after its names: PaintDuration and RasterDuration (cumulative, in seconds, like
+    /// LayoutDuration), FrameCount (frames delivered to the host; Chrome's "Frames" are documents) and CompositedFrameCount
+    /// (those composited from the last display list without the paint phase).
     /// </summary>
     public async Task<JsonObject> GetMetricsAsync()
     {
@@ -38,6 +40,10 @@ internal sealed class CdpPerformance(CdpBrowser browser, CdpTarget target)
             Metric("TaskDuration", counters.TaskMs / 1000.0),
             Metric("JSHeapUsedSize", snapshot.Process.ManagedHeapBytes),
             Metric("JSHeapTotalSize", snapshot.Process.ManagedHeapBytes),
+            Metric("PaintDuration", counters.PaintMs / 1000.0),
+            Metric("RasterDuration", counters.RasterMs / 1000.0),
+            Metric("FrameCount", counters.Frames),
+            Metric("CompositedFrameCount", counters.CompositedFrames),
         };
         return new JsonObject { ["metrics"] = metrics };
     }

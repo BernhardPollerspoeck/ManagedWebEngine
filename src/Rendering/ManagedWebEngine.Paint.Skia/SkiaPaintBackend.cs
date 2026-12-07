@@ -8,13 +8,25 @@ namespace ManagedWebEngine.Paint.Skia;
 /// <summary>
 /// Rasterizes display lists with Skia on the CPU. Typefaces and images are created once per id and cached
 /// for as long as the same <see cref="IPaintResources"/> is passed in. Not thread-safe: one per engine thread.
+/// On a raster surface only what can reach the frame is drawn (#1344): items and whole groups whose bounds miss the
+/// current clip are skipped, and the layers of opacity, filter, blend and mask groups are bounded to their content.
+/// A PDF page draws every item as it is.
 /// </summary>
 public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
 {
     private readonly Dictionary<FontFaceId, SKTypeface?> _typefaces = [];
+    private readonly DisplayListBounds _bounds;
     // Keyed by id and checked against the bitmap: a canvas's id gets a new bitmap whenever its script drew (#1200).
     private readonly Dictionary<ImageId, (Bitmap Bitmap, SKImage Image)> _images = [];
     private IPaintResources? _cachedFor;
+
+    public SkiaPaintBackend() => _bounds = new DisplayListBounds(EmBox);
+
+    /// <summary>Test hook: the items drawn by the last <see cref="Render"/>, groups' masks not counted.</summary>
+    internal int ItemsDrawn { get; private set; }
+
+    /// <summary>Test hook: the layers the last <see cref="Render"/> saved for groups and backdrops.</summary>
+    internal int LayersSaved { get; private set; }
 
     public IRenderSurface CreateSurface(PixelSize size) => new SkiaRenderSurface(size);
 
@@ -46,25 +58,44 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
             }
 
             canvas.Scale(devicePixelRatio);
-            // One entry per open push; a mask entry holds the mask drawn over its group when it is popped.
-            var open = new Stack<PushMask?>();
-            foreach (var item in list.Items)
+            ItemsDrawn = 0;
+            LayersSaved = 0;
+            var items = list.Items;
+            // A PDF page draws as before: everything, layers unbounded.
+            var cull = !skiaSurface.IsDocumentPage;
+            if (cull)
             {
+                _bounds.Measure(items, canvas.TotalMatrix);
+            }
+
+            var clip = canvas.DeviceClipBounds;
+            // One entry per open push; a mask entry holds the mask drawn over its group when it is popped.
+            var open = new Stack<(PushMask? Mask, SKRect? Layer)>();
+            for (var i = 0; i < items.Count; i++)
+            {
+                var item = items[i];
+                if (cull && DisplayListBounds.Misses(_bounds.Bounds(i), clip))
+                {
+                    // An item, or a whole group up to its pop, outside the clip: nothing of it reaches the frame.
+                    i = _bounds.End(i);
+                    continue;
+                }
+
                 switch (item)
                 {
-                    case PushClip clip:
+                    case PushClip pushClip:
                         canvas.Save();
-                        if (IsZero(clip.Radii))
+                        if (IsZero(pushClip.Radii))
                         {
-                            canvas.ClipRect(ToSk(clip.Rect), SKClipOperation.Intersect, true);
+                            canvas.ClipRect(ToSk(pushClip.Rect), SKClipOperation.Intersect, true);
                         }
                         else
                         {
-                            using var rounded = ToRoundRect(clip.Rect, clip.Radii);
+                            using var rounded = ToRoundRect(pushClip.Rect, pushClip.Radii);
                             canvas.ClipRoundRect(rounded, SKClipOperation.Intersect, true);
                         }
 
-                        open.Push(null);
+                        open.Push((null, null));
                         break;
                     case PushPathClip pathClip:
                         canvas.Save();
@@ -73,11 +104,12 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
                             canvas.ClipPath(path, SKClipOperation.Intersect, true);
                         }
 
-                        open.Push(null);
+                        open.Push((null, null));
                         break;
                     case PushMask mask:
-                        canvas.SaveLayer();
-                        open.Push(mask);
+                        var maskLayer = cull ? LayerBounds(canvas, i) : null;
+                        SaveLayer(canvas, maskLayer, null);
+                        open.Push((mask, maskLayer));
                         break;
                     case PushGlyphClip glyphClip:
                         canvas.Save();
@@ -86,58 +118,58 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
                             canvas.ClipPath(path, SKClipOperation.Intersect, true);
                         }
 
-                        open.Push(null);
+                        open.Push((null, null));
                         break;
                     case PushOpacity opacity:
                         using (var layerPaint = new SKPaint { Color = new SKColor(0, 0, 0, ToByte(opacity.Opacity)) })
                         {
-                            canvas.SaveLayer(layerPaint);
+                            SaveLayer(canvas, cull ? LayerBounds(canvas, i) : null, layerPaint);
                         }
 
-                        open.Push(null);
+                        open.Push((null, null));
                         break;
                     case PushFilter filter:
+                        // The layer holds the group's content; Skia grows what it draws by the filter (blur, drop shadow).
                         using (var imageFilter = EffectPainter.Filter(filter.Filters, SKShaderTileMode.Decal))
                         using (var layerPaint = new SKPaint { ImageFilter = imageFilter })
                         {
-                            canvas.SaveLayer(layerPaint);
+                            SaveLayer(canvas, cull ? LayerBounds(canvas, i) : null, layerPaint);
                         }
 
-                        open.Push(null);
+                        open.Push((null, null));
                         break;
                     case PushBlend blend:
                         using (var layerPaint = new SKPaint { BlendMode = EffectPainter.Blend(blend.Mode) })
                         {
-                            canvas.SaveLayer(layerPaint);
+                            SaveLayer(canvas, cull ? LayerBounds(canvas, i) : null, layerPaint);
                         }
 
-                        open.Push(null);
+                        open.Push((null, null));
                         break;
                     case DrawBackdrop backdrop:
                         EffectPainter.DrawBackdrop(canvas, backdrop);
+                        ItemsDrawn++;
+                        LayersSaved++;
                         break;
                     case PushTransform transform:
                         canvas.Save();
-                        var m = transform.Matrix;
-                        var matrix = new SKMatrix(m.A, m.C, m.E, m.B, m.D, m.F, 0, 0, 1);
+                        var matrix = DisplayListBounds.ToSk(transform.Matrix);
                         canvas.Concat(in matrix);
-                        open.Push(null);
+                        open.Push((null, null));
                         break;
                     case PushTransform3D transform3D:
-                        // Flattened to the projective 3x3 matrix: the z row and column dropped (x, y and w stay).
                         canvas.Save();
-                        var p = transform3D.Matrix;
-                        var projective = new SKMatrix(p.M11, p.M21, p.M41, p.M12, p.M22, p.M42, p.M14, p.M24, p.M44);
+                        var projective = DisplayListBounds.ToSk(transform3D.Matrix);
                         canvas.Concat(in projective);
-                        open.Push(null);
+                        open.Push((null, null));
                         break;
                     case PopClip or PopOpacity or PopTransform or PopFilter or PopBlend or PopMask:
                         // A display list is always renderable: a pop without a push is ignored.
                         if (open.TryPop(out var popped))
                         {
-                            if (popped is not null)
+                            if (popped.Mask is not null)
                             {
-                                MaskPainter.Apply(canvas, popped, layer => Draw(canvas, layer, resources));
+                                MaskPainter.Apply(canvas, popped.Mask, popped.Layer, layer => Draw(canvas, layer, resources));
                             }
 
                             canvas.Restore();
@@ -146,7 +178,14 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
                         break;
                     default:
                         Draw(canvas, item, resources);
+                        ItemsDrawn++;
                         break;
+                }
+
+                if (cull && (_bounds.End(i) != i || item is PopClip or PopOpacity or PopTransform or PopFilter or PopBlend or PopMask))
+                {
+                    // A push or pop changed the clip.
+                    clip = canvas.DeviceClipBounds;
                 }
             }
         }
@@ -158,6 +197,56 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
     }
 
     public void Dispose() => ClearCaches();
+
+    /// <summary>
+    /// The local bounds of the layer of the group pushed at <paramref name="index"/>: its content's device bounds mapped back.
+    /// Null (a layer of the whole clip) when the group holds a backdrop, which must read the pixels around it as before.
+    /// </summary>
+    private SKRect? LayerBounds(SKCanvas canvas, int index)
+    {
+        var content = _bounds.Content(index);
+        if (_bounds.HasBackdrop(index) || DisplayListBounds.IsUnbounded(content) || !canvas.TotalMatrix.TryInvert(out var inverse))
+        {
+            return null;
+        }
+
+        return inverse.MapRect(content);
+    }
+
+    private void SaveLayer(SKCanvas canvas, SKRect? bounds, SKPaint? paint)
+    {
+        if (bounds is { } rect)
+        {
+            canvas.SaveLayer(rect, paint);
+        }
+        else if (paint is not null)
+        {
+            canvas.SaveLayer(paint);
+        }
+        else
+        {
+            canvas.SaveLayer();
+        }
+
+        LayersSaved++;
+    }
+
+    /// <summary>
+    /// The extent of a face's glyphs around the pen in em (its bounding box from the font metrics: x min, top, x max,
+    /// bottom), for the bounds of its glyphs; null for a face Skia cannot read.
+    /// </summary>
+    private SKRect? EmBox(FontFaceId id)
+    {
+        if (_cachedFor is null || GetTypeface(id, _cachedFor) is not { } typeface)
+        {
+            return null;
+        }
+
+        const float size = 100;
+        using var font = new SKFont(typeface, size);
+        font.GetFontMetrics(out var metrics);
+        return new SKRect(metrics.XMin / size, metrics.Top / size, metrics.XMax / size, metrics.Bottom / size);
+    }
 
     private void Draw(SKCanvas canvas, DisplayItem item, IPaintResources resources)
     {
@@ -363,6 +452,7 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
 
         _typefaces.Clear();
         _images.Clear();
+        _bounds.Clear();
         _cachedFor = null;
     }
 
