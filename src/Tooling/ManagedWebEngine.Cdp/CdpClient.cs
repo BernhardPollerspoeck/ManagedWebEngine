@@ -612,11 +612,18 @@ internal sealed class CdpClient
         }
     }
 
-    private static PointerInput MouseMessage(CdpTarget target, JsonObject parameters)
+    private static HostMessage MouseMessage(CdpTarget target, JsonObject parameters)
     {
         var type = RequiredString(parameters, "type");
         var x = (float)(Number(parameters, "x") ?? 0) * target.Scale;
         var y = (float)(Number(parameters, "y") ?? 0) * target.Scale;
+        if (type == "mouseWheel")
+        {
+            // CDP's deltas are CSS px; the engine reads Pixel deltas as device px, so they are scaled like x and y.
+            return new WheelInput(target.Page, x, y, (float)(Number(parameters, "deltaX") ?? 0) * target.Scale,
+                (float)(Number(parameters, "deltaY") ?? 0) * target.Scale, WheelDeltaMode.Pixel, ModifiersOf(parameters), Environment.TickCount64);
+        }
+
         var action = type switch
         {
             "mousePressed" => PointerAction.Down,
