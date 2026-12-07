@@ -30,11 +30,6 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
     private DisplayList? _lastList;
     private PaintInputs _lastInputs;
 
-    // The fragment tree whose paint could not be expressed with scroll layers (#1343): the paint phase painted it twice, once
-    // with them and once without. The decision holds across layouts and restyles, so the frames of such a page paint once; a
-    // scroll frame of another fragment tree asks for scroll layers again, the only frame that can profit from them.
-    private WeakReference<FragmentTree>? _unscrollable;
-
     // The last layout, reused when the document is not dirty and only paint-only animated values changed (opacity,
     // transforms, colours of boxes), or nothing at all (#1341), at the same viewport and device pixel ratio.
     private FragmentTree? _lastFragments;
@@ -129,12 +124,6 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
 
         NoteLayerChanges(animated, laidOutAgain);
         document.ClearLayoutDirty();
-        if (_lastDocument != document)
-        {
-            // A new document (a navigation in this browsing context) asks for scroll layers again.
-            _unscrollable = null;
-        }
-
         _lastFragments = fragments;
         _lastDocument = document;
         _lastViewport = viewport;
@@ -325,17 +314,8 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
         {
             _layerIds = new Dictionary<Node, LayerId>(_wantedLayers);
             // The nested documents of a page with iframes are painted into its list with their scroll: no scroll layers.
-            var scrollLayers = allowCompositing && (_unscrollable is not { } unscrollable
-                || (inputs.SameFrameButScrollAs(_lastInputs) && !inputs.SameFrameAs(_lastInputs)
-                    && !(unscrollable.TryGetTarget(out var tree) && ReferenceEquals(tree, fragments))));
             displayList = paintPhase.BuildDisplayList(fragments, new Rect(scroll.X, scroll.Y, viewport.Width, viewport.Height),
-                selection, scrollOffsets, _layerIds, findHighlights, scrollLayers);
-            if (scrollLayers)
-            {
-                // A list the paint phase cannot move has no scroll layers: it fell back to a paint without them.
-                _unscrollable = paintPhase.UpdateScroll(displayList, scroll, scrollOffsets) is null ? new WeakReference<FragmentTree>(fragments) : null;
-            }
-
+                selection, scrollOffsets, _layerIds, findHighlights, scrollLayers: allowCompositing);
             if (highlight is not null)
             {
                 // The inspector's overlay over the highlighted node, on top of the page.

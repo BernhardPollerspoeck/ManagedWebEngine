@@ -5,6 +5,8 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="ManagedWebEngine.Layout.Tests" />
+    <!-- The paint pass count of the scroll layer tests (#1343). -->
+    <InternalsVisibleTo Include="ManagedWebEngine.Core.Tests" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Core\ManagedWebEngine.Dom\ManagedWebEngine.Dom.csproj" />

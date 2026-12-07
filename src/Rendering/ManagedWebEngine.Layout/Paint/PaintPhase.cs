@@ -63,8 +63,21 @@ public sealed class PaintPhase : IPaintPhase
         IReadOnlyDictionary<Node, IReadOnlyList<TextHighlight>>? highlights, bool scrollLayers)
     {
         ArgumentNullException.ThrowIfNull(fragments);
-        if (!scrollLayers || UnscrollableTrees.TryGetValue(fragments, out _))
+        if (!scrollLayers)
         {
+            return Build(fragments, viewportCssPx, selection, scrollOffsets, layers, highlights, backgrounds: true);
+        }
+
+        // The document of the tree (its root's node), so the decision holds over its layouts and restyles.
+        var document = (object?)fragments.Root.Node ?? fragments;
+        var mayFallBack = MayNeedPaintWithoutScrollLayers(fragments.Root, false, false);
+        if (!mayFallBack)
+        {
+            Unscrollable.Remove(document);
+        }
+        else if (Unscrollable.TryGetValue(document, out _))
+        {
+            // The document fell back before and still holds what can make it fall back: painted once, without scroll layers.
             return Build(fragments, viewportCssPx, selection, scrollOffsets, layers, highlights, backgrounds: true);
         }
 
@@ -73,12 +86,75 @@ public sealed class PaintPhase : IPaintPhase
             backgrounds: true, plan);
         if (!plan.Supported)
         {
-            // Something on the page moves against its content when it scrolls: painted as without scroll layers, also next time.
-            UnscrollableTrees.AddOrUpdate(fragments, plan);
+            // Something on the page moves against its content when it scrolls: painted again without scroll layers. This
+            // happens once until a tree of the document comes without anything that can make it fall back.
+            Unscrollable.AddOrUpdate(document, plan);
             return Build(fragments, viewportCssPx, selection, scrollOffsets, layers, highlights, backgrounds: true);
         }
 
         return plan.Apply(list, new Point(viewportCssPx.X, viewportCssPx.Y), scrollOffsets);
+    }
+
+    // The documents whose last paint with scroll layers fell back (#1343).
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, ScrollPlan> Unscrollable = new();
+
+    // True when the paint of the fragment can mark a scroll plan unsupported: a sound over-approximation of every
+    // ScrollPlan.Unsupported in the paint (a cheap walk without painting). A fixed background (any fragment's style), a 3D
+    // rendering context, a float inside a scroll container, a fixed box inside a scroll container, a sticky or a fixed box,
+    // an outline on or inside a scroll container, a fixed or a sticky box, and a nested document.
+    private static bool MayNeedPaintWithoutScrollLayers(Fragment fragment, bool inScroller, bool inFixedOrSticky)
+    {
+        var style = fragment switch
+        {
+            BoxFragment box => box.Style,
+            TextFragment text => text.Style,
+            ImageFragment image => image.Style,
+            MediaFragment media => media.Style,
+            _ => null,
+        };
+        if (fragment is FrameFragment)
+        {
+            return true;
+        }
+
+        if (style is not null)
+        {
+            var fixedOrSticky = style.Position is Position.Fixed or Position.Sticky;
+            if (style.BackgroundLayers.Any(layer => layer.Attachment == BackgroundAttachment.Fixed)
+                || (style.OutlineStyle != OutlineStyle.None && (inScroller || inFixedOrSticky || fixedOrSticky
+                    || fragment is BoxFragment { IsScrollContainer: true })))
+            {
+                return true;
+            }
+
+            if (fragment is BoxFragment box)
+            {
+                if (Transforms.Preserves3D(box) || (style.Float != Float.None && inScroller)
+                    || (style.Position == Position.Fixed && (inScroller || inFixedOrSticky)))
+                {
+                    return true;
+                }
+
+                inScroller |= box.IsScrollContainer;
+                inFixedOrSticky |= fixedOrSticky;
+            }
+        }
+
+        var children = fragment switch
+        {
+            BoxFragment box => box.Children,
+            LineFragment line => line.Children,
+            _ => [],
+        };
+        foreach (var child in children)
+        {
+            if (MayNeedPaintWithoutScrollLayers(child, inScroller, inFixedOrSticky))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public DisplayList? UpdateScroll(DisplayList previous, Point scroll, IReadOnlyDictionary<Node, Point>? scrollOffsets)
@@ -87,11 +163,12 @@ public sealed class PaintPhase : IPaintPhase
         return ScrollPlan.Of(previous)?.Apply(previous, scroll, scrollOffsets);
     }
 
-    // The fragment trees whose paint cannot be expressed with scroll layers (#1343): they are painted without them.
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<FragmentTree, ScrollPlan> UnscrollableTrees = new();
-
     public DisplayList BuildPrintDisplayList(FragmentTree fragments, in Rect viewportCssPx, bool backgrounds) =>
         Build(fragments, viewportCssPx, null, null, null, null, backgrounds);
+
+    /// <summary>How many times this thread painted a fragment tree into a list; a test hook of the scroll layer tests (#1343).</summary>
+    [ThreadStatic]
+    internal static int PaintPasses;
 
     // With a plan (scroll layers, #1343) the viewport must be at scroll position 0 and there must be no scroll offsets: the
     // document is painted unscrolled into the root scroll layer, and every scroll becomes a shift of the plan.
@@ -100,6 +177,7 @@ public sealed class PaintPhase : IPaintPhase
         IReadOnlyDictionary<Node, IReadOnlyList<TextHighlight>>? highlights, bool backgrounds, ScrollPlan? plan = null)
     {
         ArgumentNullException.ThrowIfNull(fragments);
+        PaintPasses++;
         var builder = new Builder(new Rect(0, 0, viewportCssPx.Width, viewportCssPx.Height), selection is { IsCollapsed: false } ? selection : null,
             scrollOffsets, layers is { Count: > 0 } ? layers : null, highlights is { Count: > 0 } ? highlights : null, plan) { PaintBackgrounds = backgrounds };
         var root = fragments.Root;

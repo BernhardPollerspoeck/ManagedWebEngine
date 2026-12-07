@@ -149,52 +149,64 @@ public sealed class ScrollLayerTests
         Assert.Equal(Thumb, Pixel(pixels, x, bottom));
     }
 
-    [Fact]
-    public void A_page_with_a_fixed_background_paints_every_scroll_frame_and_each_frame_once()
+    // Pages whose paint no scroll layer expresses: each with a box (#box) whose height a DOM change sets.
+    public static TheoryData<string> PagesWithoutScrollLayers =>
+    [
+        "<style>body { margin: 0; height: 2000px; background: linear-gradient(red, blue) fixed }</style><div id=box></div>",
+        "<div style='transform-style: preserve-3d; transform: rotateY(20deg)'><div style='transform: translateZ(10px); height: 50px; background: red'></div></div>"
+            + "<div id=box></div><div style='height: 2000px'></div>",
+        "<div style='height: 100px; overflow: auto'><div style='float: left; width: 50px; height: 300px; background: red'></div></div>"
+            + "<div id=box></div><div style='height: 2000px'></div>",
+        "<div style='height: 100px; overflow: auto'><div style='outline: 2px solid blue; height: 300px'></div></div>"
+            + "<div id=box></div><div style='height: 2000px'></div>",
+        "<div style='height: 100px; overflow: auto'><div style='position: fixed; top: 0; width: 50px; height: 50px; background: red'></div>"
+            + "<div style='height: 300px'></div></div><div id=box></div><div style='height: 2000px'></div>",
+    ];
+
+    [Theory]
+    [MemberData(nameof(PagesWithoutScrollLayers))]
+    public void A_page_without_scroll_layers_paints_each_frame_once_also_scroll_frames_with_a_new_layout(string html)
     {
-        var html = "<style>body { margin: 0; height: 2000px; background: linear-gradient(red, blue) fixed }</style><div id=box></div>";
-        var paintPhase = new CountingPaintPhase(new Layout.Paint.PaintPhase());
-        var (document, pipeline, fragments, _) = LayOut(html, paintPhase);
+        var (document, pipeline, fragments, _) = LayOut(html, new Layout.Paint.PaintPhase());
+        using var surface = new SkiaPaintBackend().CreateSurface(new PixelSize(Width, Height));
+        var pixels = new byte[Width * 4 * Height];
+        var box = Descendants(document).OfType<Element>().Single(element => element.GetAttribute("id") == "box");
+
+        // The first paint tries scroll layers and falls back: painted twice, once.
+        Layout.Paint.PaintPhase.PaintPasses = 0;
+        pipeline.PaintFrame(fragments, surface, 1, pixels, Width * 4, default, null, null, null);
+        Assert.Equal(2, Layout.Paint.PaintPhase.PaintPasses);
+
+        // Scroll frames that each bring a new layout (a scroll listener that sets a style) paint once and are not composited.
+        for (var frame = 1; frame <= 3; frame++)
+        {
+            box.SetAttribute("style", $"height: {frame * 10}px");
+            var relaidOut = pipeline.LayOut(document, new Size(Width, Height), 1, []).Fragments;
+            Assert.NotSame(fragments, relaidOut);
+            fragments = relaidOut;
+            Layout.Paint.PaintPhase.PaintPasses = 0;
+            Assert.False(pipeline.PaintFrame(fragments, surface, 1, pixels, Width * 4, new Point(0, frame * 50), null, null, null).Composited);
+            Assert.Equal(1, Layout.Paint.PaintPhase.PaintPasses);
+        }
+    }
+
+    [Fact]
+    public void A_page_whose_fixed_background_goes_away_scrolls_with_scroll_layers_again()
+    {
+        var html = "<style>body { margin: 0; height: 2000px; background: linear-gradient(red, blue) fixed }</style>";
+        var (document, pipeline, fragments, _) = LayOut(html, new Layout.Paint.PaintPhase());
         using var surface = new SkiaPaintBackend().CreateSurface(new PixelSize(Width, Height));
         var pixels = new byte[Width * 4 * Height];
 
-        // The first paint asks for scroll layers and finds the page cannot have them (the paint phase painted twice).
         pipeline.PaintFrame(fragments, surface, 1, pixels, Width * 4, default, null, null, null);
         Assert.False(pipeline.PaintFrame(fragments, surface, 1, pixels, Width * 4, new Point(0, 100), null, null, null).Composited);
-        Assert.Equal([true, false], paintPhase.ScrollLayerRequests);
 
-        // A DOM change lays the page out again: the new fragment tree paints once, without asking for scroll layers.
-        Descendants(document).OfType<Element>().Single(element => element.GetAttribute("id") == "box").SetAttribute("style", "height: 20px");
-        var relaidOut = pipeline.LayOut(document, new Size(Width, Height), 1, []).Fragments;
-        Assert.NotSame(fragments, relaidOut);
-        pipeline.PaintFrame(relaidOut, surface, 1, pixels, Width * 4, new Point(0, 100), null, null, null);
-        // Its first scroll frame asks again, the scroll frames after it do not.
-        Assert.False(pipeline.PaintFrame(relaidOut, surface, 1, pixels, Width * 4, new Point(0, 200), null, null, null).Composited);
-        Assert.False(pipeline.PaintFrame(relaidOut, surface, 1, pixels, Width * 4, new Point(0, 300), null, null, null).Composited);
-        Assert.Equal([true, false, false, true, false], paintPhase.ScrollLayerRequests);
-    }
-
-    // The real paint phase, noting for each display list whether it was asked for scroll layers.
-    private sealed class CountingPaintPhase(IPaintPhase inner) : IPaintPhase
-    {
-        public List<bool> ScrollLayerRequests { get; } = [];
-
-        public DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx, TextRange? selection = null) =>
-            inner.BuildDisplayList(fragments, viewportCssPx, selection);
-
-        public DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx, TextRange? selection,
-            IReadOnlyDictionary<Node, Point>? scrollOffsets, IReadOnlyDictionary<Node, LayerId>? layers,
-            IReadOnlyDictionary<Node, IReadOnlyList<TextHighlight>>? highlights, bool scrollLayers)
-        {
-            ScrollLayerRequests.Add(scrollLayers);
-            return inner.BuildDisplayList(fragments, viewportCssPx, selection, scrollOffsets, layers, highlights, scrollLayers);
-        }
-
-        public DisplayList? UpdateScroll(DisplayList previous, Point scroll, IReadOnlyDictionary<Node, Point>? scrollOffsets) =>
-            inner.UpdateScroll(previous, scroll, scrollOffsets);
-
-        public DisplayList? UpdateLayers(DisplayList previous, IReadOnlyDictionary<LayerId, ComputedStyle> styles) =>
-            inner.UpdateLayers(previous, styles);
+        Descendants(document).OfType<Element>().Single(element => element.LocalName == "body").SetAttribute("style", "background: none");
+        fragments = pipeline.LayOut(document, new Size(Width, Height), 1, []).Fragments;
+        Layout.Paint.PaintPhase.PaintPasses = 0;
+        pipeline.PaintFrame(fragments, surface, 1, pixels, Width * 4, new Point(0, 100), null, null, null);
+        Assert.Equal(1, Layout.Paint.PaintPhase.PaintPasses);
+        Assert.True(pipeline.PaintFrame(fragments, surface, 1, pixels, Width * 4, new Point(0, 200), null, null, null).Composited);
     }
 
     [Fact]
