@@ -41,6 +41,9 @@ internal sealed class CdpTarget
     private JavaScriptDialogRequested? _dialog;
     private string _title = string.Empty;
     private string _loaderId = CdpBrowser.NewId();
+
+    // The Page.lifecycleEvent payloads of the current document, which Page.setLifecycleEventsEnabled sends again (#1359).
+    private readonly List<JsonObject> _lifecycle = [];
     private float _scrollX;
     private float _scrollY;
     private CdpFrame? _frame;
@@ -578,6 +581,7 @@ internal sealed class CdpTarget
                         _lastNode = DocumentNode;
                         _url = committed.Url;
                         _loaderId = _loaders.GetValueOrDefault(committed.Navigation.Value) ?? CdpBrowser.NewId();
+                        _lifecycle.Clear();
                         _scrollX = _scrollY = 0;
                         _firstCurrentFrame = _frameSequence + 1;
                     }
@@ -945,15 +949,21 @@ internal sealed class CdpTarget
 
     private void EmitLifecycle(string name)
     {
-        string loaderId;
+        // Recorded and sent under one lock, so a replay (LifecycleEvents) never misses an event that a session did not get.
         lock (_browser.Gate)
         {
-            loaderId = _loaderId;
+            var lifecycleEvent = new JsonObject { ["frameId"] = Id, ["loaderId"] = _loaderId, ["name"] = name, ["timestamp"] = Timestamp() };
+            _lifecycle.Add(lifecycleEvent);
+            _browser.EmitPageEvent(this, "Page.lifecycleEvent", lifecycleEvent);
         }
-
-        _browser.EmitPageEvent(this, "Page.lifecycleEvent",
-            new JsonObject { ["frameId"] = Id, ["loaderId"] = loaderId, ["name"] = name, ["timestamp"] = Timestamp() });
     }
+
+    /// <summary>
+    /// The lifecycle events the current document has had so far, as Chrome sends them again on Page.setLifecycleEventsEnabled:
+    /// Playwright listens to them only after Page.getFrameTree answered, so a new page's load that came before would be lost
+    /// (#1359). Called under the browser's lock.
+    /// </summary>
+    public IEnumerable<JsonObject> LifecycleEvents() => _lifecycle.Select(e => (JsonObject)e.DeepClone());
 
     private static double Timestamp() => Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
 

@@ -533,7 +533,21 @@ internal sealed class CdpClient
             case "Memory.getDOMCounters":
                 return await target.Performance.GetDomCountersAsync().ConfigureAwait(false);
 
-            case "Page.setLifecycleEventsEnabled" or "Page.setBypassCSP" or "Page.bringToFront"
+            case "Page.setLifecycleEventsEnabled":
+                lock (_browser.Gate)
+                {
+                    if (parameters["enabled"]?.GetValue<bool>() == true && session.PageEnabled)
+                    {
+                        foreach (var lifecycleEvent in target.LifecycleEvents())
+                        {
+                            SendEvent("Page.lifecycleEvent", lifecycleEvent, session.Id);
+                        }
+                    }
+                }
+
+                return [];
+
+            case "Page.setBypassCSP" or "Page.bringToFront"
                 or "Page.setDownloadBehavior" or "Page.setFontFamilies" or "Page.setAdBlockingEnabled" or "Page.disable"
                 or "Target.setAutoAttach" or "Log.enable" or "Log.disable" or "Network.setUserAgentOverride"
                 or "Network.emulateNetworkConditions" or "Network.setBypassServiceWorker"
