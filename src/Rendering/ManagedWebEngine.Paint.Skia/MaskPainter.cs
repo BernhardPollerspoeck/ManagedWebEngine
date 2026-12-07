@@ -40,12 +40,13 @@ internal static class MaskPainter
     /// <summary>
     /// Multiplies the open group (the layer saved for <paramref name="mask"/>) by the mask: the mask layers are drawn into a
     /// layer that is composited onto the group with DstIn, so only the mask's alpha is kept of it. The caller restores the group.
+    /// <paramref name="bounds"/> are the bounds of the group's layer (null for none): the mask's layers need no more.
     /// </summary>
-    public static void Apply(SKCanvas canvas, PushMask mask, Action<DisplayItem> draw)
+    public static void Apply(SKCanvas canvas, PushMask mask, SKRect? bounds, Action<DisplayItem> draw)
     {
         using (var dstIn = new SKPaint { BlendMode = SKBlendMode.DstIn })
         {
-            canvas.SaveLayer(dstIn);
+            SaveLayer(canvas, bounds, dstIn);
         }
 
         for (var i = mask.Layers.Count - 1; i >= 0; i--)
@@ -57,7 +58,7 @@ internal static class MaskPainter
                 BlendMode = i == mask.Layers.Count - 1 ? SKBlendMode.SrcOver : BlendMode(layer.Composite),
                 ColorFilter = layer.Mode == MaskLayerMode.Luminance ? SKColorFilter.CreateLumaColor() : null,
             };
-            canvas.SaveLayer(paint);
+            SaveLayer(canvas, bounds, paint);
             if (layer.Image is not null)
             {
                 draw(layer.Image);
@@ -67,6 +68,18 @@ internal static class MaskPainter
         }
 
         canvas.Restore();
+    }
+
+    private static void SaveLayer(SKCanvas canvas, SKRect? bounds, SKPaint paint)
+    {
+        if (bounds is { } rect)
+        {
+            canvas.SaveLayer(rect, paint);
+        }
+        else
+        {
+            canvas.SaveLayer(paint);
+        }
     }
 
     private static SKBlendMode BlendMode(MaskCompositeMode composite) => composite switch
