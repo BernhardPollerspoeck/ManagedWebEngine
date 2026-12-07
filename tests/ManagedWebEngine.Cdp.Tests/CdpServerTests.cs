@@ -386,6 +386,33 @@ public sealed class CdpServerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Set_lifecycle_events_enabled_sends_the_lifecycle_events_the_current_document_already_had()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var client = await CdpTestClient.ConnectAsync(_server.BrowserWebSocketUrl, ct);
+        var targetId = (await client.SendAsync("Target.createTarget", new JsonObject { ["url"] = "about:blank" }))["targetId"]!.GetValue<string>();
+        var first = (await client.SendAsync("Target.attachToTarget",
+            new JsonObject { ["targetId"] = targetId, ["flatten"] = true }))["sessionId"]!.GetValue<string>();
+        await client.SendAsync("Page.enable", sessionId: first);
+        var loaderId = (await client.SendAsync("Page.navigate", new JsonObject { ["url"] = IndexUrl }, first))["loaderId"]!.GetValue<string>();
+        await client.WaitForLoadAsync(loaderId, first);
+
+        // A session that comes after the load, as Playwright's does for a new page whose about:blank loaded before it listened
+        // (#1359): as in Chrome, enabling the lifecycle events sends the ones the document already had.
+        var second = (await client.SendAsync("Target.attachToTarget",
+            new JsonObject { ["targetId"] = targetId, ["flatten"] = true }))["sessionId"]!.GetValue<string>();
+        await client.SendAsync("Page.enable", sessionId: second);
+        var lifecycle = client.CollectEventsAsync("Page.lifecycleEvent", second);
+        await client.SendAsync("Page.setLifecycleEventsEnabled", new JsonObject { ["enabled"] = true }, second);
+
+        foreach (var name in new[] { "commit", "DOMContentLoaded", "load" })
+        {
+            await lifecycle(e => e["name"]!.GetValue<string>() == name && e["loaderId"]!.GetValue<string>() == loaderId
+                && e["frameId"]!.GetValue<string>() == targetId);
+        }
+    }
+
+    [Fact]
     public async Task Browser_close_completes_the_server()
     {
         var ct = TestContext.Current.CancellationToken;
