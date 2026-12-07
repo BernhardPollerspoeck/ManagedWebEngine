@@ -399,6 +399,27 @@ public sealed class ReplacedSizingTests
     }
 
     [Fact]
+    public void Attribute_hints_size_a_flex_item_and_a_shrink_to_fit_container_as_in_chrome()
+    {
+        // A 512 × 512 image with width="200" height="200" in a 100 px flex container stays 200 × 200 (min-width: auto is the
+        // smaller of the hinted width and the natural one); with width="200" height="100" a float shrinks to 200 px.
+        var page = new LayoutHarness();
+        var flex = page.Add(page.Body, "div", BlockStyle with { Display = new(DisplayOutside.Block, DisplayInside.Flex, false), Width = Px(100) });
+        var item = page.Add(flex, "img", BlockStyle with { Width = Px(200), Height = Px(200), AspectRatio = new AspectRatio(1, true) });
+        var floated = page.Add(page.Body, "div", BlockStyle with { Float = Float.Left });
+        var inFloat = page.Add(floated, "img", BlockStyle with { Width = Px(200), Height = Px(100), AspectRatio = new AspectRatio(2, true) });
+        var id = page.Images.Add(512, 512, new Color(0, 0, 255, 255));
+        page.Images.MapElement(item, id);
+        page.Images.MapElement(inFloat, id);
+
+        var tree = page.Layout();
+
+        Assert.Equal(new Size(200, 200), tree.BoxOf(item).Fragment.Size);
+        Assert.Equal(new Size(200, 100), tree.BoxOf(inFloat).Fragment.Size);
+        Assert.Equal(200, tree.BoxOf(floated).Fragment.Size.Width, 3);
+    }
+
+    [Fact]
     public void Before_the_image_loads_the_attributes_ratio_gives_the_height_and_after_it_the_natural_ratio_wins()
     {
         // width="400" height="300" with width: 100%; height: auto: aspect-ratio: auto 400 / 300 stands in until loaded.
