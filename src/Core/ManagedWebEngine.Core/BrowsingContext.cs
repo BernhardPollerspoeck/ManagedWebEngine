@@ -244,6 +244,13 @@ internal sealed partial class BrowsingContext : IDisposable
     /// <summary>The &lt;iframe&gt; element of a nested context; null for the top-level context.</summary>
     public Element? Container { get; }
 
+    /// <summary>
+    /// The content of this nested context that its parent's last layout holds (its fragments, scroll position, selection and
+    /// find highlights, see <see cref="Page.TryGetFrame"/>): a frame that reuses the parent's layout must not show other
+    /// content (#1341).
+    /// </summary>
+    internal FrameContent? ContentInParentLayout { get; set; }
+
     public int Depth { get; }
 
     public bool IsTop => Parent is null;

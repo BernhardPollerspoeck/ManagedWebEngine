@@ -344,6 +344,9 @@ public sealed class TextSelectionTests
 
         public ValueTask SendAsync(HostMessage message) => _connection.SendAsync(message, TestContext.Current.CancellationToken);
 
+        /// <summary>How many document layouts the page's frames skipped so far (read after <see cref="SyncAsync"/>).</summary>
+        public int LayoutsSkipped => ((InProcessConnection)_connection).Engine!.LayoutsSkipped(Page);
+
         public async Task ClickAsync(float x, float y, long time, Modifiers modifiers = Modifiers.None)
         {
             await SendAsync(new PointerInput(Page, PointerAction.Down, x, y, MouseButton.Left, MouseButtons.Left, modifiers, time));
