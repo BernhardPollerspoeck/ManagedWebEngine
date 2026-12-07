@@ -7,7 +7,8 @@ namespace ManagedWebEngine.Host.Web.Tests;
 /// The test browser's client page itself in Playwright's Chromium (headless) against the web host in process, when it is
 /// installed: a page opens a popup (#1270), the client shows the popup and its page switcher above the page
 /// (screenshots/web-host/page-switcher.png); the split view and the mask indicator of #1276, run through the real buttons,
-/// saved as screenshots (<c>screenshots/web-host/</c>). Without an installed Chromium the tests are skipped.
+/// saved as screenshots (<c>screenshots/web-host/</c>); a scrolled page without a background
+/// shows no trace of the frame before (#1341, client-scrolled.png). Without an installed Chromium the tests are skipped.
 /// </summary>
 public sealed class ClientScreenshotTests
 {
@@ -110,6 +111,56 @@ public sealed class ClientScreenshotTests
             Assert.Empty(errors);
         }
     }
+
+    [Fact]
+    public async Task A_scrolled_page_without_a_background_shows_no_trace_of_the_previous_frame()
+    {
+        await using var server = await WebHostServer.StartAsync(new WebHostOptions { Port = 0 }, TestContext.Current.CancellationToken);
+        using var playwright = await Playwright.CreateAsync();
+        IBrowser browser;
+        try
+        {
+            browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = true });
+        }
+        catch (PlaywrightException exception)
+        {
+            Assert.Skip("Playwright's Chromium is not installed: " + exception.Message.Split('\n')[0].Trim());
+            return;
+        }
+
+        await using (browser)
+        {
+            var page = await browser.NewPageAsync(new BrowserNewPageOptions
+            {
+                ViewportSize = new ViewportSize { Width = 1280, Height = 800 },
+                DeviceScaleFactor = 1,
+            });
+            await page.GotoAsync(server.Url);
+            await page.WaitForFunctionAsync(StartPageCommitted);
+            await page.FillAsync("#address", new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "no-background.html")).AbsoluteUri);
+            await page.PressAsync("#address", "Enter");
+            await page.WaitForFunctionAsync(TopRightColumn, "some");
+
+            // The engine's frames are transparent where the page paints nothing: after the wheel the word at the top right
+            // is gone from the canvas, not drawn over by the next frame (#1341).
+            await page.Mouse.MoveAsync(300, 400);
+            await page.Mouse.WheelAsync(0, 600);
+            await page.WaitForFunctionAsync(TopRightColumn, "none");
+            Save("client-scrolled.png", await page.ScreenshotAsync());
+        }
+    }
+
+    // Whether the canvas's top right column (where the page's big word is before scrolling) has "some" or "none" drawn pixels.
+    private const string TopRightColumn = """
+        wanted => {
+          const canvas = document.getElementById('page');
+          if (canvas.width < 1000 || canvas.height < 120) return false;
+          const data = canvas.getContext('2d').getImageData(620, 0, 380, 120).data;
+          let drawn = false;
+          for (let i = 3; i < data.length; i += 4) if (data[i] > 0) { drawn = true; break; }
+          return drawn === (wanted === 'some');
+        }
+        """;
 
     private static bool ReloadedUnmasked(LocalHttpServer http, int from)
     {

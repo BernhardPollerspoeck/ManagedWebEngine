@@ -139,7 +139,11 @@
     }
     target.style.width = header.width / dpr + 'px';
     target.style.height = header.height / dpr + 'px';
-    (test ? testContext : context).drawImage(image, 0, 0);
+    // A frame is transparent where the page paints no background: clear the last one, so the canvas's white shows there
+    // instead of the previous frame (or the previous page).
+    const target2d = test ? testContext : context;
+    target2d.clearRect(0, 0, target.width, target.height);
+    target2d.drawImage(image, 0, 0);
     image.close();
   }
 
