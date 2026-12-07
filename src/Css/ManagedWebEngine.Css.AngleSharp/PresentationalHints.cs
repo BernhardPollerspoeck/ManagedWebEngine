@@ -7,10 +7,13 @@ namespace ManagedWebEngine.Css.AngleSharp;
 
 /// <summary>
 /// The presentational hints of HTML attributes (HTML standard, Rendering section 15): bgcolor, align, valign, the table
-/// attributes, &lt;font&gt;, hr, body, img and list attributes. The hints are written as CSS declarations and parsed by the
-/// CSS parser; the cascade treats them as author declarations with specificity 0 before every author sheet.
-/// Not mapped: frames, marquee, form controls, ol reversed and li value (list numbering does not support them),
-/// vlink and alink (:visited and :active never match).
+/// attributes, &lt;font&gt;, hr, body, img and list attributes, and the width and height attributes of embedded content
+/// (img, video, input type=image, embed, object, iframe; 15.4.3), with aspect-ratio: auto w / h for img, video and input
+/// type=image. The width and height attributes of an outer &lt;svg&gt; map to width and height as SVG presentation
+/// attributes. The hints are written as CSS declarations and parsed by the CSS parser; the cascade treats them as author
+/// declarations with specificity 0 before every author sheet, so any author width, height or aspect-ratio wins.
+/// Not mapped: frames, marquee, form controls, vlink and alink (:visited and :active never match), and the width and
+/// height of a picture's source element (the style engine does not know which source the img took).
 /// </summary>
 internal static class PresentationalHints
 {
@@ -34,6 +37,14 @@ internal static class PresentationalHints
                 {
                     css.Append(name).Append(':').Append(value).Append(';');
                 }
+            }
+
+            // An outer <svg>'s width and height are presentation attributes for the CSS width and height (SVG 2 §8.2, as in
+            // Chrome), so author CSS wins over them; a plain number is in px.
+            if (element.IsOuterSvg)
+            {
+                SvgDimension(css, "width", element.GetAttribute("width"));
+                SvgDimension(css, "height", element.GetAttribute("height"));
             }
         }
 
@@ -98,6 +109,16 @@ internal static class PresentationalHints
                 break;
             case "img":
                 Image(element, css);
+                EmbeddedDimensions(element, css, aspectRatio: true);
+                break;
+            case "video":
+                EmbeddedDimensions(element, css, aspectRatio: true);
+                break;
+            case "input" when string.Equals(element.GetAttribute("type"), "image", StringComparison.OrdinalIgnoreCase):
+                EmbeddedDimensions(element, css, aspectRatio: true);
+                break;
+            case "embed" or "object":
+                EmbeddedDimensions(element, css, aspectRatio: false);
                 break;
             case "hr":
                 Rule(element, css);
@@ -465,6 +486,38 @@ internal static class PresentationalHints
         {
             css.Append("margin-top: ").Append(vspace.Css).Append("; margin-bottom: ").Append(vspace.Css).Append(';');
         }
+    }
+
+    // HTML rendering 15.4.3: width and height map to the dimension properties; when both are non-percentage dimensions they
+    // also map to aspect-ratio: auto w / h (img, video, input type=image), so the box keeps that ratio until the natural
+    // ratio is known. A degenerate ratio (a zero) behaves as auto and is left out.
+    private static void EmbeddedDimensions(Element element, StringBuilder css, bool aspectRatio)
+    {
+        var width = element.GetAttribute("width");
+        var height = element.GetAttribute("height");
+        Dimension(css, "width", width, ignoreZero: false);
+        Dimension(css, "height", height, ignoreZero: false);
+        if (aspectRatio
+            && ParseDimension(width) is { Percentage: false, Value: > 0 } w
+            && ParseDimension(height) is { Percentage: false, Value: > 0 } h)
+        {
+            css.Append("aspect-ratio: auto ").Append(w.Value.ToString(CultureInfo.InvariantCulture)).Append(" / ")
+                .Append(h.Value.ToString(CultureInfo.InvariantCulture)).Append(';');
+        }
+    }
+
+    // A width or height presentation attribute of an outer <svg>: a number is in px, a length or percentage is taken as it is;
+    // a value that could end the declaration is ignored, and one the CSS parser rejects drops out there.
+    private static void SvgDimension(StringBuilder css, string property, string? value)
+    {
+        var text = value?.Trim();
+        if (string.IsNullOrEmpty(text) || text.AsSpan().IndexOfAny(";{}!") >= 0)
+        {
+            return;
+        }
+
+        css.Append(property).Append(':')
+            .Append(float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ? Px(number) : text).Append(';');
     }
 
     private static void Rule(Element rule, StringBuilder css)

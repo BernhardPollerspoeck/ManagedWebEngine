@@ -220,6 +220,53 @@ public sealed class ReplacedSizingTests
     }
 
     [Fact]
+    public void A_canvas_keeps_its_bitmap_ratio_when_css_sets_only_its_width()
+    {
+        // The attributes are the canvas's natural size (no hint): width: 240px makes it 240 × 80, as in Chrome.
+        var page = new LayoutHarness();
+        var canvas = page.Add(page.Body, "canvas", BlockStyle with { Width = Px(240) });
+        canvas.SetAttribute("width", "120");
+        canvas.SetAttribute("height", "40");
+
+        Assert.Equal(new Size(240, 80), page.Layout().BoxOf(canvas).Fragment.Size);
+    }
+
+    [Fact]
+    public void A_video_is_sized_by_its_attribute_hints_and_an_author_height_auto_follows_their_ratio()
+    {
+        // width="320" height="180": the hints width: 320px; height: 180px; aspect-ratio: auto 320 / 180. Without a poster or
+        // a frame there is no natural size, so the hint ratio gives the height when the author sets width: 160px; height: auto.
+        var page = new LayoutHarness();
+        var ratio = new AspectRatio(320f / 180f, true);
+        var hinted = page.Add(page.Body, "video", BlockStyle with { Width = Px(320), Height = Px(180), AspectRatio = ratio });
+        var styled = page.Add(page.Body, "video", BlockStyle with { Width = Px(160), AspectRatio = ratio });
+        foreach (var video in new[] { hinted, styled })
+        {
+            video.SetAttribute("width", "320");
+            video.SetAttribute("height", "180");
+        }
+
+        var layout = page.Layout();
+
+        Assert.Equal(new Size(320, 180), layout.BoxOf(hinted).Fragment.Size);
+        Assert.Equal(new Size(160, 90), layout.BoxOf(styled).Fragment.Size);
+    }
+
+    [Fact]
+    public void An_outer_svg_takes_an_authors_width_and_the_height_of_its_attribute()
+    {
+        // <svg width=24 height=24 style="width:48px">: the presentation attributes give height: 24px, the author width: 48px.
+        var page = new LayoutHarness();
+        var svg = page.Document.CreateElementNS(Dom.Namespaces.Svg, "svg");
+        svg.SetAttribute("width", "24");
+        svg.SetAttribute("height", "24");
+        svg.StyleData = new ElementStyle(BlockStyle with { Width = Px(48), Height = Px(24) });
+        page.Body.AppendChild(svg);
+
+        Assert.Equal(new Size(48, 24), page.Layout().BoxOf(svg).Fragment.Size);
+    }
+
+    [Fact]
     public void A_video_is_replaced_with_its_poster_size_or_300_by_150_and_never_renders_its_children()
     {
         var page = new LayoutHarness();
@@ -295,22 +342,77 @@ public sealed class ReplacedSizingTests
     }
 
     [Fact]
-    public void Width_and_height_attributes_size_the_image_when_css_is_auto()
+    public void Layout_does_not_read_the_width_and_height_attributes()
     {
+        // The attributes reach layout only as presentational hints of the cascade (#1340); this style has none.
         var (page, img) = Image(BlockStyle);
-        img.SetAttribute("width", "50");
-
-        Assert.Equal(new Size(50, 25), page.Layout().BoxOf(img).Fragment.Size);
-    }
-
-    [Fact]
-    public void Css_width_wins_over_the_attribute()
-    {
-        var (page, img) = Image(BlockStyle with { Width = Px(80) });
         img.SetAttribute("width", "50");
         img.SetAttribute("height", "10");
 
-        Assert.Equal(new Size(80, 10), page.Layout().BoxOf(img).Fragment.Size);
+        Assert.Equal(new Size(200, 100), page.Layout().BoxOf(img).Fragment.Size);
+    }
+
+    [Fact]
+    public void Width_and_height_hints_size_the_image_without_author_css()
+    {
+        // width="50" height="10": the hints width: 50px; height: 10px; aspect-ratio: auto 50 / 10.
+        var (page, img) = Image(BlockStyle with { Width = Px(50), Height = Px(10), AspectRatio = new AspectRatio(5, true) });
+        var widthOnly = page.Add(page.Body, "img", BlockStyle with { Width = Px(50) });
+        page.Images.MapElement(widthOnly, page.Images.Add(200, 100, new Color(0, 0, 255, 255)));
+        var percent = page.Add(page.Body, "img", BlockStyle with { Width = Percent(50) });
+        page.Images.MapElement(percent, page.Images.Add(200, 100, new Color(0, 0, 255, 255)));
+
+        var tree = page.Layout(400, 300);
+
+        Assert.Equal(new Size(50, 10), tree.BoxOf(img).Fragment.Size);
+        Assert.Equal(new Size(50, 25), tree.BoxOf(widthOnly).Fragment.Size);
+        Assert.Equal(new Size(200, 100), tree.BoxOf(percent).Fragment.Size);
+    }
+
+    [Theory]
+    // The cases of #1340, a 512 × 512 image with width="512" height="512" (or none) in a 250 px wide box; height: auto wins
+    // over the height hint, so the height follows the width through the ratio.
+    [InlineData("A", 100, 176, true, 176, 176)]
+    [InlineData("B", 100, 176, false, 176, 176)]
+    [InlineData("C", 0, 0, true, 176, 176)]
+    [InlineData("D", 100, 0, true, 250, 250)]
+    public void Author_height_auto_keeps_the_ratio_whatever_the_attributes(string name, float percentWidth, float maxWidth, bool attributes, float width, float height)
+    {
+        var style = BlockStyle with
+        {
+            Width = percentWidth > 0 ? Percent(percentWidth) : Px(176),
+            MaxWidth = maxWidth > 0 ? new MaxSize(maxWidth, LengthKind.Length) : new MaxSize(0, LengthKind.None),
+            AspectRatio = attributes ? new AspectRatio(1, true) : default,
+        };
+        var page = new LayoutHarness();
+        var box = page.Add(page.Body, "div", BlockStyle with { Width = Px(250) });
+        var img = page.Add(box, "img", style);
+        if (attributes)
+        {
+            img.SetAttribute("width", "512");
+            img.SetAttribute("height", "512");
+        }
+
+        page.Images.MapElement(img, page.Images.Add(512, 512, new Color(0, 0, 255, 255)));
+
+        Assert.True(new Size(width, height) == page.Layout().BoxOf(img).Fragment.Size, name);
+    }
+
+    [Fact]
+    public void Before_the_image_loads_the_attributes_ratio_gives_the_height_and_after_it_the_natural_ratio_wins()
+    {
+        // width="400" height="300" with width: 100%; height: auto: aspect-ratio: auto 400 / 300 stands in until loaded.
+        var style = BlockStyle with { Width = Percent(100), AspectRatio = new AspectRatio(400f / 300f, true) };
+        var page = new LayoutHarness();
+        var box = page.Add(page.Body, "div", BlockStyle with { Width = Px(250) });
+        var pending = page.Add(box, "img", style);
+        var loaded = page.Add(box, "img", style);
+        page.Images.MapElement(loaded, page.Images.Add(200, 100, new Color(0, 0, 255, 255)));
+
+        var tree = page.Layout();
+
+        Assert.Equal(new Size(250, 187.5f), tree.BoxOf(pending).Fragment.Size);
+        Assert.Equal(new Size(250, 125), tree.BoxOf(loaded).Fragment.Size);
     }
 
     [Fact]
@@ -325,7 +427,8 @@ public sealed class ReplacedSizingTests
     public void Missing_image_uses_its_attribute_size_or_300_by_150_and_has_no_image_fragment()
     {
         var (page, img) = Image(BlockStyle, 0, 0);
-        var sized = page.Add(page.Body, "img", BlockStyle);
+        // width="40" height="30" as their hints.
+        var sized = page.Add(page.Body, "img", BlockStyle with { Width = Px(40), Height = Px(30), AspectRatio = new AspectRatio(40f / 30f, true) });
         sized.SetAttribute("width", "40");
         sized.SetAttribute("height", "30");
 
