@@ -256,6 +256,40 @@ public abstract class CompositorContract
         Assert.Equal(new Rect(10, 5, 20, 20), hole.Rect);
     }
 
+    [Fact]
+    public void A_scroll_layer_draws_its_items_moved_back_by_its_offset_and_the_holes_follow_it()
+    {
+        // The page's scroll layer (scrolled by 5) holds a scroll container's clip and layer (scrolled by -3, 8), as the paint
+        // phase emits them (#1343).
+        var surfaces = new Surfaces { [new SurfaceId(5)] = Solid(2, 2, Red) };
+        DisplayItem[] content = [new FillRect(new Rect(0, 20, 10, 10), Blue), new DrawSurface(new SurfaceId(5), new Rect(20, 20, 10, 30)) { Protected = true }];
+        var list = new DisplayList([new DrawLayer(new LayerId(-1))], new Size(40, 40))
+        {
+            Layers =
+            [
+                new CompositorLayer(new LayerId(-1), [new PushClip(new Rect(0, 10, 40, 20), default), new DrawLayer(new LayerId(-2)), new PopClip()])
+                {
+                    ScrollOffset = new Point(0, 5),
+                },
+                new CompositorLayer(new LayerId(-2), content) { ScrollOffset = new Point(-3, 8) },
+            ],
+        };
+
+        var (pixels, frame) = Composite(new PixelSize(40, 40), 1, list, surfaces);
+
+        DisplayItem[] inline =
+        [
+            new PushTransform(Matrix2D.Translation(0, -5)), new PushClip(new Rect(0, 10, 40, 20), default),
+            new PushTransform(Matrix2D.Translation(3, -8)), content[0], new PopTransform(), new PopClip(), new PopTransform(),
+        ];
+        Assert.Equal(RenderDirectly(new PixelSize(40, 40), inline), pixels);
+        Assert.Equal((byte[])[255, 0, 0, 255], Pixel(pixels, 40, 5, 10));
+        Assert.Equal((byte[])[0, 0, 0, 0], Pixel(pixels, 40, 5, 20));
+        // The surface at (23, 7) after both offsets, cut by the container's clip (5 to 25 in the viewport).
+        var hole = Assert.Single(frame.Holes);
+        Assert.Equal(new Rect(23, 7, 10, 18), hole.Rect);
+    }
+
     private (byte[] Pixels, CompositedFrame Frame) Composite(PixelSize size, float devicePixelRatio, DisplayList list,
         ISurfaceProvider? surfaces = null)
     {
