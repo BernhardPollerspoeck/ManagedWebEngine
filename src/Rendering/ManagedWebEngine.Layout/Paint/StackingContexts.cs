@@ -42,6 +42,15 @@ internal sealed record StackingEntry(BoxFragment Box, Point Position, PushClip[]
     public Node? BackdropOf { get; init; }
 
     public int ZIndex => TopLayer ? int.MaxValue : IsStackingContext ? Box.Style.ZIndex ?? 0 : 0;
+
+    /// <summary>
+    /// With scroll layers (#1343): <see cref="Clips"/> interleaved with the keys (int) of the shifts of the
+    /// <see cref="ScrollPlan"/> that move the box inside its stacking context, in the order the paint pushes them.
+    /// </summary>
+    public object[] Steps { get; init; } = [];
+
+    /// <summary>With scroll layers: the shifts that move <see cref="View"/>.</summary>
+    public int[] ViewChain { get; init; } = [];
 }
 
 /// <summary>
@@ -116,15 +125,36 @@ internal static class StackingContexts
     /// context (<paramref name="scroll"/> null) fixed boxes are treated like absolute ones. A sticky box is moved by its
     /// sticky offset (<see cref="StickyPosition"/>) against <paramref name="view"/>, the scrollport of the nearest scroll
     /// container around the context (the viewport at the root), or against a scroll container in between.
+    /// With a <paramref name="plan"/> (scroll layers, #1343) the positions are painted with every scroll at zero: the scroll
+    /// containers and sticky boxes the walk passes become shifts of the plan in each entry's <see cref="StackingEntry.Steps"/>;
+    /// <paramref name="chain"/> are the shifts of the context, <paramref name="viewChain"/> those of <paramref name="view"/>.
     /// </summary>
     public static StackingLayers Collect(BoxFragment context, Point position, Decoration[] decorations, Point? scroll,
-        IReadOnlyDictionary<Node, Point>? offsets, Rect view)
+        IReadOnlyDictionary<Node, Point>? offsets, Rect view, ScrollPlan? plan = null, int[]? chain = null, int[]? viewChain = null)
     {
         var entries = new List<StackingEntry>();
         var clips = new List<PushClip>();
+        var steps = new List<object>();
         if (PaintPhase.OverflowClip(context, position) is { } clip)
         {
             clips.Add(clip);
+            steps.Add(clip);
+        }
+
+        var scrolls = new Scrolls(plan, chain ?? [], viewChain ?? [], []);
+        if (plan is not null)
+        {
+            var contextChain = chain ?? [];
+            if (context.IsScrollContainer)
+            {
+                steps.Add(plan.Container(context));
+            }
+
+            scrolls = scrolls with
+            {
+                ViewChain = context.IsScrollContainer ? contextChain : scrolls.ViewChain,
+                BlockChain = ScrollPlan.Chain(contextChain, steps),
+            };
         }
 
         // A transformed context is the containing block of its absolute and fixed descendants.
@@ -136,7 +166,7 @@ internal static class StackingContexts
 
         var containingBlockClips = context.Style.Position != Position.Static || transformed ? clips.Count : 0;
         Walk(context.Children, ParentOf(context), Scrolled(context, position, offsets), clips, containingBlockClips, scroll,
-            decorations, entries, offsets, ViewOf(context, position, view), ContentBlock(context, position, offsets));
+            decorations, entries, offsets, ViewOf(context, position, view), ContentBlock(context, position, offsets), steps, scrolls);
         return new StackingLayers(
             [.. entries.Where(e => e.ZIndex < 0).OrderBy(e => e.ZIndex)],
             [.. entries.Where(e => e.ZIndex == 0)],
@@ -200,29 +230,75 @@ internal static class StackingContexts
 
     internal static Rect BorderBox(BoxFragment box, Point position) => new(position.X, position.Y, box.Size.Width, box.Size.Height);
 
+    /// <summary>
+    /// The scroll layers' state of a walk (#1343): the plan (null without scroll layers), the shifts of the stacking context,
+    /// and those of the view and of the containing block of the sticky boxes.
+    /// </summary>
+    private sealed record Scrolls(ScrollPlan? Plan, int[] Chain, int[] ViewChain, int[] BlockChain);
+
+    // The steps of an absolutely positioned box: the first clips (those at and above its containing block) and every shift.
+    private static List<object> Trim(List<object> steps, int clipCount)
+    {
+        var result = new List<object>(steps.Count);
+        var clips = 0;
+        foreach (var step in steps)
+        {
+            if (step is int || clips++ < clipCount)
+            {
+                result.Add(step);
+            }
+        }
+
+        return result;
+    }
+
     private static void Walk(IReadOnlyList<Fragment> children, BoxFragment? parent, Point origin, List<PushClip> clips,
         int containingBlockClips, Point? scroll, Decoration[] decorations, List<StackingEntry> entries,
-        IReadOnlyDictionary<Node, Point>? offsets, Rect view, Rect block)
+        IReadOnlyDictionary<Node, Point>? offsets, Rect view, Rect block, List<object> steps, Scrolls scrolls)
     {
+        var plan = scrolls.Plan;
         foreach (var child in children)
         {
             switch (child)
             {
                 case LineFragment line:
                     Walk(line.Children, null, Add(origin, line.Offset), clips, containingBlockClips, scroll, decorations, entries, offsets,
-                        view, block);
+                        view, block, steps, scrolls);
                     break;
                 case BoxFragment box:
                     var position = Add(origin, box.Offset);
+                    var stepCount = steps.Count;
                     if (box.Style.Position == Position.Sticky)
                     {
-                        position = Add(position, StickyPosition.Offset(box.Style,
-                            new Rect(position.X, position.Y, box.Size.Width, box.Size.Height), block, view));
+                        var borderBox = new Rect(position.X, position.Y, box.Size.Width, box.Size.Height);
+                        if (plan is null)
+                        {
+                            position = Add(position, StickyPosition.Offset(box.Style, borderBox, block, view));
+                        }
+                        else
+                        {
+                            // Scroll layers: the sticky offset is the shift of a layer, recomputed for each scroll.
+                            steps.Add(plan.Sticky(box.Style, borderBox, block, view, ScrollPlan.Chain(scrolls.Chain, steps), scrolls.BlockChain,
+                                scrolls.ViewChain));
+                        }
                     }
 
                     var kind = Classify(box, parent);
                     var boxScroll = scroll;
                     var boxDecorations = decorations;
+
+                    // The steps that move the box itself (and its content, before its own clip and scroll).
+                    var boxSteps = steps;
+                    if (plan is not null)
+                    {
+                        boxSteps = box.Style.Position switch
+                        {
+                            Position.Fixed when scroll is not null => plan.FixedSteps(scrolls.Chain, steps),
+                            Position.Absolute or Position.Fixed => Trim(steps, containingBlockClips),
+                            _ => steps,
+                        };
+                    }
+
                     if (kind is StackingKind.StackingContext or StackingKind.Positioned)
                     {
                         PushClip[] boxClips;
@@ -251,11 +327,14 @@ internal static class StackingContexts
                             BackdropOf = topLayer && box.Box is { } anonymous && BoxTreeBuilder.Backdrops.TryGetValue(anonymous, out var owner)
                                 ? owner
                                 : null,
+                            Steps = plan is null ? [] : [.. boxSteps],
+                            ViewChain = scrolls.ViewChain,
                         });
                     }
 
                     if (kind == StackingKind.StackingContext)
                     {
+                        steps.RemoveRange(stepCount, steps.Count - stepCount);
                         break;
                     }
 
@@ -271,20 +350,45 @@ internal static class StackingContexts
                         _ => clips,
                     };
                     var clipCount = innerClips.Count;
+                    var innerStepCount = boxSteps.Count;
+                    var innerScrolls = scrolls;
                     var clip = PaintPhase.OverflowClip(box, position);
                     if (clip is not null)
                     {
                         innerClips.Add(clip);
                     }
 
+                    if (plan is not null)
+                    {
+                        var boxChain = ScrollPlan.Chain(scrolls.Chain, boxSteps);
+                        if (clip is not null)
+                        {
+                            boxSteps.Add(clip);
+                        }
+
+                        if (box.IsScrollContainer)
+                        {
+                            boxSteps.Add(plan.Container(box));
+                        }
+
+                        innerScrolls = scrolls with
+                        {
+                            ViewChain = box.IsScrollContainer ? boxChain : scrolls.ViewChain,
+                            BlockChain = ContainsBlocks(box) ? ScrollPlan.Chain(scrolls.Chain, boxSteps) : scrolls.BlockChain,
+                        };
+                    }
+
                     var innerContainingBlockClips = box.Style.Position != Position.Static ? innerClips.Count : containingBlockClips;
                     Walk(box.Children, ParentOf(box), Scrolled(box, position, offsets), innerClips, innerContainingBlockClips, boxScroll, inner,
-                        entries, offsets, ViewOf(box, position, view), ContainsBlocks(box) ? ContentBlock(box, position, offsets) : block);
+                        entries, offsets, ViewOf(box, position, view), ContainsBlocks(box) ? ContentBlock(box, position, offsets) : block,
+                        boxSteps, innerScrolls);
                     if (clip is not null)
                     {
                         innerClips.RemoveAt(clipCount);
                     }
 
+                    boxSteps.RemoveRange(innerStepCount, boxSteps.Count - innerStepCount);
+                    steps.RemoveRange(stepCount, steps.Count - stepCount);
                     break;
             }
         }

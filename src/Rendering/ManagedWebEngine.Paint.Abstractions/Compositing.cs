@@ -27,7 +27,7 @@ public sealed record DrawSurface(SurfaceId Surface, Rect Destination) : DisplayI
 
 /// <summary>
 /// A layer of a frame: its own items (in the coordinates of the items around its <see cref="DrawLayer"/>) and its properties.
-/// The compositor draws it as <see cref="Clip"/>, then <see cref="Transform"/> (or <see cref="Transform3D"/>), then <see cref="Backdrop"/>, then
+/// The compositor draws it as <see cref="Clip"/>, then <see cref="ScrollOffset"/>, then <see cref="Transform"/> (or <see cref="Transform3D"/>), then <see cref="Backdrop"/>, then
 /// <see cref="BlendMode"/>, <see cref="Opacity"/> and <see cref="Filter"/> around its items; a property change needs no
 /// new paint of the items.
 /// </summary>
@@ -50,6 +50,13 @@ public sealed record CompositorLayer(LayerId Id, IReadOnlyList<DisplayItem> Item
 
     /// <summary>Null: not clipped by a clip of its own (the clips around its <see cref="DrawLayer"/> still apply).</summary>
     public Rect? Clip { get; init; }
+
+    /// <summary>
+    /// A scroll layer (#1343): its items are drawn moved back by this offset (a translation by its negation), so a scroll
+    /// needs no new paint of them. The paint phase puts the scrolled content of the page and of each scroll container into
+    /// such layers, and fixed boxes, sticky boxes and scrollbar thumbs, whose offsets follow the scroll, too. Zero: not moved.
+    /// </summary>
+    public Point ScrollOffset { get; init; }
 
     /// <summary>Empty: not filtered; otherwise the layer's items are grouped and drawn through these operations (#1238).</summary>
     public IReadOnlyList<FilterOperation> Filter { get; init; } = [];

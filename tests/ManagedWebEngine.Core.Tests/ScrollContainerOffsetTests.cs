@@ -97,7 +97,7 @@ public sealed class ScrollContainerOffsetTests
     {
         private DisplayList? _last;
 
-        public Rect Fill(Color color) => _last!.Items.OfType<FillRect>().Single(f => f.Color == color).Rect;
+        public Rect Fill(Color color) => FixedPositionScrollTests.DrawnFill(_last!, color);
 
         public IRenderSurface CreateSurface(PixelSize size) => throw new NotSupportedException();
 
