@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sizing: width and height attributes of img with height: auto</title>
+<style>
+  body { margin: 16px; font-family: sans-serif; font-size: 13px; }
+  .row { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+  .box { width: 250px; background: #e8e8e8; }
+  .box p { margin: 0 0 4px; }
+  img { display: block; }
+  .a, .b { width: 100%; max-width: 176px; height: auto; }
+  .d, .pending { width: 100%; height: auto; }
+  .pending { background: #9c9; }
+</style>
+</head>
+<body>
+<p>A 512 &times; 512 image with width="512" height="512" in 250px wide boxes; the author's height: auto wins over the attribute.</p>
+<div class="row">
+  <div class="box"><p>A: attributes, width: 100%; max-width: 176px; height: auto &rarr; 176 &times; 176</p>
+    <img class="a" src="checker-512x512.png" width="512" height="512" alt=""></div>
+  <div class="box"><p>B: no attributes, same style &rarr; 176 &times; 176</p>
+    <img class="b" src="checker-512x512.png" alt=""></div>
+  <div class="box"><p>C: attributes, inline width: 176px; height: auto &rarr; 176 &times; 176</p>
+    <img src="checker-512x512.png" width="512" height="512" style="width: 176px; height: auto" alt=""></div>
+  <div class="box"><p>D: attributes, width: 100%; height: auto &rarr; 250 &times; 250</p>
+    <img class="d" src="checker-512x512.png" width="512" height="512" alt=""></div>
+  <div class="box"><p>No image yet (no src): the attributes' ratio 4:3, width: 100%; height: auto &rarr; 250 &times; 187.5</p>
+    <img class="pending" width="400" height="300" alt=""></div>
+</div>
+</body>
+</html>
