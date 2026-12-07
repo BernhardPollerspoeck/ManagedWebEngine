@@ -31,6 +31,7 @@ public class ScrollFrameBenchmarks
     private IAsyncEnumerator<EngineMessage> _messages = null!;
     private long _request;
     private float _scroll;
+    private PerformanceCounters _loaded;
 
     public static IEnumerable<string> CaseNames => Cases.Keys;
 
@@ -49,6 +50,8 @@ public class ScrollFrameBenchmarks
         while (await NextAsync() is not LoadStateChanged { State: LoadState.Complete })
         {
         }
+
+        _loaded = await CountersAsync();
     }
 
     [GlobalCleanup]
@@ -78,8 +81,20 @@ public class ScrollFrameBenchmarks
         }
     }
 
-    // Paint and raster time per frame over the whole run (warm-up included), from the page's performance counters (#1343).
+    // Paint and raster time per frame of the steps (the load's frames left out), from the page's performance counters (#1343).
     private async Task PrintFrameCosts()
+    {
+        var now = await CountersAsync();
+        var frames = now.Frames - _loaded.Frames;
+        var composited = now.CompositedFrames - _loaded.CompositedFrames;
+        var paint = now.PaintMs - _loaded.PaintMs;
+        var raster = now.RasterMs - _loaded.RasterMs;
+        Console.WriteLine($"// Frame costs [{Case}]: {frames} frames, {composited} composited, " +
+            $"paint {paint / Math.Max(1, frames):F2} ms/frame ({paint / Math.Max(1, frames - composited):F2} per painted frame), " +
+            $"raster {raster / Math.Max(1, frames):F2} ms/frame");
+    }
+
+    private async Task<PerformanceCounters> CountersAsync()
     {
         var request = ++_request;
         await _connection.SendAsync(new GetPerformanceMetrics(Id, request));
@@ -89,10 +104,7 @@ public class ScrollFrameBenchmarks
             metrics = await NextAsync() is PerformanceMetricsReported reported && reported.RequestId == request ? reported : null;
         }
 
-        var counters = metrics.Counters;
-        var frames = Math.Max(1, counters.Frames);
-        Console.WriteLine($"// Frame costs [{Case}]: {counters.Frames} frames, {counters.CompositedFrames} composited, " +
-            $"paint {counters.PaintMs / frames:F2} ms/frame, raster {counters.RasterMs / frames:F2} ms/frame");
+        return metrics.Counters;
     }
 
     // The next message of the page; every frame is acknowledged at once, as a host that shows it.
