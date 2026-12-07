@@ -54,6 +54,7 @@ public class ScrollFrameBenchmarks
     [GlobalCleanup]
     public void Cleanup()
     {
+        PrintFrameCosts().GetAwaiter().GetResult();
         _messages.DisposeAsync().AsTask().GetAwaiter().GetResult();
         _connection.DisposeAsync().AsTask().GetAwaiter().GetResult();
     }
@@ -75,6 +76,23 @@ public class ScrollFrameBenchmarks
         while (await NextAsync() is not ScriptEvaluated { RequestId: var answered } || answered != request)
         {
         }
+    }
+
+    // Paint and raster time per frame over the whole run (warm-up included), from the page's performance counters (#1343).
+    private async Task PrintFrameCosts()
+    {
+        var request = ++_request;
+        await _connection.SendAsync(new GetPerformanceMetrics(Id, request));
+        PerformanceMetricsReported? metrics = null;
+        while (metrics is null)
+        {
+            metrics = await NextAsync() is PerformanceMetricsReported reported && reported.RequestId == request ? reported : null;
+        }
+
+        var counters = metrics.Counters;
+        var frames = Math.Max(1, counters.Frames);
+        Console.WriteLine($"// Frame costs [{Case}]: {counters.Frames} frames, {counters.CompositedFrames} composited, " +
+            $"paint {counters.PaintMs / frames:F2} ms/frame, raster {counters.RasterMs / frames:F2} ms/frame");
     }
 
     // The next message of the page; every frame is acknowledged at once, as a host that shows it.

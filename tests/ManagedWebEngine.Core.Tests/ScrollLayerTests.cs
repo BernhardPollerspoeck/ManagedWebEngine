@@ -161,6 +161,106 @@ public sealed class ScrollLayerTests
         Assert.False(pipeline.PaintFrame(fragments, surface, 1, pixels, Width * 4, new Point(0, 100), null, null, null).Composited);
     }
 
+    [Fact]
+    public void Protected_surface_holes_follow_a_scrolled_video_in_composited_frames()
+    {
+        // A protected video in the page and one in a scroll container; the media lookup hands both the external surface.
+        const string html = """
+            <!DOCTYPE html><style>body{margin:0} video{display:block;width:160px;height:90px}
+            #box{width:200px;height:120px;overflow:auto;margin-top:20px} #box div{height:300px}</style>
+            <div style="height:50px"></div><video id=page></video>
+            <div id=box><div style="height:60px"></div><video id=inner></video><div></div></div>
+            <div style="height:1500px"></div>
+            """;
+        var (_, pipeline, fragments, containers) = LayOut(html, new Layout.Paint.PaintPhase(), new ProtectedVideos());
+        using var surface = new SkiaPaintBackend().CreateSurface(new PixelSize(Width, Height));
+        var pixels = new byte[Width * 4 * Height];
+        var box = containers.Single().Element;
+
+        var first = pipeline.PaintFrame(fragments, surface, 1, pixels, Width * 4, default, null, new Dictionary<Node, Point>(), null,
+            surfaces: new NoSurfaces());
+        // The page's video at y 50, the inner one at 50 + 90 + 20 + 60 = 220 (inside the box, which ends at 280).
+        Assert.Equal(new Rect(0, 50, 160, 90), Hole(first, 1));
+        Assert.Equal(new Rect(0, 220, 160, 60), Hole(first, 2));
+
+        // The page scrolled by 40 px, the box by 50 px: both holes move, the inner one clipped to the box (y 120 to 240).
+        var frame = pipeline.PaintFrame(fragments, surface, 1, pixels, Width * 4, new Point(0, 40), null,
+            new Dictionary<Node, Point> { [box] = new Point(0, 50) }, null, surfaces: new NoSurfaces());
+        Assert.True(frame.Composited);
+        Assert.Equal(new Rect(0, 10, 160, 90), Hole(frame, 1));
+        Assert.Equal(new Rect(0, 130, 160, 90), Hole(frame, 2));
+    }
+
+    private static Rect Hole(PaintedFrame frame, int surface) => frame.Holes.Single(hole => hole.Surface == new SurfaceId(surface)).Rect;
+
+    // Every video's frame is a protected external surface: #page's is surface 1, the others' surface 2.
+    private sealed class ProtectedVideos : IMediaLookup
+    {
+        public bool TryGetMedia(Element element, out MediaContent content)
+        {
+            content = new MediaContent(new SurfaceId(element.GetAttribute("id") == "page" ? 1 : 2), new Size(160, 90)) { Protected = true };
+            return true;
+        }
+    }
+
+    // The external surface provider of the compositor (#1201): a protected surface's pixels never reach the engine.
+    private sealed class NoSurfaces : ISurfaceProvider
+    {
+        public Images.Bitmap? GetSurface(SurfaceId id) => null;
+    }
+
+    // A long page with a scroll container (#box) near its top: the engine end to end.
+    private const string ScrollPage = """
+        <!DOCTYPE html><style>body{margin:0} #box{height:100px;overflow:auto} #box div{height:400px;background:lime}</style>
+        <div id=box><div></div></div><div style="height:2000px;background:silver"></div>
+        """;
+
+    [Fact]
+    public async Task A_page_scroll_without_a_dom_change_is_a_composited_frame_without_paint_time()
+    {
+        await using var session = await OpenIdleAsync(ScrollPage, scripts: false);
+        var before = await MetricsAsync(session, 1);
+
+        await session.SendAsync(new Host.ScrollTo(TextSelectionTests.Page, 0, 300));
+        await session.ReadUntilAsync<Host.FrameReady>();
+        var after = await MetricsAsync(session, 2);
+
+        Assert.True(after.Counters.CompositedFrames > before.Counters.CompositedFrames);
+        Assert.Equal(0, after.LastFrame.PaintMs);
+        Assert.Equal(before.Counters.PaintMs, after.Counters.PaintMs);
+    }
+
+    [Fact]
+    public async Task Scrolling_a_scroll_container_by_script_is_a_composited_frame_without_paint_time()
+    {
+        await using var session = await OpenIdleAsync(ScrollPage, scripts: true);
+        var before = await MetricsAsync(session, 1);
+
+        await session.SendAsync(new Host.EvaluateScript(TextSelectionTests.Page, 2, "document.getElementById('box').scrollTop = 150; 0", true, false, null));
+        await session.ReadUntilAsync<Host.ScriptEvaluated>(m => m.RequestId == 2);
+        await session.ReadUntilAsync<Host.FrameReady>();
+        var after = await MetricsAsync(session, 3);
+
+        Assert.True(after.Counters.CompositedFrames > before.Counters.CompositedFrames);
+        Assert.Equal(0, after.LastFrame.PaintMs);
+        Assert.Equal(before.Counters.PaintMs, after.Counters.PaintMs);
+    }
+
+    // The page loaded and its frame after load state Complete received: from here on the page is idle.
+    private static async Task<TextSelectionTests.Session> OpenIdleAsync(string html, bool scripts)
+    {
+        var session = await TextSelectionTests.Session.OpenAsync(html, scripts: scripts);
+        await session.ReadUntilAsync<Host.FrameReady>();
+        await session.SyncAsync();
+        return session;
+    }
+
+    private static async Task<Host.PerformanceMetricsReported> MetricsAsync(TextSelectionTests.Session session, long request)
+    {
+        await session.SendAsync(new Host.GetPerformanceMetrics(TextSelectionTests.Page, request));
+        return await session.ReadUntilAsync<Host.PerformanceMetricsReported>(m => m.RequestId == request);
+    }
+
     private static readonly Color Header = new(0x22, 0x33, 0x44, 0xFF);
 
     // The thumb colour of the scrollbars of scroll containers (the paint phase's own).
@@ -184,7 +284,7 @@ public sealed class ScrollLayerTests
     }
 
     private static (Document Document, RenderingPipeline Pipeline, FragmentTree Fragments, IReadOnlyList<ScrollContainer> Containers) LayOut(
-        string html, IPaintPhase paintPhase)
+        string html, IPaintPhase paintPhase, IMediaLookup? media = null)
     {
         var url = Fakes.Url("https://example.test/");
         var document = new AngleSharpHtmlParser().ParseDocument(Encoding.UTF8.GetBytes(html), new HtmlParseOptions(url)).Document;
@@ -196,7 +296,10 @@ public sealed class ScrollLayerTests
         var images = new TestImages(fonts);
         var contexts = new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(), new FlexFormattingContext(),
             new TableFormattingContext(), new GridFormattingContext());
-        var layout = new LayoutEngine(new LayoutServices(fonts, new FixedAdvanceShaper(fonts), new SpaceLineBreaker(), images, contexts));
+        var layout = new LayoutEngine(new LayoutServices(fonts, new FixedAdvanceShaper(fonts), new SpaceLineBreaker(), images, contexts)
+        {
+            Media = media,
+        });
         var pipeline = new RenderingPipeline(styles, layout, paintPhase, new LayerCompositor(new SkiaPaintBackend()), images);
         var laidOut = pipeline.LayOut(document, new Size(Width, Height), 1, []);
         return (document, pipeline, laidOut.Fragments, laidOut.ScrollContainers);
