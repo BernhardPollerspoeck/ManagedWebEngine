@@ -290,16 +290,32 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
         var start = Stopwatch.GetTimestamp();
         var inputs = new PaintInputs(viewport, devicePixelRatio, scroll, selection, highlight, Snapshot(scrollOffsets), findHighlights);
         // The inspector's overlay follows the highlighted box, so a frame with it always paints.
-        var displayList = allowCompositing && highlight is null && !_paintNeeded && _layerStyles.Count > 0 && _lastList is { } last
-            && inputs.SameFrameAs(_lastInputs)
-            ? paintPhase.UpdateLayers(last, _layerStyles)
-            : null;
+        DisplayList? displayList = null;
+        if (allowCompositing && highlight is null && !_paintNeeded && _lastList is { } last)
+        {
+            if (inputs.SameFrameAs(_lastInputs))
+            {
+                displayList = _layerStyles.Count > 0 ? paintPhase.UpdateLayers(last, _layerStyles) : null;
+            }
+            else if (inputs.SameFrameButScrollAs(_lastInputs))
+            {
+                // Only the page or a scroll container scrolled (#1343): the last list with new scroll layer offsets, and the
+                // new layer properties of this frame's animations on top.
+                displayList = paintPhase.UpdateScroll(last, scroll, scrollOffsets);
+                if (displayList is not null && _layerStyles.Count > 0)
+                {
+                    displayList = paintPhase.UpdateLayers(displayList, _layerStyles);
+                }
+            }
+        }
+
         var composited = displayList is not null;
         if (displayList is null)
         {
             _layerIds = new Dictionary<Node, LayerId>(_wantedLayers);
+            // The nested documents of a page with iframes are painted into its list with their scroll: no scroll layers.
             displayList = paintPhase.BuildDisplayList(fragments, new Rect(scroll.X, scroll.Y, viewport.Width, viewport.Height),
-                selection, scrollOffsets, _layerIds, findHighlights);
+                selection, scrollOffsets, _layerIds, findHighlights, scrollLayers: allowCompositing);
             if (highlight is not null)
             {
                 // The inspector's overlay over the highlighted node, on top of the page.
@@ -379,6 +395,10 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
             Viewport == last.Viewport && DevicePixelRatio == last.DevicePixelRatio && Scroll == last.Scroll && Selection == last.Selection
             && Highlight == last.Highlight && ScrollOffsets.AsSpan().SequenceEqual(last.ScrollOffsets)
             && ReferenceEquals(FindHighlights, last.FindHighlights);
+
+        /// <summary>The same inputs but the page scroll and the scroll containers' offsets, which scroll layers follow (#1343).</summary>
+        public bool SameFrameButScrollAs(PaintInputs last) =>
+            (this with { Scroll = last.Scroll, ScrollOffsets = last.ScrollOffsets }).SameFrameAs(last);
     }
 
     // The fragment with the box fragments of the changed elements carrying their new style; unchanged subtrees are shared.

@@ -58,16 +58,50 @@ public sealed class PaintPhase : IPaintPhase
         IReadOnlyDictionary<Node, IReadOnlyList<TextHighlight>>? highlights) =>
         Build(fragments, viewportCssPx, selection, scrollOffsets, layers, highlights, backgrounds: true);
 
+    public DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx, TextRange? selection,
+        IReadOnlyDictionary<Node, Point>? scrollOffsets, IReadOnlyDictionary<Node, LayerId>? layers,
+        IReadOnlyDictionary<Node, IReadOnlyList<TextHighlight>>? highlights, bool scrollLayers)
+    {
+        ArgumentNullException.ThrowIfNull(fragments);
+        if (!scrollLayers || UnscrollableTrees.TryGetValue(fragments, out _))
+        {
+            return Build(fragments, viewportCssPx, selection, scrollOffsets, layers, highlights, backgrounds: true);
+        }
+
+        var plan = new ScrollPlan();
+        var list = Build(fragments, new Rect(0, 0, viewportCssPx.Width, viewportCssPx.Height), selection, null, layers, highlights,
+            backgrounds: true, plan);
+        if (!plan.Supported)
+        {
+            // Something on the page moves against its content when it scrolls: painted as without scroll layers, also next time.
+            UnscrollableTrees.AddOrUpdate(fragments, plan);
+            return Build(fragments, viewportCssPx, selection, scrollOffsets, layers, highlights, backgrounds: true);
+        }
+
+        return plan.Apply(list, new Point(viewportCssPx.X, viewportCssPx.Y), scrollOffsets);
+    }
+
+    public DisplayList? UpdateScroll(DisplayList previous, Point scroll, IReadOnlyDictionary<Node, Point>? scrollOffsets)
+    {
+        ArgumentNullException.ThrowIfNull(previous);
+        return ScrollPlan.Of(previous)?.Apply(previous, scroll, scrollOffsets);
+    }
+
+    // The fragment trees whose paint cannot be expressed with scroll layers (#1343): they are painted without them.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<FragmentTree, ScrollPlan> UnscrollableTrees = new();
+
     public DisplayList BuildPrintDisplayList(FragmentTree fragments, in Rect viewportCssPx, bool backgrounds) =>
         Build(fragments, viewportCssPx, null, null, null, null, backgrounds);
 
+    // With a plan (scroll layers, #1343) the viewport must be at scroll position 0 and there must be no scroll offsets: the
+    // document is painted unscrolled into the root scroll layer, and every scroll becomes a shift of the plan.
     private static DisplayList Build(FragmentTree fragments, in Rect viewportCssPx, TextRange? selection,
         IReadOnlyDictionary<Node, Point>? scrollOffsets, IReadOnlyDictionary<Node, LayerId>? layers,
-        IReadOnlyDictionary<Node, IReadOnlyList<TextHighlight>>? highlights, bool backgrounds)
+        IReadOnlyDictionary<Node, IReadOnlyList<TextHighlight>>? highlights, bool backgrounds, ScrollPlan? plan = null)
     {
         ArgumentNullException.ThrowIfNull(fragments);
         var builder = new Builder(new Rect(0, 0, viewportCssPx.Width, viewportCssPx.Height), selection is { IsCollapsed: false } ? selection : null,
-            scrollOffsets, layers is { Count: > 0 } ? layers : null, highlights is { Count: > 0 } ? highlights : null) { PaintBackgrounds = backgrounds };
+            scrollOffsets, layers is { Count: > 0 } ? layers : null, highlights is { Count: > 0 } ? highlights : null, plan) { PaintBackgrounds = backgrounds };
         var root = fragments.Root;
         // The canvas background (CSS Backgrounds 3, §2.11.2; #1332): the root element's background colour covers the whole
         // canvas, so the viewport too where the document is shorter than it; the root element's box does not paint it again.
@@ -79,8 +113,18 @@ public sealed class PaintPhase : IPaintPhase
         }
 
         var origin = new Point(root.Offset.X - viewportCssPx.X, root.Offset.Y - viewportCssPx.Y);
+        if (plan is not null)
+        {
+            builder.EnterShift(ScrollPlan.Page);
+        }
+
         builder.PaintStackingContext(root, origin, [], new Point(viewportCssPx.X, viewportCssPx.Y),
             new Rect(0, 0, viewportCssPx.Width, viewportCssPx.Height));
+        if (plan is not null)
+        {
+            builder.LeaveShift();
+        }
+
         var size = new Size(viewportCssPx.Width, viewportCssPx.Height);
         if (builder.SharedLayers.Count == 0)
         {
@@ -217,7 +261,8 @@ public sealed class PaintPhase : IPaintPhase
             updated++;
         }
 
-        return updated == styles.Count ? previous with { Layers = layers } : null;
+        // The scroll layers stay as they are, so the list can still scroll without a paint (#1343).
+        return updated == styles.Count ? ScrollPlan.Keep(previous, previous with { Layers = layers }) : null;
     }
 
     /// <summary>How a stacking context paints in a 3D rendering context: not as a plane, as its own plane, as an entry's plane.</summary>
@@ -248,8 +293,17 @@ public sealed class PaintPhase : IPaintPhase
     internal static readonly Color FocusRingColor = new(0, 95, 204, 255);
 
     private sealed class Builder(Rect viewport, TextRange? selection, IReadOnlyDictionary<Node, Point>? offsets,
-        IReadOnlyDictionary<Node, LayerId>? layerIds = null, IReadOnlyDictionary<Node, IReadOnlyList<TextHighlight>>? highlights = null)
+        IReadOnlyDictionary<Node, LayerId>? layerIds = null, IReadOnlyDictionary<Node, IReadOnlyList<TextHighlight>>? highlights = null,
+        ScrollPlan? plan = null)
     {
+        // Scroll layers (#1343): the shifts open around the items being painted, the lists and layers they interrupted, the
+        // number of shifts open where the current stacking context and the current flow started, and the last layer id.
+        private readonly List<int> _chain = [];
+        private readonly Stack<(List<DisplayItem> Items, LayerId Id, int Key)> _shifts = new();
+        private int _contextChain;
+        private int _flowChain;
+        private int _lastScrollLayer;
+
         /// <summary>False for a printed page without background graphics (#1301): no background colours and images.</summary>
         public bool PaintBackgrounds { get; init; } = true;
 
@@ -281,12 +335,47 @@ public sealed class PaintPhase : IPaintPhase
         private FormControlPainter.FocusedField? _field;
 
         /// <summary>
+        /// Starts a scroll layer of the shift <paramref name="key"/> (#1343): a <see cref="DrawLayer"/> takes its place, and the
+        /// items until <see cref="LeaveShift"/> go into the layer. Its ids count down from -1, below Core's layer ids.
+        /// </summary>
+        public void EnterShift(int key)
+        {
+            var id = new LayerId(--_lastScrollLayer);
+            Items.Add(new DrawLayer(id));
+            _shifts.Push((Items, id, key));
+            _chain.Add(key);
+            Items = [];
+        }
+
+        /// <summary>Ends the scroll layer <see cref="EnterShift"/> started last.</summary>
+        public void LeaveShift()
+        {
+            var (outer, id, key) = _shifts.Pop();
+            Layers.Add(new CompositorLayer(id, Items));
+            plan!.Layers[id] = key;
+            _chain.RemoveAt(_chain.Count - 1);
+            Items = outer;
+        }
+
+        // The content of a scroll container goes into a scroll layer of its own; true if one was started.
+        private bool EnterScroller(BoxFragment box)
+        {
+            if (plan is null || !box.IsScrollContainer)
+            {
+                return false;
+            }
+
+            EnterShift(plan.Container(box));
+            return true;
+        }
+
+        /// <summary>
         /// Paints a stacking context and its layers; <paramref name="position"/> is its border box origin in viewport space,
         /// <paramref name="scroll"/> the scroll position that moves the fixed boxes inside it, <paramref name="view"/> the
         /// scrollport its sticky boxes stick to (viewport space).
         /// </summary>
         public void PaintStackingContext(BoxFragment box, Point position, Decoration[] decorations, Point? scroll, Rect view,
-            Plane plane = Plane.None)
+            Plane plane = Plane.None, int[]? viewChain = null)
         {
             var borderBox = new Rect(position.X, position.Y, box.Size.Width, box.Size.Height);
             var transform = plane == Plane.None ? Transforms.Of(box, borderBox) : null;
@@ -301,7 +390,7 @@ public sealed class PaintPhase : IPaintPhase
             // The own plane of a preserve-3d box in its 3D rendering context: its stacking entries are planes of their own.
             var layers = plane == Plane.Own
                 ? new StackingLayers([], [], [])
-                : StackingContexts.Collect(box, position, inner, scroll, offsets, view);
+                : StackingContexts.Collect(box, position, inner, scroll, offsets, view, plan, plan is null ? null : [.. _chain], viewChain);
 
             // An isolated group (Compositing and Blending 1, §3.2): every stacking context with a blended child, and isolation:
             // isolate. The root stacking context (painted before any outline list exists) is the root group already.
@@ -328,6 +417,8 @@ public sealed class PaintPhase : IPaintPhase
             // A 3D rendering context: its planes are drawn back to front, each through its accumulated matrix.
             if (plane == Plane.None && Transforms.Preserves3D(box))
             {
+                // Its planes' matrices and sticky boxes are not shifts of scroll layers.
+                plan?.Unsupported();
                 Paint3DContext(box, position, decorations, scroll, view, transform ?? Matrix3D.Identity);
                 return;
             }
@@ -396,6 +487,8 @@ public sealed class PaintPhase : IPaintPhase
             var savedOutlines = _outlines;
             var savedOuterClips = _outerClips;
             var savedPerspective = _perspective;
+            var savedContextChain = _contextChain;
+            _contextChain = _chain.Count;
             _clips = [];
             _outlines = [];
             _outerClips = [];
@@ -421,6 +514,7 @@ public sealed class PaintPhase : IPaintPhase
             _clips = savedClips;
             _outlines = savedOutlines;
             _outerClips = savedOuterClips;
+            _contextChain = savedContextChain;
             Items.AddRange(Pops(filterGroups));
             if (mask is not null)
             {
@@ -523,19 +617,39 @@ public sealed class PaintPhase : IPaintPhase
         {
             foreach (var entry in entries)
             {
-                Items.AddRange(entry.Clips);
+                // With scroll layers the clips come interleaved with the shifts that move the entry.
+                IReadOnlyList<object> steps = plan is null ? entry.Clips : entry.Steps;
+                foreach (var step in steps)
+                {
+                    if (step is PushClip clip)
+                    {
+                        Items.Add(clip);
+                    }
+                    else
+                    {
+                        EnterShift((int)step);
+                    }
+                }
+
                 if (entry.IsStackingContext)
                 {
-                    PaintStackingContext(entry.Box, entry.Position, entry.Decorations, entry.Scroll, entry.View);
+                    PaintStackingContext(entry.Box, entry.Position, entry.Decorations, entry.Scroll, entry.View, viewChain: entry.ViewChain);
                 }
                 else
                 {
                     PaintPseudoStackingContext(entry.Box, entry.Position, entry.Decorations, entry.Clips);
                 }
 
-                for (var i = 0; i < entry.Clips.Length; i++)
+                for (var i = steps.Count - 1; i >= 0; i--)
                 {
-                    Items.Add(new PopClip());
+                    if (steps[i] is PushClip)
+                    {
+                        Items.Add(new PopClip());
+                    }
+                    else
+                    {
+                        LeaveShift();
+                    }
                 }
             }
         }
@@ -544,11 +658,19 @@ public sealed class PaintPhase : IPaintPhase
         private void PaintFlow(BoxFragment box, Point position, Decoration[] decorations)
         {
             var savedClips = _clips;
+            var savedFlowChain = _flowChain;
+            _flowChain = _chain.Count;
             _clips = [];
             var floats = new List<Deferred>();
 
             PushOverflowClip(box, position);
+            var scrolled = EnterScroller(box);
             PaintBlockBackgrounds(box, StackingContexts.Scrolled(box, position, offsets), floats, decorations);
+            if (scrolled)
+            {
+                LeaveShift();
+            }
+
             PopOverflowClip(box);
             foreach (var entry in floats)
             {
@@ -561,9 +683,16 @@ public sealed class PaintPhase : IPaintPhase
             }
 
             PushOverflowClip(box, position);
+            scrolled = EnterScroller(box);
             PaintForeground(box, StackingContexts.Scrolled(box, position, offsets), decorations);
+            if (scrolled)
+            {
+                LeaveShift();
+            }
+
             PopOverflowClip(box);
             _clips = savedClips;
+            _flowChain = savedFlowChain;
         }
 
         /// <summary>Step 3: backgrounds and borders of block-level descendants. Line content waits for step 5, floats for step 4.</summary>
@@ -580,7 +709,13 @@ public sealed class PaintPhase : IPaintPhase
                 switch (StackingContexts.Classify(box, parent))
                 {
                     case StackingKind.Float:
-                        // Text decorations do not propagate into floats (CSS Text Decoration 3 §2.1).
+                        // Text decorations do not propagate into floats (CSS Text Decoration 3 §2.1). A float inside a scroll
+                        // container is painted after its scroll layer ended: no shift moves it.
+                        if (_chain.Count != _flowChain)
+                        {
+                            plan?.Unsupported();
+                        }
+
                         floats.Add(new Deferred(box, position, [.. _clips], []));
                         continue;
                     case StackingKind.Positioned or StackingKind.StackingContext:
@@ -590,7 +725,13 @@ public sealed class PaintPhase : IPaintPhase
                 PaintBoxDecorations(box, position);
                 PaintScrollbars(box, position);
                 PushOverflowClip(box, position);
+                var scrolled = EnterScroller(box);
                 PaintBlockBackgrounds(box, StackingContexts.Scrolled(box, position, offsets), floats, WithOwnDecoration(decorations, box.Style));
+                if (scrolled)
+                {
+                    LeaveShift();
+                }
+
                 PopOverflowClip(box);
             }
         }
@@ -610,7 +751,13 @@ public sealed class PaintPhase : IPaintPhase
 
                         var position = PositionOf(box, parentPosition);
                         PushOverflowClip(box, position);
+                        var scrolled = EnterScroller(box);
                         PaintForeground(box, StackingContexts.Scrolled(box, position, offsets), WithOwnDecoration(decorations, box.Style));
+                        if (scrolled)
+                        {
+                            LeaveShift();
+                        }
+
                         PopOverflowClip(box);
                         break;
                     case LineFragment line:
@@ -732,6 +879,12 @@ public sealed class PaintPhase : IPaintPhase
         {
             if (style.OutlineStyle != OutlineStyle.None)
             {
+                // Outlines are painted at the end of the stacking context, outside the scroll layers open here.
+                if (_chain.Count != _contextChain)
+                {
+                    plan?.Unsupported();
+                }
+
                 _outlines!.Add(new Outline(style, borderBox, radii, [.. _outerClips, .. _clips]));
             }
         }
@@ -832,6 +985,12 @@ public sealed class PaintPhase : IPaintPhase
                 }
 
                 // background-origin gives the positioning area; fixed layers are positioned in the viewport.
+                if (layer.Attachment == BackgroundAttachment.Fixed)
+                {
+                    // Positioned in the viewport: it moves against the content when the page scrolls.
+                    plan?.Unsupported();
+                }
+
                 var origin = layer.Attachment == BackgroundAttachment.Fixed ? viewport : BoxOf(layer.Origin, borderBox, border, padding);
                 var areaSize = new Size(origin.Width, origin.Height);
                 var tileSize = image is not null ? TileSize(layer.Size, image, areaSize) : GradientTileSize(layer.Size, areaSize);
@@ -1605,11 +1764,12 @@ public sealed class PaintPhase : IPaintPhase
             }
 
             var offset = box.Node is { } node && offsets is not null && offsets.TryGetValue(node, out var o) ? o : default;
-            PaintScrollbar(Scrollbars.VerticalTrack(box), Scrollbars.VerticalThumb(box, offset.Y), position);
-            PaintScrollbar(Scrollbars.HorizontalTrack(box), Scrollbars.HorizontalThumb(box, offset.X), position);
+            PaintScrollbar(Scrollbars.VerticalTrack(box), Scrollbars.VerticalThumb(box, offset.Y), position, box, vertical: true);
+            PaintScrollbar(Scrollbars.HorizontalTrack(box), Scrollbars.HorizontalThumb(box, offset.X), position, box, vertical: false);
         }
 
-        private void PaintScrollbar(Rect? track, Rect? thumb, Point position)
+        // With scroll layers the thumb is painted at offset 0 in a layer of its own, which the scroll offset moves along the track.
+        private void PaintScrollbar(Rect? track, Rect? thumb, Point position, BoxFragment box, bool vertical)
         {
             if (track is not { } t)
             {
@@ -1624,7 +1784,16 @@ public sealed class PaintPhase : IPaintPhase
                     Math.Max(0, th.Height - 2 * inset));
                 var radius = Math.Min(rect.Width, rect.Height) / 2;
                 var corner = new Size(radius, radius);
+                if (plan is not null)
+                {
+                    EnterShift(plan.Thumb(box, vertical));
+                }
+
                 Items.Add(new FillRoundedRect(rect, new CornerRadii(corner, corner, corner, corner), ScrollbarThumb));
+                if (plan is not null)
+                {
+                    LeaveShift();
+                }
             }
         }
 
