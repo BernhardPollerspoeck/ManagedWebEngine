@@ -80,6 +80,33 @@ public sealed class LayoutReuseTests
         Assert.Equal(scaled.Counters.Layouts + 1, resized.Counters.Layouts);
     }
 
+    [Fact]
+    public async Task A_scrolled_frame_without_layout_matches_the_frame_after_a_layout()
+    {
+        // A page without a background of its own (transparent canvas), a flex row and a scroll container beside the text.
+        var paragraphs = string.Concat(Enumerable.Range(0, 40).Select(i => $"<p>Paragraph {i}: text that wraps over a line or two in the article.</p>"));
+        var notes = string.Concat(Enumerable.Range(0, 12).Select(i => $"<div class=note>Note {i}</div>"));
+        await using var session = await OpenIdleAsync($$"""
+            <!DOCTYPE html><style>
+              body { margin: 0; padding: 20px; } .layout { display: flex; gap: 24px; align-items: flex-start; }
+              article { width: 200px; } aside { width: 120px; height: 150px; overflow: auto; border: 1px solid #99a; }
+              .note { margin: 8px; padding: 8px; border: 1px solid #dde; }
+            </style>
+            <div class=layout><article>{{paragraphs}}</article><aside>{{notes}}</aside></div>
+            """, scripts: true);
+
+        // Two scrolls on the same layout, then a change that lays the page out again at the same scroll position.
+        await session.SendAsync(new ScrollTo(Id, 0, 130));
+        await session.FramePixelsAsync();
+        await session.SendAsync(new ScrollTo(Id, 0, 270));
+        var reused = await session.FramePixelsAsync();
+        await session.SendAsync(new EvaluateScript(Id, 1, "document.body.dataset.relayout = '1'; 0", true, false, null));
+        await session.ReadUntilAsync<ScriptEvaluated>();
+        var laidOut = await session.FramePixelsAsync();
+
+        Assert.Equal(laidOut, reused);
+    }
+
     // The page loaded and its frame after load state Complete received: from here on the page is idle.
     private static async Task<Session> OpenIdleAsync(string html, bool scripts)
     {
