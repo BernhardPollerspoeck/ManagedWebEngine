@@ -851,14 +851,19 @@ internal sealed partial class BrowsingContext : IDisposable
             Publish(new NavigationStarted(_page.Id, navigation, urlText));
             Publish(new LoadStateChanged(_page.Id, navigation, LoadState.Loading));
 
-            if (srcdoc is { } inline)
+            if (!IsTop)
             {
-                // The document of an iframe's srcdoc: about:srcdoc, with the base URL of the iframe's document. It loads as a
-                // task of its own (HTML: navigating a navigable queues its tasks), so it never runs inside the parent's load:
-                // a small srcdoc parses fast enough that the await below would otherwise go on at once and run the frame's
-                // scripts before the parent's own parser-blocking scripts.
+                // An iframe's document loads as a task of its own (HTML: navigating a navigable queues its tasks), so it never
+                // runs inside the parent's load. A small srcdoc, or a data: URL or a response that is there at once, parses fast
+                // enough that the awaits below could otherwise go on at once and run the frame's scripts before the parent's
+                // own parser-blocking scripts (#1356: a data: frame's message reached the page before its onmessage existed).
                 await Task.Yield();
                 cancellationToken.ThrowIfCancellationRequested();
+            }
+
+            if (srcdoc is { } inline)
+            {
+                // The document of an iframe's srcdoc: about:srcdoc, with the base URL of the iframe's document.
                 Url.TryParse("about:srcdoc", null, out var srcdocUrl);
                 var bytes = Encoding.UTF8.GetBytes(inline.Html);
                 var (inlineParsed, inlineTime) = await Task.Run(() => TimedParse(bytes,
