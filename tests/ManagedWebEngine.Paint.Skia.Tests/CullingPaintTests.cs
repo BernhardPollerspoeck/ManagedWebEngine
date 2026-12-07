@@ -52,8 +52,9 @@ public sealed class CullingPaintTests
             new FillRect(new Rect(0, 4100, 100, 100), Blue),
             new PopOpacity(),
             new PopOpacity(),
+            // Away from the origin, so its bounded layer does not start where the surface does.
             new PushOpacity(0.5f),
-            new FillRect(new Rect(20, 20, 40, 40), Black),
+            new FillRect(new Rect(50, 50, 40, 40), Black),
             new PopOpacity(),
         ], new Size(100, 100));
 
@@ -61,8 +62,8 @@ public sealed class CullingPaintTests
 
         Assert.Equal(1, counts.LayersSaved);
         Assert.Equal(2, counts.ItemsDrawn);
-        AssertColor(pixels, 40, 40, new Color(128, 128, 128, 255));
-        AssertColor(pixels, 80, 80, White);
+        AssertColor(pixels, 70, 70, new Color(128, 128, 128, 255));
+        AssertColor(pixels, 30, 30, White);
     }
 
     [Fact]
