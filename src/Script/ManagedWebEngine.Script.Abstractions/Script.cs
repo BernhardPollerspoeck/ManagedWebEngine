@@ -986,6 +986,20 @@ public interface IScriptWindow
     /// <summary><c>length</c> of the window (#1324): the number of frames of its document; 0 where the host does not know it.</summary>
     int Length => 0;
 
+    /// <summary>
+    /// Whether the window is of the realm's own page's frame tree (#1325): a frame of it, its parent or its top-level window. Such
+    /// a window gives full access while <see cref="SameOriginRealm"/> is there and throws a SecurityError for all but the
+    /// restricted properties otherwise; another top-level window keeps the restricted proxy only. False by default.
+    /// </summary>
+    bool SamePage => false;
+
+    /// <summary>
+    /// The realm of the window's current document when that document is of the same origin as the realm's own document and runs
+    /// in the same process (#1325): the realm reaches its document and global object then. Null otherwise (cross-origin, no
+    /// document, a frame in another renderer, a host without frames). Asked on every access, since the window can navigate.
+    /// </summary>
+    IScriptRealm? SameOriginRealm => null;
+
     /// <summary><c>close()</c>: asks the host to close the window, if a script may close it (it was opened by a script).</summary>
     void Close();
 

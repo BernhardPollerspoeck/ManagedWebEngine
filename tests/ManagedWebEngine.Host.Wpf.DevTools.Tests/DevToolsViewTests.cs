@@ -365,6 +365,70 @@ public sealed class DevToolsViewTests
         Assert.Contains(new SetPauseOnExceptions(Page, PauseOnExceptions.All), reopened);
     });
 
+    [Fact]
+    public Task Performance_and_memory_ask_for_figures_only_while_their_tab_is_selected_and_show_them() => Run((view, engine) =>
+    {
+        Assert.Empty(engine.Sent.OfType<GetPerformanceMetrics>());
+        Assert.Equal(["Elements", "Console", "Network", "Sources", "Performance", "Memory"],
+            view.Tabs.Items.Cast<TabItem>().Select(t => (string)t.Header));
+
+        // Performance: two snapshots a second apart give the rates (leaving the tab and coming back asks at once again).
+        view.Tabs.SelectedIndex = 4;
+        var first = Assert.Single(engine.Sent.OfType<GetPerformanceMetrics>());
+        Assert.Equal(new GetPerformanceMetrics(Page, first.RequestId), first);
+        view.HandleMessage(Metrics(first.RequestId, 1000, frames: 10, scriptMs: 5, [SlowTask(1, "https://site.test/js/app.js")]));
+        view.Tabs.SelectedIndex = 0;
+        var before = engine.Sent.Count;
+        view.Tabs.SelectedIndex = 4;
+        var second = Assert.IsType<GetPerformanceMetrics>(Assert.Single(engine.Sent.Skip(before)));
+        view.HandleMessage(Metrics(second.RequestId, 2000, frames: 70, scriptMs: 125, [SlowTask(1, "https://site.test/js/app.js"), SlowTask(2, "")]));
+
+        var figures = Texts(view.PerformanceFigures);
+        Assert.Equal(["60", "Frames per second", "120.0 ms/s", "Script"], figures.Take(4));
+        Assert.Contains("Last frame: layout", figures);
+        Assert.Contains("2.5 ms", figures);
+        var tasks = view.LongTasks.Items.Cast<ListBoxItem>().ToList();
+        Assert.Equal(2, tasks.Count);
+        Assert.Equal(["0.200 s", "60 ms", "Paint", ""], Texts(tasks[0]));
+        Assert.Equal(["0.100 s", "60 ms", "Script", "app.js"], Texts(tasks[1]));
+        Assert.Equal("https://site.test/js/app.js", tasks[1].ToolTip);
+        var clear = Logical(view.Tabs.Items.Cast<TabItem>().ElementAt(4)).OfType<Button>().Single(b => b.Content is "Clear");
+        clear.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        Assert.Empty(view.LongTasks.Items);
+
+        // Memory: "–" until the first snapshot, then its rows; the Performance tab stops asking.
+        view.Tabs.SelectedIndex = 5;
+        Assert.False(view.Inspector.Performance.IsActive);
+        Assert.Equal(["Process", "–", "Page", "–"], Texts(view.MemoryPanel));
+        var memory = Assert.IsType<GetPerformanceMetrics>(engine.Sent[^1]);
+        view.HandleMessage(Metrics(memory.RequestId, 3000, frames: 80, scriptMs: 130, []));
+        var rows = Texts(view.MemoryPanel);
+        Assert.Equal("Process", rows[0]);
+        Assert.Equal(["Working set", "1.5 GB"], rows.Skip(1).Take(2));
+        Assert.Contains("Garbage collections (gen 0 / 1 / 2)", rows);
+        Assert.Contains("1,200 / 30 / 2", rows);
+        Assert.Contains("Page", rows);
+        Assert.Equal(["Canvas surfaces", "1 (–)"], rows.TakeLast(2));
+
+        // Closed, or open on another tab, nothing is asked for.
+        view.IsInspectorOpen = false;
+        before = engine.Sent.Count;
+        view.Tabs.SelectedIndex = 4;
+        view.Tabs.SelectedIndex = 0;
+        view.IsInspectorOpen = true;
+        Assert.Empty(engine.Sent.Skip(before).OfType<GetPerformanceMetrics>());
+        view.IsInspectorOpen = false;
+    });
+
+    private static LongTask SlowTask(long id, string source) =>
+        new(id, id * 100, 60, id == 1 ? LongTaskKind.Script : LongTaskKind.Paint, source);
+
+    private static PerformanceMetricsReported Metrics(long request, long timestampMs, long frames, float scriptMs, LongTask[] tasks) =>
+        new(Page, request, new PerformanceCounters(timestampMs, frames, 0, frames, 0, frames, 0, 0, 0, scriptMs, scriptMs),
+            new FramePhaseTimings(1, 2.5f, 3, 4), tasks,
+            new PageContentCounts(2, 12345, 70, 1, 3, 1_200_000, 1, null),
+            new EngineProcessMemory(1_500_000_000, 200_000_000, 40_500_000, 2_000_000_000, 1200, 30, 2, 0.4f));
+
     private static void LoadToParagraph(DevToolsView view, ScriptedEngineConnection engine)
     {
         var open = Assert.IsType<GetDomChildren>(engine.Sent[1]);

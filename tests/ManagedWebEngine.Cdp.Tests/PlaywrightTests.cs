@@ -268,6 +268,31 @@ public sealed class PlaywrightTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Playwright_reads_the_performance_metrics_and_dom_counters_in_a_cdp_session()
+    {
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.ConnectOverCDPAsync($"http://127.0.0.1:{_server.Port}");
+        var context = Assert.Single(browser.Contexts);
+        var page = await context.NewPageAsync();
+        await page.GotoAsync(new Uri(Path.Combine(_folder, "button.html")).AbsoluteUri);
+
+        var session = await context.NewCDPSessionAsync(page);
+        await session.SendAsync("Performance.enable");
+        var result = await session.SendAsync("Performance.getMetrics");
+        var metrics = result!.Value.GetProperty("metrics").EnumerateArray()
+            .ToDictionary(metric => metric.GetProperty("name").GetString()!, metric => metric.GetProperty("value").GetDouble());
+        var nodes = await page.EvaluateAsync<int>(
+            "() => { let n = 0; const walk = node => { n++; for (const c of node.childNodes) walk(c); }; walk(document); return n; }");
+
+        Assert.Equal(1, metrics["Documents"]);
+        Assert.Equal(nodes, metrics["Nodes"]);
+        Assert.True(metrics["LayoutCount"] >= 1);
+        Assert.True(metrics["JSHeapUsedSize"] > 0);
+        var counters = (await session.SendAsync("Memory.getDOMCounters"))!.Value;
+        Assert.Equal((1, nodes), (counters.GetProperty("documents").GetInt32(), counters.GetProperty("nodes").GetInt32()));
+    }
+
+    [Fact]
     public async Task Playwright_awaits_timers_and_waits_for_elements_that_appear_change_and_disappear()
     {
         await File.WriteAllTextAsync(Path.Combine(_folder, "later.html"), """

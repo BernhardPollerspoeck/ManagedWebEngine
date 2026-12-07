@@ -26,6 +26,15 @@ devTools.IsInspectorOpen = true;                                                
   paused a banner shows why, the current line is marked, and the call stack and the scopes of the selected frame
   (expandable) are shown; Resume or Pause (F8), Step over (F10), Step into (F11), Step out (Shift+F11), pause on uncaught or
   all exceptions. While paused, the console evaluates on the selected frame.
+- Performance: a row of live figures, updated about once a second while the tab is selected: frames per second; script,
+  style, layout, paint and raster in milliseconds per second; the phase durations of the latest frame. Below them the
+  page's long tasks (over 50 ms) with the time they started, their duration, what took most of them and their script,
+  newest first, and Clear.
+- Memory: the engine process's memory ("Process": working set, private bytes, managed heap, allocated in total, garbage
+  collections of generations 0, 1 and 2, GC pause time) and what the page holds ("Page": documents, DOM nodes, event
+  listeners, workers, decoded images and canvas surfaces with their bytes), updated about once a second while the tab is
+  selected; a value that is not known shows "–".
+- Performance and Memory ask the engine for figures only while their tab is selected and the inspector is open.
 - The control sends nothing until `IsInspectorOpen` is true; setting it to false clears the highlight.
 
 Every member must be used on the UI thread.

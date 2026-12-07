@@ -59,12 +59,16 @@ internal sealed class CdpTarget
         Height = height;
         _contexts[string.Empty] = (int)browser.NextId();
         Network = new CdpNetwork(browser, this);
+        Performance = new CdpPerformance(browser, this);
     }
 
     public string Id { get; } = CdpBrowser.NewId();
 
     /// <summary>The Network and Fetch domains of the page (#1309).</summary>
     public CdpNetwork Network { get; }
+
+    /// <summary>The Performance and Memory domains of the page (#1330).</summary>
+    public CdpPerformance Performance { get; }
 
     /// <summary>The loader id of the current document (Page.frameNavigated's, and the Network events').</summary>
     public string LoaderId
@@ -528,6 +532,10 @@ internal sealed class CdpTarget
                 await Network.HandleAsync(message).ConfigureAwait(false);
                 break;
 
+            case PerformanceMetricsReported metrics:
+                Performance.Handle(metrics);
+                break;
+
             case DownloadStarted started:
                 await StartDownloadAsync(started).ConfigureAwait(false);
                 break;
@@ -787,6 +795,7 @@ internal sealed class CdpTarget
         fail.ForEach(action => action());
         FailRequests(new CdpException(-32000, "Target closed."));
         Network.Close();
+        Performance.Close();
     }
 
     private void FailRequests(Exception exception)

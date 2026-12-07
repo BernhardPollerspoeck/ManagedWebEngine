@@ -262,7 +262,7 @@ internal sealed partial class DomBindings
         var element = _prototypes["Element"];
         Method(element, "getBoundingClientRect", 0, (t, _) =>
         {
-            var rects = Host.GetElementLayout(This<Element>(t))?.ClientRects ?? [];
+            var rects = LayoutOf(This<Element>(t))?.ClientRects ?? [];
             if (rects.Length == 0)
             {
                 return Rect(default);
@@ -281,7 +281,7 @@ internal sealed partial class DomBindings
         });
         Method(element, "getClientRects", 0, (t, _) =>
         {
-            var rects = Host.GetElementLayout(This<Element>(t))?.ClientRects ?? [];
+            var rects = LayoutOf(This<Element>(t))?.ClientRects ?? [];
             return Engine.Call(_rectListFactory, JsValue.Undefined, [new JsArray(Engine, rects.Select(Rect).ToArray())]);
         });
         // checkVisibility (CSSOM View): false without a box (display: none on it or an ancestor), and with the
@@ -289,7 +289,7 @@ internal sealed partial class DomBindings
         Method(element, "checkVisibility", 0, (t, args) =>
         {
             var target = This<Element>(t);
-            if (Host.GetElementLayout(target) is not { ClientRects.Length: > 0 })
+            if (LayoutOf(target) is not { ClientRects.Length: > 0 })
             {
                 return false;
             }
@@ -297,63 +297,66 @@ internal sealed partial class DomBindings
             var options = args.Length > 0 ? args[0] as ObjectInstance : null;
             var checkCss = options is not null
                 && (TypeConverter.ToBoolean(options.Get("checkVisibilityCSS")) || TypeConverter.ToBoolean(options.Get("visibilityProperty")));
-            return !checkCss || Host.GetComputedStyle(target, null).GetValueOrDefault("visibility", "visible") == "visible";
+            return !checkCss || HostOf(target).GetComputedStyle(target, null).GetValueOrDefault("visibility", "visible") == "visible";
         });
         Method(element, "scrollIntoView", 0, (t, args) =>
         {
             var alignToTop = args.Length == 0 || args[0].IsUndefined()
                 || (args[0] is ObjectInstance options ? options.Get("block").ToString() != "end" : TypeConverter.ToBoolean(args[0]));
-            Host.ScrollIntoView(This<Element>(t), alignToTop, BehaviorOf(args));
+            var element = This<Element>(t);
+            HostOf(element).ScrollIntoView(element, alignToTop, BehaviorOf(args));
             return JsValue.Undefined;
         });
-        Accessor(element, "clientTop", t => Host.GetElementLayout(This<Element>(t))?.Client.Y ?? 0);
-        Accessor(element, "clientLeft", t => Host.GetElementLayout(This<Element>(t))?.Client.X ?? 0);
+        Accessor(element, "clientTop", t => LayoutOf(This<Element>(t))?.Client.Y ?? 0);
+        Accessor(element, "clientLeft", t => LayoutOf(This<Element>(t))?.Client.X ?? 0);
         Accessor(element, "clientWidth", t => ClientSize(This<Element>(t), width: true));
         Accessor(element, "clientHeight", t => ClientSize(This<Element>(t), width: false));
-        Accessor(element, "scrollWidth", t => Host.GetElementLayout(This<Element>(t))?.ScrollWidth ?? 0);
-        Accessor(element, "scrollHeight", t => Host.GetElementLayout(This<Element>(t))?.ScrollHeight ?? 0);
-        Accessor(element, "scrollTop", t => Host.GetElementLayout(This<Element>(t))?.ScrollTop ?? 0, (t, value) =>
+        Accessor(element, "scrollWidth", t => LayoutOf(This<Element>(t))?.ScrollWidth ?? 0);
+        Accessor(element, "scrollHeight", t => LayoutOf(This<Element>(t))?.ScrollHeight ?? 0);
+        Accessor(element, "scrollTop", t => LayoutOf(This<Element>(t))?.ScrollTop ?? 0, (t, value) =>
         {
             var target = This<Element>(t);
-            Host.ScrollElement(target, Host.GetElementLayout(target)?.ScrollLeft ?? 0, Finite(TypeConverter.ToNumber(value)));
+            HostOf(target).ScrollElement(target, LayoutOf(target)?.ScrollLeft ?? 0, Finite(TypeConverter.ToNumber(value)));
         });
-        Accessor(element, "scrollLeft", t => Host.GetElementLayout(This<Element>(t))?.ScrollLeft ?? 0, (t, value) =>
+        Accessor(element, "scrollLeft", t => LayoutOf(This<Element>(t))?.ScrollLeft ?? 0, (t, value) =>
         {
             var target = This<Element>(t);
-            Host.ScrollElement(target, Finite(TypeConverter.ToNumber(value)), Host.GetElementLayout(target)?.ScrollTop ?? 0);
+            HostOf(target).ScrollElement(target, Finite(TypeConverter.ToNumber(value)), LayoutOf(target)?.ScrollTop ?? 0);
         });
         Method(element, "scrollTo", 2, (t, args) => ScrollElement(This<Element>(t), args, relative: false));
         Method(element, "scroll", 2, (t, args) => ScrollElement(This<Element>(t), args, relative: false));
         Method(element, "scrollBy", 2, (t, args) => ScrollElement(This<Element>(t), args, relative: true));
 
         var html = _prototypes["HTMLElement"];
-        Accessor(html, "offsetParent", t => Wrap(Host.GetElementLayout(This<Element>(t))?.OffsetParent));
-        Accessor(html, "offsetLeft", t => Host.GetElementLayout(This<Element>(t))?.Offset.X ?? 0);
-        Accessor(html, "offsetTop", t => Host.GetElementLayout(This<Element>(t))?.Offset.Y ?? 0);
-        Accessor(html, "offsetWidth", t => Host.GetElementLayout(This<Element>(t))?.Offset.Width ?? 0);
-        Accessor(html, "offsetHeight", t => Host.GetElementLayout(This<Element>(t))?.Offset.Height ?? 0);
+        Accessor(html, "offsetParent", t => Wrap(LayoutOf(This<Element>(t))?.OffsetParent));
+        Accessor(html, "offsetLeft", t => LayoutOf(This<Element>(t))?.Offset.X ?? 0);
+        Accessor(html, "offsetTop", t => LayoutOf(This<Element>(t))?.Offset.Y ?? 0);
+        Accessor(html, "offsetWidth", t => LayoutOf(This<Element>(t))?.Offset.Width ?? 0);
+        Accessor(html, "offsetHeight", t => LayoutOf(This<Element>(t))?.Offset.Height ?? 0);
     }
 
     /// <summary>clientWidth and clientHeight; for the root element (and the body in quirks mode) the viewport's size.</summary>
     private JsValue ClientSize(Element element, bool width)
     {
-        if (element == Document.DocumentElement || (element.LocalName == "body" && Document.Mode == DocumentMode.Quirks && element == Document.Body))
+        // A frame's root element (#1325) answers with the frame's own viewport.
+        var document = element.OwnerDocument ?? Document;
+        if (element == document.DocumentElement || (element.LocalName == "body" && document.Mode == DocumentMode.Quirks && element == document.Body))
         {
-            var viewport = Host.GetViewport();
+            var viewport = HostOf(element).GetViewport();
             return width ? viewport.InnerWidth : viewport.InnerHeight;
         }
 
-        var client = Host.GetElementLayout(element)?.Client ?? default;
+        var client = LayoutOf(element)?.Client ?? default;
         return width ? client.Width : client.Height;
     }
 
     private JsValue ScrollElement(Element element, JsValue[] args, bool relative)
     {
-        var layout = Host.GetElementLayout(element);
+        var layout = LayoutOf(element);
         var left = layout?.ScrollLeft ?? 0;
         var top = layout?.ScrollTop ?? 0;
         var (x, y) = ScrollArguments(args, relative ? 0 : left, relative ? 0 : top);
-        Host.ScrollElement(element, relative ? left + x : x, relative ? top + y : y, BehaviorOf(args), relative);
+        HostOf(element).ScrollElement(element, relative ? left + x : x, relative ? top + y : y, BehaviorOf(args), relative);
         return JsValue.Undefined;
     }
 
@@ -574,7 +577,7 @@ internal sealed partial class DomBindings
 internal sealed class ComputedStyleWrapper(DomBindings bindings, ObjectInstance prototype, Element element, string? pseudo)
     : ListWrapper(bindings, prototype)
 {
-    private IReadOnlyDictionary<string, string> Values() => Bindings.Host.GetComputedStyle(element, pseudo);
+    private IReadOnlyDictionary<string, string> Values() => Bindings.HostOf(element).GetComputedStyle(element, pseudo);
 
     public override int Length => Values().Count(pair => !pair.Key.StartsWith("--", StringComparison.Ordinal));
 

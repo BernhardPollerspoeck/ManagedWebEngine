@@ -69,6 +69,12 @@ public sealed class PerformanceModel : MetricsModel
         private set => Set(ref _lastFrame, value);
     }
 
+    /// <summary>
+    /// The latest snapshot's time on the engine's clock (<see cref="PerformanceCounters.TimestampMs"/>), the clock of the long
+    /// tasks' <see cref="LongTask.StartMs"/>; 0 before the first snapshot. Set before the snapshot's long tasks are added.
+    /// </summary>
+    public long TimestampMs { get; private set; }
+
     /// <summary>The long tasks, newest first.</summary>
     public ObservableCollection<LongTask> LongTasks { get; } = [];
 
@@ -97,6 +103,7 @@ public sealed class PerformanceModel : MetricsModel
         }
 
         _previous = counters;
+        TimestampMs = counters.TimestampMs;
         LastFrame = metrics.LastFrame;
         foreach (var task in metrics.LongTasks)
         {

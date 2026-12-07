@@ -73,10 +73,10 @@ public static class DevToolsText
         _ => (bytes / 1000d / 1000d).ToString("0.#", CultureInfo.InvariantCulture) + " MB",
     };
 
-    /// <summary>A byte count of the Memory tab: "512 B", "1.5 kB", "2.3 MB", "1.2 GB"; "unknown" for null.</summary>
+    /// <summary>A byte count of the Memory tab: "512 B", "1.5 kB", "2.3 MB", "1.2 GB"; "–" for null (a figure the engine does not know).</summary>
     public static string Bytes(long? bytes) => bytes switch
     {
-        null => "unknown",
+        null => "–",
         >= 1000L * 1000 * 1000 => (bytes.Value / 1e9).ToString("0.#", CultureInfo.InvariantCulture) + " GB",
         _ => Size(bytes.Value),
     };
