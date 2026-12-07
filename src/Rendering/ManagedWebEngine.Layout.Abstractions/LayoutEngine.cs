@@ -171,6 +171,28 @@ public interface IPaintPhase
     DisplayList? UpdateLayers(DisplayList previous, IReadOnlyDictionary<LayerId, ComputedStyle> styles) => null;
 
     /// <summary>
+    /// <see cref="BuildDisplayList(FragmentTree, in Rect, TextRange?, IReadOnlyDictionary{Node, Point}?, IReadOnlyDictionary{Node, LayerId}?, IReadOnlyDictionary{Node, IReadOnlyList{TextHighlight}}?)"/>,
+    /// with <paramref name="scrollLayers"/> in scroll layers (#1343): the document's content in a root scroll layer, the
+    /// content of each scroll container, each fixed and sticky box and each scrollbar thumb in a layer whose
+    /// <see cref="CompositorLayer.ScrollOffset"/> follows the scroll, so <see cref="UpdateScroll"/> can move them without a
+    /// paint. Where the paint depends on the scroll in another way the list has no scroll layers. Composited, the list draws
+    /// the same pixels as without them. The default paints no scroll layers.
+    /// </summary>
+    DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx, TextRange? selection,
+        IReadOnlyDictionary<Node, Point>? scrollOffsets, IReadOnlyDictionary<Node, LayerId>? layers,
+        IReadOnlyDictionary<Node, IReadOnlyList<TextHighlight>>? highlights, bool scrollLayers) =>
+        BuildDisplayList(fragments, viewportCssPx, selection, scrollOffsets, layers, highlights);
+
+    /// <summary>
+    /// The list <paramref name="previous"/> (built with scroll layers, or updated by this method or by
+    /// <see cref="UpdateLayers"/>) for the page scroll <paramref name="scroll"/> and the scroll containers' offsets
+    /// <paramref name="scrollOffsets"/>, without a new paint: the offsets of its scroll layers, the sticky offsets
+    /// recomputed. The caller guarantees that nothing else changed (fragments, viewport, selection, highlights). Null when the
+    /// list cannot be updated (it has no scroll layers). The default always returns null.
+    /// </summary>
+    DisplayList? UpdateScroll(DisplayList previous, Point scroll, IReadOnlyDictionary<Node, Point>? scrollOffsets) => null;
+
+    /// <summary>
     /// The display list of a printed page (#1301): <see cref="BuildDisplayList(FragmentTree, in Rect, TextRange?)"/> of the
     /// page's slice of fragments laid out for print, without background colours and images unless
     /// <paramref name="backgrounds"/> (as Chrome prints by default). The default always paints the backgrounds.

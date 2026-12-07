@@ -97,6 +97,14 @@ public sealed class LayerCompositor(IPaintBackend backend) : ICompositor
                 Push(new PushClip(layer.Clip!.Value, default));
             }
 
+            // A scroll layer's offset (#1343): tracked like any transform, so the holes of protected surfaces follow it.
+            var scroll = layer.ScrollOffset;
+            var scrolled = scroll.X != 0 || scroll.Y != 0;
+            if (scrolled)
+            {
+                Push(new PushTransform(Matrix2D.Translation(-scroll.X, -scroll.Y)));
+            }
+
             if (layer.Transform3D is { } matrix3D)
             {
                 Push(new PushTransform3D(matrix3D));
@@ -148,6 +156,11 @@ public sealed class LayerCompositor(IPaintBackend backend) : ICompositor
             }
 
             if (layer.Transform3D is not null || layer.Transform is not null)
+            {
+                Push(new PopTransform());
+            }
+
+            if (scrolled)
             {
                 Push(new PopTransform());
             }

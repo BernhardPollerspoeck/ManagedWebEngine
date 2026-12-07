@@ -31,6 +31,7 @@ public class ScrollFrameBenchmarks
     private IAsyncEnumerator<EngineMessage> _messages = null!;
     private long _request;
     private float _scroll;
+    private PerformanceCounters _loaded;
 
     public static IEnumerable<string> CaseNames => Cases.Keys;
 
@@ -49,11 +50,14 @@ public class ScrollFrameBenchmarks
         while (await NextAsync() is not LoadStateChanged { State: LoadState.Complete })
         {
         }
+
+        _loaded = await CountersAsync();
     }
 
     [GlobalCleanup]
     public void Cleanup()
     {
+        PrintFrameCosts().GetAwaiter().GetResult();
         _messages.DisposeAsync().AsTask().GetAwaiter().GetResult();
         _connection.DisposeAsync().AsTask().GetAwaiter().GetResult();
     }
@@ -75,6 +79,32 @@ public class ScrollFrameBenchmarks
         while (await NextAsync() is not ScriptEvaluated { RequestId: var answered } || answered != request)
         {
         }
+    }
+
+    // Paint and raster time per frame of the steps (the load's frames left out), from the page's performance counters (#1343).
+    private async Task PrintFrameCosts()
+    {
+        var now = await CountersAsync();
+        var frames = now.Frames - _loaded.Frames;
+        var composited = now.CompositedFrames - _loaded.CompositedFrames;
+        var paint = now.PaintMs - _loaded.PaintMs;
+        var raster = now.RasterMs - _loaded.RasterMs;
+        Console.WriteLine($"// Frame costs [{Case}]: {frames} frames, {composited} composited, " +
+            $"paint {paint / Math.Max(1, frames):F2} ms/frame ({paint / Math.Max(1, frames - composited):F2} per painted frame), " +
+            $"raster {raster / Math.Max(1, frames):F2} ms/frame");
+    }
+
+    private async Task<PerformanceCounters> CountersAsync()
+    {
+        var request = ++_request;
+        await _connection.SendAsync(new GetPerformanceMetrics(Id, request));
+        PerformanceMetricsReported? metrics = null;
+        while (metrics is null)
+        {
+            metrics = await NextAsync() is PerformanceMetricsReported reported && reported.RequestId == request ? reported : null;
+        }
+
+        return metrics.Counters;
     }
 
     // The next message of the page; every frame is acknowledged at once, as a host that shows it.
