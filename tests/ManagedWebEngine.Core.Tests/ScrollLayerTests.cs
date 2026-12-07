@@ -150,15 +150,51 @@ public sealed class ScrollLayerTests
     }
 
     [Fact]
-    public void A_page_with_a_fixed_background_paints_every_scroll_frame()
+    public void A_page_with_a_fixed_background_paints_every_scroll_frame_and_each_frame_once()
     {
-        var html = "<style>body { margin: 0; height: 2000px; background: linear-gradient(red, blue) fixed }</style>";
-        var (_, pipeline, fragments, _) = LayOut(html, new Layout.Paint.PaintPhase());
+        var html = "<style>body { margin: 0; height: 2000px; background: linear-gradient(red, blue) fixed }</style><div id=box></div>";
+        var paintPhase = new CountingPaintPhase(new Layout.Paint.PaintPhase());
+        var (document, pipeline, fragments, _) = LayOut(html, paintPhase);
         using var surface = new SkiaPaintBackend().CreateSurface(new PixelSize(Width, Height));
         var pixels = new byte[Width * 4 * Height];
 
+        // The first paint asks for scroll layers and finds the page cannot have them (the paint phase painted twice).
         pipeline.PaintFrame(fragments, surface, 1, pixels, Width * 4, default, null, null, null);
         Assert.False(pipeline.PaintFrame(fragments, surface, 1, pixels, Width * 4, new Point(0, 100), null, null, null).Composited);
+        Assert.Equal([true, false], paintPhase.ScrollLayerRequests);
+
+        // A DOM change lays the page out again: the new fragment tree paints once, without asking for scroll layers.
+        Descendants(document).OfType<Element>().Single(element => element.GetAttribute("id") == "box").SetAttribute("style", "height: 20px");
+        var relaidOut = pipeline.LayOut(document, new Size(Width, Height), 1, []).Fragments;
+        Assert.NotSame(fragments, relaidOut);
+        pipeline.PaintFrame(relaidOut, surface, 1, pixels, Width * 4, new Point(0, 100), null, null, null);
+        // Its first scroll frame asks again, the scroll frames after it do not.
+        Assert.False(pipeline.PaintFrame(relaidOut, surface, 1, pixels, Width * 4, new Point(0, 200), null, null, null).Composited);
+        Assert.False(pipeline.PaintFrame(relaidOut, surface, 1, pixels, Width * 4, new Point(0, 300), null, null, null).Composited);
+        Assert.Equal([true, false, false, true, false], paintPhase.ScrollLayerRequests);
+    }
+
+    // The real paint phase, noting for each display list whether it was asked for scroll layers.
+    private sealed class CountingPaintPhase(IPaintPhase inner) : IPaintPhase
+    {
+        public List<bool> ScrollLayerRequests { get; } = [];
+
+        public DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx, TextRange? selection = null) =>
+            inner.BuildDisplayList(fragments, viewportCssPx, selection);
+
+        public DisplayList BuildDisplayList(FragmentTree fragments, in Rect viewportCssPx, TextRange? selection,
+            IReadOnlyDictionary<Node, Point>? scrollOffsets, IReadOnlyDictionary<Node, LayerId>? layers,
+            IReadOnlyDictionary<Node, IReadOnlyList<TextHighlight>>? highlights, bool scrollLayers)
+        {
+            ScrollLayerRequests.Add(scrollLayers);
+            return inner.BuildDisplayList(fragments, viewportCssPx, selection, scrollOffsets, layers, highlights, scrollLayers);
+        }
+
+        public DisplayList? UpdateScroll(DisplayList previous, Point scroll, IReadOnlyDictionary<Node, Point>? scrollOffsets) =>
+            inner.UpdateScroll(previous, scroll, scrollOffsets);
+
+        public DisplayList? UpdateLayers(DisplayList previous, IReadOnlyDictionary<LayerId, ComputedStyle> styles) =>
+            inner.UpdateLayers(previous, styles);
     }
 
     [Fact]
@@ -209,57 +245,28 @@ public sealed class ScrollLayerTests
         public Images.Bitmap? GetSurface(SurfaceId id) => null;
     }
 
-    // A long page with a scroll container (#box) near its top: the engine end to end.
+    // A long page with a scroll container (#box) near its top: the engine end to end (the page scroll: LayoutReuseTests).
     private const string ScrollPage = """
         <!DOCTYPE html><style>body{margin:0} #box{height:100px;overflow:auto} #box div{height:400px;background:lime}</style>
         <div id=box><div></div></div><div style="height:2000px;background:silver"></div>
         """;
 
     [Fact]
-    public async Task A_page_scroll_without_a_dom_change_is_a_composited_frame_without_paint_time()
-    {
-        await using var session = await OpenIdleAsync(ScrollPage, scripts: false);
-        var before = await MetricsAsync(session, 1);
-
-        await session.SendAsync(new Host.ScrollTo(TextSelectionTests.Page, 0, 300));
-        await session.ReadUntilAsync<Host.FrameReady>();
-        var after = await MetricsAsync(session, 2);
-
-        Assert.True(after.Counters.CompositedFrames > before.Counters.CompositedFrames);
-        Assert.Equal(0, after.LastFrame.PaintMs);
-        Assert.Equal(before.Counters.PaintMs, after.Counters.PaintMs);
-    }
-
-    [Fact]
     public async Task Scrolling_a_scroll_container_by_script_is_a_composited_frame_without_paint_time()
     {
-        await using var session = await OpenIdleAsync(ScrollPage, scripts: true);
-        var before = await MetricsAsync(session, 1);
+        await using var session = await LayoutReuseTests.OpenIdleAsync(ScrollPage, scripts: true);
+        var before = await LayoutReuseTests.MetricsAsync(session, 1);
 
         await session.SendAsync(new Host.EvaluateScript(TextSelectionTests.Page, 2, "document.getElementById('box').scrollTop = 150; 0", true, false, null));
         await session.ReadUntilAsync<Host.ScriptEvaluated>(m => m.RequestId == 2);
         await session.ReadUntilAsync<Host.FrameReady>();
-        var after = await MetricsAsync(session, 3);
+        var after = await LayoutReuseTests.MetricsAsync(session, 3);
 
         Assert.True(after.Counters.CompositedFrames > before.Counters.CompositedFrames);
         Assert.Equal(0, after.LastFrame.PaintMs);
         Assert.Equal(before.Counters.PaintMs, after.Counters.PaintMs);
     }
 
-    // The page loaded and its frame after load state Complete received: from here on the page is idle.
-    private static async Task<TextSelectionTests.Session> OpenIdleAsync(string html, bool scripts)
-    {
-        var session = await TextSelectionTests.Session.OpenAsync(html, scripts: scripts);
-        await session.ReadUntilAsync<Host.FrameReady>();
-        await session.SyncAsync();
-        return session;
-    }
-
-    private static async Task<Host.PerformanceMetricsReported> MetricsAsync(TextSelectionTests.Session session, long request)
-    {
-        await session.SendAsync(new Host.GetPerformanceMetrics(TextSelectionTests.Page, request));
-        return await session.ReadUntilAsync<Host.PerformanceMetricsReported>(m => m.RequestId == request);
-    }
 
     private static readonly Color Header = new(0x22, 0x33, 0x44, 0xFF);
 

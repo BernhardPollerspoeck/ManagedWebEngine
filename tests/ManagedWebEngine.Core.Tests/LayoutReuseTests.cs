@@ -5,7 +5,8 @@ namespace ManagedWebEngine.Core.Tests;
 
 /// <summary>
 /// Frames without a dirty document reuse the last layout (#1341): a scroll or an animation frame callback that changes nothing
-/// paints the last fragments; a changed style, viewport or device pixel ratio lays out again.
+/// paints the last fragments (a scroll composites the last display list since #1343); a changed style, viewport or device
+/// pixel ratio lays out again.
 /// </summary>
 public sealed class LayoutReuseTests
 {
@@ -26,8 +27,15 @@ public sealed class LayoutReuseTests
         var skipped = session.LayoutsSkipped;
 
         await session.SendAsync(new ScrollTo(Id, 0, 100));
+        await session.ReadUntilAsync<FrameReady>();
+        var scrolled = await MetricsAsync(session, 2);
         var pixels = await session.FramePixelsAsync();
-        var after = await MetricsAsync(session, 2);
+        var after = await MetricsAsync(session, 3);
+
+        // The scroll frame is composited from the last display list (#1343): no paint time.
+        Assert.True(scrolled.Counters.CompositedFrames > before.Counters.CompositedFrames);
+        Assert.Equal(0, scrolled.LastFrame.PaintMs);
+        Assert.Equal(before.Counters.PaintMs, scrolled.Counters.PaintMs);
 
         // BGRA: the lime band at the top of the scrolled viewport.
         Assert.Equal((byte[])[0, 255, 0, 255], pixels.AsSpan((10 * Width + 10) * 4, 4).ToArray());
@@ -108,7 +116,7 @@ public sealed class LayoutReuseTests
     }
 
     // The page loaded and its frame after load state Complete received: from here on the page is idle.
-    private static async Task<Session> OpenIdleAsync(string html, bool scripts)
+    internal static async Task<Session> OpenIdleAsync(string html, bool scripts)
     {
         var session = await Session.OpenAsync(html, scripts: scripts);
         await session.ReadUntilAsync<FrameReady>();
@@ -116,7 +124,7 @@ public sealed class LayoutReuseTests
         return session;
     }
 
-    private static async Task<PerformanceMetricsReported> MetricsAsync(Session session, long request)
+    internal static async Task<PerformanceMetricsReported> MetricsAsync(Session session, long request)
     {
         await session.SendAsync(new GetPerformanceMetrics(Id, request));
         return await session.ReadUntilAsync<PerformanceMetricsReported>(m => m.RequestId == request);

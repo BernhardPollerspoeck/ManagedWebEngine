@@ -73,33 +73,36 @@ public sealed class FixedPositionScrollTests
         return element;
     }
 
+    // Where the only fill of a colour in the list is drawn: moved by the translations around it (the scroll layers' offsets,
+    // #1343). Shared with ScrollContainerOffsetTests.
+    internal static Rect DrawnFill(DisplayList list, Color color)
+    {
+        var offsets = new Stack<Point>([default]);
+        var fills = new List<Rect>();
+        foreach (var item in list.Items)
+        {
+            switch (item)
+            {
+                case PushTransform push:
+                    offsets.Push(new Point(offsets.Peek().X + push.Matrix.E, offsets.Peek().Y + push.Matrix.F));
+                    break;
+                case PopTransform:
+                    offsets.Pop();
+                    break;
+                case FillRect fill when fill.Color == color:
+                    fills.Add(new Rect(fill.Rect.X + offsets.Peek().X, fill.Rect.Y + offsets.Peek().Y, fill.Rect.Width, fill.Rect.Height));
+                    break;
+            }
+        }
+
+        return Assert.Single(fills);
+    }
+
     private sealed class CapturingBackend : IPaintBackend
     {
         private DisplayList? _last;
 
-        // Where the fill is drawn: moved by the translations around it (the scroll layers' offsets, #1343).
-        public Rect Fill(Color color)
-        {
-            var offsets = new Stack<Point>([default]);
-            var fills = new List<Rect>();
-            foreach (var item in _last!.Items)
-            {
-                switch (item)
-                {
-                    case PushTransform push:
-                        offsets.Push(new Point(offsets.Peek().X + push.Matrix.E, offsets.Peek().Y + push.Matrix.F));
-                        break;
-                    case PopTransform:
-                        offsets.Pop();
-                        break;
-                    case FillRect fill when fill.Color == color:
-                        fills.Add(new Rect(fill.Rect.X + offsets.Peek().X, fill.Rect.Y + offsets.Peek().Y, fill.Rect.Width, fill.Rect.Height));
-                        break;
-                }
-            }
-
-            return Assert.Single(fills);
-        }
+        public Rect Fill(Color color) => DrawnFill(_last!, color);
 
         public int IndexOf(Color color) => _last!.Items.ToList().FindIndex(i => i is FillRect f && f.Color == color);
 
