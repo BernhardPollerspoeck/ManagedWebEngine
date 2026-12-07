@@ -205,9 +205,12 @@ internal sealed class DisplayListBounds
     }
 
     /// <summary>A text decoration line: double lines and waves reach up to three thicknesses beside it.</summary>
-    private static SKRect LineBounds(Point from, Point to, float thickness) =>
-        Inflate(new SKRect(Math.Min(from.X, to.X), Math.Min(from.Y, to.Y), Math.Max(from.X, to.X), Math.Max(from.Y, to.Y)),
-            4 * Math.Max(thickness, 0.5f));
+    private static SKRect LineBounds(Point from, Point to, float thickness)
+    {
+        // Built grown: a horizontal or vertical line alone is an empty rectangle.
+        var reach = 4 * Math.Max(thickness, 0.5f);
+        return new SKRect(Math.Min(from.X, to.X) - reach, Math.Min(from.Y, to.Y) - reach, Math.Max(from.X, to.X) + reach, Math.Max(from.Y, to.Y) + reach);
+    }
 
     /// <summary>An inset shadow stays inside its box; an outer one is the moved box, grown by spread and blur.</summary>
     private static SKRect ShadowBounds(DrawBoxShadow shadow)
