@@ -181,3 +181,60 @@ public class PipelineBenchmarks
         }
     }
 }
+
+/// <summary>
+/// Skia raster of a long page (#1344): 2000 cards of 100 px, each an opacity group with a background, a border and a
+/// nested opacity group, the 1024 × 768 viewport scrolled to the middle (the paint phase builds the whole document and only
+/// offsets it by the scroll). Measures what the raster step costs for the items and groups outside the viewport.
+/// </summary>
+[MemoryDiagnoser]
+public class RasterBenchmarks
+{
+    private static readonly Size Viewport = new(1024, 768);
+
+    private readonly SkiaPaintBackend _paintBackend = new();
+    private readonly NoResources _resources = new();
+    private DisplayList _list = null!;
+    private IRenderSurface _surface = null!;
+
+    [GlobalSetup]
+    public void Setup()
+    {
+        const int cards = 2000;
+        const float height = 100;
+        var scroll = cards * height / 2;
+        var line = new BorderSide(new Color(200, 200, 200, 255), BorderLineStyle.Solid);
+        var items = new List<DisplayItem> { new FillRect(new Rect(0, 0, Viewport.Width, Viewport.Height), new Color(255, 255, 255, 255)) };
+        for (var i = 0; i < cards; i++)
+        {
+            var y = i * height - scroll;
+            items.Add(new PushOpacity(0.9f));
+            items.Add(new FillRect(new Rect(20, y + 10, 984, height - 20), new Color(240, 244, 250, 255)));
+            items.Add(new DrawBorder(new Rect(20, y + 10, 984, height - 20), new Edges(1, 1, 1, 1), line, line, line, line, default));
+            items.Add(new PushOpacity(0.5f));
+            items.Add(new FillRect(new Rect(40, y + 30, 200, 40), new Color(30, 90, 200, 255)));
+            items.Add(new PopOpacity());
+            items.Add(new PopOpacity());
+        }
+
+        _list = new DisplayList(items, Viewport);
+        _surface = _paintBackend.CreateSurface(new PixelSize((int)Viewport.Width, (int)Viewport.Height));
+    }
+
+    [GlobalCleanup]
+    public void Cleanup()
+    {
+        _surface.Dispose();
+        _paintBackend.Dispose();
+    }
+
+    [Benchmark]
+    public void RasterLongPageWithOpacityGroups() => _paintBackend.Render(_list, _surface, 1, _resources);
+
+    private sealed class NoResources : IPaintResources
+    {
+        public FontFace GetFont(FontFaceId id) => throw new KeyNotFoundException();
+
+        public Bitmap GetImage(ImageId id) => throw new KeyNotFoundException();
+    }
+}
