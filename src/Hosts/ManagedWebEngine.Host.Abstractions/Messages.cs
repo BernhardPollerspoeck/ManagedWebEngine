@@ -728,17 +728,17 @@ public enum LoginSubmissionKind { SignIn, SignUp, ChangePassword }
 /// without), Bounds its border box in the top-level page's viewport in device px (as <see cref="ContextMenuRequested"/>), at the
 /// time of the message; empty while the field has no box.
 /// </summary>
-public sealed record LoginField(string FieldId, LoginFieldKind Kind, string? Autocomplete, BoxRect Bounds);
+public readonly record struct LoginField(string FieldId, LoginFieldKind Kind, string? Autocomplete, BoxRect Bounds);
 
 /// <summary>
 /// A login form (#1392): a form with at least one password field, or, without a form element, the password fields and the
 /// username field in the same container. FormId names it for <see cref="FillLogin"/>; ActionOrigin is the origin its
 /// submission goes to (the frame's own for a group without form); Username is null when the form has no username field.
 /// </summary>
-public sealed record LoginForm(string FormId, string ActionOrigin, LoginField? Username, LoginField[] Passwords)
+public readonly record struct LoginForm(string FormId, string ActionOrigin, LoginField? Username, LoginField[] Passwords)
 {
-    public bool Equals(LoginForm? other) =>
-        other is not null && FormId == other.FormId && ActionOrigin == other.ActionOrigin && Equals(Username, other.Username)
+    public bool Equals(LoginForm other) =>
+        FormId == other.FormId && ActionOrigin == other.ActionOrigin && Equals(Username, other.Username)
         && Passwords.AsSpan().SequenceEqual(other.Passwords);
 
     public override int GetHashCode() => HashCode.Combine(FormId, ActionOrigin, Username, Passwords.Length);

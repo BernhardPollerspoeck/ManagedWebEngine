@@ -70,8 +70,8 @@ public sealed class LoginHookTests
         Assert.Equal("0", found.FrameId);
         var form = Assert.Single(found.Forms);
         Assert.Equal("http://127.0.0.1:9", form.ActionOrigin);
-        Assert.Equal(LoginFieldKind.Username, form.Username!.Kind);
-        Assert.Equal(new BoxRect(0, 0, 150, 20), form.Username.Bounds);
+        Assert.Equal(LoginFieldKind.Username, form.Username!.Value.Kind);
+        Assert.Equal(new BoxRect(0, 0, 150, 20), form.Username.Value.Bounds);
         var password = Assert.Single(form.Passwords);
         Assert.Equal(LoginFieldKind.CurrentPassword, password.Kind);
         Assert.Equal(new BoxRect(0, 30, 150, 20), password.Bounds);
@@ -91,7 +91,7 @@ public sealed class LoginHookTests
         var forms = (await FoundAsync(session)).Forms;
         Assert.Equal(3, forms.Length);
         Assert.Equal([LoginFieldKind.NewPassword, LoginFieldKind.NewPassword], forms[0].Passwords.Select(p => p.Kind));
-        Assert.Equal("email", forms[0].Username!.Autocomplete);
+        Assert.Equal("email", forms[0].Username!.Value.Autocomplete);
         Assert.Equal([LoginFieldKind.CurrentPassword, LoginFieldKind.NewPassword, LoginFieldKind.NewPassword], forms[1].Passwords.Select(p => p.Kind));
         Assert.Null(forms[1].Username);
         Assert.Equal(LoginFieldKind.CurrentPassword, Assert.Single(forms[2].Passwords).Kind);
