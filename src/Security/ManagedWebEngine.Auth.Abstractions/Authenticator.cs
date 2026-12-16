@@ -133,10 +133,11 @@ public enum AuthenticatorPromptKind
 
 /// <summary>
 /// A prompt of an authenticator (#1388) for the RP <paramref name="RpId"/>. RetriesLeft: the PIN tries left (-1 unknown);
-/// Accounts: the accounts to choose from; Message: the error to show.
+/// Accounts: the accounts to choose from; Message: the error to show; Registration: the operation registers a new credential
+/// (<c>navigator.credentials.create</c>), false: it signs in (<c>get</c>).
 /// </summary>
 public sealed record AuthenticatorPrompt(AuthenticatorPromptKind Kind, string RpId, int RetriesLeft = -1,
-    IReadOnlyList<UserEntity>? Accounts = null, string Message = "");
+    IReadOnlyList<UserEntity>? Accounts = null, string Message = "", bool Registration = false);
 
 /// <summary>
 /// The person's answer to an <see cref="AuthenticatorPrompt"/>: Cancelled ends the operation with NotAllowedError; else the PIN

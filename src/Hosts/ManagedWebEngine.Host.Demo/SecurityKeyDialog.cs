@@ -89,7 +89,7 @@ internal sealed class SecurityKeyDialog : Grid
     private void Display(WebViewAuthenticatorPromptEventArgs prompt)
     {
         _open = prompt;
-        _site.Text = $"Anmeldung bei {prompt.RpId}";
+        _site.Text = prompt.IsRegistration ? $"Registrierung bei {prompt.RpId}" : $"Anmeldung bei {prompt.RpId}";
         _text.Text = prompt.Kind switch
         {
             AuthenticatorPromptKind.InsertKey => "Bitte Sicherheitsschlüssel einstecken.",

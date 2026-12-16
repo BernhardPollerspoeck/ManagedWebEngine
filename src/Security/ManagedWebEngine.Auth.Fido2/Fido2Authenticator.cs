@@ -47,9 +47,9 @@ public sealed class Fido2Authenticator : IAuthenticator
 
         var residentKey = request.Selection.ResidentKey != ResidentKeyRequirement.Discouraged;
         var verify = request.Selection.UserVerification != UserVerificationRequirement.Discouraged;
-        return await RunAsync(request.Rp.Id, request.Timeout, cancellationToken, async (device, operation) =>
+        return await RunAsync(new Site(request.Rp.Id, Registration: true), request.Timeout, cancellationToken, async (device, site, operation) =>
         {
-            var pin = device.HasPin && (verify || residentKey) ? await AskPinAsync(device, request.Rp.Id, operation) : null;
+            var pin = device.HasPin && (verify || residentKey) ? await AskPinAsync(device, site, operation) : null;
             var algorithm = 0;
             while (true)
             {
@@ -58,7 +58,7 @@ public sealed class Fido2Authenticator : IAuthenticator
                     pin is null && request.Selection.UserVerification == UserVerificationRequirement.Required,
                     [.. request.ExcludeCredentials.Select(c => c.Id)]);
                 Fido2Credential? credential = null;
-                var result = await TouchAsync(device, request.Rp.Id, operation, () => device.MakeCredential(call, pin, out credential));
+                var result = await TouchAsync(device, site, operation, () => device.MakeCredential(call, pin, out credential));
                 if (result == Fido2Error.Ok)
                 {
                     return new MakeCredentialResult(credential!.Id, AttestationObject(credential, call.Algorithm), ["usb"],
@@ -80,7 +80,7 @@ public sealed class Fido2Authenticator : IAuthenticator
                     throw new AuthenticatorException(AuthenticatorErrorKind.NotSupported, "The security key supports none of the requested algorithms.");
                 }
 
-                pin = await PinAgainAsync(device, request.Rp.Id, operation, result, pin);
+                pin = await PinAgainAsync(device, site, operation, result, pin);
             }
         });
     }
@@ -88,19 +88,19 @@ public sealed class Fido2Authenticator : IAuthenticator
     public async Task<GetAssertionResult> GetAssertionAsync(GetAssertionRequest request, CancellationToken cancellationToken)
     {
         var verify = request.UserVerification != UserVerificationRequirement.Discouraged;
-        return await RunAsync(request.RpId, request.Timeout, cancellationToken, async (device, operation) =>
+        return await RunAsync(new Site(request.RpId, Registration: false), request.Timeout, cancellationToken, async (device, site, operation) =>
         {
             // A discoverable sign-in (no allow list) needs the PIN on a key that has one: the key lists its accounts only then.
-            var pin = device.HasPin && (verify || request.AllowCredentials.Count == 0) ? await AskPinAsync(device, request.RpId, operation) : null;
+            var pin = device.HasPin && (verify || request.AllowCredentials.Count == 0) ? await AskPinAsync(device, site, operation) : null;
             while (true)
             {
                 var call = new Fido2AssertionRequest(request.RpId, request.ClientDataHash, [.. request.AllowCredentials.Select(c => c.Id)],
                     pin is null && request.UserVerification == UserVerificationRequirement.Required);
                 IReadOnlyList<Fido2Assertion> assertions = [];
-                var result = await TouchAsync(device, request.RpId, operation, () => device.GetAssertion(call, pin, out assertions));
+                var result = await TouchAsync(device, site, operation, () => device.GetAssertion(call, pin, out assertions));
                 if (result == Fido2Error.Ok && assertions.Count > 0)
                 {
-                    var chosen = assertions.Count == 1 ? assertions[0] : await ChooseAccountAsync(request.RpId, assertions, operation);
+                    var chosen = assertions.Count == 1 ? assertions[0] : await ChooseAccountAsync(site, assertions, operation);
                     return new GetAssertionResult(chosen.CredentialId, chosen.AuthData, chosen.Signature, chosen.UserId,
                         AuthenticatorAttachment.CrossPlatform);
                 }
@@ -110,23 +110,23 @@ public sealed class Fido2Authenticator : IAuthenticator
                     throw new AuthenticatorException(AuthenticatorErrorKind.NotAllowed, "The security key holds no credential for this site.");
                 }
 
-                pin = await PinAgainAsync(device, request.RpId, operation, result, pin);
+                pin = await PinAgainAsync(device, site, operation, result, pin);
             }
         });
     }
 
     // The operation on the first key: waits for one (insert prompt), ends with the timeout (NotAllowedError) or the page's token
     // (OperationCanceledException), and closes the key.
-    private async Task<T> RunAsync<T>(string rpId, TimeSpan timeout, CancellationToken cancellationToken,
-        Func<IFido2Device, Operation, Task<T>> work)
+    private async Task<T> RunAsync<T>(Site site, TimeSpan timeout, CancellationToken cancellationToken,
+        Func<IFido2Device, Site, Operation, Task<T>> work)
     {
         using var timer = new CancellationTokenSource(timeout > TimeSpan.Zero ? timeout : DefaultTimeout);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timer.Token);
         var operation = new Operation(linked.Token);
         try
         {
-            using var device = await WaitForKeyAsync(rpId, operation);
-            return await work(device, operation);
+            using var device = await WaitForKeyAsync(site, operation);
+            return await work(device, site, operation);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timer.IsCancellationRequested)
         {
@@ -134,7 +134,7 @@ public sealed class Fido2Authenticator : IAuthenticator
         }
     }
 
-    private async Task<IFido2Device> WaitForKeyAsync(string rpId, Operation operation)
+    private async Task<IFido2Device> WaitForKeyAsync(Site site, Operation operation)
     {
         using var closed = new CancellationTokenSource();
         Task<AuthenticatorPromptAnswer>? prompt = null;
@@ -153,7 +153,7 @@ public sealed class Fido2Authenticator : IAuthenticator
                     throw new AuthenticatorException(AuthenticatorErrorKind.NotAllowed, $"The security key could not be opened (libfido2 error {result}).");
                 }
 
-                prompt ??= Show(new AuthenticatorPrompt(AuthenticatorPromptKind.InsertKey, rpId), closed.Token);
+                prompt ??= Show(Prompt(site, AuthenticatorPromptKind.InsertKey), closed.Token);
                 var delay = Task.Delay(PollInterval, operation.Token);
                 await Task.WhenAny(delay, prompt);
                 if (prompt.IsCompletedSuccessfully && prompt.Result.Cancelled)
@@ -176,12 +176,12 @@ public sealed class Fido2Authenticator : IAuthenticator
 
     // A blocking call of the key with the touch prompt open: Abbrechen in the prompt, the timeout and the page's abort cancel the
     // key (fido_dev_cancel); the prompt closes when the call returns.
-    private async Task<int> TouchAsync(IFido2Device device, string rpId, Operation operation, Func<int> call)
+    private async Task<int> TouchAsync(IFido2Device device, Site site, Operation operation, Func<int> call)
     {
         using var closed = new CancellationTokenSource();
         var cancelledByPerson = false;
         var running = Task.Run(call, CancellationToken.None);
-        var prompt = Show(new AuthenticatorPrompt(AuthenticatorPromptKind.TouchKey, rpId), closed.Token);
+        var prompt = Show(Prompt(site, AuthenticatorPromptKind.TouchKey), closed.Token);
         await using (operation.Token.Register(device.Cancel))
         {
             var first = await Task.WhenAny(running, prompt);
@@ -208,27 +208,27 @@ public sealed class Fido2Authenticator : IAuthenticator
         }
     }
 
-    private async Task<string> AskPinAsync(IFido2Device device, string rpId, Operation operation)
+    private async Task<string> AskPinAsync(IFido2Device device, Site site, Operation operation)
     {
-        var answer = await AskAsync(new AuthenticatorPrompt(AuthenticatorPromptKind.PinNeeded, rpId, device.PinRetries()), operation);
+        var answer = await AskAsync(Prompt(site, AuthenticatorPromptKind.PinNeeded, device.PinRetries()), operation);
         return answer.Pin ?? throw Cancelled();
     }
 
     // After a failed call: a wrong or missing PIN asks again (with the tries left); everything else ends the operation.
-    private async Task<string> PinAgainAsync(IFido2Device device, string rpId, Operation operation, int result, string? pin)
+    private async Task<string> PinAgainAsync(IFido2Device device, Site site, Operation operation, int result, string? pin)
     {
         switch (result)
         {
             case Fido2Error.PinInvalid or Fido2Error.PinRequired or Fido2Error.PinAuthInvalid when device.HasPin:
-                return await AskPinAsync(device, rpId, operation);
+                return await AskPinAsync(device, site, operation);
             case Fido2Error.PinBlocked:
-                throw Fail(rpId, AuthenticatorErrorKind.NotAllowed,
+                throw Fail(site, AuthenticatorErrorKind.NotAllowed,
                     "The security key's PIN is blocked: too many wrong tries. Reset the key to use it again.");
             case Fido2Error.PinAuthBlocked:
-                throw Fail(rpId, AuthenticatorErrorKind.NotAllowed,
+                throw Fail(site, AuthenticatorErrorKind.NotAllowed,
                     "Too many wrong PINs: unplug the security key and plug it in again.");
             case Fido2Error.PinRequired or Fido2Error.PinNotSet or Fido2Error.UnsupportedOption:
-                throw Fail(rpId, AuthenticatorErrorKind.Constraint,
+                throw Fail(site, AuthenticatorErrorKind.Constraint,
                     pin is null ? "The security key cannot verify the user: set a PIN on it first." : "The security key does not support this request.");
             case Fido2Error.UvBlocked or Fido2Error.UvInvalid or Fido2Error.OperationDenied or Fido2Error.NotAllowed:
                 throw new AuthenticatorException(AuthenticatorErrorKind.NotAllowed, "The security key did not allow the operation.");
@@ -237,10 +237,10 @@ public sealed class Fido2Authenticator : IAuthenticator
         }
     }
 
-    private async Task<Fido2Assertion> ChooseAccountAsync(string rpId, IReadOnlyList<Fido2Assertion> assertions, Operation operation)
+    private async Task<Fido2Assertion> ChooseAccountAsync(Site site, IReadOnlyList<Fido2Assertion> assertions, Operation operation)
     {
         var accounts = assertions.Select(a => new UserEntity(a.UserId ?? [], a.UserName ?? string.Empty, a.UserDisplayName ?? string.Empty)).ToList();
-        var answer = await AskAsync(new AuthenticatorPrompt(AuthenticatorPromptKind.ChooseAccount, rpId, Accounts: accounts), operation);
+        var answer = await AskAsync(Prompt(site, AuthenticatorPromptKind.ChooseAccount, accounts: accounts), operation);
         return answer.Account >= 0 && answer.Account < assertions.Count ? assertions[answer.Account] : throw Cancelled();
     }
 
@@ -260,9 +260,9 @@ public sealed class Fido2Authenticator : IAuthenticator
     }
 
     // The error prompt: shown, not waited for; the person closes it.
-    private AuthenticatorException Fail(string rpId, AuthenticatorErrorKind kind, string message)
+    private AuthenticatorException Fail(Site site, AuthenticatorErrorKind kind, string message)
     {
-        _ = Show(new AuthenticatorPrompt(AuthenticatorPromptKind.Error, rpId, Message: message), CancellationToken.None);
+        _ = Show(Prompt(site, AuthenticatorPromptKind.Error, message: message), CancellationToken.None);
         return new AuthenticatorException(kind, message);
     }
 
@@ -302,6 +302,12 @@ public sealed class Fido2Authenticator : IAuthenticator
             { "authData", credential.AuthData },
         });
     }
+
+    private static AuthenticatorPrompt Prompt(Site site, AuthenticatorPromptKind kind, int retries = -1, IReadOnlyList<UserEntity>? accounts = null,
+        string message = "") => new(kind, site.RpId, retries, accounts, message, site.Registration);
+
+    // The RP of the operation and whether it registers (make credential) or signs in (get assertion).
+    private sealed record Site(string RpId, bool Registration);
 
     // The token of the whole operation: the page's abort or the timeout.
     private sealed record Operation(CancellationToken Token);

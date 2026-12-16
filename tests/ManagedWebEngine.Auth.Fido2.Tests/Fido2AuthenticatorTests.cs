@@ -25,6 +25,7 @@ public sealed class Fido2AuthenticatorTests
         Assert.Equal(-7, device.LastCredential!.Algorithm);
         Assert.Equal([AuthenticatorPromptKind.TouchKey], prompts.Kinds);
         Assert.True(prompts.Closed[0].IsCancellationRequested);
+        Assert.True(prompts.Seen[0].Registration);
         var attestation = (CborMap)Cbor.Decode(result.AttestationObject)!;
         Assert.Equal("packed", attestation.Get("fmt"));
         Assert.Equal(AuthData, attestation.Get("authData"));
@@ -110,6 +111,7 @@ public sealed class Fido2AuthenticatorTests
             TimeSpan.FromMinutes(1)), TestContext.Current.CancellationToken);
 
         Assert.Equal([AuthenticatorPromptKind.PinNeeded, AuthenticatorPromptKind.TouchKey, AuthenticatorPromptKind.ChooseAccount], prompts.Kinds);
+        Assert.All(prompts.Seen, p => Assert.False(p.Registration));
         var accounts = prompts.Seen[2].Accounts!;
         Assert.Equal(["anna@example.com", "bert@example.com"], accounts.Select(a => a.Name));
         Assert.Equal([2], result.CredentialId);

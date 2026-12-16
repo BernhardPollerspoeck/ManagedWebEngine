@@ -216,6 +216,9 @@ public sealed class WebViewAuthenticatorPromptEventArgs(ManagedWebEngine.Auth.Au
     /// <summary>The RP ID (the site's domain) the operation is for.</summary>
     public string RpId { get; } = prompt.RpId;
 
+    /// <summary>True: the page registers a new credential (<c>navigator.credentials.create</c>); false: it signs in (<c>get</c>).</summary>
+    public bool IsRegistration { get; } = prompt.Registration;
+
     /// <summary>PinNeeded: the PIN tries left before the key locks (-1 unknown).</summary>
     public int RetriesLeft { get; } = prompt.RetriesLeft;
 

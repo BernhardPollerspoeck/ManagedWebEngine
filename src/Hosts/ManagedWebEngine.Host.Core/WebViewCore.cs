@@ -72,8 +72,8 @@ public sealed class WebViewCore
         Scrollbar = new WebViewScrollbar(ScrollTo);
         if (OperatingSystem.IsLinux())
         {
-            Authenticator = Fido2Authenticator.TryCreate(PromptAsync);
-            _fido2Missing = Authenticator is null;
+            _authenticator = Fido2Authenticator.TryCreate(PromptAsync);
+            _fido2Missing = _authenticator is null;
         }
     }
 
@@ -156,7 +156,17 @@ public sealed class WebViewCore
     /// security key authenticator on the system's libfido2 when it loads (its prompts raise
     /// <see cref="AuthenticatorPromptRequested"/>), else null; on other systems null.
     /// </summary>
-    public IAuthenticator? Authenticator { get; set; }
+    public IAuthenticator? Authenticator
+    {
+        get => _authenticator;
+        set
+        {
+            _authenticator = value;
+            _fido2Missing = false;
+        }
+    }
+
+    private IAuthenticator? _authenticator;
 
     /// <summary>
     /// The authenticator asks the person something (#1388): insert the security key, touch it, enter its PIN (with the tries
@@ -168,8 +178,9 @@ public sealed class WebViewCore
     /// </summary>
     public event EventHandler<WebViewAuthenticatorPromptEventArgs>? AuthenticatorPromptRequested;
 
-    // Linux without libfido2 (#1388): the WebAuthn calls fail with a message that names the missing library.
-    private readonly bool _fido2Missing;
+    // Linux without libfido2 (#1388), while the host keeps the default: the WebAuthn calls fail with a message that names the
+    // missing library. A host that sets Authenticator itself (null too) gets the usual answers.
+    private bool _fido2Missing;
     private static int _fido2MissingLogged;
 
     internal const string Fido2MissingMessage = "No authenticator is available: the security key support needs libfido2 ("
@@ -1669,7 +1680,7 @@ public sealed class WebViewCore
     {
         using var cancel = new CancellationTokenSource();
         _webAuthnOperations[request.RequestId] = cancel;
-        var answer = Authenticator is null && _fido2Missing && request.Operation != WebAuthnOperation.IsUserVerifyingPlatformAuthenticatorAvailable
+        var answer = _fido2Missing && request.Operation != WebAuthnOperation.IsUserVerifyingPlatformAuthenticatorAvailable
             ? Fido2Missing(request)
             : await WebAuthnAnswer(Authenticator, request, cancel.Token);
         _webAuthnOperations.TryRemove(request.RequestId, out _);
@@ -1702,11 +1713,13 @@ public sealed class WebViewCore
             var args = new WebViewAuthenticatorPromptEventArgs(prompt, result => answer.TrySetResult(result));
             AuthenticatorPromptRequested?.Invoke(this, args);
             args.CompleteUnlessDeferred();
-            closed.Register(() => OnContext(() =>
+            var registration = closed.Register(() => OnContext(() =>
             {
                 args.Close();
                 answer.TrySetCanceled(closed);
             }));
+            answer.Task.ContinueWith(_ => registration.Dispose(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
         });
         return answer.Task;
     }

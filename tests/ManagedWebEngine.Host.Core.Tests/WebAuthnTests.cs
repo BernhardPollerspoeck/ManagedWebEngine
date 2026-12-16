@@ -16,6 +16,8 @@ public sealed class WebAuthnTests
     public async Task Without_an_authenticator_requests_fail_with_not_allowed_and_no_platform_authenticator_is_available()
     {
         await using var harness = CoreHarness.Start();
+        // The host chooses no authenticator, whatever the system's default would be (libfido2 on Linux, #1388).
+        harness.Core.Authenticator = null;
 
         harness.Deliver(Create(3));
         harness.Deliver(new WebAuthnRequested(Page, 4, WebAuthnOperation.IsUserVerifyingPlatformAuthenticatorAvailable, "https://login.example.com", "login.example.com", []));
@@ -23,6 +25,7 @@ public sealed class WebAuthnTests
 
         var answers = harness.Engine.Sent.OfType<WebAuthnAnswered>().OrderBy(a => a.RequestId).ToList();
         Assert.Equal("NotAllowedError", answers[0].Error);
+        Assert.Equal("No authenticator is available.", answers[0].ErrorMessage);
         Assert.Equal(new WebAuthnAnswered(Page, 4), answers[1]);
     }
 
