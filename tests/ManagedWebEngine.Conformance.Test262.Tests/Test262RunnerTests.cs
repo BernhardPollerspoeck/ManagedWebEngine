@@ -1,3 +1,4 @@
+using ManagedWebEngine.Script.IL;
 using ManagedWebEngine.Script.Jint;
 
 namespace ManagedWebEngine.Conformance.Test262.Tests;
@@ -130,6 +131,31 @@ public sealed class Test262RunnerTests : IDisposable
     }
 
     /// <summary>Runs a test as the file test.js in this test's own folder.</summary>
+    [Fact]
+    public void The_own_engine_runs_the_harness_with_its_own_skip_list()
+    {
+        var own = new Test262Runner(new ILScriptEngine(), HarnessFolder(), FeatureSkipList.For("il"));
+        var path = Path.Combine(_folder, "own.js");
+        string[] sources =
+        [
+            "/*---\ndescription: ok\n---*/\nassert.sameValue(1 + 1, 2); assert.throws(TypeError, function () { null.x; });",
+            "/*---\ndescription: bad\n---*/\nassert.sameValue(1, 2, 'one is not two');",
+            "/*---\nfeatures: [class]\n---*/\nclass A {}",
+        ];
+        var outcomes = sources.Select(source =>
+        {
+            File.WriteAllText(path, source);
+            return own.Run(source, new Uri(path).AbsoluteUri);
+        }).ToArray();
+
+        Assert.Equal(TestResult.Pass, outcomes[0].Result);
+        Assert.Equal(TestResult.Fail, outcomes[1].Result);
+        Assert.Contains("one is not two", outcomes[1].Note, StringComparison.Ordinal);
+        Assert.Equal(TestResult.SkipFeature, outcomes[2].Result);
+        // Jint's list is unchanged: it runs class tests.
+        Assert.DoesNotContain("class", FeatureSkipList.For("jint").Keys);
+    }
+
     private TestOutcome Run(string source)
     {
         var path = Path.Combine(_folder, "test.js");
