@@ -31,7 +31,7 @@ Printing (#1304): `PrintAsync()` opens the operating system's print dialog owned
   (`<ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>` with `ApplicationConfiguration.Initialize()`).
 - Maps mouse, wheel (also horizontal), keys and typed characters onto the core's input; the result of an IME
   composition (`WM_IME_COMPOSITION`) goes to the page as committed text, the composition itself stays in the IME's window.
-- Forwards the core's events, among them `ContextMenuRequested` (#1296: a right click, Shift+F10 or the context menu key
+- Forwards the core's events, among them `LoginFormsFound`, `LoginFieldFocused`, `LoginSubmitted` (#1392: password manager hooks: the login forms of a frame with their fields' kinds and bounds in view coordinates, the focus on such a field for a suggestion popup, a login the person submitted with username and passwords; keep the values out of logs) and `FillLogin(formId, frameOrigin, username, password)` (fills a login form as user input; refused when the frame's origin changed), `ContextMenuRequested` (#1296: a right click, Shift+F10 or the context menu key
   the page did not cancel; show your own `ContextMenuStrip` at `e.X`, `e.Y` with `LinkUrl`, `LinkText`, `MediaUrl`, `MediaKind`, `SelectionText`,
   `IsEditable`, `PageUrl`, `FrameUrl` and `SelectedNodeId`; "Save image as" is `Core.DownloadUrl(e.MediaUrl)`).
 - Follows the page's cursor, draws the vertical scrollbar from the core's geometry (click the track, drag the thumb).
