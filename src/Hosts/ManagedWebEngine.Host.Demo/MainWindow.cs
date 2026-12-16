@@ -330,6 +330,12 @@ internal sealed class MainWindow : Window
     /// <summary>The download line's text, e.g. "report.pdf – 12 KB of 200 KB".</summary>
     internal string DownloadLine => _downloadText.Text ?? string.Empty;
 
+    /// <summary>The bar that offers to remember a submitted login for the session (#1392), while it shows; else null.</summary>
+    internal string? LoginBarText => _loginBar.IsVisible ? _loginText.Text : null;
+
+    /// <summary>"Merken" (true) or "Nein" (false) of the login bar (#1392).</summary>
+    internal void AnswerLoginBar(bool remember) => RememberLogin(remember);
+
     /// <summary>
     /// Asks where to save the page as PDF (#1301): the save dialog of the window's storage provider, with the page's title as
     /// file name; null cancels it. Tests replace it.

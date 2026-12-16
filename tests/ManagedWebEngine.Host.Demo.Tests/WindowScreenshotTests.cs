@@ -780,6 +780,52 @@ public sealed class WindowScreenshotTests
     }
 
     [Fact]
+    public async Task A_submitted_login_is_offered_for_the_session_and_fills_the_form_after_a_reload()
+    {
+        // #1392: the demo's test of the password manager hooks. The page goes to #gefuellt once its password field was filled.
+        const string page = """
+            <!DOCTYPE html><title>Anmelden</title><body style="font:16px sans-serif">
+            <form method="post" action="/"><p><input id="user" name="user" autofocus></p>
+            <p><input id="pass" name="pass" type="password"></p><button>Anmelden</button></form>
+            <script>setInterval(() => { if (document.getElementById('pass').matches(':autofill') && location.hash != '#gefuellt') location.hash = 'gefuellt'; }, 50);</script>
+            """;
+        await using var server = LocalHttpServer.Respond(_ => LocalHttpServer.Response("HTTP/1.1 200 OK", page, ("Content-Type", "text/html; charset=utf-8")));
+        SessionLogins.Clear();
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, server.Url("/")) { Width = 900, Height = 500 };
+            var view = window.WebView;
+            window.Show();
+            RunUntil(window, () => IsDone(view, 1) && view.Title == "Anmelden");
+            view.Focus();
+            window.KeyTextInput("alice");
+            window.KeyPressQwerty(PhysicalKey.Tab, RawInputModifiers.None);
+            window.KeyTextInput("geheim-123");
+            window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            RunUntil(window, () => window.LoginBarText is not null && IsDone(view, 1));
+            var bar = window.LoginBarText;
+            var file = Save(window, "password-bar.png");
+
+            window.AnswerLoginBar(remember: true);
+            view.Reload();
+            RunUntil(window, () => view.Source?.EndsWith("#gefuellt", StringComparison.Ordinal) == true && IsDone(view, 1));
+            var title = view.Source?[view.Source.IndexOf('#')..];
+            window.Close();
+            return (File: file, Bar: bar, Title: title, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+        SessionLogins.Clear();
+
+        Assert.True(new FileInfo(result.File).Length > 0);
+        Assert.StartsWith("Passwort für 127.0.0.1 für diese Sitzung merken?", result.Bar, StringComparison.Ordinal);
+        Assert.Equal("#gefuellt", result.Title);
+        // The demo log has no password.
+        Assert.DoesNotContain("geheim-123", File.Exists(DemoLog.FilePath) ? await File.ReadAllTextAsync(DemoLog.FilePath, TestContext.Current.CancellationToken) : string.Empty, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_download_is_saved_where_the_person_chose_and_shows_its_line_below_the_page()
     {
         // A fixed name in a folder of its own: the screenshot's line stays the same from run to run.
