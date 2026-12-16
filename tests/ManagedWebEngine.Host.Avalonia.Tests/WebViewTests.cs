@@ -301,6 +301,32 @@ public sealed class WebViewTests
     });
 
     [Fact]
+    public Task Editing_hosts_are_not_read_only_also_with_a_role_of_their_own() => Run((view, engine) =>
+    {
+        var peer = Assert.IsType<WebViewAutomationPeer>(ControlAutomationPeer.CreatePeerForElement(view));
+        var request = Assert.IsType<GetAccessibilityTree>(engine.Sent[^1]);
+        var editable = AccessibilityStates.Focusable | AccessibilityStates.Editable | AccessibilityStates.Multiline;
+        engine.Deliver(new AccessibilityTree(Page, request.RequestId, [
+            Node(1, 0, 0, "document", "Start"),
+            // <div contenteditable> and <div role="note" contenteditable> (#1385), a read-only text field and a note.
+            Node(2, 1, 0, "textbox", "Story", states: editable, value: "Once upon a time"),
+            Node(3, 1, 1, "note", "Remark", states: editable),
+            Node(4, 1, 2, "textbox", "Fixed", states: AccessibilityStates.Focusable, value: "x"),
+            Node(5, 1, 3, "note", "Plain"),
+        ]));
+        Pump(() => peer.GetChildren().Count == 2 && peer.GetChildren()[0].GetChildren().Count == 4);
+        var nodes = peer.GetChildren()[0].GetChildren();
+
+        Assert.Equal(AutomationControlType.Edit, nodes[0].GetAutomationControlType());
+        Assert.False(nodes[0].GetProvider<IValueProvider>()!.IsReadOnly);
+        Assert.Equal("Once upon a time", nodes[0].GetProvider<IValueProvider>()!.Value);
+        Assert.False(nodes[1].GetProvider<IValueProvider>()!.IsReadOnly);
+        // A text field keeps its role-based value pattern; a note that is not editable offers none.
+        Assert.False(nodes[2].GetProvider<IValueProvider>()!.IsReadOnly);
+        Assert.Null(nodes[3].GetProvider<IValueProvider>());
+    });
+
+    [Fact]
     public Task The_text_input_method_client_sends_the_composition_and_places_the_candidate_window_at_the_caret() => Run((view, engine) =>
     {
         view.Surface.Focus();

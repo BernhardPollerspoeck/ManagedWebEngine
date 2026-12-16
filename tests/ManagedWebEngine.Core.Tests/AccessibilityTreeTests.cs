@@ -56,7 +56,8 @@ public sealed class AccessibilityTreeTests
         Assert.Equal(Single(nodes, "navigation", "").Id, Single(nodes, "link", "Next page").Parent);
         var field = Single(nodes, "textbox", "User name");
         Assert.Equal("ada", field.Value);
-        Assert.Equal(AccessibilityStates.Focusable, field.States);
+        // A text field that can be changed is Editable (#1385).
+        Assert.Equal(AccessibilityStates.Focusable | AccessibilityStates.Editable, field.States);
         var menu = Single(nodes, "button", "Menu");
         Assert.Equal("Opens the menu", menu.Description);
         Assert.Equal(AccessibilityStates.Focusable | AccessibilityStates.Collapsed, menu.States);
@@ -116,7 +117,8 @@ public sealed class AccessibilityTreeTests
         await session.SendAsync(new PerformAccessibilityAction(Page, field.Id, AccessibilityAction.Focus));
         var update = await session.ReadUntilAsync<AccessibilityTreeChanged>();
 
-        Assert.Equal(AccessibilityStates.Focusable | AccessibilityStates.Focused, Assert.Single(update.Changed, n => n.Id == field.Id).States);
+        Assert.Equal(AccessibilityStates.Focusable | AccessibilityStates.Focused | AccessibilityStates.Editable,
+            Assert.Single(update.Changed, n => n.Id == field.Id).States);
     }
 
     [Fact]

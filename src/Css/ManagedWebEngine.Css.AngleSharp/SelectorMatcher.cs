@@ -494,15 +494,8 @@ internal static class SelectorMatcher
             return !element.HasAttribute("readonly") && !FormValidation.IsDisabled(element);
         }
 
-        for (var current = element; current is not null; current = current.ParentElement)
-        {
-            if (current.GetAttribute("contenteditable") is { } editable)
-            {
-                return !string.Equals(editable.Trim(), "false", StringComparison.OrdinalIgnoreCase);
-            }
-        }
-
-        return false;
+        // An editing host or editable element (#1385): the same rules as isContentEditable.
+        return ContentEditable.IsContentEditable(element);
     }
 
     // :placeholder-shown: a text control with a placeholder attribute that shows it because its value is empty.

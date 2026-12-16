@@ -273,6 +273,28 @@ public sealed class WebViewTests
     }
 
     [Fact]
+    public Task Editing_hosts_are_not_read_only_also_with_a_role_of_their_own() => Run(async (view, engine) =>
+    {
+        var peer = Assert.IsType<WebViewAutomationPeer>(UIElementAutomationPeer.CreatePeerForElement(view));
+        var request = Assert.IsType<GetAccessibilityTree>(engine.Sent[^1]);
+        var editable = AccessibilityStates.Focusable | AccessibilityStates.Editable | AccessibilityStates.Multiline;
+        engine.Deliver(new AccessibilityTree(Page, request.RequestId, [
+            Node(1, 0, 0, "document", "Start"),
+            // <div contenteditable> and <div role="note" contenteditable> (#1385), and a note that is not editable.
+            Node(2, 1, 0, "textbox", "Story", value: "Once upon a time", states: editable),
+            Node(3, 1, 1, "note", "Remark", states: editable),
+            Node(4, 1, 2, "note", "Plain"),
+        ]));
+        await Sta.Until(() => peer.GetChildren()?.Count == 2 && peer.GetChildren()[0].GetChildren()?.Count == 3);
+        var children = peer.GetChildren()[0].GetChildren();
+
+        Assert.Equal(AutomationControlType.Edit, children[0].GetAutomationControlType());
+        Assert.True(((IValueProvider)children[0].GetPattern(PatternInterface.Value)!).IsReadOnly is false);
+        Assert.True(((IValueProvider)children[1].GetPattern(PatternInterface.Value)!).IsReadOnly is false);
+        Assert.Null(children[2].GetPattern(PatternInterface.Value));
+    });
+
+    [Fact]
     public Task The_automation_peers_expose_headings_links_and_form_fields_with_names() => Run(async (view, engine) =>
     {
         var peer = Assert.IsType<WebViewAutomationPeer>(UIElementAutomationPeer.CreatePeerForElement(view));

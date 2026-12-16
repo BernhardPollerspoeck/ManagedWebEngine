@@ -251,6 +251,25 @@ public sealed class Document : Node
 
     private readonly List<Element> _topLayer = [];
 
+    private EditingMarks? _editing;
+
+    /// <summary>
+    /// The caret and IME composition of the focused editing host (#1385), set by the engine; paint draws them. A change marks
+    /// layout dirty, so the next frame shows it (as the caret of a text control does).
+    /// </summary>
+    public EditingMarks? Editing
+    {
+        get => _editing;
+        set
+        {
+            if (_editing != value)
+            {
+                _editing = value;
+                MarkLayoutDirty();
+            }
+        }
+    }
+
     /// <summary>The engine's focus (#1236): the focused element of this document; set by the engine.</summary>
     public Func<Element?>? FocusedElement { get; set; }
 

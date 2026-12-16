@@ -26,7 +26,8 @@ internal sealed partial class Page
     }
 
     /// <summary>True while an IME composition is in progress in the focused text field.</summary>
-    private bool Composing => _composition is { } composition && composition.Field == FocusedTextControl;
+    private bool Composing => _composition is { } composition && composition.Field == FocusedTextControl
+        || _editingComposition is { } editing && editing.Host == FocusedEditingHost;
 
     /// <summary>The IME shows <paramref name="update"/>'s text: it replaces the composition (or starts one at the selection).</summary>
     public void CompositionUpdate(Host.CompositionUpdate update)
@@ -37,6 +38,12 @@ internal sealed partial class Page
         }
 
         EndStaleComposition();
+        if (FocusedTextControl is null && EditingCompositionUpdate(update))
+        {
+            // The composition of a focused editing host (#1385).
+            return;
+        }
+
         if (FocusedTextControl is not { } field || !TextFields.IsMutable(field))
         {
             return;
@@ -68,6 +75,11 @@ internal sealed partial class Page
         }
 
         EndStaleComposition();
+        if (EditingCompositionCommit(text))
+        {
+            return;
+        }
+
         if (_composition is not { } composition)
         {
             if (text.Length > 0)
@@ -94,7 +106,7 @@ internal sealed partial class Page
         }
 
         EndStaleComposition();
-        if (_composition is not { } composition)
+        if (EditingCompositionCancel() || _composition is not { } composition)
         {
             return;
         }
@@ -167,6 +179,11 @@ internal sealed partial class Page
         {
             EndComposition(composition.Data);
         }
+
+        if (_editingComposition is { } editing && editing.Host != FocusedEditingHost)
+        {
+            EndEditingComposition(editing.Data);
+        }
     }
 
     private static void FireComposition(Element field, string type, string data) =>
@@ -197,6 +214,15 @@ internal sealed partial class Page
         {
             caret = new TextInputCaret(_id, true, (origin.X + rect.X - context.Scroll.X) * DeviceScale,
                 (origin.Y + rect.Y - context.Scroll.Y) * DeviceScale, rect.Width * DeviceScale, rect.Height * DeviceScale);
+        }
+        else if (FocusedEditingHost is { } host && context.Fragments is { } hostFragments && ViewportOrigin(context) is { } hostOrigin
+                 && host.OwnerDocument?.Editing is { CaretNode: { } node } marks
+                 && TextSelection.ToText(node, marks.CaretOffset, forward: true) is { } position
+                 && CaretRect(hostFragments, position) is { } hostCaret)
+        {
+            // The caret of a focused editing host (#1385).
+            caret = new TextInputCaret(_id, true, (hostOrigin.X + hostCaret.X - context.Scroll.X) * DeviceScale,
+                (hostOrigin.Y + hostCaret.Y - context.Scroll.Y) * DeviceScale, hostCaret.Width * DeviceScale, hostCaret.Height * DeviceScale);
         }
 
         if (caret != _publishedCaret && (caret.Editable || _publishedCaret is { Editable: true }))

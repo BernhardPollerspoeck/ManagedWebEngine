@@ -809,7 +809,7 @@ public sealed record TextInputCaret(PageId Page, bool Editable, float X, float Y
 /// for the keyboard the focused element's top-left corner). LinkUrl and LinkText are the nearest <c>&lt;a href&gt;</c> or
 /// <c>&lt;area href&gt;</c> around the node, MediaUrl the image, video or audio under it (its current source); null without.
 /// SelectionText is the selected text (in a focused text field its selection), null without. IsEditable: the node is a text
-/// field (input or textarea) that can be changed. PageUrl is the top-level document's URL, FrameUrl the URL of the document
+/// field (input or textarea) that can be changed, or inside an editing host (contenteditable). PageUrl is the top-level document's URL, FrameUrl the URL of the document
 /// the node is in. NodeId is the node of the top-level document for <see cref="InspectNode"/> (over an iframe the iframe
 /// element), null if there is none (a cross-site frame in its own renderer).
 /// </summary>
@@ -985,6 +985,12 @@ public enum AccessibilityStates : ushort
     Disabled = 1 << 7,
     Required = 1 << 8,
     Invalid = 1 << 9,
+
+    /// <summary>The user can edit the node's text: a text field that is not read-only, or an editing host (contenteditable).</summary>
+    Editable = 1 << 10,
+
+    /// <summary>The text box takes more than one line: a textarea, an editing host (unless aria-multiline is false).</summary>
+    Multiline = 1 << 11,
 }
 
 /// <summary>

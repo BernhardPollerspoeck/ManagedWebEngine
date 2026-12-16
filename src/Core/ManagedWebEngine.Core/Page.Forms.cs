@@ -52,9 +52,17 @@ internal sealed partial class Page
 
     private void Insert(string text, string inputType)
     {
-        if (FocusedTextControl is { } field && FireBeforeInput(field, text, inputType) && TextFields.Insert(field, text) && UserChanged(field))
+        if (FocusedTextControl is { } field)
         {
-            Edited(field, inputType, text);
+            if (FireBeforeInput(field, text, inputType) && TextFields.Insert(field, text) && UserChanged(field))
+            {
+                Edited(field, inputType, text);
+            }
+        }
+        else
+        {
+            // An editing host (contenteditable, #1385) takes the text into its DOM.
+            EditingInsert(text, inputType);
         }
     }
 
@@ -178,6 +186,7 @@ internal sealed partial class Page
     {
         _caretOwner = null;
         UpdateCaret();
+        RefreshEditing(restartBlink: true);
     }
 
     /// <summary>
@@ -187,6 +196,8 @@ internal sealed partial class Page
     private void UpdateCaret()
     {
         EndStaleComposition();
+        // The caret of a focused editing host (#1385) follows the document's selection.
+        RefreshEditing(restartBlink: false);
         var field = FocusedTextControl;
         if (field == _caretOwner)
         {

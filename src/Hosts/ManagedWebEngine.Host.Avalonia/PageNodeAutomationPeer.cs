@@ -31,7 +31,9 @@ internal sealed class PageNodeAutomationPeer : ControlAutomationPeer, IInvokePro
 
     public ToggleState ToggleState => ToggleStateOf(Node.States);
 
-    public bool IsReadOnly => !IsEditable(Node.Role) || Node.States.HasFlag(AccessibilityStates.Disabled);
+    // Read-only unless the engine reports the node editable (a text field, an editing host; #1385) or its role edits.
+    public bool IsReadOnly =>
+        !(Node.States.HasFlag(AccessibilityStates.Editable) || IsEditable(Node.Role)) || Node.States.HasFlag(AccessibilityStates.Disabled);
 
     public string Value => Node.Value;
 
@@ -153,7 +155,8 @@ internal sealed class PageNodeAutomationPeer : ControlAutomationPeer, IInvokePro
 
         if (providerType == typeof(IValueProvider))
         {
-            return HasValue(role) ? this : null;
+            // An editing host with a role of its own (#1385) offers Value too, so its IsReadOnly reaches screen readers.
+            return HasValue(role) || Node.States.HasFlag(AccessibilityStates.Editable) ? this : null;
         }
 
         return base.GetProviderCore(providerType);
