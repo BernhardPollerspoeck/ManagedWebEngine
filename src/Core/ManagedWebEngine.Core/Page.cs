@@ -343,7 +343,8 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             Activate();
         }
 
-        if (!FireKey(context, key) || ContextMenuKey(context, key) || EscapeKey(context, key) || FieldKey(key) || FormKey(key) || SelectionKey(key))
+        if (!FireKey(context, key) || ContextMenuKey(context, key) || EscapeKey(context, key) || FieldKey(key) || EditingKey(key) || FormKey(key)
+            || SelectionKey(key))
         {
             return;
         }

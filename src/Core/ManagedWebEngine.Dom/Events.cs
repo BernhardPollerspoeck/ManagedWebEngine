@@ -583,6 +583,12 @@ public class InputEvent(string type) : UIEvent(type)
     public string InputType { get; init; } = string.Empty;
 
     public bool IsComposing { get; init; }
+
+    /// <summary>
+    /// The ranges a beforeinput's default action will change (Input Events 2, <c>getTargetRanges()</c>; #1385): set for the
+    /// editing commands of an editing host, empty otherwise.
+    /// </summary>
+    public IReadOnlyList<StaticRange> TargetRanges { get; init; } = [];
 }
 
 /// <summary>A composition event (UI Events 5.7, #1384): compositionstart, compositionupdate and compositionend of an IME.</summary>

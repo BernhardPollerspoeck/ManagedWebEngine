@@ -55,7 +55,8 @@ internal sealed class InputState
             }
         }
 
-        Focus(focusable, visible: focusable is not null && TextFields.IsTextControl(focusable));
+        // An editing host takes keyboard input like a text control (#1385).
+        Focus(focusable, visible: focusable is not null && (TextFields.IsTextControl(focusable) || ContentEditable.IsEditingHost(focusable)));
     }
 
     /// <summary>The left button went up, or the pointer left the page: nothing is active any more.</summary>
@@ -87,7 +88,8 @@ internal sealed class InputState
 
     /// <summary>
     /// Focusable (HTML 6.6.3, the part M1 needs): a and area with href, form controls that are not disabled (input
-    /// except type=hidden, button, select, textarea), an open dialog, and every element with a valid tabindex; never an inert one.
+    /// except type=hidden, button, select, textarea), an open dialog, an editing host, and every element with a valid tabindex;
+    /// never an inert one.
     /// </summary>
     internal static bool IsFocusable(Element element)
     {
@@ -104,6 +106,12 @@ internal sealed class InputState
         }
 
         if (TabIndex(element) is not null)
+        {
+            return true;
+        }
+
+        // An editing host (contenteditable, #1385) takes the focus by click and Tab.
+        if (ContentEditable.IsEditingHost(element))
         {
             return true;
         }
