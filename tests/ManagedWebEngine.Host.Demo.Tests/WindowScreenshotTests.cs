@@ -780,6 +780,42 @@ public sealed class WindowScreenshotTests
     }
 
     [Fact]
+    public async Task A_security_key_prompt_shows_the_pin_dialog_with_the_tries_left_and_answers_with_the_pin()
+    {
+        // #1388: the libfido2 authenticator asks for the key's PIN through the web view's prompt event.
+        await using var server = LocalHttpServer.Respond(_ => LocalHttpServer.Response("HTTP/1.1 200 OK",
+            "<!DOCTYPE html><title>Passkey</title><h1>Mit Passkey anmelden</h1>", ("Content-Type", "text/html; charset=utf-8")));
+
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, server.Url("/")) { Width = 900, Height = 600 };
+            var view = window.WebView;
+            window.Show();
+            RunUntil(window, () => view.Title == "Passkey" && !view.IsLoading);
+
+            var answer = view.Core.PromptAsync(new ManagedWebEngine.Auth.AuthenticatorPrompt(
+                ManagedWebEngine.Auth.AuthenticatorPromptKind.PinNeeded, "webauthn.io", 7), CancellationToken.None);
+            RunUntil(window, () => window.SecurityKeyDialog.Open is not null);
+            Assert.Equal(7, window.SecurityKeyDialog.Open!.RetriesLeft);
+            var file = Save(window, "security-key-pin.png");
+
+            window.SecurityKeyDialog.Fill("123456");
+            window.SecurityKeyDialog.Close(confirm: true);
+            RunUntil(window, () => answer.IsCompleted);
+            var visible = window.SecurityKeyDialog.IsVisible;
+            window.Close();
+            return (File: file, Answer: answer.Result, Visible: visible, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.True(new FileInfo(result.File).Length > 0);
+        Assert.Equal(new ManagedWebEngine.Auth.AuthenticatorPromptAnswer(false, "123456"), result.Answer);
+        Assert.False(result.Visible);
+    }
+
+    [Fact]
     public async Task A_submitted_login_is_offered_for_the_session_and_fills_the_form_after_a_reload()
     {
         // #1392: the demo's test of the password manager hooks. The page goes to #gefuellt once its password field was filled.

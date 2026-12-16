@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Auth.Fido2</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Description>The Linux security key authenticator of ManagedWebEngine for WebAuthn on the system's libfido2 (BSD-2-Clause, libfido2.so.1, loaded dynamically, not shipped): USB FIDO2 keys with PIN, touch and account prompts through the host; own thin P/Invoke bindings, no binding package. One key at a time: the first key found.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Auth.Fido2.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Auth.Abstractions\ManagedWebEngine.Auth.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

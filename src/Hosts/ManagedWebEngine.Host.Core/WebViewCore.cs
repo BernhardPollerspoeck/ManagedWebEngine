@@ -1,5 +1,6 @@
 using ManagedWebEngine.Auth;
 using ManagedWebEngine.Auth.Windows;
+using ManagedWebEngine.Auth.Fido2;
 
 namespace ManagedWebEngine.Host;
 
@@ -74,6 +75,11 @@ public sealed class WebViewCore
         {
             // #1387: passkeys through webauthn.dll, its dialog owned by the wrapper's window.
             Authenticator = new WindowsAuthenticator(() => OwnerWindow?.Invoke() ?? 0);
+        }
+        else if (OperatingSystem.IsLinux())
+        {
+            _authenticator = Fido2Authenticator.TryCreate(PromptAsync);
+            _fido2Missing = _authenticator is null;
         }
     }
 
@@ -151,12 +157,41 @@ public sealed class WebViewCore
     /// <summary>
     /// The authenticator the page's WebAuthn calls use (#1386: <c>navigator.credentials.create</c> and <c>get</c> with
     /// publicKey, passkeys and security keys). On Windows it is the Windows authenticator by default (#1387: webauthn.dll,
-    /// Windows' own dialog owned by the view's window), elsewhere null. A host may replace it with its own or set null: then
-    /// every such call fails with NotAllowedError and <c>isUserVerifyingPlatformAuthenticatorAvailable()</c> is false. The
-    /// engine has checked the request (the RP ID belongs to the page's origin) and built the client data before the
-    /// authenticator is asked.
+    /// Windows' own dialog owned by the view's window). The default on Linux (#1388) is the security key authenticator on the
+    /// system's libfido2 when it loads (its prompts raise <see cref="AuthenticatorPromptRequested"/>), else null; on other
+    /// systems null. A host may replace it with its own or set null: then every such call fails with NotAllowedError and
+    /// <c>isUserVerifyingPlatformAuthenticatorAvailable()</c> is false. The engine has checked the request (the RP ID belongs
+    /// to the page's origin) and built the client data before the authenticator is asked.
     /// </summary>
-    public IAuthenticator? Authenticator { get; set; }
+    public IAuthenticator? Authenticator
+    {
+        get => _authenticator;
+        set
+        {
+            _authenticator = value;
+            _fido2Missing = false;
+        }
+    }
+
+    private IAuthenticator? _authenticator;
+
+    /// <summary>
+    /// The authenticator asks the person something (#1388): insert the security key, touch it, enter its PIN (with the tries
+    /// left), choose one of its accounts for the site, or an error. The handler answers with
+    /// <see cref="WebViewAuthenticatorPromptEventArgs.Pin"/>, <see cref="WebViewAuthenticatorPromptEventArgs.Account"/> or
+    /// <see cref="WebViewAuthenticatorPromptEventArgs.Cancel"/>, at once or later through a deferral, and closes its dialog on
+    /// <see cref="WebViewAuthenticatorPromptEventArgs.Closed"/>. Without a handler a PIN or account prompt is cancelled. Raised
+    /// by the libfido2 authenticator on Linux; the Windows authenticator draws its own UI and does not raise it.
+    /// </summary>
+    public event EventHandler<WebViewAuthenticatorPromptEventArgs>? AuthenticatorPromptRequested;
+
+    // Linux without libfido2 (#1388), while the host keeps the default: the WebAuthn calls fail with a message that names the
+    // missing library. A host that sets Authenticator itself (null too) gets the usual answers.
+    private bool _fido2Missing;
+    private static int _fido2MissingLogged;
+
+    internal const string Fido2MissingMessage = "No authenticator is available: the security key support needs libfido2 ("
+        + Fido2Authenticator.LibraryName + "), which is not installed; install the distribution's libfido2-1.";
 
     /// <summary>
     /// The handle of the view's top-level window (HWND on Windows), read on the UI thread when a WebAuthn dialog opens: the
@@ -1658,11 +1693,59 @@ public sealed class WebViewCore
     {
         using var cancel = new CancellationTokenSource();
         _webAuthnOperations[request.RequestId] = cancel;
-        var answer = await WebAuthnAnswer(Authenticator, request, cancel.Token);
+        var answer = _fido2Missing && request.Operation != WebAuthnOperation.IsUserVerifyingPlatformAuthenticatorAvailable
+            ? Fido2Missing(request)
+            : await WebAuthnAnswer(Authenticator, request, cancel.Token);
         _webAuthnOperations.TryRemove(request.RequestId, out _);
         if (!cancel.IsCancellationRequested)
         {
             Send(answer);
+        }
+    }
+
+    // NotAllowedError naming libfido2; the process's console gets the message once.
+    internal static WebAuthnAnswered Fido2Missing(WebAuthnRequested request)
+    {
+        if (Interlocked.Exchange(ref _fido2MissingLogged, 1) == 0)
+        {
+            Console.Error.WriteLine($"WebAuthn: {Fido2MissingMessage}");
+        }
+
+        return new WebAuthnAnswered(request.Page, request.RequestId, "NotAllowedError", Fido2MissingMessage);
+    }
+
+    /// <summary>
+    /// Shows an authenticator's prompt (#1388): raises <see cref="AuthenticatorPromptRequested"/> on the core's context and returns
+    /// the answer; when <paramref name="closed"/> is cancelled the prompt closes and its task is cancelled.
+    /// </summary>
+    internal Task<AuthenticatorPromptAnswer> PromptAsync(AuthenticatorPrompt prompt, CancellationToken closed)
+    {
+        var answer = new TaskCompletionSource<AuthenticatorPromptAnswer>(TaskCreationOptions.RunContinuationsAsynchronously);
+        OnContext(() =>
+        {
+            var args = new WebViewAuthenticatorPromptEventArgs(prompt, result => answer.TrySetResult(result));
+            AuthenticatorPromptRequested?.Invoke(this, args);
+            args.CompleteUnlessDeferred();
+            var registration = closed.Register(() => OnContext(() =>
+            {
+                args.Close();
+                answer.TrySetCanceled(closed);
+            }));
+            answer.Task.ContinueWith(_ => registration.Dispose(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        });
+        return answer.Task;
+    }
+
+    private void OnContext(Action action)
+    {
+        if (_context is null || SynchronizationContext.Current == _context)
+        {
+            action();
+        }
+        else
+        {
+            _context.Post(_ => action(), null);
         }
     }
 

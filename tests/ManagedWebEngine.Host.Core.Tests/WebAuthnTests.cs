@@ -17,7 +17,7 @@ public sealed class WebAuthnTests
     public async Task Without_an_authenticator_requests_fail_with_not_allowed_and_no_platform_authenticator_is_available()
     {
         await using var harness = CoreHarness.Start();
-        // The host took the default away (on Windows the Windows authenticator, #1387).
+        // The host took the default away (on Windows the Windows authenticator, #1387; libfido2 on Linux, #1388).
         harness.Core.Authenticator = null;
 
         harness.Deliver(Create(3));
@@ -26,7 +26,66 @@ public sealed class WebAuthnTests
 
         var answers = harness.Engine.Sent.OfType<WebAuthnAnswered>().OrderBy(a => a.RequestId).ToList();
         Assert.Equal("NotAllowedError", answers[0].Error);
+        Assert.Equal("No authenticator is available.", answers[0].ErrorMessage);
         Assert.Equal(new WebAuthnAnswered(Page, 4), answers[1]);
+    }
+
+    [Fact]
+    public async Task Without_libfido2_on_linux_requests_fail_with_not_allowed_naming_the_library()
+    {
+        // #1388: the default authenticator on Linux is the libfido2 one; where the library does not load it stays null.
+        Assert.SkipUnless(OperatingSystem.IsLinux() && !System.Runtime.InteropServices.NativeLibrary.TryLoad("libfido2.so.1", out _),
+            "Only on Linux without libfido2.");
+        await using var harness = CoreHarness.Start();
+        Assert.Null(harness.Core.Authenticator);
+
+        harness.Deliver(Create(3));
+        harness.Pump(() => harness.Engine.Sent.OfType<WebAuthnAnswered>().Any());
+
+        var answer = harness.Engine.Sent.OfType<WebAuthnAnswered>().Single();
+        Assert.Equal("NotAllowedError", answer.Error);
+        Assert.Contains("libfido2.so.1", answer.ErrorMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_authenticator_prompt_raises_the_event_and_is_answered_with_the_pin_or_closed_by_the_authenticator()
+    {
+        // #1388: the PIN prompt is answered later through the deferral; the touch prompt closes when the authenticator says so.
+        await using var harness = CoreHarness.Start();
+        var raised = new List<WebViewAuthenticatorPromptEventArgs>();
+        harness.Core.AuthenticatorPromptRequested += (_, e) =>
+        {
+            e.GetDeferral();
+            raised.Add(e);
+        };
+
+        var pin = harness.Core.PromptAsync(new AuthenticatorPrompt(AuthenticatorPromptKind.PinNeeded, "example.com", 5), CancellationToken.None);
+        using var closed = new CancellationTokenSource();
+        var touch = harness.Core.PromptAsync(new AuthenticatorPrompt(AuthenticatorPromptKind.TouchKey, "example.com"), closed.Token);
+        harness.Pump(() => raised.Count == 2);
+        Assert.Equal(AuthenticatorPromptKind.PinNeeded, raised[0].Kind);
+        Assert.Equal(5, raised[0].RetriesLeft);
+        raised[0].Pin = "1234";
+        raised[0].Complete();
+        Assert.Equal(new AuthenticatorPromptAnswer(false, "1234"), await pin);
+
+        var closedRaised = false;
+        raised[1].Closed += (_, _) => closedRaised = true;
+        await closed.CancelAsync();
+        harness.Pump(() => closedRaised);
+        Assert.True(raised[1].IsClosed);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => touch);
+    }
+
+    [Fact]
+    public async Task Without_a_handler_a_pin_prompt_is_cancelled()
+    {
+        await using var harness = CoreHarness.Start();
+
+        var answer = harness.Core.PromptAsync(new AuthenticatorPrompt(AuthenticatorPromptKind.PinNeeded, "example.com"), CancellationToken.None);
+        harness.Pump(() => answer.IsCompleted);
+
+        Assert.True((await answer).Cancelled);
     }
 
     [Fact]

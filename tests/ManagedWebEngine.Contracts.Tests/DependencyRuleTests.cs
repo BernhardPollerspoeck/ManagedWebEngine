@@ -141,7 +141,8 @@ public sealed class DependencyRuleTests
         var implementations = Projects.Values.Where(p => !IsContract(p.Name) && p.Name != "ManagedWebEngine.Core" && !p.IsHost);
 
         Assert.All(implementations, project =>
-            Assert.All(project.ProjectReferences, name => Assert.True(IsContract(name) || IsSandboxOfIpc(project.Name, name), $"{project.Name} -> {name}")));
+            Assert.All(project.ProjectReferences, name => Assert.True(IsContract(name) || IsSandboxOfIpc(project.Name, name) || IsFido2OfHostCore(project.Name, name),
+                $"{project.Name} -> {name}")));
     }
 
     [Fact]
@@ -210,16 +211,17 @@ public sealed class DependencyRuleTests
     }
 
     // #1261: the host core is framework-neutral (Host.Abstractions only, no UI framework, and since #1386 the authenticator
-    // contract of WebViewCore.Authenticator, and since #1387 its Windows default on webauthn.dll); its only package is the
-    // D-Bus client of the Linux print dialog (#1304: Tmds.DBus.Protocol, as the ticket names it). The raw Skia host adds
-    // only SkiaSharp.
+    // contract of WebViewCore.Authenticator, since #1387 its Windows default on webauthn.dll, and since #1388 the libfido2
+    // authenticator, its default on Linux); its only package is the D-Bus client of the Linux print dialog (#1304:
+    // Tmds.DBus.Protocol, as the ticket names it). The raw Skia host adds only SkiaSharp.
     [Fact]
     public void The_host_core_references_only_host_abstractions_and_the_dbus_client_and_the_skia_host_only_the_core_and_skiasharp()
     {
         var core = Projects["ManagedWebEngine.Host.Core"];
         var skia = Projects["ManagedWebEngine.Host.Skia"];
 
-        Assert.Equal(["ManagedWebEngine.Auth.Abstractions", "ManagedWebEngine.Auth.Windows", "ManagedWebEngine.Host.Abstractions"],
+        Assert.Equal(["ManagedWebEngine.Auth.Abstractions", "ManagedWebEngine.Auth.Fido2", "ManagedWebEngine.Auth.Windows",
+            "ManagedWebEngine.Host.Abstractions"],
             core.ProjectReferences.Order());
         Assert.Equal(["Tmds.DBus.Protocol"], core.PackageReferences);
         Assert.Equal(["ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.Host.Core"], skia.ProjectReferences.Order());
@@ -250,6 +252,10 @@ public sealed class DependencyRuleTests
     // Section 6 (#1217): the process boundary starts the renderer in the platform's sandbox, so Ipc names it.
     private static bool IsSandboxOfIpc(string project, string reference) =>
         project == "ManagedWebEngine.Ipc" && reference == "ManagedWebEngine.Sandbox.Linux";
+
+    // #1388: the host core's default authenticator on Linux is the libfido2 one.
+    private static bool IsFido2OfHostCore(string project, string reference) =>
+        project == "ManagedWebEngine.Host.Core" && reference == "ManagedWebEngine.Auth.Fido2";
 
     [Fact]
     public void Web_api_storage_references_only_the_web_api_contract_and_no_package()
