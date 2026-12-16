@@ -77,6 +77,8 @@ public sealed class WebView : FrameworkElement
     {
         Focusable = true;
         Core = new WebViewCore();
+        // The WebAuthn dialog's owner (#1387): the window's HWND, as for printing.
+        Core.OwnerWindow = () => Window.GetWindow(this) is { } window ? new System.Windows.Interop.WindowInteropHelper(window).Handle : 0;
         _surface = new PageSurface(Core);
 
         // The crash page: over the last frame while the page's renderer is gone, until Reload.

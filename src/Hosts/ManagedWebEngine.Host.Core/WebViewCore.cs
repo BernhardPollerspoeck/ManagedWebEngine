@@ -1,4 +1,5 @@
 using ManagedWebEngine.Auth;
+using ManagedWebEngine.Auth.Windows;
 
 namespace ManagedWebEngine.Host;
 
@@ -69,6 +70,11 @@ public sealed class WebViewCore
     {
         _context = context;
         Scrollbar = new WebViewScrollbar(ScrollTo);
+        if (OperatingSystem.IsWindows())
+        {
+            // #1387: passkeys through webauthn.dll, its dialog owned by the wrapper's window.
+            Authenticator = new WindowsAuthenticator(() => OwnerWindow?.Invoke() ?? 0);
+        }
     }
 
     /// <summary>A navigation of the view started.</summary>
@@ -144,11 +150,19 @@ public sealed class WebViewCore
 
     /// <summary>
     /// The authenticator the page's WebAuthn calls use (#1386: <c>navigator.credentials.create</c> and <c>get</c> with
-    /// publicKey, passkeys and security keys); null (the default): every such call fails with NotAllowedError and
-    /// <c>isUserVerifyingPlatformAuthenticatorAvailable()</c> is false. The engine has checked the request (the RP ID belongs to
-    /// the page's origin) and built the client data before the authenticator is asked.
+    /// publicKey, passkeys and security keys). On Windows it is the Windows authenticator by default (#1387: webauthn.dll,
+    /// Windows' own dialog owned by the view's window), elsewhere null. A host may replace it with its own or set null: then
+    /// every such call fails with NotAllowedError and <c>isUserVerifyingPlatformAuthenticatorAvailable()</c> is false. The
+    /// engine has checked the request (the RP ID belongs to the page's origin) and built the client data before the
+    /// authenticator is asked.
     /// </summary>
     public IAuthenticator? Authenticator { get; set; }
+
+    /// <summary>
+    /// The handle of the view's top-level window (HWND on Windows), read on the UI thread when a WebAuthn dialog opens: the
+    /// wrappers set it, as they fill in <see cref="SystemPrintOptions.OwnerWindow"/>; without it the active window owns it.
+    /// </summary>
+    internal Func<nint>? OwnerWindow { get; set; }
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<long, CancellationTokenSource> _webAuthnOperations = new();
 
@@ -1680,14 +1694,14 @@ public sealed class WebViewCore
                     new AuthenticatorSelection(Requirement<ResidentKeyRequirement>(request.ResidentKey),
                         Requirement<UserVerificationRequirement>(request.UserVerification), Attachment(request.Attachment)),
                     Enum.TryParse<AttestationPreference>(request.Attestation, true, out var attestation) ? attestation : AttestationPreference.None,
-                    timeout, request.CredProps), cancellationToken);
+                    timeout, request.CredProps, request.ClientDataJson), cancellationToken);
                 return new WebAuthnAnswered(page, id, CredentialId: made.CredentialId, AttestationObject: made.AttestationObject,
                     Transports: Transports(made.Transports), Attachment: AttachmentName(made.Attachment),
                     ResidentKey: request.CredProps ? made.ResidentKey : null);
             }
 
             var assertion = await authenticator.GetAssertionAsync(new GetAssertionRequest(request.RpId, request.ClientDataHash, credentials,
-                Requirement<UserVerificationRequirement>(request.UserVerification), timeout), cancellationToken);
+                Requirement<UserVerificationRequirement>(request.UserVerification), timeout, request.ClientDataJson), cancellationToken);
             return new WebAuthnAnswered(page, id, CredentialId: assertion.CredentialId, AuthenticatorData: assertion.AuthenticatorData,
                 Signature: assertion.Signature, UserHandle: assertion.UserHandle, Attachment: AttachmentName(assertion.Attachment));
         }

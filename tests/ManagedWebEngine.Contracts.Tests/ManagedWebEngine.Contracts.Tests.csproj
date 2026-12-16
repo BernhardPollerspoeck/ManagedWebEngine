@@ -23,6 +23,8 @@
     <ProjectReference Include="..\..\src\Hosts\ManagedWebEngine.Host.DevTools.Core\ManagedWebEngine.Host.DevTools.Core.csproj" />
     <ProjectReference Include="..\..\src\Security\ManagedWebEngine.UrlCheck.Abstractions\ManagedWebEngine.UrlCheck.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\Security\ManagedWebEngine.Auth.Abstractions\ManagedWebEngine.Auth.Abstractions.csproj" />
+    <!-- The Windows authenticator over a faked webauthn.dll runs the authenticator contract (#1387). -->
+    <ProjectReference Include="..\..\src\Security\ManagedWebEngine.Auth.Windows\ManagedWebEngine.Auth.Windows.csproj" />
     <ProjectReference Include="..\..\src\Gpu\ManagedWebEngine.Gpu.Abstractions\ManagedWebEngine.Gpu.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\WebApi\ManagedWebEngine.WebApi.Abstractions\ManagedWebEngine.WebApi.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\Wasm\ManagedWebEngine.Wasm.Abstractions\ManagedWebEngine.Wasm.Abstractions.csproj" />

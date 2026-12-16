@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- The faked webauthn.dll reads the structures the authenticator passes and writes the results it returns. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Security\ManagedWebEngine.Auth.Windows\ManagedWebEngine.Auth.Windows.csproj" />
+  </ItemGroup>
+</Project>

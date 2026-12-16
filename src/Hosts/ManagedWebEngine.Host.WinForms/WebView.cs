@@ -56,6 +56,8 @@ public sealed class WebView : Control
         TabStop = true;
         BackColor = Color.White;
         Core = new WebViewCore();
+        // The WebAuthn dialog's owner (#1387): the form's HWND, as for printing.
+        Core.OwnerWindow = () => IsHandleCreated ? FindForm()?.Handle ?? Handle : 0;
 
         // The crash page: over the last frame while the page's renderer is gone, until Reload.
         _crashHeading = new Label { AutoSize = true, Font = new Font(Font.FontFamily, 16, FontStyle.Bold), Margin = new Padding(0, 0, 0, 8) };

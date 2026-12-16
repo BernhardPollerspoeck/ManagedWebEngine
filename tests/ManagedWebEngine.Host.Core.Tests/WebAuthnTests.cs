@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using ManagedWebEngine.Auth;
+using ManagedWebEngine.Auth.Windows;
 using ManagedWebEngine.TestDoubles;
 
 namespace ManagedWebEngine.Host.Core.Tests;
@@ -16,6 +17,8 @@ public sealed class WebAuthnTests
     public async Task Without_an_authenticator_requests_fail_with_not_allowed_and_no_platform_authenticator_is_available()
     {
         await using var harness = CoreHarness.Start();
+        // The host took the default away (on Windows the Windows authenticator, #1387).
+        harness.Core.Authenticator = null;
 
         harness.Deliver(Create(3));
         harness.Deliver(new WebAuthnRequested(Page, 4, WebAuthnOperation.IsUserVerifyingPlatformAuthenticatorAvailable, "https://login.example.com", "login.example.com", []));
@@ -86,6 +89,27 @@ public sealed class WebAuthnTests
         harness.Pump(() => authenticator.Cancelled == 1);
         harness.Context.RunPending();
         Assert.DoesNotContain(harness.Engine.Sent, m => m is WebAuthnAnswered { RequestId: 9 });
+    }
+
+    [Fact]
+    public async Task On_windows_the_windows_authenticator_is_the_default_and_the_client_data_json_reaches_the_authenticator()
+    {
+        await using var harness = CoreHarness.Start();
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.IsType<WindowsAuthenticator>(harness.Core.Authenticator);
+        }
+        else
+        {
+            Assert.Null(harness.Core.Authenticator);
+        }
+
+        var authenticator = new SoftwareAuthenticator();
+        harness.Core.Authenticator = authenticator;
+        harness.Deliver(Create(8) with { ClientDataJson = "{}"u8.ToArray() });
+        harness.Pump(() => harness.Engine.Sent.OfType<WebAuthnAnswered>().Any());
+
+        Assert.Equal("{}"u8.ToArray(), Assert.IsType<MakeCredentialRequest>(authenticator.Requests.Single()).ClientDataJson);
     }
 
     private static WebAuthnRequested Create(long id) => new(Page, id, WebAuthnOperation.Create, "https://login.example.com", "example.com",

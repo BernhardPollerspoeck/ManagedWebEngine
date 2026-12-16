@@ -635,12 +635,13 @@ public sealed record AuthenticationRequested(PageId Page, long RequestId, string
 /// UserVerification. ResidentKey and UserVerification are "discouraged", "preferred" or "required", Attachment "platform"
 /// or "cross-platform", Attestation "none", "indirect", "direct" or "enterprise". One request per page at a time; the
 /// engine sends <see cref="WebAuthnCancelled"/> when the page aborts, times out (TimeoutMs), navigates or closes.
+/// ClientDataJson is the clientDataJSON itself (#1387): a system authenticator that hashes it itself (webauthn.dll) needs it.
 /// </summary>
 public sealed record WebAuthnRequested(PageId Page, long RequestId, WebAuthnOperation Operation, string Origin, string RpId,
     byte[] ClientDataHash, string RpName = "", byte[]? UserId = null, string UserName = "", string UserDisplayName = "",
     int[]? Algorithms = null, WebAuthnCredentialDescriptor[]? Credentials = null, string ResidentKey = "discouraged",
     string UserVerification = "preferred", string? Attachment = null, string Attestation = "none", int TimeoutMs = 0,
-    bool CredProps = false) : EngineMessage(Page)
+    bool CredProps = false, byte[]? ClientDataJson = null) : EngineMessage(Page)
 {
     public bool Equals(WebAuthnRequested? other) =>
         other is not null && base.Equals(other) && RequestId == other.RequestId && Operation == other.Operation && Origin == other.Origin
@@ -648,7 +649,8 @@ public sealed record WebAuthnRequested(PageId Page, long RequestId, WebAuthnOper
         && WebAuthnCredentialDescriptor.Same(UserId, other.UserId) && UserName == other.UserName && UserDisplayName == other.UserDisplayName
         && WebAuthnCredentialDescriptor.Same(Algorithms, other.Algorithms) && WebAuthnCredentialDescriptor.Same(Credentials, other.Credentials)
         && ResidentKey == other.ResidentKey && UserVerification == other.UserVerification && Attachment == other.Attachment
-        && Attestation == other.Attestation && TimeoutMs == other.TimeoutMs && CredProps == other.CredProps;
+        && Attestation == other.Attestation && TimeoutMs == other.TimeoutMs && CredProps == other.CredProps
+        && WebAuthnCredentialDescriptor.Same(ClientDataJson, other.ClientDataJson);
 
     public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Operation, RpId);
 }
