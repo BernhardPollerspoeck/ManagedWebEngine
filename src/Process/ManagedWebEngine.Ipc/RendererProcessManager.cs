@@ -191,6 +191,17 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                     break;
             }
 
+            // A fill for a login form of a cross-site frame (#1392) goes to the frame's own renderer, under its own names.
+            if (message is FillLogin fill && FrameLoginTarget(page, fill.FormId) is { } frameFill)
+            {
+                if (!frameFill.Page.Crashed)
+                {
+                    Send(frameFill.Page, fill with { Page = frameFill.Page.Create.Page, FormId = frameFill.FormId });
+                }
+
+                return ValueTask.CompletedTask;
+            }
+
             if (!page.Crashed)
             {
                 page.Current.Outgoing.Writer.TryWrite(message);
@@ -612,6 +623,39 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                     Page = outer.Create.Page, X = x, Y = y, PageUrl = outer.Url ?? menu.PageUrl, NodeId = null,
                 });
                 break;
+            case LoginFormsFound or LoginFieldFocused or LoginSubmitted:
+                // The password manager hooks (#1392) reach the host as the top-level page's: the frame's names get the frame
+                // page's prefix (FillLogin comes back by it), its boxes move by each iframe's place on the way out.
+                var (dx, dy) = (0f, 0f);
+                var topPage = framePage;
+                while (topPage.Owner is { } around && around.Frames.TryGetValue(topPage.OwnerFrame, out var place))
+                {
+                    dx += place.Place.X * around.Create.DeviceScale;
+                    dy += place.Place.Y * around.Create.DeviceScale;
+                    topPage = around;
+                }
+
+                var prefix = "p" + framePage.Create.Page.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) + "/";
+                LoginField Move(LoginField field) => field with
+                {
+                    FieldId = prefix + field.FieldId,
+                    Bounds = field.Bounds with { X = field.Bounds.X + dx, Y = field.Bounds.Y + dy },
+                };
+                _toHost.Writer.TryWrite(message switch
+                {
+                    LoginFormsFound found => found with
+                    {
+                        Page = topPage.Create.Page, FrameId = prefix + found.FrameId,
+                        Forms = [.. found.Forms.Select(f => f with
+                        {
+                            FormId = prefix + f.FormId, Username = f.Username is { } user ? Move(user) : null,
+                            Passwords = [.. f.Passwords.Select(Move)],
+                        })],
+                    },
+                    LoginFieldFocused focused => focused with { Page = topPage.Create.Page, FormId = prefix + focused.FormId, Field = Move(focused.Field) },
+                    _ => message with { Page = topPage.Create.Page },
+                });
+                break;
             case ConsoleMessage or CursorChanged or MediaFullscreenRequested:
                 var top = framePage;
                 while (top.Owner is { } around)
@@ -622,6 +666,33 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 _toHost.Writer.TryWrite(message with { Page = top.Create.Page });
                 break;
         }
+    }
+
+    // Called under _lock: the frame page a login form name of FramePageMessage points to ("p<page>/<name>"), searched through
+    // the page's remote frames, with the name in its own renderer; null for a name of the page's own renderer.
+    private static (PageState Page, string FormId)? FrameLoginTarget(PageState page, string formId)
+    {
+        var slash = formId.IndexOf('/', StringComparison.Ordinal);
+        if (!formId.StartsWith('p') || slash < 0
+            || !int.TryParse(formId.AsSpan(1, slash - 1), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var id))
+        {
+            return null;
+        }
+
+        foreach (var frame in page.Frames.Values)
+        {
+            if (frame.Child.Create.Page.Value == id)
+            {
+                return (frame.Child, formId[(slash + 1)..]);
+            }
+
+            if (FrameLoginTarget(frame.Child, formId) is { } inner)
+            {
+                return inner;
+            }
+        }
+
+        return null;
     }
 
     // Called under _lock: the page's last pixels with the last pixels of its remote frames on top, each at its iframe's

@@ -83,6 +83,9 @@ public enum ElementState : ushort
 
     /// <summary>:popover-open: a popover in the showing state (#1236).</summary>
     PopoverOpen = 1 << 9,
+
+    /// <summary>:autofill and :-webkit-autofill: the host filled the field (a password manager, #1392) and the person has not edited it since.</summary>
+    Autofill = 1 << 10,
 }
 
 /// <summary>The namespaces of the DOM standard.</summary>

@@ -27,6 +27,7 @@ public static class IpcSerializer
         typeof(SetDebuggerEnabled), typeof(SetBreakpoint), typeof(RemoveBreakpoint), typeof(SetPauseOnExceptions), typeof(PauseScript),
         typeof(ResumeScript), typeof(EvaluateOnCallFrame), typeof(JavaScriptDialogClosed), typeof(RequestClose),
         typeof(AcceptDownload), typeof(CancelDownload), typeof(DownloadUrl), typeof(InspectNode), typeof(Find), typeof(StopFind), typeof(AuthenticationAnswered),
+        typeof(FillLogin),
     ];
 
     private static readonly Type[] EngineMessageTypes =
@@ -47,6 +48,7 @@ public static class IpcSerializer
         typeof(CloseAllowed), typeof(CloseCancelled), typeof(FindResult),
         typeof(DownloadStarted), typeof(DownloadData), typeof(DownloadFinished), typeof(ContextMenuRequested), typeof(AuthenticationRequested),
         typeof(PrintData), typeof(PrintBand), typeof(PrintFinished), typeof(PrintRequested),
+        typeof(LoginFormsFound), typeof(LoginFieldFocused), typeof(LoginSubmitted),
     ];
 
     private static readonly JsonSerializerOptions Options = new()
@@ -221,6 +223,10 @@ public static class IpcSerializer
 [JsonSerializable(typeof(RemoteProperties))]
 [JsonSerializable(typeof(CopyToClipboard))]
 [JsonSerializable(typeof(ContextMenuRequested))]
+[JsonSerializable(typeof(LoginFormsFound))]
+[JsonSerializable(typeof(LoginFieldFocused))]
+[JsonSerializable(typeof(LoginSubmitted))]
+[JsonSerializable(typeof(FillLogin))]
 [JsonSerializable(typeof(AccessibilityTree))]
 [JsonSerializable(typeof(AccessibilityTreeChanged))]
 [JsonSerializable(typeof(OptionsSelected))]

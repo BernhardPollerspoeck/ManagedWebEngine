@@ -706,6 +706,95 @@ public sealed record ContextMenuRequested(PageId Page, float X, float Y, string?
     ContextMenuMediaKind MediaKind, string? SelectionText, bool IsEditable, string PageUrl, string FrameUrl, long? NodeId)
     : EngineMessage(Page);
 
+// Password manager hooks (#1392): the engine finds login forms and reports logins, the host keeps the passwords.
+
+/// <summary>What a field of a login form is for (#1392).</summary>
+public enum LoginFieldKind
+{
+    Username,
+
+    /// <summary>The password of an existing account (<c>autocomplete=current-password</c>, or the only password field).</summary>
+    CurrentPassword,
+
+    /// <summary>A new password (<c>autocomplete=new-password</c>, or two or three password fields: sign-up or change).</summary>
+    NewPassword,
+}
+
+/// <summary>What a submitted login does (#1392).</summary>
+public enum LoginSubmissionKind { SignIn, SignUp, ChangePassword }
+
+/// <summary>
+/// A field of a login form (#1392): FieldId names it within the page, Autocomplete is its <c>autocomplete</c> attribute (null
+/// without), Bounds its border box in the top-level page's viewport in device px (as <see cref="ContextMenuRequested"/>), at the
+/// time of the message; empty while the field has no box.
+/// </summary>
+public sealed record LoginField(string FieldId, LoginFieldKind Kind, string? Autocomplete, BoxRect Bounds);
+
+/// <summary>
+/// A login form (#1392): a form with at least one password field, or, without a form element, the password fields and the
+/// username field in the same container. FormId names it for <see cref="FillLogin"/>; ActionOrigin is the origin its
+/// submission goes to (the frame's own for a group without form); Username is null when the form has no username field.
+/// </summary>
+public sealed record LoginForm(string FormId, string ActionOrigin, LoginField? Username, LoginField[] Passwords)
+{
+    public bool Equals(LoginForm? other) =>
+        other is not null && FormId == other.FormId && ActionOrigin == other.ActionOrigin && Equals(Username, other.Username)
+        && Passwords.AsSpan().SequenceEqual(other.Passwords);
+
+    public override int GetHashCode() => HashCode.Combine(FormId, ActionOrigin, Username, Passwords.Length);
+}
+
+/// <summary>
+/// The login forms of a frame (#1392), after it loaded and whenever such fields are inserted, removed or change their type;
+/// an empty list when its last one went away. FrameId names the frame within the page (its forms replace the ones it reported
+/// before), FrameOrigin is the origin of the frame's document (a cross-site iframe's own), IsSecure whether it is a secure
+/// context. Only to the host: never contains a value.
+/// </summary>
+public sealed record LoginFormsFound(PageId Page, string FrameId, string FrameOrigin, bool IsSecure, LoginForm[] Forms) : EngineMessage(Page)
+{
+    public bool Equals(LoginFormsFound? other) =>
+        other is not null && base.Equals(other) && FrameId == other.FrameId && FrameOrigin == other.FrameOrigin && IsSecure == other.IsSecure
+        && Forms.AsSpan().SequenceEqual(other.Forms);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), FrameId, FrameOrigin, IsSecure, Forms.Length);
+}
+
+/// <summary>A field of a login form got the focus (#1392): the host may show its suggestions at Field.Bounds.</summary>
+public sealed record LoginFieldFocused(PageId Page, string FormId, string FrameOrigin, LoginField Field) : EngineMessage(Page);
+
+/// <summary>
+/// The person submitted a login (#1392): a form submission (button, Enter, <c>requestSubmit()</c>, <c>submit()</c>), or a
+/// page without form submission that removed or hid the password field, or changed its URL with pushState or replaceState,
+/// within 5 s after a request it started. Only values the person entered or the host filled (<see cref="FillLogin"/>), never
+/// ones a script set; once per entered password. Password is the current password (null for a sign-up), NewPassword the new
+/// one (null for a sign-in). Only to the host: never logged, never in CDP or MCP output.
+/// </summary>
+public sealed record LoginSubmitted(PageId Page, string FrameOrigin, string ActionUrl, string? Username, string? Password,
+    string? NewPassword, LoginSubmissionKind Kind, bool IsSecure) : EngineMessage(Page)
+{
+    // Never the values: the record's printed form ends up in logs and exception messages.
+    protected override bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("Page = ").Append(Page.Value).Append(", FrameOrigin = ").Append(FrameOrigin).Append(", Kind = ").Append(Kind);
+        return true;
+    }
+}
+
+/// <summary>
+/// Host to engine (#1392): fill Username and Password into the login form FormId (of <see cref="LoginFormsFound"/>) as if the
+/// person typed them. The engine refuses (does nothing) when the frame's origin is no longer FrameOrigin or the fields are
+/// gone. The filled fields match <c>:autofill</c> until the person edits them; the password reads empty from scripts until
+/// the person presses a key or clicks in the page. A null Username leaves the username field alone.
+/// </summary>
+public sealed record FillLogin(PageId Page, string FormId, string FrameOrigin, string? Username, string Password) : HostMessage(Page)
+{
+    protected override bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("Page = ").Append(Page.Value).Append(", FormId = ").Append(FormId).Append(", FrameOrigin = ").Append(FrameOrigin);
+        return true;
+    }
+}
+
 /// <summary>
 /// The answer to <see cref="GetAccessibilityTree"/>: every node of the tree in tree order (a parent before its children,
 /// siblings in order), the document node first. Empty while the page has no document.

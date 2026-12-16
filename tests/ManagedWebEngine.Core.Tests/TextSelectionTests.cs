@@ -344,6 +344,9 @@ public sealed class TextSelectionTests
 
         public ValueTask SendAsync(HostMessage message) => _connection.SendAsync(message, TestContext.Current.CancellationToken);
 
+        /// <summary>Every message read so far, also the ones before the page was complete.</summary>
+        public List<EngineMessage> Received { get; } = [];
+
         /// <summary>How many document layouts the page's frames skipped so far (read after <see cref="SyncAsync"/>).</summary>
         public int LayoutsSkipped => ((InProcessConnection)_connection).Engine!.LayoutsSkipped(Page);
 
@@ -424,6 +427,7 @@ public sealed class TextSelectionTests
             }
 
             var message = _messages.Current;
+            Received.Add(message);
             Assert.IsNotType<EngineFault>(message);
             if (acknowledgeFrames && message is FrameReady frame)
             {

@@ -39,6 +39,12 @@ public sealed class FormControlState
     /// <summary>True once the value was changed by the user (or a script); then the attribute no longer feeds it.</summary>
     public bool Dirty { get; private set; }
 
+    /// <summary>
+    /// A password the host filled (#1392): scripts read an empty value until the person presses a key or clicks in the page,
+    /// as in Chrome. Layout and form submission use <see cref="Value"/>.
+    /// </summary>
+    public bool ValueHiddenFromScript { get; set; }
+
     /// <summary>Start of the selection in UTF-16 code units of <see cref="Value"/>; equal to the end for a caret.</summary>
     public int SelectionStart => _selectionStart;
 

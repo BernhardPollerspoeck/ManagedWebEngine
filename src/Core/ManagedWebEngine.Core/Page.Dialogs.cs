@@ -29,6 +29,8 @@ internal sealed partial class Page
                 document.HasStickyUserActivation = true;
             }
         }
+
+        RevealFilledPasswords();
     }
 
     /// <summary>

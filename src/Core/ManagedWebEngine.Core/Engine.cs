@@ -369,6 +369,10 @@ internal sealed class Engine : IAsyncDisposable
                 page.InspectNode(inspect.NodeId);
                 break;
 
+            case FillLogin fill when _pages.TryGetValue(fill.Page, out var page):
+                page.FillLogin(fill.FormId, fill.FrameOrigin, fill.Username, fill.Password);
+                break;
+
             case FrameAck ack when _pages.TryGetValue(ack.Page, out var page):
                 page.Acknowledge(ack.FrameId);
                 break;

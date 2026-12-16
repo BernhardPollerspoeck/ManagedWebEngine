@@ -157,6 +157,7 @@ internal sealed partial class Page
     /// </summary>
     private void Edited(Element field, string inputType, string? data)
     {
+        NoteLoginInput(field);
         (_focusedContext ?? _top).Input.EditedControl = field;
         field.DispatchEvent(new InputEvent("input")
         {
@@ -965,6 +966,9 @@ internal sealed partial class Page
                 return;
             }
         }
+
+        // A login form's submission goes to the host's password manager (#1392), whatever the target.
+        SubmittedLogin(context, form, plan.Url);
 
         var name = (plan.Target ?? BaseTarget(context))?.Trim() ?? string.Empty;
         var target = name.ToLowerInvariant();

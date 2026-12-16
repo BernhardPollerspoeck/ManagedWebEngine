@@ -601,6 +601,7 @@ internal sealed partial class ScriptRunner
 
         _document.Url = target!;
         _historyState = state;
+        _context?.Page.SameDocumentNavigated(_context);
         if (_context is { IsTop: true } context)
         {
             context.Page.Publish(new HistoryEntryChanged(context.Page.Id, target!.Href, state, replace));

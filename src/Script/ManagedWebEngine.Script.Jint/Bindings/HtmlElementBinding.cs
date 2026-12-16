@@ -721,6 +721,12 @@ internal sealed partial class DomBindings
     {
         if (HasValueState(input))
         {
+            // A password the host filled reads empty until the person interacts with the page (#1392).
+            if (input.FormState is { ValueHiddenFromScript: true })
+            {
+                return string.Empty;
+            }
+
             return input.FormState?.Value ?? (input.GetAttribute("value") ?? string.Empty).Replace("\r", string.Empty).Replace("\n", string.Empty);
         }
 
