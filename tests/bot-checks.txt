@@ -1,0 +1,13 @@
+# The bot-check investigation (#1389, docs/investigations/bot-checks.md): bot checks and big-site sign-in pages, each in
+# ManagedWebEngine with its own identity and with the Firefox mask, and in Playwright's Chromium. Run locally only, never in
+# the nightly workflow or CI:
+#   dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- tests/bot-checks.txt artifacts/bot-checks --firefox-mask
+# Same format as tests/real-sites.txt: a short name and a URL per line. Public demo and sign-in pages only; no account is
+# used and nothing is typed.
+cloudflare-turnstile  https://demo.turnstile.workers.dev/
+cloudflare-challenge  https://www.scrapingcourse.com/cloudflare-challenge
+recaptcha-v2          https://www.google.com/recaptcha/api2/demo
+hcaptcha              https://accounts.hcaptcha.com/demo
+google-signin         https://accounts.google.com/ServiceLogin
+microsoft-signin      https://login.microsoftonline.com/
+github-signin         https://github.com/login
