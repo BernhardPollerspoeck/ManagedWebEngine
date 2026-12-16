@@ -6,6 +6,10 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="ManagedWebEngine.Auth.Windows.Tests" />
+    <!-- The authenticator contract runs against the Windows authenticator over a faked webauthn.dll. -->
+    <InternalsVisibleTo Include="ManagedWebEngine.Contracts.Tests" />
+    <!-- The authenticator contract runs against the Windows authenticator over a faked webauthn.dll. -->
+    <InternalsVisibleTo Include="ManagedWebEngine.Contracts.Tests" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.Auth.Abstractions\ManagedWebEngine.Auth.Abstractions.csproj" />

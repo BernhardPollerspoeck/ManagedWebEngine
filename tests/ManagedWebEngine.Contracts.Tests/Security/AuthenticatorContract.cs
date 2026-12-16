@@ -7,8 +7,9 @@ namespace ManagedWebEngine.Contracts.Tests.Security;
 /// <summary>
 /// The contract of <see cref="IAuthenticator"/> (#1386): a made credential's attestation object holds authenticator data
 /// with the RP ID hash, the attested credential data and a COSE key; an assertion signs authenticator data and client data
-/// hash; an excluded credential is InvalidStateError, an unknown one NotAllowedError, and a cancelled operation ends. The
-/// software authenticator of the tests runs the suite here; the Windows and Linux authenticators derive from it.
+/// hash; an excluded credential is InvalidStateError, an unknown one NotAllowedError, and a cancelled operation ends. Every
+/// request carries the clientDataJSON whose SHA-256 is its client data hash (#1387: webauthn.dll hashes the JSON itself).
+/// The software authenticator of the tests runs the suite here; the Windows and Linux authenticators derive from it.
 /// </summary>
 public abstract class AuthenticatorContract
 {
@@ -18,12 +19,16 @@ public abstract class AuthenticatorContract
     /// <summary>Makes every operation of <paramref name="authenticator"/> wait until it is cancelled.</summary>
     protected abstract void HoldOperations(IAuthenticator authenticator);
 
-    private static readonly byte[] ClientDataHash = SHA256.HashData("{\"type\":\"webauthn.create\"}"u8);
+    private static readonly byte[] CreateClientData = "{\"type\":\"webauthn.create\"}"u8.ToArray();
+    private static readonly byte[] GetClientData = "{\"type\":\"webauthn.get\"}"u8.ToArray();
 
     private static MakeCredentialRequest Make(ResidentKeyRequirement residentKey, params CredentialDescriptor[] exclude) =>
-        new(new RelyingParty("example.com", "Example"), new UserEntity([7, 7], "anna", "Anna"), ClientDataHash, [-7, -257], exclude,
-            new AuthenticatorSelection(residentKey, UserVerificationRequirement.Preferred, null), AttestationPreference.None,
-            TimeSpan.FromMinutes(1));
+        new(new RelyingParty("example.com", "Example"), new UserEntity([7, 7], "anna", "Anna"), SHA256.HashData(CreateClientData), [-7, -257],
+            exclude, new AuthenticatorSelection(residentKey, UserVerificationRequirement.Preferred, null), AttestationPreference.None,
+            TimeSpan.FromMinutes(1), ClientDataJson: CreateClientData);
+
+    private static GetAssertionRequest Get(string rpId, params CredentialDescriptor[] allow) =>
+        new(rpId, SHA256.HashData(GetClientData), allow, UserVerificationRequirement.Preferred, TimeSpan.FromMinutes(1), GetClientData);
 
     [Fact]
     public async Task A_made_credential_has_an_attestation_object_with_the_rp_id_hash_the_credential_id_and_its_cose_key()
@@ -49,12 +54,11 @@ public abstract class AuthenticatorContract
         var token = TestContext.Current.CancellationToken;
         var made = await authenticator.MakeCredentialAsync(Make(ResidentKeyRequirement.Required), token);
         var key = AuthenticatorData.Parse((byte[])((CborMap)Cbor.Decode(made.AttestationObject)!).Get("authData")!).CredentialPublicKey!;
-        var hash = SHA256.HashData("{\"type\":\"webauthn.get\"}"u8);
+        var hash = SHA256.HashData(GetClientData);
 
         foreach (var allow in new[] { [new CredentialDescriptor(made.CredentialId, [])], Array.Empty<CredentialDescriptor>() })
         {
-            var assertion = await authenticator.GetAssertionAsync(
-                new GetAssertionRequest("example.com", hash, allow, UserVerificationRequirement.Preferred, TimeSpan.FromMinutes(1)), token);
+            var assertion = await authenticator.GetAssertionAsync(Get("example.com", allow), token);
 
             Assert.Equal(made.CredentialId, assertion.CredentialId);
             Assert.Equal(SHA256.HashData("example.com"u8), assertion.AuthenticatorData[..32]);
@@ -81,9 +85,8 @@ public abstract class AuthenticatorContract
         Assert.Equal(AuthenticatorErrorKind.InvalidState, excluded.Kind);
         Assert.Equal("InvalidStateError", excluded.DomExceptionName);
 
-        var unknown = await Assert.ThrowsAsync<AuthenticatorException>(() => authenticator.GetAssertionAsync(
-            new GetAssertionRequest("other.example", [1], [new CredentialDescriptor([9, 9], ["usb"])], UserVerificationRequirement.Preferred,
-                TimeSpan.FromMinutes(1)), token));
+        var unknown = await Assert.ThrowsAsync<AuthenticatorException>(() =>
+            authenticator.GetAssertionAsync(Get("other.example", new CredentialDescriptor([9, 9], ["usb"])), token));
         Assert.Equal("NotAllowedError", unknown.DomExceptionName);
     }
 

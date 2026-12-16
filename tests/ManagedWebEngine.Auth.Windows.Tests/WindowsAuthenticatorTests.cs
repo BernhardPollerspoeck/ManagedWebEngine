@@ -170,6 +170,19 @@ public sealed class WindowsAuthenticatorTests
     }
 
     [Fact]
+    public async Task A_token_cancelled_before_webauthn_dll_starts_ends_the_operation_without_opening_the_dialog()
+    {
+        using var abort = new CancellationTokenSource();
+        var api = new FakeWebAuthnApi { OnCancellationId = abort.Cancel };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new WindowsAuthenticator(api, () => 1)
+            .MakeCredentialAsync(Request(ResidentKeyRequirement.Discouraged), abort.Token));
+
+        Assert.Null(api.Last);
+        Assert.False(api.Entered.IsSet);
+    }
+
+    [Fact]
     public async Task Availability_follows_webauthn_dll_and_windows_hello()
     {
         var hello = new WindowsAuthenticator(new FakeWebAuthnApi { PlatformAvailable = true }, null);

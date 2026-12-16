@@ -199,10 +199,6 @@ public sealed class DependencyRuleTests
         Assert.Empty(project.PackageReferences);
     }
 
-    // #1261: the host core is framework-neutral (Host.Abstractions only, no UI framework, and since #1386 the authenticator
-    // contract of WebViewCore.Authenticator, and since #1387 its Windows default on webauthn.dll); its only package is the
-    // D-Bus client of the Linux print dialog (#1304: Tmds.DBus.Protocol, as the ticket names it). The raw Skia host adds
-    // only SkiaSharp.
     // #1387: the Windows authenticator binds webauthn.dll with its own P/Invoke: the authenticator contract only, no package.
     [Fact]
     public void The_windows_authenticator_references_only_the_authenticator_contract_and_no_package()
@@ -213,6 +209,10 @@ public sealed class DependencyRuleTests
         Assert.Empty(project.PackageReferences);
     }
 
+    // #1261: the host core is framework-neutral (Host.Abstractions only, no UI framework, and since #1386 the authenticator
+    // contract of WebViewCore.Authenticator, and since #1387 its Windows default on webauthn.dll); its only package is the
+    // D-Bus client of the Linux print dialog (#1304: Tmds.DBus.Protocol, as the ticket names it). The raw Skia host adds
+    // only SkiaSharp.
     [Fact]
     public void The_host_core_references_only_host_abstractions_and_the_dbus_client_and_the_skia_host_only_the_core_and_skiasharp()
     {

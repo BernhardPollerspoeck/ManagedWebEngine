@@ -127,6 +127,9 @@ public sealed unsafe class WindowsAuthenticator : IAuthenticator
             using var registration = cancellation is { } cancelId
                 ? cancellationToken.Register(() => _api.CancelCurrentOperation(cancelId))
                 : default;
+
+            // Cancelled before webauthn.dll started: there is no operation it could cancel, so the dialog must not open.
+            cancellationToken.ThrowIfCancellationRequested();
             try
             {
                 return operation(cancellation);

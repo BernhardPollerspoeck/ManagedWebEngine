@@ -131,8 +131,12 @@ internal sealed unsafe class FakeWebAuthnApi : IWebAuthnApi
         NativeMemory.Free(assertion);
     }
 
+    // Called when the authenticator fetches the cancellation ID, before its thread calls webauthn.dll.
+    public Action? OnCancellationId { get; set; }
+
     public int GetCancellationId(out Guid id)
     {
+        OnCancellationId?.Invoke();
         id = CancellationId;
         return 0;
     }
