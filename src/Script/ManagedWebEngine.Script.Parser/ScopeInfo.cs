@@ -48,7 +48,8 @@ public readonly record struct DeclaredName(string Name, DeclarationKind Kind, bo
 /// </summary>
 public sealed class ScopeInfo
 {
-    private readonly List<DeclaredName> declarations = [];
+    // Created on the first declaration: most block scopes declare nothing.
+    private List<DeclaredName>? declarations;
 
     internal ScopeInfo(ScopeKind kind, ScopeInfo? parent)
     {
@@ -62,13 +63,13 @@ public sealed class ScopeInfo
     public ScopeInfo? Parent { get; }
 
     /// <summary>All declared names in source order, parameters first.</summary>
-    public IReadOnlyList<DeclaredName> Declarations => declarations;
+    public IReadOnlyList<DeclaredName> Declarations => (IReadOnlyList<DeclaredName>?)declarations ?? [];
 
-    public IEnumerable<string> VarNames => declarations.Where(d => !d.Lexical && d.Kind != DeclarationKind.Parameter).Select(d => d.Name).Distinct();
+    public IEnumerable<string> VarNames => Declarations.Where(d => !d.Lexical && d.Kind != DeclarationKind.Parameter).Select(d => d.Name).Distinct();
 
-    public IEnumerable<string> LexicalNames => declarations.Where(d => d.Lexical).Select(d => d.Name);
+    public IEnumerable<string> LexicalNames => Declarations.Where(d => d.Lexical).Select(d => d.Name);
 
-    public IEnumerable<string> ParameterNames => declarations.Where(d => d.Kind == DeclarationKind.Parameter).Select(d => d.Name);
+    public IEnumerable<string> ParameterNames => Declarations.Where(d => d.Kind == DeclarationKind.Parameter).Select(d => d.Name);
 
     public bool UsesThis { get; internal set; }
 
@@ -83,5 +84,5 @@ public sealed class ScopeInfo
     /// <summary>The parameters are only plain identifiers (no defaults, patterns or rest).</summary>
     public bool HasSimpleParameters { get; internal set; } = true;
 
-    internal void Add(string name, DeclarationKind kind, bool lexical) => declarations.Add(new DeclaredName(name, kind, lexical));
+    internal void Add(string name, DeclarationKind kind, bool lexical) => (declarations ??= []).Add(new DeclaredName(name, kind, lexical));
 }

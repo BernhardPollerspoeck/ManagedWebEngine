@@ -246,6 +246,9 @@ public class ParserTests
         { "templates", Repeat("`${", Deep) + "1" + Repeat("}`", Deep) },
         { "arrows", Repeat("a => ", Deep) + "1" },
         { "unary operators", new string('!', Deep) + "1" },
+        { "new expressions", Repeat("new ", Deep) + "a" },
+        { "class heritage", Repeat("(class extends ", Deep) + "a" + Repeat("{})", Deep) },
+        { "exponent chain", Repeat("a ** ", Deep) + "a" },
     };
 
     [Theory]

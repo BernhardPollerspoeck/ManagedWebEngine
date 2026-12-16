@@ -656,7 +656,18 @@ internal sealed partial class Parser
         }
     }
 
-    private static bool IsSimpleParamList(IReadOnlyList<Expression> parameters) => parameters.All(p => p is Identifier);
+    private static bool IsSimpleParamList(IReadOnlyList<Expression> parameters)
+    {
+        for (var i = 0; i < parameters.Count; i++)
+        {
+            if (parameters[i] is not Identifier)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     /// <summary>The body of a function or arrow; ends the function's scope. Returns the body and whether the code is strict.</summary>
     private (Node Body, bool Strict) ParseFunctionBody(
@@ -729,7 +740,10 @@ internal sealed partial class Parser
 
     private void CheckParams(IReadOnlyList<Expression> parameters, bool allowDuplicates)
     {
-        var names = allowDuplicates ? null : new HashSet<string>(StringComparer.Ordinal);
+        // A single plain parameter cannot clash: no name set for it (most functions and arrows).
+        var names = allowDuplicates || parameters.Count == 0 || parameters.Count == 1 && parameters[0] is Identifier
+            ? null
+            : new HashSet<string>(StringComparer.Ordinal);
         foreach (var parameter in parameters)
         {
             CheckLValInnerPattern(parameter, BindVar, names, DeclarationKind.Parameter);
@@ -740,6 +754,7 @@ internal sealed partial class Parser
 
     private Node ParseClass(SourcePosition s, bool isStatement, bool nullableId)
     {
+        CheckStack();
         Next();
         var oldStrict = strict;
         strict = true;

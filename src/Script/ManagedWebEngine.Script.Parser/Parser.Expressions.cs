@@ -98,7 +98,7 @@ internal sealed partial class Parser
         }
         else
         {
-            errors = new DestructuringErrors();
+            errors = RentErrors();
             own = true;
         }
 
@@ -138,6 +138,11 @@ internal sealed partial class Parser
                 CheckLValSimple(left, BindNone, null, DeclarationKind.Var);
             }
 
+            if (own)
+            {
+                errorPool.Push(errors);
+            }
+
             Next();
             var right = ParseMaybeAssign(forInit);
             if (oldDoubleProto > -1)
@@ -151,6 +156,8 @@ internal sealed partial class Parser
         if (own)
         {
             CheckExpressionErrors(errors, true);
+            errorPool.Push(errors);
+            return left;
         }
 
         if (oldParenAssign > -1)
@@ -164,6 +171,20 @@ internal sealed partial class Parser
         }
 
         return left;
+    }
+
+    // The cover grammar's error positions of an assignment expression are reused: one object per nesting level, not per expression.
+    private readonly Stack<DestructuringErrors> errorPool = new();
+
+    private DestructuringErrors RentErrors()
+    {
+        if (!errorPool.TryPop(out var errors))
+        {
+            return new DestructuringErrors();
+        }
+
+        errors.ShorthandAssign = errors.TrailingComma = errors.ParenthesizedAssign = errors.ParenthesizedBind = errors.DoubleProto = -1;
+        return errors;
     }
 
     private bool CheckExpressionErrors(DestructuringErrors? errors, bool andThrow = false)
@@ -537,7 +558,8 @@ internal sealed partial class Parser
 
     private Expression ParseExprAtom(DestructuringErrors? errors, bool forInit, bool forNew = false)
     {
-        CheckStack();
+        // No stack check here: every recursion through an atom passes ParseMaybeAssign, ParseMaybeUnary, ParseStatement,
+        // ParseBindingAtom, ParseNew or ParseClass, which check it.
         if (type == TokenType.Slash || type == TokenType.Assign && value == "/=")
         {
             ReadRegexp();
@@ -833,6 +855,7 @@ internal sealed partial class Parser
 
     private Expression ParseNew()
     {
+        CheckStack();
         var s = startLoc;
         Next();
         if (type == TokenType.Dot)
@@ -1178,22 +1201,13 @@ internal sealed partial class Parser
 
     private void CheckUnreserved(string name, int at, int endAt, bool isReference)
     {
-        if (InGenerator && name == "yield")
+        // The names first: the scope walks are only needed for yield and await.
+        if (name == "yield" && InGenerator)
         {
             throw Raise(at, "Unexpected identifier 'yield'");
         }
 
-        if (InAsync && name == "await")
-        {
-            throw Raise(at, "Unexpected reserved word");
-        }
-
-        if (InClassStaticBlock && name == "await")
-        {
-            throw Raise(at, "Unexpected reserved word");
-        }
-
-        if (inModule && name == "await")
+        if (name == "await" && (inModule || InAsync || InClassStaticBlock))
         {
             throw Raise(at, "Unexpected reserved word");
         }

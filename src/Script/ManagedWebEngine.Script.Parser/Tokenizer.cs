@@ -133,19 +133,22 @@ internal sealed partial class Parser
 
     private readonly bool htmlComments;
 
-    // Identifier names are shared per parse: a bundle repeats the same few thousand names.
-    private readonly Dictionary<string, string> names = new(StringComparer.Ordinal);
+    // Identifier names are shared per parse (a bundle repeats the same few thousand names), with their token type: one
+    // lookup tells the keyword and gives the shared string.
+    private readonly Dictionary<string, TokenType> names = new(Keywords, StringComparer.Ordinal);
+    private TokenType wordType;
 
     private string Intern(ReadOnlySpan<char> span)
     {
         var lookup = names.GetAlternateLookup<ReadOnlySpan<char>>();
-        if (lookup.TryGetValue(span, out var name))
+        if (lookup.TryGetValue(span, out var name, out wordType))
         {
             return name;
         }
 
         name = span.ToString();
-        names[name] = name;
+        names[name] = TokenType.Name;
+        wordType = TokenType.Name;
         return name;
     }
 
@@ -410,7 +413,7 @@ internal sealed partial class Parser
         if (IsIdentifierStart(code) || code == '\\')
         {
             var word = ReadWord1();
-            Finish(Keywords.TryGetValue(word, out var keyword) ? keyword : TokenType.Name, word);
+            Finish(wordType, word);
             return;
         }
 
@@ -674,7 +677,9 @@ internal sealed partial class Parser
             return Intern(input.AsSpan(chunkStart, pos - chunkStart));
         }
 
-        return word.Append(input, chunkStart, pos - chunkStart).ToString();
+        var escaped = word.Append(input, chunkStart, pos - chunkStart).ToString();
+        wordType = Keywords.TryGetValue(escaped, out var keyword) ? keyword : TokenType.Name;
+        return escaped;
     }
 
     /// <summary>Reads <c>XXXX</c> or <c>{X...}</c> after <c>\u</c>; -1 when it is malformed.</summary>
