@@ -32,8 +32,11 @@ internal enum TestResult
 /// The test's URL is its file URL, so its module imports and <c>import()</c> load the files next to it (the fixtures).
 /// A negative test passes when the error's constructor name is the expected type.
 /// </summary>
-internal sealed class Test262Runner(IScriptEngine engine, string harnessFolder)
+internal sealed class Test262Runner(IScriptEngine engine, string harnessFolder, IReadOnlyDictionary<string, string>? skipFeatures = null)
 {
+    /// <summary>The features this run skips: the engine's list of <see cref="FeatureSkipList"/>, Jint's by default.</summary>
+    private readonly IReadOnlyDictionary<string, string> _skipFeatures = skipFeatures ?? FeatureSkipList.Features;
+
     private const string AsyncComplete = "Test262:AsyncTestComplete";
     private const string AsyncFailure = "Test262:AsyncTestFailure:";
 
@@ -102,7 +105,7 @@ internal sealed class Test262Runner(IScriptEngine engine, string harnessFolder)
             return new TestOutcome(TestResult.SkipAgent, "Atomics/agent test (CanBlock flag or $262.agent)");
         }
 
-        if (meta.Features.FirstOrDefault(FeatureSkipList.Features.ContainsKey) is { } feature)
+        if (meta.Features.FirstOrDefault(_skipFeatures.ContainsKey) is { } feature)
         {
             return new TestOutcome(TestResult.SkipFeature, $"feature {feature}");
         }

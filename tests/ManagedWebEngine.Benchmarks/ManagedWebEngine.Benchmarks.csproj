@@ -19,6 +19,9 @@
     <ProjectReference Include="..\ManagedWebEngine.TestDoubles\ManagedWebEngine.TestDoubles.csproj" />
     <!-- The own JavaScript parser's benchmark (ParserBenchmarks.cs, #1390) and Acornima, Jint's parser, to compare with. -->
     <ProjectReference Include="..\..\src\Script\ManagedWebEngine.Script.Parser\ManagedWebEngine.Script.Parser.csproj" />
+    <!-- The own JavaScript engine against Jint (JavaScriptBenchmarks.cs, #1391); the test262 runner's host is its script host. -->
+    <ProjectReference Include="..\..\src\Script\ManagedWebEngine.Script.IL\ManagedWebEngine.Script.IL.csproj" />
+    <Compile Include="..\ManagedWebEngine.Conformance.Test262\RunnerHost.cs" Link="RunnerHost.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="BenchmarkDotNet" />

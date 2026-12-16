@@ -1,0 +1,233 @@
+namespace ManagedWebEngine.Script.IL;
+
+/// <summary>The helpers of the compiled code that need the realm: globals, function objects, literals, limits.</summary>
+internal static class Runtime
+{
+    private static Realm R => Operations.CurrentRealm!;
+
+    public static void DeclareGlobals(string[] lexical, string[] constants, string[] vars)
+    {
+        var realm = R;
+        foreach (var name in lexical)
+        {
+            if (realm.GlobalLexicals.ContainsKey(name) || realm.GlobalObject.GetOwn(name) is { } slot && (slot.Flags & PropertyFlags.Configurable) == 0)
+            {
+                throw new JsThrow(realm.MakeError("SyntaxError", $"Identifier '{name}' has already been declared"));
+            }
+        }
+
+        foreach (var name in vars)
+        {
+            if (realm.GlobalLexicals.ContainsKey(name))
+            {
+                throw new JsThrow(realm.MakeError("SyntaxError", $"Identifier '{name}' has already been declared"));
+            }
+        }
+
+        foreach (var name in lexical)
+        {
+            realm.GlobalLexicals[name] = new GlobalBinding { Value = Hole.Value, Const = constants.Contains(name) };
+        }
+
+        foreach (var name in vars)
+        {
+            if (realm.GlobalObject.GetOwn(name) is null)
+            {
+                realm.GlobalObject.DefineOwn(name, new PropertySlot(Undefined.Value, PropertyFlags.Writable | PropertyFlags.Enumerable));
+            }
+        }
+    }
+
+    public static void DeclareGlobalFunction(string name, object function)
+    {
+        var global = R.GlobalObject;
+        var existing = global.GetOwn(name);
+        if (existing is null || (existing.Flags & PropertyFlags.Configurable) != 0)
+        {
+            global.DefineOwn(name, new PropertySlot(function, PropertyFlags.Writable | PropertyFlags.Enumerable));
+        }
+        else
+        {
+            Operations.Set(global, name, function, false);
+        }
+    }
+
+    public static object MakeFunction(FunctionTemplate template, Env? closure) => new ScriptFunctionObject(R, template, closure);
+
+    public static object CheckInitialized(object value, string name) =>
+        value is Hole ? throw Operations.ReferenceError($"Cannot access '{name}' before initialization") : value;
+
+    public static object ThrowConstAssignment(object current, string name)
+    {
+        CheckInitialized(current, name);
+        throw Operations.TypeError("Assignment to constant variable.");
+    }
+
+    public static object GetGlobal(string name)
+    {
+        var realm = R;
+        if (realm.GlobalLexicals.TryGetValue(name, out var binding))
+        {
+            return CheckInitialized(binding.Value, name);
+        }
+
+        var slot = Operations.Find(realm.GlobalObject, name) ?? throw Operations.ReferenceError($"{name} is not defined");
+        return slot.IsAccessor ? slot.Getter is JsFunction getter ? getter.Call(realm.GlobalObject, []) : Undefined.Value : slot.Value;
+    }
+
+    public static string TypeOfGlobal(string name)
+    {
+        var realm = R;
+        return realm.GlobalLexicals.ContainsKey(name) || Operations.Find(realm.GlobalObject, name) is not null
+            ? Operations.TypeOf(GetGlobal(name))
+            : "undefined";
+    }
+
+    public static object InitializeGlobal(string name, object value)
+    {
+        R.GlobalLexicals[name].Value = value;
+        return value;
+    }
+
+    public static object SetGlobal(string name, object value, bool strict)
+    {
+        var realm = R;
+        if (realm.GlobalLexicals.TryGetValue(name, out var binding))
+        {
+            CheckInitialized(binding.Value, name);
+            if (binding.Const)
+            {
+                throw Operations.TypeError("Assignment to constant variable.");
+            }
+
+            binding.Value = value;
+            return value;
+        }
+
+        if (strict && Operations.Find(realm.GlobalObject, name) is null)
+        {
+            throw Operations.ReferenceError($"{name} is not defined");
+        }
+
+        return Operations.Set(realm.GlobalObject, name, value, strict);
+    }
+
+    public static bool DeleteGlobal(string name) => !R.GlobalLexicals.ContainsKey(name) && R.GlobalObject.DeleteOwn(name);
+
+    public static Env CopyEnv(Env env)
+    {
+        var copy = new Env(env.Parent, env.Slots.Length);
+        Array.Copy(env.Slots, copy.Slots, env.Slots.Length);
+        return copy;
+    }
+
+    /// <summary>The loop back-edge check: the time and statement limits.</summary>
+    public static void Tick() => R.Tick();
+
+    public static string[] ForInKeys(object target)
+    {
+        if (target is null or Undefined)
+        {
+            return [];
+        }
+
+        var keys = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        if (target is string s)
+        {
+            for (var i = 0; i < s.Length; i++)
+            {
+                keys.Add(i.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+
+            return [.. keys];
+        }
+
+        for (var o = Operations.ToObject(target); o is not null; o = o.Prototype)
+        {
+            foreach (var key in o.OwnKeys())
+            {
+                if (seen.Add(key) && o.GetOwn(key) is { } slot && (slot.Flags & PropertyFlags.Enumerable) != 0)
+                {
+                    keys.Add(key);
+                }
+            }
+        }
+
+        return [.. keys];
+    }
+
+    /// <summary>A key deleted during the for-in loop is not visited.</summary>
+    public static bool ForInStillHas(object target, string key) =>
+        target is not JsObject o || Operations.Find(o, key) is not null;
+
+    public static object CreateArray(object[] items)
+    {
+        var array = new JsArray(R.ArrayPrototype);
+        array.Items.AddRange(items);
+        return array;
+    }
+
+    public static JsObject CreateObject() => new(R.ObjectPrototype);
+
+    public static void DefineData(JsObject target, string key, object value) => target.DefineOwn(key, new PropertySlot(value, PropertyFlags.All));
+
+    public static void DefineAccessor(JsObject target, string key, object function, bool getter)
+    {
+        var slot = target.GetOwn(key);
+        if (slot is null || !slot.IsAccessor)
+        {
+            slot = new PropertySlot(Undefined.Value, PropertyFlags.Enumerable | PropertyFlags.Configurable | PropertyFlags.Accessor);
+            target.DefineOwn(key, slot);
+        }
+
+        if (getter)
+        {
+            slot.Getter = function;
+        }
+        else
+        {
+            slot.Setter = function;
+        }
+    }
+
+    public static void SetLiteralPrototype(JsObject target, object prototype)
+    {
+        if (prototype is JsObject or null)
+        {
+            target.Prototype = prototype as JsObject;
+        }
+    }
+
+    public static object Concat(object[] parts) => string.Concat(parts.Select(p => (string)p));
+
+    public static object CreateArguments(ScriptFunctionObject callee, object[] arguments)
+    {
+        var realm = R;
+        var result = new JsObject(realm.ObjectPrototype) { Internal = "Arguments" };
+        for (var i = 0; i < arguments.Length; i++)
+        {
+            result.DefineOwn(i.ToString(System.Globalization.CultureInfo.InvariantCulture), new PropertySlot(arguments[i], PropertyFlags.All));
+        }
+
+        result.DefineOwn("length", new PropertySlot((double)arguments.Length, PropertyFlags.Writable | PropertyFlags.Configurable));
+        if (callee.Template.Node.Strict)
+        {
+            var thrower = realm.ThrowTypeError;
+            result.DefineOwn("callee", new PropertySlot(Undefined.Value, PropertyFlags.Accessor) { Getter = thrower, Setter = thrower });
+        }
+        else
+        {
+            result.DefineOwn("callee", new PropertySlot(callee, PropertyFlags.Writable | PropertyFlags.Configurable));
+        }
+
+        return result;
+    }
+}
+
+/// <summary>A global let, const or class binding (the global declarative record).</summary>
+internal sealed class GlobalBinding
+{
+    public object Value = Hole.Value;
+    public bool Const;
+}

@@ -1,0 +1,291 @@
+namespace ManagedWebEngine.Script.IL;
+
+/// <summary>
+/// The value representation: a JS value is a boxed CLR <see cref="object"/>: <see cref="double"/> (number),
+/// <see cref="string"/>, <see cref="bool"/>, <see cref="Undefined.Value"/>, <c>null</c> (JS null) or a <see cref="JsObject"/>.
+/// </summary>
+internal sealed class Undefined
+{
+    public static readonly Undefined Value = new();
+
+    private Undefined()
+    {
+    }
+
+    public override string ToString() => "undefined";
+}
+
+/// <summary>The value of a let/const/class binding before its declaration ran (the temporal dead zone).</summary>
+internal sealed class Hole
+{
+    public static readonly Hole Value = new();
+}
+
+[Flags]
+internal enum PropertyFlags
+{
+    None = 0,
+    Writable = 1,
+    Enumerable = 2,
+    Configurable = 4,
+    Accessor = 8,
+    All = Writable | Enumerable | Configurable,
+}
+
+/// <summary>An own property: a data value, or a getter and setter.</summary>
+internal sealed class PropertySlot(object value, PropertyFlags flags)
+{
+    public object Value = value;
+    public PropertyFlags Flags = flags;
+    public object Getter = Undefined.Value;
+    public object Setter = Undefined.Value;
+
+    public bool IsAccessor => (Flags & PropertyFlags.Accessor) != 0;
+}
+
+/// <summary>
+/// An object in dictionary mode: own properties in insertion order (integer keys are not reordered in the skeleton),
+/// the prototype and the extensible flag. Shapes and inline caches replace the dictionary in a later ticket.
+/// </summary>
+internal class JsObject(JsObject? prototype)
+{
+    public readonly OrderedDictionary<string, PropertySlot> Properties = new(StringComparer.Ordinal);
+    public JsObject? Prototype = prototype;
+    public bool Extensible = true;
+
+    public virtual string ClassName => "Object";
+
+    /// <summary>An error object's [[ErrorData]], a boxed primitive's value.</summary>
+    public object? Internal;
+
+    public virtual PropertySlot? GetOwn(string key) => Properties.TryGetValue(key, out var slot) ? slot : null;
+
+    public virtual IEnumerable<string> OwnKeys()
+    {
+        var keys = Properties.Keys.ToList();
+        var indices = keys.Where(IsIndex).OrderBy(k => uint.Parse(k, System.Globalization.CultureInfo.InvariantCulture)).ToList();
+        return indices.Concat(keys.Where(k => !IsIndex(k)));
+    }
+
+    public static bool IsIndex(string key) =>
+        key.Length > 0 && key.Length <= 10 && (key == "0" || key[0] != '0') && key.All(char.IsAsciiDigit)
+        && uint.TryParse(key, System.Globalization.CultureInfo.InvariantCulture, out var index) && index != uint.MaxValue;
+
+    /// <summary>[[DefineOwnProperty]] of an ordinary object, without the validation (callers check).</summary>
+    public virtual void DefineOwn(string key, PropertySlot slot) => Properties[key] = slot;
+
+    public virtual bool DeleteOwn(string key)
+    {
+        if (GetOwn(key) is not { } slot)
+        {
+            return true;
+        }
+
+        if ((slot.Flags & PropertyFlags.Configurable) == 0)
+        {
+            return false;
+        }
+
+        Properties.Remove(key);
+        return true;
+    }
+
+    public void SetHidden(string key, object value) => DefineOwn(key, new PropertySlot(value, PropertyFlags.Writable | PropertyFlags.Configurable));
+}
+
+/// <summary>An array: dense elements in a list; holes are <c>null</c> entries of <see cref="Hole"/>.</summary>
+internal sealed class JsArray(JsObject? prototype) : JsObject(prototype)
+{
+    public readonly List<object> Items = [];
+    public bool LengthWritable = true;
+
+    public override string ClassName => "Array";
+
+    public override PropertySlot? GetOwn(string key)
+    {
+        if (key == "length")
+        {
+            return new PropertySlot((double)Items.Count, LengthWritable ? PropertyFlags.Writable : PropertyFlags.None);
+        }
+
+        if (IsIndex(key) && !Properties.ContainsKey(key))
+        {
+            var index = uint.Parse(key, System.Globalization.CultureInfo.InvariantCulture);
+            return index < Items.Count && Items[(int)index] is not Hole ? new PropertySlot(Items[(int)index], PropertyFlags.All) : null;
+        }
+
+        return base.GetOwn(key);
+    }
+
+    public override IEnumerable<string> OwnKeys()
+    {
+        var indices = new List<string>();
+        for (var i = 0; i < Items.Count; i++)
+        {
+            if (Items[i] is not Hole)
+            {
+                indices.Add(i.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+        }
+
+        return indices.Concat(base.OwnKeys().Where(k => !indices.Contains(k))).Append("length");
+    }
+
+    public override void DefineOwn(string key, PropertySlot slot)
+    {
+        if (key == "length")
+        {
+            SetLength(Operations.ToUint32Length(slot.Value));
+            LengthWritable = (slot.Flags & PropertyFlags.Writable) != 0;
+            return;
+        }
+
+        if (IsIndex(key))
+        {
+            var index = uint.Parse(key, System.Globalization.CultureInfo.InvariantCulture);
+            if (slot.Flags == PropertyFlags.All && index < Items.Count + 100_000 && !Properties.ContainsKey(key))
+            {
+                while (Items.Count <= index)
+                {
+                    Items.Add(Hole.Value);
+                }
+
+                Items[(int)index] = slot.Value;
+                return;
+            }
+
+            if (index >= Items.Count)
+            {
+                SetLength(index + 1);
+            }
+
+            if (index < Items.Count)
+            {
+                Items[(int)index] = Hole.Value;
+            }
+        }
+
+        base.DefineOwn(key, slot);
+    }
+
+    public override bool DeleteOwn(string key)
+    {
+        if (key == "length")
+        {
+            return false;
+        }
+
+        if (IsIndex(key) && !Properties.ContainsKey(key))
+        {
+            var index = uint.Parse(key, System.Globalization.CultureInfo.InvariantCulture);
+            if (index < Items.Count)
+            {
+                Items[(int)index] = Hole.Value;
+            }
+
+            return true;
+        }
+
+        return base.DeleteOwn(key);
+    }
+
+    public void SetLength(uint length)
+    {
+        if (length > 10_000_000)
+        {
+            throw new JsThrow(Operations.CurrentRealm!.MakeError("RangeError", "Invalid array length"));
+        }
+
+        if (length < Items.Count)
+        {
+            Items.RemoveRange((int)length, Items.Count - (int)length);
+        }
+
+        while (Items.Count < length)
+        {
+            Items.Add(Hole.Value);
+        }
+    }
+}
+
+/// <summary>A function object: native or compiled script code.</summary>
+internal abstract class JsFunction(JsObject? prototype) : JsObject(prototype)
+{
+    public override string ClassName => "Function";
+
+    public virtual bool IsConstructor => true;
+
+    public abstract object Call(object thisValue, object[] arguments);
+
+    /// <summary>[[Construct]]: <paramref name="newTarget"/> gives the prototype of the new object.</summary>
+    public virtual object Construct(object[] arguments, JsFunction newTarget)
+    {
+        var prototype = Operations.Get(newTarget, "prototype") as JsObject ?? Operations.CurrentRealm!.ObjectPrototype;
+        var instance = new JsObject(prototype);
+        var result = Call(instance, arguments);
+        return result is JsObject ? result : instance;
+    }
+}
+
+internal sealed class NativeFunction : JsFunction
+{
+    private readonly Func<object, object[], object> _code;
+    private readonly Func<object[], JsFunction, object>? _construct;
+
+    public NativeFunction(Realm realm, string name, int length, Func<object, object[], object> code, Func<object[], JsFunction, object>? construct = null)
+        : base(realm.FunctionPrototype)
+    {
+        _code = code;
+        _construct = construct;
+        DefineOwn("length", new PropertySlot((double)length, PropertyFlags.Configurable));
+        DefineOwn("name", new PropertySlot(name, PropertyFlags.Configurable));
+    }
+
+    public override bool IsConstructor => _construct is not null;
+
+    public override object Call(object thisValue, object[] arguments) => _code(thisValue, arguments);
+
+    public override object Construct(object[] arguments, JsFunction newTarget) =>
+        _construct is { } construct ? construct(arguments, newTarget) : throw Operations.TypeError("not a constructor");
+}
+
+/// <summary>A function made by <c>Function.prototype.bind</c>.</summary>
+internal sealed class BoundFunction : JsFunction
+{
+    private readonly JsFunction _target;
+    private readonly object _boundThis;
+    private readonly object[] _boundArguments;
+
+    public BoundFunction(JsFunction target, object boundThis, object[] boundArguments) : base(target.Prototype)
+    {
+        _target = target;
+        _boundThis = boundThis;
+        _boundArguments = boundArguments;
+        var length = Operations.Get(target, "length") is double l ? Math.Max(0, l - boundArguments.Length) : 0;
+        DefineOwn("length", new PropertySlot(length, PropertyFlags.Configurable));
+        DefineOwn("name", new PropertySlot("bound " + (Operations.Get(target, "name") as string ?? string.Empty), PropertyFlags.Configurable));
+    }
+
+    public override bool IsConstructor => _target.IsConstructor;
+
+    public override object Call(object thisValue, object[] arguments) => _target.Call(_boundThis, [.. _boundArguments, .. arguments]);
+
+    public override object Construct(object[] arguments, JsFunction newTarget) =>
+        _target.Construct([.. _boundArguments, .. arguments], newTarget == this ? _target : newTarget);
+}
+
+/// <summary>A runtime scope: the slots of the variables a function, block or loop iteration declares.</summary>
+internal sealed class Env(Env? parent, int size)
+{
+    public readonly Env? Parent = parent;
+    public readonly object[] Slots = new object[size];
+}
+
+/// <summary>A JavaScript <c>throw</c>: the thrown value travels as a .NET exception.</summary>
+internal sealed class JsThrow(object value) : Exception("Uncaught JavaScript exception")
+{
+    public object Value { get; } = value;
+}
+
+/// <summary>A hit limit (time, statements): no script <c>catch</c> or <c>finally</c> can stop it from unwinding.</summary>
+internal sealed class ScriptLimitException(string message) : Exception(message);

@@ -182,6 +182,7 @@ Snapshot of the committed baselines as of 2026-12-16:
 | [WPT testharness.js](tests/data/wpt), every vendored page, incl. the `.any.js` and `.window.js` tests of DOM, HTML DOM, IndexedDB, URL, Encoding, WebCrypto, structured clone, BroadcastChannel, EventSource, WebAssembly (`wasm/jsapi`, `wasm/webapi`), the Clear Key pages of `encrypted-media`, blob URLs (`FileAPI/url`), downloads (`html/semantics/links/downloading-resources`), the File API (`FileAPI`), ranges (`dom/ranges`) and the Selection API (`selection`) | **14328 of 52368** subtests (27.4 %) | nightly only |
 | [test262](tests/data/test262) (`language` and `built-ins`) | **44859 of 46373** (96.7 %) | nightly only |
 | [test262](tests/data/test262) syntax (own parser): `language` and `built-ins` parsed only, with the own JavaScript parser (`ManagedWebEngine.Script.Parser`, ES2025) | **46732 of 46740** (99.98 %) | nightly only |
+| [test262](tests/data/test262) (own engine): `language` and `built-ins` against the own JavaScript engine (`ManagedWebEngine.Script.IL`, walking skeleton; 30020 tests skipped by feature, what the skeleton does not have yet) | **9410 of 17556** (53.6 %) | nightly only |
 | [WebAssembly spec tests](tests/data/wasm-spec) (core 3.0 with SIMD, exceptions, GC and tail calls; threads) | **48074 of 49731** assertions (96.7 %) | every run |
 | [Acid2](tests/data/acid/acid2) | **not passed** (7272 of 480000 pixels differ, Acid2 step of 2026-12-06; 288047 before #1332) | every run |
 
