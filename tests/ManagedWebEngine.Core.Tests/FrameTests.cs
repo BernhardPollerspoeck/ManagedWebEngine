@@ -277,6 +277,163 @@ public sealed class FrameTests : IAsyncDisposable
         Assert.Equal(["allowed", "plain"], console);
     }
 
+    [Fact]
+    public async Task Iframes_a_script_inserts_load_and_fire_load_at_the_element_once_and_parsed_ones_before_the_window_load()
+    {
+        // #1380: appended with src, with srcdoc, through innerHTML and insertAdjacentHTML, and inside an appended subtree; the
+        // parsed iframe fires load at the element after its document's load and before the page's window load.
+        _site["index.html"] = Html("<iframe id=\"parsed\" src=\"child.html\" onload=\"console.log('parsed load', this.contentDocument.body.textContent)\"></iframe>"
+            + "<div id=\"host\"></div><script>"
+            + "addEventListener('load', () => console.log('window load'));"
+            + "const report = (name, frame) => { let count = 0;"
+            + "  frame.onload = () => console.log(name, 'onload', ++count, frame.contentDocument.body.textContent, frame.contentWindow !== null && frame.contentWindow.parent === window);"
+            + "  frame.addEventListener('load', () => console.log(name, 'listener')); };"
+            + "const appended = document.createElement('iframe'); appended.src = 'child.html'; report('appended', appended); document.body.appendChild(appended);"
+            + "const srcdoc = document.createElement('iframe'); srcdoc.srcdoc = '<p>from srcdoc</p>'; report('srcdoc', srcdoc); document.body.insertBefore(srcdoc, document.body.firstChild);"
+            + "document.getElementById('host').innerHTML = '<iframe src=\"child.html\"></iframe>'; report('inner', document.querySelector('#host iframe'));"
+            + "document.body.insertAdjacentHTML('beforeend', '<iframe srcdoc=\"<p>adjacent</p>\"></iframe>'); report('adjacent', document.body.lastElementChild);"
+            + "const wrap = document.createElement('div'); wrap.innerHTML = '<span><iframe src=\"child.html\"></iframe></span>'; report('subtree', wrap.querySelector('iframe')); document.body.appendChild(wrap);"
+            + "</script>");
+        _site["child.html"] = Html("<p>child</p>", delayMs: 200);
+
+        var messages = await OpenAsync(until: m => m is LoadStateChanged { State: LoadState.Complete });
+
+        var console = messages.OfType<ConsoleMessage>().Select(m => m.Text).ToList();
+        Assert.Contains("parsed load child", console);
+        foreach (var (name, text) in new[] { ("appended", "child"), ("srcdoc", "from srcdoc"), ("inner", "child"), ("adjacent", "adjacent"), ("subtree", "child") })
+        {
+            Assert.Equal([$"{name} onload 1 {text} true"], console.Where(line => line.StartsWith(name + " onload", StringComparison.Ordinal)));
+            Assert.Single(console, $"{name} listener");
+            Assert.True(console.IndexOf($"{name} onload 1 {text} true") < console.IndexOf("window load"), name);
+        }
+
+        Assert.True(console.IndexOf("parsed load child") < console.IndexOf("window load"));
+    }
+
+    [Fact]
+    public async Task An_iframe_without_src_navigates_when_a_script_sets_src_again_and_again_and_srcdoc_wins()
+    {
+        // Speedometer's pattern (#1380): the frame is appended without src, gets onload and then src; every change navigates
+        // again; a srcdoc wins over src.
+        _site["index.html"] = Html("<script>"
+            + "const frame = document.createElement('iframe'); document.body.appendChild(frame);"
+            + "addEventListener('load', () => { let step = 0;"
+            + "  frame.onload = () => { step++; console.log('load', step, frame.contentDocument.body.textContent);"
+            + "    if (step === 1) frame.src = 'second.html';"
+            + "    else if (step === 2) frame.srcdoc = '<p>srcdoc</p>';"
+            + "    else if (step === 3) { frame.src = 'first.html'; frame.removeAttribute('srcdoc'); } };"
+            + "  frame.src = 'first.html'; });"
+            + "</script>");
+        _site["first.html"] = Html("<p>first</p>");
+        _site["second.html"] = Html("<p>second</p>");
+
+        var messages = await OpenAsync(until: m => m is ConsoleMessage { Text: "load 4 first" });
+
+        Assert.Equal(["load 1 first", "load 2 second", "load 3 srcdoc", "load 4 first"],
+            messages.OfType<ConsoleMessage>().Select(m => m.Text));
+    }
+
+    [Fact]
+    public async Task Removing_an_iframe_ends_its_scripts_and_timers_and_the_load_wait_and_inserting_it_again_loads_it_again()
+    {
+        // #1380: the frame's interval stops, its window reports closed, contentWindow is null; a removed slow frame does not
+        // hold the page's Complete; the same element inserted again gets a new context that loads.
+        _site["index.html"] = Html("<iframe id=\"ticking\" src=\"tick.html\"></iframe><iframe id=\"slow\" src=\"slow.html\"></iframe><script>"
+            + "document.getElementById('slow').remove();"
+            + "const frame = document.getElementById('ticking');"
+            + "onmessage = (e) => { if (e.data !== 'ticked') return; onmessage = null;"
+            + "  const old = frame.contentWindow; frame.remove(); console.log('removed', frame.contentWindow, old.closed, frames.length);"
+            + "  setTimeout(() => { console.log('reinsert'); frame.onload = () => console.log('reloaded', frame.contentWindow !== old, old.closed);"
+            + "    document.body.appendChild(frame); }, 200); };"
+            + "</script>");
+        _site["tick.html"] = Html("<script>let n = 0; setInterval(() => { console.log('tick'); if (++n === 2) parent.postMessage('ticked', '*'); }, 20);</script>");
+        _site["slow.html"] = Html("<p>slow</p>", delayMs: 30_000);
+
+        await OpenAsync(until: m => m is LoadStateChanged { State: LoadState.Complete });
+        var messages = await ReadUntilAsync(m => m is ConsoleMessage { Text: "reloaded true true" });
+
+        var console = messages.OfType<ConsoleMessage>().Select(m => m.Text).ToList();
+        Assert.Contains("removed null true 0", console);
+        var removed = console.IndexOf("removed null true 0");
+        var reinserted = console.IndexOf("reinsert");
+        Assert.DoesNotContain("tick", console[(removed + 1)..reinserted]);
+        Assert.Equal(2, _site.Served.Count(path => path == "tick.html"));
+    }
+
+    [Fact]
+    public async Task Sandbox_csp_frame_src_mixed_content_and_the_nesting_limit_apply_to_iframes_a_script_inserts()
+    {
+        _site["index.html"] = Html("<head><meta http-equiv=\"Content-Security-Policy\" content=\"frame-src 'self' http://plain.test\"></head><body><script>"
+            + "const add = (html) => document.body.insertAdjacentHTML('beforeend', html);"
+            + "add('<iframe sandbox srcdoc=\"<script>console.log(`sandboxed`)</scr' + 'ipt>\"></iframe>');"
+            + "add('<iframe sandbox=\"allow-scripts\" srcdoc=\"<script>console.log(`allowed`)</scr' + 'ipt>\"></iframe>');"
+            + "const refused = document.createElement('iframe'); refused.src = 'https://other.test/refused.html'; document.body.appendChild(refused);"
+            + "add('<iframe src=\"http://plain.test/insecure.html\"></iframe>');"
+            + "add('<iframe id=\"nest\" src=\"nest.html\"></iframe>');"
+            + "</script></body>");
+        // Every nested document inserts one more frame of itself (an about:srcdoc is never refused as a frame of its own URL).
+        _site["nest.html"] = Html("<script>console.log('nested');"
+            + "const f = document.createElement('iframe'); f.srcdoc = '<script src=\"https://frames.test/nest.js\"></scr' + 'ipt>'; document.body.appendChild(f);</script>");
+        _site["nest.js"] = new(Encoding.UTF8.GetBytes("console.log('nested'); const f = document.createElement('iframe'); f.srcdoc = '<script src=\"https://frames.test/nest.js\"></scr' + 'ipt>'; document.body.appendChild(f);"),
+            "text/javascript");
+
+        var messages = await OpenAsync(until: m => m is LoadStateChanged { State: LoadState.Complete });
+
+        var console = messages.OfType<ConsoleMessage>().Select(m => m.Text).ToList();
+        Assert.Contains("allowed", console);
+        Assert.DoesNotContain("sandboxed", console);
+        Assert.DoesNotContain(_site.Served, path => path.Contains("refused", StringComparison.Ordinal) || path.Contains("insecure", StringComparison.Ordinal));
+        Assert.Contains(console, line => line.Contains("http://plain.test/insecure.html", StringComparison.Ordinal) && line.Contains("Mixed Content", StringComparison.Ordinal));
+        // The top-level document is depth 0, its frames depth 1; the nesting stops at the engine's limit of 8.
+        Assert.Equal(BrowsingContext.MaxDepth, console.Count(line => line == "nested"));
+    }
+
+    [Fact]
+    public async Task With_site_isolation_a_cross_site_iframe_a_script_inserts_is_a_remote_frame_fires_load_and_ends_when_removed()
+    {
+        _site["index.html"] = Html("<script>"
+            + "const frame = document.createElement('iframe'); frame.style.cssText = 'display:block;border:0;width:300px;height:150px';"
+            + "frame.onload = () => { console.log('remote load'); frame.src = 'same.html'; frame.onload = () => { console.log('same load', frame.contentDocument.body.textContent);"
+            + "  frame.onload = () => { console.log('remote again'); frame.remove(); }; frame.src = 'https://other.test/b.html'; }; };"
+            + "frame.src = 'https://other.test/a.html'; document.body.appendChild(frame);"
+            + "</script>");
+        _site["same.html"] = Html("<p>same site</p>");
+        var remote = new List<RemoteFrameChanged>();
+        var removed = new List<RemoteFrameRemoved>();
+
+        bool Record(EngineMessage m)
+        {
+            if (m is RemoteFrameChanged changed)
+            {
+                remote.Add(changed);
+            }
+
+            if (m is RemoteFrameRemoved gone)
+            {
+                removed.Add(gone);
+            }
+
+            return false;
+        }
+
+        await OpenAsync(until: m => Record(m) || remote.Count > 0, siteIsolation: true);
+        var first = remote[0];
+        Assert.Equal("https://other.test/a.html", first.Url);
+        await _connection!.SendAsync(new RemoteFrameStateChanged(Page, first.Frame, RemoteFrameState.Loaded), TestContext.Current.CancellationToken);
+
+        // Loaded: load fires at the element; re-pointed to the same site, the remote frame goes and the document loads here.
+        var messages = await ReadUntilAsync(m => Record(m) || m is ConsoleMessage { Text: "same load same site" });
+        Assert.Contains(messages, m => m is ConsoleMessage { Text: "remote load" });
+        Assert.Contains(removed, r => r.Frame == first.Frame);
+
+        // Re-pointed cross-site again: a new remote frame, whose load removes the iframe and so the remote frame.
+        await ReadUntilAsync(m => Record(m) || remote.Any(r => r.Frame != first.Frame));
+        var second = remote.First(r => r.Frame != first.Frame);
+        Assert.Equal("https://other.test/b.html", second.Url);
+        await _connection!.SendAsync(new RemoteFrameStateChanged(Page, second.Frame, RemoteFrameState.Loaded), TestContext.Current.CancellationToken);
+        await ReadUntilAsync(m => Record(m) || removed.Any(r => r.Frame == second.Frame));
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (_messages is not null)

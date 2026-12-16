@@ -576,6 +576,8 @@ public sealed class WindowApiTests
               const cross = b.contentWindow;
               b.remove();
               console.log('removed', b.contentWindow, cross.closed, length, window[1]);
+              document.body.appendChild(b);
+              console.log('inserted again', b.contentWindow !== null, b.contentWindow !== cross, cross.closed, length);
             </script>
             """);
         await session.SyncAsync();
@@ -585,6 +587,8 @@ public sealed class WindowApiTests
         Assert.Contains("proxy function true true false true true true 0 function", console);
         Assert.Contains("detached null", console);
         Assert.Contains("removed null true 1 undefined", console);
+        // The same element inserted again gets a new frame (#1380); the window of the removed one stays closed.
+        Assert.Contains("inserted again true true true 2", console);
     }
 
     [Theory]

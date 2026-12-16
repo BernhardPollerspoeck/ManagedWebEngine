@@ -125,7 +125,7 @@ internal sealed partial class DomBindings
         Reflected(HtmlInterface("HTMLLabelElement", "HTMLElement", "label"));
         Reflected(HtmlInterface("HTMLScriptElement", "HTMLElement", "script"), ("src", Reflect.Url), ("type", Reflect.Text));
         var iframe = HtmlInterface("HTMLIFrameElement", "HTMLElement", "iframe");
-        Reflected(iframe, ("src", Reflect.Url), ("name", Reflect.Text), ("width", Reflect.Text), ("height", Reflect.Text));
+        Reflected(iframe, ("src", Reflect.Url), ("srcdoc", Reflect.Text), ("name", Reflect.Text), ("width", Reflect.Text), ("height", Reflect.Text));
         // The frame's window (#1324): the restricted WindowProxy for a cross-origin frame, full access for a same-origin one (#1325).
         Accessor(iframe, "contentWindow", t => WindowObject(Host.ContentWindow(This<Element>(t))));
         // The frame's document (#1325): only while it is of the same origin as this document, null otherwise.
