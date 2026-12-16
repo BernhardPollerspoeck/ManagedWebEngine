@@ -8,6 +8,8 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="ManagedWebEngine.Host.Core.Tests" />
+    <!-- The WebAuthn tests of Core answer the engine's requests with WebViewCore.WebAuthnAnswer (#1386). -->
+    <InternalsVisibleTo Include="ManagedWebEngine.Core.Tests" />
     <InternalsVisibleTo Include="ManagedWebEngine.Host.Avalonia" />
     <InternalsVisibleTo Include="ManagedWebEngine.Host.Avalonia.Tests" />
     <InternalsVisibleTo Include="ManagedWebEngine.Host.Demo.Tests" />
