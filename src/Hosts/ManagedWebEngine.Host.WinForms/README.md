@@ -29,8 +29,10 @@ Printing (#1304): `PrintAsync()` opens the operating system's print dialog owned
 
 - Draws the engine's frames (BGRA, premultiplied) from a bitmap at the control's DPI; use the per-monitor V2 DPI mode
   (`<ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>` with `ApplicationConfiguration.Initialize()`).
-- Maps mouse, wheel (also horizontal), keys and typed characters onto the core's input; the result of an IME
-  composition (`WM_IME_COMPOSITION`) goes to the page as committed text, the composition itself stays in the IME's window.
+- Maps mouse, wheel (also horizontal), keys and typed characters onto the core's input. IME composition (#1384): the
+  composition string (`WM_IME_COMPOSITION` with `GCS_COMPSTR`) is shown inline in the page's focused text field (the IME's
+  own composition window is off), the result string commits it, an end without one cancels it; the composition and
+  candidate window are placed at the page's caret (`ImmSetCompositionWindow`, `ImmSetCandidateWindow`).
 - Forwards the core's events, among them `ContextMenuRequested` (#1296: a right click, Shift+F10 or the context menu key
   the page did not cancel; show your own `ContextMenuStrip` at `e.X`, `e.Y` with `LinkUrl`, `LinkText`, `MediaUrl`, `MediaKind`, `SelectionText`,
   `IsEditable`, `PageUrl`, `FrameUrl` and `SelectedNodeId`; "Save image as" is `Core.DownloadUrl(e.MediaUrl)`).

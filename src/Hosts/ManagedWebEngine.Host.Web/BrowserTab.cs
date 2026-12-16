@@ -591,6 +591,21 @@ internal sealed class BrowserTab
                 await _engine.SendAsync(new TextInput(textPage, text), cancellationToken).ConfigureAwait(false);
                 break;
 
+            // The IME composition of the client's hidden textarea (#1384): its text and caret, then commit or cancel.
+            case "composition" when IsCreated() && target is { } compositionPage:
+                await _engine.SendAsync(new CompositionUpdate(compositionPage, Text(command, "text") ?? string.Empty,
+                    (int)Number(command, "start"), (int)Number(command, "end")), cancellationToken).ConfigureAwait(false);
+                break;
+
+            case "commit" when IsCreated() && target is { } commitPage:
+                await _engine.SendAsync(new CompositionCommit(commitPage, Text(command, "text") ?? string.Empty), cancellationToken)
+                    .ConfigureAwait(false);
+                break;
+
+            case "cancel" when IsCreated() && target is { } cancelPage:
+                await _engine.SendAsync(new CompositionCancel(cancelPage), cancellationToken).ConfigureAwait(false);
+                break;
+
             case "source" when IsCreated():
                 await _engine.SendAsync(new SerializeDocument(_page, Interlocked.Increment(ref _nextRequest)), cancellationToken)
                     .ConfigureAwait(false);
@@ -1194,6 +1209,10 @@ internal sealed class BrowserTab
                     await SendAsync(new JsonObject { ["type"] = "copy", ["text"] = copy.Text }, cancellationToken).ConfigureAwait(false);
                     break;
 
+                case TextInputCaret caret:
+                    await SendAsync(CaretMessage(caret, "main"), cancellationToken).ConfigureAwait(false);
+                    break;
+
                 case AuthenticationRequested login:
                     // The test browser has no login dialog (#1299): cancelled, the server's 401 page is shown.
                     await _engine.SendAsync(new AuthenticationAnswered(_page, login.RequestId, Cancelled: true), cancellationToken)
@@ -1347,6 +1366,10 @@ internal sealed class BrowserTab
             case CopyToClipboard copy when open:
                 await SendAsync(new JsonObject { ["type"] = "copy", ["text"] = copy.Text }, cancellationToken).ConfigureAwait(false);
                 break;
+
+            case TextInputCaret caret when open:
+                await SendAsync(CaretMessage(caret, "test"), cancellationToken).ConfigureAwait(false);
+                break;
         }
     }
 
@@ -1417,6 +1440,14 @@ internal sealed class BrowserTab
 
     private static double Number(JsonObject command, string name, double fallback = 0) =>
         command[name] is JsonValue value && value.TryGetValue<double>(out var number) && double.IsFinite(number) ? number : fallback;
+
+    // The caret of the page's focused text field in device px of its frame: the client puts its textarea there, so the
+    // browser's IME window opens at it (#1384).
+    private static JsonObject CaretMessage(TextInputCaret caret, string side) => new()
+    {
+        ["type"] = "caret", ["side"] = side, ["editable"] = caret.Editable,
+        ["x"] = caret.X, ["y"] = caret.Y, ["width"] = caret.Width, ["height"] = caret.Height,
+    };
 
     /// <summary>The client sends the modifier bits of <see cref="Modifiers"/> (shift 1, control 2, alt 4, meta 8).</summary>
     private static Modifiers ModifiersOf(JsonObject command) => (Modifiers)((int)Number(command, "modifiers") & 15);

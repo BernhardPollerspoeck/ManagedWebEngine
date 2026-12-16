@@ -13,7 +13,7 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 
 /// <summary>
 /// EventTarget, the event interfaces (Event, CustomEvent, UIEvent, MouseEvent, PointerEvent, WheelEvent, KeyboardEvent,
-/// FocusEvent, InputEvent), AbortController and AbortSignal for the listeners' signal, the window as an event target, and
+/// FocusEvent, InputEvent, CompositionEvent), AbortController and AbortSignal for the listeners' signal, the window as an event target, and
 /// the event handlers: the <c>on*</c> properties and content attributes (HTML 8.1.8). The DOM dispatches; a listener's
 /// script function is wrapped once in a <see cref="ScriptListener"/>, so adding the same function twice is one listener.
 /// </summary>
@@ -72,6 +72,7 @@ internal sealed partial class DomBindings
             KeyboardEvent => "KeyboardEvent",
             FocusEvent => "FocusEvent",
             InputEvent => "InputEvent",
+            CompositionEvent => "CompositionEvent",
             UIEvent => "UIEvent",
             CustomEvent => "CustomEvent",
             PopStateEvent => "PopStateEvent",
@@ -324,6 +325,13 @@ internal sealed partial class DomBindings
         Accessor(input, "inputType", t => ThisEvent<InputEvent>(t).InputType);
         Accessor(input, "isComposing", t => ThisEvent<InputEvent>(t).IsComposing);
 
+        var composition = Interface("CompositionEvent", "UIEvent", (prototype, args) => NewEvent(prototype, new CompositionEvent(Text(args, 0, "CompositionEvent"))
+        {
+            Bubbles = Flag(args, "bubbles"), Cancelable = Flag(args, "cancelable"), Composed = Flag(args, "composed"),
+            View = ViewOf(args), Detail = (int)Number(args, "detail"), Data = String(args, "data"),
+        }));
+        Accessor(composition, "data", t => ThisEvent<CompositionEvent>(t).Data);
+
         var signal = Interface("AbortSignal", "EventTarget");
         Accessor(signal, "aborted", t => ThisSignal(t).Aborted);
         Accessor(signal, "reason", t => ThisSignal(t).Reason as JsValue ?? JsValue.Undefined);
@@ -471,6 +479,7 @@ internal sealed partial class DomBindings
         "ArrowRight" => 39,
         "ArrowDown" => 40,
         "Delete" => 46,
+        "Process" => 229,
         _ => 0,
     };
 

@@ -16,9 +16,13 @@ public sealed class WebViewTests
     private const int WmGetObject = 0x003D;
     private const int WmKeyDown = 0x0100;
     private const int WmChar = 0x0102;
+    private const int WmImeStartComposition = 0x010D;
+    private const int WmImeEndComposition = 0x010E;
     private const int WmImeComposition = 0x010F;
     private const int WmLButtonDown = 0x0201;
     private const int WmMouseWheel = 0x020A;
+    private const int GcsCompStr = 0x0008;
+    private const int GcsCursorPos = 0x0080;
     private const int GcsResultStr = 0x0800;
 
     private static readonly PageId Page = new(1);
@@ -126,6 +130,28 @@ public sealed class WebViewTests
         SendMessage(view.Handle, WmImeComposition, 0, GcsResultStr);
         Application.DoEvents();
         Assert.Equal(["日本語"], engine.Sent.OfType<TextInput>().Skip(before).Select(m => m.Text));
+
+        // A composition (#1384): its string and cursor go to the page, the result commits it, an end without one cancels it.
+        var placed = new List<Rectangle>();
+        view.ImeWindowPlacer = (_, rect) => placed.Add(rect);
+        Deliver(view, engine, new TextInputCaret(Page, true, 40, 12, 1, 18));
+        view.ImeCompositionReader = _ => ("にほ", 1);
+        var sent = engine.Sent.Count;
+        SendMessage(view.Handle, WmImeStartComposition, 0, 0);
+        SendMessage(view.Handle, WmImeComposition, 0, GcsCompStr | GcsCursorPos);
+        view.ImeResultReader = _ => "日本";
+        SendMessage(view.Handle, WmImeComposition, 0, GcsResultStr);
+        SendMessage(view.Handle, WmImeEndComposition, 0, 0);
+        view.ImeCompositionReader = _ => ("x", 1);
+        SendMessage(view.Handle, WmImeComposition, 0, GcsCompStr);
+        SendMessage(view.Handle, WmImeEndComposition, 0, 0);
+        Application.DoEvents();
+        Assert.Equal<HostMessage>(
+            [new CompositionUpdate(Page, "にほ", 1, 1), new CompositionCommit(Page, "日本"), new CompositionUpdate(Page, "x", 1, 1), new CompositionCancel(Page)],
+            engine.Sent.Skip(sent).Where(m => m is CompositionUpdate or CompositionCommit or CompositionCancel or TextInput));
+        var scale = view.DeviceScale;
+        Assert.Equal(new Rectangle((int)Math.Round(40 / view.Core.Scale * scale), (int)Math.Round(12 / view.Core.Scale * scale),
+            Math.Max(1, (int)Math.Round(1 / view.Core.Scale * scale)), Math.Max(1, (int)Math.Round(18 / view.Core.Scale * scale))), placed[^1]);
     });
 
     [Fact]

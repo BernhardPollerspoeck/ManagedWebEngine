@@ -183,6 +183,15 @@ public sealed class WebViewCore
     /// <summary>A copy in the page: the wrapper puts the text on its window's clipboard (the engine owns no clipboard).</summary>
     public event EventHandler<WebViewClipboardEventArgs>? CopyRequested;
 
+    /// <summary>
+    /// The caret of the page's focused text field moved, or the focus left it (#1384): the wrapper places its IME's
+    /// composition and candidate window at <see cref="TextInputCaret"/>.
+    /// </summary>
+    public event EventHandler? TextInputCaretChanged;
+
+    /// <summary>The caret of the page's focused text field in view units (as pointer input), null while none has the focus.</summary>
+    public WebViewRect? TextInputCaret { get; private set; }
+
     /// <summary>Ctrl+V on the page: the wrapper reads its window's clipboard and passes the text to <see cref="Paste"/>.</summary>
     public event EventHandler? PasteRequested;
 
@@ -651,8 +660,8 @@ public sealed class WebViewCore
     }
 
     /// <summary>
-    /// Committed text (typing, and the result of an IME composition) for the page's focused text field. The composition itself
-    /// stays in the framework's IME: the host messages carry only committed text.
+    /// Committed text (typing, or text an IME commits without a composition shown) for the page's focused text field; an IME
+    /// composition goes through <see cref="UpdateComposition"/> and <see cref="CommitComposition"/>.
     /// </summary>
     public void SendText(string text)
     {
@@ -661,6 +670,20 @@ public sealed class WebViewCore
             Send(new TextInput(_page, text));
         }
     }
+
+    /// <summary>
+    /// The IME's composition in progress (#1384): <paramref name="text"/> as the IME shows it now, with its caret or selection
+    /// from <paramref name="selectionStart"/> to <paramref name="selectionEnd"/> inside it. The page shows it underlined in the
+    /// focused text field and fires compositionstart (on the first update), compositionupdate and input.
+    /// </summary>
+    public void UpdateComposition(string text, int selectionStart, int selectionEnd) =>
+        Send(new CompositionUpdate(_page, text ?? string.Empty, selectionStart, selectionEnd));
+
+    /// <summary>The IME committed <paramref name="text"/>: it replaces the composition, which ends (compositionend).</summary>
+    public void CommitComposition(string text) => Send(new CompositionCommit(_page, text ?? string.Empty));
+
+    /// <summary>The IME canceled the composition (Esc): the field gets back its text from before it.</summary>
+    public void CancelComposition() => Send(new CompositionCancel(_page));
 
     /// <summary>The text of the window's clipboard after <see cref="PasteRequested"/>: the engine inserts it into the focused field.</summary>
     public void Paste(string text)
@@ -923,6 +946,13 @@ public sealed class WebViewCore
 
             case CopyToClipboard copy:
                 CopyRequested?.Invoke(this, new WebViewClipboardEventArgs(copy.Text));
+                break;
+
+            case Host.TextInputCaret caret:
+                TextInputCaret = caret.Editable
+                    ? new WebViewRect(caret.X / _view.Scale, caret.Y / _view.Scale, caret.Width / _view.Scale, caret.Height / _view.Scale)
+                    : null;
+                TextInputCaretChanged?.Invoke(this, EventArgs.Empty);
                 break;
 
             // Pasting goes the other way: the wrapper answers PasteRequested with Paste, which sends PasteText.

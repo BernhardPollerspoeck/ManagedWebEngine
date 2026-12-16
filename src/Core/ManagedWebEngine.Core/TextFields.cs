@@ -66,6 +66,32 @@ internal static class TextFields
         return true;
     }
 
+    /// <summary>
+    /// The text an IME composes into the field (#1384), cleaned as typed text is: line breaks dropped in a single-line control,
+    /// other control characters everywhere. maxlength applies only when it is committed (<see cref="CommittedText"/>).
+    /// </summary>
+    public static string CompositionText(Element element, string text)
+    {
+        text = Normalize(text);
+        text = IsMultiline(element) ? text : StripLineBreaks(text);
+        return new string([.. text.Where(c => c is '\n' or '\t' || !char.IsControl(c))]);
+    }
+
+    /// <summary>The committed composition text, cut to what maxlength leaves beside the rest of the value.</summary>
+    public static string CommittedText(Element element, FormControlState state, string text)
+    {
+        if (MaxLength(element) is { } max && state.IsComposing)
+        {
+            var room = Math.Max(0, max - (state.Value.Length - (state.CompositionEnd - state.CompositionStart)));
+            if (text.Length > room)
+            {
+                text = text[..(room > 0 && char.IsHighSurrogate(text[room - 1]) ? room - 1 : room)];
+            }
+        }
+
+        return text;
+    }
+
     /// <summary>Backspace (Ctrl: the word before the caret): deletes the selection, else what lies before the caret.</summary>
     public static bool DeleteBackward(Element element, bool word)
     {

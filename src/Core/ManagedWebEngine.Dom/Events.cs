@@ -585,6 +585,13 @@ public class InputEvent(string type) : UIEvent(type)
     public bool IsComposing { get; init; }
 }
 
+/// <summary>A composition event (UI Events 5.7, #1384): compositionstart, compositionupdate and compositionend of an IME.</summary>
+public class CompositionEvent(string type) : UIEvent(type)
+{
+    /// <summary>The composition text (compositionupdate, compositionend), the replaced selection (compositionstart).</summary>
+    public string Data { get; init; } = string.Empty;
+}
+
 /// <summary>
 /// An abort signal (DOM standard 3.1), the part listeners need: aborted once, with a reason, it runs its abort algorithms
 /// (removing the listeners registered with it) and fires <c>abort</c>.

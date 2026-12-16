@@ -231,6 +231,21 @@ internal sealed class Engine : IAsyncDisposable
                 page.RunMicrotasks();
                 break;
 
+            case CompositionUpdate update when _pages.TryGetValue(update.Page, out var page):
+                page.CompositionUpdate(update);
+                page.RunMicrotasks();
+                break;
+
+            case CompositionCommit commit when _pages.TryGetValue(commit.Page, out var page):
+                page.CompositionCommit(commit.Text);
+                page.RunMicrotasks();
+                break;
+
+            case CompositionCancel cancel when _pages.TryGetValue(cancel.Page, out var page):
+                page.CompositionCancel();
+                page.RunMicrotasks();
+                break;
+
             case PointerInput pointer when _pages.TryGetValue(pointer.Page, out var page):
                 page.Pointer(pointer);
                 page.RunMicrotasks();

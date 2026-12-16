@@ -152,6 +152,24 @@ public sealed record TextInput(PageId Page, string Text) : HostMessage(Page);
 /// </summary>
 public sealed record PasteText(PageId Page, string Text) : HostMessage(Page);
 
+/// <summary>
+/// An IME composition in progress (#1384): Text is the whole composition text as the IME shows it now (empty when the
+/// person deleted it all), SelectionStart and SelectionEnd the IME's caret or selection inside it, in UTF-16 code units of
+/// Text. The first update starts the composition at the focused text field's selection; every update replaces the
+/// composition text in the field, shown underlined. The engine fires compositionstart once, then compositionupdate,
+/// beforeinput and input (insertCompositionText, isComposing true) per update.
+/// </summary>
+public sealed record CompositionUpdate(PageId Page, string Text, int SelectionStart, int SelectionEnd) : HostMessage(Page);
+
+/// <summary>
+/// The IME committed the composition with Text (#1384): it replaces the composition text, the caret goes after it, and
+/// compositionend follows the final input. Without a composition in progress it is inserted as typed text.
+/// </summary>
+public sealed record CompositionCommit(PageId Page, string Text) : HostMessage(Page);
+
+/// <summary>The IME canceled the composition (Esc, #1384): the field gets back its text and selection from before it.</summary>
+public sealed record CompositionCancel(PageId Page) : HostMessage(Page);
+
 /// <summary>Scrolls the viewport so its top left corner is at X, Y of the document in CSS px (clamped by the engine).</summary>
 public sealed record ScrollTo(PageId Page, float X, float Y) : HostMessage(Page);
 
@@ -693,6 +711,13 @@ public readonly record struct RemoteException(string Text, string Url, int Line,
 public sealed record CopyToClipboard(PageId Page, string Text) : EngineMessage(Page);
 
 /// <summary>
+/// The caret of the focused text field (#1384), for the IME's candidate window: X and Y its top left corner in device px of
+/// the view, Width and Height its size. Sent whenever it moves; Editable false (and the rectangle empty) when no text field
+/// has the focus any more.
+/// </summary>
+public sealed record TextInputCaret(PageId Page, bool Editable, float X, float Y, float Width, float Height) : EngineMessage(Page);
+
+/// <summary>
 /// A right click (or Shift+F10, or the context menu key) whose <c>contextmenu</c> event the page did not cancel (#1296): the
 /// host shows its own context menu. X and Y are the point in the page's viewport in device px (as <see cref="PointerInput"/>;
 /// for the keyboard the focused element's top-left corner). LinkUrl and LinkText are the nearest <c>&lt;a href&gt;</c> or
@@ -836,6 +861,16 @@ public sealed record RemoteFrameKey(PageId Page, int Frame, KeyAction Action, st
 
 /// <summary>A <see cref="TextInput"/> (Paste false) or <see cref="PasteText"/> (Paste true) while the remote frame has the focus.</summary>
 public sealed record RemoteFrameText(PageId Page, int Frame, string Text, bool Paste) : EngineMessage(Page);
+
+/// <summary>
+/// A <see cref="CompositionUpdate"/>, <see cref="CompositionCommit"/> or <see cref="CompositionCancel"/> while the remote frame
+/// has the focus (#1384); SelectionStart and SelectionEnd matter only for an update.
+/// </summary>
+public sealed record RemoteFrameComposition(PageId Page, int Frame, CompositionAction Action, string Text, int SelectionStart,
+    int SelectionEnd) : EngineMessage(Page);
+
+/// <summary>Which composition message a <see cref="RemoteFrameComposition"/> carries.</summary>
+public enum CompositionAction : byte { Update, Commit, Cancel }
 
 /// <summary>The process manager's answer about a remote frame: its document finished loading, or its process is gone.</summary>
 public sealed record RemoteFrameStateChanged(PageId Page, int Frame, RemoteFrameState State) : HostMessage(Page);

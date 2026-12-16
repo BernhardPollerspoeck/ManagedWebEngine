@@ -78,6 +78,7 @@
       case 'mask-active': showMask(message.site); break;
       case 'mask-ended': if (state.maskSite === message.site) showMask(null); break;
       case 'copy': copyText(message.text); break;
+      case 'caret': placeInput(message); break;
       case 'filepicker': showFilePicker(message); break;
       case 'console': addConsoleLine(message); break;
       case 'dialog': showDialog(message); break;
@@ -389,8 +390,34 @@
     if (['Tab', 'Backspace', 'Enter', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key)) e.preventDefault();
   });
   input.addEventListener('keyup', e => { if (!e.isComposing) key('up', e); });
-  input.addEventListener('input', e => { if (e.isComposing) return; if (input.value) send({ type: 'text', side: state.inputSide, text: input.value }); input.value = ''; });
-  input.addEventListener('compositionend', () => { if (input.value) send({ type: 'text', side: state.inputSide, text: input.value }); input.value = ''; });
+  // An IME composition (#1384) goes to the page, which shows it inline: its text and caret on every update, then commit, or
+  // cancel when it ends empty (Esc). The textarea holds only the composition, so its value and caret are the IME's; they are
+  // current only in input (compositionupdate fires before the textarea changes), so the update goes from there.
+  input.addEventListener('input', e => {
+    if (e.isComposing) {
+      send({ type: 'composition', side: state.inputSide, text: input.value, start: input.selectionStart, end: input.selectionEnd });
+      return;
+    }
+    if (input.value) send({ type: 'text', side: state.inputSide, text: input.value });
+    input.value = '';
+  });
+  input.addEventListener('compositionstart', () => { input.value = ''; });
+  input.addEventListener('compositionend', e => {
+    send(e.data ? { type: 'commit', side: state.inputSide, text: e.data } : { type: 'cancel', side: state.inputSide });
+    input.value = '';
+  });
+  // The textarea follows the caret of the page's focused text field, so the browser's IME window opens there.
+  function placeInput(message) {
+    if (message.side !== state.inputSide) return;
+    const target = message.side === 'test' ? testCanvas : canvas;
+    if (!message.editable) { input.style.position = ''; input.style.left = ''; input.style.top = ''; input.style.height = ''; return; }
+    const rect = target.getBoundingClientRect();
+    const scaleX = rect.width / Math.max(1, target.width), scaleY = rect.height / Math.max(1, target.height);
+    input.style.position = 'fixed';
+    input.style.left = rect.left + message.x * scaleX + 'px';
+    input.style.top = rect.top + message.y * scaleY + 'px';
+    input.style.height = Math.max(1, message.height * scaleY) + 'px';
+  }
 
   // Ctrl+Plus, Ctrl+Minus and Ctrl+0 zoom the page, wherever the focus is.
   window.addEventListener('keydown', e => {

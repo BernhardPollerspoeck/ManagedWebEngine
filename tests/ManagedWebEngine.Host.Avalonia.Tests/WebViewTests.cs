@@ -7,6 +7,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
+using Avalonia.Input.TextInput;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using ManagedWebEngine.TestDoubles;
@@ -297,6 +298,41 @@ public sealed class WebViewTests
         Assert.Equal(new PerformAccessibilityAction(Page, 4, AccessibilityAction.ScrollIntoView), engine.Sent[^1]);
         Assert.False(nodes[2].IsEnabled());
         Assert.Throws<ElementNotEnabledException>(() => nodes[2].GetProvider<IInvokeProvider>()!.Invoke());
+    });
+
+    [Fact]
+    public Task The_text_input_method_client_sends_the_composition_and_places_the_candidate_window_at_the_caret() => Run((view, engine) =>
+    {
+        view.Surface.Focus();
+        // The client Avalonia's IME backends (Windows IMM, IBus, Fcitx) ask the focused element for.
+        var request = new TextInputMethodClientRequestedEventArgs { RoutedEvent = InputElement.TextInputMethodClientRequestedEvent };
+        view.Surface.RaiseEvent(request);
+        var client = Assert.IsType<PageTextInputClient>(request.Client);
+        Assert.True(client.SupportsPreedit);
+        Assert.Same(view.Surface, client.TextViewVisual);
+        var moved = 0;
+        client.CursorRectangleChanged += (_, _) => moved++;
+        var sent = engine.Sent.Count;
+
+        client.SetPreeditText("ka", 1);
+        client.SetPreeditText("kan");
+        client.SetPreeditText(null);
+        view.Surface.RaiseEvent(new TextInputEventArgs { RoutedEvent = InputElement.TextInputEvent, Text = "KAN" });
+        client.SetPreeditText("x");
+        client.SetPreeditText(null);
+        Pump(() => engine.Sent.OfType<CompositionCancel>().Any());
+        view.Surface.RaiseEvent(new TextInputEventArgs { RoutedEvent = InputElement.TextInputEvent, Text = "y" });
+
+        Assert.Equal<HostMessage>(
+        [
+            new CompositionUpdate(Page, "ka", 1, 1), new CompositionUpdate(Page, "kan", 3, 3), new CompositionCommit(Page, "KAN"),
+            new CompositionUpdate(Page, "x", 1, 1), new CompositionCancel(Page), new TextInput(Page, "y"),
+        ], engine.Sent.Skip(sent).Where(m => m is CompositionUpdate or CompositionCommit or CompositionCancel or TextInput));
+
+        // The engine's caret of the focused field is the IME's cursor rectangle.
+        engine.Deliver(new TextInputCaret(Page, true, 40, 12, 1, 18));
+        Pump(() => moved > 0);
+        Assert.Equal(new Rect(40 / view.Core.Scale, 12 / view.Core.Scale, 1, 18 / view.Core.Scale), client.CursorRectangle);
     });
 
     [Fact]
