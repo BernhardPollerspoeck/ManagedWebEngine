@@ -21,6 +21,7 @@
   <Folder Name="/src/Script/">
     <Project Path="src/Script/ManagedWebEngine.Script.Abstractions/ManagedWebEngine.Script.Abstractions.csproj" />
     <Project Path="src/Script/ManagedWebEngine.Script.Jint/ManagedWebEngine.Script.Jint.csproj" />
+    <Project Path="src/Script/ManagedWebEngine.Script.Parser/ManagedWebEngine.Script.Parser.csproj" />
   </Folder>
   <Folder Name="/src/Rendering/">
     <Project Path="src/Rendering/ManagedWebEngine.Text.Abstractions/ManagedWebEngine.Text.Abstractions.csproj" />
@@ -111,6 +112,7 @@
     <Project Path="tests/ManagedWebEngine.Conformance.Wpt.Tests/ManagedWebEngine.Conformance.Wpt.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Conformance.Test262/ManagedWebEngine.Conformance.Test262.csproj" />
     <Project Path="tests/ManagedWebEngine.Conformance.Test262.Tests/ManagedWebEngine.Conformance.Test262.Tests.csproj" />
+    <Project Path="tests/ManagedWebEngine.Script.Parser.Tests/ManagedWebEngine.Script.Parser.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Conformance.WasmSpec/ManagedWebEngine.Conformance.WasmSpec.csproj" />
     <Project Path="tests/ManagedWebEngine.Conformance.WasmSpec.Tests/ManagedWebEngine.Conformance.WasmSpec.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.RenderCompare/ManagedWebEngine.RenderCompare.csproj" />

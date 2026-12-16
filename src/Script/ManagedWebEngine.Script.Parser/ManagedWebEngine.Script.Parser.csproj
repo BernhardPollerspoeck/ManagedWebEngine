@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Script.Parser</RootNamespace>
+    <Description>The own JavaScript parser of ManagedWebEngine (Script.IL): ECMAScript 2025 scripts and modules into an own immutable AST with exact source positions, early errors as SyntaxErrors with Chrome-like messages, and per scope the declared names the compiler's scope analysis needs. No reference besides the runtime.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Script.Parser.Tests" />
+  </ItemGroup>
+</Project>
