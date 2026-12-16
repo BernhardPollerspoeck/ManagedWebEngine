@@ -359,7 +359,7 @@ internal sealed class CredentialBindings
                 if (signal) signal.removeEventListener('abort', onAbort);
                 if (done) return;
                 done = true;
-                if (error) reject(fail(error[0], error[1]));
+                if (error) reject(error[0] === 'TypeError' ? new TypeError(error[1]) : fail(error[0], error[1]));
                 else resolve(credential(result, kind === 'create'));
               });
               if (abort === null) { done = true; reject(fail('NotAllowedError', 'No authenticator is available.')); return; }

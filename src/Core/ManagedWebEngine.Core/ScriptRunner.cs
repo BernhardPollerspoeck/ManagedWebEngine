@@ -502,6 +502,7 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
         }
 
         _disposed = true;
+        EndWebAuthn();
         // The document's or worker's blob URLs end with it (#1272).
         _blobUrls?.RevokeAll(this);
         foreach (var started in _workers)

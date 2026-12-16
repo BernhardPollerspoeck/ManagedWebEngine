@@ -612,6 +612,11 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                     Page = outer.Create.Page, X = x, Y = y, PageUrl = outer.Url ?? menu.PageUrl, NodeId = null,
                 });
                 break;
+            case WebAuthnRequested request:
+                // WebAuthn in a cross-site frame (#1386) needs the permissions policy, which is not there yet.
+                Send(framePage, new WebAuthnAnswered(framePage.Create.Page, request.RequestId, "NotAllowedError",
+                    "WebAuthn is not allowed in a cross-origin frame."));
+                break;
             case ConsoleMessage or CursorChanged or MediaFullscreenRequested:
                 var top = framePage;
                 while (top.Owner is { } around)

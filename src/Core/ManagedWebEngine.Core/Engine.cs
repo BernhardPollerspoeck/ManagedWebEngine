@@ -164,6 +164,10 @@ internal sealed class Engine : IAsyncDisposable
                 page.AnswerAuthentication(answer);
                 break;
 
+            case WebAuthnAnswered answer when _pages.TryGetValue(answer.Page, out var page):
+                page.AnswerWebAuthn(answer);
+                break;
+
             case JavaScriptDialogClosed:
                 // An answer to a dialog that is no longer open.
                 break;

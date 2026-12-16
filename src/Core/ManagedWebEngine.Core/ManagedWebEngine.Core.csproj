@@ -31,6 +31,8 @@
     <!-- The key system contract of Encrypted Media Extensions (#1206). -->
     <ProjectReference Include="..\..\Media\ManagedWebEngine.Drm.Abstractions\ManagedWebEngine.Drm.Abstractions.csproj" />
     <ProjectReference Include="..\..\Security\ManagedWebEngine.UrlCheck.Abstractions\ManagedWebEngine.UrlCheck.Abstractions.csproj" />
+    <!-- WebAuthn (#1386): the CBOR of the authenticator's attestation object and authenticator data. -->
+    <ProjectReference Include="..\..\Security\ManagedWebEngine.Auth.Abstractions\ManagedWebEngine.Auth.Abstractions.csproj" />
     <!-- The web API contracts: the localStorage backend (#1195) and the Cache API's cache store (#1199). -->
     <ProjectReference Include="..\..\WebApi\ManagedWebEngine.WebApi.Abstractions\ManagedWebEngine.WebApi.Abstractions.csproj" />
     <!-- The accessibility tree: a library of the engine without a contract of its own (design section 6). -->
