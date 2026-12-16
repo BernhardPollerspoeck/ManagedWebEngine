@@ -491,15 +491,27 @@ public sealed class Range : AbstractRange
 
     // The live range steps, called by the mutation paths of Node and CharacterData.
 
-    internal void NodeInserted(Node parent, int index)
+    internal void NodeInserted(Node parent, Node node)
     {
+        if (_startNode != parent && _endNode != parent)
+        {
+            return;
+        }
+
+        var index = IndexOf(node);
         Set(_startNode, _startNode == parent && _startOffset > index ? _startOffset + 1 : _startOffset,
             _endNode, _endNode == parent && _endOffset > index ? _endOffset + 1 : _endOffset);
     }
 
-    internal void NodeRemoving(Node parent, Node child, int index)
+    internal void NodeRemoving(Node parent, Node child)
     {
         var (startNode, startOffset, endNode, endOffset) = (_startNode, _startOffset, _endNode, _endOffset);
+        if (startNode != parent && endNode != parent && !IsInclusiveAncestor(child, startNode) && !IsInclusiveAncestor(child, endNode))
+        {
+            return;
+        }
+
+        var index = IndexOf(child);
         if (IsInclusiveAncestor(child, startNode))
         {
             (startNode, startOffset) = (parent, index);

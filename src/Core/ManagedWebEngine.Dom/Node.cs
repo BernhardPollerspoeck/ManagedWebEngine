@@ -706,7 +706,7 @@ public abstract partial class Node : EventTarget
         if (_document.HasLiveRanges)
         {
             // The live range steps of "insert" (DOM standard): offsets after the new child's index move up by one.
-            _document.ForEachLiveRange((Parent: this, Index: Range.IndexOf(node)), static (range, state) => range.NodeInserted(state.Parent, state.Index));
+            _document.ForEachLiveRange((Parent: this, Node: node), static (range, state) => range.NodeInserted(state.Parent, state.Node));
         }
 
         if (InDocumentTree)
@@ -757,8 +757,7 @@ public abstract partial class Node : EventTarget
         if (_document.HasLiveRanges)
         {
             // The live range steps of "remove" (DOM standard), before the child leaves.
-            _document.ForEachLiveRange((Parent: this, Child: child, Index: Range.IndexOf(child)),
-                static (range, state) => range.NodeRemoving(state.Parent, state.Child, state.Index));
+            _document.ForEachLiveRange((Parent: this, Child: child), static (range, state) => range.NodeRemoving(state.Parent, state.Child));
         }
 
         var wasConnected = InDocumentTree;
