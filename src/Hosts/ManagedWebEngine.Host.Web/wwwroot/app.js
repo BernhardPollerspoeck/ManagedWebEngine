@@ -390,12 +390,18 @@
     if (['Tab', 'Backspace', 'Enter', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key)) e.preventDefault();
   });
   input.addEventListener('keyup', e => { if (!e.isComposing) key('up', e); });
-  input.addEventListener('input', e => { if (e.isComposing) return; if (input.value) send({ type: 'text', side: state.inputSide, text: input.value }); input.value = ''; });
   // An IME composition (#1384) goes to the page, which shows it inline: its text and caret on every update, then commit, or
-  // cancel when it ends empty (Esc). The textarea holds only the composition, so its caret is the IME's.
-  const compose = e => send({ type: 'composition', side: state.inputSide, text: e.data ?? '', start: input.selectionStart, end: input.selectionEnd });
-  input.addEventListener('compositionstart', e => { input.value = ''; compose(e); });
-  input.addEventListener('compositionupdate', compose);
+  // cancel when it ends empty (Esc). The textarea holds only the composition, so its value and caret are the IME's; they are
+  // current only in input (compositionupdate fires before the textarea changes), so the update goes from there.
+  input.addEventListener('input', e => {
+    if (e.isComposing) {
+      send({ type: 'composition', side: state.inputSide, text: input.value, start: input.selectionStart, end: input.selectionEnd });
+      return;
+    }
+    if (input.value) send({ type: 'text', side: state.inputSide, text: input.value });
+    input.value = '';
+  });
+  input.addEventListener('compositionstart', () => { input.value = ''; });
   input.addEventListener('compositionend', e => {
     send(e.data ? { type: 'commit', side: state.inputSide, text: e.data } : { type: 'cancel', side: state.inputSide });
     input.value = '';

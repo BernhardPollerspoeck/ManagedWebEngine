@@ -41,7 +41,9 @@ internal sealed class PageSurface : FrameworkElement
     /// <summary>Places the IME's windows at a caret rectangle in device px of the window; tests watch it.</summary>
     internal Action<nint, Int32Rect> ImeWindowPlacer = PlaceImeWindows;
 
-    // TextInputStart and TextInputUpdate: the IME's composition text so far (an empty one while composing: all deleted).
+    // TextInputStart and TextInputUpdate: the IME's composition text so far (an empty one while composing: all deleted). WPF's
+    // TextComposition has no cursor inside the composition, so the page's caret stays at its end (moving between clauses with
+    // the arrow keys is not shown).
     private void OnComposition(object sender, TextCompositionEventArgs e)
     {
         var text = e.TextComposition.CompositionText is { Length: > 0 } composition ? composition : e.Text;

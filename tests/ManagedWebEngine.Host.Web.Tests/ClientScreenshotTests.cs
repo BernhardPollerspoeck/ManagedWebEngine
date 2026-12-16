@@ -8,7 +8,8 @@ namespace ManagedWebEngine.Host.Web.Tests;
 /// installed: a page opens a popup (#1270), the client shows the popup and its page switcher above the page
 /// (screenshots/web-host/page-switcher.png); the split view and the mask indicator of #1276, run through the real buttons,
 /// saved as screenshots (<c>screenshots/web-host/</c>); a scrolled page without a background
-/// shows no trace of the frame before (#1341, client-scrolled.png). Without an installed Chromium the tests are skipped.
+/// shows no trace of the frame before (#1341, client-scrolled.png); an IME composition in the hidden textarea reaches
+/// the page with each step's caret (#1384). Without an installed Chromium the tests are skipped.
 /// </summary>
 public sealed class ClientScreenshotTests
 {
@@ -147,6 +148,53 @@ public sealed class ClientScreenshotTests
             await page.Mouse.WheelAsync(0, 600);
             await page.WaitForFunctionAsync(TopRightColumn, "none");
             Save("client-scrolled.png", await page.ScreenshotAsync());
+        }
+    }
+
+    [Fact]
+    public async Task The_hidden_textareas_ime_composition_reaches_the_page_with_the_current_caret()
+    {
+        await using var server = await WebHostServer.StartAsync(new WebHostOptions { Port = 0 }, TestContext.Current.CancellationToken);
+        using var playwright = await Playwright.CreateAsync();
+        IBrowser browser;
+        try
+        {
+            browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = true });
+        }
+        catch (PlaywrightException exception)
+        {
+            Assert.Skip("Playwright's Chromium is not installed: " + exception.Message.Split('\n')[0].Trim());
+            return;
+        }
+
+        await using (browser)
+        {
+            var page = await browser.NewPageAsync(new BrowserNewPageOptions { ViewportSize = new ViewportSize { Width = 1024, Height = 640 } });
+            await page.GotoAsync(server.Url);
+            await page.WaitForFunctionAsync(StartPageCommitted);
+            await page.FillAsync("#address", new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "composition.html")).AbsoluteUri);
+            await page.PressAsync("#address", "Enter");
+            // The page's autofocused field sends its caret: the textarea moves there (#1384).
+            await page.WaitForFunctionAsync("() => document.getElementById('input').style.position === 'fixed'");
+            await page.FocusAsync("#input");
+
+            // Chromium's own IME path into the focused textarea: each step changes its value and caret, then commits.
+            var cdp = await page.Context.NewCDPSessionAsync(page);
+            foreach (var (text, caret) in new[] { ("k", 1), ("ka", 2), ("ka", 1) })
+            {
+                await cdp.SendAsync("Input.imeSetComposition", new Dictionary<string, object>
+                {
+                    ["text"] = text, ["selectionStart"] = caret, ["selectionEnd"] = caret,
+                });
+            }
+
+            await cdp.SendAsync("Input.insertText", new Dictionary<string, object> { ["text"] = "KA" });
+            await page.WaitForFunctionAsync("() => [...document.querySelectorAll('#console .text')].some(t => t.textContent.startsWith('end '))");
+
+            var lines = await page.EvalOnSelectorAllAsync<string[]>("#console .text", "items => items.map(i => i.textContent)");
+            // The page gets each step's caret, not the one before it.
+            Assert.Equal(["update k 1", "update ka 2", "update ka 1"], lines.Where(l => l.StartsWith("update ", StringComparison.Ordinal)).Take(3));
+            Assert.Contains("end KA KA", lines);
         }
     }
 

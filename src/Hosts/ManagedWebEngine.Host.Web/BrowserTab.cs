@@ -1441,7 +1441,6 @@ internal sealed class BrowserTab
     private static double Number(JsonObject command, string name, double fallback = 0) =>
         command[name] is JsonValue value && value.TryGetValue<double>(out var number) && double.IsFinite(number) ? number : fallback;
 
-    /// <summary>The client sends the modifier bits of <see cref="Modifiers"/> (shift 1, control 2, alt 4, meta 8).</summary>
     // The caret of the page's focused text field in device px of its frame: the client puts its textarea there, so the
     // browser's IME window opens at it (#1384).
     private static JsonObject CaretMessage(TextInputCaret caret, string side) => new()
@@ -1450,6 +1449,7 @@ internal sealed class BrowserTab
         ["x"] = caret.X, ["y"] = caret.Y, ["width"] = caret.Width, ["height"] = caret.Height,
     };
 
+    /// <summary>The client sends the modifier bits of <see cref="Modifiers"/> (shift 1, control 2, alt 4, meta 8).</summary>
     private static Modifiers ModifiersOf(JsonObject command) => (Modifiers)((int)Number(command, "modifiers") & 15);
 }
 

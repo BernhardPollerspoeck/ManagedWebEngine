@@ -3,6 +3,7 @@
 <input autofocus style="font:16px monospace">
 <script>
   const field = document.querySelector('input');
+  field.addEventListener('input', e => { if (e.isComposing) console.log('update ' + field.value + ' ' + field.selectionStart); });
   field.addEventListener('compositionend', e => console.log('end ' + e.data + ' ' + field.value));
 </script>
 </body></html>
