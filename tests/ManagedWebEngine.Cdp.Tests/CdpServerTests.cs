@@ -472,6 +472,15 @@ internal sealed class CdpTestClient : IAsyncDisposable
         return await answer.Task.WaitAsync(TimeSpan.FromSeconds(30));
     }
 
+    /// <summary>Every event received so far, as JSON text.</summary>
+    public string EventsText()
+    {
+        lock (_lock)
+        {
+            return string.Join("\n", _events.Select(e => e.ToJsonString()));
+        }
+    }
+
     /// <summary>The params of the first event with this method (and session) that arrives from now on.</summary>
     public Task<JsonObject> WaitForEventAsync(string method, string? sessionId)
     {

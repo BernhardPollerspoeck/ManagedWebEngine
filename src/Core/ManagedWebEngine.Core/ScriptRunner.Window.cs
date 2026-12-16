@@ -497,7 +497,7 @@ internal sealed partial class ScriptRunner
     void IScriptHost.ResetForm(Element form) => Forms.Reset(form);
 
     IReadOnlyList<ScriptFormEntry> IScriptHost.FormEntryList(Element form, Element? submitter) =>
-        [.. Forms.FileEntryList(form, submitter).Select(entry => new ScriptFormEntry(entry.Name, entry.Value, entry.File))];
+        [.. Forms.FileEntryList(form, submitter, forScript: true).Select(entry => new ScriptFormEntry(entry.Name, entry.Value, entry.File))];
 
     void IScriptHost.ReportValidity(Element control, string message)
     {
@@ -623,6 +623,7 @@ internal sealed partial class ScriptRunner
 
         _document.Url = target!;
         _historyState = state;
+        _context?.Page.SameDocumentNavigated(_context);
         if (_context is { IsTop: true } context)
         {
             context.Page.Publish(new HistoryEntryChanged(context.Page.Id, target!.Href, state, replace));

@@ -1216,6 +1216,8 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             return;
         }
 
+        // The login forms of the password manager hooks follow the new layout (#1392).
+        UpdateLogins(!reuseLayout);
         // A search in the page follows the new layout: its count and highlights (#1297).
         UpdateFind();
         var fragments = _top.Fragments!;

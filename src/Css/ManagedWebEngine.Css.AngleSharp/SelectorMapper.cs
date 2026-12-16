@@ -166,6 +166,11 @@ internal static class SelectorMapper
                 return Part(original[7..^1]);
             }
 
+            if (text is ":autofill" or ":-webkit-autofill")
+            {
+                return Simple(new PseudoClassSelector(Css.PseudoClass.Autofill, null, null));
+            }
+
             if (text is ":user-valid" or ":user-invalid")
             {
                 return Simple(new PseudoClassSelector(text == ":user-valid" ? Css.PseudoClass.UserValid : Css.PseudoClass.UserInvalid, null, null));
@@ -374,6 +379,7 @@ internal static class SelectorMapper
                     "target" => Css.PseudoClass.Target,
                     "modal" => Css.PseudoClass.Modal,
                     "popover-open" => Css.PseudoClass.PopoverOpen,
+                    "autofill" or "-webkit-autofill" => Css.PseudoClass.Autofill,
                     "host" => Css.PseudoClass.Host,
                     "defined" => Css.PseudoClass.Defined,
                     _ => Css.PseudoClass.Unknown,
