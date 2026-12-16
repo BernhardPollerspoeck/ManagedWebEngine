@@ -139,6 +139,9 @@ public sealed class LanguageTests
               Math.max(1, 5, 3), Math.floor(2.7), Math.abs(-3), Math.min(), Number('0x10'), parseInt('42px'));
             """);
         Assert.Equal("hi x true 1 false false false 13 23 6 1-2-3 5 e 2 ell 5 2 3 Infinity 16 42", output);
+        // A prototype cycle is refused, so no lookup can walk a chain forever.
+        var cycle = _realm.Evaluate(new ScriptSource("var a = {}, b = Object.create(a); Object.setPrototypeOf(a, b);", "cycle.js"));
+        Assert.Equal("TypeError", cycle.Error?.Name);
     }
 
     [Fact]

@@ -3296,3 +3296,18 @@ test262: `tests/ManagedWebEngine.Conformance.Test262 --engine il` runs the same 
 skip list (`FeatureSkipList.OwnEngine`: the contract's own limits as for Jint, and the features the skeleton does not have) and
 its own baseline `baseline-il.txt`; `tests/run-autotest.sh --test262` runs it after the Jint run and the parser run (section
 "test262 (own engine)" in report.md). Jint's run, list and baseline are unchanged (`--engine jint` is the default).
+
+Benchmark (`JavaScriptBenchmarks` in `tests/ManagedWebEngine.Benchmarks`, `tests/run-benchmarks.sh artifacts/benchmarks --filter
+'*JavaScriptBenchmarks*'`): the same scripts on Jint and on Script.IL, each workload a function called through
+`IScriptRealm.Invoke` after a first call (parsing and compiling are not measured). Agent container, 2 cores, short job
+(3 iterations), measured while the test262 run used the other core, so the spread is large; mean (median) times:
+
+| Workload | Jint | Script.IL | Script.IL against Jint |
+|---|---:|---:|---|
+| fib(20), recursive | 313.6 ms (318.6) | 20.0 ms (8.9) | faster, about 16× (calls are direct delegate calls of compiled code; Jint interprets every call) |
+| property read/write loop over 100 objects of one shape, 100 rounds | 49.1 ms (48.9) | 9.9 ms (11.6) | faster, about 5×, without inline caches (dictionary lookups) |
+| array sum over 10 000 elements | 37.7 ms (48.5) | 10.4 ms (5.9) | faster, about 4× (the dense array fast path), but 5× the allocations: every double is boxed |
+| string concatenation, 2000 appends | 3.3 ms (2.8) | 15.1 ms (16.1) | **slower**, about 5×, and 108× the allocations: `+=` copies the whole string each time, Jint keeps a string builder (a rope or builder string type is a planned step of the value representation) |
+
+The planned next steps follow from it: a `JsValue` struct to stop boxing numbers, strings that concatenate lazily, then
+hidden classes and inline caches.

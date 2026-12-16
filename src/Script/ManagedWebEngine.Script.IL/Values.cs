@@ -191,7 +191,7 @@ internal sealed class JsArray(JsObject? prototype) : JsObject(prototype)
 
     public void SetLength(uint length)
     {
-        if (length > 50_000_000)
+        if (length > 10_000_000)
         {
             throw new JsThrow(Operations.CurrentRealm!.MakeError("RangeError", "Invalid array length"));
         }

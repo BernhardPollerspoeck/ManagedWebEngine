@@ -116,7 +116,27 @@ internal sealed partial class Realm
         {
             if (A(a, 0) is JsObject target && A(a, 1) is JsObject or null)
             {
-                target.Prototype = A(a, 1) as JsObject;
+                var prototype = A(a, 1) as JsObject;
+                if (ReferenceEquals(prototype, target.Prototype))
+                {
+                    return target;
+                }
+
+                // A prototype chain never has a cycle (OrdinarySetPrototypeOf): every lookup walks the chain.
+                for (var p = prototype; p is not null; p = p.Prototype)
+                {
+                    if (ReferenceEquals(p, target))
+                    {
+                        throw TypeError("Cyclic __proto__ value");
+                    }
+                }
+
+                if (!target.Extensible)
+                {
+                    throw TypeError("#<Object> is not extensible");
+                }
+
+                target.Prototype = prototype;
             }
             else if (A(a, 1) is not (JsObject or null))
             {
