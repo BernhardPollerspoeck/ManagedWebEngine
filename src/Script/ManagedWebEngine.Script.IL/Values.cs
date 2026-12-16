@@ -256,7 +256,7 @@ internal sealed class BoundFunction : JsFunction
     private readonly object _boundThis;
     private readonly object[] _boundArguments;
 
-    public BoundFunction(Realm realm, JsFunction target, object boundThis, object[] boundArguments) : base(target.Prototype)
+    public BoundFunction(JsFunction target, object boundThis, object[] boundArguments) : base(target.Prototype)
     {
         _target = target;
         _boundThis = boundThis;
@@ -264,7 +264,6 @@ internal sealed class BoundFunction : JsFunction
         var length = Operations.Get(target, "length") is double l ? Math.Max(0, l - boundArguments.Length) : 0;
         DefineOwn("length", new PropertySlot(length, PropertyFlags.Configurable));
         DefineOwn("name", new PropertySlot("bound " + (Operations.Get(target, "name") as string ?? string.Empty), PropertyFlags.Configurable));
-        _ = realm;
     }
 
     public override bool IsConstructor => _target.IsConstructor;

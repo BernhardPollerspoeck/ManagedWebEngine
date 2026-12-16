@@ -384,7 +384,7 @@ internal sealed partial class Realm
             (_, _) => throw new JsThrow(MakeError("SyntaxError", "The Function constructor is not supported yet")));
         Method(f, "call", 1, (t, a) => t is JsFunction fn ? fn.Call(A(a, 0), a.Length > 1 ? a[1..] : []) : throw TypeError("Function.prototype.call called on non-function"));
         Method(f, "apply", 2, (t, a) => t is JsFunction fn ? fn.Call(A(a, 0), ListFromArrayLike(A(a, 1))) : throw TypeError("Function.prototype.apply was called on non-function"));
-        Method(f, "bind", 1, (t, a) => t is JsFunction fn ? new BoundFunction(this, fn, A(a, 0), a.Length > 1 ? a[1..] : []) : throw TypeError("Bind must be called on a function"));
+        Method(f, "bind", 1, (t, a) => t is JsFunction fn ? new BoundFunction(fn, A(a, 0), a.Length > 1 ? a[1..] : []) : throw TypeError("Bind must be called on a function"));
         Method(f, "toString", 0, (t, _) => t is JsFunction fn
             ? $"function {(Get(fn, "name") as string) ?? string.Empty}() {{ [native code] }}"
             : throw TypeError("Function.prototype.toString requires that 'this' be a Function"));
