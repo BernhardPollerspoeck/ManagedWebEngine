@@ -23,6 +23,8 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
+    <!-- The authenticator contract (#1386): WebViewCore.Authenticator answers the page's WebAuthn requests. -->
+    <ProjectReference Include="..\..\Security\ManagedWebEngine.Auth.Abstractions\ManagedWebEngine.Auth.Abstractions.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- The Linux print dialog (#1304): xdg-desktop-portal's Print interface over D-Bus (MIT; the version Avalonia brings). -->

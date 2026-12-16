@@ -196,6 +196,16 @@ public sealed class WebView : FrameworkElement
     /// </summary>
     public event EventHandler<WebViewAuthenticationEventArgs>? AuthenticationRequested;
 
+    /// <summary>
+    /// The authenticator of the page's WebAuthn calls (passkeys, #1386), forwarded to <see cref="WebViewCore.Authenticator"/>;
+    /// null (the default): <c>navigator.credentials.create</c> and <c>get</c> fail with NotAllowedError.
+    /// </summary>
+    public ManagedWebEngine.Auth.IAuthenticator? Authenticator
+    {
+        get => Core.Authenticator;
+        set => Core.Authenticator = value;
+    }
+
     /// <summary>The engine reported a fault, or talking to the engine failed.</summary>
     public event EventHandler<WebViewErrorEventArgs>? Error;
 

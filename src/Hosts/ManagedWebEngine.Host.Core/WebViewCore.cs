@@ -1,3 +1,5 @@
+using ManagedWebEngine.Auth;
+
 namespace ManagedWebEngine.Host;
 
 /// <summary>
@@ -139,6 +141,16 @@ public sealed class WebViewCore
     /// is cancelled and the server's 401 page is shown.
     /// </summary>
     public event EventHandler<WebViewAuthenticationEventArgs>? AuthenticationRequested;
+
+    /// <summary>
+    /// The authenticator the page's WebAuthn calls use (#1386: <c>navigator.credentials.create</c> and <c>get</c> with
+    /// publicKey, passkeys and security keys); null (the default): every such call fails with NotAllowedError and
+    /// <c>isUserVerifyingPlatformAuthenticatorAvailable()</c> is false. The engine has checked the request (the RP ID belongs to
+    /// the page's origin) and built the client data before the authenticator is asked.
+    /// </summary>
+    public IAuthenticator? Authenticator { get; set; }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, CancellationTokenSource> _webAuthnOperations = new();
 
     /// <summary>The engine reported a fault, or talking to the engine failed.</summary>
     public event EventHandler<WebViewErrorEventArgs>? Error;
@@ -1115,6 +1127,18 @@ public sealed class WebViewCore
 
                 break;
 
+            case WebAuthnRequested webAuthn:
+                _ = AnswerWebAuthnAsync(webAuthn);
+                break;
+
+            case WebAuthnCancelled webAuthnCancelled:
+                if (_webAuthnOperations.TryRemove(webAuthnCancelled.RequestId, out var webAuthnOperation))
+                {
+                    webAuthnOperation.Cancel();
+                }
+
+                break;
+
             case Host.AuthenticationRequested authentication:
                 var authenticationRequest = authentication.RequestId;
                 var authenticationArgs = new WebViewAuthenticationEventArgs(authentication.Url, authentication.Origin, authentication.Realm,
@@ -1552,6 +1576,101 @@ public sealed class WebViewCore
     private float ToDevice(double value) => (float)(value * _view.Scale);
 
     private void OnStateChanged() => StateChanged?.Invoke(this, EventArgs.Empty);
+
+    // A WebAuthn request of the page (#1386): the authenticator's answer goes back unless the engine cancelled the request.
+    private async Task AnswerWebAuthnAsync(WebAuthnRequested request)
+    {
+        using var cancel = new CancellationTokenSource();
+        _webAuthnOperations[request.RequestId] = cancel;
+        var answer = await WebAuthnAnswer(Authenticator, request, cancel.Token);
+        _webAuthnOperations.TryRemove(request.RequestId, out _);
+        if (!cancel.IsCancellationRequested)
+        {
+            Send(answer);
+        }
+    }
+
+    /// <summary>The answer of <paramref name="authenticator"/> to <paramref name="request"/>; NotAllowedError without one.</summary>
+    internal static async Task<WebAuthnAnswered> WebAuthnAnswer(IAuthenticator? authenticator, WebAuthnRequested request,
+        CancellationToken cancellationToken)
+    {
+        var (page, id) = (request.Page, request.RequestId);
+        try
+        {
+            if (request.Operation == WebAuthnOperation.IsUserVerifyingPlatformAuthenticatorAvailable)
+            {
+                return new WebAuthnAnswered(page, id, Available: authenticator is { IsAvailable: true }
+                    && await authenticator.IsUserVerifyingPlatformAuthenticatorAvailableAsync(cancellationToken));
+            }
+
+            if (authenticator is not { IsAvailable: true })
+            {
+                return new WebAuthnAnswered(page, id, "NotAllowedError", "No authenticator is available.");
+            }
+
+            var credentials = (request.Credentials ?? []).Select(c => new CredentialDescriptor(c.Id, TransportNames(c.Transports))).ToArray();
+            var timeout = TimeSpan.FromMilliseconds(request.TimeoutMs);
+            if (request.Operation == WebAuthnOperation.Create)
+            {
+                var made = await authenticator.MakeCredentialAsync(new MakeCredentialRequest(
+                    new RelyingParty(request.RpId, request.RpName), new UserEntity(request.UserId ?? [], request.UserName, request.UserDisplayName),
+                    request.ClientDataHash, request.Algorithms ?? [], credentials,
+                    new AuthenticatorSelection(Requirement<ResidentKeyRequirement>(request.ResidentKey),
+                        Requirement<UserVerificationRequirement>(request.UserVerification), Attachment(request.Attachment)),
+                    Enum.TryParse<AttestationPreference>(request.Attestation, true, out var attestation) ? attestation : AttestationPreference.None,
+                    timeout, request.CredProps), cancellationToken);
+                return new WebAuthnAnswered(page, id, CredentialId: made.CredentialId, AttestationObject: made.AttestationObject,
+                    Transports: Transports(made.Transports), Attachment: AttachmentName(made.Attachment),
+                    ResidentKey: request.CredProps ? made.ResidentKey : null);
+            }
+
+            var assertion = await authenticator.GetAssertionAsync(new GetAssertionRequest(request.RpId, request.ClientDataHash, credentials,
+                Requirement<UserVerificationRequirement>(request.UserVerification), timeout), cancellationToken);
+            return new WebAuthnAnswered(page, id, CredentialId: assertion.CredentialId, AuthenticatorData: assertion.AuthenticatorData,
+                Signature: assertion.Signature, UserHandle: assertion.UserHandle, Attachment: AttachmentName(assertion.Attachment));
+        }
+        catch (AuthenticatorException exception)
+        {
+            return new WebAuthnAnswered(page, id, exception.DomExceptionName, exception.Message);
+        }
+        catch (OperationCanceledException)
+        {
+            return new WebAuthnAnswered(page, id, "AbortError", "The operation was aborted.");
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // An authenticator that fails otherwise must not leave the page waiting.
+            return new WebAuthnAnswered(page, id, "NotAllowedError", exception.Message);
+        }
+
+        static T Requirement<T>(string value) where T : struct, Enum => Enum.TryParse<T>(value, true, out var parsed) ? parsed : default;
+
+        static AuthenticatorAttachment? Attachment(string? value) => value switch
+        {
+            "platform" => AuthenticatorAttachment.Platform,
+            "cross-platform" => AuthenticatorAttachment.CrossPlatform,
+            _ => null,
+        };
+
+        static string? AttachmentName(AuthenticatorAttachment? value) => value switch
+        {
+            AuthenticatorAttachment.Platform => "platform",
+            AuthenticatorAttachment.CrossPlatform => "cross-platform",
+            _ => null,
+        };
+    }
+
+    private static readonly (WebAuthnTransports Flag, string Name)[] TransportTable =
+    [
+        (WebAuthnTransports.Usb, "usb"), (WebAuthnTransports.Nfc, "nfc"), (WebAuthnTransports.Ble, "ble"),
+        (WebAuthnTransports.SmartCard, "smart-card"), (WebAuthnTransports.Hybrid, "hybrid"), (WebAuthnTransports.Internal, "internal"),
+    ];
+
+    private static string[] TransportNames(WebAuthnTransports transports) =>
+        [.. TransportTable.Where(t => (transports & t.Flag) != 0).Select(t => t.Name)];
+
+    private static WebAuthnTransports Transports(IEnumerable<string> names) =>
+        names.Aggregate(WebAuthnTransports.None, (all, name) => all | TransportTable.FirstOrDefault(t => t.Name == name).Flag);
 
     private void Send(HostMessage message)
     {
