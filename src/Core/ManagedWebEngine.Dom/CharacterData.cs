@@ -49,6 +49,13 @@ public abstract class CharacterData : Node
         count = Math.Min(count, _data.Length - offset);
         var oldValue = _data;
         _data = string.Concat(_data.AsSpan(0, offset), data, _data.AsSpan(offset + count));
+        if (NodeDocument.HasLiveRanges)
+        {
+            // The live range steps of "replace data" (DOM standard).
+            NodeDocument.ForEachLiveRange((Node: this, Offset: offset, Count: count, Length: data.Length),
+                static (range, state) => range.DataReplaced(state.Node, state.Offset, state.Count, state.Length));
+        }
+
         NodeDocument.MarkLayoutDirty();
         if (NodeDocument.HasShadowRoots && ParentNode is Element { IsHtml: true, LocalName: HtmlNames.Style } style
             && style.GetRoot() is ShadowRoot root)
@@ -76,6 +83,36 @@ public class Text : CharacterData
     }
 
     public override string NodeName => "#text";
+
+    /// <summary>
+    /// The DOM standard's "split a Text node": the data from <paramref name="offset"/> on moves into a new text node after this
+    /// one, and the live ranges follow it.
+    /// </summary>
+    public Text SplitText(int offset)
+    {
+        NodeDocument.VerifyAccess();
+        var length = Length;
+        if (offset < 0 || offset > length)
+        {
+            throw new DomException("IndexSizeError", "The offset is outside the data.");
+        }
+
+        var count = length - offset;
+        var newNode = (Text)CloneNode();
+        newNode.Data = Data.Substring(offset, count);
+        if (ParentNode is { } parent)
+        {
+            parent.InsertBefore(newNode, NextSibling);
+            if (NodeDocument.HasLiveRanges)
+            {
+                NodeDocument.ForEachLiveRange((Node: this, Offset: offset, NewNode: newNode, Parent: parent, Index: Range.IndexOf(this)),
+                    static (range, state) => range.TextSplit(state.Node, state.Offset, state.NewNode, state.Parent, state.Index));
+            }
+        }
+
+        ReplaceData(offset, count, string.Empty);
+        return newNode;
+    }
 }
 
 /// <summary>A CDATA section; only in foreign content (SVG/MathML).</summary>

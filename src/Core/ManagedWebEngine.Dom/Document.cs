@@ -518,6 +518,61 @@ public sealed class Document : Node
         return roots;
     }
 
+    private Selection? _selection;
+    private List<WeakReference<Range>>? _liveRanges;
+
+    /// <summary>The document's selection (Selection API): <c>document.getSelection()</c> and <c>window.getSelection()</c>.</summary>
+    public Selection Selection => _selection ??= new Selection(this);
+
+    /// <summary>The selection if it was asked for already; null before.</summary>
+    public Selection? SelectionIfCreated => _selection;
+
+    /// <summary>
+    /// Called on every change of the selection (by script, by the user or by the live range steps): the host repaints and
+    /// queues the coalesced selectionchange task.
+    /// </summary>
+    public Action? SelectionChanged { get; set; }
+
+    internal bool HasLiveRanges => _liveRanges is { Count: > 0 };
+
+    internal void RegisterLiveRange(Range range)
+    {
+        var ranges = _liveRanges ??= [];
+        if (ranges.Count >= 64 && ranges.Count % 64 == 0)
+        {
+            ranges.RemoveAll(reference => !reference.TryGetTarget(out _));
+        }
+
+        ranges.Add(new WeakReference<Range>(range));
+    }
+
+    /// <summary>Runs <paramref name="step"/> for every live range of the document; forgets the collected ones.</summary>
+    internal void ForEachLiveRange<T>(T state, Action<Range, T> step)
+    {
+        if (_liveRanges is not { } ranges)
+        {
+            return;
+        }
+
+        var live = new List<Range>(ranges.Count);
+        ranges.RemoveAll(reference => !reference.TryGetTarget(out var range) || !Keep(range));
+        foreach (var range in live)
+        {
+            step(range, state);
+        }
+
+        bool Keep(Range range)
+        {
+            if (range.StartContainer.NodeDocument != this)
+            {
+                return false;
+            }
+
+            live.Add(range);
+            return true;
+        }
+    }
+
     /// <summary>The DOM standard's "signal slots": the slots whose assigned nodes changed, fired as slotchange.</summary>
     internal List<SlotElement> SignalSlots { get; } = [];
 

@@ -404,6 +404,12 @@ public interface IScriptHost
     ElementLayout? GetElementLayout(Element element);
 
     /// <summary>
+    /// The rectangles of the text a range selects (<c>Range.getClientRects</c>, #1383), viewport coordinates in CSS px: one
+    /// per text fragment (so one per line of wrapped text), only the selected part of it. Empty without a layout.
+    /// </summary>
+    IReadOnlyList<Rect> GetRangeTextRects(Dom.Range range) => [];
+
+    /// <summary>
     /// Sets the scroll offset of an element's scroll container (<c>scrollTop</c>/<c>scrollLeft</c>, <c>element.scrollTo</c>),
     /// clamped; for the document's root element (and the body in quirks mode) it scrolls the viewport. Ignored for an element
     /// that is no scroll container. <paramref name="behavior"/> is the call's <c>behavior</c> (#1292): smooth, or auto on a

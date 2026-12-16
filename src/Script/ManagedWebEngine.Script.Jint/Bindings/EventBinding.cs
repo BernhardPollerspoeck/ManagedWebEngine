@@ -26,7 +26,7 @@ internal sealed partial class DomBindings
         "error", "focus", "input", "invalid",
         "keydown", "keypress", "keyup", "load", "mousedown", "mouseenter", "mouseleave", "mousemove", "mouseout", "mouseover",
         "mouseup", "pointercancel", "pointerdown", "pointerenter", "pointerleave", "pointermove", "pointerout", "pointerover",
-        "pointerup", "reset", "resize", "scroll", "scrollend", "submit", "wheel",
+        "pointerup", "reset", "resize", "scroll", "scrollend", "selectionchange", "selectstart", "submit", "wheel",
     ];
 
     /// <summary>The handlers of body (and frameset) that are the window's (HTML "window-reflecting body element event handler set").</summary>

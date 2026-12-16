@@ -8,7 +8,8 @@ namespace ManagedWebEngine.Host.Headless.Tests;
 /// Writes the screenshot <c>screenshots/selection/selection-colors-selected.png</c>. The reference page
 /// <c>bidi/mixed.html</c> with a selection from inside a Hebrew word to inside the Hebrew paragraph (press, Shift+click):
 /// the highlight covers the glyphs of the selected characters of the right-to-left runs. Writes
-/// <c>screenshots/bidi/mixed-selected.png</c>.
+/// <c>screenshots/bidi/mixed-selected.png</c>. A selection a script sets on <c>selection/selection-colors.html</c> with
+/// <c>getSelection().setBaseAndExtent</c> (#1383), painted like a user selection: <c>screenshots/selection/script-selection.png</c>.
 /// </summary>
 public sealed class SelectionScreenshotTests
 {
@@ -51,6 +52,27 @@ public sealed class SelectionScreenshotTests
         after.AssertColor(300, 129, 0x00, 0x78, 0xD7);
         after.AssertColor(560, 226, 0x00, 0x78, 0xD7);
         after.AssertColor(150, 226, 0xF4, 0xF4, 0xF4);
+    }
+
+    [Fact]
+    public async Task A_selection_set_by_script_is_painted_like_a_user_selection()
+    {
+        // From after "Default " to just after the bold text of the warm paragraph: a text and an element boundary point (#1383).
+        var png = await SelectAndCaptureAsync(Path.Combine("selection", "selection-colors.html"), 380, page =>
+        [
+            new EvaluateScript(page, 1, """
+                const p = document.querySelectorAll('p');
+                getSelection().setBaseAndExtent(p[1].firstChild, 8, p[2], 2);
+                """, true, false, null),
+        ]);
+        await SaveAsync(png, "selection", "script-selection.png");
+
+        // "Default " stays grey, the rest of its line is selected, the warm paragraph takes its amber, the cool one is not selected.
+        var after = PngReader.Read(png);
+        after.AssertColor(26, 116, 0xF4, 0xF4, 0xF4);
+        after.AssertColor(300, 116, 0x00, 0x78, 0xD7);
+        after.AssertColor(26, 160, 0xFF, 0xD5, 0x4F);
+        after.AssertColor(26, 236, 0xF4, 0xF4, 0xF4);
     }
 
     private const float PressX = 130;

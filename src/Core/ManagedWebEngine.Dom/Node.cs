@@ -367,6 +367,69 @@ public abstract partial class Node : EventTarget
     /// <summary>Removes this node from its parent; does nothing without a parent.</summary>
     public void Remove() => _parent?.RemoveChild(this);
 
+    /// <summary>
+    /// The DOM standard's <c>normalize()</c>: removes empty text nodes and merges runs of adjacent text nodes into the first,
+    /// moving the live ranges' boundary points along.
+    /// </summary>
+    public void Normalize()
+    {
+        _document.VerifyAccess();
+        var texts = new List<Text>();
+        for (var node = _firstChild; node is not null; node = Range.Following(node, this))
+        {
+            if (node.NodeType == NodeType.Text)
+            {
+                texts.Add((Text)node);
+            }
+        }
+
+        foreach (var text in texts)
+        {
+            if (text._parent is null)
+            {
+                continue;
+            }
+
+            var length = text.Length;
+            if (length == 0)
+            {
+                text._parent.RemoveChild(text);
+                continue;
+            }
+
+            var following = new List<Text>();
+            var data = new StringBuilder();
+            for (var next = text._nextSibling; next is { NodeType: NodeType.Text }; next = next._nextSibling)
+            {
+                following.Add((Text)next);
+                data.Append(((Text)next).Data);
+            }
+
+            if (following.Count == 0)
+            {
+                continue;
+            }
+
+            text.ReplaceData(length, 0, data.ToString());
+            var parent = text._parent;
+            foreach (var current in following)
+            {
+                if (_document.HasLiveRanges)
+                {
+                    _document.ForEachLiveRange((Node: text, Length: length, Current: current, Parent: parent, Index: Range.IndexOf(current)),
+                        static (range, state) => range.TextMerged(state.Node, state.Length, state.Current, state.Parent, state.Index));
+                }
+
+                length += current.Length;
+            }
+
+            foreach (var current in following)
+            {
+                parent.RemoveChild(current);
+            }
+        }
+    }
+
     /// <summary>True if <paramref name="other"/> is an inclusive descendant of this node.</summary>
     public bool Contains(Node? other)
     {
@@ -640,6 +703,11 @@ public abstract partial class Node : EventTarget
         }
 
         _childCount++;
+        if (_document.HasLiveRanges)
+        {
+            // The live range steps of "insert" (DOM standard): offsets after the new child's index move up by one.
+            _document.ForEachLiveRange((Parent: this, Node: node), static (range, state) => range.NodeInserted(state.Parent, state.Node));
+        }
 
         if (InDocumentTree)
         {
@@ -691,6 +759,12 @@ public abstract partial class Node : EventTarget
 
     private void RemoveCore(Node child, bool suppressObservers = false)
     {
+        if (_document.HasLiveRanges)
+        {
+            // The live range steps of "remove" (DOM standard), before the child leaves.
+            _document.ForEachLiveRange((Parent: this, Child: child), static (range, state) => range.NodeRemoving(state.Parent, state.Child));
+        }
+
         var wasConnected = InDocumentTree;
         var oldShadowRoot = _document.HasShadowRoots ? GetRoot() as ShadowRoot : null;
         var previous = child._previousSibling;
@@ -769,7 +843,7 @@ public abstract partial class Node : EventTarget
         }
     }
 
-    private void EnsurePreInsertionValidity(Node node, Node? child)
+    internal void EnsurePreInsertionValidity(Node node, Node? child)
     {
         EnsureParentCanHaveChildren();
         if (node.IsShadowIncludingInclusiveAncestorOf(this))
