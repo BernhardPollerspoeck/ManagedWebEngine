@@ -200,7 +200,7 @@ internal sealed class Compiler
             }
         }
 
-        body.Add(E.Assign(env, E.New(typeof(Env).GetConstructor([typeof(Env), typeof(int)])!, E.Field(fn.Callee, nameof(ScriptFunctionObject.Closure)), E.Constant(scope.Names.Count))));
+        body.Add(E.Assign(env, E.New(typeof(Env).GetConstructor([typeof(Env), typeof(int)])!, E.Property(fn.Callee, nameof(ScriptFunctionObject.Closure)), E.Constant(scope.Names.Count))));
         foreach (var (name, (index, lexical, _)) in scope.Names)
         {
             body.Add(E.Assign(E.ArrayAccess(slots, E.Constant(index)), E.Constant(lexical ? Hole.Value : Undefined.Value, typeof(object))));
