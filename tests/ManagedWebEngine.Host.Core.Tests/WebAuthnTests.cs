@@ -78,9 +78,10 @@ public sealed class WebAuthnTests
     {
         await using var harness = CoreHarness.Start();
 
-        var answer = await harness.Core.PromptAsync(new AuthenticatorPrompt(AuthenticatorPromptKind.PinNeeded, "example.com"), CancellationToken.None);
+        var answer = harness.Core.PromptAsync(new AuthenticatorPrompt(AuthenticatorPromptKind.PinNeeded, "example.com"), CancellationToken.None);
+        harness.Pump(() => answer.IsCompleted);
 
-        Assert.True(answer.Cancelled);
+        Assert.True((await answer).Cancelled);
     }
 
     [Fact]
