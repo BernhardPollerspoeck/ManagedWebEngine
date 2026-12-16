@@ -22,8 +22,8 @@ public sealed class WebAuthnProcessTests
           const available = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
           const a = await navigator.credentials.get({ publicKey: { challenge: new Uint8Array([1, 2, 3]) } });
           const bytes = (b) => Array.from(new Uint8Array(b)).join('.');
-          document.title = ['done', available, a.id, bytes(a.response.signature), bytes(a.response.userHandle), a.authenticatorAttachment].join(' ');
-        })().catch((e) => { document.title = 'failed ' + e.name + ' ' + e.message; });
+          console.log(['done', available, a.id, bytes(a.response.signature), bytes(a.response.userHandle), a.authenticatorAttachment].join(' '));
+        })().catch((e) => console.log('failed ' + e.name + ' ' + e.message));
         </script>
         """;
 
@@ -40,8 +40,27 @@ public sealed class WebAuthnProcessTests
         await connection.SendAsync(new Navigate(page, new NavigationId(1), server.Url), timeout.Token);
 
         var requests = new List<WebAuthnRequested>();
+        var seen = new List<string>();
+        try
+        {
+            await ReadAsync();
+        }
+        catch (OperationCanceledException) when (!TestContext.Current.CancellationToken.IsCancellationRequested)
+        {
+            Assert.Fail("No answer reached the page: " + string.Join(" | ", seen));
+        }
+
+        async Task ReadAsync()
+        {
         await foreach (var message in connection.ReadMessagesAsync(timeout.Token))
         {
+            seen.Add(message switch
+            {
+                ConsoleMessage line => "console " + line.Text,
+                NavigationFailed failed => "failed " + failed.Message,
+                TitleChanged title => "title " + title.Title,
+                _ => message.GetType().Name,
+            });
             switch (message)
             {
                 case EngineFault fault:
@@ -59,7 +78,7 @@ public sealed class WebAuthnProcessTests
                     await connection.SendAsync(new WebAuthnAnswered(page, request.RequestId, CredentialId: [5, 6],
                         AuthenticatorData: new byte[37], Signature: [7, 8, 9], UserHandle: [1], Attachment: "cross-platform"), timeout.Token);
                     break;
-                case TitleChanged { Title: var title } when title.StartsWith("done", StringComparison.Ordinal) || title.StartsWith("failed", StringComparison.Ordinal):
+                case ConsoleMessage { Text: var title } when title.StartsWith("done", StringComparison.Ordinal) || title.StartsWith("failed", StringComparison.Ordinal):
                     Assert.Equal("done true BQY 7.8.9 1 cross-platform", title);
                     var get = requests[^1];
                     Assert.Equal(WebAuthnOperation.Get, get.Operation);
@@ -72,6 +91,7 @@ public sealed class WebAuthnProcessTests
         }
 
         Assert.Fail("The connection ended.");
+        }
     }
 
     /// <summary>One page on http://localhost (a secure context; WebAuthn refuses IP addresses).</summary>
