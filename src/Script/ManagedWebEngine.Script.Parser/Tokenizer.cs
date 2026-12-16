@@ -133,6 +133,22 @@ internal sealed partial class Parser
 
     private readonly bool htmlComments;
 
+    // Identifier names are shared per parse: a bundle repeats the same few thousand names.
+    private readonly Dictionary<string, string> names = new(StringComparer.Ordinal);
+
+    private string Intern(ReadOnlySpan<char> span)
+    {
+        var lookup = names.GetAlternateLookup<ReadOnlySpan<char>>();
+        if (lookup.TryGetValue(span, out var name))
+        {
+            return name;
+        }
+
+        name = span.ToString();
+        names[name] = name;
+        return name;
+    }
+
     private SourcePosition CurPosition() => new(pos, curLine, pos - lineStart);
 
     /// <summary>The position of an offset at or before the current one (scans back to its line's start).</summary>
@@ -595,9 +611,19 @@ internal sealed partial class Parser
         throw Raise(pos, "Invalid or unexpected token");
     }
 
+    private static readonly string[] SingleCharStrings = Enumerable.Range(0, 128).Select(c => ((char)c).ToString()).ToArray();
+
     private void Punct(TokenType t, int size)
     {
-        var text = input.Substring(pos, size);
+        // The punctuators' texts are shared strings: no allocation per token.
+        var text = size == 1 ? SingleCharStrings[input[pos]] : input.AsSpan(pos, size) switch
+        {
+            "?." => "?.", "??" => "??", "??=" => "??=", "**" => "**", "**=" => "**=", "*=" => "*=", "||" => "||", "&&" => "&&",
+            "||=" => "||=", "&&=" => "&&=", "|=" => "|=", "&=" => "&=", "^=" => "^=", "++" => "++", "--" => "--", "+=" => "+=",
+            "-=" => "-=", "<<" => "<<", ">>" => ">>", ">>>" => ">>>", "<<=" => "<<=", ">>=" => ">>=", ">>>=" => ">>>=", "<=" => "<=",
+            ">=" => ">=", "==" => "==", "!=" => "!=", "===" => "===", "!==" => "!==", "=>" => "=>", "/=" => "/=", "%=" => "%=",
+            _ => input.Substring(pos, size),
+        };
         pos += size;
         Finish(t, text);
     }
@@ -645,7 +671,7 @@ internal sealed partial class Parser
 
         if (word is null)
         {
-            return input.Substring(chunkStart, pos - chunkStart);
+            return Intern(input.AsSpan(chunkStart, pos - chunkStart));
         }
 
         return word.Append(input, chunkStart, pos - chunkStart).ToString();

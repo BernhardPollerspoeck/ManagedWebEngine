@@ -17,8 +17,11 @@
     <!-- The WebAssembly compiler's benchmark (WasmBenchmarks.cs) and the binary module builder it builds its module with. -->
     <ProjectReference Include="..\..\src\Wasm\ManagedWebEngine.Wasm.Compiler\ManagedWebEngine.Wasm.Compiler.csproj" />
     <ProjectReference Include="..\ManagedWebEngine.TestDoubles\ManagedWebEngine.TestDoubles.csproj" />
+    <!-- The own JavaScript parser's benchmark (ParserBenchmarks.cs, #1390) and Acornima, Jint's parser, to compare with. -->
+    <ProjectReference Include="..\..\src\Script\ManagedWebEngine.Script.Parser\ManagedWebEngine.Script.Parser.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="BenchmarkDotNet" />
+    <PackageReference Include="Jint" />
   </ItemGroup>
 </Project>

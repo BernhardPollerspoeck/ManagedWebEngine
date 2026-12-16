@@ -22,11 +22,20 @@ internal sealed partial class Parser
 
         public ScopeInfo Info { get; } = info;
 
-        public HashSet<string> Var { get; } = new(StringComparer.Ordinal);
+        // The name sets are created on the first declaration: most block scopes declare nothing.
+        private HashSet<string>? var, lexical, functions;
 
-        public HashSet<string> Lexical { get; } = new(StringComparer.Ordinal);
+        public bool InVar(string name) => var is not null && var.Contains(name);
 
-        public HashSet<string> Functions { get; } = new(StringComparer.Ordinal);
+        public bool InLexical(string name) => lexical is not null && lexical.Contains(name);
+
+        public bool InFunctions(string name) => functions is not null && functions.Contains(name);
+
+        public void AddVar(string name) => (var ??= new HashSet<string>(StringComparer.Ordinal)).Add(name);
+
+        public void AddLexical(string name) => (lexical ??= new HashSet<string>(StringComparer.Ordinal)).Add(name);
+
+        public void AddFunction(string name) => (functions ??= new HashSet<string>(StringComparer.Ordinal)).Add(name);
 
         public string? SimpleCatchName { get; set; }
     }
@@ -444,8 +453,8 @@ internal sealed partial class Parser
         var scope = CurrentScope;
         if (bindingType == BindLexical)
         {
-            redeclared = scope.Lexical.Contains(name) || scope.Functions.Contains(name) || scope.Var.Contains(name);
-            scope.Lexical.Add(name);
+            redeclared = scope.InLexical(name) || scope.InFunctions(name) || scope.InVar(name);
+            scope.AddLexical(name);
             scope.Info.Add(name, kind, lexical: true);
             if (inModule && (scope.Flags & ScopeTop) != 0)
             {
@@ -454,16 +463,16 @@ internal sealed partial class Parser
         }
         else if (bindingType == BindSimpleCatch)
         {
-            scope.Lexical.Add(name);
+            scope.AddLexical(name);
             scope.SimpleCatchName = name;
             scope.Info.Add(name, kind, lexical: true);
         }
         else if (bindingType == BindFunction)
         {
             redeclared = TreatFunctionsAsVar
-                ? scope.Lexical.Contains(name)
-                : scope.Lexical.Contains(name) || scope.Var.Contains(name);
-            scope.Functions.Add(name);
+                ? scope.InLexical(name)
+                : scope.InLexical(name) || scope.InVar(name);
+            scope.AddFunction(name);
             scope.Info.Add(name, kind, lexical: !TreatFunctionsAsVar);
         }
         else
@@ -471,14 +480,14 @@ internal sealed partial class Parser
             for (var i = scopeStack.Count - 1; i >= 0; i--)
             {
                 var s = scopeStack[i];
-                if (s.Lexical.Contains(name) && !((s.Flags & ScopeSimpleCatch) != 0 && s.SimpleCatchName == name) ||
-                    !TreatFunctionsAsVarInScope(s) && s.Functions.Contains(name))
+                if (s.InLexical(name) && !((s.Flags & ScopeSimpleCatch) != 0 && s.SimpleCatchName == name) ||
+                    !TreatFunctionsAsVarInScope(s) && s.InFunctions(name))
                 {
                     redeclared = true;
                     break;
                 }
 
-                s.Var.Add(name);
+                s.AddVar(name);
                 if (inModule && (s.Flags & ScopeTop) != 0)
                 {
                     undefinedExports.Remove(name);
@@ -501,7 +510,7 @@ internal sealed partial class Parser
     private void CheckLocalExport(Identifier id)
     {
         var top = scopeStack[0];
-        if (!top.Lexical.Contains(id.Name) && !top.Var.Contains(id.Name))
+        if (!top.InLexical(id.Name) && !top.InVar(id.Name))
         {
             undefinedExports.TryAdd(id.Name, id.Start.Offset);
         }

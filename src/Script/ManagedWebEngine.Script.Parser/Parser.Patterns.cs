@@ -3,7 +3,7 @@ namespace ManagedWebEngine.Script.Parser;
 internal sealed partial class Parser
 {
     /// <summary>Turns an expression of the cover grammar into an assignment or binding target (a new node).</summary>
-    private Expression ToAssignable(Expression node, bool isBinding, DestructuringErrors? errors)
+    private Expression ToAssignable(Expression node, bool isBinding, DestructuringErrors? errors, bool inPattern = false)
     {
         switch (node)
         {
@@ -25,7 +25,7 @@ internal sealed partial class Parser
                     var property = obj.Properties[i];
                     if (property is SpreadElement spread)
                     {
-                        var argument = ToAssignable(spread.Argument, isBinding, null);
+                        var argument = ToAssignable(spread.Argument, isBinding, null, true);
                         if (argument is ArrayPattern or ObjectPattern || argument is AssignmentPattern)
                         {
                             throw Raise(argument.Start.Offset, "`...` must be followed by an assignable reference in assignment contexts");
@@ -46,7 +46,7 @@ internal sealed partial class Parser
                             throw Raise(p.Key.Start.Offset, "Invalid destructuring assignment target");
                         }
 
-                        properties[i] = Copy(p with { Value = ToAssignable(p.Value, isBinding, null) }, p);
+                        properties[i] = Copy(p with { Value = ToAssignable(p.Value, isBinding, null, true) }, p);
                     }
                 }
 
@@ -67,7 +67,7 @@ internal sealed partial class Parser
                             throw Raise(spread.Start.Offset, "Rest element must be last element");
                         }
 
-                        var argument = ToAssignable(spread.Argument, isBinding, null);
+                        var argument = ToAssignable(spread.Argument, isBinding, null, true);
                         if (argument is AssignmentPattern)
                         {
                             throw Raise(argument.Start.Offset, "Rest elements cannot have a default value");
@@ -77,7 +77,7 @@ internal sealed partial class Parser
                     }
                     else
                     {
-                        elements[i] = element is null ? null : ToAssignable(element, isBinding, null);
+                        elements[i] = element is null ? null : ToAssignable(element, isBinding, null, true);
                     }
                 }
 
@@ -86,7 +86,7 @@ internal sealed partial class Parser
 
             case SpreadElement spreadElement:
             {
-                var argument = ToAssignable(spreadElement.Argument, isBinding, null);
+                var argument = ToAssignable(spreadElement.Argument, isBinding, null, true);
                 if (argument is AssignmentPattern)
                 {
                     throw Raise(argument.Start.Offset, "Rest elements cannot have a default value");
@@ -101,16 +101,16 @@ internal sealed partial class Parser
                     throw Raise(assignment.Left.End.Offset, "Invalid destructuring assignment target");
                 }
 
-                return Copy(new AssignmentPattern(ToAssignable(assignment.Left, isBinding, null), assignment.Right), assignment);
+                return Copy(new AssignmentPattern(ToAssignable(assignment.Left, isBinding, null, inPattern), assignment.Right), assignment);
             case ParenthesizedExpression paren:
-                var inner = ToAssignable(paren.Expression, isBinding, errors);
+                var inner = ToAssignable(paren.Expression, isBinding, errors, inPattern);
                 return ReferenceEquals(inner, paren.Expression) ? node : Copy(new ParenthesizedExpression(inner), paren);
             case ChainExpression:
                 throw Raise(node.Start.Offset, "Invalid left-hand side in assignment");
             case MemberExpression when !isBinding:
                 return node;
             default:
-                throw Raise(node.Start.Offset, isBinding ? "Invalid destructuring assignment target" : "Invalid left-hand side in assignment");
+                throw Raise(node.Start.Offset, isBinding || inPattern ? "Invalid destructuring assignment target" : "Invalid left-hand side in assignment");
         }
     }
 
