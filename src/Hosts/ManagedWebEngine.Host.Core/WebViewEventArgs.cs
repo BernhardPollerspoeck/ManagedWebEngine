@@ -411,3 +411,52 @@ public sealed record FindOptions
 
     public bool MatchCase { get; init; }
 }
+
+/// <summary>
+/// The login forms of a frame of the page (#1392), for a password manager of the host: <see cref="Forms"/> replaces what the
+/// frame <see cref="FrameId"/> reported before (empty: it has none any more). The fields' bounds are in view coordinates.
+/// </summary>
+public sealed class WebViewLoginFormsFoundEventArgs(string frameId, string frameOrigin, bool isSecure, IReadOnlyList<LoginForm> forms) : EventArgs
+{
+    /// <summary>The frame within the page.</summary>
+    public string FrameId { get; } = frameId;
+
+    /// <summary>The origin of the frame's document (a cross-site iframe's own); fill only with a login saved for it.</summary>
+    public string FrameOrigin { get; } = frameOrigin;
+
+    /// <summary>Whether the frame is a secure context.</summary>
+    public bool IsSecure { get; } = isSecure;
+
+    public IReadOnlyList<LoginForm> Forms { get; } = forms;
+}
+
+/// <summary>A field of a login form got the focus (#1392): the host may show its suggestions at the field's bounds (view coordinates).</summary>
+public sealed class WebViewLoginFieldFocusedEventArgs(string formId, string frameOrigin, LoginField field) : EventArgs
+{
+    public string FormId { get; } = formId;
+
+    public string FrameOrigin { get; } = frameOrigin;
+
+    public LoginField Field { get; } = field;
+}
+
+/// <summary>
+/// The person submitted a login (#1392): the host may offer to save it. The values are the person's own (typed or filled by
+/// the host); keep them out of logs.
+/// </summary>
+public sealed class WebViewLoginSubmittedEventArgs(LoginSubmitted login) : EventArgs
+{
+    public string FrameOrigin { get; } = login.FrameOrigin;
+
+    public string ActionUrl { get; } = login.ActionUrl;
+
+    public string? Username { get; } = login.Username;
+
+    public string? Password { get; } = login.Password;
+
+    public string? NewPassword { get; } = login.NewPassword;
+
+    public LoginSubmissionKind Kind { get; } = login.Kind;
+
+    public bool IsSecure { get; } = login.IsSecure;
+}

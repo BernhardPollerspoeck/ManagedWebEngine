@@ -81,6 +81,9 @@ public sealed class WebView : Control
         Core.FaviconChanged += (_, e) => FaviconChanged?.Invoke(this, e);
         Core.LinkClicked += (_, e) => LinkClicked?.Invoke(this, e);
         Core.ContextMenuRequested += (_, e) => ContextMenuRequested?.Invoke(this, e);
+        Core.LoginFormsFound += (_, e) => LoginFormsFound?.Invoke(this, e);
+        Core.LoginFieldFocused += (_, e) => LoginFieldFocused?.Invoke(this, e);
+        Core.LoginSubmitted += (_, e) => LoginSubmitted?.Invoke(this, e);
         Core.UnsafeUrlContinueRequested += (_, e) => UnsafeUrlContinueRequested?.Invoke(this, e);
         Core.CertificateErrorContinueRequested += (_, e) => CertificateErrorContinueRequested?.Invoke(this, e);
         Core.AuthenticationRequested += (_, e) => AuthenticationRequested?.Invoke(this, e);
@@ -117,6 +120,19 @@ public sealed class WebView : Control
     /// field). "Save image as" goes through <see cref="WebViewCore.DownloadUrl"/> of <see cref="Core"/>.
     /// </summary>
     public event EventHandler<WebViewContextMenuRequestedEventArgs>? ContextMenuRequested;
+
+    /// <summary>The login forms of a frame of the page changed (#1392), for the host's password manager.</summary>
+    public event EventHandler<WebViewLoginFormsFoundEventArgs>? LoginFormsFound;
+
+    /// <summary>A field of a login form got the focus (#1392): the host may show its suggestions there.</summary>
+    public event EventHandler<WebViewLoginFieldFocusedEventArgs>? LoginFieldFocused;
+
+    /// <summary>The person submitted a login (#1392): the host may offer to save it.</summary>
+    public event EventHandler<WebViewLoginSubmittedEventArgs>? LoginSubmitted;
+
+    /// <summary>Fills a login into a login form of <see cref="LoginFormsFound"/> (#1392) as if the person typed it.</summary>
+    public void FillLogin(string formId, string frameOrigin, string? username, string password) =>
+        Core.FillLogin(formId, frameOrigin, username, password);
 
     /// <summary>
     /// "Continue anyway" was clicked on the engine's warning page for a URL the URL check flagged; unless a handler sets

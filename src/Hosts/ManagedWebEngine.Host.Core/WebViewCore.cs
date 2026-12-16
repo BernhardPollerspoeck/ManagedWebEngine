@@ -216,6 +216,15 @@ public sealed class WebViewCore
     /// </summary>
     public event EventHandler<WebViewContextMenuRequestedEventArgs>? ContextMenuRequested;
 
+    /// <summary>The login forms of a frame of the page changed (#1392), for the host's password manager.</summary>
+    public event EventHandler<WebViewLoginFormsFoundEventArgs>? LoginFormsFound;
+
+    /// <summary>A field of a login form got the focus (#1392): the host may show its suggestions there.</summary>
+    public event EventHandler<WebViewLoginFieldFocusedEventArgs>? LoginFieldFocused;
+
+    /// <summary>The person submitted a login (#1392): the host may offer to save it.</summary>
+    public event EventHandler<WebViewLoginSubmittedEventArgs>? LoginSubmitted;
+
     /// <summary>The engine's end of the channel; set it before reading starts. The host owns and disposes it.</summary>
     public IEngineConnection? Connection
     {
@@ -627,6 +636,13 @@ public sealed class WebViewCore
     /// </summary>
     public void DownloadUrl(string url) => Send(new Host.DownloadUrl(_page, url));
 
+    /// <summary>
+    /// Fills a login into the form <paramref name="formId"/> of <see cref="LoginFormsFound"/> (#1392) as if the person typed it.
+    /// The engine refuses when the frame's origin is no longer <paramref name="frameOrigin"/> or the fields are gone.
+    /// </summary>
+    public void FillLogin(string formId, string frameOrigin, string? username, string password) =>
+        Send(new Host.FillLogin(_page, formId, frameOrigin, username, password));
+
     /// <summary>Scrolls the page to a vertical offset in CSS px (the person moved the scrollbar).</summary>
     public void ScrollTo(double y) => Send(new ScrollTo(_page, 0, (float)y));
 
@@ -915,6 +931,22 @@ public sealed class WebViewCore
                 ContextMenuRequested?.Invoke(this, new WebViewContextMenuRequestedEventArgs(menu.X / _view.Scale, menu.Y / _view.Scale,
                     menu.LinkUrl, menu.LinkText, menu.MediaUrl, menu.MediaKind, menu.SelectionText, menu.IsEditable, menu.PageUrl,
                     menu.FrameUrl, menu.NodeId));
+                break;
+
+            case Host.LoginFormsFound forms:
+                LoginFormsFound?.Invoke(this, new WebViewLoginFormsFoundEventArgs(forms.FrameId, forms.FrameOrigin, forms.IsSecure,
+                    [.. forms.Forms.Select(f => f with
+                    {
+                        Username = f.Username is { } user ? ToView(user) : null, Passwords = [.. f.Passwords.Select(ToView)],
+                    })]));
+                break;
+
+            case Host.LoginFieldFocused focused:
+                LoginFieldFocused?.Invoke(this, new WebViewLoginFieldFocusedEventArgs(focused.FormId, focused.FrameOrigin, ToView(focused.Field)));
+                break;
+
+            case Host.LoginSubmitted login:
+                LoginSubmitted?.Invoke(this, new WebViewLoginSubmittedEventArgs(login));
                 break;
 
             case FindResult found:
@@ -1552,6 +1584,12 @@ public sealed class WebViewCore
     private float ToDevice(double value) => (float)(value * _view.Scale);
 
     private void OnStateChanged() => StateChanged?.Invoke(this, EventArgs.Empty);
+
+    // A login field's bounds from device px to view coordinates (#1392).
+    private LoginField ToView(LoginField field) => field with
+    {
+        Bounds = new BoxRect((float)(field.Bounds.X / _view.Scale), (float)(field.Bounds.Y / _view.Scale), (float)(field.Bounds.Width / _view.Scale), (float)(field.Bounds.Height / _view.Scale)),
+    };
 
     private void Send(HostMessage message)
     {
