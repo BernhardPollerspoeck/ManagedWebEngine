@@ -1,5 +1,7 @@
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation.Peers;
+using System.Windows.Interop;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -12,13 +14,15 @@ namespace ManagedWebEngine.Host.Wpf;
 /// The page surface of a <see cref="WebView"/>: shows the engine's frames (BGRA8 premultiplied, in device pixels) in a
 /// <see cref="WriteableBitmap"/> at the window's device scale (per-monitor DPI) and maps mouse, wheel, key and text input onto
 /// the core's neutral input (Tab stays in the page: the engine moves the focus between the page's links). Positions go to the
-/// core in DIPs; it sends them in device pixels. The IME is on: WPF's text composition (TextCompositionManager) keeps the
-/// composition in the input method's window and raises the committed text as text input, which goes to the page.
+/// core in DIPs; it sends them in device pixels. The IME is on: WPF's text composition (TextCompositionManager) raises the
+/// composition (TextInputStart, TextInputUpdate) and the committed text (TextInput); both go to the page, which shows the
+/// composition inline (#1384), and the IME's windows are placed at the page's caret.
 /// </summary>
 internal sealed class PageSurface : FrameworkElement
 {
     private readonly WebViewCore _core;
     private WriteableBitmap? _bitmap;
+    private bool _composing;
 
     /// <param name="core">The web view's core: the input goes to it (Ctrl+V raises its PasteRequested).</param>
     public PageSurface(WebViewCore core)
@@ -28,6 +32,118 @@ internal sealed class PageSurface : FrameworkElement
         ClipToBounds = true;
         InputMethod.SetIsInputMethodEnabled(this, true);
         KeyboardNavigation.SetTabNavigation(this, KeyboardNavigationMode.None);
+        // The IME's composition goes to the page, shown inline in its focused text field (#1384).
+        AddHandler(TextCompositionManager.TextInputStartEvent, new TextCompositionEventHandler(OnComposition), true);
+        AddHandler(TextCompositionManager.TextInputUpdateEvent, new TextCompositionEventHandler(OnComposition), true);
+        core.TextInputCaretChanged += (_, _) => PlaceImeWindows();
+    }
+
+    /// <summary>Places the IME's windows at a caret rectangle in device px of the window; tests watch it.</summary>
+    internal Action<nint, Int32Rect> ImeWindowPlacer = PlaceImeWindows;
+
+    // TextInputStart and TextInputUpdate: the IME's composition text so far (an empty one while composing: all deleted).
+    private void OnComposition(object sender, TextCompositionEventArgs e)
+    {
+        var text = e.TextComposition.CompositionText is { Length: > 0 } composition ? composition : e.Text;
+        if (string.IsNullOrEmpty(text) && !_composing)
+        {
+            return;
+        }
+
+        if (!_composing)
+        {
+            _composing = true;
+            PlaceImeWindows();
+        }
+
+        _core.UpdateComposition(text ?? string.Empty, text?.Length ?? 0, text?.Length ?? 0);
+        e.Handled = true;
+    }
+
+    // The caret of the page's focused text field, in device px of the window, places the IME's windows.
+    private void PlaceImeWindows()
+    {
+        if (_core.TextInputCaret is not { } caret || PresentationSource.FromVisual(this) is not HwndSource { RootVisual: { } root } source)
+        {
+            return;
+        }
+
+        var toDevice = source.CompositionTarget.TransformToDevice;
+        var topLeft = toDevice.Transform(TransformToAncestor(root).Transform(new Point(caret.X, caret.Y)));
+        var bottomRight = toDevice.Transform(TransformToAncestor(root).Transform(new Point(caret.X + caret.Width, caret.Y + caret.Height)));
+        ImeWindowPlacer(source.Handle, new Int32Rect((int)Math.Round(topLeft.X), (int)Math.Round(topLeft.Y),
+            Math.Max(1, (int)Math.Round(bottomRight.X - topLeft.X)), Math.Max(1, (int)Math.Round(bottomRight.Y - topLeft.Y))));
+    }
+
+    /// <summary>The composition window at the caret and the candidate window below it, never over it (Imm32).</summary>
+    private static void PlaceImeWindows(nint window, Int32Rect caret)
+    {
+        var context = ImmGetContext(window);
+        if (context == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var composition = new CompositionForm { Style = CfsPoint, X = caret.X, Y = caret.Y };
+            ImmSetCompositionWindow(context, ref composition);
+            var candidate = new CandidateForm
+            {
+                Style = CfsExclude, X = caret.X, Y = caret.Y + caret.Height,
+                Left = caret.X, Top = caret.Y, Right = caret.X + caret.Width, Bottom = caret.Y + caret.Height,
+            };
+            ImmSetCandidateWindow(context, ref candidate);
+        }
+        finally
+        {
+            ImmReleaseContext(window, context);
+        }
+    }
+
+    private const int CfsPoint = 0x0002;
+    private const int CfsExclude = 0x0080;
+
+    [DllImport("imm32.dll")]
+    private static extern nint ImmGetContext(nint window);
+
+    [DllImport("imm32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ImmReleaseContext(nint window, nint context);
+
+    [DllImport("imm32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ImmSetCompositionWindow(nint context, ref CompositionForm form);
+
+    [DllImport("imm32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ImmSetCandidateWindow(nint context, ref CandidateForm form);
+
+    // COMPOSITIONFORM: the style, the current position and the area (unused with CFS_POINT).
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CompositionForm
+    {
+        public int Style;
+        public int X;
+        public int Y;
+        public int AreaLeft;
+        public int AreaTop;
+        public int AreaRight;
+        public int AreaBottom;
+    }
+
+    // CANDIDATEFORM: the candidate list's index (0), the style, the current position and the area to keep free (CFS_EXCLUDE).
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CandidateForm
+    {
+        public int Index;
+        public int Style;
+        public int X;
+        public int Y;
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
     }
 
     /// <summary>The bitmap of the last frame (null before the first one).</summary>
@@ -148,14 +264,28 @@ internal sealed class PageSurface : FrameworkElement
     }
 
     /// <summary>
-    /// Committed text (typing, and the result of an IME composition) goes to the page's focused text field. While the IME
-    /// composes, WPF raises TextInputStart and TextInputUpdate and shows the composition in the input method's window; the
-    /// host messages carry only committed text, so those stay here.
+    /// Committed text goes to the page's focused text field (#1384): typed text as such; while the IME composes (WPF raised
+    /// TextInputStart and TextInputUpdate, sent as the composition), the result commits the composition, and an empty result
+    /// cancels it.
     /// </summary>
     protected override void OnTextInput(TextCompositionEventArgs e)
     {
         base.OnTextInput(e);
-        if (!string.IsNullOrEmpty(e.Text))
+        if (_composing)
+        {
+            _composing = false;
+            if (string.IsNullOrEmpty(e.Text))
+            {
+                _core.CancelComposition();
+            }
+            else
+            {
+                _core.CommitComposition(e.Text);
+            }
+
+            e.Handled = true;
+        }
+        else if (!string.IsNullOrEmpty(e.Text))
         {
             _core.SendText(e.Text);
             e.Handled = true;
