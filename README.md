@@ -202,6 +202,8 @@ Speedometer 3.1 ([tests/data/speedometer](tests/data/speedometer), 2026-12-06, a
 
 A fixed list of real websites ([tests/real-sites.txt](tests/real-sites.txt): Wikipedia, GitHub, Microsoft Learn, heise, ORF, the WordPress news blog, Hacker News, Reddit and the QSP sites) is rendered in ManagedWebEngine and in Playwright's Chromium at 1280×800, side by side: load status and time, console and script errors, failed requests and web fonts, and a rough pixel similarity. The nightly workflow runs it with `tests/run-autotest.sh --real-sites`; the report is `real-sites/summary.md` in its artifact.
 
+A second list, [tests/bot-checks.txt](tests/bot-checks.txt), holds the bot checks and sign-in pages of everyday use (Cloudflare Turnstile and its managed challenge, reCAPTCHA v2, hCaptcha, the Google, Microsoft and GitHub sign-in pages). The same tool runs it locally only, not in the nightly workflow or CI, with `--firefox-mask` each site also in the engine with the Firefox identity: `dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- tests/bot-checks.txt artifacts/bot-checks --firefox-mask --settle-seconds 8`. Which of them pass in the engine and why the others fail: [docs/investigations/bot-checks.md](docs/investigations/bot-checks.md) (#1389).
+
 ## Roadmap
 
 Not done yet, from [browser-engine-plan.md](browser-engine-plan.md) and the open epics:
