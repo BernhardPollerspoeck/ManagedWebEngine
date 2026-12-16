@@ -15,7 +15,8 @@ public static class IpcSerializer
     private static readonly Type[] HostMessageTypes =
     [
         typeof(CreatePage), typeof(DeclineNewWindow), typeof(SetProxy), typeof(ClosePage), typeof(Navigate), typeof(Reload), typeof(Stop), typeof(Resize),
-        typeof(PointerInput), typeof(WheelInput), typeof(KeyInput), typeof(TextInput), typeof(PasteText), typeof(ScrollTo), typeof(PopState), typeof(SetHistoryLength),
+        typeof(PointerInput), typeof(WheelInput), typeof(KeyInput), typeof(TextInput), typeof(PasteText), typeof(CompositionUpdate), typeof(CompositionCommit),
+        typeof(CompositionCancel), typeof(ScrollTo), typeof(PopState), typeof(SetHistoryLength),
         typeof(GetPageText), typeof(FrameAck), typeof(SerializeDocument), typeof(PrintToPdf), typeof(GetAccessibilityTree),
         typeof(PerformAccessibilityAction), typeof(SelectOptions), typeof(FilesChosen), typeof(SetInspectorEnabled), typeof(GetDomChildren), typeof(GetNodeStyles),
         typeof(GetBoxModel), typeof(HighlightNode), typeof(ClearHighlight), typeof(SetInspectMode), typeof(RemoteFrameStateChanged), typeof(Heartbeat),
@@ -33,11 +34,11 @@ public static class IpcSerializer
     [
         typeof(PageCreated), typeof(NavigationStarted), typeof(NavigationCommitted), typeof(NavigationFailed), typeof(LoadStateChanged),
         typeof(TitleChanged), typeof(FaviconChanged), typeof(FrameReady), typeof(DocumentSizeChanged), typeof(ScrollPositionChanged), typeof(CursorChanged),
-        typeof(LinkClicked), typeof(NewWindowRequested), typeof(WindowCloseRequested), typeof(FormSubmitted), typeof(NavigationRequested), typeof(HistoryEntryChanged), typeof(HistoryTraversalRequested), typeof(PageText), typeof(DocumentSerialized), typeof(CopyToClipboard), typeof(AccessibilityTree),
+        typeof(LinkClicked), typeof(NewWindowRequested), typeof(WindowCloseRequested), typeof(FormSubmitted), typeof(NavigationRequested), typeof(HistoryEntryChanged), typeof(HistoryTraversalRequested), typeof(PageText), typeof(DocumentSerialized), typeof(CopyToClipboard), typeof(TextInputCaret), typeof(AccessibilityTree),
         typeof(AccessibilityTreeChanged), typeof(OptionsSelected), typeof(FilePickerRequested), typeof(EngineFault), typeof(ConsoleMessage), typeof(DomChildren), typeof(DomChildrenChanged),
         typeof(DomNodeChanged), typeof(DomDocumentReplaced), typeof(NodeStyles), typeof(NodeBoxModel), typeof(NodeInspected),
         typeof(PageCrashed), typeof(RemoteFrameChanged), typeof(RemoteFrameRemoved), typeof(RemoteFramePointer), typeof(RemoteFrameWheel),
-        typeof(RemoteFrameKey), typeof(RemoteFrameText), typeof(HeartbeatReply), typeof(SandboxProbeResult), typeof(SandboxProbeReply),
+        typeof(RemoteFrameKey), typeof(RemoteFrameText), typeof(RemoteFrameComposition), typeof(HeartbeatReply), typeof(SandboxProbeResult), typeof(SandboxProbeReply),
         typeof(ScriptEvaluated), typeof(RemoteProperties), typeof(UnsafeUrlContinueRequested), typeof(CertificateErrorContinueRequested), typeof(UnsafeUrlBackRequested),
         typeof(UserAgentMaskRequested), typeof(UserAgentMaskActive), typeof(UserAgentMaskEnded),
         typeof(NetworkRequestStarted), typeof(NetworkResponseReceived), typeof(NetworkRequestFinished), typeof(NetworkRequestFailed),
@@ -114,6 +115,9 @@ public static class IpcSerializer
 [JsonSerializable(typeof(KeyInput))]
 [JsonSerializable(typeof(TextInput))]
 [JsonSerializable(typeof(PasteText))]
+[JsonSerializable(typeof(CompositionUpdate))]
+[JsonSerializable(typeof(CompositionCommit))]
+[JsonSerializable(typeof(CompositionCancel))]
 [JsonSerializable(typeof(ScrollTo))]
 [JsonSerializable(typeof(PopState))]
 [JsonSerializable(typeof(SetHistoryLength))]
@@ -220,6 +224,7 @@ public static class IpcSerializer
 [JsonSerializable(typeof(PerformanceMetricsReported))]
 [JsonSerializable(typeof(RemoteProperties))]
 [JsonSerializable(typeof(CopyToClipboard))]
+[JsonSerializable(typeof(TextInputCaret))]
 [JsonSerializable(typeof(ContextMenuRequested))]
 [JsonSerializable(typeof(AccessibilityTree))]
 [JsonSerializable(typeof(AccessibilityTreeChanged))]
@@ -241,6 +246,7 @@ public static class IpcSerializer
 [JsonSerializable(typeof(RemoteFrameWheel))]
 [JsonSerializable(typeof(RemoteFrameKey))]
 [JsonSerializable(typeof(RemoteFrameText))]
+[JsonSerializable(typeof(RemoteFrameComposition))]
 [JsonSerializable(typeof(RemoteFrameStateChanged))]
 [JsonSerializable(typeof(HeartbeatReply))]
 [JsonSerializable(typeof(SandboxProbeResult))]

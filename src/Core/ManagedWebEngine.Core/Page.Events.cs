@@ -202,10 +202,13 @@ internal sealed partial class Page
         }
 
         var down = key.Action == KeyAction.Down;
+        // During an IME composition the keys are the IME's (UI Events 5.7.5): keydown has key "Process" (keyCode 229).
+        var composing = Composing;
         var notCanceled = target.DispatchEvent(new KeyboardEvent(down ? "keydown" : "keyup")
         {
             Bubbles = true, Cancelable = true, Composed = true, IsTrusted = true, View = context.Document?.DefaultView,
-            Key = key.Key, Code = key.Code, Modifiers = ModifiersOf(key.Modifiers), Repeat = key.Repeat,
+            Key = composing && down ? "Process" : key.Key, Code = key.Code, Modifiers = ModifiersOf(key.Modifiers), Repeat = key.Repeat,
+            IsComposing = composing,
         });
         _suppressText = down && !notCanceled;
         return notCanceled;

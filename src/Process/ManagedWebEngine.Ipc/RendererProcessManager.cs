@@ -397,7 +397,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                         }
 
                         continue;
-                    case RemoteFramePointer or RemoteFrameWheel or RemoteFrameKey or RemoteFrameText:
+                    case RemoteFramePointer or RemoteFrameWheel or RemoteFrameKey or RemoteFrameText or RemoteFrameComposition:
                         FrameInput(page, message);
                         continue;
                     case FrameReady frame when page.Composited || page.Owner is not null || page.Frames.Count > 0:
@@ -558,6 +558,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
             RemoteFrameWheel w => w.Frame,
             RemoteFrameKey k => k.Frame,
             RemoteFrameText t => t.Frame,
+            RemoteFrameComposition c => c.Frame,
             _ => throw new ArgumentException($"{message.GetType().Name} is no frame input.", nameof(message)),
         };
         if (!page.Frames.TryGetValue(frame, out var target))
@@ -573,6 +574,9 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
             RemoteFrameKey k => new KeyInput(id, k.Action, k.Key, k.Code, k.Modifiers, k.Repeat, k.TimestampMs),
             RemoteFrameText { Paste: true } t => new PasteText(id, t.Text),
             RemoteFrameText t => new TextInput(id, t.Text),
+            RemoteFrameComposition { Action: CompositionAction.Update } c => new CompositionUpdate(id, c.Text, c.SelectionStart, c.SelectionEnd),
+            RemoteFrameComposition { Action: CompositionAction.Commit } c => new CompositionCommit(id, c.Text),
+            RemoteFrameComposition => new CompositionCancel(id),
             _ => throw new ArgumentException($"{message.GetType().Name} is no frame input.", nameof(message)),
         });
     }
