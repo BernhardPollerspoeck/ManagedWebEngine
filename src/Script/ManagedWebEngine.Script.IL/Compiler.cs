@@ -1,0 +1,1182 @@
+using System.Linq.Expressions;
+using System.Reflection;
+using ManagedWebEngine.Script.Parser;
+using E = System.Linq.Expressions.Expression;
+using JsExpression = ManagedWebEngine.Script.Parser.Expression;
+using MemberExpression = ManagedWebEngine.Script.Parser.MemberExpression;
+using UnaryExpression = ManagedWebEngine.Script.Parser.UnaryExpression;
+using BinaryExpression = ManagedWebEngine.Script.Parser.BinaryExpression;
+using ConditionalExpression = ManagedWebEngine.Script.Parser.ConditionalExpression;
+using NewExpression = ManagedWebEngine.Script.Parser.NewExpression;
+
+namespace ManagedWebEngine.Script.IL;
+
+/// <summary>Syntax the skeleton does not compile yet: reported as a SyntaxError "... is not supported yet".</summary>
+internal sealed class NotSupportedSyntaxException(string what) : Exception($"{what} is not supported yet");
+
+/// <summary>A compile-time scope: the slots of a runtime <see cref="Env"/> (or the global scope, which has none).</summary>
+internal sealed class CompileScope(CompileScope? parent, FunctionContext? function)
+{
+    public CompileScope? Parent { get; } = parent;
+
+    public FunctionContext? Function { get; } = function;
+
+    public Dictionary<string, (int Index, bool Lexical, bool Const)> Names { get; } = new(StringComparer.Ordinal);
+
+    public ParameterExpression? EnvVar { get; set; }
+
+    public int Add(string name, bool lexical, bool isConst)
+    {
+        if (Names.TryGetValue(name, out var existing))
+        {
+            return existing.Index;
+        }
+
+        var index = Names.Count;
+        Names[name] = (index, lexical, isConst);
+        return index;
+    }
+}
+
+/// <summary>The function being compiled: its parameters and the jump targets of its statements.</summary>
+internal sealed class FunctionContext(bool strict)
+{
+    public bool Strict { get; } = strict;
+
+    public ParameterExpression Callee { get; } = E.Parameter(typeof(ScriptFunctionObject), "callee");
+
+    public ParameterExpression This { get; } = E.Parameter(typeof(object), "thisValue");
+
+    public ParameterExpression Arguments { get; } = E.Parameter(typeof(object[]), "arguments");
+
+    public LabelTarget Return { get; } = E.Label(typeof(object), "return");
+
+    public List<JumpEntry> Jumps { get; } = [];
+
+    public List<ParameterExpression> Locals { get; } = [];
+}
+
+internal sealed record JumpEntry(IReadOnlyList<string> Labels, LabelTarget Break, LabelTarget? Continue, bool Breakable);
+
+/// <summary>
+/// The compiler: the own parser's AST to expression trees, which the runtime compiles to IL in collectible dynamic
+/// methods. Each script is compiled at once; each function on its first call.
+/// </summary>
+internal sealed class Compiler
+{
+    private readonly FunctionContext _fn;
+    private CompileScope _scope;
+    private IReadOnlyList<string> _pendingLabels = [];
+
+    private Compiler(FunctionContext fn, CompileScope scope)
+    {
+        _fn = fn;
+        _scope = scope;
+    }
+
+    private static MethodInfo Op(string name) => typeof(Operations).GetMethod(name, BindingFlags.Public | BindingFlags.Static)
+        ?? throw new MissingMethodException(nameof(Operations), name);
+
+    private static MethodInfo Rt(string name) => typeof(Runtime).GetMethod(name, BindingFlags.Public | BindingFlags.Static)
+        ?? throw new MissingMethodException(nameof(Runtime), name);
+
+    private static readonly ConstantExpression UndefinedConstant = E.Constant(Undefined.Value, typeof(object));
+    private static readonly FieldInfo SlotsField = typeof(Env).GetField(nameof(Env.Slots))!;
+    private static readonly FieldInfo ParentField = typeof(Env).GetField(nameof(Env.Parent))!;
+
+    private static E Box(E value) => value.Type == typeof(object) ? value : E.Convert(value, typeof(object));
+
+    // ----- Entry points -----
+
+    /// <summary>Compiles a script: the global declarations, then its statements.</summary>
+    public static FunctionCode CompileProgram(Parser.Program program)
+    {
+        var fn = new FunctionContext(program.Strict);
+        var global = new CompileScope(null, null);
+        var scope = new CompileScope(global, fn);
+        scope.Add("%this", false, false);
+        var compiler = new Compiler(fn, scope);
+        var env = E.Variable(typeof(Env), "scriptEnv");
+        scope.EnvVar = env;
+        var body = new List<E>
+        {
+            E.Assign(env, E.New(typeof(Env).GetConstructor([typeof(Env), typeof(int)])!, E.Constant(null, typeof(Env)), E.Constant(1))),
+            E.Assign(E.ArrayAccess(E.Field(env, SlotsField), E.Constant(0)), fn.This),
+        };
+        var lexical = program.Scope.Declarations.Where(d => d.Lexical).Select(d => d.Name).ToArray();
+        var constants = program.Scope.Declarations.Where(d => d.Lexical && d.Kind == DeclarationKind.Const).Select(d => d.Name).ToArray();
+        var vars = program.Scope.VarNames.ToArray();
+        body.Add(E.Call(Rt(nameof(Runtime.DeclareGlobals)), E.Constant(lexical), E.Constant(constants), E.Constant(vars)));
+        foreach (var function in program.Body.OfType<FunctionDeclaration>())
+        {
+            body.Add(E.Call(Rt(nameof(Runtime.DeclareGlobalFunction)), E.Constant(function.Id!.Name), compiler.MakeFunction(function, function.Id.Name)));
+        }
+
+        foreach (var statement in program.Body)
+        {
+            body.Add(compiler.Statement(statement));
+        }
+
+        body.Add(E.Label(fn.Return, UndefinedConstant));
+        var block = E.Block(typeof(object), [env, .. fn.Locals], body);
+        return E.Lambda<FunctionCode>(block, "script", [fn.Callee, fn.This, fn.Arguments]).Compile();
+    }
+
+    /// <summary>Compiles a function's body (lazily, on its first call).</summary>
+    public static FunctionCode CompileFunction(FunctionTemplate template, CompileScope? outer)
+    {
+        var node = template.Node;
+        var fn = new FunctionContext(node.Strict);
+        var scope = new CompileScope(outer, fn);
+        var compiler = new Compiler(fn, scope);
+        var env = E.Variable(typeof(Env), "functionEnv");
+        scope.EnvVar = env;
+        if (template.Kind != FunctionKind.Arrow)
+        {
+            scope.Add("%this", false, false);
+        }
+
+        var parameters = new List<(string Name, JsExpression? Default)>();
+        foreach (var parameter in node.Params)
+        {
+            switch (parameter)
+            {
+                case Identifier id:
+                    parameters.Add((id.Name, null));
+                    break;
+                case AssignmentPattern { Left: Identifier id } withDefault:
+                    parameters.Add((id.Name, withDefault.Right));
+                    break;
+                default:
+                    throw new NotSupportedSyntaxException(parameter is RestElement ? "A rest parameter" : "A destructuring parameter");
+            }
+        }
+
+        foreach (var (name, _) in parameters)
+        {
+            scope.Add(name, false, false);
+        }
+
+        var usesArguments = template.Kind != FunctionKind.Arrow && node.Scope.UsesArguments && parameters.All(p => p.Name != "arguments");
+        if (usesArguments)
+        {
+            scope.Add("arguments", false, false);
+        }
+
+        foreach (var name in node.Scope.VarNames)
+        {
+            scope.Add(name, false, false);
+        }
+
+        foreach (var declaration in node.Scope.Declarations.Where(d => d.Lexical))
+        {
+            scope.Add(declaration.Name, true, declaration.Kind == DeclarationKind.Const);
+        }
+
+        if (node.Id is { } ownName && node is FunctionExpression && !scope.Names.ContainsKey(ownName.Name))
+        {
+            scope.Add(ownName.Name, false, true);
+        }
+
+        var body = new List<E>();
+        var slots = E.Field(env, SlotsField);
+        // The slot count is known only after the body is compiled (catch and block scopes add none here).
+        var bodyStatements = new List<E>();
+        if (node.IsExpressionBody)
+        {
+            bodyStatements.Add(E.Return(fn.Return, compiler.Expr((JsExpression)node.Body)));
+        }
+        else
+        {
+            var statements = ((FunctionBody)node.Body).Body;
+            foreach (var function in statements.OfType<FunctionDeclaration>())
+            {
+                bodyStatements.Add(compiler.Assign(scope, function.Id!.Name, compiler.MakeFunction(function, function.Id.Name)));
+            }
+
+            foreach (var statement in statements)
+            {
+                bodyStatements.Add(compiler.Statement(statement));
+            }
+        }
+
+        body.Add(E.Assign(env, E.New(typeof(Env).GetConstructor([typeof(Env), typeof(int)])!, E.Field(fn.Callee, nameof(ScriptFunctionObject.Closure)), E.Constant(scope.Names.Count))));
+        foreach (var (name, (index, lexical, _)) in scope.Names)
+        {
+            body.Add(E.Assign(E.ArrayAccess(slots, E.Constant(index)), E.Constant(lexical ? Hole.Value : Undefined.Value, typeof(object))));
+        }
+
+        if (scope.Names.TryGetValue("%this", out var thisSlot))
+        {
+            body.Add(E.Assign(E.ArrayAccess(slots, E.Constant(thisSlot.Index)), fn.This));
+        }
+
+        if (node.Id is { } selfName && node is FunctionExpression && scope.Names.TryGetValue(selfName.Name, out var self) && self.Const)
+        {
+            body.Add(E.Assign(E.ArrayAccess(slots, E.Constant(self.Index)), fn.Callee));
+        }
+
+        for (var i = 0; i < parameters.Count; i++)
+        {
+            var (name, defaultValue) = parameters[i];
+            var target = E.ArrayAccess(slots, E.Constant(scope.Names[name].Index));
+            E argument = E.Call(Op(nameof(Operations.Arg)), fn.Arguments, E.Constant(i));
+            if (defaultValue is not null)
+            {
+                var temp = E.Variable(typeof(object), "argument");
+                argument = E.Block(typeof(object), [temp], E.Assign(temp, argument),
+                    E.Condition(E.TypeIs(temp, typeof(Undefined)), compiler.Expr(defaultValue), temp));
+            }
+
+            body.Add(E.Assign(target, argument));
+        }
+
+        if (usesArguments)
+        {
+            body.Add(E.Assign(E.ArrayAccess(slots, E.Constant(scope.Names["arguments"].Index)),
+                E.Call(Rt(nameof(Runtime.CreateArguments)), fn.Callee, fn.Arguments)));
+        }
+
+        body.AddRange(bodyStatements);
+        body.Add(E.Label(fn.Return, UndefinedConstant));
+        var block = E.Block(typeof(object), [env, .. fn.Locals], body);
+        return E.Lambda<FunctionCode>(block, template.Name.Length > 0 ? template.Name : "anonymous", [fn.Callee, fn.This, fn.Arguments]).Compile();
+    }
+
+    // ----- Scopes and variables -----
+
+    private E CurrentEnv()
+    {
+        for (var s = _scope; s is not null; s = s.Parent)
+        {
+            if (s.Function == _fn && s.EnvVar is not null)
+            {
+                return s.EnvVar;
+            }
+        }
+
+        return E.Constant(null, typeof(Env));
+    }
+
+    /// <summary>The slot of a name, or null for a global.</summary>
+    private (E Slot, bool Lexical, bool Const)? Resolve(string name)
+    {
+        E? outerEnv = null;
+        for (var s = _scope; s is not null; s = s.Parent)
+        {
+            if (s.EnvVar is null && s.Function is not null)
+            {
+                continue;
+            }
+
+            if (s.Function is null)
+            {
+                return null;
+            }
+
+            E envExpression;
+            if (s.Function == _fn)
+            {
+                envExpression = s.EnvVar!;
+            }
+            else
+            {
+                outerEnv = outerEnv is null ? E.Field(fn_FunctionEnv(), ParentField) : E.Field(outerEnv, ParentField);
+                envExpression = outerEnv;
+            }
+
+            if (s.Names.TryGetValue(name, out var entry))
+            {
+                return (E.ArrayAccess(E.Field(envExpression, SlotsField), E.Constant(entry.Index)), entry.Lexical, entry.Const);
+            }
+        }
+
+        return null;
+    }
+
+    private E fn_FunctionEnv()
+    {
+        CompileScope? last = null;
+        for (var s = _scope; s is not null && s.Function == _fn; s = s.Parent)
+        {
+            if (s.EnvVar is not null)
+            {
+                last = s;
+            }
+        }
+
+        return last!.EnvVar!;
+    }
+
+    private E ReadName(string name)
+    {
+        if (Resolve(name) is { } local)
+        {
+            return local.Lexical ? E.Call(Rt(nameof(Runtime.CheckInitialized)), local.Slot, E.Constant(name)) : local.Slot;
+        }
+
+        return E.Call(Rt(nameof(Runtime.GetGlobal)), E.Constant(name));
+    }
+
+    private E Assign(CompileScope scope, string name, E value) =>
+        E.Assign(E.ArrayAccess(E.Field(scope.EnvVar!, SlotsField), E.Constant(scope.Names[name].Index)), value);
+
+    private E WriteName(string name, E value, bool initialize = false)
+    {
+        if (Resolve(name) is { } local)
+        {
+            if (initialize)
+            {
+                return E.Assign(local.Slot, value);
+            }
+
+            if (local.Const)
+            {
+                return E.Block(typeof(object), value, E.Call(Rt(nameof(Runtime.ThrowConstAssignment)), local.Slot, E.Constant(name)));
+            }
+
+            if (local.Lexical)
+            {
+                var temp = E.Variable(typeof(object), "value");
+                return E.Block(typeof(object), [temp], E.Assign(temp, value),
+                    E.Call(Rt(nameof(Runtime.CheckInitialized)), local.Slot, E.Constant(name)), E.Assign(local.Slot, temp));
+            }
+
+            return E.Assign(local.Slot, value);
+        }
+
+        return initialize
+            ? E.Call(Rt(nameof(Runtime.InitializeGlobal)), E.Constant(name), value)
+            : E.Call(Rt(nameof(Runtime.SetGlobal)), E.Constant(name), value, E.Constant(_fn.Strict));
+    }
+
+    /// <summary>Opens a block scope with the given lexical names; returns null when it declares nothing.</summary>
+    private CompileScope? OpenScope(ScopeInfo? info)
+    {
+        if (info is null || !info.Declarations.Any())
+        {
+            return null;
+        }
+
+        var scope = new CompileScope(_scope, _fn);
+        foreach (var declaration in info.Declarations)
+        {
+            scope.Add(declaration.Name, declaration.Lexical, declaration.Kind == DeclarationKind.Const);
+        }
+
+        scope.EnvVar = E.Variable(typeof(Env), "blockEnv");
+        _fn.Locals.Add(scope.EnvVar);
+        _scope = scope;
+        return scope;
+    }
+
+    private E EnterScope(CompileScope scope)
+    {
+        var list = new List<E>
+        {
+            E.Assign(scope.EnvVar!, E.New(typeof(Env).GetConstructor([typeof(Env), typeof(int)])!, ParentEnvOf(scope), E.Constant(scope.Names.Count))),
+        };
+        foreach (var (_, (index, lexical, _)) in scope.Names)
+        {
+            list.Add(E.Assign(E.ArrayAccess(E.Field(scope.EnvVar!, SlotsField), E.Constant(index)),
+                E.Constant(lexical ? Hole.Value : Undefined.Value, typeof(object))));
+        }
+
+        return E.Block(list);
+    }
+
+    private E ParentEnvOf(CompileScope scope)
+    {
+        for (var s = scope.Parent; s is not null && s.Function == _fn; s = s.Parent)
+        {
+            if (s.EnvVar is not null)
+            {
+                return s.EnvVar;
+            }
+        }
+
+        return E.Constant(null, typeof(Env));
+    }
+
+    // ----- Functions -----
+
+    private E MakeFunction(IFunction node, string name)
+    {
+        if (node.Generator)
+        {
+            throw new NotSupportedSyntaxException("A generator function");
+        }
+
+        if (node.Async)
+        {
+            throw new NotSupportedSyntaxException("An async function");
+        }
+
+        var kind = node is ArrowFunctionExpression ? FunctionKind.Arrow : FunctionKind.Normal;
+        return MakeFunction(node, name, kind);
+    }
+
+    private E MakeFunction(IFunction node, string name, FunctionKind kind)
+    {
+        if (node.Generator || node.Async)
+        {
+            throw new NotSupportedSyntaxException(node.Generator ? "A generator function" : "An async function");
+        }
+
+        var template = new FunctionTemplate(node, _scope, kind, node.Id?.Name ?? name);
+        return E.Call(Rt(nameof(Runtime.MakeFunction)), E.Constant(template), CurrentEnv());
+    }
+
+    // ----- Statements -----
+
+    private E Statement(Statement statement)
+    {
+        var labels = _pendingLabels;
+        _pendingLabels = [];
+        switch (statement)
+        {
+            case ExpressionStatement expression:
+                return E.Block(typeof(void), Expr(expression.Expression));
+            case BlockStatement block:
+                return Block(block.Body, block.Scope, labels);
+            case EmptyStatement or DebuggerStatement:
+                return E.Empty();
+            case FunctionDeclaration:
+                return E.Empty(); // hoisted to the start of its scope
+            case VariableDeclaration declaration:
+                return VariableDeclaration(declaration);
+            case ReturnStatement ret:
+                return E.Return(_fn.Return, ret.Argument is null ? UndefinedConstant : Expr(ret.Argument));
+            case IfStatement ifStatement:
+                return E.IfThenElse(Test(ifStatement.Test), Statement(ifStatement.Consequent),
+                    ifStatement.Alternate is null ? E.Empty() : Statement(ifStatement.Alternate));
+            case ThrowStatement throwStatement:
+                return E.Throw(E.New(typeof(JsThrow).GetConstructor([typeof(object)])!, Expr(throwStatement.Argument)));
+            case LabeledStatement labeled:
+                return Labeled(labeled, labels);
+            case BreakStatement breakStatement:
+                return E.Break(FindJump(breakStatement.Label?.Name, isContinue: false).Break);
+            case ContinueStatement continueStatement:
+                return E.Continue(FindJump(continueStatement.Label?.Name, isContinue: true).Continue!);
+            case WhileStatement loop:
+                return Loop(labels, null, loop.Test, null, loop.Body, testFirst: true);
+            case DoWhileStatement loop:
+                return Loop(labels, null, loop.Test, null, loop.Body, testFirst: false);
+            case ForStatement loop:
+                return For(loop, labels);
+            case ForInStatement loop:
+                return ForIn(loop, labels);
+            case SwitchStatement switchStatement:
+                return Switch(switchStatement, labels);
+            case TryStatement tryStatement:
+                return Try(tryStatement);
+            case ForOfStatement:
+                throw new NotSupportedSyntaxException("for-of");
+            case WithStatement:
+                throw new NotSupportedSyntaxException("The with statement");
+            case ClassDeclaration:
+                throw new NotSupportedSyntaxException("A class");
+            default:
+                throw new NotSupportedSyntaxException(statement.GetType().Name);
+        }
+    }
+
+    private E Block(IReadOnlyList<Statement> statements, ScopeInfo? info, IReadOnlyList<string> labels)
+    {
+        var outer = _scope;
+        var scope = OpenScope(info);
+        try
+        {
+            var list = new List<E>();
+            if (scope is not null)
+            {
+                list.Add(EnterScope(scope));
+                foreach (var function in statements.OfType<FunctionDeclaration>())
+                {
+                    list.Add(WriteName(function.Id!.Name, MakeFunction(function, function.Id.Name), initialize: true));
+                }
+            }
+
+            JumpEntry? entry = null;
+            if (labels.Count > 0)
+            {
+                entry = new JumpEntry(labels, E.Label("labelEnd"), null, false);
+                _fn.Jumps.Add(entry);
+            }
+
+            foreach (var statement in statements)
+            {
+                list.Add(Statement(statement));
+            }
+
+            if (entry is not null)
+            {
+                _fn.Jumps.Remove(entry);
+                list.Add(E.Label(entry.Break));
+            }
+
+            list.Add(E.Empty());
+            return E.Block(typeof(void), list);
+        }
+        finally
+        {
+            _scope = outer;
+        }
+    }
+
+    private E Labeled(LabeledStatement labeled, IReadOnlyList<string> labels)
+    {
+        var all = labels.Append(labeled.Label.Name).ToList();
+        if (labeled.Body is WhileStatement or DoWhileStatement or ForStatement or ForInStatement or ForOfStatement or LabeledStatement)
+        {
+            _pendingLabels = all;
+            return Statement(labeled.Body);
+        }
+
+        if (labeled.Body is BlockStatement block)
+        {
+            return Block(block.Body, block.Scope, all);
+        }
+
+        var entry = new JumpEntry(all, E.Label("labelEnd"), null, false);
+        _fn.Jumps.Add(entry);
+        var body = Statement(labeled.Body);
+        _fn.Jumps.Remove(entry);
+        return E.Block(typeof(void), body, E.Label(entry.Break));
+    }
+
+    private JumpEntry FindJump(string? label, bool isContinue)
+    {
+        for (var i = _fn.Jumps.Count - 1; i >= 0; i--)
+        {
+            var entry = _fn.Jumps[i];
+            if (label is null ? (isContinue ? entry.Continue is not null : entry.Breakable) : entry.Labels.Contains(label)
+                && (!isContinue || entry.Continue is not null))
+            {
+                return entry;
+            }
+        }
+
+        throw new NotSupportedSyntaxException($"A jump to label '{label}'");
+    }
+
+    private E Loop(IReadOnlyList<string> labels, E? setup, JsExpression? test, JsExpression? update, Statement body, bool testFirst,
+        Func<E>? perIteration = null)
+    {
+        var entry = new JumpEntry(labels, E.Label("break"), E.Label("continue"), true);
+        _fn.Jumps.Add(entry);
+        var bodyExpression = Statement(body);
+        _fn.Jumps.Remove(entry);
+        var top = E.Label("top");
+        var list = new List<E>();
+        if (setup is not null)
+        {
+            list.Add(setup);
+        }
+
+        var check = test is null ? (E)E.Empty() : E.IfThen(E.Not(Test(test)), E.Break(entry.Break));
+        list.Add(E.Label(top));
+        if (testFirst)
+        {
+            list.Add(check);
+        }
+
+        list.Add(bodyExpression);
+        list.Add(E.Label(entry.Continue!));
+        list.Add(E.Call(Rt(nameof(Runtime.Tick))));
+        if (perIteration is not null)
+        {
+            list.Add(perIteration());
+        }
+
+        if (update is not null)
+        {
+            list.Add(E.Block(typeof(void), Expr(update)));
+        }
+
+        if (!testFirst)
+        {
+            list.Add(check);
+        }
+
+        list.Add(E.Goto(top));
+        list.Add(E.Label(entry.Break));
+        return E.Block(typeof(void), list);
+    }
+
+    private E For(ForStatement loop, IReadOnlyList<string> labels)
+    {
+        var outer = _scope;
+        var scope = OpenScope(loop.Scope);
+        try
+        {
+            var setup = new List<E>();
+            if (scope is not null)
+            {
+                setup.Add(EnterScope(scope));
+            }
+
+            switch (loop.Init)
+            {
+                case VariableDeclaration declaration:
+                    setup.Add(VariableDeclaration(declaration));
+                    break;
+                case JsExpression expression:
+                    setup.Add(E.Block(typeof(void), Expr(expression)));
+                    break;
+            }
+
+            setup.Add(E.Empty());
+            Func<E>? copy = scope is null ? null : () => E.Assign(scope.EnvVar!, E.Call(Rt(nameof(Runtime.CopyEnv)), scope.EnvVar!));
+            return Loop(labels, E.Block(typeof(void), setup), loop.Test, loop.Update, loop.Body, testFirst: true, copy);
+        }
+        finally
+        {
+            _scope = outer;
+        }
+    }
+
+    private E ForIn(ForInStatement loop, IReadOnlyList<string> labels)
+    {
+        var keys = E.Variable(typeof(string[]), "keys");
+        var index = E.Variable(typeof(int), "index");
+        var target = E.Variable(typeof(object), "target");
+        _fn.Locals.Add(keys);
+        _fn.Locals.Add(index);
+        _fn.Locals.Add(target);
+        var outer = _scope;
+        var scope = OpenScope(loop.Scope);
+        try
+        {
+            var entry = new JumpEntry(labels, E.Label("break"), E.Label("continue"), true);
+            var setup = new List<E>();
+            if (scope is not null)
+            {
+                setup.Add(EnterScope(scope));
+            }
+
+            setup.Add(E.Assign(target, Expr(loop.Right)));
+            setup.Add(E.Assign(keys, E.Call(Rt(nameof(Runtime.ForInKeys)), target)));
+            setup.Add(E.Assign(index, E.Constant(0)));
+            var key = E.ArrayAccess(keys, index);
+            E assign = loop.Left switch
+            {
+                VariableDeclaration { Declarations: [{ Id: Identifier id }] } declaration =>
+                    WriteName(id.Name, key, initialize: declaration.Kind != VariableKind.Var),
+                Identifier id => WriteName(id.Name, key),
+                MemberExpression member => AssignMember(member, _ => key, "="),
+                _ => throw new NotSupportedSyntaxException("A destructuring for-in target"),
+            };
+            _fn.Jumps.Add(entry);
+            var body = Statement(loop.Body);
+            _fn.Jumps.Remove(entry);
+            var top = E.Label("top");
+            return E.Block(typeof(void),
+                E.Block(typeof(void), setup),
+                E.Label(top),
+                E.IfThen(E.GreaterThanOrEqual(index, E.ArrayLength(keys)), E.Break(entry.Break)),
+                E.IfThen(E.Call(Rt(nameof(Runtime.ForInStillHas)), target, key),
+                    E.Block(typeof(void), scope is null ? E.Empty() : E.Assign(scope.EnvVar!, E.Call(Rt(nameof(Runtime.CopyEnv)), scope.EnvVar!)), assign, body)),
+                E.Label(entry.Continue!),
+                E.Call(Rt(nameof(Runtime.Tick))),
+                E.PostIncrementAssign(index),
+                E.Goto(top),
+                E.Label(entry.Break));
+        }
+        finally
+        {
+            _scope = outer;
+        }
+    }
+
+    private E Switch(SwitchStatement statement, IReadOnlyList<string> labels)
+    {
+        var outer = _scope;
+        var scope = OpenScope(statement.Scope);
+        try
+        {
+            var value = E.Variable(typeof(object), "discriminant");
+            _fn.Locals.Add(value);
+            var entry = new JumpEntry(labels, E.Label("switchEnd"), null, true);
+            var list = new List<E> { E.Assign(value, Expr(statement.Discriminant)) };
+            if (scope is not null)
+            {
+                list.Add(EnterScope(scope));
+                foreach (var function in statement.Cases.SelectMany(c => c.Consequent).OfType<FunctionDeclaration>())
+                {
+                    list.Add(WriteName(function.Id!.Name, MakeFunction(function, function.Id.Name), initialize: true));
+                }
+            }
+
+            var caseLabels = statement.Cases.Select(_ => E.Label("case")).ToArray();
+            LabelTarget? defaultLabel = null;
+            for (var i = 0; i < statement.Cases.Count; i++)
+            {
+                if (statement.Cases[i].Test is { } test)
+                {
+                    list.Add(E.IfThen(E.Call(Op(nameof(Operations.StrictEquals)), value, Expr(test)), E.Goto(caseLabels[i])));
+                }
+                else
+                {
+                    defaultLabel = caseLabels[i];
+                }
+            }
+
+            list.Add(E.Goto(defaultLabel ?? entry.Break));
+            _fn.Jumps.Add(entry);
+            for (var i = 0; i < statement.Cases.Count; i++)
+            {
+                list.Add(E.Label(caseLabels[i]));
+                foreach (var consequent in statement.Cases[i].Consequent)
+                {
+                    list.Add(Statement(consequent));
+                }
+            }
+
+            _fn.Jumps.Remove(entry);
+            list.Add(E.Label(entry.Break));
+            return E.Block(typeof(void), list);
+        }
+        finally
+        {
+            _scope = outer;
+        }
+    }
+
+    private E Try(TryStatement statement)
+    {
+        var block = Statement(statement.Block);
+        CatchBlock? handler = null;
+        if (statement.Handler is { } clause)
+        {
+            var exception = E.Variable(typeof(JsThrow), "exception");
+            var outer = _scope;
+            var scope = OpenScope(clause.Scope);
+            try
+            {
+                var list = new List<E>();
+                if (scope is not null)
+                {
+                    list.Add(EnterScope(scope));
+                }
+
+                switch (clause.Param)
+                {
+                    case null:
+                        break;
+                    case Identifier id:
+                        list.Add(WriteName(id.Name, E.Property(exception, nameof(JsThrow.Value)), initialize: true));
+                        break;
+                    default:
+                        throw new NotSupportedSyntaxException("A destructuring catch parameter");
+                }
+
+                list.Add(Statement(clause.Body));
+                handler = E.Catch(exception, E.Block(typeof(void), list));
+            }
+            finally
+            {
+                _scope = outer;
+            }
+        }
+
+        var finalizer = statement.Finalizer is null ? null : Statement(statement.Finalizer);
+        return handler is null
+            ? E.TryFinally(block, finalizer!)
+            : finalizer is null ? E.TryCatch(block, handler) : E.TryCatchFinally(block, finalizer, handler);
+    }
+
+    private E VariableDeclaration(VariableDeclaration declaration)
+    {
+        var list = new List<E>();
+        foreach (var declarator in declaration.Declarations)
+        {
+            if (declarator.Id is not Identifier id)
+            {
+                throw new NotSupportedSyntaxException("Destructuring");
+            }
+
+            if (declarator.Init is null)
+            {
+                if (declaration.Kind != VariableKind.Var)
+                {
+                    list.Add(WriteName(id.Name, UndefinedConstant, initialize: true));
+                }
+
+                continue;
+            }
+
+            list.Add(WriteName(id.Name, NamedValue(declarator.Init, id.Name), initialize: declaration.Kind != VariableKind.Var));
+        }
+
+        list.Add(E.Empty());
+        return E.Block(typeof(void), list);
+    }
+
+    /// <summary>An anonymous function gets the name of what it is assigned to.</summary>
+    private E NamedValue(JsExpression value, string name) => value switch
+    {
+        FunctionExpression { Id: null } function => MakeFunction(function, name),
+        ArrowFunctionExpression arrow => MakeFunction(arrow, name),
+        ParenthesizedExpression { Expression: FunctionExpression { Id: null } or ArrowFunctionExpression } p => NamedValue(p.Expression, name),
+        _ => Expr(value),
+    };
+
+    // ----- Expressions -----
+
+    private E Test(JsExpression expression) => E.Call(Op(nameof(Operations.ToBoolean)), Expr(expression));
+
+    private E Expr(JsExpression expression)
+    {
+        switch (expression)
+        {
+            case Literal literal:
+                return literal.Kind switch
+                {
+                    LiteralKind.Number => E.Constant(literal.Value, typeof(object)),
+                    LiteralKind.String => E.Constant(literal.Value, typeof(object)),
+                    LiteralKind.Boolean => E.Constant(literal.Value, typeof(object)),
+                    LiteralKind.Null => E.Constant(null, typeof(object)),
+                    LiteralKind.RegExp => throw new NotSupportedSyntaxException("A regular expression"),
+                    _ => throw new NotSupportedSyntaxException("BigInt"),
+                };
+            case Identifier { Name: "undefined" } when Resolve("undefined") is null:
+                return E.Call(Rt(nameof(Runtime.GetGlobal)), E.Constant("undefined"));
+            case Identifier id:
+                return ReadName(id.Name);
+            case ThisExpression:
+                return Resolve("%this") is { } thisSlot ? thisSlot.Slot : _fn.This;
+            case ParenthesizedExpression p:
+                return Expr(p.Expression);
+            case SequenceExpression sequence:
+                return E.Block(typeof(object), sequence.Expressions.Select(Expr));
+            case ConditionalExpression conditional:
+                return E.Condition(Test(conditional.Test), Expr(conditional.Consequent), Expr(conditional.Alternate), typeof(object));
+            case LogicalExpression logical:
+                return Logical(logical.Operator, Expr(logical.Left), () => Expr(logical.Right));
+            case BinaryExpression binary:
+                return Binary(binary.Operator, Expr(binary.Left), Expr(binary.Right));
+            case UnaryExpression unary:
+                return Unary(unary);
+            case UpdateExpression update:
+                return Update(update);
+            case AssignmentExpression assignment:
+                return Assignment(assignment);
+            case MemberExpression member:
+                return Member(member);
+            case CallExpression call:
+                return Call(call);
+            case NewExpression newExpression:
+                return E.Call(Op(nameof(Operations.Construct)), Expr(newExpression.Callee), Arguments(newExpression.Arguments),
+                    E.Constant(Describe(newExpression.Callee)));
+            case FunctionExpression function:
+                return MakeFunction(function, string.Empty);
+            case ArrowFunctionExpression arrow:
+                return MakeFunction(arrow, string.Empty);
+            case ArrayExpression array:
+                return E.Call(Rt(nameof(Runtime.CreateArray)), E.NewArrayInit(typeof(object), array.Elements.Select(e => e switch
+                {
+                    null => E.Constant(Hole.Value, typeof(object)),
+                    SpreadElement => throw new NotSupportedSyntaxException("Spread"),
+                    _ => Expr(e),
+                })));
+            case ObjectExpression obj:
+                return ObjectLiteral(obj);
+            case TemplateLiteral template:
+                {
+                    var parts = new List<E>();
+                    for (var i = 0; i < template.Quasis.Count; i++)
+                    {
+                        parts.Add(E.Constant(template.Quasis[i].Cooked ?? string.Empty, typeof(object)));
+                        if (i < template.Expressions.Count)
+                        {
+                            parts.Add(E.Call(Op(nameof(Operations.ToString)), [Expr(template.Expressions[i])]));
+                        }
+                    }
+
+                    return E.Call(Rt(nameof(Runtime.Concat)), E.NewArrayInit(typeof(object), parts.Select(Box)));
+                }
+
+            case ClassExpression:
+                throw new NotSupportedSyntaxException("A class");
+            case ChainExpression:
+                throw new NotSupportedSyntaxException("Optional chaining");
+            case TaggedTemplateExpression:
+                throw new NotSupportedSyntaxException("A tagged template");
+            case YieldExpression:
+                throw new NotSupportedSyntaxException("yield");
+            case AwaitExpression:
+                throw new NotSupportedSyntaxException("await");
+            case MetaProperty meta:
+                throw new NotSupportedSyntaxException($"{meta.Meta.Name}.{meta.Property.Name}");
+            case ImportExpression:
+                throw new NotSupportedSyntaxException("import()");
+            case SpreadElement:
+                throw new NotSupportedSyntaxException("Spread");
+            case Super:
+                throw new NotSupportedSyntaxException("super");
+            default:
+                throw new NotSupportedSyntaxException(expression.GetType().Name);
+        }
+    }
+
+    private static string Describe(JsExpression expression) => expression switch
+    {
+        Identifier id => id.Name,
+        MemberExpression { Computed: false, Property: Identifier p } m => Describe(m.Object) + "." + p.Name,
+        MemberExpression m => Describe(m.Object) + "[...]",
+        ThisExpression => "this",
+        ParenthesizedExpression p => Describe(p.Expression),
+        _ => "expression",
+    };
+
+    private E Arguments(IReadOnlyList<JsExpression> arguments) =>
+        E.NewArrayInit(typeof(object), arguments.Select(a => a is SpreadElement ? throw new NotSupportedSyntaxException("Spread") : Expr(a)));
+
+    private E Key(MemberExpression member) => member.Computed
+        ? Expr(member.Property)
+        : member.Property is Identifier id ? E.Constant(id.Name, typeof(object)) : throw new NotSupportedSyntaxException("A private name");
+
+    private E Member(MemberExpression member)
+    {
+        if (member.Optional)
+        {
+            throw new NotSupportedSyntaxException("Optional chaining");
+        }
+
+        return !member.Computed && member.Property is Identifier id
+            ? E.Call(Op(nameof(Operations.Get)), Expr(member.Object), E.Constant(id.Name))
+            : E.Call(Op(nameof(Operations.GetIndexed)), Expr(member.Object), Key(member));
+    }
+
+    private E Call(CallExpression call)
+    {
+        if (call.Optional)
+        {
+            throw new NotSupportedSyntaxException("Optional chaining");
+        }
+
+        var callee = call.Callee is ParenthesizedExpression { Expression: MemberExpression inner } ? inner : call.Callee;
+        if (callee is MemberExpression member)
+        {
+            if (member.Object is Super)
+            {
+                throw new NotSupportedSyntaxException("super");
+            }
+
+            return E.Call(Op(nameof(Operations.CallMember)), Expr(member.Object), Key(member), Arguments(call.Arguments), E.Constant(Describe(member)));
+        }
+
+        if (callee is Identifier { Name: "eval" })
+        {
+            throw new NotSupportedSyntaxException("eval");
+        }
+
+        return E.Call(Op(nameof(Operations.Call)), Expr(callee), UndefinedConstant, Arguments(call.Arguments), E.Constant(Describe(callee)));
+    }
+
+    private E ObjectLiteral(ObjectExpression obj)
+    {
+        var target = E.Variable(typeof(JsObject), "object");
+        var list = new List<E> { E.Assign(target, E.Call(Rt(nameof(Runtime.CreateObject)))) };
+        foreach (var node in obj.Properties)
+        {
+            if (node is not Property property)
+            {
+                throw new NotSupportedSyntaxException("Spread in an object literal");
+            }
+
+            var key = property.Computed
+                ? (E)E.Call(Op(nameof(Operations.ToPropertyKey)), Expr(property.Key))
+                : E.Constant(property.Key switch
+                {
+                    Identifier id => id.Name,
+                    Literal { Value: string s } => s,
+                    Literal { Value: double d } => Operations.NumberToString(d),
+                    _ => throw new NotSupportedSyntaxException("This property key"),
+                });
+            var staticName = property.Computed ? string.Empty : (string)((ConstantExpression)key).Value!;
+            switch (property.Kind)
+            {
+                case PropertyKind.Get or PropertyKind.Set:
+                    {
+                        var function = MakeFunction((IFunction)property.Value, (property.Kind == PropertyKind.Get ? "get " : "set ") + staticName, FunctionKind.Method);
+                        list.Add(E.Call(Rt(nameof(Runtime.DefineAccessor)), target, key, function, E.Constant(property.Kind == PropertyKind.Get)));
+                        break;
+                    }
+
+                case PropertyKind.Init when !property.Computed && !property.Shorthand && !property.Method && staticName == "__proto__":
+                    list.Add(E.Call(Rt(nameof(Runtime.SetLiteralPrototype)), target, Expr(property.Value)));
+                    break;
+                default:
+                    {
+                        var value = property.Method
+                            ? MakeFunction((IFunction)property.Value, staticName, FunctionKind.Method)
+                            : property.Computed ? Expr(property.Value) : NamedValue(property.Value, staticName);
+                        list.Add(E.Call(Rt(nameof(Runtime.DefineData)), target, key, value));
+                        break;
+                    }
+            }
+        }
+
+        list.Add(E.Convert(target, typeof(object)));
+        return E.Block(typeof(object), [target], list);
+    }
+
+    private E Logical(string op, E left, Func<E> right)
+    {
+        var temp = E.Variable(typeof(object), "left");
+        E test = op switch
+        {
+            "&&" => E.Not(E.Call(Op(nameof(Operations.ToBoolean)), temp)),
+            "||" => E.Call(Op(nameof(Operations.ToBoolean)), temp),
+            _ => E.Not(E.OrElse(E.TypeIs(temp, typeof(Undefined)), E.Equal(temp, E.Constant(null)))),
+        };
+        return E.Block(typeof(object), [temp], E.Assign(temp, left), E.Condition(test, temp, right(), typeof(object)));
+    }
+
+    private static E Binary(string op, E left, E right) => op switch
+    {
+        "+" => E.Call(Op(nameof(Operations.Add)), left, right),
+        "-" or "*" or "/" or "%" or "**" or "&" or "|" or "^" or "<<" or ">>" or ">>>" =>
+            E.Call(Op(nameof(Operations.Arithmetic)), E.Constant(op), left, right),
+        "<" or ">" or "<=" or ">=" => Box(E.Call(Op(nameof(Operations.Compare)), E.Constant(op), left, right)),
+        "===" => Box(E.Call(Op(nameof(Operations.StrictEquals)), left, right)),
+        "!==" => Box(E.Not(E.Call(Op(nameof(Operations.StrictEquals)), left, right))),
+        "==" => Box(E.Call(Op(nameof(Operations.LooseEquals)), left, right)),
+        "!=" => Box(E.Not(E.Call(Op(nameof(Operations.LooseEquals)), left, right))),
+        "in" => Box(E.Call(Op(nameof(Operations.In)), left, right)),
+        "instanceof" => Box(E.Call(Op(nameof(Operations.InstanceOf)), left, right)),
+        _ => throw new NotSupportedSyntaxException($"The operator {op}"),
+    };
+
+    private E Unary(UnaryExpression unary)
+    {
+        switch (unary.Operator)
+        {
+            case "typeof" when unary.Argument is Identifier id && Resolve(id.Name) is null:
+                return E.Call(Rt(nameof(Runtime.TypeOfGlobal)), E.Constant(id.Name));
+            case "typeof":
+                return E.Call(Op(nameof(Operations.TypeOf)), Expr(unary.Argument));
+            case "delete":
+                return unary.Argument switch
+                {
+                    MemberExpression member => Box(E.Call(Op(nameof(Operations.Delete)), Expr(member.Object), Key(member), E.Constant(_fn.Strict))),
+                    Identifier id when Resolve(id.Name) is null => Box(E.Call(Rt(nameof(Runtime.DeleteGlobal)), E.Constant(id.Name))),
+                    Identifier => E.Constant(false, typeof(object)),
+                    ParenthesizedExpression { Expression: var inner } => Unary(unary with { Argument = inner }),
+                    _ => E.Block(typeof(object), Expr(unary.Argument), E.Constant(true, typeof(object))),
+                };
+            case "void":
+                return E.Block(typeof(object), Expr(unary.Argument), UndefinedConstant);
+            case "!":
+                return Box(E.Not(Test(unary.Argument)));
+            case "-":
+                return E.Call(Op(nameof(Operations.Negate)), Expr(unary.Argument));
+            case "+":
+                return Box(E.Call(Op(nameof(Operations.ToNumber)), Expr(unary.Argument)));
+            case "~":
+                return E.Call(Op(nameof(Operations.BitNot)), Expr(unary.Argument));
+            default:
+                throw new NotSupportedSyntaxException($"The operator {unary.Operator}");
+        }
+    }
+
+    /// <summary>Reads a target, computes the new value from the old one, writes it; the result is what <paramref name="result"/> picks.</summary>
+    private E ReadModifyWrite(JsExpression target, Func<E, E> compute, Func<E, E, E>? result = null)
+    {
+        var old = E.Variable(typeof(object), "old");
+        var updated = E.Variable(typeof(object), "updated");
+        result ??= (_, n) => n;
+        switch (target)
+        {
+            case ParenthesizedExpression p:
+                return ReadModifyWrite(p.Expression, compute, result);
+            case Identifier id:
+                return E.Block(typeof(object), [old, updated], E.Assign(old, ReadName(id.Name)), E.Assign(updated, compute(old)),
+                    WriteName(id.Name, updated), result(old, updated));
+            case MemberExpression member:
+                {
+                    var obj = E.Variable(typeof(object), "target");
+                    var key = E.Variable(typeof(object), "key");
+                    return E.Block(typeof(object), [obj, key, old, updated],
+                        E.Assign(obj, Expr(member.Object)),
+                        E.Assign(key, Key(member)),
+                        E.Assign(old, E.Call(Op(nameof(Operations.GetIndexed)), obj, key)),
+                        E.Assign(updated, compute(old)),
+                        E.Call(Op(nameof(Operations.SetIndexed)), obj, key, updated, E.Constant(_fn.Strict)),
+                        result(old, updated));
+                }
+
+            default:
+                throw new NotSupportedSyntaxException("This assignment target");
+        }
+    }
+
+    private E Update(UpdateExpression update)
+    {
+        var op = update.Operator == "++" ? "+" : "-";
+        var number = E.Variable(typeof(object), "number");
+        return E.Block(typeof(object), [number], ReadModifyWrite(update.Argument,
+            old => E.Block(typeof(object), E.Assign(number, Box(E.Call(Op(nameof(Operations.ToNumber)), old))),
+                op == "+" ? E.Call(Op(nameof(Operations.Add)), number, E.Constant(1.0, typeof(object)))
+                    : E.Call(Op(nameof(Operations.Arithmetic)), E.Constant("-"), number, E.Constant(1.0, typeof(object)))),
+            (_, updated) => update.Prefix ? updated : number));
+    }
+
+    private E AssignMember(MemberExpression member, Func<E, E> value, string op)
+    {
+        var obj = E.Variable(typeof(object), "target");
+        var key = E.Variable(typeof(object), "key");
+        return E.Block(typeof(object), [obj, key], E.Assign(obj, Expr(member.Object)), E.Assign(key, Key(member)),
+            E.Call(Op(nameof(Operations.SetIndexed)), obj, key, value(obj), E.Constant(_fn.Strict)));
+    }
+
+    private E Assignment(AssignmentExpression assignment)
+    {
+        var target = assignment.Left;
+        while (target is ParenthesizedExpression p)
+        {
+            target = p.Expression;
+        }
+
+        if (assignment.Operator == "=")
+        {
+            return target switch
+            {
+                Identifier id => AssignIdentifier(id, NamedValue(assignment.Right, id.Name)),
+                MemberExpression member => AssignMember(member, _ => Expr(assignment.Right), "="),
+                _ => throw new NotSupportedSyntaxException("Destructuring assignment"),
+            };
+        }
+
+        if (assignment.Operator is "&&=" or "||=" or "??=")
+        {
+            var logical = assignment.Operator[..2];
+            return target switch
+            {
+                Identifier id => Logical(logical, ReadName(id.Name), () => AssignIdentifier(id, NamedValue(assignment.Right, id.Name))),
+                MemberExpression member => LogicalMember(member, logical, assignment.Right),
+                _ => throw new NotSupportedSyntaxException("This assignment target"),
+            };
+        }
+
+        var op = assignment.Operator[..^1];
+        return ReadModifyWrite(target, old => Binary(op, old, Expr(assignment.Right)));
+    }
+
+    private E AssignIdentifier(Identifier id, E value)
+    {
+        // Strict code assigning to an undeclared name throws before the value is evaluated only for globals: keep order simple.
+        return WriteName(id.Name, value);
+    }
+
+    private E LogicalMember(MemberExpression member, string op, JsExpression right)
+    {
+        var obj = E.Variable(typeof(object), "target");
+        var key = E.Variable(typeof(object), "key");
+        return E.Block(typeof(object), [obj, key], E.Assign(obj, Expr(member.Object)), E.Assign(key, Key(member)),
+            Logical(op, E.Call(Op(nameof(Operations.GetIndexed)), obj, key),
+                () => E.Call(Op(nameof(Operations.SetIndexed)), obj, key, Expr(right), E.Constant(_fn.Strict))));
+    }
+}

@@ -1,0 +1,629 @@
+using System.Globalization;
+
+namespace ManagedWebEngine.Script.IL;
+
+/// <summary>The runtime operations the compiled code calls: conversions, operators, property access, calls.</summary>
+internal static class Operations
+{
+    /// <summary>The realm whose code runs on this thread (set by the realm for every evaluation and callback).</summary>
+    [ThreadStatic]
+    public static Realm? CurrentRealm;
+
+    private static Realm R => CurrentRealm!;
+
+    public static JsThrow TypeError(string message) => new(R.MakeError("TypeError", message));
+
+    public static JsThrow ReferenceError(string message) => new(R.MakeError("ReferenceError", message));
+
+    // ----- Conversions -----
+
+    public static bool ToBoolean(object value) => value switch
+    {
+        bool b => b,
+        double d => !(d == 0 || double.IsNaN(d)),
+        string s => s.Length > 0,
+        null => false,
+        Undefined => false,
+        _ => true,
+    };
+
+    public static double ToNumber(object value) => value switch
+    {
+        double d => d,
+        bool b => b ? 1 : 0,
+        null => 0,
+        Undefined => double.NaN,
+        string s => StringToNumber(s),
+        JsObject o => ToNumber(ToPrimitive(o, "number")),
+        _ => double.NaN,
+    };
+
+    private static readonly char[] WhiteSpace = "\t\n\v\f\r \u00A0\uFEFF\u2028\u2029\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u202F\u205F\u3000".ToCharArray();
+
+    public static double StringToNumber(string text)
+    {
+        var s = text.Trim(WhiteSpace);
+        if (s.Length == 0)
+        {
+            return 0;
+        }
+
+        if (s.Length > 2 && s[0] == '0' && (s[1] | 0x20) is 'x' or 'o' or 'b')
+        {
+            var radix = (s[1] | 0x20) switch { 'x' => 16, 'o' => 8, _ => 2 };
+            double result = 0;
+            foreach (var c in s[2..])
+            {
+                var digit = char.IsAsciiDigit(c) ? c - '0' : char.IsAsciiLetter(c) ? (c | 0x20) - 'a' + 10 : 99;
+                if (digit >= radix)
+                {
+                    return double.NaN;
+                }
+
+                result = result * radix + digit;
+            }
+
+            return result;
+        }
+
+        switch (s)
+        {
+            case "Infinity" or "+Infinity":
+                return double.PositiveInfinity;
+            case "-Infinity":
+                return double.NegativeInfinity;
+        }
+
+        foreach (var c in s)
+        {
+            if (!(char.IsAsciiDigit(c) || c is '.' or 'e' or 'E' or '+' or '-'))
+            {
+                return double.NaN;
+            }
+        }
+
+        return double.TryParse(s, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent,
+            CultureInfo.InvariantCulture, out var number) ? number : double.NaN;
+    }
+
+    public static string ToString(object? value) => value switch
+    {
+        string s => s,
+        double d => NumberToString(d),
+        bool b => b ? "true" : "false",
+        null => "null",
+        Undefined => "undefined",
+        JsObject o => ToString(ToPrimitive(o, "string")),
+        _ => value.ToString() ?? string.Empty,
+    };
+
+    public static string NumberToString(double d)
+    {
+        if (double.IsNaN(d))
+        {
+            return "NaN";
+        }
+
+        if (d == 0)
+        {
+            return "0";
+        }
+
+        if (double.IsInfinity(d))
+        {
+            return d > 0 ? "Infinity" : "-Infinity";
+        }
+
+        if (d < 0)
+        {
+            return "-" + NumberToString(-d);
+        }
+
+        // The shortest round-trip digits and exponent, then ECMAScript's Number::toString layout.
+        var shortest = d.ToString("R", CultureInfo.InvariantCulture);
+        string digits;
+        int exponent;
+        var ePos = shortest.IndexOf('E');
+        var mantissa = ePos >= 0 ? shortest[..ePos] : shortest;
+        var exp = ePos >= 0 ? int.Parse(shortest[(ePos + 1)..], CultureInfo.InvariantCulture) : 0;
+        var dot = mantissa.IndexOf('.');
+        var intPart = dot >= 0 ? mantissa[..dot] : mantissa;
+        var fracPart = dot >= 0 ? mantissa[(dot + 1)..] : string.Empty;
+        digits = (intPart + fracPart).TrimStart('0');
+        var leadingZeros = (intPart + fracPart).Length - (intPart + fracPart).TrimStart('0').Length;
+        exponent = intPart.Length + exp - leadingZeros; // n: the position of the decimal point
+        digits = digits.TrimEnd('0');
+        var k = digits.Length;
+        var n = exponent;
+        if (k <= n && n <= 21)
+        {
+            return digits + new string('0', n - k);
+        }
+
+        if (0 < n && n <= 21)
+        {
+            return digits[..n] + "." + digits[n..];
+        }
+
+        if (-6 < n && n <= 0)
+        {
+            return "0." + new string('0', -n) + digits;
+        }
+
+        var e = n - 1;
+        var sign = e < 0 ? "-" : "+";
+        return k == 1
+            ? digits + "e" + sign + Math.Abs(e).ToString(CultureInfo.InvariantCulture)
+            : digits[..1] + "." + digits[1..] + "e" + sign + Math.Abs(e).ToString(CultureInfo.InvariantCulture);
+    }
+
+    public static object ToPrimitive(object value, string hint = "default")
+    {
+        if (value is not JsObject o)
+        {
+            return value;
+        }
+
+        string[] order = hint == "string" ? ["toString", "valueOf"] : ["valueOf", "toString"];
+        foreach (var name in order)
+        {
+            if (Get(o, name) is JsFunction method && method.Call(o, []) is var result && result is not JsObject)
+            {
+                return result;
+            }
+        }
+
+        throw TypeError("Cannot convert object to primitive value");
+    }
+
+    public static JsObject ToObject(object value) => value switch
+    {
+        JsObject o => o,
+        null or Undefined => throw TypeError($"Cannot convert {ToString(value)} to object"),
+        _ => new JsObject(PrototypeOfPrimitive(value)) { Internal = value },
+    };
+
+    public static string ToPropertyKey(object value) => value is string s ? s : ToString(ToPrimitive(value, "string"));
+
+    public static int ToInt32(object value) => ToInt32(ToNumber(value));
+
+    public static int ToInt32(double d) => double.IsFinite(d) ? unchecked((int)(long)Math.Truncate(d % 4294967296.0)) : 0;
+
+    public static uint ToUint32(double d) => unchecked((uint)ToInt32(d));
+
+    public static uint ToUint32Length(object value)
+    {
+        var number = ToNumber(value);
+        var length = ToUint32(number);
+        return length == number ? length : throw new JsThrow(R.MakeError("RangeError", "Invalid array length"));
+    }
+
+    public static double ToIntegerOrInfinity(object value)
+    {
+        var d = ToNumber(value);
+        return double.IsNaN(d) ? 0 : Math.Truncate(d);
+    }
+
+    // ----- Property access -----
+
+    public static JsObject? PrototypeOfPrimitive(object value) => value switch
+    {
+        string => R.StringPrototype,
+        double => R.NumberPrototype,
+        bool => R.BooleanPrototype,
+        _ => null,
+    };
+
+    public static PropertySlot? Find(JsObject? obj, string key)
+    {
+        for (var o = obj; o is not null; o = o.Prototype)
+        {
+            if (o.GetOwn(key) is { } slot)
+            {
+                return slot;
+            }
+        }
+
+        return null;
+    }
+
+    public static object Get(object target, string key)
+    {
+        JsObject? start;
+        if (target is JsObject o)
+        {
+            start = o;
+        }
+        else if (target is string s)
+        {
+            if (key == "length")
+            {
+                return (double)s.Length;
+            }
+
+            if (JsObject.IsIndex(key) && int.TryParse(key, CultureInfo.InvariantCulture, out var i) && i < s.Length)
+            {
+                return s[i].ToString();
+            }
+
+            start = R.StringPrototype;
+        }
+        else if (target is null or Undefined)
+        {
+            throw TypeError($"Cannot read properties of {ToString(target)} (reading '{key}')");
+        }
+        else
+        {
+            start = PrototypeOfPrimitive(target);
+        }
+
+        if (Find(start, key) is not { } slot)
+        {
+            return Undefined.Value;
+        }
+
+        return slot.IsAccessor ? slot.Getter is JsFunction getter ? getter.Call(target, []) : Undefined.Value : slot.Value;
+    }
+
+    public static object GetIndexed(object target, object key)
+    {
+        if (target is JsArray array && key is double d && d >= 0 && d < array.Items.Count && d == Math.Floor(d)
+            && array.Items[(int)d] is var item && item is not Hole)
+        {
+            return item;
+        }
+
+        if (target is null or Undefined)
+        {
+            throw TypeError($"Cannot read properties of {ToString(target)} (reading '{ToString(key)}')");
+        }
+
+        return Get(target, ToPropertyKey(key));
+    }
+
+    public static object SetIndexed(object target, object key, object value, bool strict)
+    {
+        if (target is JsArray array && key is double d && d >= 0 && d < array.Items.Count && d == Math.Floor(d)
+            && array.Items[(int)d] is not Hole)
+        {
+            array.Items[(int)d] = value;
+            return value;
+        }
+
+        if (target is null or Undefined)
+        {
+            throw TypeError($"Cannot set properties of {ToString(target)} (setting '{ToString(key)}')");
+        }
+
+        return Set(target, ToPropertyKey(key), value, strict);
+    }
+
+    public static object Set(object target, string key, object value, bool strict)
+    {
+        if (target is not JsObject o)
+        {
+            if (target is null or Undefined)
+            {
+                throw TypeError($"Cannot set properties of {ToString(target)} (setting '{key}')");
+            }
+
+            var protoSlot = Find(PrototypeOfPrimitive(target), key);
+            if (protoSlot is { IsAccessor: true, Setter: JsFunction primitiveSetter })
+            {
+                primitiveSetter.Call(target, [value]);
+            }
+            else if (strict)
+            {
+                throw TypeError($"Cannot create property '{key}' on {ToString(target)}");
+            }
+
+            return value;
+        }
+
+        if (!TrySet(o, key, value) && strict)
+        {
+            throw TypeError($"Cannot assign to read only property '{key}' of object");
+        }
+
+        return value;
+    }
+
+    /// <summary>OrdinarySet with the receiver equal to the object.</summary>
+    public static bool TrySet(JsObject o, string key, object value)
+    {
+        var own = o.GetOwn(key);
+        if (own is not null && !own.IsAccessor)
+        {
+            if ((own.Flags & PropertyFlags.Writable) == 0)
+            {
+                return false;
+            }
+
+            if (o is JsArray)
+            {
+                o.DefineOwn(key, new PropertySlot(value, own.Flags));
+            }
+            else
+            {
+                own.Value = value;
+            }
+
+            return true;
+        }
+
+        var slot = own ?? Find(o.Prototype, key);
+        if (slot is not null)
+        {
+            if (slot.IsAccessor)
+            {
+                if (slot.Setter is JsFunction setter)
+                {
+                    setter.Call(o, [value]);
+                    return true;
+                }
+
+                return false;
+            }
+
+            if ((slot.Flags & PropertyFlags.Writable) == 0)
+            {
+                return false;
+            }
+        }
+
+        if (!o.Extensible)
+        {
+            return false;
+        }
+
+        o.DefineOwn(key, new PropertySlot(value, PropertyFlags.All));
+        return true;
+    }
+
+    public static bool Delete(object target, object key, bool strict)
+    {
+        var obj = ToObject(target);
+        var name = ToPropertyKey(key);
+        if (obj.DeleteOwn(name))
+        {
+            return true;
+        }
+
+        return strict ? throw TypeError($"Cannot delete property '{name}' of object") : false;
+    }
+
+    public static bool HasProperty(JsObject o, string key) => Find(o, key) is not null;
+
+    // ----- Operators -----
+
+    public static object Add(object left, object right)
+    {
+        if (left is double a && right is double b)
+        {
+            return a + b;
+        }
+
+        if (left is string ls && right is string rs)
+        {
+            return string.Concat(ls, rs);
+        }
+
+        var lp = ToPrimitive(left);
+        var rp = ToPrimitive(right);
+        if (lp is string || rp is string)
+        {
+            return string.Concat(ToString(lp), ToString(rp));
+        }
+
+        return ToNumber(lp) + ToNumber(rp);
+    }
+
+    public static object Arithmetic(string op, object left, object right)
+    {
+        var a = ToNumber(left);
+        var b = ToNumber(right);
+        return op switch
+        {
+            "-" => a - b,
+            "*" => a * b,
+            "/" => a / b,
+            "%" => Modulo(a, b),
+            "**" => Power(a, b),
+            "&" => (double)(ToInt32(a) & ToInt32(b)),
+            "|" => (double)(ToInt32(a) | ToInt32(b)),
+            "^" => (double)(ToInt32(a) ^ ToInt32(b)),
+            "<<" => (double)(ToInt32(a) << (int)(ToUint32(b) & 31)),
+            ">>" => (double)(ToInt32(a) >> (int)(ToUint32(b) & 31)),
+            ">>>" => (double)(ToUint32(a) >> (int)(ToUint32(b) & 31)),
+            _ => throw new InvalidOperationException(op),
+        };
+    }
+
+    public static double Modulo(double a, double b) => a % b;
+
+    public static double Power(double a, double b) =>
+        double.IsNaN(b) || (Math.Abs(a) == 1 && double.IsInfinity(b)) ? double.NaN : Math.Pow(a, b);
+
+    /// <summary>IsLessThan: true, false, or null for undefined (a NaN).</summary>
+    public static bool? LessThan(object left, object right, bool leftFirst = true)
+    {
+        object lp, rp;
+        if (leftFirst)
+        {
+            lp = ToPrimitive(left, "number");
+            rp = ToPrimitive(right, "number");
+        }
+        else
+        {
+            rp = ToPrimitive(right, "number");
+            lp = ToPrimitive(left, "number");
+        }
+
+        if (lp is string ls && rp is string rs)
+        {
+            return string.CompareOrdinal(ls, rs) < 0;
+        }
+
+        var a = ToNumber(lp);
+        var b = ToNumber(rp);
+        return double.IsNaN(a) || double.IsNaN(b) ? null : a < b;
+    }
+
+    public static bool Compare(string op, object left, object right)
+    {
+        if (left is double a && right is double b)
+        {
+            return op switch { "<" => a < b, ">" => a > b, "<=" => a <= b, _ => a >= b };
+        }
+
+        return op switch
+        {
+            "<" => LessThan(left, right) == true,
+            ">" => LessThan(right, left, leftFirst: false) == true,
+            "<=" => LessThan(right, left, leftFirst: false) == false,
+            _ => LessThan(left, right) == false,
+        };
+    }
+
+    public static bool StrictEquals(object a, object b) => (a, b) switch
+    {
+        (double x, double y) => x == y,
+        (string x, string y) => x == y,
+        (bool x, bool y) => x == y,
+        (null, null) => true,
+        (Undefined, Undefined) => true,
+        _ => a is JsObject && ReferenceEquals(a, b),
+    };
+
+    public static bool SameValue(object a, object b) => (a, b) switch
+    {
+        (double x, double y) => x.Equals(y) && (x != 0 || double.IsNegative(x) == double.IsNegative(y)),
+        _ => StrictEquals(a, b),
+    };
+
+    public static bool LooseEquals(object a, object b)
+    {
+        while (true)
+        {
+            if (a is null or Undefined && b is null or Undefined)
+            {
+                return true;
+            }
+
+            if (a?.GetType() == b?.GetType() || (a is JsObject && b is JsObject))
+            {
+                return StrictEquals(a!, b!);
+            }
+
+            switch (a, b)
+            {
+                case (null or Undefined, _) or (_, null or Undefined):
+                    return false;
+                case (double x, string y):
+                    return x == StringToNumber(y);
+                case (string x, double y):
+                    return StringToNumber(x) == y;
+                case (bool x, _):
+                    a = x ? 1.0 : 0.0;
+                    continue;
+                case (_, bool y):
+                    b = y ? 1.0 : 0.0;
+                    continue;
+                case (JsObject, _):
+                    a = ToPrimitive(a);
+                    continue;
+                case (_, JsObject):
+                    b = ToPrimitive(b);
+                    continue;
+                default:
+                    return false;
+            }
+        }
+    }
+
+    public static string TypeOf(object value) => value switch
+    {
+        double => "number",
+        string => "string",
+        bool => "boolean",
+        Undefined => "undefined",
+        null => "object",
+        JsFunction => "function",
+        _ => "object",
+    };
+
+    public static bool In(object key, object target) =>
+        target is JsObject o ? HasProperty(o, ToPropertyKey(key)) : throw TypeError("Cannot use 'in' operator to search for a key in a primitive");
+
+    public static bool InstanceOf(object value, object constructor)
+    {
+        if (constructor is not JsFunction function)
+        {
+            throw TypeError("Right-hand side of 'instanceof' is not callable");
+        }
+
+        if (function is BoundFunction)
+        {
+            return false;
+        }
+
+        if (value is not JsObject o)
+        {
+            return false;
+        }
+
+        if (Get(function, "prototype") is not JsObject prototype)
+        {
+            throw TypeError("Function has non-object prototype in instanceof check");
+        }
+
+        for (var p = o.Prototype; p is not null; p = p.Prototype)
+        {
+            if (ReferenceEquals(p, prototype))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public static object Negate(object value) => -ToNumber(value);
+
+    public static object BitNot(object value) => (double)~ToInt32(value);
+
+    // ----- Calls -----
+
+    public static object Call(object callee, object thisValue, object[] arguments, string description)
+    {
+        if (callee is not JsFunction function)
+        {
+            throw TypeError($"{description} is not a function");
+        }
+
+        return function.Call(thisValue, arguments);
+    }
+
+    public static object CallMember(object target, object key, object[] arguments, string description)
+    {
+        var callee = GetIndexed(target, key);
+        if (callee is not JsFunction function)
+        {
+            throw TypeError($"{description} is not a function");
+        }
+
+        return function.Call(target, arguments);
+    }
+
+    public static object Construct(object callee, object[] arguments, string description)
+    {
+        if (callee is not JsFunction { IsConstructor: true } function)
+        {
+            throw TypeError($"{description} is not a constructor");
+        }
+
+        return function.Construct(arguments, function);
+    }
+
+    public static object Arg(object[] arguments, int index) => index < arguments.Length ? arguments[index] : Undefined.Value;
+}
