@@ -87,6 +87,32 @@ public sealed class ChangeNotificationTests
     }
 
     [Fact]
+    public void Iframes_entering_and_leaving_the_document_tree_and_their_source_changes_are_reported()
+    {
+        // #1380: insertions and removals of the document tree only (a subtree is reported once, at its root); src changes only
+        // without srcdoc, which wins.
+        var (document, _, _, body) = TestDocuments.CreateHtml();
+        var seen = new List<string>();
+        document.FrameInserted = node => seen.Add("inserted " + node.NodeName.ToLowerInvariant());
+        document.FrameRemoved = node => seen.Add("removed " + node.NodeName.ToLowerInvariant());
+        document.FrameSourceChanged = iframe => seen.Add("source " + iframe.GetAttribute("src") + " " + iframe.GetAttribute("srcdoc"));
+        var wrap = document.CreateElement("div");
+        var iframe = (Element)wrap.AppendChild(document.CreateElement("iframe"));
+        iframe.SetAttribute("src", "detached.html");
+
+        body.AppendChild(wrap);
+        iframe.SetAttribute("src", "a.html");
+        iframe.SetAttribute("srcdoc", "<p>x");
+        iframe.SetAttribute("src", "ignored.html");
+        iframe.RemoveAttribute("srcdoc");
+        body.AppendChild(document.CreateTextNode("text"));
+        body.RemoveChild(wrap);
+        iframe.SetAttribute("src", "removed.html");
+
+        Assert.Equal(["inserted div", "source a.html ", "source a.html <p>x", "source ignored.html ", "removed div"], seen);
+    }
+
+    [Fact]
     public void Listener_is_called_after_each_mutation()
     {
         var (document, _, _, body) = TestDocuments.CreateHtml();

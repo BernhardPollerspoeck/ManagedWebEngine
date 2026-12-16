@@ -104,6 +104,49 @@ public sealed class SiteIsolationTests
         await File.WriteAllBytesAsync(Path.Combine(folder, "crashed-frame.png"), reader.Png(CrossSite), timeout.Token);
     }
 
+    [Fact]
+    public async Task A_cross_site_iframe_a_script_inserts_after_the_first_layout_gets_its_own_process_fires_load_and_ends_with_its_removal()
+    {
+        // #1380: the page inserts the iframe after its load; its load fires at the element; a click removes it, which ends the
+        // frame's renderer.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(90));
+        await using var server = new TwoSiteServer();
+        await using var manager = new RendererProcessManager(HeadlessEngine.RendererPath, ["--no-caret-blink"]);
+        await using var reader = new Reader(manager, timeout.Token);
+        await manager.SendAsync(new CreatePage(CrossSite, 400, 340, 1), timeout.Token);
+        await manager.SendAsync(new Navigate(CrossSite, new NavigationId(1), server.Url("127.0.0.1", "/inserting.html?frame=localhost")), timeout.Token);
+
+        await reader.UntilAsync(m => m is ConsoleMessage { Text: "frame load" });
+        var frameProcess = Assert.Single(manager.GetFrameProcessIds(CrossSite));
+        Assert.NotEqual(manager.GetProcessId(CrossSite), frameProcess);
+        await reader.UntilAsync(_ => reader.Color(CrossSite, 5, 5) == Green);
+
+        await manager.SendAsync(new PointerInput(CrossSite, PointerAction.Down, 100, 300, MouseButton.Left, MouseButtons.Left, Modifiers.None, 1), timeout.Token);
+        await manager.SendAsync(new PointerInput(CrossSite, PointerAction.Up, 100, 300, MouseButton.Left, MouseButtons.None, Modifiers.None, 2), timeout.Token);
+        await reader.UntilAsync(m => m is ConsoleMessage { Text: "removed" });
+        await reader.UntilAsync(_ => manager.GetFrameProcessIds(CrossSite).Length == 0 && reader.Color(CrossSite, 5, 5) == Blue);
+        using var process = TryGetProcess(frameProcess);
+        if (process is not null)
+        {
+            await process.WaitForExitAsync(timeout.Token);
+        }
+
+        Assert.DoesNotContain(reader.Seen, m => m is PageCrashed);
+    }
+
+    private static Process? TryGetProcess(int id)
+    {
+        try
+        {
+            return Process.GetProcessById(id);
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+    }
+
     private static string ScreenshotFolder() =>
         Environment.GetEnvironmentVariable("MANAGEDWEBENGINE_SCREENSHOTS") is { Length: > 0 } folder
             ? folder
@@ -195,6 +238,21 @@ public sealed class SiteIsolationTests
                       <!DOCTYPE html><html><body style="margin:0;background:#ffffff">
                       <iframe src="{Url(context.Request.QueryString["frame"]!, "/frame.html")}" style="display:block;border:0;width:360px;height:200px"></iframe>
                       <div style="height:140px;background:#0000ff;color:#0000ff">Below the frame</div>
+                      </body></html>
+                      """
+                    : context.Request.Url.AbsolutePath == "/inserting.html"
+                    ? $$"""
+                      <!DOCTYPE html><html><body style="margin:0;background:#0000ff">
+                      <div style="height:340px" onclick="document.querySelector('iframe').remove(); console.log('removed')"></div>
+                      <script>
+                        onload = () => setTimeout(() => {
+                          const frame = document.createElement('iframe');
+                          frame.style.cssText = 'display:block;border:0;width:360px;height:200px';
+                          frame.onload = () => console.log('frame load');
+                          frame.src = '{{Url(context.Request.QueryString["frame"]!, "/frame.html")}}';
+                          document.body.prepend(frame);
+                        }, 0);
+                      </script>
                       </body></html>
                       """
                     : """
