@@ -493,6 +493,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 Owner = page,
                 OwnerFrame = changed.Frame,
                 Url = changed.Url,
+                FrameUrl = changed.Url,
                 // A masked page's remote frame is masked for all its requests, without events of its own (#1274).
                 MaskTest = page.MaskTest || page.MaskActive,
             };
@@ -508,7 +509,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         SizeFrame(page, frame);
         if (!framePage.Crashed && changed.Url != previous.Url)
         {
-            framePage.Url = changed.Url;
+            framePage.Url = framePage.FrameUrl = changed.Url;
             Send(framePage, new Navigate(framePage.Create.Page, default, changed.Url));
         }
 
@@ -600,10 +601,11 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 Send(owner, new RemoteFrameStateChanged(owner.Create.Page, framePage.OwnerFrame, RemoteFrameState.Loaded));
                 break;
             case LinkClicked link:
-                framePage.Url = link.Url;
+                framePage.Url = framePage.FrameUrl = link.Url;
                 Send(framePage, new Navigate(framePage.Create.Page, default, link.Url));
                 break;
             case FormSubmitted form:
+                framePage.FrameUrl = form.Url;
                 Send(framePage, new Navigate(framePage.Create.Page, default, form.Url, form.Method, form.Body, form.ContentType));
                 break;
             case ContextMenuRequested menu:
@@ -622,6 +624,16 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 {
                     Page = outer.Create.Page, X = x, Y = y, PageUrl = outer.Url ?? menu.PageUrl, NodeId = null,
                 });
+                break;
+            case LoginFormsFound or LoginFieldFocused or LoginSubmitted
+                when !SameSite(framePage.FrameUrl, message switch
+                {
+                    LoginFormsFound f => f.FrameOrigin,
+                    LoginFieldFocused f => f.FrameOrigin,
+                    _ => ((LoginSubmitted)message).FrameOrigin,
+                }):
+                // A renderer names an origin of another site than the one the manager sent its frame to: dropped, so a
+                // compromised renderer cannot have the host fill another site's login into it (#1392).
                 break;
             case LoginFormsFound or LoginFieldFocused or LoginSubmitted:
                 // The password manager hooks (#1392) reach the host as the top-level page's: the frame's names get the frame
@@ -666,6 +678,17 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 _toHost.Writer.TryWrite(message with { Page = top.Create.Page });
                 break;
         }
+    }
+
+    // True if the origin's host is of the same site (registrable domain, or the whole host without one) as the URL's.
+    internal static bool SameSite(string? url, string origin)
+    {
+        static string? SiteOf(string? text) =>
+            Uri.TryCreate(text, UriKind.Absolute, out var uri) && uri.Host.Length > 0
+                ? (Net.PublicSuffixes.RegistrableDomain(uri.Host.ToLowerInvariant().TrimEnd('.')) ?? uri.Host.ToLowerInvariant().TrimEnd('.'))
+                : null;
+
+        return SiteOf(url) is { } site && site == SiteOf(origin);
     }
 
     // Called under _lock: the frame page a login form name of FramePageMessage points to ("p<page>/<name>"), searched through
@@ -801,6 +824,12 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
 
         /// <summary>The last URL navigated to (committed URL after redirects).</summary>
         public string? Url { get; set; }
+
+        /// <summary>
+        /// For a frame page: the URL the manager itself last sent it to (not what its renderer says), whose site the login
+        /// messages of its renderer must name (#1392).
+        /// </summary>
+        public string? FrameUrl { get; set; }
 
         public Renderer Current { get; set; } = null!;
 

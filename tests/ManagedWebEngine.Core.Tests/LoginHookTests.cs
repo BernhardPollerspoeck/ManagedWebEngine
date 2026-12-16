@@ -1,3 +1,4 @@
+using ManagedWebEngine.Contracts.Tests.Net;
 using ManagedWebEngine.Host;
 using Session = ManagedWebEngine.Core.Tests.TextSelectionTests.Session;
 
@@ -192,22 +193,33 @@ public sealed class LoginHookTests
     [Fact]
     public async Task Fill_sets_both_fields_as_user_input_hides_the_password_from_scripts_until_a_click_and_matches_autofill()
     {
-        await using var session = await Session.OpenAsync(SignIn, scripts: true);
-        var form = Assert.Single((await FoundAsync(session)).Forms);
+        // Over http: a login is filled only into a page with an origin of its own.
+        await using var server = LocalHttpServer.Respond(_ => LocalHttpServer.Response("HTTP/1.1 200 OK", SignIn, ("Content-Type", "text/html; charset=utf-8")));
+        await using var session = await Session.OpenAsync(SignIn, new ManagedWebEngine.Net.HttpClient.HttpClientTransport(), server.Url("/login"), scripts: true);
+        var found = await FoundAsync(session);
+        var origin = server.Url(string.Empty);
+        Assert.Equal(origin, found.FrameOrigin);
+        var form = Assert.Single(found.Forms);
 
         // Another origin (the frame navigated since): refused.
         await session.SendAsync(new FillLogin(Page, form.FormId, "https://elsewhere.test", "eve", "nope"));
         Assert.Equal("", await EvalAsync(session, "document.getElementById('user').value"));
 
-        await session.SendAsync(new FillLogin(Page, form.FormId, "null", "dave", "filled-pw"));
+        await session.SendAsync(new FillLogin(Page, form.FormId, origin, "dave", "filled-pw"));
         Assert.Equal("user:input:dave,user:change,pass:input:,pass:change", await EvalAsync(session, "log.join(',')"));
         Assert.Equal("dave||true|true", await EvalAsync(session,
             "const u = document.getElementById('user'), p = document.getElementById('pass');"
             + "[u.value, p.value, u.matches(':autofill'), p.matches(':-webkit-autofill')].join('|')"));
 
+        // Neither FormData nor the selection tells the password or its length before the person interacts.
+        Assert.Equal("dave||0|0", await EvalAsync(session,
+            "const d = new FormData(document.getElementById('login')), q = document.getElementById('pass');"
+            + "[d.get('user'), d.get('pass'), q.selectionStart, q.selectionEnd].join('|')"));
+
         // A click in the page shows the password to scripts; the filled login is reported as entered.
         await session.ClickAsync(300, 150, 1000);
-        Assert.Equal("filled-pw", await EvalAsync(session, "document.getElementById('pass').value"));
+        Assert.Equal("filled-pw|filled-pw|9", await EvalAsync(session,
+            "const r = document.getElementById('pass'); [r.value, new FormData(document.getElementById('login')).get('pass'), r.selectionEnd].join('|')"));
         var before = session.Received.Count;
         await EvalAsync(session, "document.getElementById('login').requestSubmit(), 'x'");
         var login = await LoginAsync(session, before);
@@ -217,6 +229,19 @@ public sealed class LoginHookTests
         await TypeAsync(session, 10, 10, "x", 2000);
         Assert.Equal("false|true", await EvalAsync(session,
             "[document.getElementById('user').matches(':autofill'), document.getElementById('pass').matches(':autofill')].join('|')"));
+    }
+
+    [Fact]
+    public async Task No_login_is_filled_into_a_page_with_an_opaque_origin()
+    {
+        // A data: page has the opaque origin "null", as every file, data: and sandboxed document: it names no site.
+        await using var session = await Session.OpenAsync(SignIn, scripts: true);
+        var found = await FoundAsync(session);
+        Assert.Equal("null", found.FrameOrigin);
+
+        await session.SendAsync(new FillLogin(Page, Assert.Single(found.Forms).FormId, "null", "dave", "filled-pw"));
+        Assert.Equal("|false", await EvalAsync(session,
+            "[document.getElementById('user').value, document.getElementById('pass').matches(':autofill')].join('|')"));
     }
 
     [Fact]

@@ -60,7 +60,9 @@ internal sealed class NetworkLog(PageId page, Action<EngineMessage> publish)
         var id = Interlocked.Increment(ref _nextIntercept);
         var answer = new TaskCompletionSource<ResolvePausedRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
         _paused[id] = answer;
-        _publish(new RequestPaused(_page, id, networkRequestId, method, url.Href, type, headers, postData));
+        // A body with a password the person entered is not shown to the interceptor either (#1392); continuing without
+        // a new body keeps the real one.
+        _publish(new RequestPaused(_page, id, networkRequestId, method, url.Href, type, headers, HoldsSecret(postData) ? [] : postData));
         if (!_intercepting && _paused.TryRemove(id, out _))
         {
             // Turned off between the check and the registration: go on unchanged.

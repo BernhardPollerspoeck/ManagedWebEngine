@@ -436,7 +436,7 @@ internal sealed partial class DomBindings
             return JsValue.Undefined;
         });
         Accessor(prototype, "selectionStart",
-            t => TextState(This<Element>(t), selectionAttributes: true) is { } state ? JsNumber.Create(state.SelectionStart) : JsValue.Null,
+            t => TextState(This<Element>(t), selectionAttributes: true) is { } state ? JsNumber.Create(HiddenOffset(state, state.SelectionStart)) : JsValue.Null,
             (t, value) =>
             {
                 var state = SelectableState(This<Element>(t));
@@ -444,7 +444,7 @@ internal sealed partial class DomBindings
                 SetSelectionRange(state, start, Math.Max(start, state.SelectionEnd), Direction(state));
             });
         Accessor(prototype, "selectionEnd",
-            t => TextState(This<Element>(t), selectionAttributes: true) is { } state ? JsNumber.Create(state.SelectionEnd) : JsValue.Null,
+            t => TextState(This<Element>(t), selectionAttributes: true) is { } state ? JsNumber.Create(HiddenOffset(state, state.SelectionEnd)) : JsValue.Null,
             (t, value) =>
             {
                 var state = SelectableState(This<Element>(t));
@@ -458,6 +458,9 @@ internal sealed partial class DomBindings
                 SetSelectionRange(state, state.SelectionStart, state.SelectionEnd, TypeConverter.ToString(value));
             });
     }
+
+    // A password the host filled does not tell its length through the selection either (#1392).
+    private static int HiddenOffset(FormControlState state, int offset) => state.ValueHiddenFromScript ? 0 : offset;
 
     // The state of a text control the selection API applies to, created from its value; null for other inputs. The selection
     // attributes and setSelectionRange do not apply to the email and number types (select() does).

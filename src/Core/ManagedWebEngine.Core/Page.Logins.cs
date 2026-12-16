@@ -46,9 +46,6 @@ internal sealed partial class Page
     /// <summary>A script of the page started a request (fetch, XMLHttpRequest).</summary>
     internal void NoteScriptRequest() => _lastScriptRequest = Stopwatch.GetTimestamp();
 
-    /// <summary>The DOM of a document may have changed: the next frame scans the login forms again (debounced).</summary>
-    private void NoteLoginScanDue() => _loginScanDue = true;
-
     /// <summary>
     /// After a frame's layout: scans the login forms when the DOM changed (at most every <see cref="LoginScanInterval"/>),
     /// reports a newly focused login field, and a password field the person typed into that went away or was hidden within
@@ -451,12 +448,13 @@ internal sealed partial class Page
     /// The host's <see cref="FillLogin"/>: sets the username and password of the login form <paramref name="formId"/> as user
     /// input (input and change fire, :autofill matches until the person edits them); the password reads empty from scripts
     /// until the person presses a key or clicks. Refused when the frame's origin is no longer <paramref name="frameOrigin"/>
-    /// (it navigated) or the fields are gone.
+    /// (it navigated), the origin is opaque or the fields are gone.
     /// </summary>
     public void FillLogin(string formId, string frameOrigin, string? username, string password)
     {
+        // An opaque origin (a file, data: or sandboxed document) names no site: a login is never filled into it.
         if (!_loginGroups.TryGetValue(formId, out var group) || group.Context.Document is not { } document
-            || document.Origin.Serialize() != frameOrigin || !group.Container.IsConnected || group.Container.NodeDocument != document
+            || document.Origin.IsOpaque || document.Origin.Serialize() != frameOrigin || !group.Container.IsConnected || group.Container.NodeDocument != document
             || group.Passwords.Count == 0)
         {
             return;

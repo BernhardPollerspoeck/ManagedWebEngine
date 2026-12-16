@@ -475,7 +475,7 @@ internal sealed partial class ScriptRunner
     void IScriptHost.ResetForm(Element form) => Forms.Reset(form);
 
     IReadOnlyList<ScriptFormEntry> IScriptHost.FormEntryList(Element form, Element? submitter) =>
-        [.. Forms.FileEntryList(form, submitter).Select(entry => new ScriptFormEntry(entry.Name, entry.Value, entry.File))];
+        [.. Forms.FileEntryList(form, submitter, forScript: true).Select(entry => new ScriptFormEntry(entry.Name, entry.Value, entry.File))];
 
     void IScriptHost.ReportValidity(Element control, string message)
     {

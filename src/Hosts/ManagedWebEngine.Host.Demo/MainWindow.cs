@@ -577,7 +577,8 @@ internal sealed class MainWindow : Window
     /// <summary>A login was submitted (#1392): the bar asks whether to remember it for this session (a test of the hooks).</summary>
     private void OfferLogin(WebViewLoginSubmittedEventArgs login)
     {
-        if ((login.NewPassword ?? login.Password) is null)
+        // An opaque origin ("null": a file, data: or sandboxed page) names no site: nothing to remember it for.
+        if ((login.NewPassword ?? login.Password) is null || login.FrameOrigin == "null")
         {
             return;
         }
@@ -602,7 +603,7 @@ internal sealed class MainWindow : Window
     /// <summary>A page shows a login form of a site with a remembered login (#1392): the demo fills it.</summary>
     private void FillRememberedLogin(WebViewLoginFormsFoundEventArgs found)
     {
-        if (!SessionLogins.TryGet(found.FrameOrigin, out var login))
+        if (found.FrameOrigin == "null" || !SessionLogins.TryGet(found.FrameOrigin, out var login))
         {
             return;
         }
