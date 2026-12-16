@@ -391,6 +391,7 @@ internal sealed partial class Realm
         var list = new object[Math.Max(length, 0)];
         for (var i = 0; i < list.Length; i++)
         {
+            Tick();
             list[i] = Get(o, i.ToString(CultureInfo.InvariantCulture));
         }
 
@@ -446,6 +447,7 @@ internal sealed partial class Realm
             var length = LengthOf(o);
             for (var i = Clamp(A(a, 1), length, 0); i < length; i++)
             {
+                Tick();
                 var key = Index(i);
                 if (HasProperty(o, key) && StrictEquals(Get(o, key), A(a, 0)))
                 {
@@ -463,6 +465,7 @@ internal sealed partial class Realm
             var builder = new StringBuilder();
             for (var i = 0.0; i < length; i++)
             {
+                Tick();
                 if (i > 0)
                 {
                     builder.Append(separator);
@@ -487,6 +490,7 @@ internal sealed partial class Realm
             var result = new JsArray(ArrayPrototype);
             for (var i = start; i < end; i++)
             {
+                Tick();
                 var key = Index(i);
                 result.Items.Add(HasProperty(o, key) ? Get(o, key) : Hole.Value);
             }
@@ -500,6 +504,7 @@ internal sealed partial class Realm
             var length = LengthOf(o);
             for (var i = 0.0; i < length; i++)
             {
+                Tick();
                 var key = Index(i);
                 if (HasProperty(o, key))
                 {
@@ -517,6 +522,7 @@ internal sealed partial class Realm
             var result = new JsArray(ArrayPrototype);
             for (var i = 0.0; i < length; i++)
             {
+                Tick();
                 var key = Index(i);
                 result.Items.Add(HasProperty(o, key) ? callback.Call(A(a, 1), [Get(o, key), i, o]) : Hole.Value);
             }

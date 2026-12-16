@@ -3,21 +3,38 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using ManagedWebEngine.Conformance.Test262;
+using ManagedWebEngine.Script;
+using ManagedWebEngine.Script.IL;
 using ManagedWebEngine.Script.Jint;
 
 // Runs test262 (test/language and test/built-ins) against IScriptEngine (Jint) and writes the results; never fails on a
 // failing test. Usage: ManagedWebEngine.Conformance.Test262 <test262 folder> <results folder> <baseline file> [path prefix]
 // The optional prefix (for example "built-ins/Array/") runs only the tests below it, for a quick look while working.
 // With --parser first, it runs the parse-only mode of the own parser instead (ParserConformance, #1390).
+// With --engine il (before the folders) it runs against the own engine Script.IL (#1391) with its own skip list; the default
+// is --engine jint.
 var parserMode = args.Length > 0 && args[0] == "--parser";
 if (parserMode)
 {
     args = args[1..];
 }
 
+var engineName = "jint";
+if (args.Length > 1 && args[0] == "--engine")
+{
+    engineName = args[1];
+    args = args[2..];
+}
+
+if (engineName is not ("jint" or "il"))
+{
+    Console.Error.WriteLine($"Unknown engine '{engineName}': use jint or il.");
+    return 2;
+}
+
 if (args.Length is not (3 or 4))
 {
-    Console.Error.WriteLine("Usage: ManagedWebEngine.Conformance.Test262 [--parser] <test262 folder> <results folder> <baseline file> [path prefix]");
+    Console.Error.WriteLine("Usage: ManagedWebEngine.Conformance.Test262 [--parser] [--engine jint|il] <test262 folder> <results folder> <baseline file> [path prefix]");
     return 2;
 }
 
@@ -25,7 +42,9 @@ var (dataFolder, resultsFolder, baselineFile) = (args[0], args[1], args[2]);
 var prefix = args.Length == 4 ? args[3] : string.Empty;
 var testFolder = Path.Combine(dataFolder, "test");
 Directory.CreateDirectory(resultsFolder);
-var runner = new Test262Runner(new JintScriptEngine(), Path.Combine(dataFolder, "harness"));
+IScriptEngine engine = engineName == "il" ? new ILScriptEngine() : new JintScriptEngine();
+var runner = new Test262Runner(engine, Path.Combine(dataFolder, "harness"), FeatureSkipList.For(engineName));
+var ownEngine = engineName == "il";
 
 var tests = Directory.EnumerateFiles(testFolder, "*.js", SearchOption.AllDirectories)
     .Select(path => Path.GetRelativePath(testFolder, path).Replace('\\', '/'))
@@ -114,7 +133,7 @@ foreach (var (directory, counts) in perDirectory)
 }
 
 var minutes = clock.Elapsed.TotalMinutes.ToString("0.0", CultureInfo.InvariantCulture);
-var section = parserMode ? ParserSection() : new StringBuilder()
+var section = parserMode ? ParserSection() : ownEngine ? OwnEngineSection() : new StringBuilder()
     .Append("## test262\n\n")
     .Append(CultureInfo.InvariantCulture, $"test262: {passed} of {run} passed ({percent.ToString("0.0", CultureInfo.InvariantCulture)} %), {change}.\n\n")
     .Append("| Passed | Failed | Skipped: feature | Skipped: Atomics/agent |\n|---:|---:|---:|---:|\n")
@@ -130,7 +149,7 @@ var section = parserMode ? ParserSection() : new StringBuilder()
 File.WriteAllText(Path.Combine(resultsFolder, "results.tsv"), results.ToString());
 File.WriteAllText(Path.Combine(resultsFolder, "per-dir.md"), table.ToString());
 File.WriteAllText(Path.Combine(resultsFolder, "report-section.md"), section.ToString());
-Console.WriteLine($"test262{(parserMode ? " syntax (own parser)" : string.Empty)}: {passed} of {run} passed, skipped {skipFeature} feature, {skipAgent} Atomics/agent, {minutes} min");
+Console.WriteLine($"test262{(parserMode ? " syntax (own parser)" : ownEngine ? " (own engine)" : string.Empty)}: {passed} of {run} passed, skipped {skipFeature} feature, {skipAgent} Atomics/agent, {minutes} min");
 return 0;
 
 StringBuilder ParserSection() => new StringBuilder()
@@ -143,4 +162,16 @@ StringBuilder ParserSection() => new StringBuilder()
     .Append("when it is rejected with a SyntaxError. Skipped: stage-3 syntax beyond ECMAScript 2025 (decorators, `using`, import defer, source phase imports). ")
     .Append(CultureInfo.InvariantCulture, $"Run time: {minutes} min on {Environment.ProcessorCount} threads. ")
     .Append("Per test: `test262-parser/results.tsv`, per directory: `test262-parser/per-dir.md`.\n\n")
+    .Append(table);
+
+StringBuilder OwnEngineSection() => new StringBuilder()
+    .Append("## test262 (own engine)\n\n")
+    .Append(CultureInfo.InvariantCulture, $"test262 (own engine): {passed} of {run} passed ({percent.ToString("0.0", CultureInfo.InvariantCulture)} %), {change}.\n\n")
+    .Append("| Passed | Failed | Skipped: feature | Skipped: Atomics/agent |\n|---:|---:|---:|---:|\n")
+    .Append(CultureInfo.InvariantCulture, $"| {passed} | {failed} | {skipFeature} | {skipAgent} |\n\n")
+    .Append("Engine: the own engine `ManagedWebEngine.Script.IL` (walking skeleton, #1391) through `IScriptEngine`, with the same runner as Jint; ")
+    .Append("`test/language` and `test/built-ins`. Skipped: the features on the own engine's skip list (`FeatureSkipList.OwnEngine`: what the skeleton ")
+    .Append("does not have yet, and what no runner of the contract can give) and Atomics/agent tests; module tests fail (no modules yet). ")
+    .Append(CultureInfo.InvariantCulture, $"Run time: {minutes} min on {Environment.ProcessorCount} threads. ")
+    .Append("Per test: `test262-il/results.tsv`, per directory: `test262-il/per-dir.md`.\n\n")
     .Append(table);
