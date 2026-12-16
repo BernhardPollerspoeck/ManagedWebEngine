@@ -17,6 +17,7 @@ internal sealed partial class Page
 {
     private EditingComposition? _editingComposition;
     private Document? _editingDocument;
+    private Element? _editingHost;
     private CancellationTokenSource? _editingBlink;
 
     /// <summary>An IME composition in an editing host: the text node it stands in, its start and its text.</summary>
@@ -426,13 +427,21 @@ internal sealed partial class Page
         }
 
         _editingDocument = document;
+        var focusedNow = host != _editingHost;
+        _editingHost = host;
         if (host is null || document is null)
         {
             return;
         }
 
-        var (start, end) = EnsureCaret(host);
-        var caret = start == end ? CaretPoint(start) : (DomPoint?)null;
+        // A host that just got the focus (Tab, script) without the selection in it, or one without any selection, gets the
+        // caret at its start; a selection the mouse drags out of the host stays as it is.
+        if (focusedNow || document.SelectionIfCreated?.Range is null)
+        {
+            EnsureCaret(host);
+        }
+
+        var caret = HostSelection(host) is var (start, end) && start == end ? CaretPoint(start) : (DomPoint?)null;
         var composition = _editingComposition is { Node: { } node } c && c.Host == host && node.IsConnected ? c : null;
         var restart = restartBlink || document.Editing is null || document.Editing.CaretNode != caret?.Node
             || document.Editing.CaretOffset != (caret?.Offset ?? 0);
