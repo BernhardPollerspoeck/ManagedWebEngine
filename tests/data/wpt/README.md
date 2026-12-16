@@ -186,8 +186,11 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   reftests and support files), with `editing/include/tests.js`, which `selection/` names (the other files they name were
   vendored already). Their testharness.js pages run in the nightly run of every page (`--wpt-testharness-all`): 221 of
   530 subtests passed when they were vendored (dom/ranges 145 of 205, selection 76 of 325); most `dom/ranges` pages stop
-  in `dom/common.js`, which needs `new Document()`. `baseline-testharness-all.txt` went up by these numbers (the other
-  directories were not run again then). Their reftests are not in the reftest run.
+  in `dom/common.js`, which needs `new Document()`. The new APIs (`splitText`, `normalize`, ranges, `getSelection`) move
+  vendored pages of other directories too: the 55 testharness.js pages that use them (`dom/nodes`, `custom-elements`,
+  `inert`, `shadow-dom` and others) went from 280 to 334 of 680 subtests, run before and after the change.
+  `baseline-testharness-all.txt` went up by both (14053 + 54 + 221 of 51838 + 530). Their reftests are not in the
+  reftest run.
 - `resources/testharnessreport.js` is NOT upstream's: it is our own hook, which writes the harness status and every
   subtest result to the console as one line (`wpt-testharness-result {json}`), and each finished subtest at once
   (`wpt-testharness-subtest {json}`), for the runner. Keep it when updating.
