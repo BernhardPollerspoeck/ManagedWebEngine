@@ -254,9 +254,9 @@ public sealed class WebViewTests
     {
         // <div contenteditable> and <h2 role="heading" contenteditable> (#1385) against a heading that is not editable.
         var editable = AccessibilityStates.Focusable | AccessibilityStates.Editable | AccessibilityStates.Multiline;
-        Assert.False(WebViewAccessibleObject.StatesOf(Node(2, 1, 0, "textbox", "Story", editable)).HasFlag(AccessibleStates.ReadOnly));
-        Assert.False(WebViewAccessibleObject.StatesOf(Node(3, 1, 1, "heading", "Title", editable)).HasFlag(AccessibleStates.ReadOnly));
-        Assert.True(WebViewAccessibleObject.StatesOf(Node(4, 1, 2, "heading", "Plain")).HasFlag(AccessibleStates.ReadOnly));
+        Assert.False(PageNodeAccessibleObject.StatesOf(Node(2, 1, 0, "textbox", "Story", editable)).HasFlag(AccessibleStates.ReadOnly));
+        Assert.False(PageNodeAccessibleObject.StatesOf(Node(3, 1, 1, "heading", "Title", editable)).HasFlag(AccessibleStates.ReadOnly));
+        Assert.True(PageNodeAccessibleObject.StatesOf(Node(4, 1, 2, "heading", "Plain")).HasFlag(AccessibleStates.ReadOnly));
     }
 
     private static AccessibilityNode Node(int id, int parent, int index, string role, string name,
