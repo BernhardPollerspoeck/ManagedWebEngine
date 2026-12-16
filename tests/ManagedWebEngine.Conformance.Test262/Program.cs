@@ -55,12 +55,25 @@ var tests = Directory.EnumerateFiles(testFolder, "*.js", SearchOption.AllDirecto
 var outcomes = new TestOutcome[tests.Length];
 var nextTest = -1;
 var clock = Stopwatch.StartNew();
+// What each worker runs since when: a test that runs longer than a minute is named on stderr, so a hang can be found.
+var running = new ConcurrentDictionary<int, (string Test, TimeSpan Since)>();
+using var watchdog = new Timer(_ =>
+{
+    foreach (var (_, (test, since)) in running)
+    {
+        if (clock.Elapsed - since > TimeSpan.FromMinutes(1))
+        {
+            Console.Error.WriteLine($"still running after {(clock.Elapsed - since).TotalMinutes:0} min: {test}");
+        }
+    }
+}, null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
 // Worker threads with a large stack: Jint recurses on the CLR stack, and the runner allows a call depth of 2000.
 var workers = Enumerable.Range(0, Environment.ProcessorCount).Select(_ => new Thread(() =>
 {
     int index;
     while ((index = Interlocked.Increment(ref nextTest)) < tests.Length)
     {
+        running[Environment.CurrentManagedThreadId] = (tests[index], clock.Elapsed);
         try
         {
             var path = Path.GetFullPath(Path.Combine(testFolder, tests[index]));
@@ -71,6 +84,8 @@ var workers = Enumerable.Range(0, Environment.ProcessorCount).Select(_ => new Th
             outcomes[index] = new TestOutcome(TestResult.Fail, $"runner exception: {exception.GetType().Name}: {exception.Message}");
         }
     }
+
+    running.TryRemove(Environment.CurrentManagedThreadId, out var _);
 }, 256 * 1024 * 1024)).ToArray();
 foreach (var worker in workers)
 {
