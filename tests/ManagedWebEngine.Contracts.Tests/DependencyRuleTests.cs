@@ -141,7 +141,7 @@ public sealed class DependencyRuleTests
         var implementations = Projects.Values.Where(p => !IsContract(p.Name) && p.Name != "ManagedWebEngine.Core" && !p.IsHost);
 
         Assert.All(implementations, project =>
-            Assert.All(project.ProjectReferences, name => Assert.True(IsContract(name) || IsSandboxOfIpc(project.Name, name), $"{project.Name} -> {name}")));
+            Assert.All(project.ProjectReferences, name => Assert.True(IsContract(name) || IsSandboxOfIpc(project.Name, name) || IsParserOfOwnEngine(project.Name, name), $"{project.Name} -> {name}")));
     }
 
     [Fact]
@@ -238,6 +238,20 @@ public sealed class DependencyRuleTests
     // Section 6 (#1217): the process boundary starts the renderer in the platform's sandbox, so Ipc names it.
     private static bool IsSandboxOfIpc(string project, string reference) =>
         project == "ManagedWebEngine.Ipc" && reference == "ManagedWebEngine.Sandbox.Linux";
+
+    // #1391: the own JavaScript engine compiles the own parser's AST, its only reference besides the script contract.
+    private static bool IsParserOfOwnEngine(string project, string reference) =>
+        project == "ManagedWebEngine.Script.IL" && reference == "ManagedWebEngine.Script.Parser";
+
+    [Fact]
+    public void The_own_javascript_engine_references_only_the_script_contract_and_the_parser_and_nothing_in_src_references_it()
+    {
+        var own = Projects["ManagedWebEngine.Script.IL"];
+        Assert.Equal(["ManagedWebEngine.Script.Abstractions", "ManagedWebEngine.Script.Parser"], own.ProjectReferences.Order());
+        Assert.Empty(own.PackageReferences);
+        // #1391: no host, renderer or composition root uses it yet; Jint stays the engine everywhere.
+        Assert.DoesNotContain(Projects.Values, p => p.ProjectReferences.Contains("ManagedWebEngine.Script.IL"));
+    }
 
     [Fact]
     public void Web_api_storage_references_only_the_web_api_contract_and_no_package()
