@@ -163,25 +163,23 @@ public sealed class Selection
     {
         ArgumentNullException.ThrowIfNull(anchorNode);
         ArgumentNullException.ThrowIfNull(focusNode);
-        var backward = anchorNode.GetRoot() == focusNode.GetRoot()
-            ? AbstractRange.ComparePoints(focusNode, focusOffset, anchorNode, anchorOffset) < 0
-            : false;
         if (anchorNode.GetRoot() != focusNode.GetRoot() || anchorNode.GetRoot() != _document)
         {
-            (anchorNode, anchorOffset) = InDocumentTree(anchorNode, anchorOffset, after: false);
-            (focusNode, focusOffset) = InDocumentTree(focusNode, focusOffset, after: true);
-            if (anchorNode.GetRoot() != _document || focusNode.GetRoot() != _document)
+            // The direction is decided on the original points (each end before its host), then the end that comes first moves
+            // out before its host and the one that comes last after it, so the range covers both hosts.
+            var anchorBefore = InDocumentTree(anchorNode, anchorOffset, after: false);
+            var focusBefore = InDocumentTree(focusNode, focusOffset, after: false);
+            if (anchorBefore.Node.GetRoot() != _document || focusBefore.Node.GetRoot() != _document)
             {
                 RemoveAllRanges();
                 return;
             }
 
-            backward = AbstractRange.ComparePoints(focusNode, focusOffset, anchorNode, anchorOffset) < 0;
-            if (backward)
-            {
-                (anchorNode, anchorOffset) = InDocumentTree(anchorNode, anchorOffset, after: true);
-                (focusNode, focusOffset) = InDocumentTree(focusNode, focusOffset, after: false);
-            }
+            var order = AbstractRange.ComparePoints(focusBefore.Node, focusBefore.Offset, anchorBefore.Node, anchorBefore.Offset);
+            var backward = order < 0 || (order == 0 && anchorNode.GetRoot() == focusNode.GetRoot()
+                && AbstractRange.ComparePoints(focusNode, focusOffset, anchorNode, anchorOffset) < 0);
+            (anchorNode, anchorOffset) = backward ? InDocumentTree(anchorNode, anchorOffset, after: true) : anchorBefore;
+            (focusNode, focusOffset) = backward ? focusBefore : InDocumentTree(focusNode, focusOffset, after: true);
         }
 
         SetBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);

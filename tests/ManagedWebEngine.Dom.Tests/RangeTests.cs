@@ -204,6 +204,43 @@ public sealed class RangeTests
         Assert.Throws<DomException>(() => selection.GetRangeAt(0));
     }
 
+    [Fact]
+    public void A_user_selection_across_shadow_hosts_covers_both_hosts_in_either_direction()
+    {
+        var (document, body, a, b) = TwoParagraphs();
+        var hostA = document.CreateElement("div");
+        var hostB = document.CreateElement("div");
+        body.InsertBefore(hostA, a);
+        body.AppendChild(hostB);
+        var inA = document.CreateTextNode("in A");
+        var inB = document.CreateTextNode("in B");
+        hostA.AttachShadow(ShadowRootMode.Open).AppendChild(inA);
+        hostB.AttachShadow(ShadowRootMode.Open).AppendChild(inB);
+        var selection = document.Selection;
+
+        // body: hostA (0), a (1), b (2), hostB (3).
+        selection.SelectAcrossTrees(inA, 1, inB, 2);
+        Assert.Equal(SelectionDirection.Forward, selection.Direction);
+        Assert.Equal((body, 0, body, 4), (selection.AnchorNode, selection.AnchorOffset, selection.FocusNode, selection.FocusOffset));
+        Assert.Equal("alphabeta", selection.ToString());
+
+        selection.SelectAcrossTrees(inB, 2, inA, 1);
+        Assert.Equal(SelectionDirection.Backward, selection.Direction);
+        Assert.Equal((body, 4, body, 0), (selection.AnchorNode, selection.AnchorOffset, selection.FocusNode, selection.FocusOffset));
+        Assert.Equal("alphabeta", selection.ToString());
+
+        // One end in the document tree stays where it is.
+        selection.SelectAcrossTrees(b.FirstChild!, 2, inA, 1);
+        Assert.Equal(SelectionDirection.Backward, selection.Direction);
+        Assert.Equal((b.FirstChild, 2, body, 0), (selection.AnchorNode, selection.AnchorOffset, selection.FocusNode, selection.FocusOffset));
+        Assert.Equal("alphabe", selection.ToString());
+
+        selection.SelectAcrossTrees(a.FirstChild!, 1, inB, 0);
+        Assert.Equal(SelectionDirection.Forward, selection.Direction);
+        Assert.Equal((a.FirstChild, 1, body, 4), (selection.AnchorNode, selection.AnchorOffset, selection.FocusNode, selection.FocusOffset));
+        Assert.Equal("lphabeta", selection.ToString());
+    }
+
     private static (Document Document, Element Body, Element A, Element B) TwoParagraphs()
     {
         var document = TestDocuments.Create();
