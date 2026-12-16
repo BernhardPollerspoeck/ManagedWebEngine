@@ -227,6 +227,7 @@ public sealed class ContentEditableTests
         var caretFrame = await session.FramePixelsAsync();
         var caretX = 5 + 6 * 12;
         Assert.Contains(Enumerable.Range(caretX - 2, 5), x => Dark(caretFrame, x, 5 + 12) && !Dark(caretFrame, x + 4, 5 + 12));
+        SaveScreenshot(caretFrame, "caret.png");
 
         // Shift+End selects to the end of the line: "bold italic under" gets the highlight.
         await session.KeyAsync("End", Modifiers.Shift);
