@@ -52,6 +52,23 @@ public sealed class WebHostTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_clients_composition_reaches_the_focused_field_and_its_caret_comes_back()
+    {
+        await using var client = await WebHostClient.ConnectAsync(_server.Port);
+        await client.NavigateAsync(Page("composition.html"));
+
+        // What app.js sends from its hidden textarea's composition events (#1384).
+        await client.SendAsync(new JsonObject { ["type"] = "composition", ["text"] = "ka", ["start"] = 2, ["end"] = 2 });
+        var caret = (await client.WaitAsync(m => m.Type == "caret" && m.Message["editable"]!.GetValue<bool>()
+            && m.Message["x"]!.GetValue<float>() > 10, what: "the caret after the composition")).Message;
+        await client.SendAsync(new JsonObject { ["type"] = "commit", ["text"] = "KA" });
+
+        await client.WaitAsync(m => m.Type == "console" && m.Message["text"]!.GetValue<string>() == "end KA KA", what: "console end KA KA");
+        Assert.Equal("main", caret["side"]!.GetValue<string>());
+        Assert.True(caret["height"]!.GetValue<float>() > 10);
+    }
+
+    [Fact]
     public async Task The_title_arrives()
     {
         await using var client = await WebHostClient.ConnectAsync(_server.Port);
