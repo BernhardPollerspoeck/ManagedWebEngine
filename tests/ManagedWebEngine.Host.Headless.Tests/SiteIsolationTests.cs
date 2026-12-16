@@ -171,6 +171,18 @@ public sealed class SiteIsolationTests
         Assert.DoesNotContain(reader.Seen.OfType<ConsoleMessage>(), m => m.Text.Contains("pw-frank", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("https://login.example.com/frame", "https://www.example.com", true)]
+    [InlineData("http://example.com/frame", "https://example.com", true)]
+    [InlineData("http://localhost:5000/login.html", "http://localhost:5000", true)]
+    [InlineData("https://example.com/frame", "https://bank.test", false)]
+    [InlineData("http://127.0.0.1:5000/frame", "http://localhost:5000", false)]
+    [InlineData("https://example.com/frame", "null", false)]
+    [InlineData(null, "https://example.com", false)]
+    public void A_frame_renderer_s_login_origin_must_be_of_the_site_the_manager_sent_it_to(string? frameUrl, string origin, bool accepted) =>
+        // #1392: login messages naming another site are dropped, so a compromised renderer gets no other site's login.
+        Assert.Equal(accepted, RendererProcessManager.SameSite(frameUrl, origin));
+
     private sealed class TwoSiteServer : IAsyncDisposable
     {
         private readonly System.Collections.Concurrent.ConcurrentQueue<(string Host, string Path, string UserAgent)> _requests = [];
