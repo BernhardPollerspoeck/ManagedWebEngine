@@ -674,7 +674,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
     {
         var slash = formId.IndexOf('/', StringComparison.Ordinal);
         if (!formId.StartsWith('p') || slash < 0
-            || !int.TryParse(formId.AsSpan(1, slash - 1), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var id))
+            || !int.TryParse(formId.AsSpan(1, slash - 1), System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var id))
         {
             return null;
         }
