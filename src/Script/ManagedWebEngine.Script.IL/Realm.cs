@@ -237,6 +237,13 @@ internal sealed partial class Realm : IScriptRealm
         {
             return new ScriptResult(new ScriptError(ScriptErrorKind.Runtime, "RangeError: Maximum call stack size exceeded", null, url, 0, 0) { Name = "RangeError" });
         }
+        catch (Exception internalError) when (internalError is not OutOfMemoryException)
+        {
+            // A defect of the skeleton (a construct it compiles wrongly, e.g. a jump out of a finally block in a function
+            // compiled on its first call) ends the script with an error naming it; the host and the realm go on.
+            return new ScriptResult(new ScriptError(ScriptErrorKind.Runtime,
+                $"Error: internal error of the own engine (Script.IL): {internalError.GetType().Name}: {internalError.Message}", null, url, 0, 0) { Name = "Error" });
+        }
         finally
         {
             _depth = depth;

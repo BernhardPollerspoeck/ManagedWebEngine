@@ -156,6 +156,9 @@ public sealed class LanguageTests
         }
 
         Assert.Equal(ScriptErrorKind.Syntax, _realm.Evaluate(new ScriptSource("var = ;", "bad.js")).Error?.Kind);
+        // Leaving a finally block with a jump: at the top level when the script compiles, in a function when it is called.
+        Assert.Contains("not supported yet", _realm.Evaluate(new ScriptSource("for (;;) { try { } finally { break; } }", "finally.js")).Error!.Message);
+        Assert.NotNull(_realm.Evaluate(new ScriptSource("function f() { try { } finally { return 1; } } f();", "finally2.js")).Error);
         Assert.Contains("not supported", _realm.EvaluateModule(new ScriptSource("export {};", "m.js")).Error!.Message);
         Assert.Equal("1", Run("console.log(1);"));
     }
