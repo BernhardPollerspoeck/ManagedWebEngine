@@ -19,8 +19,8 @@ namespace ManagedWebEngine.Core.Tests;
 /// </summary>
 public sealed class TextSelectionTests
 {
-    private const int Width = 400;
-    private const int Height = 200;
+    internal const int Width = 400;
+    internal const int Height = 200;
 
     // Lines of 30 px: the first paragraph from y 0 to 30, the second from 30 to 60.
     private const string Style = "<style>body{margin:0;font:20px/30px sans-serif;color:#000;background:#fff}p{margin:0}</style>";
