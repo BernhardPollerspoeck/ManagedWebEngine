@@ -146,6 +146,7 @@ internal static class RichTextEditing
 
             second.AppendChild(moved);
             block.ParentNode!.InsertBefore(second, block.NextSibling);
+            RemoveEmptyInlines(block);
             EnsurePlaceholder(block);
         }
 
@@ -395,14 +396,16 @@ internal static class RichTextEditing
         return false;
     }
 
-    // Inline elements the split left without content (the empty <b></b> of a split at its end) go away.
+    // Empty text and inline elements the split left without content (the empty <b></b> of a split at its end) go away.
     private static void RemoveEmptyInlines(Element block)
     {
-        foreach (var element in Descendants(block).OfType<Element>().Reverse().ToList())
+        foreach (var node in Descendants(block).Reverse().ToList())
         {
-            if (!IsBlock(element) && element.LocalName is not ("br" or "img" or "hr" or "input" or "iframe") && element.FirstChild is null)
+            if (node is Dom.Text { Length: 0 }
+                || node is Element element && !IsBlock(element) && element.LocalName is not ("br" or "img" or "hr" or "input" or "iframe")
+                    && element.FirstChild is null)
             {
-                element.Remove();
+                node.Remove();
             }
         }
     }
@@ -415,12 +418,18 @@ internal static class RichTextEditing
         }
     }
 
-    // A br is a placeholder when it is the last thing of a block that shows nothing else.
+    // A br is a placeholder when it is the last thing of a block that shows nothing else, or the second of two brs at a block's
+    // end (the one that makes the line after the first show).
     private static bool IsPlaceholder(Element br)
     {
         if (br.NextSibling is not null)
         {
             return false;
+        }
+
+        if (br.PreviousSibling is Element { LocalName: "br" })
+        {
+            return true;
         }
 
         var block = br.ParentElement is { } parent ? BlockOrSelf(parent) : null;

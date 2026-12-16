@@ -24,7 +24,9 @@ internal sealed class PageNodeAutomationPeer(WebViewAutomationPeer view, int id)
 
     public ToggleState ToggleState => ToggleStateOf(Node.States);
 
-    public bool IsReadOnly => !IsEditable(Role) || Node.States.HasFlag(AccessibilityStates.Disabled);
+    // Read-only unless the engine reports the node editable (a text field, an editing host; #1385) or its role edits.
+    public bool IsReadOnly =>
+        !(Node.States.HasFlag(AccessibilityStates.Editable) || IsEditable(Role)) || Node.States.HasFlag(AccessibilityStates.Disabled);
 
     public string Value => Node.Value ?? string.Empty;
 

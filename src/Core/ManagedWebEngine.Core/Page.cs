@@ -653,6 +653,14 @@ internal sealed partial class Page : IFrameLookup, IDisposable
                 UpdateCaret();
                 break;
 
+            case PointerAction.Down when pointer.Button == MouseButton.Right && downNotCanceled && target is not null
+                                         && ContentEditable.EditingHostOf(target) is { } editingHost && context.Input.Focused != editingHost:
+                // So does an editing host (#1385): its caret stays where the selection is.
+                _focusedContext = context;
+                context.Input.FocusElement(editingHost, visible: true);
+                UpdateCaret();
+                break;
+
             case PointerAction.Up when pointer.Button == MouseButton.Left:
                 if (link is not null && link == _pressedLink && context == _pressedContext && clickNotCanceled)
                 {

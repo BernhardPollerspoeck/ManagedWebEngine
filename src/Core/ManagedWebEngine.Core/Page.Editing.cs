@@ -188,6 +188,7 @@ internal sealed partial class Page
                 return false;
 
             case "x" or "X" when control:
+                UpdateLayoutNow();
                 if (start != end && (_focusedContext ?? _top) is { Fragments: { } fragments } context
                     && context.Selection.Range is { } selected && TextSelection.TextOf(fragments, selected) is { Length: > 0 } cut)
                 {
@@ -274,6 +275,8 @@ internal sealed partial class Page
     // the line's ends; with Shift the selection's focus moves, its anchor stays.
     private void MoveInHost(Element host, string key, bool word, bool extend)
     {
+        // The movement goes through the rendered text: the layout of the last edit first.
+        UpdateLayoutNow();
         var context = _focusedContext ?? _top;
         var selection = host.OwnerDocument!.Selection;
         if (selection.AnchorNode is not { } anchorNode || selection.FocusNode is not { } focusNode || context.Fragments is not { } fragments)
@@ -499,6 +502,7 @@ internal sealed partial class Page
 
         if (_editingComposition is null)
         {
+            UpdateLayoutNow();
             var (start, end) = EnsureCaret(host);
             var replaced = start == end || (_focusedContext ?? _top) is not { Fragments: { } fragments } context
                 || context.Selection.Range is not { } range ? string.Empty : TextSelection.TextOf(fragments, range);

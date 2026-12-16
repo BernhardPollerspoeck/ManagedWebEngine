@@ -249,7 +249,8 @@ internal sealed class PageNodeAccessibleObject(WebViewAccessibleObject view, int
         if (states.HasFlag(AccessibilityStates.Collapsed)) result |= AccessibleStates.Collapsed;
         if (states.HasFlag(AccessibilityStates.Disabled)) result |= AccessibleStates.Unavailable;
         if (node.Role == "link") result |= AccessibleStates.Linked;
-        if (node.Role is "heading" or "text" or "paragraph" or "img" or "image") result |= AccessibleStates.ReadOnly;
+        if (node.Role is "heading" or "text" or "paragraph" or "img" or "image"
+            || node.Role is "textbox" or "searchbox" && !states.HasFlag(AccessibilityStates.Editable)) result |= AccessibleStates.ReadOnly;
         return result;
     }
 
