@@ -219,6 +219,9 @@ public sealed class ContentEditableTests
     public async Task The_caret_and_selection_are_painted_in_a_host_with_mixed_inline_formatting()
     {
         await using var session = await Session.OpenAsync(Style
+            // The formatted words in Noto Sans (its bold face), so they look different from the plain text; the embedded fonts
+            // have no italic face, so the italic word is coloured too.
+            + "<style>#e b,#e i,#e u{font-family:sans-serif}#e i{color:#06c}</style>"
             + "<div id=e contenteditable style=\"padding:4px;border:1px solid #888\">Plain <b>bold</b> <i>italic</i> <u>under</u></div>"
             + "<div id=f contenteditable style=\"padding:4px;border:1px solid #888;margin-top:8px\">Second <span style=\"color:#c00\">red</span> host</div>");
 
@@ -234,6 +237,28 @@ public sealed class ContentEditableTests
         var selected = await session.FramePixelsAsync();
         Assert.Equal((Highlight.R, Highlight.G, Highlight.B), Probe(selected, caretX + 5 * 12 + 6, 5 + 3));
         SaveScreenshot(selected, "caret-and-selection.png");
+    }
+
+    [Fact]
+    public async Task Space_and_page_keys_do_not_scroll_the_page_and_a_command_without_a_change_fires_no_input()
+    {
+        await using var session = await Session.OpenAsync(
+            Style + "<div id=e contenteditable>ab</div><div style=\"height:3000px\"></div>" + Logger, scripts: true);
+        await session.ClickAsync(2 * 12 + 2, 12, 0);
+        await session.SyncAsync();
+
+        // The host sends the key, then the typed space.
+        await session.KeyAsync(" ", Modifiers.None);
+        await session.SendAsync(new TextInput(Id, " "));
+        await session.KeyAsync("PageDown", Modifiers.None);
+        // Delete at the end of the host's text changes nothing: beforeinput fires, input does not.
+        await session.KeyAsync("End", Modifiers.None);
+        await session.KeyAsync("Delete", Modifiers.None);
+        var messages = await session.SyncAsync();
+
+        Assert.DoesNotContain(messages, m => m is ScrollPositionChanged { Y: > 0 });
+        Assert.Equal(["before|insertText| |true|#text:2-#text:2", "input|insertText| |ab ", "before|deleteContentForward||true|#text:3-#text:3"],
+            Lines(messages));
     }
 
     private static readonly ManagedWebEngine.Primitives.Color Highlight = ManagedWebEngine.Layout.Paint.PaintPhase.Highlight;

@@ -249,6 +249,16 @@ public sealed class WebViewTests
         Assert.Same(field, accessible.GetFocused());
     });
 
+    [Fact]
+    public void An_editing_host_is_not_read_only_also_with_a_static_role()
+    {
+        // <div contenteditable> and <h2 role="heading" contenteditable> (#1385) against a heading that is not editable.
+        var editable = AccessibilityStates.Focusable | AccessibilityStates.Editable | AccessibilityStates.Multiline;
+        Assert.False(WebViewAccessibleObject.StatesOf(Node(2, 1, 0, "textbox", "Story", editable)).HasFlag(AccessibleStates.ReadOnly));
+        Assert.False(WebViewAccessibleObject.StatesOf(Node(3, 1, 1, "heading", "Title", editable)).HasFlag(AccessibleStates.ReadOnly));
+        Assert.True(WebViewAccessibleObject.StatesOf(Node(4, 1, 2, "heading", "Plain")).HasFlag(AccessibleStates.ReadOnly));
+    }
+
     private static AccessibilityNode Node(int id, int parent, int index, string role, string name,
         AccessibilityStates states = AccessibilityStates.None, int level = 0, string value = "", float y = 0) =>
         new(id, parent, index, role, name, "", value, states, level, 0, y, 100, 20);

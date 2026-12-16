@@ -78,11 +78,14 @@ internal sealed partial class Page
             return false;
         }
 
-        if (change() is { } caret)
+        // A command that found nothing to change (Delete at the end of the last block) fires no input.
+        if (change() is not { } caret)
         {
-            CollapseIn(host, caret);
+            CaretMoved();
+            return false;
         }
 
+        CollapseIn(host, caret);
         host.DispatchEvent(new InputEvent("input")
         {
             Bubbles = true, Composed = true, IsTrusted = true, View = view, Data = data, InputType = inputType, IsComposing = composing,
@@ -226,6 +229,11 @@ internal sealed partial class Page
 
             case "ArrowLeft" or "ArrowRight" or "ArrowUp" or "ArrowDown" or "Home" or "End":
                 MoveInHost(host, key.Key, control, shift);
+                return true;
+
+            case " " or "PageUp" or "PageDown":
+                // The page does not scroll while an editing host has the focus: Space arrives as typed text, and the
+                // page keys stay with the editor, as in a text field.
                 return true;
 
             default:

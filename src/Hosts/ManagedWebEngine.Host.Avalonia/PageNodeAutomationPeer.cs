@@ -155,7 +155,8 @@ internal sealed class PageNodeAutomationPeer : ControlAutomationPeer, IInvokePro
 
         if (providerType == typeof(IValueProvider))
         {
-            return HasValue(role) ? this : null;
+            // An editing host with a role of its own (#1385) offers Value too, so its IsReadOnly reaches screen readers.
+            return HasValue(role) || Node.States.HasFlag(AccessibilityStates.Editable) ? this : null;
         }
 
         return base.GetProviderCore(providerType);

@@ -145,7 +145,8 @@ internal sealed class PageNodeAutomationPeer(WebViewAutomationPeer view, int id)
     {
         PatternInterface.Invoke when IsInvokable(Role) => this,
         PatternInterface.Toggle when IsToggle(Role) => this,
-        PatternInterface.Value when HasValue(Role) => this,
+        // An editing host with a role of its own (#1385) offers Value too, so its IsReadOnly reaches screen readers.
+        PatternInterface.Value when HasValue(Role) || Node.States.HasFlag(AccessibilityStates.Editable) => this,
         PatternInterface.ExpandCollapse when IsExpandable(Node.States) => this,
         _ => null,
     };
