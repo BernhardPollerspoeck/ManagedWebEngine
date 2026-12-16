@@ -43,6 +43,7 @@
   <Folder Name="/src/Security/">
     <Project Path="src/Security/ManagedWebEngine.Security/ManagedWebEngine.Security.csproj" />
     <Project Path="src/Security/ManagedWebEngine.UrlCheck.Abstractions/ManagedWebEngine.UrlCheck.Abstractions.csproj" />
+    <Project Path="src/Security/ManagedWebEngine.Auth.Abstractions/ManagedWebEngine.Auth.Abstractions.csproj" />
   </Folder>
   <Folder Name="/src/WebApi/">
     <Project Path="src/WebApi/ManagedWebEngine.WebApi.Abstractions/ManagedWebEngine.WebApi.Abstractions.csproj" />
