@@ -116,6 +116,30 @@ public sealed record AuthenticationAnswered(PageId Page, long RequestId, bool Ca
     : HostMessage(Page);
 
 /// <summary>
+/// The host's answer to <see cref="WebAuthnRequested"/> with the same RequestId (#1386). Error null: success, with the
+/// credential (Create: CredentialId, AttestationObject, Transports, Attachment "platform" or "cross-platform", ResidentKey for
+/// credProps; Get: CredentialId, AuthenticatorData, Signature, UserHandle, Attachment) or Available
+/// (IsUserVerifyingPlatformAuthenticatorAvailable). Otherwise Error is the DOMException's name (NotAllowedError,
+/// InvalidStateError, NotSupportedError, ConstraintError, AbortError) and ErrorMessage its message. An unknown RequestId is
+/// ignored.
+/// </summary>
+public sealed record WebAuthnAnswered(PageId Page, long RequestId, string? Error = null, string ErrorMessage = "",
+    byte[]? CredentialId = null, byte[]? AttestationObject = null, byte[]? AuthenticatorData = null, byte[]? Signature = null,
+    byte[]? UserHandle = null, WebAuthnTransports Transports = WebAuthnTransports.None, string? Attachment = null,
+    bool Available = false, bool? ResidentKey = null) : HostMessage(Page)
+{
+    public bool Equals(WebAuthnAnswered? other) =>
+        other is not null && base.Equals(other) && RequestId == other.RequestId && Error == other.Error && ErrorMessage == other.ErrorMessage
+        && WebAuthnCredentialDescriptor.Same(CredentialId, other.CredentialId)
+        && WebAuthnCredentialDescriptor.Same(AttestationObject, other.AttestationObject)
+        && WebAuthnCredentialDescriptor.Same(AuthenticatorData, other.AuthenticatorData)
+        && WebAuthnCredentialDescriptor.Same(Signature, other.Signature) && WebAuthnCredentialDescriptor.Same(UserHandle, other.UserHandle)
+        && Transports == other.Transports && Attachment == other.Attachment && Available == other.Available && ResidentKey == other.ResidentKey;
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Error);
+}
+
+/// <summary>
 /// The host wants to close the page (#1271): the engine fires <c>beforeunload</c> first and answers with
 /// <see cref="CloseAllowed"/>, after which the host sends <see cref="ClosePage"/>, or with <see cref="CloseCancelled"/> when the
 /// page asked to stay and the person chose Stay. <see cref="ClosePage"/> alone closes the page without asking.
@@ -580,6 +604,68 @@ public sealed record JavaScriptDialogRequested(PageId Page, long RequestId, Java
 /// </summary>
 public sealed record AuthenticationRequested(PageId Page, long RequestId, string Url, string Origin, string Realm, string Scheme,
     bool IsSecure) : EngineMessage(Page);
+
+/// <summary>
+/// A page called <c>navigator.credentials.create</c> or <c>get</c> with publicKey, or
+/// <c>PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()</c> (#1386): the host hands it to its
+/// authenticator and answers with <see cref="WebAuthnAnswered"/> and the same RequestId; a host without one answers
+/// NotAllowedError (false for the availability). The engine has checked the request: Origin is the calling document's
+/// serialized origin (https, or http on localhost), RpId belongs to it (the origin's host or a registrable suffix of it),
+/// ClientDataHash is the SHA-256 of the clientDataJSON it built. Create uses RpName, UserId, UserName, UserDisplayName,
+/// Algorithms (COSE identifiers in the RP's order), Credentials as excludeCredentials, ResidentKey, UserVerification,
+/// Attachment (null: any), Attestation and CredProps; Get uses Credentials as allowCredentials (empty: discoverable) and
+/// UserVerification. ResidentKey and UserVerification are "discouraged", "preferred" or "required", Attachment "platform"
+/// or "cross-platform", Attestation "none", "indirect", "direct" or "enterprise". One request per page at a time; the
+/// engine sends <see cref="WebAuthnCancelled"/> when the page aborts, times out (TimeoutMs), navigates or closes.
+/// </summary>
+public sealed record WebAuthnRequested(PageId Page, long RequestId, WebAuthnOperation Operation, string Origin, string RpId,
+    byte[] ClientDataHash, string RpName = "", byte[]? UserId = null, string UserName = "", string UserDisplayName = "",
+    int[]? Algorithms = null, WebAuthnCredentialDescriptor[]? Credentials = null, string ResidentKey = "discouraged",
+    string UserVerification = "preferred", string? Attachment = null, string Attestation = "none", int TimeoutMs = 0,
+    bool CredProps = false) : EngineMessage(Page)
+{
+    public bool Equals(WebAuthnRequested? other) =>
+        other is not null && base.Equals(other) && RequestId == other.RequestId && Operation == other.Operation && Origin == other.Origin
+        && RpId == other.RpId && WebAuthnCredentialDescriptor.Same(ClientDataHash, other.ClientDataHash) && RpName == other.RpName
+        && WebAuthnCredentialDescriptor.Same(UserId, other.UserId) && UserName == other.UserName && UserDisplayName == other.UserDisplayName
+        && WebAuthnCredentialDescriptor.Same(Algorithms, other.Algorithms) && WebAuthnCredentialDescriptor.Same(Credentials, other.Credentials)
+        && ResidentKey == other.ResidentKey && UserVerification == other.UserVerification && Attachment == other.Attachment
+        && Attestation == other.Attestation && TimeoutMs == other.TimeoutMs && CredProps == other.CredProps;
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Operation, RpId);
+}
+
+/// <summary>
+/// The page no longer waits for the <see cref="WebAuthnRequested"/> with this RequestId (#1386: aborted, timed out,
+/// navigated or closed): the host cancels its authenticator's operation and sends no answer (one would be ignored).
+/// </summary>
+public sealed record WebAuthnCancelled(PageId Page, long RequestId) : EngineMessage(Page);
+
+/// <summary>The operation of a <see cref="WebAuthnRequested"/>.</summary>
+public enum WebAuthnOperation : byte { Create, Get, IsUserVerifyingPlatformAuthenticatorAvailable }
+
+/// <summary>A credential of excludeCredentials or allowCredentials: its ID and its transports.</summary>
+public readonly record struct WebAuthnCredentialDescriptor(byte[] Id, WebAuthnTransports Transports)
+{
+    public bool Equals(WebAuthnCredentialDescriptor other) => Same(Id, other.Id) && Transports == other.Transports;
+
+    public override int GetHashCode() => HashCode.Combine(Id?.Length, Transports);
+
+    internal static bool Same<T>(T[]? one, T[]? other) => one is null ? other is null : other is not null && one.AsSpan().SequenceEqual(other);
+}
+
+/// <summary>The transports of a WebAuthn credential (AuthenticatorTransport: "usb", "nfc", "ble", "smart-card", "hybrid", "internal").</summary>
+[Flags]
+public enum WebAuthnTransports : byte
+{
+    None = 0,
+    Usb = 1,
+    Nfc = 2,
+    Ble = 4,
+    SmartCard = 8,
+    Hybrid = 16,
+    Internal = 32,
+}
 
 /// <summary>The kind of a <see cref="JavaScriptDialogRequested"/>.</summary>
 public enum JavaScriptDialogKind : byte { Alert, Confirm, Prompt, BeforeUnload }
