@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Script\ManagedWebEngine.Script.Parser\ManagedWebEngine.Script.Parser.csproj" />
+  </ItemGroup>
+</Project>

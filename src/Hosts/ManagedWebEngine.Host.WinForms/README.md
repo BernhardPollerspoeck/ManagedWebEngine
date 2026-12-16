@@ -29,9 +29,11 @@ Printing (#1304): `PrintAsync()` opens the operating system's print dialog owned
 
 - Draws the engine's frames (BGRA, premultiplied) from a bitmap at the control's DPI; use the per-monitor V2 DPI mode
   (`<ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>` with `ApplicationConfiguration.Initialize()`).
-- Maps mouse, wheel (also horizontal), keys and typed characters onto the core's input; the result of an IME
-  composition (`WM_IME_COMPOSITION`) goes to the page as committed text, the composition itself stays in the IME's window.
-- Forwards the core's events, among them `ContextMenuRequested` (#1296: a right click, Shift+F10 or the context menu key
+- Maps mouse, wheel (also horizontal), keys and typed characters onto the core's input. IME composition (#1384): the
+  composition string (`WM_IME_COMPOSITION` with `GCS_COMPSTR`) is shown inline in the page's focused text field (the IME's
+  own composition window is off), the result string commits it, an end without one cancels it; the composition and
+  candidate window are placed at the page's caret (`ImmSetCompositionWindow`, `ImmSetCandidateWindow`).
+- Forwards the core's events, among them `LoginFormsFound`, `LoginFieldFocused`, `LoginSubmitted` (#1392: password manager hooks: the login forms of a frame with their fields' kinds and bounds in view coordinates, the focus on such a field for a suggestion popup, a login the person submitted with username and passwords; keep the values out of logs) and `FillLogin(formId, frameOrigin, username, password)` (fills a login form as user input; refused when the frame's origin changed), `ContextMenuRequested` (#1296: a right click, Shift+F10 or the context menu key
   the page did not cancel; show your own `ContextMenuStrip` at `e.X`, `e.Y` with `LinkUrl`, `LinkText`, `MediaUrl`, `MediaKind`, `SelectionText`,
   `IsEditable`, `PageUrl`, `FrameUrl` and `SelectedNodeId`; "Save image as" is `Core.DownloadUrl(e.MediaUrl)`).
 - Follows the page's cursor, draws the vertical scrollbar from the core's geometry (click the track, drag the thumb).
@@ -41,6 +43,8 @@ Printing (#1304): `PrintAsync()` opens the operating system's print dialog owned
   reset by a committed navigation) and `FaviconChanged`; `Image.FromStream(new MemoryStream(view.Favicon.Png))` makes an image.
 - Raises `AuthenticationRequested` when a navigation needs an HTTP login (Basic or Digest): set `UserName` and `Password`
   or `Cancel`, also later after `GetDeferral()` with `Complete()`; without a handler the server's 401 page is shown.
+- Forwards `Authenticator` (#1386) to the core: an `IAuthenticator` of `ManagedWebEngine.Auth.Abstractions` that answers
+  the page's WebAuthn calls (passkeys, security keys); null by default, and every call fails with NotAllowedError.
 - Exposes the page's accessibility tree to screen readers as accessible objects (MSAA, and UI Automation through
   WinForms' providers): roles, names, descriptions, values, states, bounds, the focused node and the default actions.
   The page's focus and change events name the node itself (its id as an application-defined object id, which the control

@@ -455,6 +455,8 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
 
     Task<ScriptResponse> IScriptHost.Fetch(ScriptRequest request, ScriptCallback completion, CancellationToken abort)
     {
+        // A request the page started: the window in which a removed password field counts as a login (#1392).
+        _context?.Page.NoteScriptRequest();
         var task = _disposed ? Task.FromCanceled<ScriptResponse>(new CancellationToken(true)) : _fetch(request, abort);
         _ = CompleteFetchAsync(task, completion);
         return task;
@@ -502,6 +504,7 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
         }
 
         _disposed = true;
+        EndWebAuthn();
         // The document's or worker's blob URLs end with it (#1272).
         _blobUrls?.RevokeAll(this);
         foreach (var started in _workers)

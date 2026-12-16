@@ -121,6 +121,12 @@ internal sealed partial class JintRealm : IScriptRealm
             _ = new StorageBindings(_engine, _host);
             _ = new IndexedDbBindings(_engine, _host, this);
             _ = new MediaBindings(_engine, _host);
+            // WebAuthn (#1386): [SecureContext], so an http page has no navigator.credentials and no PublicKeyCredential.
+            if (options.SecureContext)
+            {
+                _ = new CredentialBindings(_engine, _host);
+            }
+
             DefineCrossOriginIsolation(options.CrossOriginIsolated, window: true);
             DefineDialogs();
         }

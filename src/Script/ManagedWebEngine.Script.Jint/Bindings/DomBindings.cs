@@ -69,6 +69,7 @@ internal sealed partial class DomBindings : ICustomElementReactions
         DefineMutationObserver();
         DefineCustomElements();
         DefineElementInternals();
+        DefineRanges();
 
         DefineEventHandlers();
         DefineWindow();

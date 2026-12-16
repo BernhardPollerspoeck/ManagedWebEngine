@@ -6,7 +6,8 @@
 # <results>/partial-run.txt.
 # Usage: tests/run-autotest.sh [--test262] [--wpt-all] [--wpt-testharness-all] [--speedometer] [--real-sites] [results-folder]
 #        (default results folder: artifacts/autotest)
-#   --test262              also runs the test262 suite against the script engine (long; the nightly workflow uses it).
+#   --test262              also runs the test262 suite against the script engine (long; the nightly workflow uses it), and
+#                          its parse-only mode against the own parser (test262 syntax, #1390).
 #   --wpt-all              runs every WPT reftest, the dom/events testharness.js pages (both against their baselines) and
 #                          Acid2, whatever changed (about 13 minutes on two cores; nightly, and a ticket that moves a WPT
 #                          pass count to update the baselines). Without it the WPT runs take only the WPT directories the
@@ -263,12 +264,20 @@ phase_end
 
 # test262 against IScriptEngine (Jint), only with --test262: numbers into report.md, never the exit code.
 test262_status=0
+test262_parser_status=0
 if [ "$run_test262" -eq 1 ]; then
   phase_begin "test262"
   dotnet run --project tests/ManagedWebEngine.Conformance.Test262 -c Release --no-build -- \
     tests/data/test262 "$results/test262" tests/ManagedWebEngine.Conformance.Test262/baseline.txt \
     2>&1 | tee "$results/test262.log"
   test262_status=${PIPESTATUS[0]}
+  phase_end
+  # The parse-only mode of the own parser (#1390): every test file parsed with the goal its flags give.
+  phase_begin "test262 syntax (own parser)"
+  dotnet run --project tests/ManagedWebEngine.Conformance.Test262 -c Release --no-build -- --parser \
+    tests/data/test262 "$results/test262-parser" tests/ManagedWebEngine.Conformance.Test262/baseline-parser.txt \
+    2>&1 | tee "$results/test262-parser.log"
+  test262_parser_status=${PIPESTATUS[0]}
   phase_end
 fi
 
@@ -608,6 +617,14 @@ report="$results/report.md"
       echo "## test262"
       echo
       echo "The test262 suite did not run (exit code $test262_status). See \`test262.log\`."
+    fi
+    echo
+    if [ "$test262_parser_status" -eq 0 ] && [ -f "$results/test262-parser/report-section.md" ]; then
+      cat "$results/test262-parser/report-section.md"
+    else
+      echo "## test262 syntax (own parser)"
+      echo
+      echo "The parse-only run of the own parser did not run (exit code $test262_parser_status). See \`test262-parser.log\`."
     fi
     echo
   fi

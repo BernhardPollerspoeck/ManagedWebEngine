@@ -406,6 +406,7 @@ internal static class SelectorMatcher
         PseudoClass.InRange => InRange(element) == true,
         PseudoClass.OutOfRange => InRange(element) == false,
         PseudoClass.Target => (element.State & ElementState.Target) != 0,
+        PseudoClass.Autofill => (element.State & ElementState.Autofill) != 0,
         PseudoClass.Lang => pseudo.Values is { } ranges && MatchesLang(element, ranges),
         PseudoClass.Dir => pseudo.Values is [var direction] && direction == (IsRtl(element) ? "rtl" : "ltr"),
         PseudoClass.Has => pseudo.Argument is { } relative && MatchesHas(relative, element),

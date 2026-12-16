@@ -651,6 +651,12 @@ internal sealed class CdpTarget
                 await _browser.Engine.SendAsync(new AuthenticationAnswered(Page, login.RequestId, Cancelled: true)).ConfigureAwait(false);
                 break;
 
+            case WebAuthnRequested webAuthn:
+                // No authenticator behind the CDP server (#1386; the CDP WebAuthn domain is not there): NotAllowedError.
+                await _browser.Engine.SendAsync(new WebAuthnAnswered(Page, webAuthn.RequestId, "NotAllowedError",
+                    "No authenticator is available.")).ConfigureAwait(false);
+                break;
+
             case JavaScriptDialogRequested dialog:
                 if (!_browser.HasPageListener(this))
                 {

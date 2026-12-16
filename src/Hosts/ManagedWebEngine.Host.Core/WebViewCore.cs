@@ -1,3 +1,5 @@
+using ManagedWebEngine.Auth;
+
 namespace ManagedWebEngine.Host;
 
 /// <summary>
@@ -140,6 +142,16 @@ public sealed class WebViewCore
     /// </summary>
     public event EventHandler<WebViewAuthenticationEventArgs>? AuthenticationRequested;
 
+    /// <summary>
+    /// The authenticator the page's WebAuthn calls use (#1386: <c>navigator.credentials.create</c> and <c>get</c> with
+    /// publicKey, passkeys and security keys); null (the default): every such call fails with NotAllowedError and
+    /// <c>isUserVerifyingPlatformAuthenticatorAvailable()</c> is false. The engine has checked the request (the RP ID belongs to
+    /// the page's origin) and built the client data before the authenticator is asked.
+    /// </summary>
+    public IAuthenticator? Authenticator { get; set; }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, CancellationTokenSource> _webAuthnOperations = new();
+
     /// <summary>The engine reported a fault, or talking to the engine failed.</summary>
     public event EventHandler<WebViewErrorEventArgs>? Error;
 
@@ -183,6 +195,15 @@ public sealed class WebViewCore
     /// <summary>A copy in the page: the wrapper puts the text on its window's clipboard (the engine owns no clipboard).</summary>
     public event EventHandler<WebViewClipboardEventArgs>? CopyRequested;
 
+    /// <summary>
+    /// The caret of the page's focused text field moved, or the focus left it (#1384): the wrapper places its IME's
+    /// composition and candidate window at <see cref="TextInputCaret"/>.
+    /// </summary>
+    public event EventHandler? TextInputCaretChanged;
+
+    /// <summary>The caret of the page's focused text field in view units (as pointer input), null while none has the focus.</summary>
+    public WebViewRect? TextInputCaret { get; private set; }
+
     /// <summary>Ctrl+V on the page: the wrapper reads its window's clipboard and passes the text to <see cref="Paste"/>.</summary>
     public event EventHandler? PasteRequested;
 
@@ -215,6 +236,15 @@ public sealed class WebViewCore
     /// what is under the pointer. "Save image as" goes through <see cref="DownloadUrl"/>.
     /// </summary>
     public event EventHandler<WebViewContextMenuRequestedEventArgs>? ContextMenuRequested;
+
+    /// <summary>The login forms of a frame of the page changed (#1392), for the host's password manager.</summary>
+    public event EventHandler<WebViewLoginFormsFoundEventArgs>? LoginFormsFound;
+
+    /// <summary>A field of a login form got the focus (#1392): the host may show its suggestions there.</summary>
+    public event EventHandler<WebViewLoginFieldFocusedEventArgs>? LoginFieldFocused;
+
+    /// <summary>The person submitted a login (#1392): the host may offer to save it.</summary>
+    public event EventHandler<WebViewLoginSubmittedEventArgs>? LoginSubmitted;
 
     /// <summary>The engine's end of the channel; set it before reading starts. The host owns and disposes it.</summary>
     public IEngineConnection? Connection
@@ -627,6 +657,13 @@ public sealed class WebViewCore
     /// </summary>
     public void DownloadUrl(string url) => Send(new Host.DownloadUrl(_page, url));
 
+    /// <summary>
+    /// Fills a login into the form <paramref name="formId"/> of <see cref="LoginFormsFound"/> (#1392) as if the person typed it.
+    /// The engine refuses when the frame's origin is no longer <paramref name="frameOrigin"/> or the fields are gone.
+    /// </summary>
+    public void FillLogin(string formId, string frameOrigin, string? username, string password) =>
+        Send(new Host.FillLogin(_page, formId, frameOrigin, username, password));
+
     /// <summary>Scrolls the page to a vertical offset in CSS px (the person moved the scrollbar).</summary>
     public void ScrollTo(double y) => Send(new ScrollTo(_page, 0, (float)y));
 
@@ -651,8 +688,8 @@ public sealed class WebViewCore
     }
 
     /// <summary>
-    /// Committed text (typing, and the result of an IME composition) for the page's focused text field. The composition itself
-    /// stays in the framework's IME: the host messages carry only committed text.
+    /// Committed text (typing, or text an IME commits without a composition shown) for the page's focused text field; an IME
+    /// composition goes through <see cref="UpdateComposition"/> and <see cref="CommitComposition"/>.
     /// </summary>
     public void SendText(string text)
     {
@@ -661,6 +698,20 @@ public sealed class WebViewCore
             Send(new TextInput(_page, text));
         }
     }
+
+    /// <summary>
+    /// The IME's composition in progress (#1384): <paramref name="text"/> as the IME shows it now, with its caret or selection
+    /// from <paramref name="selectionStart"/> to <paramref name="selectionEnd"/> inside it. The page shows it underlined in the
+    /// focused text field and fires compositionstart (on the first update), compositionupdate and input.
+    /// </summary>
+    public void UpdateComposition(string text, int selectionStart, int selectionEnd) =>
+        Send(new CompositionUpdate(_page, text ?? string.Empty, selectionStart, selectionEnd));
+
+    /// <summary>The IME committed <paramref name="text"/>: it replaces the composition, which ends (compositionend).</summary>
+    public void CommitComposition(string text) => Send(new CompositionCommit(_page, text ?? string.Empty));
+
+    /// <summary>The IME canceled the composition (Esc): the field gets back its text from before it.</summary>
+    public void CancelComposition() => Send(new CompositionCancel(_page));
 
     /// <summary>The text of the window's clipboard after <see cref="PasteRequested"/>: the engine inserts it into the focused field.</summary>
     public void Paste(string text)
@@ -917,12 +968,35 @@ public sealed class WebViewCore
                     menu.FrameUrl, menu.NodeId));
                 break;
 
+            case Host.LoginFormsFound forms:
+                LoginFormsFound?.Invoke(this, new WebViewLoginFormsFoundEventArgs(forms.FrameId, forms.FrameOrigin, forms.IsSecure,
+                    [.. forms.Forms.Select(f => f with
+                    {
+                        Username = f.Username is { } user ? ToView(user) : null, Passwords = [.. f.Passwords.Select(ToView)],
+                    })]));
+                break;
+
+            case Host.LoginFieldFocused focused:
+                LoginFieldFocused?.Invoke(this, new WebViewLoginFieldFocusedEventArgs(focused.FormId, focused.FrameOrigin, ToView(focused.Field)));
+                break;
+
+            case Host.LoginSubmitted login:
+                LoginSubmitted?.Invoke(this, new WebViewLoginSubmittedEventArgs(login));
+                break;
+
             case FindResult found:
                 FindResultChanged?.Invoke(this, new WebViewFindResultEventArgs(found.Matches, found.ActiveMatchOrdinal, found.Final));
                 break;
 
             case CopyToClipboard copy:
                 CopyRequested?.Invoke(this, new WebViewClipboardEventArgs(copy.Text));
+                break;
+
+            case Host.TextInputCaret caret:
+                TextInputCaret = caret.Editable
+                    ? new WebViewRect(caret.X / _view.Scale, caret.Y / _view.Scale, caret.Width / _view.Scale, caret.Height / _view.Scale)
+                    : null;
+                TextInputCaretChanged?.Invoke(this, EventArgs.Empty);
                 break;
 
             // Pasting goes the other way: the wrapper answers PasteRequested with Paste, which sends PasteText.
@@ -1111,6 +1185,18 @@ public sealed class WebViewCore
                 if (!dialogArgs.Handled)
                 {
                     dialogArgs.AnswerDefault();
+                }
+
+                break;
+
+            case WebAuthnRequested webAuthn:
+                _ = AnswerWebAuthnAsync(webAuthn);
+                break;
+
+            case WebAuthnCancelled webAuthnCancelled:
+                if (_webAuthnOperations.TryRemove(webAuthnCancelled.RequestId, out var webAuthnOperation))
+                {
+                    webAuthnOperation.Cancel();
                 }
 
                 break;
@@ -1552,6 +1638,107 @@ public sealed class WebViewCore
     private float ToDevice(double value) => (float)(value * _view.Scale);
 
     private void OnStateChanged() => StateChanged?.Invoke(this, EventArgs.Empty);
+
+    // A WebAuthn request of the page (#1386): the authenticator's answer goes back unless the engine cancelled the request.
+    private async Task AnswerWebAuthnAsync(WebAuthnRequested request)
+    {
+        using var cancel = new CancellationTokenSource();
+        _webAuthnOperations[request.RequestId] = cancel;
+        var answer = await WebAuthnAnswer(Authenticator, request, cancel.Token);
+        _webAuthnOperations.TryRemove(request.RequestId, out _);
+        if (!cancel.IsCancellationRequested)
+        {
+            Send(answer);
+        }
+    }
+
+    /// <summary>The answer of <paramref name="authenticator"/> to <paramref name="request"/>; NotAllowedError without one.</summary>
+    internal static async Task<WebAuthnAnswered> WebAuthnAnswer(IAuthenticator? authenticator, WebAuthnRequested request,
+        CancellationToken cancellationToken)
+    {
+        var (page, id) = (request.Page, request.RequestId);
+        try
+        {
+            if (request.Operation == WebAuthnOperation.IsUserVerifyingPlatformAuthenticatorAvailable)
+            {
+                return new WebAuthnAnswered(page, id, Available: authenticator is { IsAvailable: true }
+                    && await authenticator.IsUserVerifyingPlatformAuthenticatorAvailableAsync(cancellationToken));
+            }
+
+            if (authenticator is not { IsAvailable: true })
+            {
+                return new WebAuthnAnswered(page, id, "NotAllowedError", "No authenticator is available.");
+            }
+
+            var credentials = (request.Credentials ?? []).Select(c => new CredentialDescriptor(c.Id, TransportNames(c.Transports))).ToArray();
+            var timeout = TimeSpan.FromMilliseconds(request.TimeoutMs);
+            if (request.Operation == WebAuthnOperation.Create)
+            {
+                var made = await authenticator.MakeCredentialAsync(new MakeCredentialRequest(
+                    new RelyingParty(request.RpId, request.RpName), new UserEntity(request.UserId ?? [], request.UserName, request.UserDisplayName),
+                    request.ClientDataHash, request.Algorithms ?? [], credentials,
+                    new AuthenticatorSelection(Requirement<ResidentKeyRequirement>(request.ResidentKey),
+                        Requirement<UserVerificationRequirement>(request.UserVerification), Attachment(request.Attachment)),
+                    Enum.TryParse<AttestationPreference>(request.Attestation, true, out var attestation) ? attestation : AttestationPreference.None,
+                    timeout, request.CredProps), cancellationToken);
+                return new WebAuthnAnswered(page, id, CredentialId: made.CredentialId, AttestationObject: made.AttestationObject,
+                    Transports: Transports(made.Transports), Attachment: AttachmentName(made.Attachment),
+                    ResidentKey: request.CredProps ? made.ResidentKey : null);
+            }
+
+            var assertion = await authenticator.GetAssertionAsync(new GetAssertionRequest(request.RpId, request.ClientDataHash, credentials,
+                Requirement<UserVerificationRequirement>(request.UserVerification), timeout), cancellationToken);
+            return new WebAuthnAnswered(page, id, CredentialId: assertion.CredentialId, AuthenticatorData: assertion.AuthenticatorData,
+                Signature: assertion.Signature, UserHandle: assertion.UserHandle, Attachment: AttachmentName(assertion.Attachment));
+        }
+        catch (AuthenticatorException exception)
+        {
+            return new WebAuthnAnswered(page, id, exception.DomExceptionName, exception.Message);
+        }
+        catch (OperationCanceledException)
+        {
+            return new WebAuthnAnswered(page, id, "AbortError", "The operation was aborted.");
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // An authenticator that fails otherwise must not leave the page waiting.
+            return new WebAuthnAnswered(page, id, "NotAllowedError", exception.Message);
+        }
+
+        static T Requirement<T>(string value) where T : struct, Enum => Enum.TryParse<T>(value, true, out var parsed) ? parsed : default;
+
+        static AuthenticatorAttachment? Attachment(string? value) => value switch
+        {
+            "platform" => AuthenticatorAttachment.Platform,
+            "cross-platform" => AuthenticatorAttachment.CrossPlatform,
+            _ => null,
+        };
+
+        static string? AttachmentName(AuthenticatorAttachment? value) => value switch
+        {
+            AuthenticatorAttachment.Platform => "platform",
+            AuthenticatorAttachment.CrossPlatform => "cross-platform",
+            _ => null,
+        };
+    }
+
+    private static readonly (WebAuthnTransports Flag, string Name)[] TransportTable =
+    [
+        (WebAuthnTransports.Usb, "usb"), (WebAuthnTransports.Nfc, "nfc"), (WebAuthnTransports.Ble, "ble"),
+        (WebAuthnTransports.SmartCard, "smart-card"), (WebAuthnTransports.Hybrid, "hybrid"), (WebAuthnTransports.Internal, "internal"),
+    ];
+
+    private static string[] TransportNames(WebAuthnTransports transports) =>
+        [.. TransportTable.Where(t => (transports & t.Flag) != 0).Select(t => t.Name)];
+
+    private static WebAuthnTransports Transports(IEnumerable<string> names) =>
+        names.Aggregate(WebAuthnTransports.None, (all, name) => all | TransportTable.FirstOrDefault(t => t.Name == name).Flag);
+
+    // A login field's bounds from device px to view coordinates (#1392).
+    private LoginField ToView(LoginField field) => field with
+    {
+        Bounds = new BoxRect((float)(field.Bounds.X / _view.Scale), (float)(field.Bounds.Y / _view.Scale), (float)(field.Bounds.Width / _view.Scale), (float)(field.Bounds.Height / _view.Scale)),
+    };
 
     private void Send(HostMessage message)
     {

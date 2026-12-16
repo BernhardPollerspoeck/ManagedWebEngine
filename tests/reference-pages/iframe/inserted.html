@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>iframes inserted by script</title>
+<style>
+  body { font-family: sans-serif; margin: 16px; }
+  h1 { font-size: 22px; }
+  iframe { display: block; margin-bottom: 8px; }
+</style>
+</head>
+<body>
+  <h1>iframes inserted by script (#1380)</h1>
+  <p id="status">The iframes have not loaded.</p>
+  <div id="frames"></div>
+  <script>
+    // An iframe appended without src that gets its src afterwards (Speedometer's pattern), one with srcdoc through
+    // insertAdjacentHTML, and one that is inserted and removed again: only the first two show, and each reports its load.
+    const frames = document.getElementById('frames');
+    const loaded = [];
+    const report = (name) => { loaded.push(name); loaded.sort(); document.getElementById('status').textContent = 'Loaded: ' + loaded.join(', ') + '.'; };
+    const page = document.createElement('iframe');
+    page.width = 480;
+    page.height = 160;
+    frames.appendChild(page);
+    page.onload = () => report('src');
+    page.src = 'frames/local-page.html';
+    frames.insertAdjacentHTML('beforeend', '<iframe width="480" height="60" srcdoc="<body style=&quot;margin:8px;background:#e6ffe6;font-family:sans-serif&quot;>A srcdoc frame inserted with insertAdjacentHTML.</body>"></iframe>');
+    frames.lastElementChild.addEventListener('load', () => report('srcdoc'));
+    const removed = document.createElement('iframe');
+    removed.src = 'frames/nested-inner.html';
+    frames.appendChild(removed);
+    removed.remove();
+  </script>
+</body>
+</html>

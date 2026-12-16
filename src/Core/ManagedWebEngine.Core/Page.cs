@@ -1216,6 +1216,8 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             return;
         }
 
+        // The login forms of the password manager hooks follow the new layout (#1392).
+        UpdateLogins(!reuseLayout);
         // A search in the page follows the new layout: its count and highlights (#1297).
         UpdateFind();
         var fragments = _top.Fragments!;
@@ -1260,6 +1262,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         _frameId++;
         _unackedFrame = handle;
         Publish(new FrameReady(_id, _frameId, Width, Height, DeviceScale, handle) { Holes = FrameHoles(holes) });
+        PublishTextInputCaret();
         UpdateAccessibilityTree(_top.Document);
 
         // Interactive follows the script phases: the parser-blocking and the deferred scripts have run.

@@ -66,6 +66,12 @@ internal sealed class MainWindow : Window
     private readonly Border _splitBar;
     private readonly TextBlock _notice = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 4) };
     private readonly Border _noticeBar;
+    // The test of the password manager hooks (#1392): offers to remember a submitted login for this session.
+    private readonly TextBlock _loginText = new() { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 4) };
+    private readonly Button _loginRemember = new() { Content = "Merken", Margin = new Thickness(4) };
+    private readonly Button _loginDismiss = new() { Content = "Nein", Margin = new Thickness(4) };
+    private readonly DockPanel _loginBar = new() { IsVisible = false, Background = new SolidColorBrush(Color.FromRgb(0xdb, 0xea, 0xfe)) };
+    private WebViewLoginSubmittedEventArgs? _pendingLogin;
     private WebView? _testView;
     private readonly ScriptDialog _scriptDialog = new();
     private readonly AuthDialog _authDialog = new();
@@ -222,7 +228,13 @@ internal sealed class MainWindow : Window
             }
         }, RoutingStrategies.Tunnel);
         DockPanel.SetDock(_findBar, Dock.Top);
-        content.Children.AddRange([toolbar, _findBar, _loading, _errorBar, _noticeBar, _splitBar, _downloadBar, _pageArea]);
+        DockPanel.SetDock(_loginBar, Dock.Top);
+        DockPanel.SetDock(_loginDismiss, Dock.Right);
+        DockPanel.SetDock(_loginRemember, Dock.Right);
+        _loginBar.Children.AddRange([_loginDismiss, _loginRemember, _loginText]);
+        _loginRemember.Click += (_, _) => RememberLogin(true);
+        _loginDismiss.Click += (_, _) => RememberLogin(false);
+        content.Children.AddRange([toolbar, _findBar, _loading, _errorBar, _noticeBar, _loginBar, _splitBar, _downloadBar, _pageArea]);
         // The script dialogs (#1271) lie over the whole window, so nothing else can be used while the page waits.
         var layers = new Grid();
         layers.Children.AddRange([content, _scriptDialog, _authDialog]);
@@ -257,6 +269,8 @@ internal sealed class MainWindow : Window
         _view.DownloadRequested += (_, e) => _ = SaveDownloadAsync(e.Download);
         _view.PrintRequested += (_, _) => _ = PrintAsync();
         _view.ContextMenuRequested += (_, e) => ShowPageMenu(e);
+        _view.LoginSubmitted += (_, e) => OfferLogin(e);
+        _view.LoginFormsFound += (_, e) => FillRememberedLogin(e);
         _view.DownloadProgressChanged += (_, e) => ShowDownload(e.Download);
         _view.DownloadCompleted += (_, e) => ShowDownload(e.Download);
         if (startUrl is not null && AddressNormalizer.Normalize(startUrl) is { } start)
@@ -315,6 +329,12 @@ internal sealed class MainWindow : Window
 
     /// <summary>The download line's text, e.g. "report.pdf – 12 KB of 200 KB".</summary>
     internal string DownloadLine => _downloadText.Text ?? string.Empty;
+
+    /// <summary>The bar that offers to remember a submitted login for the session (#1392), while it shows; else null.</summary>
+    internal string? LoginBarText => _loginBar.IsVisible ? _loginText.Text : null;
+
+    /// <summary>"Merken" (true) or "Nein" (false) of the login bar (#1392).</summary>
+    internal void AnswerLoginBar(bool remember) => RememberLogin(remember);
 
     /// <summary>
     /// Asks where to save the page as PDF (#1301): the save dialog of the window's storage provider, with the page's title as
@@ -552,6 +572,46 @@ internal sealed class MainWindow : Window
         _testCaption.IsVisible = open;
         _splitBar.IsVisible = open;
         _notWorking.IsEnabled = !open && HasSite(_view.Source);
+    }
+
+    /// <summary>A login was submitted (#1392): the bar asks whether to remember it for this session (a test of the hooks).</summary>
+    private void OfferLogin(WebViewLoginSubmittedEventArgs login)
+    {
+        // An opaque origin ("null": a file, data: or sandboxed page) names no site: nothing to remember it for.
+        if ((login.NewPassword ?? login.Password) is null || login.FrameOrigin == "null")
+        {
+            return;
+        }
+
+        _pendingLogin = login;
+        var site = Uri.TryCreate(login.FrameOrigin, UriKind.Absolute, out var origin) ? origin.Host : login.FrameOrigin;
+        _loginText.Text = $"Passwort für {site} für diese Sitzung merken? (Test der Passwort-Hooks, kein Passwort-Manager)";
+        _loginBar.IsVisible = true;
+    }
+
+    private void RememberLogin(bool remember)
+    {
+        if (remember && _pendingLogin is { } login && (login.NewPassword ?? login.Password) is { } password)
+        {
+            SessionLogins.Remember(login.FrameOrigin, login.Username, password);
+        }
+
+        _pendingLogin = null;
+        _loginBar.IsVisible = false;
+    }
+
+    /// <summary>A page shows a login form of a site with a remembered login (#1392): the demo fills it.</summary>
+    private void FillRememberedLogin(WebViewLoginFormsFoundEventArgs found)
+    {
+        if (found.FrameOrigin == "null" || !SessionLogins.TryGet(found.FrameOrigin, out var login))
+        {
+            return;
+        }
+
+        foreach (var form in found.Forms)
+        {
+            _view.FillLogin(form.FormId, found.FrameOrigin, login.Username, login.Password);
+        }
     }
 
     private Border CreateSplitBar()

@@ -189,25 +189,37 @@ public sealed class WebViewTests
     });
 
     [Fact]
-    public Task An_ime_composition_sends_only_its_committed_text_to_the_page() => Run((view, engine) =>
+    public Task An_ime_composition_goes_to_the_page_and_its_result_commits_it() => Run(async (view, engine) =>
     {
         var surface = view.Surface;
         Assert.True(InputMethod.GetIsInputMethodEnabled(surface));
 
-        // The IME composes: WPF raises TextInputStart and TextInputUpdate while the text is not committed yet.
+        // The IME composes: WPF raises TextInputStart and TextInputUpdate while the text is not committed yet (#1384).
         var composing = new TextComposition(InputManager.Current, surface, "にほん");
         surface.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, composing) { RoutedEvent = TextCompositionManager.TextInputStartEvent });
         surface.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, composing) { RoutedEvent = TextCompositionManager.TextInputUpdateEvent });
         Assert.DoesNotContain(engine.Sent, m => m is TextInput);
+        Assert.Equal(new CompositionUpdate(Page, "にほん", 3, 3), engine.Sent.Last(m => m is CompositionUpdate));
 
-        // The composition is committed: its result is the text input of the page's focused field.
+        // The composition is committed: its result commits the page's composition.
         var committed = new TextComposition(InputManager.Current, surface, "日本");
         var input = new TextCompositionEventArgs(Keyboard.PrimaryDevice, committed) { RoutedEvent = TextCompositionManager.TextInputEvent };
         surface.RaiseEvent(input);
-
         Assert.True(input.Handled);
-        Assert.Equal(new TextInput(Page, "日本"), engine.Sent.Last(m => m is TextInput));
-        return Task.CompletedTask;
+        Assert.Equal(new CompositionCommit(Page, "日本"), engine.Sent[^1]);
+
+        // Another one ends with an empty result: canceled. Text typed after it is text input again.
+        surface.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, composing) { RoutedEvent = TextCompositionManager.TextInputStartEvent });
+        surface.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, new TextComposition(InputManager.Current, surface, string.Empty))
+            { RoutedEvent = TextCompositionManager.TextInputEvent });
+        Assert.Equal(new CompositionCancel(Page), engine.Sent[^1]);
+        surface.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, committed) { RoutedEvent = TextCompositionManager.TextInputEvent });
+        Assert.Equal(new TextInput(Page, "日本"), engine.Sent[^1]);
+
+        // The page's caret, in DIPs, is where the IME's windows go (placed through the window's HwndSource).
+        engine.Deliver(new TextInputCaret(Page, true, 40, 12, 1, 18));
+        await Sta.Until(() => view.Core.TextInputCaret is not null);
+        Assert.Equal(new WebViewRect(40 / view.Core.Scale, 12 / view.Core.Scale, 1 / view.Core.Scale, 18 / view.Core.Scale), view.Core.TextInputCaret);
     });
 
     [Fact]

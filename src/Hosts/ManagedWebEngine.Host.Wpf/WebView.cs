@@ -134,6 +134,9 @@ public sealed class WebView : FrameworkElement
         };
         Core.LinkClicked += (_, e) => LinkClicked?.Invoke(this, e);
         Core.ContextMenuRequested += (_, e) => ContextMenuRequested?.Invoke(this, e);
+        Core.LoginFormsFound += (_, e) => LoginFormsFound?.Invoke(this, e);
+        Core.LoginFieldFocused += (_, e) => LoginFieldFocused?.Invoke(this, e);
+        Core.LoginSubmitted += (_, e) => LoginSubmitted?.Invoke(this, e);
         Core.UnsafeUrlContinueRequested += (_, e) => UnsafeUrlContinueRequested?.Invoke(this, e);
         Core.CertificateErrorContinueRequested += (_, e) => CertificateErrorContinueRequested?.Invoke(this, e);
         Core.AuthenticationRequested += (_, e) => AuthenticationRequested?.Invoke(this, e);
@@ -171,6 +174,19 @@ public sealed class WebView : FrameworkElement
     /// </summary>
     public event EventHandler<WebViewContextMenuRequestedEventArgs>? ContextMenuRequested;
 
+    /// <summary>The login forms of a frame of the page changed (#1392), for the host's password manager.</summary>
+    public event EventHandler<WebViewLoginFormsFoundEventArgs>? LoginFormsFound;
+
+    /// <summary>A field of a login form got the focus (#1392): the host may show its suggestions there.</summary>
+    public event EventHandler<WebViewLoginFieldFocusedEventArgs>? LoginFieldFocused;
+
+    /// <summary>The person submitted a login (#1392): the host may offer to save it.</summary>
+    public event EventHandler<WebViewLoginSubmittedEventArgs>? LoginSubmitted;
+
+    /// <summary>Fills a login into a login form of <see cref="LoginFormsFound"/> (#1392) as if the person typed it.</summary>
+    public void FillLogin(string formId, string frameOrigin, string? username, string password) =>
+        Core.FillLogin(formId, frameOrigin, username, password);
+
     /// <summary>
     /// "Continue anyway" was clicked on the engine's warning page for a URL the URL check flagged; unless a handler sets
     /// Handled, the view lets the person go on to it.
@@ -195,6 +211,16 @@ public sealed class WebView : FrameworkElement
     /// through a deferral; without a handler the server's 401 page is shown.
     /// </summary>
     public event EventHandler<WebViewAuthenticationEventArgs>? AuthenticationRequested;
+
+    /// <summary>
+    /// The authenticator of the page's WebAuthn calls (passkeys, #1386), forwarded to <see cref="WebViewCore.Authenticator"/>;
+    /// null (the default): <c>navigator.credentials.create</c> and <c>get</c> fail with NotAllowedError.
+    /// </summary>
+    public ManagedWebEngine.Auth.IAuthenticator? Authenticator
+    {
+        get => Core.Authenticator;
+        set => Core.Authenticator = value;
+    }
 
     /// <summary>The engine reported a fault, or talking to the engine failed.</summary>
     public event EventHandler<WebViewErrorEventArgs>? Error;

@@ -106,6 +106,25 @@ public sealed class Document : Node
     /// </summary>
     public Action<Element>? LinkChanged { get; set; }
 
+    /// <summary>
+    /// Called after an element was inserted into the document tree (the inserted element, which may hold iframes; #1380): Core
+    /// creates the nested browsing context of every HTML iframe in it. Unset, it costs nothing. One callback per document,
+    /// engine thread.
+    /// </summary>
+    public Action<Node>? FrameInserted { get; set; }
+
+    /// <summary>
+    /// Called after an element was removed from the document tree (the removed element, which may hold iframes; #1380): Core
+    /// ends the nested browsing context of every iframe that left the document. One callback per document, engine thread.
+    /// </summary>
+    public Action<Node>? FrameRemoved { get; set; }
+
+    /// <summary>
+    /// Called after the srcdoc attribute of an HTML iframe in the document tree was set, changed or removed, or its src attribute
+    /// while it has no srcdoc (#1380): Core navigates the iframe's nested browsing context. One callback per document, engine thread.
+    /// </summary>
+    public Action<Element>? FrameSourceChanged { get; set; }
+
     /// <summary>WHATWG encoding name, e.g. "UTF-8"; set by the parser.</summary>
     public string CharacterSet { get; set; } = "UTF-8";
 
@@ -497,6 +516,61 @@ public sealed class Document : Node
         var roots = ShadowRootsWithDirtySheets.ToArray();
         ShadowRootsWithDirtySheets.Clear();
         return roots;
+    }
+
+    private Selection? _selection;
+    private List<WeakReference<Range>>? _liveRanges;
+
+    /// <summary>The document's selection (Selection API): <c>document.getSelection()</c> and <c>window.getSelection()</c>.</summary>
+    public Selection Selection => _selection ??= new Selection(this);
+
+    /// <summary>The selection if it was asked for already; null before.</summary>
+    public Selection? SelectionIfCreated => _selection;
+
+    /// <summary>
+    /// Called on every change of the selection (by script, by the user or by the live range steps): the host repaints and
+    /// queues the coalesced selectionchange task.
+    /// </summary>
+    public Action? SelectionChanged { get; set; }
+
+    internal bool HasLiveRanges => _liveRanges is { Count: > 0 };
+
+    internal void RegisterLiveRange(Range range)
+    {
+        var ranges = _liveRanges ??= [];
+        if (ranges.Count >= 64 && ranges.Count % 64 == 0)
+        {
+            ranges.RemoveAll(reference => !reference.TryGetTarget(out _));
+        }
+
+        ranges.Add(new WeakReference<Range>(range));
+    }
+
+    /// <summary>Runs <paramref name="step"/> for every live range of the document; forgets the collected ones.</summary>
+    internal void ForEachLiveRange<T>(T state, Action<Range, T> step)
+    {
+        if (_liveRanges is not { } ranges)
+        {
+            return;
+        }
+
+        var live = new List<Range>(ranges.Count);
+        ranges.RemoveAll(reference => !reference.TryGetTarget(out var range) || !Keep(range));
+        foreach (var range in live)
+        {
+            step(range, state);
+        }
+
+        bool Keep(Range range)
+        {
+            if (range.StartContainer.NodeDocument != this)
+            {
+                return false;
+            }
+
+            live.Add(range);
+            return true;
+        }
     }
 
     /// <summary>The DOM standard's "signal slots": the slots whose assigned nodes changed, fired as slotchange.</summary>

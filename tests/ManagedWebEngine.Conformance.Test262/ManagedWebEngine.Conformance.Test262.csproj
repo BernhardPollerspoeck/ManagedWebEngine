@@ -20,5 +20,7 @@
     <ProjectReference Include="..\..\src\Script\ManagedWebEngine.Script.Abstractions\ManagedWebEngine.Script.Abstractions.csproj" />
     <!-- The engine under test: only Program.cs names it, the runner itself works on IScriptEngine. -->
     <ProjectReference Include="..\..\src\Script\ManagedWebEngine.Script.Jint\ManagedWebEngine.Script.Jint.csproj" />
+    <!-- The own parser (#1390), for the parse-only mode (ParserConformance.cs, argument parser). -->
+    <ProjectReference Include="..\..\src\Script\ManagedWebEngine.Script.Parser\ManagedWebEngine.Script.Parser.csproj" />
   </ItemGroup>
 </Project>

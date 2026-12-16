@@ -161,6 +161,9 @@ public enum PseudoClass : byte
 
     /// <summary><c>:state(ident)</c> (#1307): a custom state in the custom element's CustomStateSet; the state is in <see cref="PseudoClassSelector.Values"/>.</summary>
     State,
+
+    /// <summary><c>:autofill</c> and <c>:-webkit-autofill</c> (#1392): a field the host filled, until the person edits it.</summary>
+    Autofill,
 }
 
 /// <summary>an+b.</summary>

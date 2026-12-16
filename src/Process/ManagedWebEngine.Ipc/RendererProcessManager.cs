@@ -191,6 +191,17 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                     break;
             }
 
+            // A fill for a login form of a cross-site frame (#1392) goes to the frame's own renderer, under its own names.
+            if (message is FillLogin fill && FrameLoginTarget(page, fill.FormId) is { } frameFill)
+            {
+                if (!frameFill.Page.Crashed)
+                {
+                    Send(frameFill.Page, fill with { Page = frameFill.Page.Create.Page, FormId = frameFill.FormId });
+                }
+
+                return ValueTask.CompletedTask;
+            }
+
             if (!page.Crashed)
             {
                 page.Current.Outgoing.Writer.TryWrite(message);
@@ -397,7 +408,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                         }
 
                         continue;
-                    case RemoteFramePointer or RemoteFrameWheel or RemoteFrameKey or RemoteFrameText:
+                    case RemoteFramePointer or RemoteFrameWheel or RemoteFrameKey or RemoteFrameText or RemoteFrameComposition:
                         FrameInput(page, message);
                         continue;
                     case FrameReady frame when page.Composited || page.Owner is not null || page.Frames.Count > 0:
@@ -482,6 +493,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 Owner = page,
                 OwnerFrame = changed.Frame,
                 Url = changed.Url,
+                FrameUrl = changed.Url,
                 // A masked page's remote frame is masked for all its requests, without events of its own (#1274).
                 MaskTest = page.MaskTest || page.MaskActive,
             };
@@ -497,7 +509,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         SizeFrame(page, frame);
         if (!framePage.Crashed && changed.Url != previous.Url)
         {
-            framePage.Url = changed.Url;
+            framePage.Url = framePage.FrameUrl = changed.Url;
             Send(framePage, new Navigate(framePage.Create.Page, default, changed.Url));
         }
 
@@ -558,6 +570,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
             RemoteFrameWheel w => w.Frame,
             RemoteFrameKey k => k.Frame,
             RemoteFrameText t => t.Frame,
+            RemoteFrameComposition c => c.Frame,
             _ => throw new ArgumentException($"{message.GetType().Name} is no frame input.", nameof(message)),
         };
         if (!page.Frames.TryGetValue(frame, out var target))
@@ -573,6 +586,9 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
             RemoteFrameKey k => new KeyInput(id, k.Action, k.Key, k.Code, k.Modifiers, k.Repeat, k.TimestampMs),
             RemoteFrameText { Paste: true } t => new PasteText(id, t.Text),
             RemoteFrameText t => new TextInput(id, t.Text),
+            RemoteFrameComposition { Action: CompositionAction.Update } c => new CompositionUpdate(id, c.Text, c.SelectionStart, c.SelectionEnd),
+            RemoteFrameComposition { Action: CompositionAction.Commit } c => new CompositionCommit(id, c.Text),
+            RemoteFrameComposition => new CompositionCancel(id),
             _ => throw new ArgumentException($"{message.GetType().Name} is no frame input.", nameof(message)),
         });
     }
@@ -589,10 +605,11 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 Send(owner, new RemoteFrameStateChanged(owner.Create.Page, framePage.OwnerFrame, RemoteFrameState.Loaded));
                 break;
             case LinkClicked link:
-                framePage.Url = link.Url;
+                framePage.Url = framePage.FrameUrl = link.Url;
                 Send(framePage, new Navigate(framePage.Create.Page, default, link.Url));
                 break;
             case FormSubmitted form:
+                framePage.FrameUrl = form.Url;
                 Send(framePage, new Navigate(framePage.Create.Page, default, form.Url, form.Method, form.Body, form.ContentType));
                 break;
             case ContextMenuRequested menu:
@@ -612,6 +629,54 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                     Page = outer.Create.Page, X = x, Y = y, PageUrl = outer.Url ?? menu.PageUrl, NodeId = null,
                 });
                 break;
+            case WebAuthnRequested request:
+                // WebAuthn in a cross-site frame (#1386) needs the permissions policy, which is not there yet.
+                Send(framePage, new WebAuthnAnswered(framePage.Create.Page, request.RequestId, "NotAllowedError",
+                    "WebAuthn is not allowed in a cross-origin frame."));
+                break;
+            case LoginFormsFound or LoginFieldFocused or LoginSubmitted
+                when !SameSite(framePage.FrameUrl, message switch
+                {
+                    LoginFormsFound f => f.FrameOrigin,
+                    LoginFieldFocused f => f.FrameOrigin,
+                    _ => ((LoginSubmitted)message).FrameOrigin,
+                }):
+                // A renderer names an origin of another site than the one the manager sent its frame to: dropped, so a
+                // compromised renderer cannot have the host fill another site's login into it (#1392).
+                break;
+            case LoginFormsFound or LoginFieldFocused or LoginSubmitted:
+                // The password manager hooks (#1392) reach the host as the top-level page's: the frame's names get the frame
+                // page's prefix (FillLogin comes back by it), its boxes move by each iframe's place on the way out.
+                var (dx, dy) = (0f, 0f);
+                var topPage = framePage;
+                while (topPage.Owner is { } around && around.Frames.TryGetValue(topPage.OwnerFrame, out var place))
+                {
+                    dx += place.Place.X * around.Create.DeviceScale;
+                    dy += place.Place.Y * around.Create.DeviceScale;
+                    topPage = around;
+                }
+
+                var prefix = "p" + framePage.Create.Page.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) + "/";
+                LoginField Move(LoginField field) => field with
+                {
+                    FieldId = prefix + field.FieldId,
+                    Bounds = field.Bounds with { X = field.Bounds.X + dx, Y = field.Bounds.Y + dy },
+                };
+                _toHost.Writer.TryWrite(message switch
+                {
+                    LoginFormsFound found => found with
+                    {
+                        Page = topPage.Create.Page, FrameId = prefix + found.FrameId,
+                        Forms = [.. found.Forms.Select(f => f with
+                        {
+                            FormId = prefix + f.FormId, Username = f.Username is { } user ? Move(user) : null,
+                            Passwords = [.. f.Passwords.Select(Move)],
+                        })],
+                    },
+                    LoginFieldFocused focused => focused with { Page = topPage.Create.Page, FormId = prefix + focused.FormId, Field = Move(focused.Field) },
+                    _ => message with { Page = topPage.Create.Page },
+                });
+                break;
             case ConsoleMessage or CursorChanged or MediaFullscreenRequested:
                 var top = framePage;
                 while (top.Owner is { } around)
@@ -622,6 +687,44 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 _toHost.Writer.TryWrite(message with { Page = top.Create.Page });
                 break;
         }
+    }
+
+    // True if the origin's host is of the same site (registrable domain, or the whole host without one) as the URL's.
+    internal static bool SameSite(string? url, string origin)
+    {
+        static string? SiteOf(string? text) =>
+            Uri.TryCreate(text, UriKind.Absolute, out var uri) && uri.Host.Length > 0
+                ? (Net.PublicSuffixes.RegistrableDomain(uri.Host.ToLowerInvariant().TrimEnd('.')) ?? uri.Host.ToLowerInvariant().TrimEnd('.'))
+                : null;
+
+        return SiteOf(url) is { } site && site == SiteOf(origin);
+    }
+
+    // Called under _lock: the frame page a login form name of FramePageMessage points to ("p<page>/<name>"), searched through
+    // the page's remote frames, with the name in its own renderer; null for a name of the page's own renderer.
+    private static (PageState Page, string FormId)? FrameLoginTarget(PageState page, string formId)
+    {
+        var slash = formId.IndexOf('/', StringComparison.Ordinal);
+        if (!formId.StartsWith('p') || slash < 0
+            || !int.TryParse(formId.AsSpan(1, slash - 1), System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var id))
+        {
+            return null;
+        }
+
+        foreach (var frame in page.Frames.Values)
+        {
+            if (frame.Child.Create.Page.Value == id)
+            {
+                return (frame.Child, formId[(slash + 1)..]);
+            }
+
+            if (FrameLoginTarget(frame.Child, formId) is { } inner)
+            {
+                return inner;
+            }
+        }
+
+        return null;
     }
 
     // Called under _lock: the page's last pixels with the last pixels of its remote frames on top, each at its iframe's
@@ -730,6 +833,12 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
 
         /// <summary>The last URL navigated to (committed URL after redirects).</summary>
         public string? Url { get; set; }
+
+        /// <summary>
+        /// For a frame page: the URL the manager itself last sent it to (not what its renderer says), whose site the login
+        /// messages of its renderer must name (#1392).
+        /// </summary>
+        public string? FrameUrl { get; set; }
 
         public Renderer Current { get; set; } = null!;
 

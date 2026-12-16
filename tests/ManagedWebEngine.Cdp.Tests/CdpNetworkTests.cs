@@ -83,4 +83,73 @@ public sealed class CdpNetworkTests : IAsyncLifetime
             Assert.DoesNotContain(_http.Received, received => received.Target == "/api/save");
         }
     }
+
+    [Fact]
+    public async Task A_password_the_person_typed_appears_in_no_network_or_fetch_event()
+    {
+        // #1392: a login page; its form and a script's request carry the password the person typed.
+        const string login = """
+            <!DOCTYPE html><html><head><title>Login</title><style>body{margin:0}input,button{position:absolute;left:0;margin:0;
+            box-sizing:border-box;width:150px;height:20px}</style></head><body><form action="/api/session" method="post">
+            <input name="user" style="top:0"><input name="pass" type="password" style="top:30px"><button style="top:60px">Go</button>
+            </form></body></html>
+            """;
+        await using var http = LocalHttpServer.Respond(_ => LocalHttpServer.Response("HTTP/1.1 200 OK", login, ("Content-Type", "text/html")));
+        var ct = TestContext.Current.CancellationToken;
+        await using var client = await CdpTestClient.ConnectAsync(_server.BrowserWebSocketUrl, ct);
+        var targetId = (await client.SendAsync("Target.createTarget", new JsonObject { ["url"] = "about:blank" }))["targetId"]!.GetValue<string>();
+        var sessionId = (await client.SendAsync("Target.attachToTarget",
+            new JsonObject { ["targetId"] = targetId, ["flatten"] = true }))["sessionId"]!.GetValue<string>();
+        await client.SendAsync("Page.enable", sessionId: sessionId);
+        await client.SendAsync("Runtime.enable", sessionId: sessionId);
+        await client.SendAsync("Network.enable", sessionId: sessionId);
+        await client.SendAsync("Fetch.enable", new JsonObject
+        {
+            ["patterns"] = new JsonArray(new JsonObject { ["urlPattern"] = "*/api/*" }),
+        }, sessionId);
+        var navigated = await client.SendAsync("Page.navigate", new JsonObject { ["url"] = http.Url("/login") }, sessionId);
+        await client.WaitForLoadAsync(navigated["loaderId"]!.GetValue<string>(), sessionId);
+
+        async Task Click(int y)
+        {
+            foreach (var type in new[] { "mousePressed", "mouseReleased" })
+            {
+                await client.SendAsync("Input.dispatchMouseEvent", new JsonObject
+                {
+                    ["type"] = type, ["x"] = 10, ["y"] = y, ["button"] = "left", ["clickCount"] = 1,
+                }, sessionId);
+            }
+        }
+
+        await Click(10);
+        await client.SendAsync("Input.insertText", new JsonObject { ["text"] = "ann" }, sessionId);
+        await Click(40);
+        await client.SendAsync("Input.insertText", new JsonObject { ["text"] = "Pw-Secret-9" }, sessionId);
+
+        // A script's request with the password in its body pauses without it.
+        var paused = client.CollectEventsAsync("Fetch.requestPaused", sessionId);
+        await client.SendAsync("Runtime.evaluate", new JsonObject
+        {
+            ["expression"] = "fetch('/api/check', { method: 'POST', body: 'p=' + document.querySelector('[name=pass]').value }).catch(() => {}); 1",
+        }, sessionId);
+        var check = await paused(e => e["request"]!["url"]!.GetValue<string>().EndsWith("/api/check", StringComparison.Ordinal));
+        await client.SendAsync("Fetch.failRequest", new JsonObject { ["requestId"] = check["requestId"]!.DeepClone(), ["errorReason"] = "BlockedByClient" },
+            sessionId);
+
+        // The form's submission pauses without it too; continued, the server gets the real body.
+        await Click(70);
+        var session = await paused(e => e["request"]!["url"]!.GetValue<string>().EndsWith("/api/session", StringComparison.Ordinal));
+        var loaded = client.WaitForEventAsync("Page.loadEventFired", sessionId);
+        await client.SendAsync("Fetch.continueRequest", new JsonObject { ["requestId"] = session["requestId"]!.DeepClone() }, sessionId);
+        await loaded;
+        lock (http.Received)
+        {
+            Assert.Contains(http.Received, r => r.Target == "/api/session" && Encoding.UTF8.GetString(r.Body).Contains("Pw-Secret-9", StringComparison.Ordinal));
+        }
+
+        var postData = await client.SendRawAsync("Network.getRequestPostData", new JsonObject { ["requestId"] = session["networkId"]!.DeepClone() }, sessionId);
+        Assert.DoesNotContain("Pw-Secret-9", postData.ToJsonString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("Pw-Secret-9", client.EventsText(), StringComparison.Ordinal);
+        Assert.Contains("Fetch.requestPaused", client.EventsText(), StringComparison.Ordinal);
+    }
 }

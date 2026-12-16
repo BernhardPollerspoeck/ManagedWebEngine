@@ -1437,6 +1437,17 @@ public sealed class PaintPhase : IPaintPhase
                 }
             }
 
+            // The IME composition in a focused text control (#1384): a thin underline in the text colour below its characters.
+            if (field is not null && FormControlPainter.TryGetCompositionCharacters(text, field.State, out var composedFrom, out var composedTo))
+            {
+                var (left, right) = SelectionGeometry.SpanX(text, composedFrom, composedTo);
+                if (right > left)
+                {
+                    Items.Add(new DrawLine(new Point(position.X + left, underlineY), new Point(position.X + right, underlineY), thickness,
+                        style.Color, LineStyle.Solid));
+                }
+            }
+
             // The caret of a focused text control, on top of its glyphs.
             if (field is { ShowCaret: true, CaretText: { } caretText } && caretText == text)
             {

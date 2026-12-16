@@ -39,6 +39,12 @@ public sealed class FormControlState
     /// <summary>True once the value was changed by the user (or a script); then the attribute no longer feeds it.</summary>
     public bool Dirty { get; private set; }
 
+    /// <summary>
+    /// A password the host filled (#1392): scripts read an empty value until the person presses a key or clicks in the page,
+    /// as in Chrome. Layout and form submission use <see cref="Value"/>.
+    /// </summary>
+    public bool ValueHiddenFromScript { get; set; }
+
     /// <summary>Start of the selection in UTF-16 code units of <see cref="Value"/>; equal to the end for a caret.</summary>
     public int SelectionStart => _selectionStart;
 
@@ -46,6 +52,18 @@ public sealed class FormControlState
     public int SelectionEnd => _selectionEnd;
 
     public SelectionDirection SelectionDirection { get; private set; }
+
+    /// <summary>
+    /// Start of the IME composition in <see cref="Value"/> (#1384): the composition text stands in the value from here to
+    /// <see cref="CompositionEnd"/>, and paint underlines it. -1 while no composition is in progress.
+    /// </summary>
+    public int CompositionStart { get; private set; } = -1;
+
+    /// <summary>End of the IME composition (exclusive); -1 while no composition is in progress.</summary>
+    public int CompositionEnd { get; private set; } = -1;
+
+    /// <summary>True while an IME composition is in progress in this control.</summary>
+    public bool IsComposing => CompositionStart >= 0;
 
     /// <summary>The caret position: the end the selection was extended to (the start for a backward selection).</summary>
     public int Caret => SelectionDirection == SelectionDirection.Backward ? _selectionStart : _selectionEnd;
@@ -181,6 +199,7 @@ public sealed class FormControlState
         ArgumentNullException.ThrowIfNull(value);
         _value = value;
         Dirty = false;
+        CompositionStart = CompositionEnd = -1;
         _selectionStart = _selectionEnd = value.Length;
         SelectionDirection = SelectionDirection.None;
         Changed(style: true);
@@ -192,6 +211,8 @@ public sealed class FormControlState
         ArgumentNullException.ThrowIfNull(value);
         _value = value;
         Dirty = true;
+        // A new value ends the composition's range; the IME's next update marks it again (#1384).
+        CompositionStart = CompositionEnd = -1;
         caret = Math.Clamp(caret, 0, value.Length);
         _selectionStart = _selectionEnd = caret;
         SelectionDirection = SelectionDirection.None;
@@ -216,6 +237,29 @@ public sealed class FormControlState
         _selectionEnd = end;
         SelectionDirection = direction;
         Changed();
+    }
+
+    /// <summary>Marks <paramref name="start"/> to <paramref name="end"/> of the value as the IME composition (#1384).</summary>
+    public void SetComposition(int start, int end)
+    {
+        start = Math.Clamp(start, 0, _value.Length);
+        end = Math.Clamp(end, start, _value.Length);
+        if (start != CompositionStart || end != CompositionEnd)
+        {
+            CompositionStart = start;
+            CompositionEnd = end;
+            Changed();
+        }
+    }
+
+    /// <summary>Ends the IME composition: the text stays, the underline goes.</summary>
+    public void ClearComposition()
+    {
+        if (IsComposing)
+        {
+            CompositionStart = CompositionEnd = -1;
+            Changed();
+        }
     }
 
     // The select an option belongs to: its parent, or the parent of its optgroup.

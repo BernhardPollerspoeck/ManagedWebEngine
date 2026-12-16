@@ -164,6 +164,10 @@ internal sealed class Engine : IAsyncDisposable
                 page.AnswerAuthentication(answer);
                 break;
 
+            case WebAuthnAnswered answer when _pages.TryGetValue(answer.Page, out var page):
+                page.AnswerWebAuthn(answer);
+                break;
+
             case JavaScriptDialogClosed:
                 // An answer to a dialog that is no longer open.
                 break;
@@ -228,6 +232,21 @@ internal sealed class Engine : IAsyncDisposable
 
             case PasteText paste when _pages.TryGetValue(paste.Page, out var page):
                 page.Paste(paste.Text);
+                page.RunMicrotasks();
+                break;
+
+            case CompositionUpdate update when _pages.TryGetValue(update.Page, out var page):
+                page.CompositionUpdate(update);
+                page.RunMicrotasks();
+                break;
+
+            case CompositionCommit commit when _pages.TryGetValue(commit.Page, out var page):
+                page.CompositionCommit(commit.Text);
+                page.RunMicrotasks();
+                break;
+
+            case CompositionCancel cancel when _pages.TryGetValue(cancel.Page, out var page):
+                page.CompositionCancel();
                 page.RunMicrotasks();
                 break;
 
@@ -367,6 +386,10 @@ internal sealed class Engine : IAsyncDisposable
 
             case InspectNode inspect when _pages.TryGetValue(inspect.Page, out var page):
                 page.InspectNode(inspect.NodeId);
+                break;
+
+            case FillLogin fill when _pages.TryGetValue(fill.Page, out var page):
+                page.FillLogin(fill.FormId, fill.FrameOrigin, fill.Username, fill.Password);
                 break;
 
             case FrameAck ack when _pages.TryGetValue(ack.Page, out var page):

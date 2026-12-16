@@ -116,6 +116,30 @@ public sealed record AuthenticationAnswered(PageId Page, long RequestId, bool Ca
     : HostMessage(Page);
 
 /// <summary>
+/// The host's answer to <see cref="WebAuthnRequested"/> with the same RequestId (#1386). Error null: success, with the
+/// credential (Create: CredentialId, AttestationObject, Transports, Attachment "platform" or "cross-platform", ResidentKey for
+/// credProps; Get: CredentialId, AuthenticatorData, Signature, UserHandle, Attachment) or Available
+/// (IsUserVerifyingPlatformAuthenticatorAvailable). Otherwise Error is the DOMException's name (NotAllowedError,
+/// InvalidStateError, NotSupportedError, ConstraintError, AbortError) and ErrorMessage its message. An unknown RequestId is
+/// ignored.
+/// </summary>
+public sealed record WebAuthnAnswered(PageId Page, long RequestId, string? Error = null, string ErrorMessage = "",
+    byte[]? CredentialId = null, byte[]? AttestationObject = null, byte[]? AuthenticatorData = null, byte[]? Signature = null,
+    byte[]? UserHandle = null, WebAuthnTransports Transports = WebAuthnTransports.None, string? Attachment = null,
+    bool Available = false, bool? ResidentKey = null) : HostMessage(Page)
+{
+    public bool Equals(WebAuthnAnswered? other) =>
+        other is not null && base.Equals(other) && RequestId == other.RequestId && Error == other.Error && ErrorMessage == other.ErrorMessage
+        && WebAuthnCredentialDescriptor.Same(CredentialId, other.CredentialId)
+        && WebAuthnCredentialDescriptor.Same(AttestationObject, other.AttestationObject)
+        && WebAuthnCredentialDescriptor.Same(AuthenticatorData, other.AuthenticatorData)
+        && WebAuthnCredentialDescriptor.Same(Signature, other.Signature) && WebAuthnCredentialDescriptor.Same(UserHandle, other.UserHandle)
+        && Transports == other.Transports && Attachment == other.Attachment && Available == other.Available && ResidentKey == other.ResidentKey;
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Error);
+}
+
+/// <summary>
 /// The host wants to close the page (#1271): the engine fires <c>beforeunload</c> first and answers with
 /// <see cref="CloseAllowed"/>, after which the host sends <see cref="ClosePage"/>, or with <see cref="CloseCancelled"/> when the
 /// page asked to stay and the person chose Stay. <see cref="ClosePage"/> alone closes the page without asking.
@@ -151,6 +175,24 @@ public sealed record TextInput(PageId Page, string Text) : HostMessage(Page);
 /// into the focused text field and ignores it otherwise.
 /// </summary>
 public sealed record PasteText(PageId Page, string Text) : HostMessage(Page);
+
+/// <summary>
+/// An IME composition in progress (#1384): Text is the whole composition text as the IME shows it now (empty when the
+/// person deleted it all), SelectionStart and SelectionEnd the IME's caret or selection inside it, in UTF-16 code units of
+/// Text. The first update starts the composition at the focused text field's selection; every update replaces the
+/// composition text in the field, shown underlined. The engine fires compositionstart once, then compositionupdate,
+/// beforeinput and input (insertCompositionText, isComposing true) per update.
+/// </summary>
+public sealed record CompositionUpdate(PageId Page, string Text, int SelectionStart, int SelectionEnd) : HostMessage(Page);
+
+/// <summary>
+/// The IME committed the composition with Text (#1384): it replaces the composition text, the caret goes after it, and
+/// compositionend follows the final input. Without a composition in progress it is inserted as typed text.
+/// </summary>
+public sealed record CompositionCommit(PageId Page, string Text) : HostMessage(Page);
+
+/// <summary>The IME canceled the composition (Esc, #1384): the field gets back its text and selection from before it.</summary>
+public sealed record CompositionCancel(PageId Page) : HostMessage(Page);
 
 /// <summary>Scrolls the viewport so its top left corner is at X, Y of the document in CSS px (clamped by the engine).</summary>
 public sealed record ScrollTo(PageId Page, float X, float Y) : HostMessage(Page);
@@ -581,6 +623,68 @@ public sealed record JavaScriptDialogRequested(PageId Page, long RequestId, Java
 public sealed record AuthenticationRequested(PageId Page, long RequestId, string Url, string Origin, string Realm, string Scheme,
     bool IsSecure) : EngineMessage(Page);
 
+/// <summary>
+/// A page called <c>navigator.credentials.create</c> or <c>get</c> with publicKey, or
+/// <c>PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()</c> (#1386): the host hands it to its
+/// authenticator and answers with <see cref="WebAuthnAnswered"/> and the same RequestId; a host without one answers
+/// NotAllowedError (false for the availability). The engine has checked the request: Origin is the calling document's
+/// serialized origin (https, or http on localhost), RpId belongs to it (the origin's host or a registrable suffix of it),
+/// ClientDataHash is the SHA-256 of the clientDataJSON it built. Create uses RpName, UserId, UserName, UserDisplayName,
+/// Algorithms (COSE identifiers in the RP's order), Credentials as excludeCredentials, ResidentKey, UserVerification,
+/// Attachment (null: any), Attestation and CredProps; Get uses Credentials as allowCredentials (empty: discoverable) and
+/// UserVerification. ResidentKey and UserVerification are "discouraged", "preferred" or "required", Attachment "platform"
+/// or "cross-platform", Attestation "none", "indirect", "direct" or "enterprise". One request per page at a time; the
+/// engine sends <see cref="WebAuthnCancelled"/> when the page aborts, times out (TimeoutMs), navigates or closes.
+/// </summary>
+public sealed record WebAuthnRequested(PageId Page, long RequestId, WebAuthnOperation Operation, string Origin, string RpId,
+    byte[] ClientDataHash, string RpName = "", byte[]? UserId = null, string UserName = "", string UserDisplayName = "",
+    int[]? Algorithms = null, WebAuthnCredentialDescriptor[]? Credentials = null, string ResidentKey = "discouraged",
+    string UserVerification = "preferred", string? Attachment = null, string Attestation = "none", int TimeoutMs = 0,
+    bool CredProps = false) : EngineMessage(Page)
+{
+    public bool Equals(WebAuthnRequested? other) =>
+        other is not null && base.Equals(other) && RequestId == other.RequestId && Operation == other.Operation && Origin == other.Origin
+        && RpId == other.RpId && WebAuthnCredentialDescriptor.Same(ClientDataHash, other.ClientDataHash) && RpName == other.RpName
+        && WebAuthnCredentialDescriptor.Same(UserId, other.UserId) && UserName == other.UserName && UserDisplayName == other.UserDisplayName
+        && WebAuthnCredentialDescriptor.Same(Algorithms, other.Algorithms) && WebAuthnCredentialDescriptor.Same(Credentials, other.Credentials)
+        && ResidentKey == other.ResidentKey && UserVerification == other.UserVerification && Attachment == other.Attachment
+        && Attestation == other.Attestation && TimeoutMs == other.TimeoutMs && CredProps == other.CredProps;
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Operation, RpId);
+}
+
+/// <summary>
+/// The page no longer waits for the <see cref="WebAuthnRequested"/> with this RequestId (#1386: aborted, timed out,
+/// navigated or closed): the host cancels its authenticator's operation and sends no answer (one would be ignored).
+/// </summary>
+public sealed record WebAuthnCancelled(PageId Page, long RequestId) : EngineMessage(Page);
+
+/// <summary>The operation of a <see cref="WebAuthnRequested"/>.</summary>
+public enum WebAuthnOperation : byte { Create, Get, IsUserVerifyingPlatformAuthenticatorAvailable }
+
+/// <summary>A credential of excludeCredentials or allowCredentials: its ID and its transports.</summary>
+public readonly record struct WebAuthnCredentialDescriptor(byte[] Id, WebAuthnTransports Transports)
+{
+    public bool Equals(WebAuthnCredentialDescriptor other) => Same(Id, other.Id) && Transports == other.Transports;
+
+    public override int GetHashCode() => HashCode.Combine(Id?.Length, Transports);
+
+    internal static bool Same<T>(T[]? one, T[]? other) => one is null ? other is null : other is not null && one.AsSpan().SequenceEqual(other);
+}
+
+/// <summary>The transports of a WebAuthn credential (AuthenticatorTransport: "usb", "nfc", "ble", "smart-card", "hybrid", "internal").</summary>
+[Flags]
+public enum WebAuthnTransports : byte
+{
+    None = 0,
+    Usb = 1,
+    Nfc = 2,
+    Ble = 4,
+    SmartCard = 8,
+    Hybrid = 16,
+    Internal = 32,
+}
+
 /// <summary>The kind of a <see cref="JavaScriptDialogRequested"/>.</summary>
 public enum JavaScriptDialogKind : byte { Alert, Confirm, Prompt, BeforeUnload }
 
@@ -693,6 +797,13 @@ public readonly record struct RemoteException(string Text, string Url, int Line,
 public sealed record CopyToClipboard(PageId Page, string Text) : EngineMessage(Page);
 
 /// <summary>
+/// The caret of the focused text field (#1384), for the IME's candidate window: X and Y its top left corner in device px of
+/// the view, Width and Height its size. Sent whenever it moves; Editable false (and the rectangle empty) when no text field
+/// has the focus any more.
+/// </summary>
+public sealed record TextInputCaret(PageId Page, bool Editable, float X, float Y, float Width, float Height) : EngineMessage(Page);
+
+/// <summary>
 /// A right click (or Shift+F10, or the context menu key) whose <c>contextmenu</c> event the page did not cancel (#1296): the
 /// host shows its own context menu. X and Y are the point in the page's viewport in device px (as <see cref="PointerInput"/>;
 /// for the keyboard the focused element's top-left corner). LinkUrl and LinkText are the nearest <c>&lt;a href&gt;</c> or
@@ -705,6 +816,95 @@ public sealed record CopyToClipboard(PageId Page, string Text) : EngineMessage(P
 public sealed record ContextMenuRequested(PageId Page, float X, float Y, string? LinkUrl, string? LinkText, string? MediaUrl,
     ContextMenuMediaKind MediaKind, string? SelectionText, bool IsEditable, string PageUrl, string FrameUrl, long? NodeId)
     : EngineMessage(Page);
+
+// Password manager hooks (#1392): the engine finds login forms and reports logins, the host keeps the passwords.
+
+/// <summary>What a field of a login form is for (#1392).</summary>
+public enum LoginFieldKind
+{
+    Username,
+
+    /// <summary>The password of an existing account (<c>autocomplete=current-password</c>, or the only password field).</summary>
+    CurrentPassword,
+
+    /// <summary>A new password (<c>autocomplete=new-password</c>, or two or three password fields: sign-up or change).</summary>
+    NewPassword,
+}
+
+/// <summary>What a submitted login does (#1392).</summary>
+public enum LoginSubmissionKind { SignIn, SignUp, ChangePassword }
+
+/// <summary>
+/// A field of a login form (#1392): FieldId names it within the page, Autocomplete is its <c>autocomplete</c> attribute (null
+/// without), Bounds its border box in the top-level page's viewport in device px (as <see cref="ContextMenuRequested"/>), at the
+/// time of the message; empty while the field has no box.
+/// </summary>
+public readonly record struct LoginField(string FieldId, LoginFieldKind Kind, string? Autocomplete, BoxRect Bounds);
+
+/// <summary>
+/// A login form (#1392): a form with at least one password field, or, without a form element, the password fields and the
+/// username field in the same container. FormId names it for <see cref="FillLogin"/>; ActionOrigin is the origin its
+/// submission goes to (the frame's own for a group without form); Username is null when the form has no username field.
+/// </summary>
+public readonly record struct LoginForm(string FormId, string ActionOrigin, LoginField? Username, LoginField[] Passwords)
+{
+    public bool Equals(LoginForm other) =>
+        FormId == other.FormId && ActionOrigin == other.ActionOrigin && Equals(Username, other.Username)
+        && Passwords.AsSpan().SequenceEqual(other.Passwords);
+
+    public override int GetHashCode() => HashCode.Combine(FormId, ActionOrigin, Username, Passwords.Length);
+}
+
+/// <summary>
+/// The login forms of a frame (#1392), after it loaded and whenever such fields are inserted, removed or change their type;
+/// an empty list when its last one went away. FrameId names the frame within the page (its forms replace the ones it reported
+/// before), FrameOrigin is the origin of the frame's document (a cross-site iframe's own), IsSecure whether it is a secure
+/// context. Only to the host: never contains a value.
+/// </summary>
+public sealed record LoginFormsFound(PageId Page, string FrameId, string FrameOrigin, bool IsSecure, LoginForm[] Forms) : EngineMessage(Page)
+{
+    public bool Equals(LoginFormsFound? other) =>
+        other is not null && base.Equals(other) && FrameId == other.FrameId && FrameOrigin == other.FrameOrigin && IsSecure == other.IsSecure
+        && Forms.AsSpan().SequenceEqual(other.Forms);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), FrameId, FrameOrigin, IsSecure, Forms.Length);
+}
+
+/// <summary>A field of a login form got the focus (#1392): the host may show its suggestions at Field.Bounds.</summary>
+public sealed record LoginFieldFocused(PageId Page, string FormId, string FrameOrigin, LoginField Field) : EngineMessage(Page);
+
+/// <summary>
+/// The person submitted a login (#1392): a form submission (button, Enter, <c>requestSubmit()</c>, <c>submit()</c>), or a
+/// page without form submission that removed or hid the password field, or changed its URL with pushState or replaceState,
+/// within 5 s after a request it started. Only values the person entered or the host filled (<see cref="FillLogin"/>), never
+/// ones a script set; once per entered password. Password is the current password (null for a sign-up), NewPassword the new
+/// one (null for a sign-in). Only to the host: never logged, never in CDP or MCP output.
+/// </summary>
+public sealed record LoginSubmitted(PageId Page, string FrameOrigin, string ActionUrl, string? Username, string? Password,
+    string? NewPassword, LoginSubmissionKind Kind, bool IsSecure) : EngineMessage(Page)
+{
+    // Never the values: the record's printed form ends up in logs and exception messages.
+    protected override bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("Page = ").Append(Page.Value).Append(", FrameOrigin = ").Append(FrameOrigin).Append(", Kind = ").Append(Kind);
+        return true;
+    }
+}
+
+/// <summary>
+/// Host to engine (#1392): fill Username and Password into the login form FormId (of <see cref="LoginFormsFound"/>) as if the
+/// person typed them. The engine refuses (does nothing) when the frame's origin is no longer FrameOrigin or the fields are
+/// gone. The filled fields match <c>:autofill</c> until the person edits them; the password reads empty from scripts until
+/// the person presses a key or clicks in the page. A null Username leaves the username field alone.
+/// </summary>
+public sealed record FillLogin(PageId Page, string FormId, string FrameOrigin, string? Username, string Password) : HostMessage(Page)
+{
+    protected override bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("Page = ").Append(Page.Value).Append(", FormId = ").Append(FormId).Append(", FrameOrigin = ").Append(FrameOrigin);
+        return true;
+    }
+}
 
 /// <summary>
 /// The answer to <see cref="GetAccessibilityTree"/>: every node of the tree in tree order (a parent before its children,
@@ -836,6 +1036,16 @@ public sealed record RemoteFrameKey(PageId Page, int Frame, KeyAction Action, st
 
 /// <summary>A <see cref="TextInput"/> (Paste false) or <see cref="PasteText"/> (Paste true) while the remote frame has the focus.</summary>
 public sealed record RemoteFrameText(PageId Page, int Frame, string Text, bool Paste) : EngineMessage(Page);
+
+/// <summary>
+/// A <see cref="CompositionUpdate"/>, <see cref="CompositionCommit"/> or <see cref="CompositionCancel"/> while the remote frame
+/// has the focus (#1384); SelectionStart and SelectionEnd matter only for an update.
+/// </summary>
+public sealed record RemoteFrameComposition(PageId Page, int Frame, CompositionAction Action, string Text, int SelectionStart,
+    int SelectionEnd) : EngineMessage(Page);
+
+/// <summary>Which composition message a <see cref="RemoteFrameComposition"/> carries.</summary>
+public enum CompositionAction : byte { Update, Commit, Cancel }
 
 /// <summary>The process manager's answer about a remote frame: its document finished loading, or its process is gone.</summary>
 public sealed record RemoteFrameStateChanged(PageId Page, int Frame, RemoteFrameState State) : HostMessage(Page);

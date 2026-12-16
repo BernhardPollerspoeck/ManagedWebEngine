@@ -159,6 +159,30 @@ internal static class FormControlPainter
         return from < to;
     }
 
+    /// <summary>The rendered characters of a field's text fragment inside its IME composition (#1384), as indices into its text.</summary>
+    public static bool TryGetCompositionCharacters(TextFragment text, Dom.FormControlState state, out int from, out int to)
+    {
+        from = to = 0;
+        if (!state.IsComposing || state.CompositionStart == state.CompositionEnd || !TryGetSpan(text, out var first, out var last))
+        {
+            return false;
+        }
+
+        from = first;
+        while (from < last && text.SourceOffsets[from] < state.CompositionStart)
+        {
+            from++;
+        }
+
+        to = from;
+        while (to < last && text.SourceOffsets[to] < state.CompositionEnd)
+        {
+            to++;
+        }
+
+        return from < to;
+    }
+
     // The rendered characters of the fragment, if its characters map to the source text.
     private static bool TryGetSpan(TextFragment text, out int first, out int last)
     {

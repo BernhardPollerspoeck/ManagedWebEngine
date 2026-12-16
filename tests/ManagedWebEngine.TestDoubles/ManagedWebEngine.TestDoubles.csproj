@@ -17,6 +17,8 @@
     <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Layout.Abstractions\ManagedWebEngine.Layout.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\Hosts\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\Security\ManagedWebEngine.UrlCheck.Abstractions\ManagedWebEngine.UrlCheck.Abstractions.csproj" />
+    <!-- The authenticator contract: the software authenticator of the WebAuthn tests (SoftwareAuthenticator.cs, #1386). -->
+    <ProjectReference Include="..\..\src\Security\ManagedWebEngine.Auth.Abstractions\ManagedWebEngine.Auth.Abstractions.csproj" />
     <!-- The WebAssembly contract: the binary module builder (WasmModuleBuilder.cs) writes its types. -->
     <ProjectReference Include="..\..\src\Wasm\ManagedWebEngine.Wasm.Abstractions\ManagedWebEngine.Wasm.Abstractions.csproj" />
   </ItemGroup>

@@ -1,0 +1,113 @@
+namespace ManagedWebEngine.Auth;
+
+/// <summary>
+/// A WebAuthn authenticator the host provides (#1386): the system's (Windows Hello, libfido2), a security key or a software
+/// one. The engine has validated the request before it gets here: the RP ID belongs to the page's origin, and the client
+/// data hash is the SHA-256 of the clientDataJSON the engine built. An operation that fails throws
+/// <see cref="AuthenticatorException"/>; a cancelled token (the page aborted, timed out, navigated or closed) ends it with
+/// <see cref="OperationCanceledException"/>.
+/// </summary>
+public interface IAuthenticator
+{
+    /// <summary>Whether the authenticator can be used at all; false: every operation fails with NotAllowedError.</summary>
+    bool IsAvailable { get; }
+
+    /// <summary><c>PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()</c>: a platform authenticator that verifies the user.</summary>
+    Task<bool> IsUserVerifyingPlatformAuthenticatorAvailableAsync(CancellationToken cancellationToken);
+
+    /// <summary>authenticatorMakeCredential: a new credential for the RP and user (<c>navigator.credentials.create</c>).</summary>
+    Task<MakeCredentialResult> MakeCredentialAsync(MakeCredentialRequest request, CancellationToken cancellationToken);
+
+    /// <summary>authenticatorGetAssertion: a signature of an existing credential (<c>navigator.credentials.get</c>).</summary>
+    Task<GetAssertionResult> GetAssertionAsync(GetAssertionRequest request, CancellationToken cancellationToken);
+}
+
+/// <summary>The relying party: its RP ID (a domain) and a name to show.</summary>
+public sealed record RelyingParty(string Id, string Name);
+
+/// <summary>The user account: its user handle (at most 64 bytes), its name and the name to show.</summary>
+public sealed record UserEntity(byte[] Id, string Name, string DisplayName);
+
+/// <summary>A credential's ID and the transports the RP knows for it ("usb", "nfc", "ble", "internal", "hybrid").</summary>
+public sealed record CredentialDescriptor(byte[] Id, IReadOnlyList<string> Transports);
+
+/// <summary>Whether a discoverable (resident) credential is wanted.</summary>
+public enum ResidentKeyRequirement { Discouraged, Preferred, Required }
+
+/// <summary>Whether the authenticator has to verify the user (PIN, biometrics).</summary>
+public enum UserVerificationRequirement { Discouraged, Preferred, Required }
+
+/// <summary>Where the authenticator sits: built into the device, or roaming (a security key, a phone).</summary>
+public enum AuthenticatorAttachment { Platform, CrossPlatform }
+
+/// <summary>The attestation the RP wants.</summary>
+public enum AttestationPreference { None, Indirect, Direct, Enterprise }
+
+/// <summary>The RP's choice of authenticator; Attachment null: any.</summary>
+public sealed record AuthenticatorSelection(ResidentKeyRequirement ResidentKey, UserVerificationRequirement UserVerification,
+    AuthenticatorAttachment? Attachment);
+
+/// <summary>
+/// A request to make a credential. Algorithms are the COSE algorithm identifiers of pubKeyCredParams in the RP's order
+/// (-7 ES256, -8 EdDSA, -257 RS256); a credential of ExcludeCredentials on this authenticator fails with InvalidStateError.
+/// CredProps: the RP asked for the credProps extension (whether the credential is discoverable).
+/// </summary>
+public sealed record MakeCredentialRequest(RelyingParty Rp, UserEntity User, byte[] ClientDataHash, IReadOnlyList<int> Algorithms,
+    IReadOnlyList<CredentialDescriptor> ExcludeCredentials, AuthenticatorSelection Selection, AttestationPreference Attestation,
+    TimeSpan Timeout, bool CredProps = false);
+
+/// <summary>A request for an assertion; AllowCredentials empty: any discoverable credential of the RP.</summary>
+public sealed record GetAssertionRequest(string RpId, byte[] ClientDataHash, IReadOnlyList<CredentialDescriptor> AllowCredentials,
+    UserVerificationRequirement UserVerification, TimeSpan Timeout);
+
+/// <summary>
+/// A made credential: its ID, the CBOR attestation object (fmt, attStmt, authData with the attested credential data), its
+/// transports, its attachment, and for credProps whether it is discoverable (null: unknown).
+/// </summary>
+public sealed record MakeCredentialResult(byte[] CredentialId, byte[] AttestationObject, IReadOnlyList<string> Transports,
+    AuthenticatorAttachment? Attachment, bool? ResidentKey = null);
+
+/// <summary>
+/// An assertion: the credential's ID, the authenticator data, the signature over authenticator data and client data hash,
+/// and the user handle (set for a discoverable credential, else may be null).
+/// </summary>
+public sealed record GetAssertionResult(byte[] CredentialId, byte[] AuthenticatorData, byte[] Signature, byte[]? UserHandle,
+    AuthenticatorAttachment? Attachment);
+
+/// <summary>Why an operation failed; each kind is the DOMException the page's promise rejects with.</summary>
+public enum AuthenticatorErrorKind
+{
+    /// <summary>NotAllowedError: the person cancelled, no matching credential, no authenticator, timed out.</summary>
+    NotAllowed,
+
+    /// <summary>InvalidStateError: a credential of excludeCredentials is on the authenticator.</summary>
+    InvalidState,
+
+    /// <summary>NotSupportedError: none of the requested algorithms is supported.</summary>
+    NotSupported,
+
+    /// <summary>ConstraintError: a required resident key or user verification cannot be given.</summary>
+    Constraint,
+
+    /// <summary>AbortError: the operation was aborted.</summary>
+    Abort,
+}
+
+/// <summary>A failed authenticator operation.</summary>
+public sealed class AuthenticatorException(AuthenticatorErrorKind kind, string message) : Exception(message)
+{
+    public AuthenticatorErrorKind Kind { get; } = kind;
+
+    /// <summary>The name of the DOMException of <see cref="Kind"/>.</summary>
+    public string DomExceptionName => NameOf(Kind);
+
+    /// <summary>The name of the DOMException of <paramref name="kind"/>.</summary>
+    public static string NameOf(AuthenticatorErrorKind kind) => kind switch
+    {
+        AuthenticatorErrorKind.InvalidState => "InvalidStateError",
+        AuthenticatorErrorKind.NotSupported => "NotSupportedError",
+        AuthenticatorErrorKind.Constraint => "ConstraintError",
+        AuthenticatorErrorKind.Abort => "AbortError",
+        _ => "NotAllowedError",
+    };
+}

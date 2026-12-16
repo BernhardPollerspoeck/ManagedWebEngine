@@ -9,6 +9,8 @@
     <!-- The real HTTP transport against the local echo server of the form submission tests (FormSubmissionTests.cs). -->
     <ProjectReference Include="..\..\src\Net\ManagedWebEngine.Net.HttpClient\ManagedWebEngine.Net.HttpClient.csproj" />
     <ProjectReference Include="..\..\src\Security\ManagedWebEngine.Security\ManagedWebEngine.Security.csproj" />
+    <!-- WebAuthn end to end (#1386): the web view core's answer to the engine's requests, with the software authenticator. -->
+    <ProjectReference Include="..\..\src\Hosts\ManagedWebEngine.Host.Core\ManagedWebEngine.Host.Core.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\ManagedWebEngine.Contracts.Tests\Net\LocalHttpServer.cs" Link="LocalHttpServer.cs" />

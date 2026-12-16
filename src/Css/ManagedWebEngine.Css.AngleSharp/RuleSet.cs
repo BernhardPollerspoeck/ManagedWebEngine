@@ -401,6 +401,7 @@ internal sealed class RuleSet
                 PseudoClass.Target => ElementState.Target,
                 PseudoClass.Modal => ElementState.Modal,
                 PseudoClass.PopoverOpen => ElementState.PopoverOpen,
+                PseudoClass.Autofill => ElementState.Autofill,
                 _ => ElementState.None,
             };
 

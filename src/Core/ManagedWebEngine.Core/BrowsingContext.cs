@@ -37,6 +37,9 @@ internal sealed partial class BrowsingContext : IDisposable
     private readonly IStyleEngine _styleEngine;
     private readonly List<BrowsingContext> _children = [];
 
+    // The wait of the document's load event for its nested contexts (FramesLoadedAsync), set while it waits.
+    private TaskCompletionSource? _framesLoaded;
+
     private CancellationTokenSource? _loading;
     private NavigationId _navigation;
     private string? _currentUrl;
@@ -599,6 +602,14 @@ internal sealed partial class BrowsingContext : IDisposable
             return;
         }
 
+        // A script re-pointed the iframe (#1380): a remote frame ends with its renderer; the next document of another site gets
+        // a new one, a document of this site loads here again.
+        if (RemoteFrame is not null)
+        {
+            _page.DetachRemoteFrame(this);
+            RemoteFrame = null;
+        }
+
         if (iframe.GetAttribute("srcdoc") is { } srcdoc)
         {
             Stop();
@@ -630,8 +641,15 @@ internal sealed partial class BrowsingContext : IDisposable
         // it with the document around it as the client (an http iframe of an https page is always cross-site).
         if (IsCrossSite(url) && !IsBlockedMixedContent(url))
         {
-            // Site isolation: the document of another site runs in its own process; this context only keeps its place.
+            // Site isolation: the document of another site runs in its own process; this context only keeps its place, so a
+            // document it showed here so far goes away with its scripts and frames.
             Stop();
+            DisposeChildren();
+            _scripts?.Dispose();
+            _scripts = null;
+            _createScripts = null;
+            Document = null;
+            Fragments = null;
             _currentUrl = url;
             LoadsDone = false;
             RemoteFrame = _page.AttachRemoteFrame(this);
@@ -679,6 +697,7 @@ internal sealed partial class BrowsingContext : IDisposable
         if (state == RemoteFrameState.Loaded)
         {
             LoadsDone = true;
+            Parent?.FrameLoaded(this);
             return;
         }
 
@@ -931,6 +950,7 @@ internal sealed partial class BrowsingContext : IDisposable
                 StartDownload(resource, null);
                 (_currentUrl, CurrentRequest) = _shown;
                 LoadsDone |= !IsTop;
+                Parent?.CheckFramesLoaded();
                 if (IsTop)
                 {
                     _page.TopNavigationKeptDocument();
@@ -1013,6 +1033,7 @@ internal sealed partial class BrowsingContext : IDisposable
         {
             // A nested context that broke counts as loaded, so the top-level Complete does not wait for it forever.
             LoadsDone = !IsTop;
+            Parent?.CheckFramesLoaded();
             if (IsTop)
             {
                 _page.TopNavigationKeptDocument();
@@ -1211,7 +1232,9 @@ internal sealed partial class BrowsingContext : IDisposable
         document.FocusedElement = () => input.Focused;
         document.FocusRequested = element => input.Focus(element, visible: false);
         document.IsFocusable = InputState.IsFocusable;
-        Selection.Clear();
+        Selection.Attach(document);
+        _selectionChangeQueued = false;
+        document.SelectionChanged = SelectionChanged;
         FindHighlights = null;
         LoadsDone = false;
         _scriptsReady = false;
@@ -1254,8 +1277,30 @@ internal sealed partial class BrowsingContext : IDisposable
         document.ImageSourceChanged = img => _ = LoadChangedImageAsync(document, img, baseUrl, cancellationToken, fireEvents: true);
         _reselectImage = img => _ = LoadChangedImageAsync(document, img, baseUrl, cancellationToken, fireEvents: false);
 
-        // Each iframe gets its nested context, which loads on its own; the top-level Complete waits for all of them.
-        CreateChildren(document, baseUrl);
+        // Each iframe gets its nested context, which loads on its own; the top-level Complete waits for all of them. An iframe
+        // a script inserts later gets one the same way, a src or srcdoc it changes navigates it, and one it removes ends it (#1380).
+        CreateFrames(document, baseUrl);
+        document.FrameInserted = node =>
+        {
+            if (Document == document)
+            {
+                CreateFrames(node, baseUrl);
+            }
+        };
+        document.FrameRemoved = _ =>
+        {
+            if (Document == document)
+            {
+                RemoveFrames();
+            }
+        };
+        document.FrameSourceChanged = iframe =>
+        {
+            if (Document == document)
+            {
+                NavigateFrame(iframe, baseUrl);
+            }
+        };
 
         // From now on, setting a media element's src runs its load algorithm (HTML §4.8.11.2; #1205: a MediaSource attached
         // through its object URL by a script, during the load or later).
@@ -1289,6 +1334,7 @@ internal sealed partial class BrowsingContext : IDisposable
 
         await Task.WhenAll(images, asyncScripts);
         cancellationToken.ThrowIfCancellationRequested();
+        await FramesLoadedAsync(cancellationToken);
 
         LoadsDone = true;
         SetReadyState(document, DocumentReadyState.Complete);
@@ -1296,6 +1342,9 @@ internal sealed partial class BrowsingContext : IDisposable
         {
             FireLoadEvent(window, new Event("load") { IsTrusted = true });
         }
+
+        // After the frame's own load, load fires at its iframe in the document around it (#1380).
+        Parent?.FrameLoaded(this);
 
         // The document has completely loaded: a declared refresh starts its timer now.
         if (_refreshWaiting is { } waiting && Document == document)
@@ -1479,6 +1528,43 @@ internal sealed partial class BrowsingContext : IDisposable
         }
     }
 
+    private bool _selectionChangeQueued;
+
+    /// <summary>
+    /// The document's selection changed (#1383): the page paints again, and one selectionchange task is queued per burst of
+    /// changes (Selection API: "queue a task to fire selectionchange", coalesced while one is pending).
+    /// </summary>
+    private void SelectionChanged()
+    {
+        _page.RequestFrame();
+        if (_selectionChangeQueued || Document is not { } document)
+        {
+            return;
+        }
+
+        _selectionChangeQueued = true;
+        void Fire()
+        {
+            if (Document != document)
+            {
+                return;
+            }
+
+            _selectionChangeQueued = false;
+            document.DispatchEvent(new Event("selectionchange") { IsTrusted = true });
+            _scripts?.RunMicrotasks();
+        }
+
+        if (SynchronizationContext.Current is { } sync)
+        {
+            sync.Post(static state => ((Action)state!)(), (Action)Fire);
+        }
+        else
+        {
+            Fire();
+        }
+    }
+
     /// <summary>
     /// Queues the toggle task of <paramref name="details"/> (its old state is in the pending toggles): it fires toggle with
     /// the old state and the state the element has when the task runs, then runs the microtasks.
@@ -1550,16 +1636,21 @@ internal sealed partial class BrowsingContext : IDisposable
         _scripts?.RunMicrotasks();
     }
 
-    private void CreateChildren(Document document, Url baseUrl)
+    /// <summary>
+    /// Creates the nested context of every HTML iframe in <paramref name="root"/> (the parsed document, or a node a script
+    /// inserted into it) that has none yet, and loads its document; none beyond <see cref="MaxDepth"/>.
+    /// </summary>
+    private void CreateFrames(Node root, Url baseUrl)
     {
         if (Depth >= MaxDepth)
         {
             return;
         }
 
-        foreach (var element in Elements(document))
+        var elements = root is Element { IsHtml: true } inserted ? Elements(root).Prepend(inserted) : Elements(root);
+        foreach (var element in elements.ToList())
         {
-            if (element.LocalName != HtmlNames.Iframe)
+            if (element.LocalName != HtmlNames.Iframe || _children.Any(child => child.Container == element))
             {
                 continue;
             }
@@ -1568,6 +1659,75 @@ internal sealed partial class BrowsingContext : IDisposable
             _children.Add(child);
             _page.Register(element, child);
             child.NavigateToContainer(baseUrl);
+        }
+    }
+
+    /// <summary>
+    /// Ends the nested contexts whose iframe left the document (#1380): their loads, scripts and timers stop, a remote frame's
+    /// renderer ends, and the document's load and the top-level Complete no longer wait for them.
+    /// </summary>
+    private void RemoveFrames()
+    {
+        foreach (var child in _children.Where(child => child.Container is not { IsConnected: true }).ToList())
+        {
+            _children.Remove(child);
+            child.Dispose();
+        }
+
+        CheckFramesLoaded();
+        _page.RequestFrame();
+    }
+
+    /// <summary>A script set, changed or removed the src or srcdoc of an iframe with a nested context: it navigates (#1380).</summary>
+    private void NavigateFrame(Element iframe, Url baseUrl)
+    {
+        if (_children.FirstOrDefault(child => child.Container == iframe) is { } child)
+        {
+            child.NavigateToContainer(baseUrl);
+        }
+    }
+
+    /// <summary>
+    /// Called by a nested context after its window's load event (or a remote frame's news that its document loaded): load fires at
+    /// its iframe in this document (HTML "iframe load event steps"), then this document's own load may be due.
+    /// </summary>
+    private void FrameLoaded(BrowsingContext child)
+    {
+        if (_children.Contains(child) && child.Container is { IsConnected: true } iframe && iframe.OwnerDocument == Document)
+        {
+            FireLoadEvent(iframe, new Event("load") { IsTrusted = true });
+        }
+
+        CheckFramesLoaded();
+    }
+
+    /// <summary>Lets this document's load event go once every nested context has loaded (HTML: iframes delay the load event).</summary>
+    private void CheckFramesLoaded()
+    {
+        if (_framesLoaded is { } waiting && _children.All(child => child.LoadsDone))
+        {
+            waiting.TrySetResult();
+        }
+    }
+
+    /// <summary>Waits until every nested context of the document has loaded, also those that scripts inserted meanwhile.</summary>
+    private async Task FramesLoadedAsync(CancellationToken cancellationToken)
+    {
+        while (!_children.All(child => child.LoadsDone))
+        {
+            var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _framesLoaded = waiting;
+            try
+            {
+                await waiting.Task.WaitAsync(cancellationToken);
+            }
+            finally
+            {
+                if (_framesLoaded == waiting)
+                {
+                    _framesLoaded = null;
+                }
+            }
         }
     }
 

@@ -261,7 +261,11 @@ internal static class Forms
     /// <see cref="EntryList"/> with the files of file inputs (#1273): an entry per chosen file whose value is the file's name,
     /// or one without a file and an empty name when none is chosen.
     /// </summary>
-    public static List<(string Name, string Value, SelectedFile? File)> FileEntryList(Element form, Element? submitter)
+    /// <param name="forScript">
+    /// The list for a page script (<c>new FormData(form)</c>): a password the host filled reads empty until the
+    /// person interacts with the page (#1392), as its <c>value</c> does.
+    /// </param>
+    public static List<(string Name, string Value, SelectedFile? File)> FileEntryList(Element form, Element? submitter, bool forScript = false)
     {
         var entries = new List<(string, string, SelectedFile?)>();
         foreach (var control in Controls(form))
@@ -340,7 +344,7 @@ internal static class Forms
                 continue;
             }
 
-            entries.Add((name, ValueOf(control), null));
+            entries.Add((name, forScript && control.FormState is { ValueHiddenFromScript: true } ? string.Empty : ValueOf(control), null));
         }
 
         return [.. entries.Select(e => (NormalizeLineBreaks(e.Item1), e.Item3 is null ? NormalizeLineBreaks(e.Item2) : e.Item2, e.Item3))];

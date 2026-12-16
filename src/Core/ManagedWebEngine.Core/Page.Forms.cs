@@ -66,6 +66,12 @@ internal sealed partial class Page
             return false;
         }
 
+        if (Composing)
+        {
+            // The IME edits its composition with the keys; the field takes them only after it (#1384).
+            return true;
+        }
+
         var control = key.Modifiers.HasFlag(Modifiers.Control);
         var shift = key.Modifiers.HasFlag(Modifiers.Shift);
         if (key.Modifiers.HasFlag(Modifiers.Alt) || key.Modifiers.HasFlag(Modifiers.Meta) || key.Key == "Tab")
@@ -157,6 +163,7 @@ internal sealed partial class Page
     /// </summary>
     private void Edited(Element field, string inputType, string? data)
     {
+        NoteLoginInput(field);
         (_focusedContext ?? _top).Input.EditedControl = field;
         field.DispatchEvent(new InputEvent("input")
         {
@@ -179,6 +186,7 @@ internal sealed partial class Page
     /// </summary>
     private void UpdateCaret()
     {
+        EndStaleComposition();
         var field = FocusedTextControl;
         if (field == _caretOwner)
         {
@@ -965,6 +973,9 @@ internal sealed partial class Page
                 return;
             }
         }
+
+        // A login form's submission goes to the host's password manager (#1392), whatever the target.
+        SubmittedLogin(context, form, plan.Url);
 
         var name = (plan.Target ?? BaseTarget(context))?.Trim() ?? string.Empty;
         var target = name.ToLowerInvariant();

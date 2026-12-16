@@ -104,6 +104,49 @@ public sealed class SiteIsolationTests
         await File.WriteAllBytesAsync(Path.Combine(folder, "crashed-frame.png"), reader.Png(CrossSite), timeout.Token);
     }
 
+    [Fact]
+    public async Task A_cross_site_iframe_a_script_inserts_after_the_first_layout_gets_its_own_process_fires_load_and_ends_with_its_removal()
+    {
+        // #1380: the page inserts the iframe after its load; its load fires at the element; a click removes it, which ends the
+        // frame's renderer.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(90));
+        await using var server = new TwoSiteServer();
+        await using var manager = new RendererProcessManager(HeadlessEngine.RendererPath, ["--no-caret-blink"]);
+        await using var reader = new Reader(manager, timeout.Token);
+        await manager.SendAsync(new CreatePage(CrossSite, 400, 340, 1), timeout.Token);
+        await manager.SendAsync(new Navigate(CrossSite, new NavigationId(1), server.Url("127.0.0.1", "/inserting.html?frame=localhost")), timeout.Token);
+
+        await reader.UntilAsync(m => m is ConsoleMessage { Text: "frame load" });
+        var frameProcess = Assert.Single(manager.GetFrameProcessIds(CrossSite));
+        Assert.NotEqual(manager.GetProcessId(CrossSite), frameProcess);
+        await reader.UntilAsync(_ => reader.Color(CrossSite, 5, 5) == Green);
+
+        await manager.SendAsync(new PointerInput(CrossSite, PointerAction.Down, 100, 300, MouseButton.Left, MouseButtons.Left, Modifiers.None, 1), timeout.Token);
+        await manager.SendAsync(new PointerInput(CrossSite, PointerAction.Up, 100, 300, MouseButton.Left, MouseButtons.None, Modifiers.None, 2), timeout.Token);
+        await reader.UntilAsync(m => m is ConsoleMessage { Text: "removed" });
+        await reader.UntilAsync(_ => manager.GetFrameProcessIds(CrossSite).Length == 0 && reader.Color(CrossSite, 5, 5) == Blue);
+        using var process = TryGetProcess(frameProcess);
+        if (process is not null)
+        {
+            await process.WaitForExitAsync(timeout.Token);
+        }
+
+        Assert.DoesNotContain(reader.Seen, m => m is PageCrashed);
+    }
+
+    private static Process? TryGetProcess(int id)
+    {
+        try
+        {
+            return Process.GetProcessById(id);
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+    }
+
     private static string ScreenshotFolder() =>
         Environment.GetEnvironmentVariable("MANAGEDWEBENGINE_SCREENSHOTS") is { Length: > 0 } folder
             ? folder
@@ -139,6 +182,49 @@ public sealed class SiteIsolationTests
         Assert.Equal([own], server.UserAgentsOf("127.0.0.1", "/page.html"));
         Assert.Equal([own], server.UserAgentsOf("localhost", "/frame.html"));
     }
+
+    [Fact]
+    public async Task A_login_form_in_a_cross_site_iframe_is_found_filled_and_its_submission_reported()
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(90));
+        await using var server = new TwoSiteServer();
+        await using var manager = new RendererProcessManager(HeadlessEngine.RendererPath, ["--no-caret-blink"]);
+        await using var reader = new Reader(manager, timeout.Token);
+        var page = new PageId(5);
+        await manager.SendAsync(new CreatePage(page, 400, 340, 1), timeout.Token);
+        await manager.SendAsync(new Navigate(page, new NavigationId(1), server.Url("127.0.0.1", "/page.html?frame=localhost&path=/login.html")), timeout.Token);
+
+        // The frame's renderer finds the form (#1392); the host gets it as the top-level page's, under the frame's names.
+        var found = (LoginFormsFound)await reader.UntilAsync(m => m is LoginFormsFound { Forms.Length: > 0 });
+        Assert.Single(manager.GetFrameProcessIds(page));
+        Assert.Equal(page, found.Page);
+        var origin = server.Url("localhost", "/").TrimEnd('/');
+        Assert.Equal(origin, found.FrameOrigin);
+        var form = Assert.Single(found.Forms);
+        Assert.StartsWith("p", form.FormId, StringComparison.Ordinal);
+        Assert.Equal(new BoxRect(0, 30, 150, 20), Assert.Single(form.Passwords).Bounds);
+
+        // The fill reaches the frame's renderer; a click on its button submits the filled login, reported to the host.
+        await manager.SendAsync(new FillLogin(page, form.FormId, origin, "frank", "pw-frank"), timeout.Token);
+        await manager.SendAsync(new PointerInput(page, PointerAction.Down, 10, 70, MouseButton.Left, MouseButtons.Left, Modifiers.None, 1), timeout.Token);
+        await manager.SendAsync(new PointerInput(page, PointerAction.Up, 10, 70, MouseButton.Left, MouseButtons.None, Modifiers.None, 2), timeout.Token);
+        var login = (LoginSubmitted)await reader.UntilAsync(m => m is LoginSubmitted);
+        Assert.Equal((page, origin, "frank", "pw-frank"), (login.Page, login.FrameOrigin, login.Username, login.Password));
+        Assert.DoesNotContain(reader.Seen.OfType<ConsoleMessage>(), m => m.Text.Contains("pw-frank", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("https://login.example.com/frame", "https://www.example.com", true)]
+    [InlineData("http://example.com/frame", "https://example.com", true)]
+    [InlineData("http://localhost:5000/login.html", "http://localhost:5000", true)]
+    [InlineData("https://example.com/frame", "https://bank.test", false)]
+    [InlineData("http://127.0.0.1:5000/frame", "http://localhost:5000", false)]
+    [InlineData("https://example.com/frame", "null", false)]
+    [InlineData(null, "https://example.com", false)]
+    public void A_frame_renderer_s_login_origin_must_be_of_the_site_the_manager_sent_it_to(string? frameUrl, string origin, bool accepted) =>
+        // #1392: login messages naming another site are dropped, so a compromised renderer gets no other site's login.
+        Assert.Equal(accepted, RendererProcessManager.SameSite(frameUrl, origin));
 
     private sealed class TwoSiteServer : IAsyncDisposable
     {
@@ -193,9 +279,30 @@ public sealed class SiteIsolationTests
                 var html = context.Request.Url!.AbsolutePath == "/page.html"
                     ? $"""
                       <!DOCTYPE html><html><body style="margin:0;background:#ffffff">
-                      <iframe src="{Url(context.Request.QueryString["frame"]!, "/frame.html")}" style="display:block;border:0;width:360px;height:200px"></iframe>
+                      <iframe src="{Url(context.Request.QueryString["frame"]!, context.Request.QueryString["path"] ?? "/frame.html")}" style="display:block;border:0;width:360px;height:200px"></iframe>
                       <div style="height:140px;background:#0000ff;color:#0000ff">Below the frame</div>
                       </body></html>
+                      """
+                    : context.Request.Url.AbsolutePath == "/inserting.html"
+                    ? $$"""
+                      <!DOCTYPE html><html><body style="margin:0;background:#0000ff">
+                      <div style="height:340px" onclick="document.querySelector('iframe').remove(); console.log('removed')"></div>
+                      <script>
+                        onload = () => setTimeout(() => {
+                          const frame = document.createElement('iframe');
+                          frame.style.cssText = 'display:block;border:0;width:360px;height:200px';
+                          frame.onload = () => console.log('frame load');
+                          frame.src = '{{Url(context.Request.QueryString["frame"]!, "/frame.html")}}';
+                          document.body.prepend(frame);
+                        }, 0);
+                      </script>
+                      </body></html>
+                      """
+                    : context.Request.Url.AbsolutePath == "/login.html"
+                    ? """
+                      <!DOCTYPE html><html><body style="margin:0"><style>input,button{position:absolute;left:0;margin:0;box-sizing:border-box;width:150px;height:20px}</style>
+                      <form action="/frame.html" method="post"><input name="user" style="top:0"><input name="pass" type="password" style="top:30px">
+                      <button style="top:60px">Sign in</button></form></body></html>
                       """
                     : """
                       <!DOCTYPE html><html><body style="margin:0;height:200px;background:#00ff00" onclick="document.body.style.background = '#ff0000'"></body></html>

@@ -19,8 +19,8 @@ namespace ManagedWebEngine.Core.Tests;
 /// </summary>
 public sealed class TextSelectionTests
 {
-    private const int Width = 400;
-    private const int Height = 200;
+    internal const int Width = 400;
+    internal const int Height = 200;
 
     // Lines of 30 px: the first paragraph from y 0 to 30, the second from 30 to 60.
     private const string Style = "<style>body{margin:0;font:20px/30px sans-serif;color:#000;background:#fff}p{margin:0}</style>";
@@ -344,6 +344,9 @@ public sealed class TextSelectionTests
 
         public ValueTask SendAsync(HostMessage message) => _connection.SendAsync(message, TestContext.Current.CancellationToken);
 
+        /// <summary>Every message read so far, also the ones before the page was complete.</summary>
+        public List<EngineMessage> Received { get; } = [];
+
         /// <summary>How many document layouts the page's frames skipped so far (read after <see cref="SyncAsync"/>).</summary>
         public int LayoutsSkipped => ((InProcessConnection)_connection).Engine!.LayoutsSkipped(Page);
 
@@ -424,6 +427,7 @@ public sealed class TextSelectionTests
             }
 
             var message = _messages.Current;
+            Received.Add(message);
             Assert.IsNotType<EngineFault>(message);
             if (acknowledgeFrames && message is FrameReady frame)
             {

@@ -404,6 +404,12 @@ public interface IScriptHost
     ElementLayout? GetElementLayout(Element element);
 
     /// <summary>
+    /// The rectangles of the text a range selects (<c>Range.getClientRects</c>, #1383), viewport coordinates in CSS px: one
+    /// per text fragment (so one per line of wrapped text), only the selected part of it. Empty without a layout.
+    /// </summary>
+    IReadOnlyList<Rect> GetRangeTextRects(Dom.Range range) => [];
+
+    /// <summary>
     /// Sets the scroll offset of an element's scroll container (<c>scrollTop</c>/<c>scrollLeft</c>, <c>element.scrollTo</c>),
     /// clamped; for the document's root element (and the body in quirks mode) it scrolls the viewport. Ignored for an element
     /// that is no scroll container. <paramref name="behavior"/> is the call's <c>behavior</c> (#1292): smooth, or auto on a
@@ -739,6 +745,17 @@ public interface IScriptHost
     /// are not restricted yet (CORS comes with the epic Security).
     /// </summary>
     Task<ScriptResponse> Fetch(ScriptRequest request, ScriptCallback completion, CancellationToken abort);
+
+    /// <summary>
+    /// WebAuthn (#1386): <c>navigator.credentials.create</c> or <c>get</c> with publicKey, or
+    /// <c>PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()</c>, of a document in a secure context. The
+    /// host checks the options, builds the client data and asks the host's authenticator; it returns at once. The returned
+    /// task holds the outcome: the <see cref="ScriptCredential"/>, faulted with a <see cref="ScriptCredentialException"/>
+    /// (the DOMException to reject with), canceled after <paramref name="abort"/>. As with <see cref="Fetch"/> the host runs
+    /// <paramref name="completion"/> on the engine thread once it is complete. Null: no WebAuthn here (the bindings reject
+    /// NotAllowedError, and the availability is false).
+    /// </summary>
+    Task<ScriptCredential>? WebAuthn(ScriptCredentialRequest request, ScriptCallback completion, CancellationToken abort) => null;
 
     // Workers and messaging (#1197).
 
@@ -1250,3 +1267,28 @@ public sealed record ScriptKeyStatus(byte[] KeyId, string Status);
 
 /// <summary>The methods and setters of HTMLMediaElement that reach the host.</summary>
 public enum ScriptMediaCommand : byte { Load, Play, Pause, Seek, Volume, Muted, PlaybackRate, DefaultPlaybackRate }
+
+/// <summary>The WebAuthn operation of <see cref="IScriptHost.WebAuthn"/>.</summary>
+public enum ScriptCredentialOperation { Create, Get, IsUserVerifyingPlatformAuthenticatorAvailable }
+
+/// <summary>
+/// A WebAuthn call of a page (#1386): the publicKey member of its options as JSON, with every BufferSource as a base64url
+/// string (challenge, user.id, the credential IDs); empty for the availability.
+/// </summary>
+public sealed record ScriptCredentialRequest(ScriptCredentialOperation Operation, string OptionsJson);
+
+/// <summary>
+/// The outcome of a WebAuthn call (#1386): the credential's raw ID, the clientDataJSON, for create the attestation object,
+/// the authenticator data in either case, for get the signature and user handle, the transports ("usb", "internal", ...),
+/// the attachment, for create the public key as SubjectPublicKeyInfo (null for an algorithm the engine cannot express) and
+/// its COSE algorithm, credProps' rk (null without), and for the availability call only Available.
+/// </summary>
+public sealed record ScriptCredential(byte[] RawId, byte[] ClientDataJson, byte[]? AttestationObject, byte[] AuthenticatorData,
+    byte[]? Signature, byte[]? UserHandle, IReadOnlyList<string> Transports, string? Attachment, byte[]? PublicKey,
+    int PublicKeyAlgorithm, bool? ResidentKey, bool Available = false);
+
+/// <summary>A failed WebAuthn call: <see cref="Name"/> is the DOMException's name (NotAllowedError, SecurityError, ...).</summary>
+public sealed class ScriptCredentialException(string name, string message) : Exception(message)
+{
+    public string Name { get; } = name;
+}

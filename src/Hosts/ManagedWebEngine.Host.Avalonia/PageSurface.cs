@@ -31,7 +31,13 @@ internal sealed class PageSurface : Control
         _core = core;
         Focusable = true;
         ClipToBounds = true;
+        TextInputClient = new PageTextInputClient(this, core);
+        // The IME talks to the surface through its text input method client (#1384).
+        TextInputMethodClientRequested += (_, e) => e.Client = TextInputClient;
     }
+
+    /// <summary>The surface's client of the text input method (preedit text and cursor rectangle, #1384).</summary>
+    public PageTextInputClient TextInputClient { get; }
 
     /// <summary>The empty owner control of the web view's node automation peers, a visual child of the surface.</summary>
     public Control? AutomationAnchor
@@ -212,13 +218,24 @@ internal sealed class PageSurface : Control
         }
     }
 
-    /// <summary>Committed text (typing, after IME) goes to the page's focused text field.</summary>
+    /// <summary>
+    /// Committed text goes to the page's focused text field: typed text as such, the text an IME commits as the end of its
+    /// composition (#1384).
+    /// </summary>
     protected override void OnTextInput(TextInputEventArgs e)
     {
         base.OnTextInput(e);
         if (!string.IsNullOrEmpty(e.Text))
         {
-            _core.SendText(e.Text);
+            if (TextInputClient.Composing)
+            {
+                TextInputClient.Commit(e.Text);
+            }
+            else
+            {
+                _core.SendText(e.Text);
+            }
+
             e.Handled = true;
         }
     }

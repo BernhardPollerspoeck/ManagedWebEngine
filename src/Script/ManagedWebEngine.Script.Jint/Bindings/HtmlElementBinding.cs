@@ -125,7 +125,7 @@ internal sealed partial class DomBindings
         Reflected(HtmlInterface("HTMLLabelElement", "HTMLElement", "label"));
         Reflected(HtmlInterface("HTMLScriptElement", "HTMLElement", "script"), ("src", Reflect.Url), ("type", Reflect.Text));
         var iframe = HtmlInterface("HTMLIFrameElement", "HTMLElement", "iframe");
-        Reflected(iframe, ("src", Reflect.Url), ("name", Reflect.Text), ("width", Reflect.Text), ("height", Reflect.Text));
+        Reflected(iframe, ("src", Reflect.Url), ("srcdoc", Reflect.Text), ("name", Reflect.Text), ("width", Reflect.Text), ("height", Reflect.Text));
         // The frame's window (#1324): the restricted WindowProxy for a cross-origin frame, full access for a same-origin one (#1325).
         Accessor(iframe, "contentWindow", t => WindowObject(Host.ContentWindow(This<Element>(t))));
         // The frame's document (#1325): only while it is of the same origin as this document, null otherwise.
@@ -436,7 +436,7 @@ internal sealed partial class DomBindings
             return JsValue.Undefined;
         });
         Accessor(prototype, "selectionStart",
-            t => TextState(This<Element>(t), selectionAttributes: true) is { } state ? JsNumber.Create(state.SelectionStart) : JsValue.Null,
+            t => TextState(This<Element>(t), selectionAttributes: true) is { } state ? JsNumber.Create(HiddenOffset(state, state.SelectionStart)) : JsValue.Null,
             (t, value) =>
             {
                 var state = SelectableState(This<Element>(t));
@@ -444,7 +444,7 @@ internal sealed partial class DomBindings
                 SetSelectionRange(state, start, Math.Max(start, state.SelectionEnd), Direction(state));
             });
         Accessor(prototype, "selectionEnd",
-            t => TextState(This<Element>(t), selectionAttributes: true) is { } state ? JsNumber.Create(state.SelectionEnd) : JsValue.Null,
+            t => TextState(This<Element>(t), selectionAttributes: true) is { } state ? JsNumber.Create(HiddenOffset(state, state.SelectionEnd)) : JsValue.Null,
             (t, value) =>
             {
                 var state = SelectableState(This<Element>(t));
@@ -458,6 +458,9 @@ internal sealed partial class DomBindings
                 SetSelectionRange(state, state.SelectionStart, state.SelectionEnd, TypeConverter.ToString(value));
             });
     }
+
+    // A password the host filled does not tell its length through the selection either (#1392).
+    private static int HiddenOffset(FormControlState state, int offset) => state.ValueHiddenFromScript ? 0 : offset;
 
     // The state of a text control the selection API applies to, created from its value; null for other inputs. The selection
     // attributes and setSelectionRange do not apply to the email and number types (select() does).
@@ -721,6 +724,12 @@ internal sealed partial class DomBindings
     {
         if (HasValueState(input))
         {
+            // A password the host filled reads empty until the person interacts with the page (#1392).
+            if (input.FormState is { ValueHiddenFromScript: true })
+            {
+                return string.Empty;
+            }
+
             return input.FormState?.Value ?? (input.GetAttribute("value") ?? string.Empty).Replace("\r", string.Empty).Replace("\n", string.Empty);
         }
 

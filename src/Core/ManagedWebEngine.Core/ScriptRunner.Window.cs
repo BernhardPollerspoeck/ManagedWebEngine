@@ -183,6 +183,28 @@ internal sealed partial class ScriptRunner
         return text;
     }
 
+    IReadOnlyList<Rect> IScriptHost.GetRangeTextRects(Dom.Range range)
+    {
+        UpdateLayout();
+        if (_context?.Fragments is not { } fragments || range.StartContainer.NodeDocument != _document)
+        {
+            return [];
+        }
+
+        // The range's boundary points mapped to text as the selection paints them (TextSelection.ToText).
+        var start = TextSelection.ToText(range.StartContainer, range.StartOffset, forward: true);
+        var end = range.Collapsed ? start : TextSelection.ToText(range.EndContainer, range.EndOffset, forward: false);
+        if (start is not { } first || end is not { } last || TextRange.Compare(first, last) >= 0)
+        {
+            return [];
+        }
+
+        var scroll = _context.Scroll;
+        return _context.Pipeline.GetSelectionRects(fragments, TextRange.Between(first, last))
+            .Select(rect => rect with { X = rect.X - scroll.X, Y = rect.Y - scroll.Y })
+            .ToList();
+    }
+
     ElementLayout? IScriptHost.GetElementLayout(Element element)
     {
         UpdateLayout();
@@ -475,7 +497,7 @@ internal sealed partial class ScriptRunner
     void IScriptHost.ResetForm(Element form) => Forms.Reset(form);
 
     IReadOnlyList<ScriptFormEntry> IScriptHost.FormEntryList(Element form, Element? submitter) =>
-        [.. Forms.FileEntryList(form, submitter).Select(entry => new ScriptFormEntry(entry.Name, entry.Value, entry.File))];
+        [.. Forms.FileEntryList(form, submitter, forScript: true).Select(entry => new ScriptFormEntry(entry.Name, entry.Value, entry.File))];
 
     void IScriptHost.ReportValidity(Element control, string message)
     {
@@ -601,6 +623,7 @@ internal sealed partial class ScriptRunner
 
         _document.Url = target!;
         _historyState = state;
+        _context?.Page.SameDocumentNavigated(_context);
         if (_context is { IsTop: true } context)
         {
             context.Page.Publish(new HistoryEntryChanged(context.Page.Id, target!.Href, state, replace));

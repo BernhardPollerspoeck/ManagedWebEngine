@@ -27,8 +27,16 @@ public sealed class WebView : Control
     /// <summary>The scrollbar's width in DIPs.</summary>
     internal const double ScrollbarWidth = 14;
 
+    private const int WmImeStartComposition = 0x010D;
+    private const int WmImeEndComposition = 0x010E;
     private const int WmImeComposition = 0x010F;
+    private const int WmImeSetContext = 0x0281;
+    private const int GcsCompStr = 0x0008;
+    private const int GcsCursorPos = 0x0080;
     private const int GcsResultStr = 0x0800;
+    private const long IscShowUiCompositionWindow = 0x80000000;
+    private const int CfsPoint = 0x0002;
+    private const int CfsExclude = 0x0080;
     private const int WmMouseHWheel = 0x020E;
 
     private readonly Panel _crashPage;
@@ -38,6 +46,7 @@ public sealed class WebView : Control
     private Bitmap? _bitmap;
     private bool _scrollbarPressed;
     private char _highSurrogate;
+    private bool _composing;
     private (double X, double Y) _lastPointer;
 
     public WebView()
@@ -74,6 +83,8 @@ public sealed class WebView : Control
         Core.CursorChanged += (_, _) => Cursor = CursorOf(Core.Cursor);
         Core.CopyRequested += (_, e) => CopyToClipboard(e.Text);
         Core.PasteRequested += (_, _) => PasteFromClipboard();
+        // The IME's composition and candidate window follow the caret of the page's focused text field (#1384).
+        Core.TextInputCaretChanged += (_, _) => PlaceImeWindows();
         Core.NavigationStarted += (_, e) => NavigationStarted?.Invoke(this, e);
         Core.NavigationCommitted += (_, e) => NavigationCommitted?.Invoke(this, e);
         Core.NavigationFailed += (_, e) => NavigationFailed?.Invoke(this, e);
@@ -81,6 +92,9 @@ public sealed class WebView : Control
         Core.FaviconChanged += (_, e) => FaviconChanged?.Invoke(this, e);
         Core.LinkClicked += (_, e) => LinkClicked?.Invoke(this, e);
         Core.ContextMenuRequested += (_, e) => ContextMenuRequested?.Invoke(this, e);
+        Core.LoginFormsFound += (_, e) => LoginFormsFound?.Invoke(this, e);
+        Core.LoginFieldFocused += (_, e) => LoginFieldFocused?.Invoke(this, e);
+        Core.LoginSubmitted += (_, e) => LoginSubmitted?.Invoke(this, e);
         Core.UnsafeUrlContinueRequested += (_, e) => UnsafeUrlContinueRequested?.Invoke(this, e);
         Core.CertificateErrorContinueRequested += (_, e) => CertificateErrorContinueRequested?.Invoke(this, e);
         Core.AuthenticationRequested += (_, e) => AuthenticationRequested?.Invoke(this, e);
@@ -118,6 +132,19 @@ public sealed class WebView : Control
     /// </summary>
     public event EventHandler<WebViewContextMenuRequestedEventArgs>? ContextMenuRequested;
 
+    /// <summary>The login forms of a frame of the page changed (#1392), for the host's password manager.</summary>
+    public event EventHandler<WebViewLoginFormsFoundEventArgs>? LoginFormsFound;
+
+    /// <summary>A field of a login form got the focus (#1392): the host may show its suggestions there.</summary>
+    public event EventHandler<WebViewLoginFieldFocusedEventArgs>? LoginFieldFocused;
+
+    /// <summary>The person submitted a login (#1392): the host may offer to save it.</summary>
+    public event EventHandler<WebViewLoginSubmittedEventArgs>? LoginSubmitted;
+
+    /// <summary>Fills a login into a login form of <see cref="LoginFormsFound"/> (#1392) as if the person typed it.</summary>
+    public void FillLogin(string formId, string frameOrigin, string? username, string password) =>
+        Core.FillLogin(formId, frameOrigin, username, password);
+
     /// <summary>
     /// "Continue anyway" was clicked on the engine's warning page for a URL the URL check flagged; unless a handler sets
     /// Handled, the view lets the person go on to it.
@@ -141,6 +168,18 @@ public sealed class WebView : Control
     /// through a deferral; without a handler the server's 401 page is shown.
     /// </summary>
     public event EventHandler<WebViewAuthenticationEventArgs>? AuthenticationRequested;
+
+    /// <summary>
+    /// The authenticator of the page's WebAuthn calls (passkeys, #1386), forwarded to <see cref="WebViewCore.Authenticator"/>;
+    /// null (the default): <c>navigator.credentials.create</c> and <c>get</c> fail with NotAllowedError.
+    /// </summary>
+    [Browsable(false)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public ManagedWebEngine.Auth.IAuthenticator? Authenticator
+    {
+        get => Core.Authenticator;
+        set => Core.Authenticator = value;
+    }
 
     /// <summary>The engine reported a fault, or talking to the engine failed.</summary>
     public event EventHandler<WebViewErrorEventArgs>? Error;
@@ -287,6 +326,15 @@ public sealed class WebView : Control
 
     /// <summary>Reads the committed text of an IME composition from the window (Imm32); tests put a simulated IME in.</summary>
     internal Func<nint, string?> ImeResultReader = ReadImeResult;
+
+    /// <summary>
+    /// Reads the composition string of the window's current IME composition and the IME's cursor in it (Imm32, #1384); tests
+    /// put a simulated IME in.
+    /// </summary>
+    internal Func<nint, (string Text, int Cursor)?> ImeCompositionReader = ReadImeComposition;
+
+    /// <summary>Places the IME's windows at a caret rectangle in device px of the control; tests watch it.</summary>
+    internal Action<nint, Rectangle> ImeWindowPlacer = PlaceImeWindows;
 
     /// <summary>Navigates to an absolute URL, as it is; a new history entry. Before the page exists it waits for it.</summary>
     public void Navigate(string url) => Core.Navigate(url);
@@ -538,22 +586,68 @@ public sealed class WebView : Control
     }
 
     /// <summary>
-    /// The committed text of an IME composition (WM_IME_COMPOSITION with GCS_RESULTSTR) goes to the page as one text input; the
-    /// result flag is taken off before the default handling, so Windows does not send the same text again as WM_IME_CHAR and
-    /// WM_CHAR. The composition itself stays in the IME's window (the host messages carry only committed text). The
+    /// IME composition (#1384): the composition string (WM_IME_COMPOSITION with GCS_COMPSTR, the cursor from GCS_CURSORPOS) goes
+    /// to the page, which shows it inline (the IME's own composition window is switched off in WM_IME_SETCONTEXT); the result
+    /// string (GCS_RESULTSTR) commits it, or is one text input without a composition; WM_IME_ENDCOMPOSITION without a result
+    /// cancels it. The result flag is taken off before the default handling, so Windows does not send the same text again as
+    /// WM_IME_CHAR and WM_CHAR. The IME's windows are placed at the page's caret (ImmSetCompositionWindow, ImmSetCandidateWindow). The
     /// horizontal wheel (WM_MOUSEHWHEEL) scrolls sideways.
     /// </summary>
     protected override void WndProc(ref Message m)
     {
         switch (m.Msg)
         {
-            case WmImeComposition when ((long)m.LParam & GcsResultStr) != 0:
-                if (ImeResultReader(m.HWnd) is { Length: > 0 } text)
+            case WmImeSetContext:
+                // The page shows the composition inline: the IME draws no composition window of its own.
+                m.LParam = (nint)((long)m.LParam & ~IscShowUiCompositionWindow);
+                break;
+
+            case WmImeStartComposition:
+                PlaceImeWindows();
+                break;
+
+            case WmImeComposition:
+                var flags = (long)m.LParam;
+                if ((flags & GcsResultStr) != 0)
                 {
-                    Core.SendText(text);
+                    if (ImeResultReader(m.HWnd) is { Length: > 0 } text)
+                    {
+                        if (_composing)
+                        {
+                            Core.CommitComposition(text);
+                        }
+                        else
+                        {
+                            Core.SendText(text);
+                        }
+                    }
+                    else if (_composing)
+                    {
+                        Core.CancelComposition();
+                    }
+
+                    _composing = false;
+                    m.LParam = (nint)(flags & ~GcsResultStr);
                 }
 
-                m.LParam = (nint)((long)m.LParam & ~GcsResultStr);
+                if ((flags & GcsCompStr) != 0 && ImeCompositionReader(m.HWnd) is { } composition
+                    && (composition.Text.Length > 0 || _composing))
+                {
+                    _composing = true;
+                    var cursor = (flags & GcsCursorPos) != 0 ? Math.Clamp(composition.Cursor, 0, composition.Text.Length) : composition.Text.Length;
+                    Core.UpdateComposition(composition.Text, cursor, cursor);
+                }
+
+                break;
+
+            case WmImeEndComposition:
+                // Ended without a result string: the composition was canceled (Esc, or everything deleted).
+                if (_composing)
+                {
+                    _composing = false;
+                    Core.CancelComposition();
+                }
+
                 break;
 
             case WmMouseHWheel:
@@ -749,6 +843,69 @@ public sealed class WebView : Control
 
     private void RaiseError(string message, Exception? exception) => Error?.Invoke(this, new WebViewErrorEventArgs(message, exception));
 
+    // The caret of the page's focused text field, in device px of the control, places the IME's windows.
+    private void PlaceImeWindows()
+    {
+        if (IsHandleCreated && Core.TextInputCaret is { } caret)
+        {
+            var scale = DeviceScale;
+            ImeWindowPlacer(Handle, new Rectangle((int)Math.Round(caret.X * scale), (int)Math.Round(caret.Y * scale),
+                Math.Max(1, (int)Math.Round(caret.Width * scale)), Math.Max(1, (int)Math.Round(caret.Height * scale))));
+        }
+    }
+
+    /// <summary>The composition window at the caret and the candidate window below it, never over it (Imm32).</summary>
+    private static void PlaceImeWindows(nint window, Rectangle caret)
+    {
+        var context = ImmGetContext(window);
+        if (context == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var composition = new CompositionForm { Style = CfsPoint, X = caret.X, Y = caret.Y };
+            ImmSetCompositionWindow(context, ref composition);
+            var candidate = new CandidateForm
+            {
+                Style = CfsExclude, X = caret.X, Y = caret.Bottom,
+                Left = caret.Left, Top = caret.Top, Right = caret.Right, Bottom = caret.Bottom,
+            };
+            ImmSetCandidateWindow(context, ref candidate);
+        }
+        finally
+        {
+            ImmReleaseContext(window, context);
+        }
+    }
+
+    /// <summary>The composition string of the window's current IME composition and the IME's cursor in it (Imm32), or null.</summary>
+    private static (string Text, int Cursor)? ReadImeComposition(nint window)
+    {
+        var context = ImmGetContext(window);
+        if (context == 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            var bytes = ImmGetCompositionStringW(context, GcsCompStr, null, 0);
+            var buffer = new char[Math.Max(0, bytes / 2)];
+            if (bytes > 0)
+            {
+                ImmGetCompositionStringW(context, GcsCompStr, buffer, bytes);
+            }
+
+            return (new string(buffer), ImmGetCompositionStringW(context, GcsCursorPos, null, 0));
+        }
+        finally
+        {
+            ImmReleaseContext(window, context);
+        }
+    }
+
     /// <summary>The result string of the window's current IME composition (Imm32), or null.</summary>
     private static string? ReadImeResult(nint window)
     {
@@ -785,4 +942,39 @@ public sealed class WebView : Control
 
     [DllImport("imm32.dll", CharSet = CharSet.Unicode)]
     private static extern int ImmGetCompositionStringW(nint context, int index, [Out] char[]? buffer, int bufferBytes);
+
+    [DllImport("imm32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ImmSetCompositionWindow(nint context, ref CompositionForm form);
+
+    [DllImport("imm32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ImmSetCandidateWindow(nint context, ref CandidateForm form);
+
+    // COMPOSITIONFORM: the style, the current position and the area (unused with CFS_POINT).
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CompositionForm
+    {
+        public int Style;
+        public int X;
+        public int Y;
+        public int AreaLeft;
+        public int AreaTop;
+        public int AreaRight;
+        public int AreaBottom;
+    }
+
+    // CANDIDATEFORM: the candidate list's index (0), the style, the current position and the area to keep free (CFS_EXCLUDE).
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CandidateForm
+    {
+        public int Index;
+        public int Style;
+        public int X;
+        public int Y;
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
 }
