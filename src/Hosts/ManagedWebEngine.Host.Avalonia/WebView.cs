@@ -129,6 +129,7 @@ public sealed class WebView : Control
         Core.UnsafeUrlContinueRequested += (_, e) => UnsafeUrlContinueRequested?.Invoke(this, e);
         Core.CertificateErrorContinueRequested += (_, e) => CertificateErrorContinueRequested?.Invoke(this, e);
         Core.AuthenticationRequested += (_, e) => AuthenticationRequested?.Invoke(this, e);
+        Core.AuthenticatorPromptRequested += (_, e) => AuthenticatorPromptRequested?.Invoke(this, e);
         Core.UserAgentMaskRequested += (_, e) => UserAgentMaskRequested?.Invoke(this, e);
         Core.UserAgentMaskActive += (_, e) => UserAgentMaskActive?.Invoke(this, e);
         Core.UserAgentMaskEnded += (_, e) => UserAgentMaskEnded?.Invoke(this, e);
@@ -250,6 +251,13 @@ public sealed class WebView : Control
     /// through a deferral; without a handler the server's 401 page is shown.
     /// </summary>
     public event EventHandler<WebViewAuthenticationEventArgs>? AuthenticationRequested;
+
+    /// <summary>
+    /// The authenticator asks the person something (#1388: insert or touch the security key, its PIN, choose an account, an
+    /// error), forwarded from <see cref="WebViewCore.AuthenticatorPromptRequested"/>; raised by the libfido2 authenticator on
+    /// Linux, not by the Windows authenticator, which draws its own UI.
+    /// </summary>
+    public event EventHandler<WebViewAuthenticatorPromptEventArgs>? AuthenticatorPromptRequested;
 
     /// <summary>
     /// The authenticator of the page's WebAuthn calls (passkeys, #1386), forwarded to <see cref="WebViewCore.Authenticator"/>;

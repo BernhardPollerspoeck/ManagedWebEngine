@@ -1,4 +1,5 @@
 using ManagedWebEngine.Auth;
+using ManagedWebEngine.Auth.Fido2;
 
 namespace ManagedWebEngine.Host;
 
@@ -69,6 +70,11 @@ public sealed class WebViewCore
     {
         _context = context;
         Scrollbar = new WebViewScrollbar(ScrollTo);
+        if (OperatingSystem.IsLinux())
+        {
+            Authenticator = Fido2Authenticator.TryCreate(PromptAsync);
+            _fido2Missing = Authenticator is null;
+        }
     }
 
     /// <summary>A navigation of the view started.</summary>
@@ -144,11 +150,30 @@ public sealed class WebViewCore
 
     /// <summary>
     /// The authenticator the page's WebAuthn calls use (#1386: <c>navigator.credentials.create</c> and <c>get</c> with
-    /// publicKey, passkeys and security keys); null (the default): every such call fails with NotAllowedError and
+    /// publicKey, passkeys and security keys); null: every such call fails with NotAllowedError and
     /// <c>isUserVerifyingPlatformAuthenticatorAvailable()</c> is false. The engine has checked the request (the RP ID belongs to
-    /// the page's origin) and built the client data before the authenticator is asked.
+    /// the page's origin) and built the client data before the authenticator is asked. The default on Linux (#1388) is the
+    /// security key authenticator on the system's libfido2 when it loads (its prompts raise
+    /// <see cref="AuthenticatorPromptRequested"/>), else null; on other systems null.
     /// </summary>
     public IAuthenticator? Authenticator { get; set; }
+
+    /// <summary>
+    /// The authenticator asks the person something (#1388): insert the security key, touch it, enter its PIN (with the tries
+    /// left), choose one of its accounts for the site, or an error. The handler answers with
+    /// <see cref="WebViewAuthenticatorPromptEventArgs.Pin"/>, <see cref="WebViewAuthenticatorPromptEventArgs.Account"/> or
+    /// <see cref="WebViewAuthenticatorPromptEventArgs.Cancel"/>, at once or later through a deferral, and closes its dialog on
+    /// <see cref="WebViewAuthenticatorPromptEventArgs.Closed"/>. Without a handler a PIN or account prompt is cancelled. Raised
+    /// by the libfido2 authenticator on Linux; the Windows authenticator draws its own UI and does not raise it.
+    /// </summary>
+    public event EventHandler<WebViewAuthenticatorPromptEventArgs>? AuthenticatorPromptRequested;
+
+    // Linux without libfido2 (#1388): the WebAuthn calls fail with a message that names the missing library.
+    private readonly bool _fido2Missing;
+    private static int _fido2MissingLogged;
+
+    internal const string Fido2MissingMessage = "No authenticator is available: the security key support needs libfido2 ("
+        + Fido2Authenticator.LibraryName + "), which is not installed; install the distribution's libfido2-1.";
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<long, CancellationTokenSource> _webAuthnOperations = new();
 
@@ -1644,11 +1669,57 @@ public sealed class WebViewCore
     {
         using var cancel = new CancellationTokenSource();
         _webAuthnOperations[request.RequestId] = cancel;
-        var answer = await WebAuthnAnswer(Authenticator, request, cancel.Token);
+        var answer = Authenticator is null && _fido2Missing && request.Operation != WebAuthnOperation.IsUserVerifyingPlatformAuthenticatorAvailable
+            ? Fido2Missing(request)
+            : await WebAuthnAnswer(Authenticator, request, cancel.Token);
         _webAuthnOperations.TryRemove(request.RequestId, out _);
         if (!cancel.IsCancellationRequested)
         {
             Send(answer);
+        }
+    }
+
+    // NotAllowedError naming libfido2; the process's console gets the message once.
+    internal static WebAuthnAnswered Fido2Missing(WebAuthnRequested request)
+    {
+        if (Interlocked.Exchange(ref _fido2MissingLogged, 1) == 0)
+        {
+            Console.Error.WriteLine($"WebAuthn: {Fido2MissingMessage}");
+        }
+
+        return new WebAuthnAnswered(request.Page, request.RequestId, "NotAllowedError", Fido2MissingMessage);
+    }
+
+    /// <summary>
+    /// Shows an authenticator's prompt (#1388): raises <see cref="AuthenticatorPromptRequested"/> on the core's context and returns
+    /// the answer; when <paramref name="closed"/> is cancelled the prompt closes and its task is cancelled.
+    /// </summary>
+    internal Task<AuthenticatorPromptAnswer> PromptAsync(AuthenticatorPrompt prompt, CancellationToken closed)
+    {
+        var answer = new TaskCompletionSource<AuthenticatorPromptAnswer>(TaskCreationOptions.RunContinuationsAsynchronously);
+        OnContext(() =>
+        {
+            var args = new WebViewAuthenticatorPromptEventArgs(prompt, result => answer.TrySetResult(result));
+            AuthenticatorPromptRequested?.Invoke(this, args);
+            args.CompleteUnlessDeferred();
+            closed.Register(() => OnContext(() =>
+            {
+                args.Close();
+                answer.TrySetCanceled(closed);
+            }));
+        });
+        return answer.Task;
+    }
+
+    private void OnContext(Action action)
+    {
+        if (_context is null || SynchronizationContext.Current == _context)
+        {
+            action();
+        }
+        else
+        {
+            _context.Post(_ => action(), null);
         }
     }
 

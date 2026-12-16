@@ -111,3 +111,42 @@ public sealed class AuthenticatorException(AuthenticatorErrorKind kind, string m
         _ => "NotAllowedError",
     };
 }
+
+/// <summary>What an authenticator asks the person through the host (#1388): the host shows it and answers or closes it.</summary>
+public enum AuthenticatorPromptKind
+{
+    /// <summary>No security key is plugged in: insert one (closed by the authenticator once a key is there).</summary>
+    InsertKey,
+
+    /// <summary>The key waits for the person's touch (closed by the authenticator once touched).</summary>
+    TouchKey,
+
+    /// <summary>The key's PIN is needed; <see cref="AuthenticatorPrompt.RetriesLeft"/> tells the tries left. Answer with the PIN.</summary>
+    PinNeeded,
+
+    /// <summary>The key holds several accounts for the site: answer with the index into <see cref="AuthenticatorPrompt.Accounts"/>.</summary>
+    ChooseAccount,
+
+    /// <summary>The operation failed for a reason the person should know (<see cref="AuthenticatorPrompt.Message"/>, e.g. PIN blocked).</summary>
+    Error,
+}
+
+/// <summary>
+/// A prompt of an authenticator (#1388) for the RP <paramref name="RpId"/>. RetriesLeft: the PIN tries left (-1 unknown);
+/// Accounts: the accounts to choose from; Message: the error to show.
+/// </summary>
+public sealed record AuthenticatorPrompt(AuthenticatorPromptKind Kind, string RpId, int RetriesLeft = -1,
+    IReadOnlyList<UserEntity>? Accounts = null, string Message = "");
+
+/// <summary>
+/// The person's answer to an <see cref="AuthenticatorPrompt"/>: Cancelled ends the operation with NotAllowedError; else the PIN
+/// (<see cref="AuthenticatorPromptKind.PinNeeded"/>) or the chosen account's index (<see cref="AuthenticatorPromptKind.ChooseAccount"/>).
+/// An answer to InsertKey, TouchKey or Error counts only when it cancels.
+/// </summary>
+public sealed record AuthenticatorPromptAnswer(bool Cancelled, string? Pin = null, int Account = -1);
+
+/// <summary>
+/// Shows <paramref name="prompt"/> to the person and returns the answer. <paramref name="closed"/> is cancelled when the
+/// authenticator no longer waits for the prompt (the key was inserted or touched, timeout, the page aborted): the host closes it.
+/// </summary>
+public delegate Task<AuthenticatorPromptAnswer> AuthenticatorPromptHandler(AuthenticatorPrompt prompt, CancellationToken closed);

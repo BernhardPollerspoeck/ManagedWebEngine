@@ -1,3 +1,5 @@
+using ManagedWebEngine.Auth;
+
 namespace ManagedWebEngine.Host;
 
 /// <summary>A navigation of a <see cref="WebView"/> started or committed.</summary>
@@ -190,6 +192,86 @@ public sealed class WebViewAuthenticationEventArgs(string url, string origin, st
         if (!_deferred)
         {
             Complete();
+        }
+    }
+}
+
+/// <summary>
+/// An authenticator asks the person something (#1388): <see cref="Kind"/> says what. For
+/// <see cref="AuthenticatorPromptKind.PinNeeded"/> set <see cref="Pin"/>, for <see cref="AuthenticatorPromptKind.ChooseAccount"/>
+/// set <see cref="Account"/> (an index into <see cref="Accounts"/>), or set <see cref="Cancel"/> (the page's call fails with
+/// NotAllowedError, a touch is cancelled on the key) — in the handler or later through <see cref="GetDeferral"/> and
+/// <see cref="Complete"/>. InsertKey, TouchKey and Error need no answer but may be cancelled; the authenticator closes the
+/// prompt (<see cref="Closed"/>) once it no longer waits for it. Only the first answer counts.
+/// </summary>
+public sealed class WebViewAuthenticatorPromptEventArgs(ManagedWebEngine.Auth.AuthenticatorPrompt prompt,
+    Action<ManagedWebEngine.Auth.AuthenticatorPromptAnswer> answer) : EventArgs
+{
+    private int _answered;
+    private bool _deferred;
+
+    /// <summary>What the authenticator asks.</summary>
+    public AuthenticatorPromptKind Kind { get; } = prompt.Kind;
+
+    /// <summary>The RP ID (the site's domain) the operation is for.</summary>
+    public string RpId { get; } = prompt.RpId;
+
+    /// <summary>PinNeeded: the PIN tries left before the key locks (-1 unknown).</summary>
+    public int RetriesLeft { get; } = prompt.RetriesLeft;
+
+    /// <summary>ChooseAccount: the key's accounts for the site (user handle, name, display name).</summary>
+    public IReadOnlyList<ManagedWebEngine.Auth.UserEntity> Accounts { get; } = prompt.Accounts ?? [];
+
+    /// <summary>Error: what went wrong, for the person.</summary>
+    public string Message { get; } = prompt.Message;
+
+    /// <summary>PinNeeded: the PIN the person entered.</summary>
+    public string? Pin { get; set; }
+
+    /// <summary>ChooseAccount: the index of the chosen account in <see cref="Accounts"/>; -1 none.</summary>
+    public int Account { get; set; } = -1;
+
+    /// <summary>True: the person cancelled; the page's call fails with NotAllowedError.</summary>
+    public bool Cancel { get; set; }
+
+    /// <summary>True once the prompt was answered.</summary>
+    public bool IsAnswered => _answered != 0;
+
+    /// <summary>True once the authenticator no longer waits for this prompt.</summary>
+    public bool IsClosed { get; private set; }
+
+    /// <summary>Raised on the UI thread when the authenticator no longer waits for this prompt (key inserted or touched, timeout, abort): close the dialog.</summary>
+    public event EventHandler? Closed;
+
+    /// <summary>The handler answers later (e.g. when the person closed the host's dialog) by calling <see cref="Complete"/>.</summary>
+    public void GetDeferral() => _deferred = true;
+
+    /// <summary>Answers with <see cref="Pin"/> or <see cref="Account"/>, or cancels when <see cref="Cancel"/> is set or the PIN or account is missing.</summary>
+    public void Complete()
+    {
+        if (Interlocked.Exchange(ref _answered, 1) == 0)
+        {
+            var cancelled = Cancel || (Kind == AuthenticatorPromptKind.PinNeeded && Pin is null)
+                || (Kind == AuthenticatorPromptKind.ChooseAccount && (Account < 0 || Account >= Accounts.Count));
+            answer(new ManagedWebEngine.Auth.AuthenticatorPromptAnswer(cancelled, cancelled ? null : Pin, cancelled ? -1 : Account));
+        }
+    }
+
+    /// <summary>After the event: answers at once unless the handler deferred.</summary>
+    internal void CompleteUnlessDeferred()
+    {
+        if (!_deferred)
+        {
+            Complete();
+        }
+    }
+
+    internal void Close()
+    {
+        if (!IsClosed)
+        {
+            IsClosed = true;
+            Closed?.Invoke(this, EventArgs.Empty);
         }
     }
 }

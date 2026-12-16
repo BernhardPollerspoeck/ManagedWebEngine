@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Security\ManagedWebEngine.Auth.Fido2\ManagedWebEngine.Auth.Fido2.csproj" />
+  </ItemGroup>
+</Project>
