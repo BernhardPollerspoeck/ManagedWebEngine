@@ -1278,9 +1278,27 @@ internal sealed partial class BrowsingContext : IDisposable
         // Each iframe gets its nested context, which loads on its own; the top-level Complete waits for all of them. An iframe
         // a script inserts later gets one the same way, a src or srcdoc it changes navigates it, and one it removes ends it (#1380).
         CreateFrames(document, baseUrl);
-        document.FrameInserted = node => { if (Document == document) CreateFrames(node, baseUrl); };
-        document.FrameRemoved = _ => { if (Document == document) RemoveFrames(); };
-        document.FrameSourceChanged = iframe => { if (Document == document) NavigateFrame(iframe, baseUrl); };
+        document.FrameInserted = node =>
+        {
+            if (Document == document)
+            {
+                CreateFrames(node, baseUrl);
+            }
+        };
+        document.FrameRemoved = _ =>
+        {
+            if (Document == document)
+            {
+                RemoveFrames();
+            }
+        };
+        document.FrameSourceChanged = iframe =>
+        {
+            if (Document == document)
+            {
+                NavigateFrame(iframe, baseUrl);
+            }
+        };
 
         // From now on, setting a media element's src runs its load algorithm (HTML §4.8.11.2; #1205: a MediaSource attached
         // through its object URL by a script, during the load or later).
