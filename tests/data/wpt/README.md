@@ -182,6 +182,12 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   Its `.any.js` and `.window.js` tests run through the generated wrapper pages of #1249 in the nightly run of every page;
   the idlharness tests miss `resources/webidl2/` and the IDL files, and the `-manual`, `.sub.` and `.worker.js` tests are
   left out as above.
+- Selection and Range (#1383), at the same commit: all of `dom/ranges` and `selection` (their testharness.js tests,
+  reftests and support files), with `editing/include/tests.js`, which `selection/` names (the other files they name were
+  vendored already). Their testharness.js pages run in the nightly run of every page (`--wpt-testharness-all`): 221 of
+  530 subtests passed when they were vendored (dom/ranges 145 of 205, selection 76 of 325); most `dom/ranges` pages stop
+  in `dom/common.js`, which needs `new Document()`. `baseline-testharness-all.txt` went up by these numbers (the other
+  directories were not run again then). Their reftests are not in the reftest run.
 - `resources/testharnessreport.js` is NOT upstream's: it is our own hook, which writes the harness status and every
   subtest result to the console as one line (`wpt-testharness-result {json}`), and each finished subtest at once
   (`wpt-testharness-subtest {json}`), for the runner. Keep it when updating.
