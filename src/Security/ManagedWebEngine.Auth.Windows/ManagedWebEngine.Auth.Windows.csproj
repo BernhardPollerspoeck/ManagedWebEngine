@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Auth.Windows</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Description>The Windows authenticator of ManagedWebEngine for WebAuthn (passkeys): the system's webauthn.dll (Windows 10 1903 or later) with own P/Invoke, no package; Windows shows its own dialog (Windows Hello, security keys, phones and registered password managers), owned by the app's window.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Auth.Windows.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Auth.Abstractions\ManagedWebEngine.Auth.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

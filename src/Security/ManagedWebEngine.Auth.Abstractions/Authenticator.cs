@@ -50,15 +50,19 @@ public sealed record AuthenticatorSelection(ResidentKeyRequirement ResidentKey, 
 /// <summary>
 /// A request to make a credential. Algorithms are the COSE algorithm identifiers of pubKeyCredParams in the RP's order
 /// (-7 ES256, -8 EdDSA, -257 RS256); a credential of ExcludeCredentials on this authenticator fails with InvalidStateError.
-/// CredProps: the RP asked for the credProps extension (whether the credential is discoverable).
+/// CredProps: the RP asked for the credProps extension (whether the credential is discoverable). ClientDataJson: the
+/// clientDataJSON whose SHA-256 is ClientDataHash, for a system authenticator that hashes it itself (webauthn.dll, #1387).
 /// </summary>
 public sealed record MakeCredentialRequest(RelyingParty Rp, UserEntity User, byte[] ClientDataHash, IReadOnlyList<int> Algorithms,
     IReadOnlyList<CredentialDescriptor> ExcludeCredentials, AuthenticatorSelection Selection, AttestationPreference Attestation,
-    TimeSpan Timeout, bool CredProps = false);
+    TimeSpan Timeout, bool CredProps = false, byte[]? ClientDataJson = null);
 
-/// <summary>A request for an assertion; AllowCredentials empty: any discoverable credential of the RP.</summary>
+/// <summary>
+/// A request for an assertion; AllowCredentials empty: any discoverable credential of the RP. ClientDataJson: as in
+/// <see cref="MakeCredentialRequest"/>.
+/// </summary>
 public sealed record GetAssertionRequest(string RpId, byte[] ClientDataHash, IReadOnlyList<CredentialDescriptor> AllowCredentials,
-    UserVerificationRequirement UserVerification, TimeSpan Timeout);
+    UserVerificationRequirement UserVerification, TimeSpan Timeout, byte[]? ClientDataJson = null);
 
 /// <summary>
 /// A made credential: its ID, the CBOR attestation object (fmt, attStmt, authData with the attested credential data), its

@@ -83,6 +83,10 @@ public sealed class WebAuthnTests
         Assert.Equal(2u, authenticator.Credentials[0].SignCount);
         var discoverable = Assert.IsType<GetAssertionRequest>(authenticator.Requests[^1]);
         Assert.Empty(discoverable.AllowCredentials);
+
+        // The clientDataJSON itself reaches the authenticator too (#1387: webauthn.dll hashes it itself).
+        Assert.Equal(FromBase64Url(parts[5]), Assert.IsType<MakeCredentialRequest>(authenticator.Requests[0]).ClientDataJson);
+        Assert.Equal(FromBase64Url(log[3].Split(' ')[4]), discoverable.ClientDataJson);
     }
 
     [Fact]

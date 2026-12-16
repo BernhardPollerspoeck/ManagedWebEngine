@@ -200,15 +200,27 @@ public sealed class DependencyRuleTests
     }
 
     // #1261: the host core is framework-neutral (Host.Abstractions only, no UI framework, and since #1386 the authenticator
-    // contract of WebViewCore.Authenticator); its only package is the D-Bus client of the Linux print dialog (#1304:
-    // Tmds.DBus.Protocol, as the ticket names it). The raw Skia host adds only SkiaSharp.
+    // contract of WebViewCore.Authenticator, and since #1387 its Windows default on webauthn.dll); its only package is the
+    // D-Bus client of the Linux print dialog (#1304: Tmds.DBus.Protocol, as the ticket names it). The raw Skia host adds
+    // only SkiaSharp.
+    // #1387: the Windows authenticator binds webauthn.dll with its own P/Invoke: the authenticator contract only, no package.
+    [Fact]
+    public void The_windows_authenticator_references_only_the_authenticator_contract_and_no_package()
+    {
+        var project = Projects["ManagedWebEngine.Auth.Windows"];
+
+        Assert.Equal(["ManagedWebEngine.Auth.Abstractions"], project.ProjectReferences);
+        Assert.Empty(project.PackageReferences);
+    }
+
     [Fact]
     public void The_host_core_references_only_host_abstractions_and_the_dbus_client_and_the_skia_host_only_the_core_and_skiasharp()
     {
         var core = Projects["ManagedWebEngine.Host.Core"];
         var skia = Projects["ManagedWebEngine.Host.Skia"];
 
-        Assert.Equal(["ManagedWebEngine.Auth.Abstractions", "ManagedWebEngine.Host.Abstractions"], core.ProjectReferences.Order());
+        Assert.Equal(["ManagedWebEngine.Auth.Abstractions", "ManagedWebEngine.Auth.Windows", "ManagedWebEngine.Host.Abstractions"],
+            core.ProjectReferences.Order());
         Assert.Equal(["Tmds.DBus.Protocol"], core.PackageReferences);
         Assert.Equal(["ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.Host.Core"], skia.ProjectReferences.Order());
         Assert.All(skia.PackageReferences, name => Assert.StartsWith("SkiaSharp", name, StringComparison.Ordinal));

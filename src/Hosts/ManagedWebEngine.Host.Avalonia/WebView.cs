@@ -76,6 +76,8 @@ public sealed class WebView : Control
     {
         Focusable = true;
         Core = new WebViewCore();
+        // The WebAuthn dialog's owner (#1387): the window's HWND, as for printing.
+        Core.OwnerWindow = () => TopLevel.GetTopLevel(this)?.TryGetPlatformHandle() is { HandleDescriptor: "HWND" } handle ? handle.Handle : 0;
         _surface = new PageSurface(Core);
         DockPanel.SetDock(_scrollBar, Dock.Right);
         var panel = new DockPanel();
