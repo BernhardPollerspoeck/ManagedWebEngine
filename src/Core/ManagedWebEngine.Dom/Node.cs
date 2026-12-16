@@ -666,6 +666,11 @@ public abstract partial class Node : EventTarget
             {
                 metaChanged(node);
             }
+
+            if (_document.FrameInserted is { } frameInserted && InDocumentTree)
+            {
+                frameInserted(node);
+            }
         }
 
         if (node is Element { IsHtml: true, LocalName: "link" } insertedLink)
@@ -729,6 +734,11 @@ public abstract partial class Node : EventTarget
         if (child is Element { IsHtml: true, LocalName: "link" } removedLink)
         {
             _document.LinkChanged?.Invoke(removedLink);
+        }
+
+        if (wasConnected && child is Element && _document.FrameRemoved is { } frameRemoved)
+        {
+            frameRemoved(child);
         }
 
         if (_document.HasMutationObservers)
