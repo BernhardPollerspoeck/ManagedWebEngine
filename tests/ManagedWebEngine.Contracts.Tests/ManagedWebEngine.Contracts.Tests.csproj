@@ -22,6 +22,7 @@
     <!-- The DevTools core, for the public-surface test of its package (#1262). -->
     <ProjectReference Include="..\..\src\Hosts\ManagedWebEngine.Host.DevTools.Core\ManagedWebEngine.Host.DevTools.Core.csproj" />
     <ProjectReference Include="..\..\src\Security\ManagedWebEngine.UrlCheck.Abstractions\ManagedWebEngine.UrlCheck.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\Security\ManagedWebEngine.Auth.Abstractions\ManagedWebEngine.Auth.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\Gpu\ManagedWebEngine.Gpu.Abstractions\ManagedWebEngine.Gpu.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\WebApi\ManagedWebEngine.WebApi.Abstractions\ManagedWebEngine.WebApi.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\Wasm\ManagedWebEngine.Wasm.Abstractions\ManagedWebEngine.Wasm.Abstractions.csproj" />
