@@ -810,9 +810,11 @@ public sealed class WindowScreenshotTests
             window.AnswerLoginBar(remember: true);
             view.Reload();
             RunUntil(window, () => view.Source?.EndsWith("#gefuellt", StringComparison.Ordinal) == true && IsDone(view, 1));
-            var title = view.Source?[view.Source.IndexOf('#')..];
+            var fragment = view.Source?[view.Source.IndexOf('#')..];
+            // The manual check of the ticket: after "Merken" and a reload the form shows the username and the password dots.
+            var filled = Save(window, "password-filled.png");
             window.Close();
-            return (File: file, Bar: bar, Title: title, Connection: connection);
+            return (File: file, Filled: filled, Bar: bar, Fragment: fragment, Connection: connection);
         }, TestContext.Current.CancellationToken);
 
         await result.Connection.DisposeAsync();
@@ -820,7 +822,8 @@ public sealed class WindowScreenshotTests
 
         Assert.True(new FileInfo(result.File).Length > 0);
         Assert.StartsWith("Passwort für 127.0.0.1 für diese Sitzung merken?", result.Bar, StringComparison.Ordinal);
-        Assert.Equal("#gefuellt", result.Title);
+        Assert.Equal("#gefuellt", result.Fragment);
+        Assert.True(new FileInfo(result.Filled).Length > 0);
         // The demo log has no password.
         Assert.DoesNotContain("geheim-123", File.Exists(DemoLog.FilePath) ? await File.ReadAllTextAsync(DemoLog.FilePath, TestContext.Current.CancellationToken) : string.Empty, StringComparison.Ordinal);
     }

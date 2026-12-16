@@ -472,7 +472,6 @@ internal sealed class CdpTestClient : IAsyncDisposable
         return await answer.Task.WaitAsync(TimeSpan.FromSeconds(30));
     }
 
-    /// <summary>The params of the first event with this method (and session) that arrives from now on.</summary>
     /// <summary>Every event received so far, as JSON text.</summary>
     public string EventsText()
     {
@@ -482,6 +481,7 @@ internal sealed class CdpTestClient : IAsyncDisposable
         }
     }
 
+    /// <summary>The params of the first event with this method (and session) that arrives from now on.</summary>
     public Task<JsonObject> WaitForEventAsync(string method, string? sessionId)
     {
         var waiter = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
