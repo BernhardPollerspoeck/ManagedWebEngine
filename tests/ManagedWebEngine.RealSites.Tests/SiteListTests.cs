@@ -42,4 +42,27 @@ public class SiteListTests
         Assert.Equal("https://de.wikipedia.org/wiki/Wien", sites[0].Url);
         Assert.Contains(sites, site => site.Url == "https://anvil.qsp.app/");
     }
+
+    [Fact]
+    public void The_bot_check_list_holds_the_checks_and_sign_in_pages_of_the_investigation()
+    {
+        var folder = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(folder!.FullName, "ManagedWebEngine.slnx")))
+        {
+            folder = folder.Parent;
+        }
+
+        var sites = SiteList.Load(Path.Combine(folder.FullName, "tests", "bot-checks.txt"));
+
+        Assert.Equal(["cloudflare-turnstile", "cloudflare-challenge", "recaptcha-v2", "hcaptcha", "google-signin", "microsoft-signin", "github-signin"],
+            sites.Select(site => site.Name));
+        Assert.Contains(sites, site => site.Url.StartsWith("https://login.microsoftonline.com/", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("https://accounts.google.com/ServiceLogin", "google.com")]
+    [InlineData("https://www.scrapingcourse.com/cloudflare-challenge", "scrapingcourse.com")]
+    [InlineData("http://127.0.0.1:8080/page.html", "127.0.0.1")]
+    public void The_firefox_mask_goes_on_the_registrable_domain_of_the_site(string url, string site) =>
+        Assert.Equal(site, EngineRunner.MaskSite(url));
 }

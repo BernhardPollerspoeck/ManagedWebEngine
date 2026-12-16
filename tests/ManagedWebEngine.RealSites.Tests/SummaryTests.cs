@@ -44,6 +44,33 @@ public class SummaryTests
     }
 
     [Fact]
+    public void A_run_with_the_firefox_mask_shows_it_as_a_third_column_with_the_evidence_of_each_page()
+    {
+        var evidence = new PageEvidence("https://de.wikipedia.org/wiki/Wien", "Wien", "Wien ist die Hauptstadt", 2, 3, 812.4, 1500, 4, 420,
+            ["180.0 ms Script https://de.wikipedia.org/a.js"]);
+        var masked = Loaded("engine-firefox", 3, 1, 0) with { Evidence = evidence };
+        var summary = Build([new SiteResult(Wikipedia, Loaded("engine", 4, 0, 0), Loaded("chromium", 1, 0, 0), 0.5, masked)]);
+
+        Assert.Contains("| Site | ManagedWebEngine | s | Errors | Failed requests | Firefox mask | s | Errors | Failed requests | Chromium | s | Errors | Failed requests | Similarity |\n", summary, StringComparison.Ordinal);
+        Assert.Contains("| [wikipedia](https://de.wikipedia.org/wiki/Wien) | loaded | 4.0 | 1 | 0 | loaded | 3.0 | 2 | 0 | loaded | 1.0 | 1 | 0 | ~50 % |\n", summary, StringComparison.Ordinal);
+        Assert.Contains("| ![wikipedia in ManagedWebEngine](wikipedia/engine.png) | ![wikipedia in ManagedWebEngine with the Firefox mask](wikipedia/engine-firefox.png) | ![wikipedia in Chromium](wikipedia/chromium.png) |\n", summary, StringComparison.Ordinal);
+        Assert.Contains("**ManagedWebEngine (Firefox mask)**: loaded, 1 console errors", summary, StringComparison.Ordinal);
+        Assert.Contains("- page: https://de.wikipedia.org/wiki/Wien, title \"Wien\", 2 iframes, 3 documents committed\n"
+            + "- script 812 ms, tasks 1500 ms, long tasks 4 (420 ms), longest: 180.0 ms Script https://de.wikipedia.org/a.js\n"
+            + "- text: `Wien ist die Hauptstadt`\n", summary, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_page_evidence_is_read_from_the_json_the_script_gives_also_when_it_comes_as_a_json_string()
+    {
+        const string json = "{\"url\":\"https://a.example/\",\"title\":\"A\",\"text\":\"Hello\",\"iframes\":1}";
+
+        Assert.Equal(("https://a.example/", "A", "Hello", 1), PageEvidence.ParsePage(json));
+        Assert.Equal(("https://a.example/", "A", "Hello", 1), PageEvidence.ParsePage(System.Text.Json.JsonSerializer.Serialize(json)));
+        Assert.Equal((null, null, null, null), PageEvidence.ParsePage("not json"));
+    }
+
+    [Fact]
     public void The_report_section_links_the_screenshots_from_one_folder_up()
     {
         var summary = Build([new SiteResult(Wikipedia, Loaded("engine", 4, 0, 0), Loaded("chromium", 1, 0, 0), 0.5)], prefix: "real-sites");

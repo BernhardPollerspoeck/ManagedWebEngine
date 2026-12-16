@@ -94,6 +94,15 @@ public sealed class RunTests : IDisposable
             Assert.True(File.Exists(Path.Combine(_folder, site.Name, "engine-full.png")));
         }
 
+        // The evidence of the bot-check investigation (#1389): the page as it was before the screenshots, and its script time.
+        Assert.NotNull(first.Evidence);
+        Assert.Equal(server.Url("/first.html"), first.Evidence.FinalUrl);
+        Assert.Equal("First", first.Evidence.Title);
+        Assert.StartsWith("First page", first.Evidence.Text, StringComparison.Ordinal);
+        Assert.Equal(0, first.Evidence.Iframes);
+        Assert.Equal(1, first.Evidence.Documents);
+        Assert.NotNull(first.Evidence.ScriptMs);
+
         // The first page is taller than the viewport: its full page is too.
         Assert.True(new FileInfo(Path.Combine(_folder, "first", "engine-full.png")).Length
             > new FileInfo(Path.Combine(_folder, "first", "engine.png")).Length);
@@ -107,6 +116,8 @@ public sealed class RunTests : IDisposable
             Assert.Contains(other.FailedRequests, request => request.Url.EndsWith("/missing.png", StringComparison.Ordinal) && request.Reason == "HTTP 404");
             Assert.True(File.Exists(Path.Combine(_folder, "second", "chromium.png")));
             Assert.Contains("](first/chromium.png)", summary, StringComparison.Ordinal);
+            Assert.Equal("First", other.Evidence?.Title);
+            Assert.NotNull(other.Evidence?.ScriptMs);
             Assert.All(results, result => Assert.NotNull(result.Similarity));
         }
         else

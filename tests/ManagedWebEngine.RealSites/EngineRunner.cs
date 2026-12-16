@@ -16,10 +16,15 @@ internal static class EngineRunner
     /// <summary>The time the child may take on top of the site's timeout and settle time for its screenshots.</summary>
     private static readonly TimeSpan ScreenshotAllowance = TimeSpan.FromSeconds(60);
 
-    public static async Task<BrowserResult> RunAsync(Site site, string resultsFolder, RunOptions options)
+    /// <summary>
+    /// Loads the site; <paramref name="masked"/> puts the site's registrable domain on the engine's mask list first, so the page
+    /// goes out with the Firefox identity (#1274), and names the screenshots engine-firefox*.png.
+    /// </summary>
+    public static async Task<BrowserResult> RunAsync(Site site, string resultsFolder, RunOptions options, bool masked = false)
     {
-        var viewport = Path.Combine(site.Name, "engine.png");
-        var fullPage = Path.Combine(site.Name, "engine-full.png");
+        var identity = masked ? "engine-firefox" : "engine";
+        var viewport = Path.Combine(site.Name, identity + ".png");
+        var fullPage = Path.Combine(site.Name, identity + "-full.png");
         Directory.CreateDirectory(Path.Combine(resultsFolder, site.Name));
         var start = WorkerStart();
         start.ArgumentList.Add("--engine-worker");
@@ -28,12 +33,17 @@ internal static class EngineRunner
         start.ArgumentList.Add(Path.GetFullPath(Path.Combine(resultsFolder, fullPage)));
         start.ArgumentList.Add(options.SiteTimeout.TotalSeconds.ToString(CultureInfo.InvariantCulture));
         start.ArgumentList.Add(options.Settle.TotalSeconds.ToString(CultureInfo.InvariantCulture));
+        start.ArgumentList.Add(masked ? MaskSite(site.Url) : "-");
 
         var capture = new PageCapture();
         double? loadSeconds = null;
         int? httpStatus = null;
         PageStatus? status = null;
         string? reason = null;
+        var documents = 0;
+        (string? Url, string? Title, string? Text, int? Iframes) page = (null, null, null, null);
+        (double? ScriptMs, double? TaskMs, int? LongTasks, double? LongTaskMs) metrics = (null, null, null, null);
+        var longest = new List<string>();
         using var process = Process.Start(start)!;
         process.ErrorDataReceived += (_, _) => { };
         process.BeginErrorReadLine();
@@ -60,6 +70,17 @@ internal static class EngineRunner
                         break;
                     case ["http", var code]:
                         httpStatus = int.Parse(code, CultureInfo.InvariantCulture);
+                        documents++;
+                        break;
+                    case ["page", var json]:
+                        page = PageEvidence.ParsePage(json);
+                        break;
+                    case ["metrics", var script, var task, var count, var total]:
+                        metrics = (double.Parse(script, CultureInfo.InvariantCulture), double.Parse(task, CultureInfo.InvariantCulture),
+                            int.Parse(count, CultureInfo.InvariantCulture), double.Parse(total, CultureInfo.InvariantCulture));
+                        break;
+                    case ["longtask", var text]:
+                        longest.Add(text);
                         break;
                     case ["done", var outcome, var why]:
                         status = Enum.Parse<PageStatus>(outcome);
@@ -80,7 +101,16 @@ internal static class EngineRunner
         await StopAsync(process);
         return capture.ToResult(status.Value, reason, loadSeconds, httpStatus,
             File.Exists(Path.Combine(resultsFolder, viewport)) ? viewport : null,
-            File.Exists(Path.Combine(resultsFolder, fullPage)) ? fullPage : null);
+            File.Exists(Path.Combine(resultsFolder, fullPage)) ? fullPage : null,
+            new PageEvidence(page.Url, page.Title, page.Text, page.Iframes, documents, metrics.ScriptMs, metrics.TaskMs, metrics.LongTasks,
+                metrics.LongTaskMs, longest));
+    }
+
+    /// <summary>The site of the mask list for a URL: its host's registrable domain, the host itself without one.</summary>
+    public static string MaskSite(string url)
+    {
+        var host = new Uri(url).Host;
+        return ManagedWebEngine.Net.PublicSuffixes.RegistrableDomain(host) ?? host;
     }
 
     /// <summary>
@@ -122,10 +152,12 @@ internal static class EngineRunner
     }
 
     /// <summary>
-    /// The child side: loads the site, writes what it finds to stdout ("console", "script", "request", "loaded", "http") and
-    /// ends with "done\t&lt;status&gt;\t&lt;reason&gt;". The screenshots go to the two paths.
+    /// The child side: loads the site, writes what it finds to stdout ("console", "script", "request", "loaded", "http", and the
+    /// evidence before the screenshots: "page", "metrics", "longtask") and ends with "done\t&lt;status&gt;\t&lt;reason&gt;". The
+    /// screenshots go to the two paths. <paramref name="maskSite"/>: the site of the mask list, "-" for the own identity.
     /// </summary>
-    public static async Task<int> RunWorkerAsync(string url, string viewportPath, string fullPagePath, TimeSpan timeout, TimeSpan settle)
+    public static async Task<int> RunWorkerAsync(string url, string viewportPath, string fullPagePath, TimeSpan timeout, TimeSpan settle,
+        string maskSite = "-")
     {
         var output = Console.Out;
         Console.SetOut(Console.Error);
@@ -137,7 +169,7 @@ internal static class EngineRunner
 
         try
         {
-            await new EngineWorker(url, viewportPath, fullPagePath, timeout, settle, Send).RunAsync();
+            await new EngineWorker(url, viewportPath, fullPagePath, timeout, settle, maskSite == "-" ? null : maskSite, Send).RunAsync();
         }
         catch (Exception exception)
         {
@@ -150,12 +182,22 @@ internal static class EngineRunner
     /// <summary>
     /// One site in one engine: navigates, waits for the load event (following script navigations), lets the page settle, takes
     /// the first screen, grows the viewport to the document's height (at most <see cref="RunOptions.MaxFullPageHeight"/>) and
-    /// takes the full page once no frame came for a moment.
+    /// takes the full page once no frame came for a moment. Before the first screen it asks the page for its evidence (URL,
+    /// title, text, iframes) and its performance figures.
     /// </summary>
     private sealed class EngineWorker(string url, string viewportPath, string fullPagePath, TimeSpan timeout, TimeSpan settle,
-        Func<string[], Task> send)
+        string? maskSite, Func<string[], Task> send)
     {
-        private enum Phase { Loading, Settling, WaitingForFrame, FullPage }
+        private enum Phase { Loading, Settling, Evidence, WaitingForFrame, FullPage }
+
+        /// <summary>The longest wait for the page's evidence and figures; a hung engine thread answers neither.</summary>
+        private static readonly TimeSpan EvidenceLimit = TimeSpan.FromSeconds(5);
+
+        /// <summary>How many of the longest tasks are reported.</summary>
+        private const int LongestTasks = 5;
+
+        private const long EvidenceRequest = 1;
+        private const long MetricsRequest = 2;
 
         /// <summary>After the full-page resize the page counts as settled when no frame came for this long.</summary>
         private static readonly TimeSpan FullPageQuiet = TimeSpan.FromMilliseconds(300);
@@ -175,6 +217,7 @@ internal static class EngineRunner
         private DateTime _fullPageLimit;
         private PageStatus _status = PageStatus.Loaded;
         private string _reason = "";
+        private int _evidenceAnswers;
 
         public async Task RunAsync()
         {
@@ -183,6 +226,11 @@ internal static class EngineRunner
             var stopwatch = Stopwatch.StartNew();
             await connection.SendAsync(new CreatePage(_page, RunOptions.Width, RunOptions.Height, 1f));
             await connection.SendAsync(new SetNetworkEnabled(_page, true));
+            if (maskSite is not null)
+            {
+                await connection.SendAsync(new SetUserAgentMasks(_page, [new UserAgentMaskSite(maskSite)]));
+            }
+
             await connection.SendAsync(new Navigate(_page, _navigation, url));
             _phase = Phase.Loading;
             var loadDeadline = DateTime.UtcNow + timeout;
@@ -272,6 +320,28 @@ internal static class EngineRunner
                     case FilePickerRequested picker:
                         await connection.SendAsync(new FilesChosen(_page, picker.RequestId, []));
                         break;
+                    case ScriptEvaluated evaluated when evaluated.RequestId == EvidenceRequest && _phase == Phase.Evidence:
+                        await send(["page", evaluated.Result?.Json ?? ""]);
+                        if (await EvidenceAnsweredAsync())
+                        {
+                            return;
+                        }
+
+                        break;
+                    case PerformanceMetricsReported metrics when metrics.RequestId == MetricsRequest && _phase == Phase.Evidence:
+                        await send(["metrics", F(metrics.Counters.ScriptMs), F(metrics.Counters.TaskMs),
+                            metrics.LongTasks.Length.ToString(CultureInfo.InvariantCulture), F(metrics.LongTasks.Sum(task => task.DurationMs))]);
+                        foreach (var task in metrics.LongTasks.OrderByDescending(task => task.DurationMs).Take(LongestTasks))
+                        {
+                            await send(["longtask", $"{F(task.DurationMs)} ms {task.Kind} {task.Source}".Trim()]);
+                        }
+
+                        if (await EvidenceAnsweredAsync())
+                        {
+                            return;
+                        }
+
+                        break;
                     case EngineFault fault:
                         await send(["done", nameof(PageStatus.Failed), $"engine fault: {fault.Message}"]);
                         return;
@@ -303,8 +373,13 @@ internal static class EngineRunner
                 case Phase.Loading:
                     _status = PageStatus.TimedOut;
                     _reason = $"no load event within {timeout.TotalSeconds:0} s";
-                    return await FirstScreenAsync();
+                    await RequestEvidenceAsync();
+                    return false;
                 case Phase.Settling:
+                    await RequestEvidenceAsync();
+                    return false;
+                case Phase.Evidence:
+                    Note($"the page's evidence did not come within {EvidenceLimit.TotalSeconds:0} s");
                     return await FirstScreenAsync();
                 case Phase.WaitingForFrame:
                     Note("the engine painted no frame, so there is no screenshot");
@@ -355,6 +430,20 @@ internal static class EngineRunner
             await _connection.SendAsync(new Resize(_page, RunOptions.Width, target, 1f));
             return false;
         }
+
+        /// <summary>Asks the page for its evidence and performance figures; the first screen follows their answers.</summary>
+        private async Task RequestEvidenceAsync()
+        {
+            _phase = Phase.Evidence;
+            _deadline = DateTime.UtcNow + EvidenceLimit;
+            await _connection.SendAsync(new EvaluateScript(_page, EvidenceRequest, PageEvidence.Script, true, false, null));
+            await _connection.SendAsync(new GetPerformanceMetrics(_page, MetricsRequest));
+        }
+
+        /// <summary>One evidence answer came; with both the first screen follows. True when done.</summary>
+        private async Task<bool> EvidenceAnsweredAsync() => ++_evidenceAnswers == 2 && await FirstScreenAsync();
+
+        private static string F(double value) => value.ToString("0.0", CultureInfo.InvariantCulture);
 
         private void Note(string text) => _reason = _reason.Length == 0 ? text : $"{_reason}; {text}";
 

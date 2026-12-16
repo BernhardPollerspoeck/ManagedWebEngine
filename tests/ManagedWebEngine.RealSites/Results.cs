@@ -37,7 +37,8 @@ internal sealed record BrowserResult(
     IReadOnlyList<FailedRequest> FailedRequests,
     IReadOnlyList<FailedRequest> FailedFonts,
     string? Screenshot,
-    string? FullPageScreenshot)
+    string? FullPageScreenshot,
+    PageEvidence? Evidence = null)
 {
     public static BrowserResult NotRun(string reason) => new(PageStatus.NotRun, reason, null, null, [], [], [], [], null, null);
 
@@ -45,8 +46,69 @@ internal sealed record BrowserResult(
     public int ErrorCount => ConsoleErrors.Count + ScriptErrors.Count;
 }
 
-/// <summary>One site in both browsers, and the rough similarity of their first screens (0 to 1; null without both).</summary>
-internal sealed record SiteResult(Site Site, BrowserResult Engine, BrowserResult Chromium, double? Similarity);
+/// <summary>
+/// What the page was at the end, before the screenshots (the evidence of the bot-check investigation, #1389): the top-level
+/// document's URL, title, the first characters of its text and its iframes, the documents committed on the way (a challenge
+/// that reloads itself commits many), the script and task time in ms and the long tasks (over 50 ms) with their total, the
+/// longest first. Null where the browser could not tell (the engine's thread did not answer, for example).
+/// </summary>
+internal sealed record PageEvidence(
+    string? FinalUrl,
+    string? Title,
+    string? Text,
+    int? Iframes,
+    int Documents,
+    double? ScriptMs,
+    double? TaskMs,
+    int? LongTasks,
+    double? LongTaskMs,
+    IReadOnlyList<string> LongestTasks)
+{
+    /// <summary>How many characters of the page's text are kept.</summary>
+    public const int TextLength = 300;
+
+    /// <summary>
+    /// The script both browsers evaluate in the top-level document: its URL, title, text (white space collapsed, cut) and
+    /// iframes, as JSON.
+    /// </summary>
+    public const string Script =
+        "JSON.stringify({url: String(location.href), title: String(document.title || ''), " +
+        "text: String((document.body && (document.body.innerText || document.body.textContent)) || '').replace(/\\s+/g, ' ').trim().slice(0, 300), " +
+        "iframes: document.querySelectorAll('iframe').length})";
+
+    /// <summary>The page fields of <see cref="Script"/>'s JSON; null fields when it is not that JSON.</summary>
+    public static (string? Url, string? Title, string? Text, int? Iframes) ParsePage(string? json)
+    {
+        if (json is null)
+        {
+            return (null, null, null, null);
+        }
+
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(json);
+            var root = document.RootElement;
+            if (root.ValueKind == System.Text.Json.JsonValueKind.String)
+            {
+                // The engine hands back the string's JSON: the page's JSON is inside it.
+                return ParsePage(root.GetString());
+            }
+
+            return (root.GetProperty("url").GetString(), root.GetProperty("title").GetString(), root.GetProperty("text").GetString(),
+                root.GetProperty("iframes").GetInt32());
+        }
+        catch (Exception exception) when (exception is System.Text.Json.JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            return (null, null, null, null);
+        }
+    }
+}
+
+/// <summary>
+/// One site in both browsers, and the rough similarity of their first screens (0 to 1; null without both). EngineMasked: the
+/// site once more in the engine with the Firefox mask (#1274) for the site, when the run asks for it.
+/// </summary>
+internal sealed record SiteResult(Site Site, BrowserResult Engine, BrowserResult Chromium, double? Similarity, BrowserResult? EngineMasked = null);
 
 /// <summary>
 /// Collects what one browser reports about one page while it loads; thread-safe, as Playwright raises its events on its own
@@ -89,12 +151,12 @@ internal sealed class PageCapture
     }
 
     public BrowserResult ToResult(PageStatus status, string? reason, double? loadSeconds, int? httpStatus, string? screenshot,
-        string? fullPageScreenshot)
+        string? fullPageScreenshot, PageEvidence? evidence = null)
     {
         lock (_lock)
         {
             return new BrowserResult(status, reason, loadSeconds, httpStatus, [.. _consoleErrors], [.. _scriptErrors],
-                [.. _failedRequests], [.. _failedFonts], screenshot, fullPageScreenshot);
+                [.. _failedRequests], [.. _failedFonts], screenshot, fullPageScreenshot, evidence);
         }
     }
 }
