@@ -307,8 +307,13 @@ internal sealed partial class Page
         if (IsPasswordField(field) || IsUsernameCandidate(field))
         {
             _enteredLoginValues[field] = new EnteredValue(TextFields.StateOf(field).Value, GroupOf(field));
+            HideEnteredPasswords();
         }
     }
+
+    // The Network log leaves out the request bodies that carry an entered password (#1392).
+    private void HideEnteredPasswords() => Network.HideBodiesWith(
+        [.. _enteredLoginValues.Where(e => IsPasswordField(e.Key) && e.Value.Value.Length > 0).Select(e => e.Value.Value)]);
 
     private LoginGroup? GroupOf(Element field) =>
         _loginGroups.Values.FirstOrDefault(g => g.Username == field || g.Passwords.Any(p => p.Field == field));
@@ -493,6 +498,7 @@ internal sealed partial class Page
         }
 
         _enteredLoginValues[field] = new EnteredValue(value, GroupOf(field));
+        HideEnteredPasswords();
         UserChanged(field);
         field.SetState(ElementState.Autofill, true);
         var view = field.NodeDocument.DefaultView;

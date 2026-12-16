@@ -99,6 +99,35 @@ internal sealed class NetworkLog(PageId page, Action<EngineMessage> publish)
         }
     }
 
+    // The passwords the person entered or the host filled in the page (#1392): a request body with one of them is not logged.
+    private volatile string[] _secrets = [];
+
+    /// <summary>The passwords whose request bodies stay out of the log (#1392); replaces the earlier ones.</summary>
+    internal void HideBodiesWith(string[] secrets) => _secrets = secrets;
+
+    // True if the body holds one of the passwords, as it is or form-encoded.
+    private bool HoldsSecret(byte[] body)
+    {
+        var secrets = _secrets;
+        if (secrets.Length == 0 || body.Length == 0)
+        {
+            return false;
+        }
+
+        var text = System.Text.Encoding.UTF8.GetString(body);
+        string decoded;
+        try
+        {
+            decoded = Uri.UnescapeDataString(text.Replace('+', ' '));
+        }
+        catch (UriFormatException)
+        {
+            decoded = text;
+        }
+
+        return secrets.Any(s => text.Contains(s, StringComparison.Ordinal) || decoded.Contains(s, StringComparison.Ordinal));
+    }
+
     /// <summary>A request starts: its entry, or null while the events are off.</summary>
     public Entry? Start(string method, Url url, NetworkResourceType type, string initiator, NetworkHeader[] headers, byte[] postData)
     {
@@ -109,7 +138,7 @@ internal sealed class NetworkLog(PageId page, Action<EngineMessage> publish)
 
         var entry = new Entry(this, Interlocked.Increment(ref _nextId));
         _publish(new NetworkRequestStarted(_page, entry.Id, method, url.Href, type, initiator, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-            headers, postData));
+            headers, HoldsSecret(postData) ? [] : postData));
         return entry;
     }
 

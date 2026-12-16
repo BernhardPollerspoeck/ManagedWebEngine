@@ -15,7 +15,7 @@ public sealed class LoginHookTests
         + "box-sizing:border-box;width:150px;height:20px;border:1px solid}</style>";
 
     private const string SignIn = Style + """
-        <form id="login" action="https://accounts.test/session" method="post">
+        <form id="login" action="http://127.0.0.1:9/session" method="post">
           <input id="user" name="user" style="top:0">
           <input id="pass" name="pass" type="password" style="top:30px">
           <button id="go" style="top:60px">Sign in</button>
@@ -69,7 +69,7 @@ public sealed class LoginHookTests
         Assert.Equal("null", found.FrameOrigin);
         Assert.Equal("0", found.FrameId);
         var form = Assert.Single(found.Forms);
-        Assert.Equal("https://accounts.test", form.ActionOrigin);
+        Assert.Equal("http://127.0.0.1:9", form.ActionOrigin);
         Assert.Equal(LoginFieldKind.Username, form.Username!.Kind);
         Assert.Equal(new BoxRect(0, 0, 150, 20), form.Username.Bounds);
         var password = Assert.Single(form.Passwords);
@@ -129,7 +129,7 @@ public sealed class LoginHookTests
         await session.ClickAsync(10, 70, 3000);
         var login = await session.ReadUntilAsync<LoginSubmitted>();
         Assert.Equal(("alice", "s3cret", (string?)null, LoginSubmissionKind.SignIn), (login.Username, login.Password, login.NewPassword, login.Kind));
-        Assert.Equal("https://accounts.test/session", login.ActionUrl);
+        Assert.Equal("http://127.0.0.1:9/session", login.ActionUrl);
         Assert.DoesNotContain("s3cret", login.ToString(), StringComparison.Ordinal);
 
         // The same password again (Enter, requestSubmit): no second report.
@@ -217,5 +217,34 @@ public sealed class LoginHookTests
         await TypeAsync(session, 10, 10, "x", 2000);
         Assert.Equal("false|true", await EvalAsync(session,
             "[document.getElementById('user').matches(':autofill'), document.getElementById('pass').matches(':autofill')].join('|')"));
+    }
+
+    [Fact]
+    public async Task No_password_reaches_the_console_the_network_log_or_any_message_but_the_login()
+    {
+        // The real transport: the requests go to a closed local port and fail, after the log saw them.
+        await using var session = await Session.OpenAsync(SignIn, new ManagedWebEngine.Net.HttpClient.HttpClientTransport(), scripts: true);
+        await session.SendAsync(new SetNetworkEnabled(Page, true));
+        await FoundAsync(session);
+        await TypeAsync(session, 10, 10, "gina", 1000);
+        await TypeAsync(session, 10, 40, "Top-Secret 1", 2000);
+
+        // A script's request with the password in its body, and the host's navigation for the form's submission.
+        await EvalAsync(session, "fetch('http://127.0.0.1:9/api', { method: 'POST', body: JSON.stringify({ p: document.getElementById('pass').value }) }).catch(() => {}); 'x'");
+        await session.ClickAsync(10, 70, 3000);
+        var form = await session.ReadUntilAsync<FormSubmitted>();
+        await session.SendAsync(new Navigate(Page, new NavigationId(2), form.Url, form.Method, form.Body, form.ContentType));
+        await session.ReadUntilAsync<NetworkRequestStarted>(m => m.Url == form.Url);
+        await session.SyncAsync();
+
+        var requests = session.Received.OfType<NetworkRequestStarted>().ToList();
+        Assert.Contains(requests, r => r.Url == "http://127.0.0.1:9/api");
+        Assert.All(requests, r => Assert.DoesNotContain("Top-Secret", System.Text.Encoding.UTF8.GetString(r.PostData ?? []), StringComparison.Ordinal));
+        Assert.Single(session.Received.OfType<LoginSubmitted>());
+        Assert.All(session.Received.Where(m => m is not (LoginSubmitted or FormSubmitted)), m =>
+        {
+            Assert.DoesNotContain("Top-Secret", m.ToString(), StringComparison.Ordinal);
+            Assert.DoesNotContain("Top-Secret", (m as ConsoleMessage)?.Text ?? string.Empty, StringComparison.Ordinal);
+        });
     }
 }
