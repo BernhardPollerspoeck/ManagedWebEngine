@@ -908,8 +908,10 @@ internal sealed partial class Page : IFrameLookup, IDisposable
 
             var node = context.Pipeline.HitTest(fragments, point, context.Scroll, context.ElementScroll);
             path.Add((context, node));
+            // A frame whose document loads or runs in another renderer gets the input there, even while the document it
+            // showed here (its initial about:blank one, #1381) is still kept.
             if (node is not Element iframe || !_frames.TryGetValue(iframe, out var child) || child.Fragments is null
-                || FrameRect(fragments, iframe) is not { } rect
+                || child.RemoteFrame is not null || FrameRect(fragments, iframe) is not { } rect
                 || point.X < rect.X || point.Y < rect.Y || point.X >= rect.X + rect.Width || point.Y >= rect.Y + rect.Height)
             {
                 return path;
