@@ -62,6 +62,11 @@ internal sealed partial class Page
                     SetSelection(pressed, (anchorOfShift, press));
                     _selecting = true;
                 }
+                else if (!FireSelectStart(press.Node))
+                {
+                    // A canceled selectstart (#1383) keeps the user from starting a selection.
+                    SetSelection(pressed, null);
+                }
                 else if (_pressCount == 2)
                 {
                     var (start, end) = TextSelection.WordAt(press);
@@ -143,7 +148,8 @@ internal sealed partial class Page
         var context = _focusedContext ?? _top;
         if (key.Key is "a" or "A")
         {
-            if (context.Document is { } document)
+            if (context.Document is { } document
+                && ((document.Body ?? document.DocumentElement) is not { } start || FireSelectStart(start)))
             {
                 SelectIn(context);
                 context.Selection.SelectAll(document);
@@ -194,6 +200,10 @@ internal sealed partial class Page
 
         return true;
     }
+
+    /// <summary>Fires selectstart (bubbling, cancelable) where a user selection starts; false if a listener canceled it.</summary>
+    private static bool FireSelectStart(Node target) =>
+        target.DispatchEvent(new Event("selectstart") { Bubbles = true, Cancelable = true, IsTrusted = true });
 
     private static bool IsTextField(Element element) => element.IsHtml && element.LocalName is "input" or "textarea" or "select";
 

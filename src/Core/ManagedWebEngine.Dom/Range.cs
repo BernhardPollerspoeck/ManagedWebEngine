@@ -628,7 +628,7 @@ public sealed class Range : AbstractRange
     }
 
     /// <summary>The node after <paramref name="node"/> in tree order inside <paramref name="root"/>, or null.</summary>
-    internal static Node? Following(Node node, Node root)
+    public static Node? Following(Node node, Node root)
     {
         if (node.FirstChild is { } first)
         {

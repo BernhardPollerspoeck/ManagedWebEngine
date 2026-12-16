@@ -8,23 +8,50 @@ namespace ManagedWebEngine.Core;
 
 /// <summary>
 /// The page's text selection: an anchor (where the selection started) and a focus (where it ends), both DOM positions in
-/// text nodes, so the selection survives relayout. Also the rules around it: user-select, word boundaries for a
+/// text nodes, so the selection survives relayout. The document's <see cref="Dom.Selection"/> is its source of truth (#1383):
+/// the user's selection is written into it, and a change made there (by script or by the live range steps) is read back,
+/// its boundary points mapped to the nearest text. Also the rules around it: user-select, word boundaries for a
 /// double-click, select all, and the selected text as rendered for copying.
 /// </summary>
 internal sealed class TextSelection
 {
-    public TextPosition? Anchor { get; private set; }
+    private Document? _document;
+    // The version of the document's selection the positions below belong to.
+    private long _version = -1;
+    private TextPosition? _anchor;
+    private TextPosition? _focus;
 
-    public TextPosition? Focus { get; private set; }
+    public TextPosition? Anchor
+    {
+        get
+        {
+            Sync();
+            return _anchor;
+        }
+    }
+
+    public TextPosition? Focus
+    {
+        get
+        {
+            Sync();
+            return _focus;
+        }
+    }
 
     /// <summary>The selected range; null if nothing is selected (no selection or a collapsed one).</summary>
     public TextRange? Range => Anchor is { } anchor && Focus is { } focus && anchor != focus ? TextRange.Between(anchor, focus) : null;
 
-    public void Clear()
+    /// <summary>Takes the selection of a new document of the context: empty until the user or a script selects.</summary>
+    public void Attach(Document document)
     {
-        Anchor = null;
-        Focus = null;
+        _document = document;
+        _anchor = null;
+        _focus = null;
+        _version = document.SelectionIfCreated?.Version ?? -1;
     }
+
+    public void Clear() => Write(null, null);
 
     /// <summary>
     /// Selects from <paramref name="anchor"/> to <paramref name="focus"/>; an end inside a user-select: all element grows to
@@ -51,8 +78,7 @@ internal sealed class TextSelection
             }
         }
 
-        Anchor = anchor;
-        Focus = focus;
+        Write(anchor, focus);
     }
 
     /// <summary>Selects the whole document: from the start of its first text node to the end of its last.</summary>
@@ -60,13 +86,150 @@ internal sealed class TextSelection
     {
         if (Bounds(document) is var (start, end))
         {
-            Anchor = start;
-            Focus = end;
+            Write(start, end);
         }
         else
         {
             Clear();
         }
+    }
+
+    // Keeps the positions and writes them into the document's selection (a shadow tree end moves out to its host there).
+    private void Write(TextPosition? anchor, TextPosition? focus)
+    {
+        _anchor = anchor;
+        _focus = focus;
+        if (_document is not { } document)
+        {
+            return;
+        }
+
+        var selection = document.Selection;
+        if (anchor is { } a && focus is { } f)
+        {
+            selection.SelectAcrossTrees(a.Node, a.Offset, f.Node, f.Offset);
+        }
+        else
+        {
+            selection.RemoveAllRanges();
+        }
+
+        _version = selection.Version;
+    }
+
+    // Reads a change of the document's selection made elsewhere (script, live range steps) back into text positions.
+    private void Sync()
+    {
+        if (_document?.SelectionIfCreated is not { } selection || selection.Version == _version)
+        {
+            return;
+        }
+
+        _version = selection.Version;
+        (_anchor, _focus) = (null, null);
+        if (selection.Range is not { } range)
+        {
+            return;
+        }
+
+        var start = ToText(range.StartContainer, range.StartOffset, forward: true);
+        var end = range.Collapsed ? start : ToText(range.EndContainer, range.EndOffset, forward: false);
+        if (start is not { } first || end is not { } last || TextRange.Compare(first, last) >= 0)
+        {
+            (_anchor, _focus) = (start ?? end, start ?? end);
+            return;
+        }
+
+        (_anchor, _focus) = selection.Direction == SelectionDirection.Backward ? (last, first) : (first, last);
+    }
+
+    /// <summary>
+    /// The text position of a DOM boundary point: itself in a text node; else the start of the first text after it
+    /// (<paramref name="forward"/>, for a range's start) or the end of the last text before it (for a range's end).
+    /// </summary>
+    internal static TextPosition? ToText(Node node, int offset, bool forward)
+    {
+        if (node is Dom.Text text)
+        {
+            return new TextPosition(text, Math.Min(offset, text.Length));
+        }
+
+        var root = node.GetRootNode();
+        if (forward)
+        {
+            var child = node.FirstChild;
+            for (var i = 0; i < offset && child is not null; i++)
+            {
+                child = child.NextSibling;
+            }
+
+            for (var current = child ?? AfterSubtree(node, root); current is not null; current = Dom.Range.Following(current, root))
+            {
+                if (current is Dom.Text found)
+                {
+                    return new TextPosition(found, 0);
+                }
+            }
+
+            return null;
+        }
+
+        Node? previous;
+        if (offset > 0 && node.FirstChild is not null)
+        {
+            previous = node.FirstChild;
+            for (var i = 1; i < offset && previous.NextSibling is not null; i++)
+            {
+                previous = previous.NextSibling;
+            }
+
+            while (previous.LastChild is { } last)
+            {
+                previous = last;
+            }
+        }
+        else
+        {
+            previous = Preceding(node);
+        }
+
+        for (var current = previous; current is not null; current = Preceding(current))
+        {
+            if (current is Dom.Text found)
+            {
+                return new TextPosition(found, found.Length);
+            }
+        }
+
+        return null;
+    }
+
+    private static Node? AfterSubtree(Node node, Node root)
+    {
+        for (Node? current = node; current is not null && current != root; current = current.ParentNode)
+        {
+            if (current.NextSibling is { } next)
+            {
+                return next;
+            }
+        }
+
+        return null;
+    }
+
+    private static Node? Preceding(Node node)
+    {
+        if (node.PreviousSibling is not { } sibling)
+        {
+            return node.ParentNode;
+        }
+
+        while (sibling.LastChild is { } last)
+        {
+            sibling = last;
+        }
+
+        return sibling;
     }
 
     /// <summary>True if the text node's text can be selected: its user-select is not none.</summary>

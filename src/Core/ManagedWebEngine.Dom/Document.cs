@@ -516,7 +516,16 @@ public sealed class Document : Node
 
     internal bool HasLiveRanges => _liveRanges is { Count: > 0 };
 
-    internal void RegisterLiveRange(Range range) => (_liveRanges ??= []).Add(new WeakReference<Range>(range));
+    internal void RegisterLiveRange(Range range)
+    {
+        var ranges = _liveRanges ??= [];
+        if (ranges.Count >= 64 && ranges.Count % 64 == 0)
+        {
+            ranges.RemoveAll(reference => !reference.TryGetTarget(out _));
+        }
+
+        ranges.Add(new WeakReference<Range>(range));
+    }
 
     /// <summary>Runs <paramref name="step"/> for every live range of the document; forgets the collected ones.</summary>
     internal void ForEachLiveRange<T>(T state, Action<Range, T> step)

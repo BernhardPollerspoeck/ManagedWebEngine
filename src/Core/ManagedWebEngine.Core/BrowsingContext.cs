@@ -1211,7 +1211,9 @@ internal sealed partial class BrowsingContext : IDisposable
         document.FocusedElement = () => input.Focused;
         document.FocusRequested = element => input.Focus(element, visible: false);
         document.IsFocusable = InputState.IsFocusable;
-        Selection.Clear();
+        Selection.Attach(document);
+        _selectionChangeQueued = false;
+        document.SelectionChanged = SelectionChanged;
         FindHighlights = null;
         LoadsDone = false;
         _scriptsReady = false;
@@ -1476,6 +1478,43 @@ internal sealed partial class BrowsingContext : IDisposable
             {
                 other.RemoveAttribute("open");
             }
+        }
+    }
+
+    private bool _selectionChangeQueued;
+
+    /// <summary>
+    /// The document's selection changed (#1383): the page paints again, and one selectionchange task is queued per burst of
+    /// changes (Selection API: "queue a task to fire selectionchange", coalesced while one is pending).
+    /// </summary>
+    private void SelectionChanged()
+    {
+        _page.RequestFrame();
+        if (_selectionChangeQueued || Document is not { } document)
+        {
+            return;
+        }
+
+        _selectionChangeQueued = true;
+        void Fire()
+        {
+            if (Document != document)
+            {
+                return;
+            }
+
+            _selectionChangeQueued = false;
+            document.DispatchEvent(new Event("selectionchange") { IsTrusted = true });
+            _scripts?.RunMicrotasks();
+        }
+
+        if (SynchronizationContext.Current is { } sync)
+        {
+            sync.Post(static state => ((Action)state!)(), (Action)Fire);
+        }
+        else
+        {
+            Fire();
         }
     }
 
