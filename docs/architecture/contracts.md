@@ -3294,8 +3294,13 @@ Boolean basics; Math basics; parseInt, parseFloat, isNaN, isFinite), console, ti
 
 test262: `tests/ManagedWebEngine.Conformance.Test262 --engine il` runs the same runner against the own engine with its own
 skip list (`FeatureSkipList.OwnEngine`: the contract's own limits as for Jint, and the features the skeleton does not have) and
-its own baseline `baseline-il.txt`; `tests/run-autotest.sh --test262` runs it after the Jint run and the parser run (section
-"test262 (own engine)" in report.md). Jint's run, list and baseline are unchanged (`--engine jint` is the default).
+its own baseline `baseline-il.txt`: **9410 of 17556** passed (53.6 %), 30020 skipped by feature, 121 Atomics/agent, 1.6 min on
+2 cores; `tests/run-autotest.sh --test262` runs it after the Jint run and the parser run (section "test262 (own engine)" in
+report.md). Jint's run, list and baseline are unchanged (`--engine jint` is the default). The most frequent failures name the
+next steps: built-ins not there yet (Date, Promise, ArrayBuffer, RegExp, JSON, Map, the Function constructor), regular
+expression literals, harness helpers calling methods the skeleton lacks, and `return` out of a `finally` block. The runner
+names a test that runs longer than a minute on stderr (the first full run found a prototype cycle that made a lookup loop
+forever; `Object.setPrototypeOf` now refuses cycles).
 
 Benchmark (`JavaScriptBenchmarks` in `tests/ManagedWebEngine.Benchmarks`, `tests/run-benchmarks.sh artifacts/benchmarks --filter
 '*JavaScriptBenchmarks*'`): the same scripts on Jint and on Script.IL, each workload a function called through

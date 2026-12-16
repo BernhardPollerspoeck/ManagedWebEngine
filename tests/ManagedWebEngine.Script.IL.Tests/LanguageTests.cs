@@ -96,9 +96,10 @@ public sealed class LanguageTests
             var fall = ''; switch (1) { case 1: fall += 'a'; case 2: fall += 'b'; break; case 3: fall += 'c'; }
             block: { out.push('in'); break block; out.push('never'); }
             var keys = []; for (var k in { p: 1, q: 2 }) { keys.push(k); }
+            var x = 'outer'; switch (x) { case 'outer': let x = 'inner'; out.push(x); }
             console.log(out.join(','), j, sw(1), sw(3), sw(9), fall, keys.join(''));
             """);
-        Assert.Equal("0,2,3,00,10,in 13 one two-three other ab pq", output);
+        Assert.Equal("0,2,3,00,10,in,inner 13 one two-three other ab pq", output);
     }
 
     [Fact]

@@ -691,14 +691,15 @@ internal sealed class Compiler
 
     private E Switch(SwitchStatement statement, IReadOnlyList<string> labels)
     {
+        // The discriminant is evaluated outside the case block's scope.
+        var value = E.Variable(typeof(object), "discriminant");
+        _fn.Locals.Add(value);
+        var list = new List<E> { E.Assign(value, Expr(statement.Discriminant)) };
         var outer = _scope;
         var scope = OpenScope(statement.Scope);
         try
         {
-            var value = E.Variable(typeof(object), "discriminant");
-            _fn.Locals.Add(value);
             var entry = new JumpEntry(labels, E.Label("switchEnd"), null, true);
-            var list = new List<E> { E.Assign(value, Expr(statement.Discriminant)) };
             if (scope is not null)
             {
                 list.Add(EnterScope(scope));
