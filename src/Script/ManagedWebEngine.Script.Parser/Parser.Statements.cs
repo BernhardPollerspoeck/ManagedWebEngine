@@ -1154,6 +1154,7 @@ internal sealed partial class Parser
 
     private void CheckPatternExport(Expression? pattern)
     {
+        CheckStack();
         switch (pattern)
         {
             case Identifier identifier:

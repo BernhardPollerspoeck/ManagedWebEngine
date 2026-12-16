@@ -243,8 +243,18 @@ internal sealed class RegExpValidator
         }
     }
 
+    /// <summary>Nesting deeper than the thread's stack allows ends the validation with an error, never a stack overflow.</summary>
+    private static void CheckStack()
+    {
+        if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
+            throw Error("Maximum call stack size exceeded");
+        }
+    }
+
     private void Disjunction()
     {
+        CheckStack();
         branchId = BranchId.Create(branchId);
         Alternative();
         while (Eat('|'))
@@ -1203,6 +1213,7 @@ internal sealed class RegExpValidator
 
     private int EatNestedClass()
     {
+        CheckStack();
         var start = pos;
         if (Eat('['))
         {

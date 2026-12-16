@@ -930,6 +930,7 @@ internal sealed partial class Parser
 
     private Expression ParseObjectPattern()
     {
+        CheckStack();
         var s = startLoc;
         Next();
         var properties = new List<Node>();
@@ -1179,7 +1180,7 @@ internal sealed partial class Parser
     {
         if (InGenerator && name == "yield")
         {
-            throw Raise(at, "Yield expression not allowed in formal parameter");
+            throw Raise(at, "Unexpected identifier 'yield'");
         }
 
         if (InAsync && name == "await")

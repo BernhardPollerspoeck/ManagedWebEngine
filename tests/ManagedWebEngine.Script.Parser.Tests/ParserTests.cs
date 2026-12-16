@@ -111,7 +111,7 @@ public class ParserTests
     [InlineData("({a = 1})", "Invalid shorthand property initializer")]
     [InlineData("({__proto__: 1, __proto__: 2})", "Duplicate __proto__ fields are not allowed in object literals")]
     [InlineData("let a; var a;", "Identifier 'a' has already been declared")]
-    [InlineData("function* g() { var yield; }", "Yield expression not allowed in formal parameter")]
+    [InlineData("function* g() { var yield; }", "Unexpected identifier 'yield'")]
     [InlineData("async function f() { var await; }", "Unexpected reserved word")]
     [InlineData("class A { constructor() {} constructor() {} }", "A class may only have one constructor")]
     [InlineData("class A { m() { this.#x; } }", "Private field '#x' must be declared in an enclosing class")]
@@ -142,7 +142,7 @@ public class ParserTests
     [InlineData("if (a) function f() {}", "Unexpected token 'function'")]
     public void AppliesStrictModeRules(string source, string message)
     {
-        Script(source.Replace("with (o) {}", "with (o) {}", StringComparison.Ordinal), strict: false);
+        Script(source, strict: false);
         Assert.Equal(message, ScriptError(source, strict: true).Message);
     }
 
@@ -226,18 +226,41 @@ public class ParserTests
 
     // ----- Limits -----
 
-    [Fact]
-    public void DeepNestingEndsWithASyntaxErrorNotAStackOverflow()
-    {
-        var deep = new string('[', 10_000) + new string(']', 10_000);
-        var result = JavaScriptParser.ParseScript(deep);
-        if (!result.Success)
-        {
-            Assert.Equal("Maximum call stack size exceeded", result.Error!.Message);
-        }
+    private const int Deep = 100_000;
 
-        var parens = JavaScriptParser.ParseScript(new string('(', 100_000) + "1" + new string(')', 100_000));
-        Assert.False(parens.Success);
-        Assert.Equal("Maximum call stack size exceeded", parens.Error!.Message);
+    private static string Repeat(string text, int count) => string.Concat(Enumerable.Repeat(text, count));
+
+    public static TheoryData<string, string> DeeplyNestedSources => new()
+    {
+        { "array literal", new string('[', Deep) + new string(']', Deep) },
+        { "parentheses", new string('(', Deep) + "1" + new string(')', Deep) },
+        { "object literal", "x = " + Repeat("{a:", Deep) + "1" + new string('}', Deep) },
+        { "var array pattern", "var " + new string('[', Deep) + "x" + new string(']', Deep) + " = y;" },
+        { "let object pattern", "let " + Repeat("{a:", Deep) + "x" + new string('}', Deep) + " = y;" },
+        { "parameter pattern", "function f(" + new string('[', Deep) + "x" + new string(']', Deep) + ") {}" },
+        { "assignment pattern", new string('[', Deep) + "x" + new string(']', Deep) + " = y;" },
+        { "regex groups", "/" + new string('(', Deep) + new string(')', Deep) + "/" },
+        { "regex lookaheads", "/" + Repeat("(?=", Deep) + new string(')', Deep) + "/u" },
+        { "regex v-flag classes", "/" + new string('[', Deep) + "a" + new string(']', Deep) + "/v" },
+        { "blocks", new string('{', Deep) + new string('}', Deep) },
+        { "templates", Repeat("`${", Deep) + "1" + Repeat("}`", Deep) },
+        { "arrows", Repeat("a => ", Deep) + "1" },
+        { "unary operators", new string('!', Deep) + "1" },
+    };
+
+    [Theory]
+    [MemberData(nameof(DeeplyNestedSources))]
+    public void DeepNestingEndsWithASyntaxErrorNotAStackOverflow(string kind, string source)
+    {
+        var result = JavaScriptParser.ParseScript(source);
+        Assert.False(result.Success, kind);
+        Assert.EndsWith("Maximum call stack size exceeded", result.Error!.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ModerateNestingParses()
+    {
+        Script("var " + new string('[', 500) + "x" + new string(']', 500) + " = y; /" + new string('(', 500) + new string(')', 500) + "/;");
+        Script(new string('(', 500) + "1" + new string(')', 500));
     }
 }

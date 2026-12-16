@@ -5,6 +5,7 @@ internal sealed partial class Parser
     /// <summary>Turns an expression of the cover grammar into an assignment or binding target (a new node).</summary>
     private Expression ToAssignable(Expression node, bool isBinding, DestructuringErrors? errors, bool inPattern = false)
     {
+        CheckStack();
         switch (node)
         {
             case Identifier identifier:
@@ -124,6 +125,7 @@ internal sealed partial class Parser
 
     private Expression ParseBindingAtom()
     {
+        CheckStack();
         if (type == TokenType.BracketL)
         {
             var s = startLoc;
@@ -249,6 +251,7 @@ internal sealed partial class Parser
 
     private void CheckLValPattern(Expression expr, int bindingType, HashSet<string>? clashes, DeclarationKind kind)
     {
+        CheckStack();
         switch (expr)
         {
             case ObjectPattern obj:
