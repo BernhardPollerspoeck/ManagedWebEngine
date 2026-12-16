@@ -8,9 +8,16 @@ using ManagedWebEngine.Script.Jint;
 // Runs test262 (test/language and test/built-ins) against IScriptEngine (Jint) and writes the results; never fails on a
 // failing test. Usage: ManagedWebEngine.Conformance.Test262 <test262 folder> <results folder> <baseline file> [path prefix]
 // The optional prefix (for example "built-ins/Array/") runs only the tests below it, for a quick look while working.
+// With --parser first, it runs the parse-only mode of the own parser instead (ParserConformance, #1390).
+var parserMode = args.Length > 0 && args[0] == "--parser";
+if (parserMode)
+{
+    args = args[1..];
+}
+
 if (args.Length is not (3 or 4))
 {
-    Console.Error.WriteLine("Usage: ManagedWebEngine.Conformance.Test262 <test262 folder> <results folder> <baseline file> [path prefix]");
+    Console.Error.WriteLine("Usage: ManagedWebEngine.Conformance.Test262 [--parser] <test262 folder> <results folder> <baseline file> [path prefix]");
     return 2;
 }
 
@@ -38,7 +45,7 @@ var workers = Enumerable.Range(0, Environment.ProcessorCount).Select(_ => new Th
         try
         {
             var path = Path.GetFullPath(Path.Combine(testFolder, tests[index]));
-            outcomes[index] = runner.Run(File.ReadAllText(path), new Uri(path).AbsoluteUri);
+            outcomes[index] = parserMode ? ParserConformance.Run(File.ReadAllText(path)) : runner.Run(File.ReadAllText(path), new Uri(path).AbsoluteUri);
         }
         catch (Exception exception)
         {
@@ -107,7 +114,7 @@ foreach (var (directory, counts) in perDirectory)
 }
 
 var minutes = clock.Elapsed.TotalMinutes.ToString("0.0", CultureInfo.InvariantCulture);
-var section = new StringBuilder()
+var section = parserMode ? ParserSection() : new StringBuilder()
     .Append("## test262\n\n")
     .Append(CultureInfo.InvariantCulture, $"test262: {passed} of {run} passed ({percent.ToString("0.0", CultureInfo.InvariantCulture)} %), {change}.\n\n")
     .Append("| Passed | Failed | Skipped: feature | Skipped: Atomics/agent |\n|---:|---:|---:|---:|\n")
@@ -123,5 +130,17 @@ var section = new StringBuilder()
 File.WriteAllText(Path.Combine(resultsFolder, "results.tsv"), results.ToString());
 File.WriteAllText(Path.Combine(resultsFolder, "per-dir.md"), table.ToString());
 File.WriteAllText(Path.Combine(resultsFolder, "report-section.md"), section.ToString());
-Console.WriteLine($"test262: {passed} of {run} passed, skipped {skipFeature} feature, {skipAgent} Atomics/agent, {minutes} min");
+Console.WriteLine($"test262{(parserMode ? " syntax (own parser)" : string.Empty)}: {passed} of {run} passed, skipped {skipFeature} feature, {skipAgent} Atomics/agent, {minutes} min");
 return 0;
+
+StringBuilder ParserSection() => new StringBuilder()
+    .Append("## test262 syntax (own parser)\n\n")
+    .Append(CultureInfo.InvariantCulture, $"test262 syntax (own parser): {passed} of {run} passed ({percent.ToString("0.0", CultureInfo.InvariantCulture)} %), {change}.\n\n")
+    .Append("| Passed | Failed | Skipped: syntax newer than ES2025 |\n|---:|---:|---:|\n")
+    .Append(CultureInfo.InvariantCulture, $"| {passed} | {failed} | {skipFeature} |\n\n")
+    .Append("Parser: `ManagedWebEngine.Script.Parser` in parse-only mode; `test/language` and `test/built-ins`, each file parsed with the goal its flags give ")
+    .Append("(module, onlyStrict, noStrict, raw; otherwise sloppy and strict). A positive test passes when it parses, a test with `negative: phase: parse` ")
+    .Append("when it is rejected with a SyntaxError. Skipped: stage-3 syntax beyond ECMAScript 2025 (decorators, `using`, import defer, source phase imports). ")
+    .Append(CultureInfo.InvariantCulture, $"Run time: {minutes} min on {Environment.ProcessorCount} threads. ")
+    .Append("Per test: `test262-parser/results.tsv`, per directory: `test262-parser/per-dir.md`.\n\n")
+    .Append(table);
