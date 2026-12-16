@@ -24,6 +24,7 @@ internal static class ContractAssemblies
         typeof(ManagedWebEngine.Media.IMediaBackend).Assembly,
         typeof(ManagedWebEngine.Wasm.IWasmEngine).Assembly,
         typeof(ManagedWebEngine.Drm.IKeySystem).Assembly,
+        typeof(ManagedWebEngine.Auth.IAuthenticator).Assembly,
     ];
 
     /// <summary>The implementations: their public surface follows the same rule (no third-party type).</summary>

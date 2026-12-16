@@ -8,6 +8,8 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="ManagedWebEngine.Host.Core.Tests" />
+    <!-- The WebAuthn tests of Core answer the engine's requests with WebViewCore.WebAuthnAnswer (#1386). -->
+    <InternalsVisibleTo Include="ManagedWebEngine.Core.Tests" />
     <InternalsVisibleTo Include="ManagedWebEngine.Host.Avalonia" />
     <InternalsVisibleTo Include="ManagedWebEngine.Host.Avalonia.Tests" />
     <InternalsVisibleTo Include="ManagedWebEngine.Host.Demo.Tests" />
@@ -23,6 +25,8 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
+    <!-- The authenticator contract (#1386): WebViewCore.Authenticator answers the page's WebAuthn requests. -->
+    <ProjectReference Include="..\..\Security\ManagedWebEngine.Auth.Abstractions\ManagedWebEngine.Auth.Abstractions.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- The Linux print dialog (#1304): xdg-desktop-portal's Print interface over D-Bus (MIT; the version Avalonia brings). -->

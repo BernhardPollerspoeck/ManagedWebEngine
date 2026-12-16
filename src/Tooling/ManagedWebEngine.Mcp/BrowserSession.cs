@@ -1263,6 +1263,12 @@ internal sealed class BrowserSession : IAsyncDisposable
                 // The agent has no login tool (#1299): cancelled, the server's 401 page is shown, so no navigation hangs.
                 _ = _connection.SendAsync(new AuthenticationAnswered(_page, login.RequestId, Cancelled: true)).AsTask();
                 break;
+
+            case WebAuthnRequested webAuthn:
+                // The agent has no authenticator (#1386): NotAllowedError, so no page waits.
+                _ = _connection.SendAsync(new WebAuthnAnswered(_page, webAuthn.RequestId, "NotAllowedError",
+                    "No authenticator is available.")).AsTask();
+                break;
         }
     }
 

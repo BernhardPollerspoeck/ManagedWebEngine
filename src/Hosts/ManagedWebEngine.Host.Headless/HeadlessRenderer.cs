@@ -182,6 +182,12 @@ public static class HeadlessRenderer
                     await connection.SendAsync(new AuthenticationAnswered(page, login.RequestId, Cancelled: true), cancellationToken);
                     break;
 
+                case WebAuthnRequested webAuthn:
+                    // A render has no authenticator (#1386): NotAllowedError.
+                    await connection.SendAsync(new WebAuthnAnswered(page, webAuthn.RequestId, "NotAllowedError", "No authenticator is available."),
+                        cancellationToken);
+                    break;
+
                 case DocumentSizeChanged size:
                     documentHeight = size.Height;
                     break;

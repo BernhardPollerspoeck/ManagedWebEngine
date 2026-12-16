@@ -1,0 +1,93 @@
+using System.Security.Cryptography;
+using ManagedWebEngine.Auth;
+using ManagedWebEngine.TestDoubles;
+
+namespace ManagedWebEngine.Host.Core.Tests;
+
+/// <summary>
+/// WebAuthn in the web view core (#1386): its Authenticator answers the engine's requests; without one every request fails
+/// with NotAllowedError; a cancelled request cancels the authenticator's operation and gets no answer.
+/// </summary>
+public sealed class WebAuthnTests
+{
+    private static readonly PageId Page = CoreHarness.Page;
+
+    [Fact]
+    public async Task Without_an_authenticator_requests_fail_with_not_allowed_and_no_platform_authenticator_is_available()
+    {
+        await using var harness = CoreHarness.Start();
+
+        harness.Deliver(Create(3));
+        harness.Deliver(new WebAuthnRequested(Page, 4, WebAuthnOperation.IsUserVerifyingPlatformAuthenticatorAvailable, "https://login.example.com", "login.example.com", []));
+        harness.Pump(() => harness.Engine.Sent.OfType<WebAuthnAnswered>().Count() == 2);
+
+        var answers = harness.Engine.Sent.OfType<WebAuthnAnswered>().OrderBy(a => a.RequestId).ToList();
+        Assert.Equal("NotAllowedError", answers[0].Error);
+        Assert.Equal(new WebAuthnAnswered(Page, 4), answers[1]);
+    }
+
+    [Fact]
+    public async Task The_authenticator_registers_and_signs_in_and_the_signature_verifies_with_the_attested_key()
+    {
+        await using var harness = CoreHarness.Start();
+        var authenticator = new SoftwareAuthenticator();
+        harness.Core.Authenticator = authenticator;
+
+        harness.Deliver(Create(5));
+        harness.Pump(() => harness.Engine.Sent.OfType<WebAuthnAnswered>().Any());
+        var made = harness.Engine.Sent.OfType<WebAuthnAnswered>().Single();
+        Assert.Null(made.Error);
+        Assert.Equal(WebAuthnTransports.Internal, made.Transports);
+        Assert.Equal("platform", made.Attachment);
+        Assert.True(made.ResidentKey);
+        var request = Assert.IsType<MakeCredentialRequest>(authenticator.Requests[0]);
+        Assert.Equal(new RelyingParty("example.com", "Example"), request.Rp);
+        Assert.Equal(ResidentKeyRequirement.Required, request.Selection.ResidentKey);
+        Assert.Equal(UserVerificationRequirement.Preferred, request.Selection.UserVerification);
+
+        var attestation = Assert.IsType<CborMap>(Cbor.Decode(made.AttestationObject!));
+        var data = AuthenticatorData.Parse(Assert.IsType<byte[]>(attestation.Get("authData")));
+        Assert.Equal(made.CredentialId, data.CredentialId);
+        var key = data.CredentialPublicKey!;
+        using var ec = ECDsa.Create(new ECParameters
+        {
+            Curve = ECCurve.NamedCurves.nistP256,
+            Q = new ECPoint { X = (byte[])key.Get(-2)!, Y = (byte[])key.Get(-3)! },
+        });
+
+        var hash = SHA256.HashData("{\"type\":\"webauthn.get\"}"u8);
+        harness.Deliver(new WebAuthnRequested(Page, 6, WebAuthnOperation.Get, "https://login.example.com", "example.com", hash));
+        harness.Pump(() => harness.Engine.Sent.OfType<WebAuthnAnswered>().Count() == 2);
+        var signed = harness.Engine.Sent.OfType<WebAuthnAnswered>().Last();
+        Assert.Null(signed.Error);
+        Assert.Equal(made.CredentialId, signed.CredentialId);
+        Assert.Equal([1, 2, 3], signed.UserHandle);
+        Assert.True(ec.VerifyData((byte[])[.. signed.AuthenticatorData!, .. hash], signed.Signature!, HashAlgorithmName.SHA256,
+            DSASignatureFormat.Rfc3279DerSequence));
+    }
+
+    [Fact]
+    public async Task An_excluded_credential_is_invalid_state_and_a_cancelled_request_cancels_the_operation_without_an_answer()
+    {
+        await using var harness = CoreHarness.Start();
+        var authenticator = new SoftwareAuthenticator();
+        harness.Core.Authenticator = authenticator;
+        harness.Deliver(Create(7));
+        harness.Pump(() => harness.Engine.Sent.OfType<WebAuthnAnswered>().Any());
+        var id = harness.Engine.Sent.OfType<WebAuthnAnswered>().Single().CredentialId!;
+
+        harness.Deliver(Create(8) with { Credentials = [new WebAuthnCredentialDescriptor(id, WebAuthnTransports.Internal)] });
+        harness.Pump(() => harness.Engine.Sent.OfType<WebAuthnAnswered>().Count() == 2);
+        Assert.Equal("InvalidStateError", harness.Engine.Sent.OfType<WebAuthnAnswered>().Last().Error);
+
+        authenticator.Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Deliver(Create(9));
+        harness.Deliver(new WebAuthnCancelled(Page, 9));
+        harness.Pump(() => authenticator.Cancelled == 1);
+        harness.Context.RunPending();
+        Assert.DoesNotContain(harness.Engine.Sent, m => m is WebAuthnAnswered { RequestId: 9 });
+    }
+
+    private static WebAuthnRequested Create(long id) => new(Page, id, WebAuthnOperation.Create, "https://login.example.com", "example.com",
+        SHA256.HashData("{}"u8), "Example", [1, 2, 3], "anna", "Anna", [-7], [], "required", CredProps: true);
+}

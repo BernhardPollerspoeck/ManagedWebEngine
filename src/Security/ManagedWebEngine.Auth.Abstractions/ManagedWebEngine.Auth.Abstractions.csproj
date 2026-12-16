@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Auth</RootNamespace>
+    <Description>The authenticator contract of ManagedWebEngine for WebAuthn (passkeys): an authenticator the host provides (the system's, a security key, a software one) that makes credentials and gets assertions, its requests, results and error kinds, and a small CBOR reader and writer for attestation objects, authenticator data and COSE keys, in own types.</Description>
+  </PropertyGroup>
+</Project>

@@ -27,7 +27,7 @@ public static class IpcSerializer
         typeof(SetCacheDisabled), typeof(ResolvePausedRequest),
         typeof(SetDebuggerEnabled), typeof(SetBreakpoint), typeof(RemoveBreakpoint), typeof(SetPauseOnExceptions), typeof(PauseScript),
         typeof(ResumeScript), typeof(EvaluateOnCallFrame), typeof(JavaScriptDialogClosed), typeof(RequestClose),
-        typeof(AcceptDownload), typeof(CancelDownload), typeof(DownloadUrl), typeof(InspectNode), typeof(Find), typeof(StopFind), typeof(AuthenticationAnswered),
+        typeof(AcceptDownload), typeof(CancelDownload), typeof(DownloadUrl), typeof(InspectNode), typeof(Find), typeof(StopFind), typeof(AuthenticationAnswered), typeof(WebAuthnAnswered),
     ];
 
     private static readonly Type[] EngineMessageTypes =
@@ -47,6 +47,7 @@ public static class IpcSerializer
         typeof(DebuggerScriptParsed), typeof(DebuggerPaused), typeof(DebuggerResumed), typeof(JavaScriptDialogRequested),
         typeof(CloseAllowed), typeof(CloseCancelled), typeof(FindResult),
         typeof(DownloadStarted), typeof(DownloadData), typeof(DownloadFinished), typeof(ContextMenuRequested), typeof(AuthenticationRequested),
+        typeof(WebAuthnRequested), typeof(WebAuthnCancelled),
         typeof(PrintData), typeof(PrintBand), typeof(PrintFinished), typeof(PrintRequested),
     ];
 
@@ -190,6 +191,9 @@ public static class IpcSerializer
 [JsonSerializable(typeof(JavaScriptDialogClosed))]
 [JsonSerializable(typeof(AuthenticationRequested))]
 [JsonSerializable(typeof(AuthenticationAnswered))]
+[JsonSerializable(typeof(WebAuthnRequested))]
+[JsonSerializable(typeof(WebAuthnAnswered))]
+[JsonSerializable(typeof(WebAuthnCancelled))]
 [JsonSerializable(typeof(RequestClose))]
 [JsonSerializable(typeof(CloseAllowed))]
 [JsonSerializable(typeof(CloseCancelled))]

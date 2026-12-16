@@ -1219,6 +1219,12 @@ internal sealed class BrowserTab
                         .ConfigureAwait(false);
                     break;
 
+                case WebAuthnRequested webAuthn:
+                    // The test browser has no authenticator (#1386): NotAllowedError.
+                    await _engine.SendAsync(new WebAuthnAnswered(_page, webAuthn.RequestId, "NotAllowedError", "No authenticator is available."),
+                        cancellationToken).ConfigureAwait(false);
+                    break;
+
                 case JavaScriptDialogRequested dialog:
                     // The page waits until the client answers with a "dialog" command of the same id.
                     await SendAsync(new JsonObject
