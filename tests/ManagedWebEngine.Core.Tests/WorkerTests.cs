@@ -140,6 +140,50 @@ public sealed class WorkerTests
     }
 
     [Fact]
+    public async Task A_stream_transferred_with_a_message_port_leaves_the_port_in_the_event_ports()
+    {
+        // #1430: only the script's own MessagePorts are in event.ports, in either order of the transfer list; the port works.
+        var lines = await RunAsync("""
+            const w = new Worker('/ports.js');
+            const stream = () => new ReadableStream({ start(c) { c.enqueue('chunk'); c.close(); } });
+            let answers = 0;
+            const toWorker = (order) => {
+              const channel = new MessageChannel();
+              const s = stream();
+              channel.port1.onmessage = (e) => { log(order, e.data); if (++answers === 2) log('done'); };
+              w.postMessage({ s, port: channel.port2 }, order === 'stream first' ? [s, channel.port2] : [channel.port2, s]);
+            };
+            try { postMessage({ s: stream() }, '*'); } catch (e) { log('not serializable', e.name); }
+            const self = stream();
+            const own = new MessageChannel();
+            addEventListener('message', (e) => {
+              log('window', e.ports.length, e.ports[0] instanceof MessagePort, e.data.s instanceof ReadableStream);
+              e.ports[0].postMessage('via port');
+            }, { once: true });
+            own.port2.onmessage = (e) => {
+              log('window port', e.data);
+              toWorker('stream first');
+              toWorker('port first');
+            };
+            postMessage({ s: self, port: own.port1 }, '*', [self, own.port1]);
+            """, ("/ports.js", """
+            onmessage = async (e) => {
+              const reader = e.data.s.getReader();
+              const { value } = await reader.read();
+              e.ports[0].postMessage(e.ports.length + ' ' + (e.ports[0] === e.data.port) + ' ' + value);
+            };
+            """));
+
+        Assert.Equal([
+            "not serializable DataCloneError",
+            "window 1 true true",
+            "window port via port",
+            "stream first 1 true chunk",
+            "port first 1 true chunk",
+        ], lines);
+    }
+
+    [Fact]
     public async Task Messages_clone_every_supported_type_transfer_buffers_and_ports_and_reject_nodes()
     {
         var lines = await RunAsync("""

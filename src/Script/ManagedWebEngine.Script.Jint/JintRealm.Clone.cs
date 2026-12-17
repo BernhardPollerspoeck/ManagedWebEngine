@@ -279,6 +279,10 @@ internal sealed partial class JintRealm
                 return clone;
             }
 
+            case JsObject stream when _streams?.IsStreamObject(stream) == true:
+                // The streams' objects are platform objects that are not serializable; a stream only travels transferred.
+                throw CloneError($"{ClassName(obj)} object could not be cloned.");
+
             case JsObject plain when plain.GetType() == typeof(JsObject):
             {
                 var clone = new ClonedObject();

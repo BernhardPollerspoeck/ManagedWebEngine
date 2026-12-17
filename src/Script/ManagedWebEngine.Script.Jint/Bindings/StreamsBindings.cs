@@ -39,6 +39,10 @@ internal sealed class StreamsBindings
     public void UseMessageChannel(JsValue messageChannel) =>
         _engine.Call(((global::Jint.Native.Object.ObjectInstance)Internals).Get("useMessageChannel"), Internals, [messageChannel]);
 
+    /// <summary>Whether <paramref name="candidate"/> is an object of the streams (a stream, reader, writer or controller).</summary>
+    public bool IsStreamObject(JsValue candidate) =>
+        _engine.Call(((global::Jint.Native.Object.ObjectInstance)Internals).Get("isStreamObject"), Internals, [candidate]).AsBoolean();
+
     /// <summary>
     /// The kind ("readable", "writable" or "transform") of <paramref name="stream"/> when it is a stream that can be
     /// transferred, null when it is no stream; throws a DataCloneError when it is locked. Changes nothing.
@@ -2079,6 +2083,7 @@ internal sealed class StreamsBindings
           const record = (api, kind) => { const r = $.get(api); return r && r.kind === kind ? r : undefined; };
           return {
             isReadable: (x) => record(x, 'readable') !== undefined,
+            isStreamObject: (x) => $.has(x),
             locked: (x) => isLocked(record(x, 'readable')),
             disturbed: (x) => record(x, 'readable').disturbed,
             // A byte stream over bytes the engine holds; pull runs once, on the first read.
