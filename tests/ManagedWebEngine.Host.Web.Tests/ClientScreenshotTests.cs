@@ -11,8 +11,44 @@ namespace ManagedWebEngine.Host.Web.Tests;
 /// shows no trace of the frame before (#1341, client-scrolled.png); an IME composition in the hidden textarea reaches
 /// the page with each step's caret (#1384). Without an installed Chromium the tests are skipped.
 /// </summary>
-public sealed class ClientScreenshotTests
+public sealed class ClientScreenshotTests(ClientScreenshotTests.Chromium chromium) : IClassFixture<ClientScreenshotTests.Chromium>
 {
+    /// <summary>
+    /// One headless Chromium for the tests of the class (#1433: a launch each cost seconds); each test opens its own page
+    /// (a context of its own) against its own web host. Without an installed Chromium the tests are skipped.
+    /// </summary>
+    public sealed class Chromium : IAsyncLifetime
+    {
+        private IPlaywright? _playwright;
+
+        public IBrowser? Browser { get; private set; }
+
+        public string Missing { get; private set; } = string.Empty;
+
+        public async ValueTask InitializeAsync()
+        {
+            _playwright = await Playwright.CreateAsync();
+            try
+            {
+                Browser = await _playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = true });
+            }
+            catch (PlaywrightException exception)
+            {
+                Missing = "Playwright's Chromium is not installed: " + exception.Message.Split('\n')[0].Trim();
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            if (Browser is not null)
+            {
+                await Browser.DisposeAsync();
+            }
+
+            _playwright?.Dispose();
+        }
+    }
+
     // A blue link over the top 100 px, below it the page's navigator.userAgent.
     private const string UaPage = """
         <!DOCTYPE html>
@@ -41,19 +77,12 @@ public sealed class ClientScreenshotTests
         await using var server = await WebHostServer.StartAsync(new WebHostOptions { Port = 0 }, TestContext.Current.CancellationToken);
         await using var http = LocalHttpServer.Respond(_ => LocalHttpServer.Response("HTTP/1.1 200 OK", UaPage,
             ("Content-Type", "text/html; charset=utf-8"), ("Cache-Control", "no-store")));
-        using var playwright = await Playwright.CreateAsync();
-        IBrowser browser;
-        try
+        if (chromium.Browser is not { } browser)
         {
-            browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = true });
-        }
-        catch (PlaywrightException exception)
-        {
-            Assert.Skip("Playwright's Chromium is not installed: " + exception.Message.Split('\n')[0].Trim());
+            Assert.Skip(chromium.Missing);
             return;
         }
 
-        await using (browser)
         {
             var page = await browser.NewPageAsync(new BrowserNewPageOptions
             {
@@ -117,19 +146,12 @@ public sealed class ClientScreenshotTests
     public async Task A_scrolled_page_without_a_background_shows_no_trace_of_the_previous_frame()
     {
         await using var server = await WebHostServer.StartAsync(new WebHostOptions { Port = 0 }, TestContext.Current.CancellationToken);
-        using var playwright = await Playwright.CreateAsync();
-        IBrowser browser;
-        try
+        if (chromium.Browser is not { } browser)
         {
-            browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = true });
-        }
-        catch (PlaywrightException exception)
-        {
-            Assert.Skip("Playwright's Chromium is not installed: " + exception.Message.Split('\n')[0].Trim());
+            Assert.Skip(chromium.Missing);
             return;
         }
 
-        await using (browser)
         {
             var page = await browser.NewPageAsync(new BrowserNewPageOptions
             {
@@ -155,19 +177,12 @@ public sealed class ClientScreenshotTests
     public async Task The_hidden_textareas_ime_composition_reaches_the_page_with_the_current_caret()
     {
         await using var server = await WebHostServer.StartAsync(new WebHostOptions { Port = 0 }, TestContext.Current.CancellationToken);
-        using var playwright = await Playwright.CreateAsync();
-        IBrowser browser;
-        try
+        if (chromium.Browser is not { } browser)
         {
-            browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = true });
-        }
-        catch (PlaywrightException exception)
-        {
-            Assert.Skip("Playwright's Chromium is not installed: " + exception.Message.Split('\n')[0].Trim());
+            Assert.Skip(chromium.Missing);
             return;
         }
 
-        await using (browser)
         {
             var page = await browser.NewPageAsync(new BrowserNewPageOptions { ViewportSize = new ViewportSize { Width = 1024, Height = 640 } });
             await page.GotoAsync(server.Url);
@@ -239,19 +254,12 @@ public sealed class ClientScreenshotTests
     public async Task A_popup_shows_the_page_switcher_above_the_page()
     {
         await using var server = await WebHostServer.StartAsync(new WebHostOptions { Port = 0 }, TestContext.Current.CancellationToken);
-        using var playwright = await Playwright.CreateAsync();
-        IBrowser browser;
-        try
+        if (chromium.Browser is not { } browser)
         {
-            browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = true });
-        }
-        catch (PlaywrightException exception)
-        {
-            Assert.Skip("Playwright's Chromium is not installed: " + exception.Message.Split('\n')[0]);
+            Assert.Skip(chromium.Missing);
             return;
         }
 
-        await using (browser)
         {
             var page = await browser.NewPageAsync(new BrowserNewPageOptions { ViewportSize = new ViewportSize { Width = 1024, Height = 640 } });
             var log = new ClientLog(page);
