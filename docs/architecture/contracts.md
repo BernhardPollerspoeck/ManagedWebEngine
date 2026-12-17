@@ -3462,7 +3462,12 @@ message `(in promise) <error>`, which the default prints as the console error `U
 lowering does not take: an `await` inside a .NET finally or fault block or a filtered catch (the compiler makes none from
 JavaScript) and in a value position the lowering does not know (a SyntaxError "await in this position is not supported yet").
 test262 (`--engine il`): `Promise`, `Promise.allSettled`, `Promise.any`, `Promise.prototype.finally`,
-`promise-with-resolvers`, `promise-try` and `async-functions` are off the own engine's skip list; TEST262_RESULTS. Unit tests:
+`promise-with-resolvers`, `promise-try` and `async-functions` are off the own engine's skip list; the whole run **22323 of 25172** (88.7 %, was 12664 of
+17641 in `baseline-il.txt`, 22404 skipped by feature, 6.2 min on 2 cores while other builds ran), `built-ins/Promise` **607 of
+683** (88.9 %; 69 of its 76 failures are the `await-dictionary` proposal `Promise.allKeyed`/`allSettledKeyed`, which neither
+engine has, the others BigInt, Proxy and Promise.try's wrapping), `language/statements/async-function` 72 of 72,
+`language/expressions/async-function` 87 of 89 (sloppy reassignment of the function's own name throws), `async-arrow-function`
+57 of 58, `await` 18 of 18, `built-ins/AsyncFunction` 10 of 16 (no AsyncFunction constructor). Unit tests:
 `AsyncTests` (microtasks before timers, await in loops, catch and finally, rejection through await, async methods and arrows,
 an unhandled rejection reported once, 10 000 sequential awaits and 10 000 chained thens, the Promise statics). Benchmark:
 `JavaScriptBenchmarks` has the workload "10000 awaits" (an async function awaiting 10 000 times; the measurement includes
