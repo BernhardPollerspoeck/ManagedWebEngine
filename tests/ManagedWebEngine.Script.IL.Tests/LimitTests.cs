@@ -40,5 +40,8 @@ public sealed class LimitTests
     {
         var realm = Realm(new ScriptLimits { MaxStatements = 1000 });
         Assert.Equal(ScriptErrorKind.Limit, realm.Evaluate(new ScriptSource("var i = 0; while (true) { i++; }", "count.js")).Error?.Kind);
+        // A native loop over a huge length stops too: String.raw with an endless raw length.
+        Assert.Equal(ScriptErrorKind.Limit, realm.Evaluate(new ScriptSource("String.raw({ raw: { length: Infinity } });", "raw.js")).Error?.Kind);
+        Assert.Equal(ScriptErrorKind.Limit, realm.Evaluate(new ScriptSource("String.raw({ raw: { length: 1e9 } }, 1);", "raw2.js")).Error?.Kind);
     }
 }

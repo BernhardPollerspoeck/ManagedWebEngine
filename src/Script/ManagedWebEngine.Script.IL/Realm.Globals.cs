@@ -595,8 +595,8 @@ internal sealed partial class Realm
         {
             // String.raw (ECMA-262 22.1.2.4): the raw strings of the call site, with the substitutions between them.
             var raw = ToObject(Operations.Get(ToObject(A(a, 0)), "raw"));
-            var length = ToIntegerOrInfinity(Operations.Get(raw, "length"));
-            if (!(length > 0))
+            var length = LengthOf(raw);
+            if (length == 0)
             {
                 return string.Empty;
             }
@@ -604,6 +604,8 @@ internal sealed partial class Realm
             var builder = new StringBuilder();
             for (var i = 0.0; ; i++)
             {
+                // A huge raw length stops at the realm's limits, as every native loop does.
+                Tick();
                 builder.Append(Operations.ToString(Operations.Get(raw, NumberToString(i))));
                 if (i + 1 >= length)
                 {
