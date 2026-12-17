@@ -577,11 +577,7 @@ report="$results/report.md"
   elif [ "$html5lib_status" = skipped ]; then
     echo "## html5lib"
     echo
-    if [[ " ${wpt_narrow_left_out[*]} " == *" Acid2 "* ]]; then
-      echo "Left out in this narrow run (#1433), although the changed paths reach it: it runs in the review package's full run."
-    else
-      echo "Left out in this partial run: the changed paths do not reach it (see \"Scope\")."
-    fi
+    echo "Left out in this partial run: the changed paths do not reach it (see \"Scope\")."
   else
     echo "## html5lib"
     echo
@@ -681,7 +677,11 @@ report="$results/report.md"
   elif [ "$acid2_status" = skipped ]; then
     echo "## Acid2"
     echo
-    echo "Left out in this partial run: the changed paths do not reach it (see \"Scope\")."
+    if [[ " ${wpt_narrow_left_out[*]} " == *" Acid2 "* ]]; then
+      echo "Left out in this narrow run (#1433), although the changed paths reach it: it runs in the review package's full run."
+    else
+      echo "Left out in this partial run: the changed paths do not reach it (see \"Scope\")."
+    fi
   else
     echo "## Acid2"
     echo
