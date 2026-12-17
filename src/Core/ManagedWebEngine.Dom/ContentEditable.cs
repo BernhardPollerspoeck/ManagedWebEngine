@@ -71,6 +71,21 @@ public static class ContentEditable
     public static Element? EditingHostOf(Node node)
     {
         ArgumentNullException.ThrowIfNull(node);
+        if (node.OwnerDocument is { DesignMode: true } designed && (designed.Body ?? designed.DocumentElement) is { } root
+            && (node == root || root.Contains(node)))
+        {
+            // designMode (#1421): the body is the editing host of everything in it, except a text control's own content.
+            for (var current = node as Element ?? node.ParentElement; current is not null && current != root; current = current.ParentElement)
+            {
+                if (FormValidation.IsTextControl(current))
+                {
+                    return null;
+                }
+            }
+
+            return root;
+        }
+
         Element? host = null;
         for (var current = node as Element ?? node.ParentElement; current is not null; current = current.ParentElement)
         {

@@ -33,10 +33,21 @@ internal sealed partial class Page
     }
 
     /// <summary>The focused element of the focused context if it is an editing host that is not inert.</summary>
-    private Element? FocusedEditingHost =>
-        (_focusedContext ?? _top).Input.Focused is { } focused && ContentEditable.IsEditingHost(focused) && !Document.IsInert(focused)
-            ? focused
-            : null;
+    private Element? FocusedEditingHost
+    {
+        get
+        {
+            var context = _focusedContext ?? _top;
+            if (context.Input.Focused is { } focused)
+            {
+                return ContentEditable.IsEditingHost(focused) && !Document.IsInert(focused) ? focused : null;
+            }
+
+            // designMode (#1421): without a focused element the body of a document in design mode edits.
+            return context.Document is { DesignMode: true } document && (document.Body ?? document.DocumentElement) is { } root
+                && !Document.IsInert(root) ? root : null;
+        }
+    }
 
     private static bool IsInside(Element host, Node node) => host == node || host.Contains(node);
 
@@ -186,6 +197,9 @@ internal sealed partial class Page
                 _needsFrame = true;
                 CaretMoved();
                 return true;
+
+            case "b" or "B" or "i" or "I" or "u" or "U" when control && !shift:
+                return EditingShortcut(host, key.Key);
 
             case "c" or "C" when control:
                 // The page's copy (Page.Selection.cs) copies the selected text.

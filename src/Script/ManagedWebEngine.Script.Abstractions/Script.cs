@@ -435,6 +435,19 @@ public interface IScriptHost
     Element? ElementFromPoint(double x, double y) => null;
 
     /// <summary>
+    /// <c>document.execCommand(command, showUI, value)</c> (#1421) on the realm's document: the editing command at the
+    /// document's selection, with beforeinput and input at its editing host. False for an unsupported command, outside an
+    /// editing host, or when a listener canceled the beforeinput.
+    /// </summary>
+    bool ExecCommand(string command, string value) => false;
+
+    /// <summary>
+    /// <c>queryCommandSupported</c>, <c>queryCommandEnabled</c>, <c>queryCommandState</c> and <c>queryCommandValue</c> (#1421):
+    /// <paramref name="query"/> says which; the answer as text ("true"/"false" for the first three).
+    /// </summary>
+    string QueryCommand(EditingQuery query, string command) => query == EditingQuery.Value ? string.Empty : "false";
+
+    /// <summary>
     /// <c>canvas.getContext('2d')</c>: the bitmap of a &lt;canvas&gt; element, created by the host at the canvas's width and
     /// height on the first call and kept with the element; the host paints it where the canvas is. Null where the host has
     /// no canvas backend (then getContext returns null).
@@ -1291,4 +1304,13 @@ public sealed record ScriptCredential(byte[] RawId, byte[] ClientDataJson, byte[
 public sealed class ScriptCredentialException(string name, string message) : Exception(message)
 {
     public string Name { get; } = name;
+}
+
+/// <summary>Which of the queryCommand* methods asks (#1421).</summary>
+public enum EditingQuery
+{
+    Supported,
+    Enabled,
+    State,
+    Value,
 }
