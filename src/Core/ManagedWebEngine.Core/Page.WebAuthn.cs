@@ -32,8 +32,8 @@ internal sealed partial class Page
     /// <paramref name="abort"/>. An aborted or timed-out request frees the page at once and tells the host.
     /// </summary>
     /// <remarks>
-    /// <paramref name="conditional"/> (#1427): the conditional get of <paramref name="document"/> for <paramref name="conditionalRpId"/>,
-    /// in its own slot and without timeout. A modal request (<paramref name="modal"/>: create or get) ends a waiting conditional one
+    /// <paramref name="conditional"/> (#1427): set, the request is the conditional get of this document for
+    /// <paramref name="conditionalRpId"/>, in its own slot and without timeout. A modal request (<paramref name="modal"/>: create or get) ends a waiting conditional one
     /// with AbortError first.
     /// </remarks>
     internal async Task<WebAuthnAnswered> RequestWebAuthnAsync(Func<long, WebAuthnRequested> create, TimeSpan timeout, CancellationToken abort,
