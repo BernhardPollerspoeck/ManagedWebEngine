@@ -111,6 +111,47 @@ public sealed class DomBindingTests
     }
 
     [Fact]
+    public void A_class_extends_DocumentFragment_as_in_GitHubs_bundle_and_new_DocumentFragment_works()
+    {
+        // GitHub's sign-in page (#1402): class extends (globalThis.DocumentFragment || EventTarget).
+        var (log, _) = Run("""
+            class Base extends (globalThis.DocumentFragment || EventTarget) { constructor() { super(); this.kind = 'base'; } }
+            const fragment = new Base();
+            fragment.append(document.createElement('b'), 'text');
+            log(fragment instanceof Base, fragment instanceof DocumentFragment, fragment.nodeType, fragment.childNodes.length,
+              fragment.ownerDocument === document, fragment.kind);
+            document.body.append(fragment);
+            log(fragment.childNodes.length, document.body.lastChild.nodeName, document.body.lastChild.previousSibling.nodeName);
+            log(new DocumentFragment().nodeName, Object.getPrototypeOf(new DocumentFragment()) === DocumentFragment.prototype);
+            try { DocumentFragment(); } catch (e) { log(e.name); }
+            """);
+
+        Assert.Equal(["true true 11 2 true base", "0 #text B", "#document-fragment true", "TypeError"], log);
+    }
+
+    [Fact]
+    public void ReportError_fires_a_cancelable_error_event_at_the_window_and_logs_unless_canceled()
+    {
+        var (log, _) = Run("""
+            addEventListener('error', (e) => log(e instanceof ErrorEvent, e.cancelable, e.message, e.filename, e.lineno, e.colno, e.error.message));
+            onerror = (message, filename, lineno, colno, error) => { log('onerror', message, lineno, error.message); return error.message === 'canceled'; };
+            reportError(new Error('x'));
+            reportError(new Error('canceled'));
+            log(typeof self.reportError);
+            """);
+
+        Assert.Equal(
+        [
+            "true true Uncaught Error: x https://dom.test/page.html 4 1 x",
+            "onerror Uncaught Error: x 4 x",
+            "Error: Uncaught Error: x",
+            "true true Uncaught Error: canceled https://dom.test/page.html 5 1 canceled",
+            "onerror Uncaught Error: canceled 5 canceled",
+            "function",
+        ], log);
+    }
+
+    [Fact]
     public void Tree_mutation_methods_change_the_dom_and_hierarchy_errors_are_DOMExceptions()
     {
         var (log, document) = Run("""
