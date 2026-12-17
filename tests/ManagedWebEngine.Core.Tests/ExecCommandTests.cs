@@ -101,6 +101,8 @@ public sealed class ExecCommandTests
     {
         await using var session = await Session.OpenAsync(Style + "<div id=e contenteditable></div><p id=o>outside</p>" + Harness + "<script>"
             + "const q=(c)=>[document.queryCommandState(c),document.queryCommandValue(c)].join(':');"
+            + "const p=document.getElementById('o');console.log('position',document.body.compareDocumentPosition(e),e.compareDocumentPosition(document.body),"
+            + "e.compareDocumentPosition(p),p.compareDocumentPosition(e),e.compareDocumentPosition(e),document.location===location);"
             + "console.log(document.queryCommandSupported('bold'),document.queryCommandSupported('BOLD'),document.queryCommandSupported('nope'));"
             + "sel('<b>a[b]c</b>');console.log('b',q('bold'),q('italic'),document.queryCommandEnabled('bold'));"
             + "sel('<span style=\"font-weight: bold\">a[b]c</span>');console.log('css',q('bold'));"
@@ -118,6 +120,7 @@ public sealed class ExecCommandTests
 
         Assert.Equal(
         [
+            "position 20 10 4 2 0 true",
             "true true false",
             "b true:true false:false true",
             "css true:true",
@@ -164,6 +167,27 @@ public sealed class ExecCommandTests
             + "</script>", scripts: true);
 
         Assert.Equal(["off false", "on true <b>hello</b> true", "off false <b>hello</b>"], Lines(session.Received));
+
+        // Back on, with a link inside the body focused: the body still edits typed text.
+        await session.SendAsync(new EvaluateScript(Id, 1, "document.designMode='on';document.body.insertAdjacentHTML('beforeend','<a id=a href=#>link</a>');"
+            + "document.getElementById('a').focus();{const t=document.getElementById('p').firstChild.firstChild;getSelection().collapse(t,5);}"
+            + "document.body.addEventListener('input',v=>console.log(v.inputType+'|'+document.getElementById('p').innerHTML));", true, false, null));
+        await session.SendAsync(new TextInput(Id, "!"));
+        Assert.Contains("insertText|<b>hello!</b>", Lines(await session.SyncAsync()));
+    }
+
+    [Fact]
+    public async Task QueryCommandEnabled_and_execCommand_agree_on_a_selection_that_leaves_the_host()
+    {
+        await using var session = await Session.OpenAsync(Style + "<div id=e contenteditable>in</div><p id=o>out</p><script>"
+            + "const e=document.getElementById('e'),o=document.getElementById('o');"
+            + "getSelection().setBaseAndExtent(e.firstChild,0,o.firstChild,2);"
+            + "console.log(document.queryCommandEnabled('bold'),document.execCommand('bold'),e.innerHTML);"
+            + "getSelection().setBaseAndExtent(e.firstChild,0,e.firstChild,2);"
+            + "console.log(document.queryCommandEnabled('bold'),document.execCommand('bold'),e.innerHTML);"
+            + "</script>", scripts: true);
+
+        Assert.Equal(["false false in", "true true <b>in</b>"], Lines(session.Received));
     }
 
     [Fact]
