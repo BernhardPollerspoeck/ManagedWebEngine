@@ -202,8 +202,9 @@ public sealed class WebAuthnTests
             let settled = false;
             const pending = navigator.credentials.get({ mediation: 'conditional', publicKey: { challenge: new Uint8Array([4, 2]), rpId: 'example.com' } });
             pending.then(() => settled = true, () => settled = true);
-            await new Promise((r) => setTimeout(r, 300));
-            log('pending', settled, await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable());
+            // A round trip to the host after the request: it still waits.
+            const uvpaa = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+            log('pending', settled, uvpaa);
             field.focus();
             const a = await pending;
             log('assert', a.id === cred.id, b64u(a.response.authenticatorData), b64u(a.response.signature), b64u(a.response.clientDataJSON),
@@ -221,14 +222,14 @@ public sealed class WebAuthnTests
             const later = new AbortController();
             const unmatched = name(navigator.credentials.get({ mediation: 'conditional', signal: later.signal,
               publicKey: { challenge: new Uint8Array(1), rpId: 'example.com', allowCredentials: [{ type: 'public-key', id: new Uint8Array([9]) }] } }));
-            const settle = () => new Promise((r) => setTimeout(r, 300));
+            // Two animation frames: the frame after the focus change has run, so its field report has been sent.
+            const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
             field.focus();
-            await settle();
-            await settle();
+            await frames();
             field.blur();
-            await settle();
+            await frames();
             field.focus();
-            await settle();
+            await frames();
             later.abort();
             log('refocus', await unmatched);
             """, authenticator);
