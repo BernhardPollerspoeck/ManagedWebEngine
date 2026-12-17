@@ -49,6 +49,8 @@ Printing (#1304): `PrintAsync()` opens the operating system's print dialog owned
   call fails with NotAllowedError.
 - Forwards `AuthenticatorPromptRequested` (#1388: insert or touch the security key, its PIN, choose an account, an error;
   answered with PIN, account or cancel) from the core; on Windows the Windows authenticator draws its own UI, so it is not raised there.
+- Forwards `PasskeysOffered` and `ChoosePasskeyAsync` (#1427: the site's passkeys at a focused `autocomplete="... webauthn"`
+  field while the page waits in a conditional `navigator.credentials.get`; the chosen one signs in) from the core.
 - Exposes the page's accessibility tree to screen readers as accessible objects (MSAA, and UI Automation through
   WinForms' providers): roles, names, descriptions, values, states, bounds, the focused node and the default actions.
   The page's focus and change events name the node itself (its id as an application-defined object id, which the control
