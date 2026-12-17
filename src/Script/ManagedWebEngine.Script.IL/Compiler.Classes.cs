@@ -106,11 +106,55 @@ internal sealed partial class Compiler
         _ => false,
     };
 
-    /// <summary>The source text of a method is its whole definition, key included (Function.prototype.toString).</summary>
-    private E WithSource(E function, Node definition) =>
-        _source is not null && definition.End.Offset <= _source.Length
-            ? E.Call(Cr(nameof(ClassRuntime.WithSource)), function, E.Constant(_source[definition.Start.Offset..definition.End.Offset]))
-            : function;
+    /// <summary>
+    /// The source text of a method is its whole definition, key and get/set included, but without <c>static</c> and the
+    /// whitespace and comments after it (Function.prototype.toString).
+    /// </summary>
+    private E WithSource(E function, Node definition)
+    {
+        if (_source is null || definition.End.Offset > _source.Length)
+        {
+            return function;
+        }
+
+        var start = definition.Start.Offset;
+        if (definition is MethodDefinition { Static: true } && string.CompareOrdinal(_source, start, "static", 0, 6) == 0)
+        {
+            start = SkipTrivia(_source, start + 6);
+        }
+
+        return E.Call(Cr(nameof(ClassRuntime.WithSource)), function, E.Constant(_source[start..definition.End.Offset]));
+    }
+
+    /// <summary>The offset of the next token: past whitespace, line terminators and comments.</summary>
+    private static int SkipTrivia(string source, int i)
+    {
+        while (i < source.Length)
+        {
+            if (char.IsWhiteSpace(source[i]) || source[i] == '\uFEFF')
+            {
+                i++;
+            }
+            else if (source[i] == '/' && i + 1 < source.Length && source[i + 1] == '*')
+            {
+                var end = source.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                i = end < 0 ? source.Length : end + 2;
+            }
+            else if (source[i] == '/' && i + 1 < source.Length && source[i + 1] == '/')
+            {
+                while (i < source.Length && source[i] is not ('\n' or '\r' or '\u2028' or '\u2029'))
+                {
+                    i++;
+                }
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        return i;
+    }
 
     /// <summary>ClassDefinitionEvaluation; the value is the class's constructor.</summary>
     private E Class(Identifier? id, JsExpression? superClass, ClassBody body, string name, Node node)

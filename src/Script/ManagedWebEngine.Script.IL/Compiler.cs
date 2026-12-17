@@ -96,7 +96,7 @@ internal sealed partial class Compiler
     // ----- Entry points -----
 
     /// <summary>Compiles a script: the global declarations, then its statements.</summary>
-    public static FunctionCode CompileProgram(Parser.Program program, string? source = null)
+    public static FunctionCode CompileProgram(Parser.Program program, string? source = null, bool eval = false)
     {
         var fn = new FunctionContext(program.Strict);
         var global = new CompileScope(null, null);
@@ -105,29 +105,69 @@ internal sealed partial class Compiler
         var compiler = new Compiler(fn, scope, source);
         var env = E.Variable(typeof(Env), "scriptEnv");
         scope.EnvVar = env;
-        var body = new List<E>
-        {
-            E.Assign(env, E.New(typeof(Env).GetConstructor([typeof(Env), typeof(int)])!, E.Constant(null, typeof(Env)), E.Constant(1))),
-            E.Assign(E.ArrayAccess(E.Field(env, SlotsField), E.Constant(0)), fn.This),
-        };
         var lexical = program.Scope.Declarations.Where(d => d.Lexical).Select(d => d.Name).ToArray();
         var constants = program.Scope.Declarations.Where(d => d.Lexical && d.Kind == DeclarationKind.Const).Select(d => d.Name).ToArray();
         var vars = program.Scope.VarNames.ToArray();
-        body.Add(E.Call(Rt(nameof(Runtime.DeclareGlobals)), E.Constant(lexical), E.Constant(constants), E.Constant(vars)));
+        // Indirect eval code (PerformEval): its let, const and class live in an environment of its own, and so do its var
+        // and function declarations when the code is strict; sloppy var and function declarations go to the global object.
+        var localVars = eval && program.Strict;
+        if (eval)
+        {
+            foreach (var name in lexical)
+            {
+                scope.Add(name, true, constants.Contains(name));
+            }
+
+            if (localVars)
+            {
+                foreach (var name in vars)
+                {
+                    scope.Add(name, false, false);
+                }
+            }
+        }
+
+        var body = new List<E>
+        {
+            E.Assign(env, E.New(typeof(Env).GetConstructor([typeof(Env), typeof(int)])!, E.Constant(null, typeof(Env)), E.Constant(scope.Names.Count))),
+            E.Assign(E.ArrayAccess(E.Field(env, SlotsField), E.Constant(0)), fn.This),
+        };
+        foreach (var (_, (index, isLexical, _)) in scope.Names.Where(n => n.Key != "%this"))
+        {
+            body.Add(E.Assign(E.ArrayAccess(E.Field(env, SlotsField), E.Constant(index)), E.Constant(isLexical ? Hole.Value : Undefined.Value, typeof(object))));
+        }
+
+        body.Add(E.Call(Rt(nameof(Runtime.DeclareGlobals)), E.Constant(eval ? [] : lexical), E.Constant(eval ? [] : constants),
+            E.Constant(localVars ? [] : vars)));
         foreach (var function in program.Body.OfType<FunctionDeclaration>())
         {
-            body.Add(E.Call(Rt(nameof(Runtime.DeclareGlobalFunction)), E.Constant(function.Id!.Name), compiler.MakeFunction(function, function.Id.Name)));
+            body.Add(localVars
+                ? compiler.Assign(scope, function.Id!.Name, compiler.MakeFunction(function, function.Id.Name))
+                : E.Call(Rt(nameof(Runtime.DeclareGlobalFunction)), E.Constant(function.Id!.Name), compiler.MakeFunction(function, function.Id.Name)));
         }
 
+        // The completion value of eval code: the value of its last top-level expression statement (nested statements'
+        // values are not tracked yet).
+        var completion = E.Variable(typeof(object), "completion");
+        body.Add(E.Assign(completion, UndefinedConstant));
         foreach (var statement in program.Body)
         {
-            body.Add(compiler.Statement(statement));
+            body.Add(eval && statement is ExpressionStatement expression
+                ? E.Assign(completion, compiler.Expr(expression.Expression))
+                : compiler.Statement(statement));
         }
 
-        body.Add(E.Label(fn.Return, UndefinedConstant));
-        var block = E.Block(typeof(object), [env, .. fn.Locals], body);
+        body.Add(E.Label(fn.Return, completion));
+        var block = E.Block(typeof(object), [env, completion, .. fn.Locals], body);
         return E.Lambda<FunctionCode>(block, "script", [fn.Callee, fn.This, fn.Arguments, fn.NewTarget]).Compile();
     }
+
+    /// <summary>
+    /// The function the Function constructor makes: <paramref name="node"/> parsed from <paramref name="source"/>, closing
+    /// over the global scope only.
+    /// </summary>
+    public static FunctionTemplate DynamicFunction(FunctionExpression node, string source) =>
+        new(node, new CompileScope(null, null), FunctionKind.Normal, "anonymous", source);
 
     /// <summary>Compiles a function's body (lazily, on its first call).</summary>
     public static FunctionCode CompileFunction(FunctionTemplate template, CompileScope? outer)

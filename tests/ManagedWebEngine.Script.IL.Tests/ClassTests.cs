@@ -137,18 +137,64 @@ public sealed class ClassTests
             console.log(e instanceof MyError, e instanceof Error, e.message, String(e), e.stack.split('\n')[0],
               Object.prototype.toString.call(e), Array.isArray(s), short, s.length, s.peek(), s instanceof Stack, new Bag() instanceof Bag);
             """);
-        Assert.Equal("true true broken MyError: broken Error: broken [object Error] true 6 1 1 true true", output);
+        Assert.Equal("true true broken MyError: broken MyError: broken [object Error] true 6 1 1 true true", output);
     }
 
     [Fact]
     public void FunctionToStringOfClassesAndFunctions()
     {
         var output = Run("""
-            class A { m() { return 1; } }
+            class A { m() { return 1; } static /* c */ s() {} static get g() { return 1; } static #p() {} static p() { return A.#p; } }
             function f(a, b) { return a; }
-            console.log(A.toString(), '|', f.toString(), '|', A.prototype.m.toString());
+            console.log(A.toString(), '|', f.toString(), '|', A.prototype.m.toString(), '|', A.s.toString(), '|',
+              Object.getOwnPropertyDescriptor(A, 'g').get.toString(), '|', A.p().toString());
             """);
-        Assert.Equal("class A { m() { return 1; } } | function f(a, b) { return a; } | m() { return 1; }", output);
+        Assert.Equal("class A { m() { return 1; } static /* c */ s() {} static get g() { return 1; } static #p() {} static p() { return A.#p; } } | "
+            + "function f(a, b) { return a; } | m() { return 1; } | s() {} | get g() { return 1; } | #p() {}", output);
+    }
+
+    [Fact]
+    public void ErrorStackIsMadeWhenFirstRead()
+    {
+        var output = Run("""
+            class MyError extends Error { constructor(m) { super(m); this.name = 'MyError'; } }
+            var e = new MyError('broken');
+            e.message = 'changed';
+            var first = e.stack.split('\n')[0];
+            e.message = 'later';
+            var plain = new TypeError('t');
+            var thrown; try { null.x; } catch (x) { thrown = x; }
+            console.log(first, '|', e.stack.split('\n')[0], '|', plain.stack.split('\n')[0], '|', thrown.stack.split('\n')[0].slice(0, 9),
+              '|', Object.getOwnPropertyNames(new Error('m')).join());
+            """);
+        Assert.Equal("MyError: changed | MyError: changed | TypeError: t | TypeError | stack,message", output);
+    }
+
+    [Fact]
+    public void TheFunctionConstructorAndExtendsFunction()
+    {
+        var output = Run("""
+            var add = new Function('a', 'b', 'return a + b;');
+            var called = Function('return 7')();
+            class Fn extends Function { describe() { return 'fn ' + this.name; } }
+            var made = new Fn('x', 'return x * 2;');
+            console.log(add(2, 3), called, add.toString().split('\n').join(' '), made(21), made instanceof Fn, made instanceof Function, made.describe());
+            """);
+        Assert.Equal("5 7 function anonymous(a,b ) { return a + b; } 42 true true fn anonymous", output);
+        Assert.Equal("SyntaxError", Fail("Function('}, function () {');").Name);
+    }
+
+    [Fact]
+    public void IndirectEvalRunsInTheGlobalScope()
+    {
+        var output = Run("""
+            var geval = eval;
+            var value = geval('var fromEval = 1; let local = 2; fromEval + local');
+            function f() { var fromEval = 'shadow'; return (0, eval)('fromEval'); }
+            console.log(value, fromEval, typeof local, f(), geval(5), (0, eval)('"use strict"; var strictVar = 1; strictVar'), typeof strictVar);
+            """);
+        Assert.Equal("3 1 undefined 1 5 1 undefined", output);
+        Assert.Equal("SyntaxError", Fail("(0, eval)('super.x');").Name);
     }
 
     [Theory]
@@ -164,7 +210,7 @@ public sealed class ClassTests
     [InlineData("class A { #x; static has(o) { return #x in o; } } A.has(1);", "TypeError", "Cannot use 'in' operator to search for '#x' in 1")]
     [InlineData("class B { constructor(o) { return o; } } class A extends B { #x = 1; } var o = {}; new A(o); new A(o);", "TypeError", "Cannot initialize #x twice on the same object")]
     [InlineData("class A extends 5 {}", "TypeError", "Class extends value 5 is not a constructor or null")]
-    [InlineData("class A extends null {} new A();", "TypeError", "of anonymous class is not a constructor")]
+    [InlineData("class A extends null { constructor() { super(); } } new A();", "TypeError", "Super constructor null of A is not a constructor")]
     [InlineData("class C extends null { m() { return super.x; } } C.prototype.m();", "TypeError", "Cannot read properties of null (reading 'x')")]
     [InlineData("class B { constructor(o) { return o; } } class A extends B { #x; } new A(Object.preventExtensions({}));", "TypeError", "Cannot define private field #x on a non-extensible object")]
     [InlineData("new C(); class C {}", "ReferenceError", "Cannot access 'C' before initialization")]

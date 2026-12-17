@@ -211,6 +211,48 @@ internal sealed class JsArray(JsObject? prototype) : JsObject(prototype)
     }
 }
 
+/// <summary>
+/// An error object ([[ErrorData]]) with V8's own <c>stack</c>: as in V8, its text is made when it is first read, so a
+/// subclass's constructor can still set <c>name</c> and <c>message</c> after <c>super(...)</c>. The first line is the
+/// error's name and message; the engine has no stack frames yet, so one anonymous frame follows.
+/// </summary>
+internal sealed class JsError : JsObject
+{
+    private static readonly object Pending = new();
+
+    public JsError(JsObject? prototype) : base(prototype)
+    {
+        Internal = "Error";
+        DefineOwn("stack", new PropertySlot(Pending, PropertyFlags.Writable | PropertyFlags.Configurable));
+    }
+
+    public override PropertySlot? GetOwn(string key)
+    {
+        var slot = base.GetOwn(key);
+        if (slot is not null && ReferenceEquals(slot.Value, Pending))
+        {
+            slot.Value = string.Empty;
+            slot.Value = StackText();
+        }
+
+        return slot;
+    }
+
+    private string StackText()
+    {
+        try
+        {
+            var name = Operations.Get(this, "name") is var n && n is Undefined ? "Error" : Operations.ToString(n);
+            var message = Operations.Get(this, "message") is var m && m is Undefined ? string.Empty : Operations.ToString(m);
+            return (name.Length == 0 ? message : message.Length == 0 ? name : name + ": " + message) + "\n    at <anonymous>";
+        }
+        catch (JsThrow)
+        {
+            return "Error\n    at <anonymous>";
+        }
+    }
+}
+
 /// <summary>A function object: native or compiled script code.</summary>
 internal abstract class JsFunction(JsObject? prototype) : JsObject(prototype)
 {

@@ -97,11 +97,11 @@ internal sealed class ScriptFunctionObject : JsFunction
     /// </summary>
     public string? SourceOverride { get; set; }
 
-    /// <summary>[[Fields]] of a class constructor: the instance fields, in order.</summary>
-    public List<ClassField> Fields { get; } = [];
+    /// <summary>[[Fields]] of a class constructor: the instance fields, in order (null while there are none).</summary>
+    public List<ClassField>? Fields { get; set; }
 
-    /// <summary>[[PrivateMethods]] of a class constructor: the instance private methods and accessors.</summary>
-    public List<PrivateElement> PrivateMethods { get; } = [];
+    /// <summary>[[PrivateMethods]] of a class constructor: the instance private methods and accessors (null while there are none).</summary>
+    public List<PrivateElement>? PrivateMethods { get; set; }
 
     public bool IsClassConstructor => Template.Kind is FunctionKind.BaseConstructor or FunctionKind.DerivedConstructor;
 

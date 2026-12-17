@@ -141,7 +141,7 @@ internal sealed class ClassBuilder
         method.HomeObject = isStatic ? Constructor : Prototype;
         method.DefineOwn("name", new PropertySlot(kind switch { 1 => "get " + name.Description, 2 => "set " + name.Description, _ => name.Description },
             PropertyFlags.Configurable));
-        var list = isStatic ? _staticPrivateMethods : Constructor.PrivateMethods;
+        var list = isStatic ? _staticPrivateMethods : Constructor.PrivateMethods ??= [];
         if (kind == 0)
         {
             list.Add(new PrivateElement(name, PrivateElementKind.Method) { Value = method });
@@ -182,7 +182,7 @@ internal sealed class ClassBuilder
         }
         else
         {
-            Constructor.Fields.Add(field);
+            (Constructor.Fields ??= []).Add(field);
         }
     }
 
@@ -229,12 +229,12 @@ internal static class ClassRuntime
     /// <summary>InitializeInstanceElements: the private methods, then the fields of the class F, on a new instance.</summary>
     public static void InitializeInstanceElements(JsObject instance, ScriptFunctionObject constructor)
     {
-        foreach (var method in constructor.PrivateMethods)
+        foreach (var method in constructor.PrivateMethods ?? [])
         {
             AddPrivateMethod(instance, method, constructor);
         }
 
-        foreach (var field in constructor.Fields)
+        foreach (var field in constructor.Fields ?? [])
         {
             DefineField(instance, field);
         }
@@ -427,8 +427,13 @@ internal static class ClassRuntime
         var active = (ScriptFunctionObject)callee;
         if (active.Prototype is not JsFunction { IsConstructor: true } parent)
         {
-            var parentName = active.Prototype is null ? "null" : Operations.ToString(Operations.Get(active.Prototype, "name"));
-            throw Operations.TypeError($"Super constructor {parentName} of anonymous class is not a constructor");
+            // extends null leaves Function.prototype as the class's [[Prototype]]: V8 names it null.
+            var realm = Operations.CurrentRealm!;
+            var parentName = active.Prototype is null || ReferenceEquals(active.Prototype, realm.FunctionPrototype)
+                ? "null"
+                : Operations.ToString(Operations.Get(active.Prototype, "name"));
+            var className = Operations.Get(active, "name") as string;
+            throw Operations.TypeError($"Super constructor {parentName} of {(string.IsNullOrEmpty(className) ? "anonymous class" : className)} is not a constructor");
         }
 
         return parent.Construct(arguments, (JsFunction)newTarget);

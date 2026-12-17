@@ -67,7 +67,7 @@ internal sealed partial class Realm : IScriptRealm
 
     public JsObject MakeError(string name, string message)
     {
-        var error = new JsObject(ErrorPrototypes.GetValueOrDefault(name) ?? ErrorPrototype) { Internal = "Error" };
+        var error = new JsError(ErrorPrototypes.GetValueOrDefault(name) ?? ErrorPrototype);
         error.SetHidden("message", message);
         return error;
     }
