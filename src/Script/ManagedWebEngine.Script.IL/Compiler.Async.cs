@@ -33,6 +33,7 @@ internal sealed class ResumableLowering
     private readonly HashSet<ParameterExpression> _invariant;
     private readonly HashSet<E> _hasAwait = new(ReferenceEqualityComparer.Instance);
     private readonly List<ParameterExpression> _temps = [];
+    private readonly HashSet<ParameterExpression> _spills = [];
     private readonly Stack<List<(int State, LabelTarget Label)>> _regions = new();
     private int _next = 1;
 
@@ -63,6 +64,7 @@ internal sealed class ResumableLowering
     {
         var temp = E.Variable(type, "spill");
         _temps.Add(temp);
+        _spills.Add(temp);
         return temp;
     }
 
@@ -342,7 +344,7 @@ internal sealed class ResumableLowering
     }
 
     private bool IsInvariant(E value) => value is ConstantExpression or DefaultExpression
-        || (value is ParameterExpression parameter && (_invariant.Contains(parameter) || _temps.Contains(parameter)));
+        || (value is ParameterExpression parameter && (_invariant.Contains(parameter) || _spills.Contains(parameter)));
 
     private E LowerTry(TryExpression node)
     {

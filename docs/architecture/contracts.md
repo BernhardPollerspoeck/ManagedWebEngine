@@ -3471,7 +3471,8 @@ engine has, the others BigInt, Proxy and Promise.try's wrapping), `language/stat
 `AsyncTests` (microtasks before timers, await in loops, catch and finally, rejection through await, async methods and arrows,
 an unhandled rejection reported once, 10 000 sequential awaits and 10 000 chained thens, the Promise statics). Benchmark:
 `JavaScriptBenchmarks` has the workload "10000 awaits" (an async function awaiting 10 000 times; the measurement includes
-running the queued jobs). BENCHMARK_RESULTS
+running the queued jobs). Agent container, 2 cores, short job (3 iterations), mean (median): Jint 1142 ms (1178 ms), Script.IL
+45.3 ms (52.9 ms), about 25× faster, 0.88× the allocations (22.0 MB against 25.1 MB).
 
 ### 9.103 reportError and a constructible DocumentFragment for GitHub's sign-in page (#1402)
 
