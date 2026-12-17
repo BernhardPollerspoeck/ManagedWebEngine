@@ -37,6 +37,8 @@ internal sealed class CredentialBindings
         {
             "create" => ScriptCredentialOperation.Create,
             "get" => ScriptCredentialOperation.Get,
+            "conditional-get" => ScriptCredentialOperation.ConditionalGet,
+            "cma" => ScriptCredentialOperation.IsConditionalMediationAvailable,
             _ => ScriptCredentialOperation.IsUserVerifyingPlatformAuthenticatorAvailable,
         };
         var json = TypeConverter.ToString(args[1]);
@@ -295,7 +297,12 @@ internal sealed class CredentialBindings
                 if (abort === null) resolve(false);
               });
             }
-            static isConditionalMediationAvailable() { return Promise.resolve(false); }
+            static isConditionalMediationAvailable() {
+              return new Promise((resolve) => {
+                const abort = native.request('cma', '', (error, result) => resolve(!error && result.available));
+                if (abort === null) resolve(false);
+              });
+            }
             static parseCreationOptionsFromJSON(json) {
               json = dictionary(json, 'options');
               const user = dictionary(required(json, 'user', 'options'), 'user');
@@ -343,7 +350,8 @@ internal sealed class CredentialBindings
               const signal = options.signal;
               if (signal !== undefined && signal !== null && signal.aborted) { reject(signal.reason); return; }
               if (options.publicKey === undefined) { reject(fail('NotSupportedError', 'Only public key credentials are supported.')); return; }
-              if (options.mediation === 'conditional') { reject(fail('NotSupportedError', 'Conditional mediation is not supported.')); return; }
+              const conditional = options.mediation === 'conditional';
+              if (conditional && kind !== 'get') { reject(fail('NotSupportedError', 'Conditional mediation is only supported for get.')); return; }
               let json;
               try {
                 json = kind === 'create' ? creationJson(options.publicKey) : requestJson(options.publicKey);
@@ -355,7 +363,7 @@ internal sealed class CredentialBindings
                 if (abort) abort();
                 reject(signal.reason);
               };
-              const abort = native.request(kind, json, (error, result) => {
+              const abort = native.request(conditional ? 'conditional-get' : kind, json, (error, result) => {
                 if (signal) signal.removeEventListener('abort', onAbort);
                 if (done) return;
                 done = true;

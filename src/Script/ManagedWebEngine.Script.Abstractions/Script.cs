@@ -1269,7 +1269,18 @@ public sealed record ScriptKeyStatus(byte[] KeyId, string Status);
 public enum ScriptMediaCommand : byte { Load, Play, Pause, Seek, Volume, Muted, PlaybackRate, DefaultPlaybackRate }
 
 /// <summary>The WebAuthn operation of <see cref="IScriptHost.WebAuthn"/>.</summary>
-public enum ScriptCredentialOperation { Create, Get, IsUserVerifyingPlatformAuthenticatorAvailable }
+public enum ScriptCredentialOperation
+{
+    Create,
+    Get,
+    IsUserVerifyingPlatformAuthenticatorAvailable,
+
+    /// <summary>A get with <c>mediation: 'conditional'</c> (#1427): it waits for the person's choice in a webauthn field.</summary>
+    ConditionalGet,
+
+    /// <summary><c>PublicKeyCredential.isConditionalMediationAvailable()</c> (#1427).</summary>
+    IsConditionalMediationAvailable,
+}
 
 /// <summary>
 /// A WebAuthn call of a page (#1386): the publicKey member of its options as JSON, with every BufferSource as a base64url

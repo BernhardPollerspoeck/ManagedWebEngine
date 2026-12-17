@@ -1,3 +1,4 @@
+using ManagedWebEngine.Dom;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Script;
 
@@ -6,7 +7,9 @@ namespace ManagedWebEngine.Core;
 /// <summary>
 /// WebAuthn of the page (#1386): one operation at a time asks the host (<see cref="WebAuthnRequested"/>) and waits, without
 /// blocking the engine thread, for its <see cref="WebAuthnAnswered"/>. An abort, the timeout or the end of the calling
-/// document (navigation, close) cancels it and tells the host (<see cref="WebAuthnCancelled"/>).
+/// document (navigation, close) cancels it and tells the host (<see cref="WebAuthnCancelled"/>). A conditional get (#1427)
+/// waits in a slot of its own, beside the availability requests, until the person chooses a passkey in a webauthn field; a
+/// modal create or get cancels it with AbortError, as in Chrome.
 /// </summary>
 internal sealed partial class Page
 {
@@ -14,44 +17,86 @@ internal sealed partial class Page
     private (long Id, TaskCompletionSource<WebAuthnAnswered> Answer)? _webAuthn;
     private long _lastWebAuthn;
 
+    /// <summary>The conditional get that waits (#1427): its request, the document that made it, and how to end it.</summary>
+    private sealed record ConditionalWebAuthn(long Id, string RpId, Document Document, TaskCompletionSource<WebAuthnAnswered> Answer,
+        Action<Action> End);
+
+    private ConditionalWebAuthn? _conditionalWebAuthn;
+
+    // The conditional request and field last reported with WebAuthnFieldFocused (once per request and field).
+    private (long Id, Element Field)? _reportedWebAuthnField;
+
     /// <summary>
     /// Sends the request <paramref name="create"/> makes for a new RequestId and returns the host's answer; throws
     /// NotAllowedError while another request is pending or after <paramref name="timeout"/>, and is canceled by
     /// <paramref name="abort"/>. An aborted or timed-out request frees the page at once and tells the host.
     /// </summary>
-    internal async Task<WebAuthnAnswered> RequestWebAuthnAsync(Func<long, WebAuthnRequested> create, TimeSpan timeout, CancellationToken abort)
+    /// <remarks>
+    /// <paramref name="conditional"/> (#1427): the conditional get of <paramref name="document"/> for <paramref name="conditionalRpId"/>,
+    /// in its own slot and without timeout. A modal request (<paramref name="modal"/>: create or get) ends a waiting conditional one
+    /// with AbortError first.
+    /// </remarks>
+    internal async Task<WebAuthnAnswered> RequestWebAuthnAsync(Func<long, WebAuthnRequested> create, TimeSpan timeout, CancellationToken abort,
+        bool modal = false, Document? conditional = null, string conditionalRpId = "")
     {
         var answer = new TaskCompletionSource<WebAuthnAnswered>(TaskCreationOptions.RunContinuationsAsynchronously);
         long id;
+        ConditionalWebAuthn? replaced = null;
         lock (_webAuthnLock)
         {
-            if (_webAuthn is not null)
+            if (conditional is not null ? _conditionalWebAuthn is not null || _webAuthn is not null : _webAuthn is not null)
             {
                 throw new ScriptCredentialException("NotAllowedError", "A request is already pending.");
             }
 
             id = ++_lastWebAuthn;
-            _webAuthn = (id, answer);
+            if (conditional is not null)
+            {
+                _conditionalWebAuthn = new ConditionalWebAuthn(id, conditionalRpId, conditional, answer, End);
+            }
+            else
+            {
+                _webAuthn = (id, answer);
+                if (modal)
+                {
+                    replaced = _conditionalWebAuthn;
+                }
+            }
         }
 
-        using var timer = new CancellationTokenSource(timeout);
+        replaced?.End(() => replaced.Answer.TrySetException(new ScriptCredentialException("AbortError",
+            "The conditional request was cancelled by a modal request.")));
+        using var timer = new CancellationTokenSource(conditional is null ? timeout : Timeout.InfiniteTimeSpan);
         await using var aborted = abort.Register(() => End(() => answer.TrySetCanceled(abort)));
         await using var timedOut = timer.Token.Register(() => End(() =>
             answer.TrySetException(new ScriptCredentialException("NotAllowedError", "The operation either timed out or was not allowed."))));
         Publish(create(id));
+        if (conditional is not null)
+        {
+            // A webauthn field that has the focus already is reported with the next frame.
+            _needsFrame = true;
+        }
+
         return await answer.Task;
 
-        // Called from the abort (engine thread) or the timer: frees the page and cancels the host's operation, unless answered.
+        // Called from the abort (engine thread), the timer or a modal request: frees the page and cancels the host's
+        // operation, unless answered.
         void End(Action settle)
         {
             lock (_webAuthnLock)
             {
-                if (_webAuthn?.Id != id)
+                if (_webAuthn?.Id == id)
+                {
+                    _webAuthn = null;
+                }
+                else if (_conditionalWebAuthn?.Id == id)
+                {
+                    _conditionalWebAuthn = null;
+                }
+                else
                 {
                     return;
                 }
-
-                _webAuthn = null;
             }
 
             settle();
@@ -65,15 +110,54 @@ internal sealed partial class Page
         TaskCompletionSource<WebAuthnAnswered> waiting;
         lock (_webAuthnLock)
         {
-            if (_webAuthn is not { } pending || pending.Id != answer.RequestId)
+            if (_webAuthn is { } pending && pending.Id == answer.RequestId)
+            {
+                waiting = pending.Answer;
+                _webAuthn = null;
+            }
+            else if (_conditionalWebAuthn is { } conditional && conditional.Id == answer.RequestId)
+            {
+                waiting = conditional.Answer;
+                _conditionalWebAuthn = null;
+            }
+            else
             {
                 return;
             }
-
-            waiting = pending.Answer;
-            _webAuthn = null;
         }
 
         waiting.TrySetResult(answer);
     }
+
+    /// <summary>
+    /// After a frame (#1427): while a conditional get waits, a focused field of its document with the <c>autocomplete</c> token
+    /// <c>webauthn</c> is reported to the host once (<see cref="WebAuthnFieldFocused"/>), so it can offer the passkeys there.
+    /// </summary>
+    private void ReportFocusedWebAuthnField()
+    {
+        ConditionalWebAuthn? conditional;
+        lock (_webAuthnLock)
+        {
+            conditional = _conditionalWebAuthn;
+        }
+
+        var context = _focusedContext ?? _top;
+        if (conditional is null || context.Input.Focused is not { } focused || focused.NodeDocument != conditional.Document
+            || context.Document != conditional.Document || !IsWebAuthnField(focused))
+        {
+            return;
+        }
+
+        if (_reportedWebAuthnField is { } reported && reported.Id == conditional.Id && reported.Field == focused)
+        {
+            return;
+        }
+
+        _reportedWebAuthnField = (conditional.Id, focused);
+        Publish(new WebAuthnFieldFocused(_id, conditional.Id, conditional.RpId, LoginFieldOf(context, focused, LoginFieldKind.Username)));
+    }
+
+    /// <summary>An input or textarea whose <c>autocomplete</c> has the token <c>webauthn</c> (HTML 4.10.18.7.1).</summary>
+    private static bool IsWebAuthnField(Element element) =>
+        element.IsHtml && element.LocalName is "input" or "textarea" && AutocompleteTokens(element).Contains("webauthn");
 }

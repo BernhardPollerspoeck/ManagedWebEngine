@@ -526,6 +526,36 @@ public sealed class WebViewLoginFieldFocusedEventArgs(string formId, string fram
 }
 
 /// <summary>
+/// A passkey the authenticator offers for a waiting conditional request (#1427): its credential ID and its account. Choose it
+/// with <see cref="WebViewCore.ChoosePasskeyAsync"/>.
+/// </summary>
+public sealed class WebViewPasskey(long requestId, byte[] credentialId, string userName, string displayName)
+{
+    internal long RequestId { get; } = requestId;
+
+    public byte[] CredentialId { get; } = credentialId;
+
+    public string UserName { get; } = userName;
+
+    public string DisplayName { get; } = displayName;
+}
+
+/// <summary>
+/// A field with <c>autocomplete="... webauthn"</c> got the focus while the page waits for a passkey (#1427, a conditional
+/// <c>navigator.credentials.get</c>): the host offers <see cref="Passkeys"/> at <see cref="FieldBounds"/> (view coordinates),
+/// next to its saved passwords, and calls <see cref="WebViewCore.ChoosePasskeyAsync"/> with the one the person chooses.
+/// </summary>
+public sealed class WebViewPasskeysOfferedEventArgs(string rpId, BoxRect fieldBounds, IReadOnlyList<WebViewPasskey> passkeys) : EventArgs
+{
+    /// <summary>The RP ID (the site) the passkeys belong to.</summary>
+    public string RpId { get; } = rpId;
+
+    public BoxRect FieldBounds { get; } = fieldBounds;
+
+    public IReadOnlyList<WebViewPasskey> Passkeys { get; } = passkeys;
+}
+
+/// <summary>
 /// The person submitted a login (#1392): the host may offer to save it. The values are the person's own (typed or filled by
 /// the host); keep them out of logs.
 /// </summary>
