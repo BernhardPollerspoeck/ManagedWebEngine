@@ -5,9 +5,23 @@ internal static class Runtime
 {
     private static Realm R => Operations.CurrentRealm!;
 
-    public static void DeclareGlobals(string[] lexical, string[] constants, string[] vars)
+    /// <summary>
+    /// Declares a script's (or indirect eval code's) global names; <paramref name="functions"/> are the function declarations
+    /// of eval code, checked before anything is declared; eval's var and function bindings are deletable.
+    /// </summary>
+    public static void DeclareGlobals(string[] lexical, string[] constants, string[] vars, string[] functions, bool deletable)
     {
         var realm = R;
+        foreach (var name in functions)
+        {
+            // CanDeclareGlobalFunction: a non-configurable global may only be replaced when it is a writable, enumerable data property.
+            if (realm.GlobalObject.GetOwn(name) is { } existing && (existing.Flags & PropertyFlags.Configurable) == 0
+                && (existing.IsAccessor || (existing.Flags & (PropertyFlags.Writable | PropertyFlags.Enumerable)) != (PropertyFlags.Writable | PropertyFlags.Enumerable)))
+            {
+                throw Operations.TypeError($"Cannot redefine property: {name}");
+            }
+        }
+
         foreach (var name in lexical)
         {
             if (realm.GlobalLexicals.ContainsKey(name) || realm.GlobalObject.GetOwn(name) is { } slot && (slot.Flags & PropertyFlags.Configurable) == 0)
@@ -33,18 +47,20 @@ internal static class Runtime
         {
             if (realm.GlobalObject.GetOwn(name) is null)
             {
-                realm.GlobalObject.DefineOwn(name, new PropertySlot(Undefined.Value, PropertyFlags.Writable | PropertyFlags.Enumerable));
+                realm.GlobalObject.DefineOwn(name, new PropertySlot(Undefined.Value,
+                    PropertyFlags.Writable | PropertyFlags.Enumerable | (deletable ? PropertyFlags.Configurable : PropertyFlags.None)));
             }
         }
     }
 
-    public static void DeclareGlobalFunction(string name, object function)
+    public static void DeclareGlobalFunction(string name, object function, bool deletable)
     {
         var global = R.GlobalObject;
         var existing = global.GetOwn(name);
         if (existing is null || (existing.Flags & PropertyFlags.Configurable) != 0)
         {
-            global.DefineOwn(name, new PropertySlot(function, PropertyFlags.Writable | PropertyFlags.Enumerable));
+            global.DefineOwn(name, new PropertySlot(function,
+                PropertyFlags.Writable | PropertyFlags.Enumerable | (deletable ? PropertyFlags.Configurable : PropertyFlags.None)));
         }
         else
         {

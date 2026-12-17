@@ -182,6 +182,7 @@ public sealed class ClassTests
             """);
         Assert.Equal("5 7 function anonymous(a,b ) { return a + b; } 42 true true fn anonymous", output);
         Assert.Equal("SyntaxError", Fail("Function('}, function () {');").Name);
+        Assert.Equal("SyntaxError", Fail("try { new Function('function* g() {}'); } catch (e) { throw e; }").Name);
     }
 
     [Fact]
@@ -195,6 +196,12 @@ public sealed class ClassTests
             """);
         Assert.Equal("3 1 undefined 1 5 1 undefined", output);
         Assert.Equal("SyntaxError", Fail("(0, eval)('super.x');").Name);
+        // Function declarations are checked before any is made; eval's globals can be deleted.
+        Assert.Equal("1 undefined true", Run("""
+            var made; try { (0, eval)('function before() {} function NaN() {}'); } catch (e) { made = e instanceof TypeError ? 1 : 0; }
+            (0, eval)('var deletable = 1;');
+            console.log(made, typeof before, delete globalThis.deletable);
+            """).Split('\n')[^1]);
     }
 
     [Theory]

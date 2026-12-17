@@ -33,7 +33,18 @@ internal sealed partial class Realm
             throw new JsThrow(MakeError("SyntaxError", "A generator or async function is not supported yet"));
         }
 
-        var function = new ScriptFunctionObject(this, Compiler.DynamicFunction(node, text), null);
+        // Compiled now, not on the first call: syntax the engine does not have yet is a SyntaxError of the constructor.
+        var template = Compiler.DynamicFunction(node, text);
+        try
+        {
+            _ = template.Code;
+        }
+        catch (NotSupportedSyntaxException notSupported)
+        {
+            throw new JsThrow(MakeError("SyntaxError", notSupported.Message));
+        }
+
+        var function = new ScriptFunctionObject(this, template, null);
         if (newTarget is not null)
         {
             function.Prototype = PrototypeFrom(newTarget, FunctionPrototype);

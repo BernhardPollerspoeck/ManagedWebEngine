@@ -137,13 +137,15 @@ internal sealed partial class Compiler
             body.Add(E.Assign(E.ArrayAccess(E.Field(env, SlotsField), E.Constant(index)), E.Constant(isLexical ? Hole.Value : Undefined.Value, typeof(object))));
         }
 
+        var functionNames = eval && !localVars ? program.Body.OfType<FunctionDeclaration>().Select(f => f.Id!.Name).ToArray() : [];
         body.Add(E.Call(Rt(nameof(Runtime.DeclareGlobals)), E.Constant(eval ? [] : lexical), E.Constant(eval ? [] : constants),
-            E.Constant(localVars ? [] : vars)));
+            E.Constant(localVars ? [] : vars), E.Constant(functionNames), E.Constant(eval)));
         foreach (var function in program.Body.OfType<FunctionDeclaration>())
         {
             body.Add(localVars
                 ? compiler.Assign(scope, function.Id!.Name, compiler.MakeFunction(function, function.Id.Name))
-                : E.Call(Rt(nameof(Runtime.DeclareGlobalFunction)), E.Constant(function.Id!.Name), compiler.MakeFunction(function, function.Id.Name)));
+                : E.Call(Rt(nameof(Runtime.DeclareGlobalFunction)), E.Constant(function.Id!.Name), compiler.MakeFunction(function, function.Id.Name),
+                    E.Constant(eval)));
         }
 
         // The completion value of eval code: the value of its last top-level expression statement (nested statements'

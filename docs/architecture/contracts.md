@@ -3314,10 +3314,10 @@ Boolean basics; Math basics; parseInt, parseFloat, isNaN, isFinite), console, ti
 
 test262: `tests/ManagedWebEngine.Conformance.Test262 --engine il` runs the same runner against the own engine with its own
 skip list (`FeatureSkipList.OwnEngine`: the contract's own limits as for Jint, and the features the skeleton does not have) and
-its own baseline `baseline-il.txt`: **11919 of 20094** passed (59.3 %), 27482 skipped by feature, 121 Atomics/agent, 2.2 min on
-2 cores (with classes, #1407; the skeleton alone: 9410 of 17556, 53.6 %); `tests/run-autotest.sh --test262` runs it after the Jint run and the parser run (section "test262 (own engine)" in
+its own baseline `baseline-il.txt`: **12276 of 20094** passed (61.1 %), 27482 skipped by feature, 121 Atomics/agent, 2.4 min on
+2 cores (with classes, the Function constructor and indirect eval, #1407; the skeleton alone: 9410 of 17556, 53.6 %); `tests/run-autotest.sh --test262` runs it after the Jint run and the parser run (section "test262 (own engine)" in
 report.md). Jint's run, list and baseline are unchanged (`--engine jint` is the default). The most frequent failures name the
-next steps: built-ins not there yet (Date, Promise, ArrayBuffer, RegExp, JSON, Map, the Function constructor), regular
+next steps: built-ins not there yet (Date, Promise, ArrayBuffer, RegExp, JSON, Map), regular
 expression literals, harness helpers calling methods the skeleton lacks, and `return` out of a `finally` block. The runner
 names a test that runs longer than a minute on stderr (the first full run found a prototype cycle that made a lookup loop
 forever; `Object.setPrototypeOf` now refuses cycles).
@@ -3325,20 +3325,26 @@ forever; `Object.setPrototypeOf` now refuses cycles).
 Classes (#1407, `Compiler.Classes.cs`, `ClassRuntime.cs`, `ClassTests`): declarations and expressions, constructors, methods,
 getters and setters, static members, computed keys, public and private instance and static fields, private methods and
 accessors, `#x in obj`, static blocks, `extends` (also `null` and the built-in constructors, which take their prototype from
-new.target, so `class X extends Array` keeps a tracking `length` and `extends Error` an `[[ErrorData]]`), `super(...)`,
-`super.x` (also in object literal methods through their [[HomeObject]]), `new.target`, the class TDZ, the this TDZ of derived
-constructors and `Function.prototype.toString` with the source text of classes, methods and functions. A class body is a scope
-of its own: the inner class binding and one slot per private name, which holds a fresh Private Name each time the class is
-evaluated; private elements live in a dictionary per object ([[PrivateElements]]), brand checks throw Chrome's TypeErrors
-("Cannot read private member #x from an object whose class did not declare it"). Every non-arrow function keeps itself and
-new.target in two slots of its scope, so arrows find [[HomeObject]], the class for `super(...)` and new.target lexically. Error
-objects get an own `stack` (the name and message, then one `at <anonymous>` line: there are no stack frames yet). Not yet:
-generator and async methods (they fail with "... is not supported yet"), the Function constructor (so `extends Function` cannot
-construct), decorators. test262 of the class features (`class`, `class-fields-*`, `class-methods-private`, `class-static-*`,
-`super`, `new.target`): 2095 of 2538 run pass (82.5 %), 3158 more are skipped for features on the list (generators, async
-iteration, destructuring, Symbol.iterator); of the 443 failures 438 need what other tickets bring (direct and indirect
-`eval` 242, generators 96, async functions 46, Symbol, Promise, Proxy, Reflect, destructuring, spread, `__lookupGetter__`), the
-other five are four Unicode 17 identifier tests of the parser and one test that needs Proxy.
+new.target, so `class X extends Array` keeps a tracking `length`, `extends Error` an `[[ErrorData]]` and `extends Function`
+makes functions), `super(...)`, `super.x` (also in object literal methods through their [[HomeObject]]), `new.target`, the
+class TDZ, the this TDZ of derived constructors and `Function.prototype.toString` with the source text of classes, methods
+(without `static`) and functions. A class body is a scope of its own: the inner class binding and one slot per private name,
+which holds a fresh Private Name each time the class is evaluated; private elements live in a dictionary per object
+([[PrivateElements]]), brand checks throw Chrome's TypeErrors ("Cannot read private member #x from an object whose class did
+not declare it"). Every non-arrow function keeps itself and new.target in two slots of its scope, so arrows find
+[[HomeObject]], the class for `super(...)` and new.target lexically. Error objects have V8's own `stack`, made when it is first
+read (so a subclass can set `name` after `super(...)`): the name and message, then one `at <anonymous>` line, as there are no
+stack frames yet. For the class tests that build code from strings, the ticket also brings the Function constructor
+(`Realm.Function.cs`; compiled at once, so syntax the engine lacks is its SyntaxError) and the global `eval` called indirectly
+(PerformEval with direct false: global var and function declarations, deletable and checked first; let, const and class in
+their own scope; strict eval code entirely in its own scope; the completion value of the last top-level expression
+statement). A direct `eval(...)` still fails with "eval is not supported yet". Not yet: generator and async methods (they fail
+with "... is not supported yet"), decorators. test262 of the class features (`class`, `class-fields-*`,
+`class-methods-private`, `class-static-*`, `super`, `new.target`): **2195 of 2538** run pass (86.5 %), 3158 more are skipped
+for features on the list (generators, async iteration, destructuring, Symbol.iterator). The 343 failures, grouped: direct
+`eval` 141, generator methods 96, async methods 46, Symbol 14, Promise 11, destructuring 7, Proxy 6, spread 4, Reflect 4,
+`__lookupGetter__`/`__lookupSetter__` 4, Unicode 17 identifiers of the parser 4, modules 2, regular expression literals 2,
+tagged templates 1, `for-of` 1: none of them a class construct of this ticket.
 
 Benchmark (`JavaScriptBenchmarks` in `tests/ManagedWebEngine.Benchmarks`, `tests/run-benchmarks.sh artifacts/benchmarks --filter
 '*JavaScriptBenchmarks*'`): the same scripts on Jint and on Script.IL, each workload a function called through
