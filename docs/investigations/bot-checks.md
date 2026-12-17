@@ -88,7 +88,7 @@ Causes: **missing feature** (`<noscript>`): the engine shows the page's `<noscri
 never shows (see Google below for the proof). **Iframe problem**: the challenge's widget is Turnstile, which needs the shadow
 root iframe above. **Unknown**: only 34 ms of script ran and no request of the challenge platform left the engine (Chromium
 made several), with no script error; why the orchestration script stops is not visible from the errors. The CSP refusals of
-`data:` SVG images do not show in Chromium; whether the engine's CSP check is wrong there is unknown. TLS fingerprint and
+`data:` SVG images are no CSP bug: see follow-up 7 (the engine's check is right; its cause is the `<noscript>` parse). TLS fingerprint and
 user agent cannot be judged while the challenge does not run.
 
 ### reCAPTCHA v2 demo
@@ -210,9 +210,19 @@ the engine.
 6. **Script memory and long tasks on Google's full sign-in flow** (P3, Script.Jint and Layout): the memory limit stops
    `boq-identity` under the Firefox identity, and one style and layout task takes 7.5 s. Expected effect: Google's full flow
    loads with the Firefox mask.
-7. **CSP check of `data:` images on the Cloudflare challenge page** (P3, Security): the engine refuses `data:image/svg+xml`
-   images that Chromium loads on the same page; check the engine's `img-src` matching against Cloudflare's policy. Expected
-   effect: no wrong CSP errors on challenge pages.
+7. **CSP check of `data:` images on the Cloudflare challenge page** (P3, Security; #1404, **done: the engine is right**):
+   the page's policy (header and `<meta>` alike) is `default-src 'none'; … style-src 'unsafe-inline'; img-src 'self'
+   https://challenges.cloudflare.com; …`: it allows no `data:` image (CSP 3, "does url match source list": `'self'` and host
+   sources never match `data:`, only a `data:` scheme source or `*`-free `default-src data:` would). The only `data:` image of
+   the page is the CSS `background-image: url("data:image/svg+xml;base64,…")` of `#challenge-error-text`, an element that
+   exists only inside `<noscript>`. Playwright's Chromium on a local page with the same policy and style refuses the image too
+   when the element is in the DOM (console: "Loading the image 'data:image/svg+xml;base64,…' violates the following Content
+   Security Policy directive: \"img-src 'self' https://challenges.cloudflare.com\""), and does not load or log anything when
+   the element sits inside `<noscript>`, because with scripting on `<noscript>` is raw text and no element matches the rule. So
+   the difference is follow-up 1 (the engine builds the `<noscript>` content as elements), not the CSP check; with follow-up 1
+   the engine's refusals disappear. A unit test (`The_cloudflare_challenge_policy_refuses_a_data_image_as_Chromium_does`)
+   pins the matching. (Only the console wording differs: Chromium says "Loading the image … violates", the engine "Refused
+   to load the image …"; out of scope.)
 8. **`innerText`** (P3, Script.Jint bindings): the page texts the tool reads in the engine include the contents of
    `<script>` elements, so `innerText` behaves like `textContent`. Expected effect: scripts and tools that read visible text
    (and this report's evidence) see what Chromium sees.
