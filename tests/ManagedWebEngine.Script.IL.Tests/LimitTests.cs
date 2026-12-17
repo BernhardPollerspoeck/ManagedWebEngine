@@ -18,6 +18,8 @@ public sealed class LimitTests
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5));
         // A catch in the script cannot swallow the limit.
         Assert.Equal(ScriptErrorKind.Limit, realm.Evaluate(new ScriptSource("try { while (true) {} } catch (e) {}", "catch.js")).Error?.Kind);
+        // Nor can a jump out of a finally block, which drops a pending JavaScript exception.
+        Assert.Equal(ScriptErrorKind.Limit, realm.Evaluate(new ScriptSource("function f() { try { while (true) {} } finally { return 1; } } f();", "finally.js")).Error?.Kind);
         Assert.True(realm.Evaluate(new ScriptSource("console.log('still usable');", "next.js")).Succeeded);
         Assert.Equal("still usable", _host.Lines.Single());
     }
