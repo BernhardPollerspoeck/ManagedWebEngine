@@ -231,6 +231,11 @@ for path in "${changed_files[@]}"; do
     tests/data/acid/*) run_acid2=1 ;;
     tests/data/wpt/resources/* | tests/data/wpt/common/* | tests/data/wpt/fonts/* | tests/data/wpt/images/* | \
       tests/data/wpt/media/*) prefix=dom/events/ ;;
+    # The editing/ pages (#1421) run each variant's cases in one script until the engine's script time limit stops it:
+    # their 95 variants take about six minutes on two cores, more than a run has left after build and tests, so a changed
+    # path there runs nothing here. They run in the nightly run of every testharness.js page (--wpt-testharness-all),
+    # which holds their baseline.
+    tests/data/wpt/editing/*) ;;
     tests/data/wpt/*/*)
       IFS=/ read -ra parts <<< "${path#tests/data/wpt/}"
       for part in "${parts[@]:0:${#parts[@]}-1}"; do
