@@ -76,6 +76,7 @@ internal sealed class MainWindow : Window
     private readonly ScriptDialog _scriptDialog = new();
     private readonly AuthDialog _authDialog = new();
     private readonly SecurityKeyDialog _securityKeyDialog = new();
+    private readonly PasskeyList _passkeys;
 
     /// <summary>The toolbar's height above the page, added to a popup's requested height.</summary>
     private const double ToolbarHeight = 48;
@@ -238,7 +239,9 @@ internal sealed class MainWindow : Window
         content.Children.AddRange([toolbar, _findBar, _loading, _errorBar, _noticeBar, _loginBar, _splitBar, _downloadBar, _pageArea]);
         // The script dialogs (#1271) lie over the whole window, so nothing else can be used while the page waits.
         var layers = new Grid();
-        layers.Children.AddRange([content, _scriptDialog, _authDialog, _securityKeyDialog]);
+        // The passkey list (#1427) lies under the field of the page, over the page but below the dialogs.
+        _passkeys = new PasskeyList(_view);
+        layers.Children.AddRange([content, _passkeys, _scriptDialog, _authDialog, _securityKeyDialog]);
         Content = layers;
 
         // The tab and the split view's test side are pages of one engine, so they share its cookies.
@@ -651,6 +654,8 @@ internal sealed class MainWindow : Window
     internal AuthDialog AuthDialog => _authDialog;
 
     internal SecurityKeyDialog SecurityKeyDialog => _securityKeyDialog;
+
+    internal PasskeyList Passkeys => _passkeys;
 
     /// <summary>F12: docks the inspector below the page (a third of the window, resizable) or closes it.</summary>
     /// <summary>The find bar (#1297) is open.</summary>

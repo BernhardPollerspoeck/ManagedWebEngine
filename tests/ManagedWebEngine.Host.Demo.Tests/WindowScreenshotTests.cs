@@ -816,6 +816,55 @@ public sealed class WindowScreenshotTests
     }
 
     [Fact]
+    public async Task A_waiting_conditional_passkey_request_shows_the_passkey_list_under_the_focused_field_and_signs_in_with_the_choice()
+    {
+        // #1427: the page waits for a passkey (mediation 'conditional'); the person clicks its webauthn field, so the demo lists
+        // the site's passkeys under it. The software authenticator stands in for the platform's; localhost is a secure context.
+        const string page = """
+            <!DOCTYPE html><title>Anmelden</title><body style="font:16px sans-serif"><h1>Mit Passkey anmelden</h1>
+            <input id="user" autocomplete="username webauthn" placeholder="E-Mail oder Passkey" style="position:absolute;left:40px;top:120px;width:260px;height:28px">
+            <script>
+            navigator.credentials.get({ mediation: 'conditional', publicKey: { challenge: new Uint8Array([1, 2, 3]) } })
+              .then((c) => { document.title = 'Angemeldet'; }, (e) => { document.title = e.name; });
+            </script>
+            """;
+        await using var server = LocalHttpServer.Respond(_ => LocalHttpServer.Response("HTTP/1.1 200 OK", page, ("Content-Type", "text/html; charset=utf-8")));
+        var authenticator = new ManagedWebEngine.TestDoubles.SoftwareAuthenticator { ListsCredentials = true };
+        await authenticator.MakeCredentialAsync(new ManagedWebEngine.Auth.MakeCredentialRequest(new ManagedWebEngine.Auth.RelyingParty("localhost", "Demo"),
+            new ManagedWebEngine.Auth.UserEntity([1, 2], "anna@example.com", "Anna Muster"), new byte[32], [-7], [],
+            new ManagedWebEngine.Auth.AuthenticatorSelection(ManagedWebEngine.Auth.ResidentKeyRequirement.Required,
+                ManagedWebEngine.Auth.UserVerificationRequirement.Preferred, null),
+            ManagedWebEngine.Auth.AttestationPreference.None, TimeSpan.FromMinutes(1)), TestContext.Current.CancellationToken);
+
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var url = server.Url("/").Replace("127.0.0.1", "localhost", StringComparison.Ordinal);
+            var window = new MainWindow(connection, url) { Width = 900, Height = 600 };
+            var view = window.WebView;
+            view.Core.Authenticator = authenticator;
+            window.Show();
+            RunUntil(window, () => view.Title == "Anmelden" && !view.IsLoading);
+            view.Core.SendPointer(new WebViewPointerInput(PointerAction.Down, 60, 134, MouseButton.Left, MouseButtons.Left, Modifiers.None, 1000));
+            view.Core.SendPointer(new WebViewPointerInput(PointerAction.Up, 60, 134, MouseButton.Left, MouseButtons.None, Modifiers.None, 1050));
+            RunUntil(window, () => window.Passkeys.Shown.Count == 1);
+            var file = Save(window, "passkey-list.png");
+            var shown = window.Passkeys.Shown[0];
+            _ = window.Passkeys.ChooseAsync(shown);
+            RunUntil(window, () => view.Title == "Angemeldet");
+            var visible = window.Passkeys.IsVisible;
+            window.Close();
+            return (File: file, Shown: (shown.UserName, shown.DisplayName), Visible: visible, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.True(new FileInfo(result.File).Length > 0);
+        Assert.Equal(("anna@example.com", "Anna Muster"), result.Shown);
+        Assert.False(result.Visible);
+    }
+
+    [Fact]
     public async Task A_submitted_login_is_offered_for_the_session_and_fills_the_form_after_a_reload()
     {
         // #1392: the demo's test of the password manager hooks. The page goes to #gefuellt once its password field was filled.
