@@ -1960,9 +1960,10 @@ internal sealed class StreamsBindings
               port.close();
             };
             const pull = () => { port.postMessage({ type: 'pull', value: undefined }); return resolved(undefined); };
+            // The spec closes the port right after the last message; here the receiving end closes it once that message
+            // arrived, since closing one end of a channel drops what is still on its way to the other.
             const cancel = (reason) => {
               try { packAndPostMessageHandlingError(port, 'error', reason); } catch (e) { port.close(); return rejected(e); }
-              port.close();
               return resolved(undefined);
             };
             stream = createReadableStream(() => undefined, pull, cancel, 0);
@@ -1994,10 +1995,10 @@ internal sealed class StreamsBindings
                 try { packAndPostMessageHandlingError(port, 'chunk', chunk); } catch (e) { port.close(); throw e; }
               });
             };
-            const close = () => { port.postMessage({ type: 'close', value: undefined }); port.close(); return resolved(undefined); };
+            // The receiving end closes the port once the last message arrived (see the readable side).
+            const close = () => { port.postMessage({ type: 'close', value: undefined }); return resolved(undefined); };
             const abort = (reason) => {
               try { packAndPostMessageHandlingError(port, 'error', reason); } catch (e) { port.close(); return rejected(e); }
-              port.close();
               return resolved(undefined);
             };
             stream = createWritableStream(() => undefined, write, close, abort, 1, () => 1);

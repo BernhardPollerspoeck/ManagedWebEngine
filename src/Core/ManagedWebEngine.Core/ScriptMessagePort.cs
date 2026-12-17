@@ -97,17 +97,8 @@ internal sealed class ScriptMessagePort : IScriptMessagePort
             partner = _partner;
         }
 
-        // Disentangled (HTML: closing a port disentangles both): the other end sends nothing any more, but the messages
-        // posted to it before still arrive.
-        partner?.Disentangle();
-    }
-
-    private void Disentangle()
-    {
-        lock (_lock)
-        {
-            _partner = null;
-        }
+        // Disentangled: the other end neither sends nor receives any more either (HTML: closing a port disentangles both).
+        partner?.Close();
     }
 
     private void Enqueue(StructuredData message)
