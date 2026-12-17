@@ -154,6 +154,9 @@ public sealed class SiteIsolationTests
         // The frame's box starts at (20, 20) and is 300×100: green inside, the page's blue around it.
         await reader.UntilAsync(_ => reader.Color(CrossSite, 25, 25) == Green && reader.Color(CrossSite, 315, 115) == Green
             && reader.Color(CrossSite, 10, 10) == Blue && reader.Color(CrossSite, 325, 125) == Blue);
+        var folder = Path.Combine(ScreenshotFolder(), "site-isolation");
+        Directory.CreateDirectory(folder);
+        await File.WriteAllBytesAsync(Path.Combine(folder, "shadow-root-frame.png"), reader.Png(CrossSite), timeout.Token);
 
         await manager.SendAsync(new PointerInput(CrossSite, PointerAction.Down, 30, 30, MouseButton.Left, MouseButtons.Left, Modifiers.None, 1), timeout.Token);
         await manager.SendAsync(new PointerInput(CrossSite, PointerAction.Up, 30, 30, MouseButton.Left, MouseButtons.None, Modifiers.None, 2), timeout.Token);
