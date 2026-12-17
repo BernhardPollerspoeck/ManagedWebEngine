@@ -3432,6 +3432,24 @@ for features on the list (generators, async iteration, destructuring, Symbol.ite
 `__lookupGetter__`/`__lookupSetter__` 4, Unicode 17 identifiers of the parser 4, modules 2, regular expression literals 2,
 tagged templates 1, `for-of` 1: none of them a class construct of this ticket.
 
+Proxy and Reflect (#1415, `JsProxy.cs`, `Builtins/ProxyBuiltins.cs`, `Builtins/ReflectBuiltins.cs`, `ProxyTests`): the Proxy
+constructor (only with `new`, no `prototype` property) with all 13 traps and their invariant checks (ECMA-262 10.5, V8's
+TypeError texts "'get' on proxy: ..."), `Proxy.revocable`, callable proxies (a function target: `typeof` gives "function") and
+constructible ones (a constructor target), and every function of `Reflect`. The traps sit behind the internal methods of the
+object model row above, so the language and the built-ins observe them as the spec says: property access, `in`, `delete`,
+`instanceof`, `with`, for-in (ownKeys, getOwnPropertyDescriptor per key, getPrototypeOf; a proxy is asked once per key, as
+EnumerateObjectProperties does), spread and rest (CopyDataProperties), Object's functions (keys, entries, assign,
+defineProperty, freeze, seal, getPrototypeOf, ...), JSON.parse's reviver and JSON.stringify, `Array.isArray`, `concat`, `flat`
+and Object.prototype.toString (IsArray sees through a proxy). Object.prototype is an immutable prototype exotic object. test262
+(`--engine il`) with `Proxy`, `Reflect`, `Reflect.construct`, `Reflect.set` and `Reflect.setPrototypeOf` off the skip list:
+`built-ins/Proxy` **265 of 271** (97.8 %; the 6 failures need regular expression literals or modules), `built-ins/Reflect`
+**153 of 153**; the whole run **21772 of 25209** (86.4 %, 22367 skipped by feature, 3.2 min on 2 cores), main before the
+ticket 20974 of 24346, and no test that passed on main fails (compared test by test). The benchmark below, alternating main
+and the ticket with 20 iterations twice each: every workload of the own engine within the run-to-run spread of main (array
+sum 1.18 to 1.26 ms against 1.32 to 2.17 ms, fib(20) 2.68 to 2.98 ms against 2.99 to 3.14 ms, property loop 2.09 to 2.11 ms
+against 2.03 to 2.50 ms, string concatenation 2.02 to 2.29 ms against 2.63 to 3.06 ms); the fast paths check one `IsProxy`
+field per prototype step and keep the non-virtual own-property lookup.
+
 Benchmark (`JavaScriptBenchmarks` in `tests/ManagedWebEngine.Benchmarks`, `tests/run-benchmarks.sh artifacts/benchmarks --filter
 '*JavaScriptBenchmarks*'`): the same scripts on Jint and on Script.IL, each workload a function called through
 `IScriptRealm.Invoke` after a first call (parsing and compiling are not measured). Agent container, 2 cores, short job
