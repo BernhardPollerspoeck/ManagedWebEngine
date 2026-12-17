@@ -65,6 +65,27 @@ public sealed class CollectionsBinaryBigIntTests
     }
 
     [Fact]
+    public void IteratingALongLivedMapOftenKeepsItsIteratorListSmall()
+    {
+        Assert.Equal("60000", Run("""
+            var map = new Map([[1, 1], [2, 2], [3, 3]]);
+            var set = new Set([1, 2]);
+            var sum = 0;
+            for (var i = 0; i < 5000; i++) {
+              for (var [, value] of map) sum += value;
+              map.forEach(function (value) { sum += value; });
+              set.intersection(new Set([2]));
+              set.isSubsetOf(set);
+            }
+            console.log(sum);
+            """));
+        var global = ((Realm)_realm).GlobalObject;
+        // Finished iterators and cursors leave the list on the next pruning; only the live ones would stay.
+        Assert.True(((JsCollection)global.GetOwn("map")!.Value).Table.TrackedIterators <= 32);
+        Assert.True(((JsCollection)global.GetOwn("set")!.Value).Table.TrackedIterators <= 32);
+    }
+
+    [Fact]
     public void WeakMapEntriesGoWithTheirKeyAfterGarbageCollection()
     {
         Run("""

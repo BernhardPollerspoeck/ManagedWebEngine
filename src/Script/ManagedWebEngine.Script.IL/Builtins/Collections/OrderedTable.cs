@@ -17,6 +17,9 @@ internal sealed class OrderedTable
     private readonly List<WeakReference<CollectionIterator>> _iterators = [];
     private int _holes;
 
+    /// <summary>The tracked iterators' count at which <see cref="Track"/> next drops the dead and finished ones.</summary>
+    private int _pruneAt = 16;
+
     public List<object> Keys { get; } = [];
 
     public List<object> Values { get; } = [];
@@ -87,7 +90,26 @@ internal sealed class OrderedTable
         Compact();
     }
 
-    public void Track(CollectionIterator iterator) => _iterators.Add(new WeakReference<CollectionIterator>(iterator));
+    /// <summary>The iterators whose index a compaction moves (internal for the tests).</summary>
+    internal int TrackedIterators => _iterators.Count;
+
+    /// <summary>
+    /// Tracks a new iterator. Collected and finished iterators are dropped whenever the list reached twice its size after
+    /// the last pruning, so a table that is iterated often but seldom compacted keeps the list as small as its live iterators.
+    /// </summary>
+    public void Track(CollectionIterator iterator)
+    {
+        if (_iterators.Count >= _pruneAt)
+        {
+            Prune();
+            _pruneAt = Math.Max(16, _iterators.Count * 2);
+        }
+
+        _iterators.Add(new WeakReference<CollectionIterator>(iterator));
+    }
+
+    private void Prune() =>
+        _iterators.RemoveAll(reference => !reference.TryGetTarget(out var iterator) || !ReferenceEquals(iterator.Table, this));
 
     private void Compact()
     {
@@ -107,7 +129,7 @@ internal sealed class OrderedTable
         }
 
         newIndex[Keys.Count] = live;
-        _iterators.RemoveAll(reference => !reference.TryGetTarget(out _));
+        Prune();
         foreach (var reference in _iterators)
         {
             if (reference.TryGetTarget(out var iterator) && iterator.Table is not null)
