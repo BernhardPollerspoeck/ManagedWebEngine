@@ -183,6 +183,12 @@ internal sealed partial class ScriptRunner
         return text;
     }
 
+    string IScriptHost.GetInnerText(Element element)
+    {
+        UpdateLayout();
+        return element.NodeDocument == _document ? RenderedText.Of(element) : element.TextContent ?? string.Empty;
+    }
+
     IReadOnlyList<Rect> IScriptHost.GetRangeTextRects(Dom.Range range)
     {
         UpdateLayout();

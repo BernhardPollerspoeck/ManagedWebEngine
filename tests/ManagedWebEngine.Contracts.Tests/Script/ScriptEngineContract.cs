@@ -1482,6 +1482,41 @@ public abstract class ScriptEngineContract
             host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
     }
 
+    [Fact]
+    public void Inner_text_reads_through_the_host_and_its_setters_put_text_nodes_and_br_in_place()
+    {
+        // #1403: the getters ask IScriptHost.GetInnerText; the setters follow HTML's "set the inner text" and "set the
+        // outer text" steps (LF, CR and CR LF each one <br>, null as the empty string, neighbouring text nodes merged).
+        using var realm = CreateDomRealm(out var host);
+        var result = realm.Evaluate(new ScriptSource("""
+            const box = document.createElement('div');
+            box.setAttribute('data-rendered', 'as rendered');
+            box.textContent = 'raw';
+            document.body.appendChild(box);
+            console.log(box.innerText, box.outerText, document.body.innerText);
+            // The host's serializer is a stand-in: the children are described here instead of innerHTML.
+            const children = () => Array.from(box.childNodes, n => n.nodeType === 3 ? JSON.stringify(n.data) : n.localName).join(',');
+            box.innerText = 'a\nb\r\nc\rd';
+            console.log(children());
+            box.innerText = null;
+            console.log(box.childNodes.length);
+            box.textContent = 'x';
+            box.appendChild(document.createElement('span'));
+            box.appendChild(document.createTextNode('y'));
+            box.childNodes[1].outerText = 'one\ntwo';
+            console.log(children());
+            box.textContent = '';
+            box.appendChild(document.createElement('b')).outerText = '';
+            console.log(children());
+            try { document.createElement('span').outerText = 'x'; } catch (e) { console.log(e.name); }
+            """, Url));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal(["as rendered as rendered raw", "\"a\",br,\"b\",br,\"c\",br,\"d\"", "0", "\"xone\",br,\"twoy\"", "\"\"",
+            "NoModificationAllowedError"], host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
+        Assert.Equal(["div", "div", "body"], host.InnerTextReads.Select(element => element.LocalName));
+    }
+
     private readonly Dictionary<IScriptRealm, RecordingHost> _hosts = [];
 
     private ScriptCallback Microtask(IScriptRealm realm) => Assert.Single(_hosts[realm].Microtasks);
@@ -1868,6 +1903,16 @@ public abstract class ScriptEngineContract
         {
             Window.Add($"point {x} {y}");
             return Document?.Body;
+        }
+
+        /// <summary>The elements whose innerText or outerText scripts read (#1403).</summary>
+        public List<Element> InnerTextReads { get; } = [];
+
+        /// <summary>The rendered text of an element with a data-rendered attribute is its value; others give their text content.</summary>
+        public string GetInnerText(Element element)
+        {
+            InnerTextReads.Add(element);
+            return element.GetAttribute("data-rendered") ?? element.TextContent ?? string.Empty;
         }
 
         public ElementLayout? GetElementLayout(Element element) => element.HasAttribute("data-nobox") ? null :

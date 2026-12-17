@@ -190,8 +190,12 @@ internal static class EngineRunner
     {
         private enum Phase { Loading, Settling, Evidence, WaitingForFrame, FullPage }
 
-        /// <summary>The longest wait for the page's evidence and figures; a hung engine thread answers neither.</summary>
-        private static readonly TimeSpan EvidenceLimit = TimeSpan.FromSeconds(5);
+        /// <summary>
+        /// The longest wait for the page's evidence and figures; a hung engine thread answers neither. The evidence reads
+        /// innerText, which lays the page out first (#1403); a page that is still loading answers in about 1.5 s on an idle
+        /// machine and took over 5 s while the other test projects ran beside it, so the limit leaves room for that.
+        /// </summary>
+        private static readonly TimeSpan EvidenceLimit = TimeSpan.FromSeconds(10);
 
         /// <summary>How many of the longest tasks are reported.</summary>
         private const int LongestTasks = 5;
