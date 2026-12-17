@@ -1,7 +1,7 @@
 namespace ManagedWebEngine.Script.IL;
 
 /// <summary>The helpers of the compiled code that need the realm: globals, function objects, literals, limits.</summary>
-internal static class Runtime
+internal static partial class Runtime
 {
     private static Realm R => Operations.CurrentRealm!;
 
@@ -116,7 +116,7 @@ internal static class Runtime
 
     public static Env CopyEnv(Env env)
     {
-        var copy = new Env(env.Parent, env.Slots.Length);
+        var copy = new Env(env.Parent, env.Slots.Length, env.Scope);
         Array.Copy(env.Slots, copy.Slots, env.Slots.Length);
         return copy;
     }

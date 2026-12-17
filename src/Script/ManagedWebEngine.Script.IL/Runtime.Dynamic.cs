@@ -1,0 +1,229 @@
+namespace ManagedWebEngine.Script.IL;
+
+/// <summary>The run-time side of the dynamic mode: names looked up in the environments, with objects, eval's declarations.</summary>
+internal static partial class Runtime
+{
+    private const int OnWithObject = -2;
+    private const int InExtra = -1;
+
+    public static JsObject WithObject(object value) =>
+        value is null or Undefined ? throw Operations.TypeError("Cannot convert undefined or null to object") : Operations.ToObject(value);
+
+    public static Env WithEnv(Env? parent, JsObject target, CompileScope scope) => new(parent, 0, scope) { With = target };
+
+    /// <summary>The environment that holds a name: a with object that has it, a slot of that name, or a var of an eval.</summary>
+    private static Env? Find(Env? env, string name, out int index)
+    {
+        for (var e = env; e is not null; e = e.Parent)
+        {
+            if (e.With is { } target)
+            {
+                if (Operations.Find(target, name) is not null)
+                {
+                    index = OnWithObject;
+                    return e;
+                }
+
+                continue;
+            }
+
+            if (e.Scope is { } scope && scope.Names.TryGetValue(name, out var entry) && entry.Index < e.Slots.Length)
+            {
+                index = entry.Index;
+                return e;
+            }
+
+            if (e.Extra is { } extra && extra.ContainsKey(name))
+            {
+                index = InExtra;
+                return e;
+            }
+        }
+
+        index = 0;
+        return null;
+    }
+
+    public static object LookupGet(Env? env, string name)
+    {
+        var e = Find(env, name, out var index);
+        return e is null ? GetGlobal(name)
+            : index == OnWithObject ? Operations.Get(e.With!, name)
+            : index == InExtra ? e.Extra![name]
+            : CheckInitialized(e.Slots[index], name);
+    }
+
+    public static object LookupSet(Env? env, string name, object value, bool strict)
+    {
+        var e = Find(env, name, out var index);
+        if (e is null)
+        {
+            return SetGlobal(name, value, strict);
+        }
+
+        if (index == OnWithObject)
+        {
+            return Operations.Set(e.With!, name, value, strict);
+        }
+
+        if (index == InExtra)
+        {
+            e.Extra![name] = value;
+            return value;
+        }
+
+        var entry = e.Scope!.Names[name];
+        if (entry.Lexical)
+        {
+            CheckInitialized(e.Slots[index], name);
+        }
+
+        if (entry.Const)
+        {
+            // A function expression's own name is immutable: sloppy code ignores the assignment.
+            return entry.Lexical || strict ? throw Operations.TypeError("Assignment to constant variable.") : value;
+        }
+
+        e.Slots[index] = value;
+        return value;
+    }
+
+    public static string LookupTypeOf(Env? env, string name) =>
+        Find(env, name, out _) is null ? TypeOfGlobal(name) : Operations.TypeOf(LookupGet(env, name));
+
+    public static bool LookupDelete(Env? env, string name)
+    {
+        var e = Find(env, name, out var index);
+        return e is null ? DeleteGlobal(name)
+            : index == OnWithObject ? Operations.Delete(e.With!, name, false)
+            : index == InExtra && e.Extra!.Remove(name);
+    }
+
+    /// <summary>The function a called name refers to and the this value of the call (the with object it was found on).</summary>
+    public static ValueTuple<object, object> LookupCallee(Env? env, string name)
+    {
+        var e = Find(env, name, out var index);
+        return e is not null && index == OnWithObject ? (Operations.Get(e.With!, name), e.With!) : (LookupGet(env, name), Undefined.Value);
+    }
+
+    /// <summary>this of eval code: the nearest this binding of the caller, else the global object (an indirect eval).</summary>
+    public static object LookupThis(Env? env)
+    {
+        for (var e = env; e is not null; e = e.Parent)
+        {
+            if (e.With is null && e.Scope is { } scope && scope.Names.TryGetValue("%this", out var entry) && entry.Index < e.Slots.Length)
+            {
+                return e.Slots[entry.Index];
+            }
+        }
+
+        return R.GlobalObject;
+    }
+
+    /// <summary>The variable environment a sloppy eval declares its vars in: the nearest function's, or null for the global one.</summary>
+    private static Env? VarEnvOf(Env? env)
+    {
+        for (var e = env; e is not null; e = e.Parent)
+        {
+            if (e.Scope is { VarScope: true })
+            {
+                return e;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The vars (and functions) of sloppy eval code (EvalDeclarationInstantiation): a let, const or class of the same name
+    /// between the eval and its variable environment is a SyntaxError; the new vars can be deleted.
+    /// </summary>
+    public static void EvalDeclareVars(Env? caller, string[] names)
+    {
+        var realm = R;
+        var varEnv = VarEnvOf(caller);
+        foreach (var name in names)
+        {
+            for (var e = caller; e is not null; e = e.Parent)
+            {
+                if (e.Scope is { } scope && scope.Names.TryGetValue(name, out var entry) && entry.Lexical)
+                {
+                    throw new JsThrow(realm.MakeError("SyntaxError", $"Identifier '{name}' has already been declared"));
+                }
+
+                if (e == varEnv)
+                {
+                    break;
+                }
+            }
+
+            if (varEnv is null && realm.GlobalLexicals.ContainsKey(name))
+            {
+                throw new JsThrow(realm.MakeError("SyntaxError", $"Identifier '{name}' has already been declared"));
+            }
+        }
+
+        foreach (var name in names)
+        {
+            if (varEnv is null)
+            {
+                if (realm.GlobalObject.GetOwn(name) is null)
+                {
+                    if (!realm.GlobalObject.Extensible)
+                    {
+                        throw Operations.TypeError($"Cannot define variable {name}: the global object is not extensible");
+                    }
+
+                    realm.GlobalObject.DefineOwn(name, new PropertySlot(Undefined.Value, PropertyFlags.All));
+                }
+            }
+            else if (!varEnv.Scope!.Names.ContainsKey(name))
+            {
+                (varEnv.Extra ??= new Dictionary<string, object>(StringComparer.Ordinal)).TryAdd(name, Undefined.Value);
+            }
+        }
+    }
+
+    public static void EvalDeclareFunction(Env? caller, string name, object function)
+    {
+        var varEnv = VarEnvOf(caller);
+        if (varEnv is null)
+        {
+            var global = R.GlobalObject;
+            var existing = global.GetOwn(name);
+            if (existing is null || (existing.Flags & PropertyFlags.Configurable) != 0)
+            {
+                global.DefineOwn(name, new PropertySlot(function, PropertyFlags.All));
+            }
+            else
+            {
+                Operations.Set(global, name, function, false);
+            }
+        }
+        else if (varEnv.Scope!.Names.TryGetValue(name, out var entry) && entry.Index < varEnv.Slots.Length)
+        {
+            varEnv.Slots[entry.Index] = function;
+        }
+        else
+        {
+            (varEnv.Extra ??= new Dictionary<string, object>(StringComparer.Ordinal))[name] = function;
+        }
+    }
+
+    /// <summary><c>eval(...)</c> in code: a direct eval when the callee is the realm's eval function, else an ordinary call.</summary>
+    public static object CallEval(object callee, object thisValue, object[] arguments, Env? env, bool strict)
+    {
+        var realm = R;
+        if (!ReferenceEquals(callee, realm.EvalFunction))
+        {
+            return Operations.Call(callee, thisValue, arguments, "eval");
+        }
+
+        if (arguments.Length == 0)
+        {
+            return Undefined.Value;
+        }
+
+        return arguments[0] is string text ? realm.RunEval(text, strict, env) : arguments[0];
+    }
+}

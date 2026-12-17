@@ -25,6 +25,15 @@ internal sealed class CompileScope(CompileScope? parent, FunctionContext? functi
 
     public ParameterExpression? EnvVar { get; set; }
 
+    /// <summary>Names can appear here at run time (a with object, vars of a sloppy direct eval, the caller of eval code): names not found before it are resolved at run time.</summary>
+    public bool Dynamic { get; init; }
+
+    /// <summary>The root of eval code: <c>this</c> too comes from the caller's environments.</summary>
+    public bool EvalBoundary { get; init; }
+
+    /// <summary>A function's (or strict eval code's) own variable environment, where a sloppy direct eval declares its vars.</summary>
+    public bool VarScope { get; init; }
+
     public int Add(string name, bool lexical, bool isConst)
     {
         if (Names.TryGetValue(name, out var existing))
@@ -62,7 +71,7 @@ internal sealed record JumpEntry(IReadOnlyList<string> Labels, LabelTarget Break
 /// The compiler: the own parser's AST to expression trees, which the runtime compiles to IL in collectible dynamic
 /// methods. Each script is compiled at once; each function on its first call.
 /// </summary>
-internal sealed class Compiler
+internal sealed partial class Compiler
 {
     private readonly FunctionContext _fn;
     private CompileScope _scope;
@@ -100,7 +109,7 @@ internal sealed class Compiler
         scope.EnvVar = env;
         var body = new List<E>
         {
-            E.Assign(env, E.New(typeof(Env).GetConstructor([typeof(Env), typeof(int)])!, E.Constant(null, typeof(Env)), E.Constant(1))),
+            E.Assign(env, NewEnv(E.Constant(null, typeof(Env)), 1, scope)),
             E.Assign(E.ArrayAccess(E.Field(env, SlotsField), E.Constant(0)), fn.This),
         };
         var lexical = program.Scope.Declarations.Where(d => d.Lexical).Select(d => d.Name).ToArray();
@@ -127,7 +136,8 @@ internal sealed class Compiler
     {
         var node = template.Node;
         var fn = new FunctionContext(node.Strict);
-        var scope = new CompileScope(outer, fn);
+        // A sloppy function with a direct eval: the eval may declare vars in it, so names not found are resolved at run time.
+        var scope = new CompileScope(outer, fn) { VarScope = true, Dynamic = !node.Strict && node.Scope.HasDirectEval };
         var compiler = new Compiler(fn, scope);
         var env = E.Variable(typeof(Env), "functionEnv");
         scope.EnvVar = env;
@@ -157,7 +167,7 @@ internal sealed class Compiler
             scope.Add(name, false, false);
         }
 
-        var usesArguments = template.Kind != FunctionKind.Arrow && node.Scope.UsesArguments && parameters.All(p => p.Name != "arguments");
+        var usesArguments = template.Kind != FunctionKind.Arrow && (node.Scope.UsesArguments || node.Scope.HasDirectEval) && parameters.All(p => p.Name != "arguments");
         if (usesArguments)
         {
             scope.Add("arguments", false, false);
@@ -200,7 +210,7 @@ internal sealed class Compiler
             }
         }
 
-        body.Add(E.Assign(env, E.New(typeof(Env).GetConstructor([typeof(Env), typeof(int)])!, E.Property(fn.Callee, nameof(ScriptFunctionObject.Closure)), E.Constant(scope.Names.Count))));
+        body.Add(E.Assign(env, NewEnv(E.Property(fn.Callee, nameof(ScriptFunctionObject.Closure)), scope.Names.Count, scope)));
         foreach (var (name, (index, lexical, _)) in scope.Names)
         {
             body.Add(E.Assign(E.ArrayAccess(slots, E.Constant(index)), E.Constant(lexical ? Hole.Value : Undefined.Value, typeof(object))));
@@ -310,6 +320,11 @@ internal sealed class Compiler
 
     private E ReadName(string name)
     {
+        if (NeedsDynamic(name))
+        {
+            return DynamicGet(name);
+        }
+
         if (Resolve(name) is { } local)
         {
             return local.Lexical ? E.Call(Rt(nameof(Runtime.CheckInitialized)), local.Slot, E.Constant(name)) : local.Slot;
@@ -323,6 +338,11 @@ internal sealed class Compiler
 
     private E WriteName(string name, E value, bool initialize = false)
     {
+        if (NeedsDynamic(name))
+        {
+            return DynamicSet(name, value);
+        }
+
         if (Resolve(name) is { } local)
         {
             if (initialize)
@@ -374,7 +394,7 @@ internal sealed class Compiler
     {
         var list = new List<E>
         {
-            E.Assign(scope.EnvVar!, E.New(typeof(Env).GetConstructor([typeof(Env), typeof(int)])!, ParentEnvOf(scope), E.Constant(scope.Names.Count))),
+            E.Assign(scope.EnvVar!, NewEnv(ParentEnvOf(scope), scope.Names.Count, scope)),
         };
         foreach (var (_, (index, lexical, _)) in scope.Names)
         {
@@ -429,14 +449,14 @@ internal sealed class Compiler
 
     // ----- Statements -----
 
-    private E Statement(Statement statement)
+    private E StatementCore(Statement statement)
     {
         var labels = _pendingLabels;
         _pendingLabels = [];
         switch (statement)
         {
             case ExpressionStatement expression:
-                return E.Block(typeof(void), Expr(expression.Expression));
+                return E.Block(typeof(void), Completion(Expr(expression.Expression)));
             case BlockStatement block:
                 return Block(block.Body, block.Scope, labels);
             case EmptyStatement or DebuggerStatement:
@@ -472,8 +492,8 @@ internal sealed class Compiler
                 return Try(tryStatement);
             case ForOfStatement:
                 throw new NotSupportedSyntaxException("for-of");
-            case WithStatement:
-                throw new NotSupportedSyntaxException("The with statement");
+            case WithStatement with:
+                return With(with);
             case ClassDeclaration:
                 throw new NotSupportedSyntaxException("A class");
             default:
@@ -841,10 +861,12 @@ internal sealed class Compiler
                     LiteralKind.RegExp => throw new NotSupportedSyntaxException("A regular expression"),
                     _ => throw new NotSupportedSyntaxException("BigInt"),
                 };
-            case Identifier { Name: "undefined" } when Resolve("undefined") is null:
+            case Identifier { Name: "undefined" } when !NeedsDynamic("undefined") && Resolve("undefined") is null:
                 return E.Call(Rt(nameof(Runtime.GetGlobal)), E.Constant("undefined"));
             case Identifier id:
                 return ReadName(id.Name);
+            case ThisExpression when NeedsDynamic("%this"):
+                return DynamicThis();
             case ThisExpression:
                 return Resolve("%this") is { } thisSlot ? thisSlot.Slot : _fn.This;
             case ParenthesizedExpression p:
@@ -968,9 +990,14 @@ internal sealed class Compiler
             return E.Call(Op(nameof(Operations.CallMember)), Expr(member.Object), Key(member), Arguments(call.Arguments), E.Constant(Describe(member)));
         }
 
-        if (callee is Identifier { Name: "eval" })
+        if (call.Callee is Identifier { Name: "eval" })
         {
-            throw new NotSupportedSyntaxException("eval");
+            return DirectEval(call);
+        }
+
+        if (callee is Identifier dynamic && NeedsDynamic(dynamic.Name))
+        {
+            return DynamicCall(dynamic.Name, call);
         }
 
         return E.Call(Op(nameof(Operations.Call)), Expr(callee), UndefinedConstant, Arguments(call.Arguments), E.Constant(Describe(callee)));
@@ -1055,6 +1082,8 @@ internal sealed class Compiler
     {
         switch (unary.Operator)
         {
+            case "typeof" when unary.Argument is Identifier dynamic && NeedsDynamic(dynamic.Name):
+                return DynamicTypeOf(dynamic.Name);
             case "typeof" when unary.Argument is Identifier id && Resolve(id.Name) is null:
                 return E.Call(Rt(nameof(Runtime.TypeOfGlobal)), E.Constant(id.Name));
             case "typeof":
@@ -1063,6 +1092,7 @@ internal sealed class Compiler
                 return unary.Argument switch
                 {
                     MemberExpression member => Box(E.Call(Op(nameof(Operations.Delete)), Expr(member.Object), Key(member), E.Constant(_fn.Strict))),
+                    Identifier dynamic when NeedsDynamic(dynamic.Name) => DynamicDelete(dynamic.Name),
                     Identifier id when Resolve(id.Name) is null => Box(E.Call(Rt(nameof(Runtime.DeleteGlobal)), E.Constant(id.Name))),
                     Identifier => E.Constant(false, typeof(object)),
                     ParenthesizedExpression { Expression: var inner } => Unary(unary with { Argument = inner }),

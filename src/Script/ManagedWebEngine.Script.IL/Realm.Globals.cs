@@ -49,6 +49,7 @@ internal sealed partial class Realm
         Method(g, "isFinite", 1, (_, a) => double.IsFinite(ToNumber(A(a, 0))));
         Method(g, "parseFloat", 1, (_, a) => ParseFloat(Operations.ToString(A(a, 0))));
         Method(g, "parseInt", 2, (_, a) => ParseInt(Operations.ToString(A(a, 0)), A(a, 1)));
+        EvalFunction = Method(g, "eval", 1, (_, a) => IndirectEval(A(a, 0)));
         SetUpObject();
         SetUpFunction();
         SetUpArray();
