@@ -208,6 +208,12 @@ public class Element : Node
         }
     }
 
+    /// <summary>
+    /// The "already started" flag of a script element (HTML "prepare the script element"): set by Core once the element was
+    /// prepared (parsed scripts, inserted ones, and those of markup a script parsed), so it never runs a second time.
+    /// </summary>
+    public bool ScriptStarted { get; set; }
+
     /// <summary>The custom element definition of a custom element (the script bindings' own object); null otherwise.</summary>
     public object? CustomElementDefinition { get; set; }
 

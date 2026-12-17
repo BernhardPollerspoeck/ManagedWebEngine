@@ -106,6 +106,7 @@ internal sealed partial class JintRealm : IScriptRealm
 
         CaptureCloneIntrinsics();
         FunctionSourceText.Install(_engine);
+        BoundFunctionBind.Install(_engine);
         DefineStandardGlobals();
         if (options.Document is { } document)
         {
@@ -119,6 +120,7 @@ internal sealed partial class JintRealm : IScriptRealm
             _bindings.Realm = this;
             RegisterDocument(document);
             _ = new CanvasBindings(_engine, _host);
+            _ = new TraversalBindings(_engine);
             _gpu = new GpuBindings(_engine, _host);
             _ = new WebGlBindings(_engine, _host);
             _ = new StorageBindings(_engine, _host);

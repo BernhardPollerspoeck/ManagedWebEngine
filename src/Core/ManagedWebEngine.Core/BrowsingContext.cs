@@ -40,6 +40,9 @@ internal sealed partial class BrowsingContext : IDisposable
     // The wait of the document's load event for its nested contexts (FramesLoadedAsync), set while it waits.
     private TaskCompletionSource? _framesLoaded;
 
+    /// <summary>The loads of scripts and style sheets a script inserted before the document's load; they delay it (#1432).</summary>
+    private readonly List<Task> _insertedLoads = [];
+
     private CancellationTokenSource? _loading;
     private NavigationId _navigation;
     private string? _currentUrl;
@@ -1327,6 +1330,15 @@ internal sealed partial class BrowsingContext : IDisposable
         // async scripts run as they arrive. Complete waits for the async scripts, the images and the web fonts.
         document.ReadyState = DocumentReadyState.Loading;
         DeclareRefreshesOf(document, enginePage);
+
+        // A style sheet link a script inserts (or re-points) from now on loads too, applies after the parsed sheets and fires
+        // load or error at the link (#1432); the parsed links keep their sheets.
+        var linkedSheets = Elements(document).Where(element => element.LocalName == HtmlNames.Link)
+            .ToDictionary(link => link, link => (Href: link.GetAttribute("href"), Sheets: new List<StyleSheet>()));
+        _insertedLoads.Clear();
+        Action<Element> styleSheetLinkChanged = link =>
+            DelayLoad(document, LoadInsertedStyleSheetAsync(document, link, baseUrl, sheets, linkedSheets, cancellationToken));
+        document.LinkChanged = styleSheetLinkChanged;
         var asyncScripts = await RunScriptsAsync(document, baseUrl, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         _scriptsReady = true;
@@ -1346,11 +1358,16 @@ internal sealed partial class BrowsingContext : IDisposable
         if (IsTop && !enginePage && _urlWarning?.Document != document)
         {
             _ = LoadFaviconAsync(document, baseUrl, cancellationToken);
-            document.LinkChanged = link => { _ = LoadFaviconAsync(document, baseUrl, cancellationToken); };
+            document.LinkChanged = link =>
+            {
+                styleSheetLinkChanged(link);
+                _ = LoadFaviconAsync(document, baseUrl, cancellationToken);
+            };
         }
 
         await Task.WhenAll(images, asyncScripts);
         cancellationToken.ThrowIfCancellationRequested();
+        await InsertedLoadsAsync(cancellationToken);
         await FramesLoadedAsync(cancellationToken);
 
         LoadsDone = true;
@@ -1929,6 +1946,15 @@ internal sealed partial class BrowsingContext : IDisposable
             return Task.CompletedTask;
         }
 
+        // A script element a script inserts from now on runs too (HTML "prepare the script element", #1432).
+        document.ScriptInserted = node =>
+        {
+            if (Document == document && !ScriptsDisabled)
+            {
+                RunInsertedScripts(node, document, baseUrl, cancellationToken);
+            }
+        };
+
         var importMap = _importMap;
         var blocking = new List<(Task<ScriptSource?> Fetch, Element Element)>();
         var deferred = new List<(Task<ScriptSource?> Fetch, Element Element, bool Module, bool Inline)>();
@@ -1943,11 +1969,12 @@ internal sealed partial class BrowsingContext : IDisposable
                 Runner();
             }
 
-            if (element.LocalName != HtmlNames.Script)
+            if (element.LocalName != HtmlNames.Script || element.ScriptStarted)
             {
                 continue;
             }
 
+            element.ScriptStarted = true;
             var scripts = Runner();
             var kind = ScriptKindOf(element);
             if (kind == ScriptKind.ImportMap)
@@ -2031,6 +2058,137 @@ internal sealed partial class BrowsingContext : IDisposable
         }
 
         return Task.WhenAll(asynchronous);
+    }
+
+    /// <summary>
+    /// Prepares the script elements a script inserted into the document (<paramref name="root"/> and the elements in it) that
+    /// have not started yet (HTML "prepare the script element"; #1432). An external classic script is fetched and runs when
+    /// it arrives, in no particular order (a script-inserted script is async unless <c>async</c> was set to false, which the
+    /// engine does not keep apart), then <c>load</c> fires at the element, or <c>error</c> when it did not load. An inline
+    /// one runs as a task of its own right after the inserting script (a browser runs it during the insertion). Import maps
+    /// and data blocks never run; an inline script without text starts once it gets its text. Inserted before the document's
+    /// load, they delay it.
+    /// </summary>
+    private void RunInsertedScripts(Node root, Document document, Url baseUrl, CancellationToken cancellationToken)
+    {
+        var elements = root is Element { IsHtml: true } inserted ? Elements(root).Prepend(inserted) : Elements(root);
+        foreach (var element in elements.ToList())
+        {
+            if (element.LocalName != HtmlNames.Script || element.ScriptStarted)
+            {
+                continue;
+            }
+
+            var src = element.GetAttribute("src");
+            if (src is null && string.IsNullOrEmpty(element.TextContent))
+            {
+                continue;
+            }
+
+            element.ScriptStarted = true;
+            var kind = ScriptKindOf(element);
+            if (kind is ScriptKind.ImportMap or ScriptKind.Data || (kind == ScriptKind.Classic && element.HasAttribute("nomodule")))
+            {
+                continue;
+            }
+
+            var scripts = EnsureScripts();
+            if (scripts is null)
+            {
+                return;
+            }
+
+            var module = kind == ScriptKind.Module;
+            if (src is null)
+            {
+                var text = element.TextContent ?? string.Empty;
+                if (!Refused(CspOf(document).CheckInline(CspInline.Script, text, element.GetAttribute("nonce")), document))
+                {
+                    DelayLoad(document, RunWhenFetchedAsync(scripts, Task.FromResult<ScriptSource?>(new ScriptSource(text, document.Url.Href)),
+                        element, module, inline: true, document, cancellationToken));
+                }
+
+                continue;
+            }
+
+            if (src.Trim().Length == 0 || !Url.TryParse(src.Trim(), baseUrl, out var url))
+            {
+                scripts.Log(ConsoleLevel.Error, $"The script source \"{src}\" is not a valid URL.", document.Url.Href);
+                DelayLoad(document, FireScriptEventAsync(element, "error", document, cancellationToken));
+                continue;
+            }
+
+            var csp = CspOf(document);
+            url = csp.Upgrade(url!);
+            if (Refused(csp.CheckFetch(CspFetch.Script, url, document.Origin, element.GetAttribute("nonce"), parserInserted: false), document))
+            {
+                DelayLoad(document, FireScriptEventAsync(element, "error", document, cancellationToken));
+                continue;
+            }
+
+            DelayLoad(document, RunInsertedExternalScriptAsync(scripts, FetchScriptAsync(scripts, url, element, document, module, cancellationToken),
+                element, module, document, cancellationToken));
+        }
+    }
+
+    /// <summary>
+    /// Keeps the load of a script or style sheet a script inserted while the document has not loaded yet: the document's load
+    /// waits for it (HTML "delay the load event"). Later ones run on their own.
+    /// </summary>
+    private void DelayLoad(Document document, Task load)
+    {
+        if (document.ReadyState != DocumentReadyState.Complete && !load.IsCompleted)
+        {
+            _insertedLoads.Add(load);
+        }
+    }
+
+    /// <summary>Waits for the inserted scripts and style sheets that delay the load, also those they inserted meanwhile.</summary>
+    private async Task InsertedLoadsAsync(CancellationToken cancellationToken)
+    {
+        while (_insertedLoads.Count > 0)
+        {
+            var pending = _insertedLoads.ToArray();
+            _insertedLoads.Clear();
+            try
+            {
+                await Task.WhenAll(pending).WaitAsync(cancellationToken);
+            }
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                // A failed load was reported where it failed (console, error event); it does not hold the document's load.
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+    }
+
+    private async Task RunInsertedExternalScriptAsync(ScriptRunner scripts, Task<ScriptSource?> fetch, Element element, bool module,
+        Document document, CancellationToken cancellationToken)
+    {
+        await Task.Yield();
+        var source = await fetch;
+        if (cancellationToken.IsCancellationRequested || Document != document)
+        {
+            return;
+        }
+
+        if (source is not null)
+        {
+            RunScript(scripts, source, element, module, inline: false);
+        }
+
+        FireLoadEvent(element, new Event(source is null ? "error" : "load") { IsTrusted = true });
+    }
+
+    /// <summary>An error event at a script element that could not be fetched, as a task of its own.</summary>
+    private async Task FireScriptEventAsync(Element element, string type, Document document, CancellationToken cancellationToken)
+    {
+        await Task.Yield();
+        if (!cancellationToken.IsCancellationRequested && Document == document)
+        {
+            FireLoadEvent(element, new Event(type) { IsTrusted = true });
+        }
     }
 
     private static bool HasEventHandlerAttribute(Element element)
@@ -2524,6 +2682,34 @@ internal sealed partial class BrowsingContext : IDisposable
         }
 
         return sheets;
+    }
+
+    /// <summary>
+    /// Loads the sheet of a style sheet link a script inserted or whose <c>href</c> it changed (#1432), then applies the
+    /// document's sheets again (the parsed ones, then those of the inserted links in the order they arrived) and fires
+    /// <c>load</c> at the link, or <c>error</c> when its sheet did not load.
+    /// </summary>
+    private async Task LoadInsertedStyleSheetAsync(Document document, Element link, Url baseUrl, IReadOnlyList<StyleSheet> parsed,
+        Dictionary<Element, (string? Href, List<StyleSheet> Sheets)> linked, CancellationToken cancellationToken)
+    {
+        if (!link.IsConnected || !IsStyleSheetLink(link) || IsPrintOnly(link) || link.GetAttribute("href") is not { Length: > 0 } href
+            || (linked.TryGetValue(link, out var known) && known.Href == href) || !Url.TryParse(href, baseUrl, out var url))
+        {
+            return;
+        }
+
+        linked[link] = (href, []);
+        await Task.Yield();
+        var loaded = await LoadSheetAsync(url!, document, link, 0, cancellationToken);
+        if (cancellationToken.IsCancellationRequested || Document != document || !linked.TryGetValue(link, out var entry) || entry.Href != href)
+        {
+            return;
+        }
+
+        linked[link] = (href, loaded);
+        _styleEngine.SetStyleSheets(document, [.. parsed, .. linked.Values.SelectMany(value => value.Sheets)]);
+        _page.RequestFrame();
+        FireLoadEvent(link, new Event(loaded.Count > 0 ? "load" : "error") { IsTrusted = true });
     }
 
     /// <summary>A linked (<paramref name="link"/>) or imported (null: no-cors) sheet with its imports before it; empty if it cannot be loaded.</summary>

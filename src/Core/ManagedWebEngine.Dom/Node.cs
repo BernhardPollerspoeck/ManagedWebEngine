@@ -296,6 +296,8 @@ public abstract partial class Node : EventTarget
             {
                 var clone = document.CreateElementCore(element.NamespaceUri, element.Prefix, element.LocalName);
                 clone.IsValue = element.IsValue;
+                // HTML "cloning steps" of a script element: the clone keeps the "already started" flag.
+                clone.ScriptStarted = element.ScriptStarted;
                 foreach (var attribute in element.Attributes)
                 {
                     clone.AppendAttribute(attribute);
@@ -740,6 +742,17 @@ public abstract partial class Node : EventTarget
             {
                 frameInserted(node);
             }
+
+            if (_document.ScriptInserted is { } scriptInserted && InDocumentTree)
+            {
+                scriptInserted(node);
+            }
+        }
+
+        // A connected script element that has not started yet starts once it gets its text (HTML "children changed steps").
+        if (this is Element { IsHtml: true, LocalName: "script" } && _document.ScriptInserted is { } scriptChildrenChanged && InDocumentTree)
+        {
+            scriptChildrenChanged(this);
         }
 
         if (node is Element { IsHtml: true, LocalName: "link" } insertedLink)
