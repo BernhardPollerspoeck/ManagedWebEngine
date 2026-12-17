@@ -194,6 +194,14 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
 - `resources/testharnessreport.js` is NOT upstream's: it is our own hook, which writes the harness status and every
   subtest result to the console as one line (`wpt-testharness-result {json}`), and each finished subtest at once
   (`wpt-testharness-subtest {json}`), for the runner. Keep it when updating.
+- Permissions Policy (#1425), at the same commit: the testharness.js pages of `permissions-policy/` that need nothing the
+  runner's static server lacks (no `.sub.` pages, no `.https.` pages, no tentative files, no `experimental-features/` and
+  `reporting/`): `historical.html`, `historical-feature-policy-header.html`, `picture-in-picture-supported-by-permissions-policy.html`,
+  `policy-extends-to-data-url-all.html`, `policy-extends-to-sandbox.html` and `policy-extends-to-sandbox-all.html`, their
+  `.headers` files, and the resources they load (`resources/historical-iframe.html`, `resources/sandbox-self.html` with its
+  `.headers`, `resources/nested-sandbox.html`). The static server sends no `.headers` files, so the pages that test a
+  response header see none. `idlharness.window.js` is left out (`/resources/WebIDLParser.js` is not vendored). Their pages
+  run in the nightly run of every page (`--wpt-testharness-all`), not in the default one.
 - The runner's reftest run takes the reftests of `css/` (so also `css/css-shadow/`), of the JavaScript directories, of
   `html/canvas/`, of the dialog, popover and inert directories, of `shadow-dom/`, `intersection-observer/`,
   `resize-observer/` and `svg/`; its testharness run takes every testharness.js page that is no reftest and the generated window
