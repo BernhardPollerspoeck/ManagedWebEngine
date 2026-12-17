@@ -825,7 +825,7 @@ public sealed class WindowScreenshotTests
             <input id="user" autocomplete="username webauthn" placeholder="E-Mail oder Passkey" style="position:absolute;left:40px;top:120px;width:260px;height:28px">
             <script>
             navigator.credentials.get({ mediation: 'conditional', publicKey: { challenge: new Uint8Array([1, 2, 3]) } })
-              .then((c) => { document.title = 'Angemeldet'; }, (e) => { document.title = e.name; });
+              .then((c) => console.log('angemeldet ' + c.id), (e) => console.log('abgelehnt ' + e.name));
             </script>
             """;
         await using var server = LocalHttpServer.Respond(_ => LocalHttpServer.Response("HTTP/1.1 200 OK", page, ("Content-Type", "text/html; charset=utf-8")));
@@ -843,18 +843,28 @@ public sealed class WindowScreenshotTests
             var window = new MainWindow(connection, url) { Width = 900, Height = 600 };
             var view = window.WebView;
             view.Core.Authenticator = authenticator;
+            var logged = new List<string>();
+            view.ConsoleMessageReceived += (_, e) => logged.Add(e.Text);
+            var offers = 0;
+            view.PasskeysOffered += (_, _) => offers++;
             window.Show();
             RunUntil(window, () => view.Title == "Anmelden" && !view.IsLoading);
             view.Core.SendPointer(new WebViewPointerInput(PointerAction.Down, 60, 134, MouseButton.Left, MouseButtons.Left, Modifiers.None, 1000));
             view.Core.SendPointer(new WebViewPointerInput(PointerAction.Up, 60, 134, MouseButton.Left, MouseButtons.None, Modifiers.None, 1050));
             RunUntil(window, () => window.Passkeys.Shown.Count == 1);
             var file = Save(window, "passkey-list.png");
+            // A second press into the focused field offers the passkeys again.
+            view.Core.SendPointer(new WebViewPointerInput(PointerAction.Down, 70, 134, MouseButton.Left, MouseButtons.Left, Modifiers.None, 2000));
+            view.Core.SendPointer(new WebViewPointerInput(PointerAction.Up, 70, 134, MouseButton.Left, MouseButtons.None, Modifiers.None, 2050));
+            RunUntil(window, () => offers == 2);
+            var offered = offers;
             var shown = window.Passkeys.Shown[0];
-            _ = window.Passkeys.ChooseAsync(shown);
-            RunUntil(window, () => view.Title == "Angemeldet");
+            var chosen = window.Passkeys.ChooseAsync(shown);
             var visible = window.Passkeys.IsVisible;
+            RunUntil(window, () => logged.Count > 0);
+            var signedIn = string.Join(" | ", logged);
             window.Close();
-            return (File: file, Shown: (shown.UserName, shown.DisplayName), Visible: visible, Connection: connection);
+            return (File: file, Shown: (shown.UserName, shown.DisplayName), Visible: visible, Chosen: chosen, SignedIn: signedIn, Offered: offered, Connection: connection);
         }, TestContext.Current.CancellationToken);
 
         await result.Connection.DisposeAsync();
@@ -862,6 +872,11 @@ public sealed class WindowScreenshotTests
         Assert.True(new FileInfo(result.File).Length > 0);
         Assert.Equal(("anna@example.com", "Anna Muster"), result.Shown);
         Assert.False(result.Visible);
+        Assert.Equal(2, result.Offered);
+        Assert.True(await result.Chosen);
+        // The page's promise resolved with the chosen passkey (its ID as base64url).
+        Assert.Equal("angemeldet " + Convert.ToBase64String(authenticator.Credentials[0].Id).TrimEnd('=').Replace('+', '-').Replace('/', '_'),
+            result.SignedIn);
     }
 
     [Fact]

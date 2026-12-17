@@ -135,10 +135,18 @@ internal sealed unsafe class FakeWebAuthnApi : IWebAuthnApi
     public List<(byte[] Id, byte[] UserId, string Name, string DisplayName)> PlatformCredentials { get; } = [];
     public string? ListedRpId { get; private set; }
 
+    // Set: WebAuthNGetPlatformCredentialList fails with this result and returns no list.
+    public int ListResult { get; set; }
+
     public int GetPlatformCredentialList(WEBAUTHN_GET_CREDENTIALS_OPTIONS* options, WEBAUTHN_CREDENTIAL_DETAILS_LIST** list)
     {
         Assert.Equal(1u, options->dwVersion);
         ListedRpId = Text(options->pwszRpId);
+        if (ListResult != 0)
+        {
+            return ListResult;
+        }
+
         if (PlatformCredentials.Count == 0)
         {
             return unchecked((int)0x80090011);

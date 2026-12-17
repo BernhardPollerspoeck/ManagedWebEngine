@@ -23,7 +23,8 @@ internal sealed partial class Page
 
     private ConditionalWebAuthn? _conditionalWebAuthn;
 
-    // The conditional request and field last reported with WebAuthnFieldFocused (once per request and field).
+    // The conditional request and field last reported with WebAuthnFieldFocused: reported again once the focus left the field,
+    // and on every press into it, as Chrome shows its list on each focus and click.
     private (long Id, Element Field)? _reportedWebAuthnField;
 
     /// <summary>
@@ -131,7 +132,8 @@ internal sealed partial class Page
 
     /// <summary>
     /// After a frame (#1427): while a conditional get waits, a focused field of its document with the <c>autocomplete</c> token
-    /// <c>webauthn</c> is reported to the host once (<see cref="WebAuthnFieldFocused"/>), so it can offer the passkeys there.
+    /// <c>webauthn</c> is reported to the host (<see cref="WebAuthnFieldFocused"/>), so it can offer the passkeys there: once
+    /// per focus of the field and once per press into it.
     /// </summary>
     private void ReportFocusedWebAuthnField()
     {
@@ -142,7 +144,14 @@ internal sealed partial class Page
         }
 
         var context = _focusedContext ?? _top;
-        if (conditional is null || context.Input.Focused is not { } focused || focused.NodeDocument != conditional.Document
+        var focused = context.Input.Focused;
+        if (_reportedWebAuthnField is { } last && last.Field != focused)
+        {
+            // The focus left the reported field: its next focus is reported again.
+            _reportedWebAuthnField = null;
+        }
+
+        if (conditional is null || focused is null || focused.NodeDocument != conditional.Document
             || context.Document != conditional.Document || !IsWebAuthnField(focused))
         {
             return;
@@ -160,4 +169,14 @@ internal sealed partial class Page
     /// <summary>An input or textarea whose <c>autocomplete</c> has the token <c>webauthn</c> (HTML 4.10.18.7.1).</summary>
     private static bool IsWebAuthnField(Element element) =>
         element.IsHtml && element.LocalName is "input" or "textarea" && AutocompleteTokens(element).Contains("webauthn");
+
+    /// <summary>A press on <paramref name="target"/> (#1427): a press into the reported webauthn field reports it again.</summary>
+    private void WebAuthnFieldPressed(Node? target)
+    {
+        if (_reportedWebAuthnField is { } reported && target is not null && IsInclusiveAncestor(reported.Field, target))
+        {
+            _reportedWebAuthnField = null;
+            _needsFrame = true;
+        }
+    }
 }

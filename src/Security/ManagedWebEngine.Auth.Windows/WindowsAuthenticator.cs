@@ -116,7 +116,7 @@ public sealed unsafe class WindowsAuthenticator : IAuthenticator
         {
             var options = new WEBAUTHN_GET_CREDENTIALS_OPTIONS { dwVersion = 1, pwszRpId = id };
             var result = _api.GetPlatformCredentialList(&options, &list);
-            if (result == NotFound || list is null)
+            if (result == NotFound)
             {
                 return [];
             }
@@ -124,6 +124,11 @@ public sealed unsafe class WindowsAuthenticator : IAuthenticator
             if (result != 0)
             {
                 throw new AuthenticatorException(AuthenticatorErrorKind.NotAllowed, _api.GetErrorName(result));
+            }
+
+            if (list is null)
+            {
+                return [];
             }
         }
 

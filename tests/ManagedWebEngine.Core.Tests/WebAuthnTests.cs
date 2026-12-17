@@ -217,6 +217,20 @@ public sealed class WebAuthnTests
             const modal = await name(navigator.credentials.get({ publicKey: { challenge: new Uint8Array(1), rpId: 'example.com' } }));
             log('modal', await replaced, modal);
             log('create', await name(navigator.credentials.create({ mediation: 'conditional', publicKey: {} })));
+            // A request no passkey matches: each new focus of the field reports it again, the host offers nothing.
+            const later = new AbortController();
+            const unmatched = name(navigator.credentials.get({ mediation: 'conditional', signal: later.signal,
+              publicKey: { challenge: new Uint8Array(1), rpId: 'example.com', allowCredentials: [{ type: 'public-key', id: new Uint8Array([9]) }] } }));
+            const settle = () => new Promise((r) => setTimeout(r, 300));
+            field.focus();
+            await settle();
+            await settle();
+            field.blur();
+            await settle();
+            field.focus();
+            await settle();
+            later.abort();
+            log('refocus', await unmatched);
             """, authenticator);
 
         Assert.Equal("cma true", log[0]);
@@ -233,17 +247,20 @@ public sealed class WebAuthnTests
         Assert.True(key.VerifyData((byte[])[.. data, .. SHA256.HashData(clientData)], FromBase64Url(parts[3]), HashAlgorithmName.SHA256,
             DSASignatureFormat.Rfc3279DerSequence));
         Assert.Equal("AQIDBA", parts[5]);
-        Assert.Equal(["abort AbortError", "modal AbortError resolved", "create NotSupportedError"], log[4..]);
+        Assert.Equal(["abort AbortError", "modal AbortError resolved", "create NotSupportedError", "offered ", "offered ", "refocus AbortError"], log[4..]);
 
-        // The conditional gets went to the host as such, the field once with the RP ID; the aborted and the replaced one were cancelled.
+        // The conditional gets went to the host as such, the field with the RP ID once per focus (the unmatched one's twice); the
+        // aborted, the replaced and the unmatched one were cancelled.
         var conditional = requests.OfType<WebAuthnRequested>().Where(r => r.Conditional).ToList();
-        Assert.Equal(3, conditional.Count);
+        Assert.Equal(4, conditional.Count);
         Assert.All(conditional, r => Assert.Equal(WebAuthnOperation.Get, r.Operation));
-        var focused = Assert.Single(requests.OfType<WebAuthnFieldFocused>());
-        Assert.Equal(conditional[0].RequestId, focused.RequestId);
+        var reports = requests.OfType<WebAuthnFieldFocused>().ToList();
+        Assert.Equal([conditional[0].RequestId, conditional[3].RequestId, conditional[3].RequestId], reports.Select(r => r.RequestId));
+        var focused = reports[0];
         Assert.Equal("example.com", focused.RpId);
         Assert.Equal("username webauthn", focused.Field.Autocomplete);
-        Assert.Equal([conditional[1].RequestId, conditional[2].RequestId], requests.OfType<WebAuthnCancelled>().Select(c => c.RequestId));
+        Assert.Equal([conditional[1].RequestId, conditional[2].RequestId, conditional[3].RequestId],
+            requests.OfType<WebAuthnCancelled>().Select(c => c.RequestId));
     }
 
     /// <summary>
@@ -319,12 +336,13 @@ public sealed class WebAuthnTests
                     break;
                 case WebAuthnFieldFocused focused:
                     requests.Add(focused);
-                    if (waiting.TryRemove(focused.RequestId, out var pending))
+                    if (waiting.TryGetValue(focused.RequestId, out var pending))
                     {
                         var passkeys = await WebViewCore.ListPasskeys(authenticator, pending, token);
                         log.Add("offered " + string.Join(",", passkeys.Select(p => p.UserName + " " + p.DisplayName)));
                         if (passkeys.Count > 0)
                         {
+                            waiting.TryRemove(focused.RequestId, out _);
                             await connection.SendAsync(await WebViewCore.WebAuthnAnswer(authenticator, pending with
                             {
                                 Credentials = [new WebAuthnCredentialDescriptor(passkeys[0].CredentialId, WebAuthnTransports.Internal)],

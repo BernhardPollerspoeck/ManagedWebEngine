@@ -236,6 +236,11 @@ public sealed class WindowsAuthenticatorTests
 
         api.PlatformCredentials.Clear();
         Assert.Empty(await authenticator.GetDiscoverableCredentialsAsync("example.com", CancellationToken.None));
+
+        // Any other failure is an error, not an empty list.
+        api.ListResult = unchecked((int)0x80090027);
+        var failure = await Assert.ThrowsAsync<AuthenticatorException>(() => authenticator.GetDiscoverableCredentialsAsync("example.com", CancellationToken.None));
+        Assert.Equal(AuthenticatorErrorKind.NotAllowed, failure.Kind);
     }
 
     private static MakeCredentialRequest Request(ResidentKeyRequirement residentKey) => new(
