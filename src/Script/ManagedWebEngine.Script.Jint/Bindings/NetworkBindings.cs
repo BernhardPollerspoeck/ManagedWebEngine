@@ -1263,29 +1263,40 @@ internal sealed class NetworkBindings
               const signal = s.signal;
               if (signal.aborted) { reject(signal.reason); return; }
               if (s.body !== null) s.bodyUsed = input instanceof Request && (init === undefined || init.body === undefined) ? (S(input).bodyUsed = true) : false;
-              if (s.streamBody) {
-                // A ReadableStream body (#1430): read to its end, then sent with the request.
-                if (streams.locked(s.stream) || streams.disturbed(s.stream)) { reject(new TypeError('Failed to fetch: the request body stream is locked or disturbed')); return; }
-                streams.readAllBytes(s.stream).then((chunks) => send(concat(chunks)), () => reject(new TypeError('Failed to fetch')));
-              } else send(s.body);
-              function send(body) {
+              // Watched from the start, also while a stream body is read.
               let settled = false;
               let abort = null;
+              let cancelBody = null;
               const onAbort = () => {
                 if (settled) return;
                 settled = true;
                 if (abort) abort();
+                if (cancelBody) cancelBody(signal.reason);
                 reject(signal.reason);
               };
               signal.addEventListener('abort', onAbort);
-              abort = native.send(s.method, s.url, requestHeaders(s.headers), body === null ? '' : bytesToBin(body), s.credentials, (kind, data) => {
+              const fail = (error) => {
                 signal.removeEventListener('abort', onAbort);
                 if (settled) return;
                 settled = true;
-                if (kind === 'ok') resolve(networkResponse(data));
-                else if (kind === 'abort') reject(abortError());
-                else reject(new TypeError('Failed to fetch'));
-              });
+                reject(error);
+              };
+              if (s.streamBody) {
+                // A ReadableStream body (#1430): read to its end, then sent with the request; an abort cancels it.
+                if (streams.locked(s.stream) || streams.disturbed(s.stream)) { fail(new TypeError('Failed to fetch: the request body stream is locked or disturbed')); return; }
+                streams.readAllBytes(s.stream, (cancel) => { cancelBody = cancel; })
+                  .then((chunks) => { cancelBody = null; send(concat(chunks)); }, () => fail(new TypeError('Failed to fetch')));
+              } else send(s.body);
+              function send(body) {
+                if (settled) return;
+                abort = native.send(s.method, s.url, requestHeaders(s.headers), body === null ? '' : bytesToBin(body), s.credentials, (kind, data) => {
+                  signal.removeEventListener('abort', onAbort);
+                  if (settled) return;
+                  settled = true;
+                  if (kind === 'ok') resolve(networkResponse(data));
+                  else if (kind === 'abort') reject(abortError());
+                  else reject(new TypeError('Failed to fetch'));
+                });
               }
             });
           }

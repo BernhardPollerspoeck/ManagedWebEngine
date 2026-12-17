@@ -40,18 +40,23 @@ internal sealed class StreamsBindings
         _engine.Call(((global::Jint.Native.Object.ObjectInstance)Internals).Get("useMessageChannel"), Internals, [messageChannel]);
 
     /// <summary>
-    /// A port for <paramref name="stream"/> when it is a stream that can be transferred: its kind and the port's other end (a
-    /// TransformStream: the ports of its readable and its writable side; undefined for the others).
+    /// The kind ("readable", "writable" or "transform") of <paramref name="stream"/> when it is a stream that can be
+    /// transferred, null when it is no stream; throws a DataCloneError when it is locked. Changes nothing.
     /// </summary>
-    public (string Kind, JsValue Port, JsValue WritablePort)? Transfer(JsValue stream)
+    public string? TransferKind(JsValue stream)
     {
-        var result = _engine.Call(((global::Jint.Native.Object.ObjectInstance)Internals).Get("transfer"), Internals, [stream]);
-        if (result is not global::Jint.Native.Object.ObjectInstance pair)
-        {
-            return null;
-        }
+        var kind = _engine.Call(((global::Jint.Native.Object.ObjectInstance)Internals).Get("transferKind"), Internals, [stream]);
+        return kind.IsString() ? kind.AsString() : null;
+    }
 
-        return (TypeConverter.ToString(pair.Get("kind")), pair.Get("port"), pair.Get("writablePort"));
+    /// <summary>
+    /// Transfers <paramref name="stream"/>, checked with <see cref="TransferKind"/>: pipes it through a new message channel
+    /// and returns the channel's other end (a TransformStream: the ends for its readable and its writable side).
+    /// </summary>
+    public (JsValue Port, JsValue WritablePort) Transfer(JsValue stream)
+    {
+        var pair = (global::Jint.Native.Object.ObjectInstance)_engine.Call(((global::Jint.Native.Object.ObjectInstance)Internals).Get("transfer"), Internals, [stream]);
+        return (pair.Get("port"), pair.Get("writablePort"));
     }
 
     /// <summary>
@@ -63,7 +68,7 @@ internal sealed class StreamsBindings
 
     private static CompressionLevel Level => CompressionLevel.Optimal;
 
-    /// <summary>compressor(format): an object with write(bytes) and end(), each the compressed bytes produced so far.</summary>
+    /// <summary>compressor(format): an object with write(bytes) and end(), each the compressed bytes produced so far and the error message, if any.</summary>
     private JsValue Compressor(string format)
     {
         var output = new MemoryStream();
@@ -80,23 +85,32 @@ internal sealed class StreamsBindings
             return _engine.Intrinsics.ArrayBuffer.Construct(bytes);
         }
 
+        JsValue Run(Action step)
+        {
+            try
+            {
+                step();
+                return Result(Take(), null);
+            }
+            catch (Exception exception) when (exception is IOException or InvalidDataException)
+            {
+                return Result(Take(), "Failed to compress: " + exception.Message);
+            }
+        }
+
         var result = new JsObject(_engine);
-        result.Set("write", new ClrFunction(_engine, "write", (_, args) =>
-        {
-            compressor.Write(args[0].AsUint8Array());
-            return Take();
-        }));
-        result.Set("end", new ClrFunction(_engine, "end", (_, _) =>
-        {
-            compressor.Dispose();
-            return Take();
-        }));
+        result.Set("write", new ClrFunction(_engine, "write", (_, args) => Run(() => compressor.Write(args[0].AsUint8Array()))));
+        result.Set("end", new ClrFunction(_engine, "end", (_, _) => Run(compressor.Dispose)));
         return result;
     }
 
+    /// <summary>A codec step's result for the script: [the bytes it produced, the TypeError's message or undefined].</summary>
+    private JsArray Result(JsValue bytes, string? error) =>
+        new(_engine, [bytes, error is null ? JsValue.Undefined : new JsString(error)]);
+
     /// <summary>
     /// decompressor(format): an object with write(bytes) and end(). The compressed bytes are fed to the decompressor as they
-    /// come; write returns what it could decompress so far, end the rest. Damaged data, data after the end of the
+    /// come; write returns what it could decompress so far, end the rest, each with the error message, if any. Damaged data, data after the end of the
     /// compressed data and deflate or deflate-raw data that stops early are a TypeError; gzip data that stops early ends the
     /// output where it stops.
     /// </summary>
@@ -110,10 +124,13 @@ internal sealed class StreamsBindings
             _ => new DeflateStream(input, CompressionMode.Decompress),
         };
         var ended = false;
-        JsValue Drain()
+        // Decompresses what has been fed so far; the bytes produced come back with the error, if any, so the stream gets
+        // them before it errors (output before damaged data or before data after the end).
+        JsArray Drain(bool last)
         {
             var output = new MemoryStream();
             var buffer = new byte[16384];
+            string? error = null;
             try
             {
                 while (!ended)
@@ -136,17 +153,25 @@ internal sealed class StreamsBindings
                     ended = true;
                 }
             }
-            catch (InvalidDataException)
+            catch (Exception exception) when (exception is IOException or InvalidDataException)
             {
-                throw new JavaScriptException(_engine.Intrinsics.TypeError, "Failed to decompress: the compressed data is invalid.");
+                // Damaged data: InvalidDataException, or zlib's own error (an IOException).
+                error = "Failed to decompress: the compressed data is invalid.";
             }
 
-            if (ended && input.Remaining > 0)
+            if (error is null && ended && input.Remaining > 0)
             {
-                throw new JavaScriptException(_engine.Intrinsics.TypeError, "Failed to decompress: there is data after the end of the compressed data.");
+                error = "Failed to decompress: there is data after the end of the compressed data.";
             }
 
-            return _engine.Intrinsics.ArrayBuffer.Construct(output.ToArray());
+            // deflate and deflate-raw end without asking for more input; one that still asks at the end was cut off. A gzip
+            // decompressor always asks (for a next member), so cut-off gzip data ends the output where it stops.
+            if (error is null && last && !ended && format != "gzip")
+            {
+                error = "Failed to decompress: the compressed data ended too early.";
+            }
+
+            return Result(_engine.Intrinsics.ArrayBuffer.Construct(output.ToArray()), error);
         }
 
         var result = new JsObject(_engine);
@@ -155,30 +180,20 @@ internal sealed class StreamsBindings
             var bytes = args[0].AsUint8Array();
             if (ended && bytes.Length > 0)
             {
-                throw new JavaScriptException(_engine.Intrinsics.TypeError, "Failed to decompress: there is data after the end of the compressed data.");
+                return Result(_engine.Intrinsics.ArrayBuffer.Construct(Array.Empty<byte>()), "Failed to decompress: there is data after the end of the compressed data.");
             }
 
             input.Add(bytes);
-            return Drain();
+            return Drain(last: false);
         }));
-        result.Set("end", new ClrFunction(_engine, "end", (_, _) =>
-        {
-            var rest = Drain();
-            // deflate and deflate-raw end without asking for more input; one that still asks was cut off. A gzip
-            // decompressor always asks (for a next member), so cut-off gzip data still ends the output where it stops.
-            if (!ended && format != "gzip")
-            {
-                throw new JavaScriptException(_engine.Intrinsics.TypeError, "Failed to decompress: the compressed data ended too early.");
-            }
-
-            return rest;
-        }));
+        result.Set("end", new ClrFunction(_engine, "end", (_, _) => Drain(last: true)));
         return result;
     }
 
     /// <summary>
     /// The compressed input of a decompressor: the chunks written so far. A read with nothing queued returns 0 and marks the
-    /// feed starved, so the decompressor stops and the next chunk continues it.
+    /// feed starved, so the decompressor stops and the next chunk continues it. The only seek is back within the current
+    /// chunk.
     /// </summary>
     private sealed class ChunkFeed : Stream
     {
@@ -220,7 +235,9 @@ internal sealed class StreamsBindings
 
         public override bool CanRead => true;
 
-        public override bool CanSeek => false;
+        // Seekable only so far that the decompressor can hand back the input it read past the end of the compressed data
+        // (it seeks back by the unused bytes of its last read, which came from the current chunk): they count as Remaining.
+        public override bool CanSeek => true;
 
         public override bool CanWrite => false;
 
@@ -232,7 +249,16 @@ internal sealed class StreamsBindings
         {
         }
 
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin)
+        {
+            if (origin != SeekOrigin.Current || offset > 0 || -offset > _offset)
+            {
+                throw new NotSupportedException();
+            }
+
+            _offset += (int)offset;
+            return 0;
+        }
 
         public override void SetLength(long value) => throw new NotSupportedException();
 
@@ -1929,7 +1955,11 @@ internal sealed class StreamsBindings
             throw new TypeError('The provided value is not of type \'(ArrayBuffer or ArrayBufferView)\'.');
           }
           function compressionTransform(proto, codec) {
-            const out = (enqueue, buffer) => { if (buffer.byteLength > 0) enqueue(new Uint8Array(buffer)); };
+            // A codec step gives [bytes, error]: the bytes are enqueued first, then the error (a TypeError) errors the stream.
+            const out = (enqueue, [buffer, error]) => {
+              if (buffer.byteLength > 0) enqueue(new Uint8Array(buffer));
+              if (error !== undefined) throw new TypeError(error);
+            };
             return createTransformStream(proto, (chunk, enqueue) => out(enqueue, codec.write(compressionChunk(chunk).slice())), (enqueue) => out(enqueue, codec.end()));
           }
           class CompressionStream {
@@ -2059,8 +2089,10 @@ internal sealed class StreamsBindings
             },
             tee: (x) => readableStreamTee(record(x, 'readable')).map((b) => b.api),
             // A stream's bytes, read to the end with a reader of its own; rejects on a chunk that is not a BufferSource.
-            readAllBytes: (x) => {
+            // onCancel, if given, receives a function that cancels the stream (an aborted fetch cancels its body).
+            readAllBytes: (x, onCancel = undefined) => {
               const reader = acquireDefaultReader(record(x, 'readable'));
+              if (onCancel) onCancel((reason) => { handled(readerGenericCancel(reader, reason)); });
               const chunks = [];
               return new Promise((resolve, reject) => {
                 const step = () => defaultReaderRead(reader, {
@@ -2079,18 +2111,25 @@ internal sealed class StreamsBindings
             readableOf: (api, what) => T(api, what).readable.api,
             writableOf: (api, what) => T(api, what).writable.api,
             useMessageChannel: (MC) => { MessageChannelClass = MC; },
-            transfer: (x) => {
+            // The kind of a stream that can be transferred (null for anything else); a DataCloneError when it is locked.
+            transferKind: (x) => {
               const r = $.get(x);
               if (!r || !MessageChannelClass) return null;
-              if (r.kind === 'readable') return { kind: 'readable', port: transferReadable(r) };
-              if (r.kind === 'writable') return { kind: 'writable', port: transferWritable(r) };
+              const locked = (what) => new DOMException(`A ${what} could not be cloned because it was locked`, 'DataCloneError');
+              if (r.kind === 'readable') { if (isLocked(r)) throw locked('ReadableStream'); return 'readable'; }
+              if (r.kind === 'writable') { if (r.writer !== undefined) throw locked('WritableStream'); return 'writable'; }
               if (r.kind === 'transform') {
-                // A TransformStream travels as its readable and its writable side, each on a port of its own.
-                if (isLocked(r.readable)) throw new DOMException('A TransformStream could not be cloned because its readable side was locked', 'DataCloneError');
-                if (r.writable.writer !== undefined) throw new DOMException('A TransformStream could not be cloned because its writable side was locked', 'DataCloneError');
-                return { kind: 'transform', port: transferReadable(r.readable), writablePort: transferWritable(r.writable) };
+                if (isLocked(r.readable) || r.writable.writer !== undefined) throw locked('TransformStream');
+                return 'transform';
               }
               return null;
+            },
+            // Transfers a stream transferKind accepted; a TransformStream travels as its readable and its writable side.
+            transfer: (x) => {
+              const r = $.get(x);
+              if (r.kind === 'readable') return { port: transferReadable(r) };
+              if (r.kind === 'writable') return { port: transferWritable(r) };
+              return { port: transferReadable(r.readable), writablePort: transferWritable(r.writable) };
             },
             receive: (kind, port, writablePort) => {
               port.start && port.start();

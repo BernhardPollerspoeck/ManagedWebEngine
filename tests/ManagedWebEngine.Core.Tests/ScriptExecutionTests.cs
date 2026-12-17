@@ -293,6 +293,23 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
                   const deflated = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer();
                   try { await new Response(new Blob([deflated.slice(0, deflated.byteLength - 2)]).stream().pipeThrough(new DecompressionStream('deflate'))).text(); }
                   catch (e) { console.log('cut off ' + e.name); }
+                  const corrupt = new Uint8Array(deflated).slice();
+                  for (let k = 10; k < corrupt.length - 6; k++) corrupt[k] ^= 0x5a;
+                  try { await new Response(new Blob([corrupt]).stream().pipeThrough(new DecompressionStream('deflate'))).text(); }
+                  catch (e) { console.log('corrupt ' + e.name); }
+                  const gzipped = new Uint8Array(compressed).slice();
+                  gzipped[20] ^= 0xff;
+                  try { await new Response(new Blob([gzipped]).stream().pipeThrough(new DecompressionStream('gzip'))).text(); }
+                  catch (e) { console.log('corrupt gzip ' + e.name); }
+                  const extra = new DecompressionStream('deflate');
+                  const extraReader = extra.readable.getReader();
+                  extra.writable.getWriter().write(new Uint8Array([...new Uint8Array(deflated), 0])).catch(() => {});
+                  const first = await extraReader.read();
+                  try { await extraReader.read(); } catch (e) { console.log('extra ' + (new TextDecoder().decode(first.value) === text) + ' ' + e.name); }
+                  const controller = new AbortController();
+                  const upload = fetch('/upload', { method: 'POST', body: new ReadableStream({ cancel(r) { console.log('body cancelled ' + r.name); } }), duplex: 'half', signal: controller.signal });
+                  controller.abort();
+                  try { await upload; } catch (e) { console.log('upload ' + e.name); }
 
                   let i = 0;
                   const source = new ReadableStream({ pull(c) { if (i < 5) c.enqueue(++i); else c.close(); } });
@@ -325,7 +342,7 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
 
         var messages = await LoadAsync(site, until: m => m is ConsoleMessage { Text: "done" });
 
-        Assert.Equal(["true true 31", "deflate true", "deflate-raw true", "damaged TypeError", "cut off TypeError", "1,2,3,4,5 1,2,3,4,5", "2,1,0 ab", "xyz", "done"],
+        Assert.Equal(["true true 31", "deflate true", "deflate-raw true", "damaged TypeError", "cut off TypeError", "corrupt TypeError", "corrupt gzip TypeError", "extra true TypeError", "body cancelled AbortError", "upload AbortError", "1,2,3,4,5 1,2,3,4,5", "2,1,0 ab", "xyz", "done"],
             Texts(messages));
     }
 

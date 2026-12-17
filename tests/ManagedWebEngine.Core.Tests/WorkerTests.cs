@@ -113,6 +113,8 @@ public sealed class WorkerTests
             const received = [];
             const writable = new WritableStream({ write(chunk) { received.push(chunk); }, close() { log('page got', received.join(', ')); log('done'); } });
             const transform = new TransformStream({ transform(chunk, c) { c.enqueue(chunk.toUpperCase()); } });
+            const unsent = new ReadableStream();
+            try { w.postMessage({ unsent, f() {} }, [unsent]); } catch (e) { log('failed', e.name, unsent.locked); }
             w.postMessage({ readable, writable, transform }, [readable, writable, transform]);
             log('locked', readable.locked, writable.locked, transform.readable.locked, transform.writable.locked);
             try { structuredClone(readable, { transfer: [readable] }); } catch (e) { log('again', e.name); }
@@ -121,7 +123,7 @@ public sealed class WorkerTests
               const { readable, writable, transform } = e.data;
               const seen = [];
               for await (const chunk of readable.pipeThrough(transform)) seen.push(chunk);
-              console.log('worker read', seen.join(', '), readable instanceof ReadableStream, transform instanceof TransformStream);
+              console.log('worker read', seen.join(', '), readable instanceof ReadableStream, transform instanceof TransformStream, 'ports ' + e.ports.length);
               const writer = writable.getWriter();
               for (const chunk of seen) await writer.write(chunk);
               await writer.close();
@@ -129,9 +131,10 @@ public sealed class WorkerTests
             """));
 
         Assert.Equal([
+            "failed DataCloneError false",
             "locked true true true true",
             "again DataCloneError",
-            "worker read CHUNK 1, CHUNK 2, CHUNK 3 true true [/streams.js]",
+            "worker read CHUNK 1, CHUNK 2, CHUNK 3 true true ports 0 [/streams.js]",
             "page got CHUNK 1, CHUNK 2, CHUNK 3",
         ], lines);
     }

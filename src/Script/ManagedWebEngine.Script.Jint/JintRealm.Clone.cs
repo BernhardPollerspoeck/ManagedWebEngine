@@ -71,6 +71,7 @@ internal sealed partial class JintRealm
         var memo = new Dictionary<ObjectInstance, object>(ReferenceEqualityComparer.Instance);
         var buffers = new List<ObjectInstance>();
         var ports = new List<IScriptMessagePort>();
+        var streams = new List<(ObjectInstance Stream, ClonedStream Cloned)>();
         foreach (var item in transfer)
         {
             if (item is JsArrayBuffer buffer)
@@ -97,24 +98,18 @@ internal sealed partial class JintRealm
                 ports.Add(port);
                 memo[candidate] = port;
             }
-            else if (item is ObjectInstance stream && _streams?.Transfer(stream) is { } transferred)
+            else if (item is ObjectInstance stream && _streams?.TransferKind(stream) is { } kind)
             {
-                // A ReadableStream or WritableStream (Streams Standard, #1430): it travels as the other end of a message
-                // channel the stream is piped through here, and comes back as a stream on that port in the other realm.
-                var streamPort = transferred.Port is ObjectInstance portObject ? _messaging?.PortOf(portObject) : null;
-                var writablePort = transferred.WritablePort is ObjectInstance writableObject ? _messaging?.PortOf(writableObject) : null;
-                if (streamPort is null || (transferred.Kind == "transform" && writablePort is null))
+                // A ReadableStream, WritableStream or TransformStream (Streams Standard, #1430): checked here, transferred
+                // only once the value is serialized (below), so a failed clone leaves the stream as it was.
+                if (memo.ContainsKey(stream))
                 {
-                    throw CloneError("A stream in the transfer list could not be transferred.");
+                    throw CloneError("A stream is listed more than once in the transfer list.");
                 }
 
-                ports.Add(streamPort);
-                if (writablePort is not null)
-                {
-                    ports.Add(writablePort);
-                }
-
-                memo[stream] = new ClonedStream(transferred.Kind, streamPort, writablePort);
+                var cloned = new ClonedStream(kind);
+                streams.Add((stream, cloned));
+                memo[stream] = cloned;
             }
             else
             {
@@ -126,6 +121,15 @@ internal sealed partial class JintRealm
         foreach (var buffer in buffers)
         {
             _engine.Call(_transferBuffer, buffer, []);
+        }
+
+        // Each stream travels as the other end of a message channel it is piped through here (two for a TransformStream),
+        // and comes back as a stream on that port in the other realm.
+        foreach (var (stream, cloned) in streams)
+        {
+            var (port, writablePort) = _streams!.Transfer(stream);
+            cloned.Port = port is ObjectInstance portObject ? _messaging?.PortOf(portObject) : null;
+            cloned.WritablePort = writablePort is ObjectInstance writableObject ? _messaging?.PortOf(writableObject) : null;
         }
 
         return new StructuredData(root, ports);
@@ -385,8 +389,13 @@ internal sealed partial class JintRealm
                 return memo[value] = _crypto?.Deserialize(cryptoKey, item => Read(item, memo)) ?? throw CloneError("A CryptoKey could not be recreated.");
 
             case ClonedStream stream:
-                return memo[value] = _streams?.Receive(stream.Kind, memo[stream.Port], stream.WritablePort is { } writable ? memo[writable] : JsValue.Undefined)
-                    ?? throw CloneError("A stream could not be recreated.");
+                if (_streams is null || _messaging is null || stream.Port is null)
+                {
+                    throw CloneError("A stream could not be recreated.");
+                }
+
+                return memo[value] = _streams.Receive(stream.Kind, _messaging.CreatePort(stream.Port),
+                    stream.WritablePort is { } writable ? _messaging.CreatePort(writable) : JsValue.Undefined);
 
             case ClonedWasmModule wasmModule:
                 return memo[value] = _wasm?.WrapModule(wasmModule.Module) ?? throw CloneError("A WebAssembly.Module could not be recreated.");
