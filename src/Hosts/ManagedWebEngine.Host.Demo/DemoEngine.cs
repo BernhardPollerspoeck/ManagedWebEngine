@@ -119,7 +119,7 @@ internal static class DemoEngine
             Cookies = SharedCookies.Value,
             Storage = new FileStorageBackend(StorageFolder),
             IndexedDb = new FileIndexedDbBackend(IndexedDbFolder),
-            HttpCache = new MemoryHttpCache(),
+            HttpCache = SharedHttpCache.Value,
             CacheStore = new MemoryCacheStore(),
             Html = new AngleSharpHtmlParser(),
             CssParser = new AngleSharpCssParser(),
@@ -176,6 +176,26 @@ internal static class DemoEngine
         }
     });
 
+    /// <summary>
+    /// The folder of the demo's HTTP cache (#1431): on disk under its app-data folder, so a second start loads sites from it (in
+    /// process here, in the network process with <see cref="StartOutOfProcess"/>).
+    /// </summary>
+    public static string CacheFolder { get; } =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManagedWebEngine", "Cache");
+
+    // One cache per folder, shared by every in-process engine of this process, as the cookies; its pending bodies and index are
+    // written when the process ends. When another demo (or its network process) has the folder open, this one's is in memory.
+    private static readonly Lazy<IHttpCache> SharedHttpCache = new(() =>
+    {
+        var cache = FileHttpCache.OpenOrInMemory(CacheFolder);
+        if (cache is FileHttpCache file)
+        {
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => file.Dispose();
+        }
+
+        return cache;
+    });
+
     /// <summary>The folder of the demo's localStorage: one JSON file per origin under its app-data folder.</summary>
     public static string StorageFolder { get; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManagedWebEngine", "Storage");
@@ -197,5 +217,6 @@ internal static class DemoEngine
             UserAgent = UserAgent,
             Sandbox = sandbox && OperatingSystem.IsWindowsVersionAtLeast(10) ? new AppContainerSandbox() : null,
             CookieFolder = CookieFolder,
+            CacheFolder = CacheFolder,
         });
 }

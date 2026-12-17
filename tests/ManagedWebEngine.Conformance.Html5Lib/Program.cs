@@ -21,22 +21,14 @@ Url.TryParse("about:blank", null, out var documentUrl);
 
 var results = new StringBuilder("test\tresult\tnote\n");
 var failures = new StringBuilder();
-var perFile = new SortedDictionary<string, (int Passed, int Failed, int Skipped)>(StringComparer.Ordinal);
-int passed = 0, failed = 0, skipped = 0;
+var perFile = new SortedDictionary<string, (int Passed, int Failed)>(StringComparer.Ordinal);
+int passed = 0, failed = 0;
 
 foreach (var path in Directory.EnumerateFiles(dataFolder, "*.dat").Order(StringComparer.Ordinal))
 {
     foreach (var test in TreeConstructionTest.Load(path))
     {
         var counts = perFile.GetValueOrDefault(test.File);
-        if (test.Scripting == true)
-        {
-            skipped++;
-            perFile[test.File] = counts with { Skipped = counts.Skipped + 1 };
-            results.Append(test.Id).Append("\tskip\t#script-on, no JavaScript yet\n");
-            continue;
-        }
-
         string actual;
         try
         {
@@ -80,36 +72,38 @@ var change = baseline switch
 var section = new StringBuilder()
     .Append("## html5lib\n\n")
     .Append(CultureInfo.InvariantCulture, $"html5lib tree-construction: {passed} of {run} passed ({percent.ToString("0.0", CultureInfo.InvariantCulture)} %), {change}.\n\n")
-    .Append("| Passed | Failed | Skipped |\n|---:|---:|---:|\n")
-    .Append(CultureInfo.InvariantCulture, $"| {passed} | {failed} | {skipped} |\n\n")
-    .Append("Skipped: the tests marked `#script-on` (no JavaScript yet). Failing conformance tests do not fail the run. ")
+    .Append("| Passed | Failed |\n|---:|---:|\n")
+    .Append(CultureInfo.InvariantCulture, $"| {passed} | {failed} |\n\n")
+    .Append("The tests marked `#script-on` run with scripting enabled, all others with scripting disabled. ")
+    .Append("Failing conformance tests do not fail the run. ")
     .Append("Per test: `html5lib/results.tsv`, failures with expected and actual tree: `html5lib/failures.txt`, per file: `html5lib/per-file.md`.\n");
 
-var table = new StringBuilder("| File | Passed | Failed | Skipped | % |\n|---|---:|---:|---:|---:|\n");
+var table = new StringBuilder("| File | Passed | Failed | % |\n|---|---:|---:|---:|\n");
 foreach (var (file, counts) in perFile)
 {
     var fileRun = counts.Passed + counts.Failed;
     var filePercent = fileRun == 0 ? "-" : (100.0 * counts.Passed / fileRun).ToString("0.0", CultureInfo.InvariantCulture);
-    table.Append(CultureInfo.InvariantCulture, $"| {file} | {counts.Passed} | {counts.Failed} | {counts.Skipped} | {filePercent} |\n");
+    table.Append(CultureInfo.InvariantCulture, $"| {file} | {counts.Passed} | {counts.Failed} | {filePercent} |\n");
 }
 
 File.WriteAllText(Path.Combine(resultsFolder, "results.tsv"), results.ToString());
 File.WriteAllText(Path.Combine(resultsFolder, "failures.txt"), failures.ToString());
 File.WriteAllText(Path.Combine(resultsFolder, "per-file.md"), table.ToString());
 File.WriteAllText(Path.Combine(resultsFolder, "report-section.md"), section.ToString());
-Console.WriteLine($"html5lib tree-construction: {passed} of {run} passed, {skipped} skipped");
+Console.WriteLine($"html5lib tree-construction: {passed} of {run} passed");
 return 0;
 
 string Run(TreeConstructionTest test)
 {
-    var options = new HtmlParseOptions(documentUrl!) { TransportEncoding = "utf-8", ScriptingEnabled = false };
+    // #script-on runs with scripting enabled; #script-off and unmarked tests with scripting disabled.
+    var options = new HtmlParseOptions(documentUrl!) { TransportEncoding = "utf-8", ScriptingEnabled = test.Scripting == true };
     if (test.FragmentContext is null)
     {
         var result = parser.ParseDocument(Encoding.UTF8.GetBytes(test.Data), options);
         return TreeFormat.Serialize(Children(result.Document));
     }
 
-    var document = new Document(documentUrl!);
+    var document = new Document(documentUrl!) { ScriptingEnabled = options.ScriptingEnabled };
     var parts = test.FragmentContext.Split(' ', 2);
     var context = parts.Length == 2
         ? document.CreateElementNS(parts[0] == "svg" ? Namespaces.Svg : Namespaces.MathML, parts[1])

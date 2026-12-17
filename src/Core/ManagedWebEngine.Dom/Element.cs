@@ -208,6 +208,12 @@ public class Element : Node
         }
     }
 
+    /// <summary>
+    /// The "already started" flag of a script element (HTML "prepare the script element"): set by Core once the element was
+    /// prepared (parsed scripts, inserted ones, and those of markup a script parsed), so it never runs a second time.
+    /// </summary>
+    public bool ScriptStarted { get; set; }
+
     /// <summary>The custom element definition of a custom element (the script bindings' own object); null otherwise.</summary>
     public object? CustomElementDefinition { get; set; }
 
@@ -549,7 +555,7 @@ public class Element : Node
         // HTML: srcdoc wins over src, so a src change of an iframe with a srcdoc attribute does not navigate it.
         if (attribute.NamespaceUri is null && IsHtml && LocalName == HtmlNames.Iframe
             && (attribute.LocalName == "srcdoc" || (attribute.LocalName == "src" && !HasAttribute("srcdoc")))
-            && NodeDocument.FrameSourceChanged is { } frameSourceChanged && InDocumentTree)
+            && NodeDocument.FrameSourceChanged is { } frameSourceChanged && IsConnected)
         {
             frameSourceChanged(this);
         }

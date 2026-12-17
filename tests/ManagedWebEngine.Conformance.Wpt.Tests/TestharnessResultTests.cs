@@ -127,4 +127,12 @@ public sealed class TestharnessResultTests
     {
         Assert.Equal(expected, Testharness.IsTestharnessTest(html));
     }
+
+    [Fact]
+    public void A_page_runs_once_per_declared_variant()
+    {
+        Assert.Equal(["?1-1000", "?1001-last"], Testharness.Variants(
+            "<meta name=\"variant\" content=\"?1-1000\">\n<meta name=variant content='?1001-last'><title>x</title>"));
+        Assert.Empty(Testharness.Variants("<meta charset=utf-8><title>x</title>"));
+    }
 }

@@ -2,7 +2,8 @@ namespace ManagedWebEngine.Script.IL;
 
 /// <summary>
 /// The value representation: a JS value is a boxed CLR <see cref="object"/>: <see cref="double"/> (number),
-/// <see cref="string"/>, <see cref="bool"/>, <see cref="Undefined.Value"/>, <c>null</c> (JS null) or a <see cref="JsObject"/>.
+/// <see cref="string"/>, <see cref="bool"/>, <see cref="Undefined.Value"/>, <c>null</c> (JS null), a <see cref="JsSymbol"/> or a
+/// <see cref="JsObject"/>. A property key is a <see cref="string"/> or a <see cref="JsSymbol"/>.
 /// </summary>
 internal sealed class Undefined
 {
@@ -13,6 +14,33 @@ internal sealed class Undefined
     }
 
     public override string ToString() => "undefined";
+}
+
+/// <summary>A Symbol value: identity is the reference; the well-known symbols are shared by every realm.</summary>
+internal sealed class JsSymbol(object description)
+{
+    public static readonly JsSymbol AsyncIterator = new("Symbol.asyncIterator");
+    public static readonly JsSymbol HasInstance = new("Symbol.hasInstance");
+    public static readonly JsSymbol IsConcatSpreadable = new("Symbol.isConcatSpreadable");
+    public static readonly JsSymbol Iterator = new("Symbol.iterator");
+    public static readonly JsSymbol Match = new("Symbol.match");
+    public static readonly JsSymbol MatchAll = new("Symbol.matchAll");
+    public static readonly JsSymbol Replace = new("Symbol.replace");
+    public static readonly JsSymbol Search = new("Symbol.search");
+    public static readonly JsSymbol Species = new("Symbol.species");
+    public static readonly JsSymbol Split = new("Symbol.split");
+    public static readonly JsSymbol ToPrimitive = new("Symbol.toPrimitive");
+    public static readonly JsSymbol ToStringTag = new("Symbol.toStringTag");
+    public static readonly JsSymbol Unscopables = new("Symbol.unscopables");
+
+    public static readonly JsSymbol[] WellKnown =
+        [AsyncIterator, HasInstance, IsConcatSpreadable, Iterator, Match, MatchAll, Replace, Search, Species, Split, ToPrimitive, ToStringTag, Unscopables];
+
+    /// <summary>The [[Description]]: a string or <see cref="Undefined.Value"/>.</summary>
+    public object Description { get; } = description;
+
+    /// <summary>SymbolDescriptiveString.</summary>
+    public override string ToString() => "Symbol(" + (Description as string ?? string.Empty) + ")";
 }
 
 /// <summary>The value of a let/const/class binding before its declaration ran (the temporal dead zone).</summary>
@@ -50,6 +78,9 @@ internal sealed class PropertySlot(object value, PropertyFlags flags)
 internal class JsObject(JsObject? prototype)
 {
     public readonly OrderedDictionary<string, PropertySlot> Properties = new(StringComparer.Ordinal);
+
+    /// <summary>The symbol-keyed own properties: after every string key in OrdinaryOwnPropertyKeys, in insertion order.</summary>
+    public readonly OrderedDictionary<JsSymbol, PropertySlot> SymbolProperties = new();
     public JsObject? Prototype = prototype;
     public bool Extensible = true;
 
@@ -57,6 +88,9 @@ internal class JsObject(JsObject? prototype)
 
     /// <summary>An error object's [[ErrorData]], a boxed primitive's value.</summary>
     public object? Internal;
+
+    /// <summary>[[PrivateElements]]: the private fields, methods and accessors of the classes that initialized this object.</summary>
+    public Dictionary<PrivateName, PrivateElement>? PrivateElements;
 
     public virtual PropertySlot? GetOwn(string key) => Properties.TryGetValue(key, out var slot) ? slot : null;
 
@@ -89,6 +123,46 @@ internal class JsObject(JsObject? prototype)
         Properties.Remove(key);
         return true;
     }
+
+    /// <summary>[[GetOwnProperty]] for a string or symbol key.</summary>
+    public PropertySlot? GetOwnKey(object key) =>
+        key is JsSymbol symbol ? SymbolProperties.TryGetValue(symbol, out var slot) ? slot : null : GetOwn((string)key);
+
+    public void DefineOwnKey(object key, PropertySlot slot)
+    {
+        if (key is JsSymbol symbol)
+        {
+            SymbolProperties[symbol] = slot;
+        }
+        else
+        {
+            DefineOwn((string)key, slot);
+        }
+    }
+
+    public bool DeleteOwnKey(object key)
+    {
+        if (key is not JsSymbol symbol)
+        {
+            return DeleteOwn((string)key);
+        }
+
+        if (!SymbolProperties.TryGetValue(symbol, out var slot))
+        {
+            return true;
+        }
+
+        if ((slot.Flags & PropertyFlags.Configurable) == 0)
+        {
+            return false;
+        }
+
+        SymbolProperties.Remove(symbol);
+        return true;
+    }
+
+    /// <summary>OrdinaryOwnPropertyKeys: integer indices ascending, strings in creation order, then symbols in creation order.</summary>
+    public IEnumerable<object> OwnPropertyKeys() => OwnKeys().Cast<object>().Concat(SymbolProperties.Keys);
 
     public void SetHidden(string key, object value) => DefineOwn(key, new PropertySlot(value, PropertyFlags.Writable | PropertyFlags.Configurable));
 }
@@ -208,6 +282,100 @@ internal sealed class JsArray(JsObject? prototype) : JsObject(prototype)
     }
 }
 
+/// <summary>
+/// A String object (a string wrapped by ToObject or made by <c>new String</c>): its characters are own enumerable, read-only
+/// index properties and its <c>length</c> an own read-only property, as String exotic objects have them.
+/// </summary>
+internal sealed class JsStringObject : JsObject
+{
+    public JsStringObject(JsObject? prototype, string value) : base(prototype)
+    {
+        Internal = value;
+        Value = value;
+    }
+
+    public string Value { get; }
+
+    public override string ClassName => "String";
+
+    private bool IsOwnIndex(string key, out int index)
+    {
+        index = 0;
+        return IsIndex(key) && uint.TryParse(key, System.Globalization.CultureInfo.InvariantCulture, out var i) && i < Value.Length
+            && (index = (int)i) == i;
+    }
+
+    public override PropertySlot? GetOwn(string key)
+    {
+        if (key == "length")
+        {
+            return new PropertySlot((double)Value.Length, PropertyFlags.None);
+        }
+
+        return IsOwnIndex(key, out var index) ? new PropertySlot(Value[index].ToString(), PropertyFlags.Enumerable) : base.GetOwn(key);
+    }
+
+    public override IEnumerable<string> OwnKeys()
+    {
+        var indices = Enumerable.Range(0, Value.Length).Select(i => i.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        var own = base.OwnKeys().ToList();
+        return indices.Concat(own.Where(IsIndex)).Append("length").Concat(own.Where(k => !IsIndex(k)));
+    }
+
+    public override void DefineOwn(string key, PropertySlot slot)
+    {
+        // The characters and the length cannot change: [[DefineOwnProperty]] validates against GetOwn first.
+        if (key != "length" && !IsOwnIndex(key, out _))
+        {
+            base.DefineOwn(key, slot);
+        }
+    }
+
+    public override bool DeleteOwn(string key) => key != "length" && !IsOwnIndex(key, out _) && base.DeleteOwn(key);
+}
+
+/// <summary>
+/// An error object ([[ErrorData]]) with V8's own <c>stack</c>: as in V8, its text is made when it is first read, so a
+/// subclass's constructor can still set <c>name</c> and <c>message</c> after <c>super(...)</c>. The first line is the
+/// error's name and message; the engine has no stack frames yet, so one anonymous frame follows.
+/// </summary>
+internal sealed class JsError : JsObject
+{
+    private static readonly object Pending = new();
+
+    public JsError(JsObject? prototype) : base(prototype)
+    {
+        Internal = "Error";
+        DefineOwn("stack", new PropertySlot(Pending, PropertyFlags.Writable | PropertyFlags.Configurable));
+    }
+
+    public override PropertySlot? GetOwn(string key)
+    {
+        var slot = base.GetOwn(key);
+        if (slot is not null && ReferenceEquals(slot.Value, Pending))
+        {
+            slot.Value = string.Empty;
+            slot.Value = StackText();
+        }
+
+        return slot;
+    }
+
+    private string StackText()
+    {
+        try
+        {
+            var name = Operations.Get(this, "name") is var n && n is Undefined ? "Error" : Operations.ToString(n);
+            var message = Operations.Get(this, "message") is var m && m is Undefined ? string.Empty : Operations.ToString(m);
+            return (name.Length == 0 ? message : message.Length == 0 ? name : name + ": " + message) + "\n    at <anonymous>";
+        }
+        catch (JsThrow)
+        {
+            return "Error\n    at <anonymous>";
+        }
+    }
+}
+
 /// <summary>A function object: native or compiled script code.</summary>
 internal abstract class JsFunction(JsObject? prototype) : JsObject(prototype)
 {
@@ -256,6 +424,8 @@ internal sealed class BoundFunction : JsFunction
     private readonly object _boundThis;
     private readonly object[] _boundArguments;
 
+    public JsFunction Target => _target;
+
     public BoundFunction(JsFunction target, object boundThis, object[] boundArguments) : base(target.Prototype)
     {
         _target = target;
@@ -277,8 +447,19 @@ internal sealed class BoundFunction : JsFunction
 /// <summary>A runtime scope: the slots of the variables a function, block or loop iteration declares.</summary>
 internal sealed class Env(Env? parent, int size)
 {
+    public Env(Env? parent, int size, CompileScope? scope) : this(parent, size) => Scope = scope;
+
     public readonly Env? Parent = parent;
     public readonly object[] Slots = new object[size];
+
+    /// <summary>The compile-time scope of the slots: their names, for eval code and the dynamic mode, which resolve names at run time.</summary>
+    public CompileScope? Scope;
+
+    /// <summary>The object of a <c>with</c> statement's environment.</summary>
+    public JsObject? With;
+
+    /// <summary>The vars a sloppy direct eval declared in this function's (var-scope) environment.</summary>
+    public Dictionary<string, object>? Extra;
 }
 
 /// <summary>A JavaScript <c>throw</c>: the thrown value travels as a .NET exception.</summary>

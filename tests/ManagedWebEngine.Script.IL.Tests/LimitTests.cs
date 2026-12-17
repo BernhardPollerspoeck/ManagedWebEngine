@@ -18,6 +18,8 @@ public sealed class LimitTests
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5));
         // A catch in the script cannot swallow the limit.
         Assert.Equal(ScriptErrorKind.Limit, realm.Evaluate(new ScriptSource("try { while (true) {} } catch (e) {}", "catch.js")).Error?.Kind);
+        // Nor can a jump out of a finally block, which drops a pending JavaScript exception.
+        Assert.Equal(ScriptErrorKind.Limit, realm.Evaluate(new ScriptSource("function f() { try { while (true) {} } finally { return 1; } } f();", "finally.js")).Error?.Kind);
         Assert.True(realm.Evaluate(new ScriptSource("console.log('still usable');", "next.js")).Succeeded);
         Assert.Equal("still usable", _host.Lines.Single());
     }
@@ -38,5 +40,8 @@ public sealed class LimitTests
     {
         var realm = Realm(new ScriptLimits { MaxStatements = 1000 });
         Assert.Equal(ScriptErrorKind.Limit, realm.Evaluate(new ScriptSource("var i = 0; while (true) { i++; }", "count.js")).Error?.Kind);
+        // A native loop over a huge length stops too: String.raw with an endless raw length.
+        Assert.Equal(ScriptErrorKind.Limit, realm.Evaluate(new ScriptSource("String.raw({ raw: { length: Infinity } });", "raw.js")).Error?.Kind);
+        Assert.Equal(ScriptErrorKind.Limit, realm.Evaluate(new ScriptSource("String.raw({ raw: { length: 1e9 } }, 1);", "raw2.js")).Error?.Kind);
     }
 }

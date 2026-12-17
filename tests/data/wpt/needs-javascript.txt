@@ -1,5 +1,6 @@
 IndexedDB/crashtests/create-index.any.js
 WebCryptoAPI/import_export/crashtests/importKey-unsettled-promise.https.any.js
+compression/decompression-brotli-large-window.tentative.any.js
 css/filter-effects/idlharness.any.js
 custom-elements/createElement-reentrant-construction.window.js
 custom-elements/registries/Document-importNode-cross-document.window.js
@@ -70,6 +71,13 @@ eventsource/request-status-error.window.js
 html/dom/idlharness.any.js
 intersection-observer/idlharness.window.js
 resize-observer/idlharness.window.js
+streams/readable-byte-streams/crashtests/tee-locked-stream.any.js
+streams/readable-streams/crashtests/garbage-collection.any.js
+streams/readable-streams/owning-type-message-port.tentative.any.js
+streams/readable-streams/owning-type-video-frame.tentative.any.js
+streams/readable-streams/owning-type.tentative.any.js
+streams/transform-streams/invalid-realm.tentative.window.js
+streams/writable-streams/crashtests/garbage-collection.any.js
 wasm/jsapi/esm-integration/exports.tentative.any.js
 wasm/jsapi/esm-integration/global-exports-live-bindings.tentative.any.js
 wasm/jsapi/esm-integration/global-exports.tentative.any.js

@@ -111,6 +111,47 @@ public sealed class DomBindingTests
     }
 
     [Fact]
+    public void A_class_extends_DocumentFragment_as_in_GitHubs_bundle_and_new_DocumentFragment_works()
+    {
+        // GitHub's sign-in page (#1402): class extends (globalThis.DocumentFragment || EventTarget).
+        var (log, _) = Run("""
+            class Base extends (globalThis.DocumentFragment || EventTarget) { constructor() { super(); this.kind = 'base'; } }
+            const fragment = new Base();
+            fragment.append(document.createElement('b'), 'text');
+            log(fragment instanceof Base, fragment instanceof DocumentFragment, fragment.nodeType, fragment.childNodes.length,
+              fragment.ownerDocument === document, fragment.kind);
+            document.body.append(fragment);
+            log(fragment.childNodes.length, document.body.lastChild.nodeName, document.body.lastChild.previousSibling.nodeName);
+            log(new DocumentFragment().nodeName, Object.getPrototypeOf(new DocumentFragment()) === DocumentFragment.prototype);
+            try { DocumentFragment(); } catch (e) { log(e.name); }
+            """);
+
+        Assert.Equal(["true true 11 2 true base", "0 #text B", "#document-fragment true", "TypeError"], log);
+    }
+
+    [Fact]
+    public void ReportError_fires_a_cancelable_error_event_at_the_window_and_logs_unless_canceled()
+    {
+        var (log, _) = Run("""
+            addEventListener('error', (e) => log(e instanceof ErrorEvent, e.cancelable, e.message, e.filename, e.lineno, e.colno, e.error.message));
+            onerror = (message, filename, lineno, colno, error) => { log('onerror', message, lineno, error.message); return error.message === 'canceled'; };
+            reportError(new Error('x'));
+            reportError(new Error('canceled'));
+            log(typeof self.reportError);
+            """);
+
+        Assert.Equal(
+        [
+            "true true Uncaught Error: x https://dom.test/page.html 4 1 x",
+            "onerror Uncaught Error: x 4 x",
+            "Error: Uncaught Error: x",
+            "true true Uncaught Error: canceled https://dom.test/page.html 5 1 canceled",
+            "onerror Uncaught Error: canceled 5 canceled",
+            "function",
+        ], log);
+    }
+
+    [Fact]
     public void Tree_mutation_methods_change_the_dom_and_hierarchy_errors_are_DOMExceptions()
     {
         var (log, document) = Run("""
@@ -612,6 +653,141 @@ public sealed class DomBindingTests
             "SyntaxError",
         ], log);
         Assert.Equal("y", document.GetElementById("main")!.GetAttribute("data-x"));
+    }
+
+    [Fact]
+    public void NodeFilter_has_the_constants_and_a_tree_walker_walks_in_every_direction()
+    {
+        // DOM traversal (#1432): the page's #main holds p.a "one", p.b "two", a comment "note" and a "link".
+        var (log, _) = Run("""
+            const name = n => n === null ? 'null' : n.nodeType === 1 ? n.tagName : n.nodeType === 3 ? '#' + n.data : '!' + n.data;
+            log(NodeFilter.FILTER_ACCEPT, NodeFilter.FILTER_REJECT, NodeFilter.FILTER_SKIP, NodeFilter.SHOW_ALL,
+              NodeFilter.SHOW_ELEMENT, NodeFilter.SHOW_TEXT, NodeFilter.SHOW_COMMENT);
+            const main = document.getElementById('main');
+            const all = document.createTreeWalker(main);
+            log(all.root === main, all.whatToShow, all.filter, name(all.currentNode), all instanceof TreeWalker);
+            log(name(all.firstChild()), name(all.nextSibling()), name(all.nextSibling()), name(all.lastChild()),
+              name(all.nextSibling()), name(all.previousSibling()), name(all.parentNode()), name(all.lastChild()),
+              name(all.firstChild()), name(all.nextSibling()), name(all.parentNode()), name(all.parentNode()), name(all.parentNode()));
+            const elements = document.createTreeWalker(main, NodeFilter.SHOW_ELEMENT);
+            const forward = [];
+            for (let n = elements.nextNode(); n; n = elements.nextNode()) forward.push(name(n));
+            const backward = [];
+            for (let n = elements.previousNode(); n; n = elements.previousNode()) backward.push(name(n));
+            log(forward.join(','), backward.join(','), name(elements.currentNode));
+            elements.currentNode = main.querySelector('a');
+            log(name(elements.previousSibling()), name(elements.previousSibling()), name(elements.previousSibling()));
+            try { document.createTreeWalker(null); } catch (e) { log(e.name); }
+            try { new TreeWalker(); } catch (e) { log(e.name); }
+            """);
+
+        Assert.Equal(
+        [
+            "1 2 3 4294967295 1 4 128",
+            "true 4294967295 null DIV true",
+            "P P !note null A !note DIV A #link null A DIV null",
+            "P,P,A P,P,DIV DIV",
+            "P P null",
+            "TypeError",
+            "TypeError",
+        ], log);
+    }
+
+    [Fact]
+    public void A_filter_rejects_a_subtree_skips_a_node_and_may_not_run_twice()
+    {
+        var (log, _) = Run("""
+            const name = n => n.nodeType === 1 ? n.tagName : n.nodeType === 3 ? '#' + n.data : '!' + n.data;
+            const walk = (walker) => { const seen = []; for (let n = walker.nextNode(); n; n = walker.nextNode()) seen.push(name(n)); return seen.join(','); };
+            const body = document.body;
+            log(walk(document.createTreeWalker(body, NodeFilter.SHOW_ELEMENT, n => n.id === 'main' ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)));
+            log(walk(document.createTreeWalker(body, NodeFilter.SHOW_ELEMENT, n => n.id === 'main' ? NodeFilter.FILTER_SKIP : NodeFilter.FILTER_ACCEPT)));
+            const main = document.getElementById('main');
+            log(walk(document.createTreeWalker(main, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_COMMENT,
+              { skip: 'two', acceptNode(n) { return n.data === this.skip ? NodeFilter.FILTER_SKIP : NodeFilter.FILTER_ACCEPT; } })));
+            const nested = document.createTreeWalker(main, NodeFilter.SHOW_ALL, () => { nested.nextNode(); return NodeFilter.FILTER_ACCEPT; });
+            try { nested.nextNode(); } catch (e) { log(e.name); }
+            try { document.createTreeWalker(main, NodeFilter.SHOW_ALL, {}).nextNode(); } catch (e) { log(e.name); }
+            """);
+
+        Assert.Equal(["IMG,INPUT", "P,P,A,IMG,INPUT", "#one,!note,#link", "InvalidStateError", "TypeError"], log);
+    }
+
+    [Fact]
+    public void A_node_iterator_goes_forward_and_back_around_its_reference_node()
+    {
+        var (log, _) = Run("""
+            const name = n => n === null ? 'null' : n.nodeType === 1 ? n.tagName : '#' + n.data;
+            const main = document.getElementById('main');
+            const iterator = document.createNodeIterator(main, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+              n => n.nodeType === 3 && n.data === 'two' ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT);
+            log(iterator.root === main, name(iterator.referenceNode), iterator.pointerBeforeReferenceNode, iterator.whatToShow,
+              iterator instanceof NodeIterator);
+            const forward = [];
+            for (let n = iterator.nextNode(); n; n = iterator.nextNode()) forward.push(name(n));
+            log(forward.join(','), name(iterator.referenceNode), iterator.pointerBeforeReferenceNode);
+            log(name(iterator.previousNode()), iterator.pointerBeforeReferenceNode, name(iterator.previousNode()), name(iterator.nextNode()));
+            iterator.detach();
+            log(name(document.createNodeIterator(main).nextNode()));
+            """);
+
+        Assert.Equal(
+        [
+            "true DIV true 5 true",
+            "DIV,P,#one,P,A,#link #link false",
+            "#link true A A",
+            "DIV",
+        ], log);
+    }
+
+    [Fact]
+    public void DOMParser_and_createHTMLDocument_make_html_documents()
+    {
+        var (log, _) = Run("""
+            const parsed = new DOMParser().parseFromString('<title>T</title><p id="x">hi <b>there</b></p>', 'text/html');
+            log(parsed instanceof Document, parsed !== document, parsed.title, parsed.getElementById('x').textContent, parsed.body.childNodes.length);
+            for (const type of ['text/xml', 'application/xhtml+xml', 'text/plain']) {
+              try { new DOMParser().parseFromString('<a/>', type); log('parsed', type); } catch (e) { log(e.name, type); }
+            }
+            const titled = document.implementation.createHTMLDocument('A <b> & c');
+            log(titled.title, titled.documentElement.tagName, titled.head !== null, titled.body.childNodes.length, titled.doctype.name);
+            const untitled = document.implementation.createHTMLDocument();
+            log(untitled.querySelector('title'), untitled.body !== null, document.implementation === document.implementation,
+              document.implementation.hasFeature());
+            untitled.body.innerHTML = '<p>moved</p>';
+            document.body.appendChild(untitled.body.firstChild);
+            log(document.body.lastChild.textContent);
+            """);
+
+        Assert.Equal(
+        [
+            "true true T hi there 1",
+            "TypeError text/xml",
+            "TypeError application/xhtml+xml",
+            "TypeError text/plain",
+            "A <b> & c HTML true 0 html",
+            "null true true true",
+            "moved",
+        ], log);
+    }
+
+    [Fact]
+    public void A_bound_function_binds_again_and_calls_and_constructs_with_all_its_arguments()
+    {
+        // Jint 4.6.2 threw a TypeError without a message here; TinyMCE binds its walker's bound methods again (#1432).
+        var (log, _) = Run("""
+            function f(a, b, c) { return [this && this.k, a, b, c].join('/'); }
+            const once = f.bind({ k: 1 }, 'a');
+            const twice = once.bind({ k: 2 }, 'b');
+            log(twice('c'), twice.name, twice.length, once.name, once.length, twice.bind(null)('x'));
+            function Point(x, y) { this.sum = x + y; }
+            const Bound = Point.bind(null, 1).bind(null, 2);
+            const point = new Bound();
+            log(point.sum, point instanceof Point, point instanceof Bound);
+            log(Math.max.bind(null, 1).bind(null, 5)(3));
+            """);
+
+        Assert.Equal(["1/a/b/c bound bound f 1 bound f 2 1/a/b/x", "3 true true", "5"], log);
     }
 
     private static (List<string> Log, Document Document) Run(string script)

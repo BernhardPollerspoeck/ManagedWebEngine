@@ -201,6 +201,9 @@ public sealed class WebViewCore
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<long, CancellationTokenSource> _webAuthnOperations = new();
 
+    // The conditional gets that wait for the person's choice of a passkey (#1427), by RequestId.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, WebAuthnRequested> _conditionalWebAuthn = new();
+
     /// <summary>The engine reported a fault, or talking to the engine failed.</summary>
     public event EventHandler<WebViewErrorEventArgs>? Error;
 
@@ -294,6 +297,13 @@ public sealed class WebViewCore
 
     /// <summary>The person submitted a login (#1392): the host may offer to save it.</summary>
     public event EventHandler<WebViewLoginSubmittedEventArgs>? LoginSubmitted;
+
+    /// <summary>
+    /// The page waits for a passkey (#1427: a conditional <c>navigator.credentials.get</c>) and a field with
+    /// <c>autocomplete="... webauthn"</c> got the focus: the authenticator's passkeys of the site, for the host's suggestions at
+    /// the field. Raised only when <see cref="Authenticator"/> can list them and holds at least one.
+    /// </summary>
+    public event EventHandler<WebViewPasskeysOfferedEventArgs>? PasskeysOffered;
 
     /// <summary>The engine's end of the channel; set it before reading starts. The host owns and disposes it.</summary>
     public IEngineConnection? Connection
@@ -610,6 +620,18 @@ public sealed class WebViewCore
 
         Send(new Stop(_page));
         SetLoading(false);
+    }
+
+    /// <summary>
+    /// Clears the engine's HTTP cache (#1431), which all pages of the engine share: all of it when <paramref name="url"/> is
+    /// null, otherwise the responses of that URL's site and those stored for its pages, over http and https alike. Needs a created page.
+    /// </summary>
+    public void ClearHttpCache(string? url = null)
+    {
+        if (IsPageCreated)
+        {
+            Send(new Host.ClearHttpCache(_page, url));
+        }
     }
 
     /// <summary>
@@ -1238,11 +1260,21 @@ public sealed class WebViewCore
 
                 break;
 
+            case WebAuthnRequested { Conditional: true } conditional:
+                // Answered once the person chooses a passkey (#1427): ChoosePasskeyAsync.
+                _conditionalWebAuthn[conditional.RequestId] = conditional;
+                break;
+
             case WebAuthnRequested webAuthn:
                 _ = AnswerWebAuthnAsync(webAuthn);
                 break;
 
+            case WebAuthnFieldFocused webAuthnField:
+                _ = OfferPasskeysAsync(webAuthnField);
+                break;
+
             case WebAuthnCancelled webAuthnCancelled:
+                _conditionalWebAuthn.TryRemove(webAuthnCancelled.RequestId, out _);
                 if (_webAuthnOperations.TryRemove(webAuthnCancelled.RequestId, out var webAuthnOperation))
                 {
                     webAuthnOperation.Cancel();
@@ -1693,7 +1725,7 @@ public sealed class WebViewCore
     {
         using var cancel = new CancellationTokenSource();
         _webAuthnOperations[request.RequestId] = cancel;
-        var answer = _fido2Missing && request.Operation != WebAuthnOperation.IsUserVerifyingPlatformAuthenticatorAvailable
+        var answer = _fido2Missing && request.Operation is WebAuthnOperation.Create or WebAuthnOperation.Get
             ? Fido2Missing(request)
             : await WebAuthnAnswer(Authenticator, request, cancel.Token);
         _webAuthnOperations.TryRemove(request.RequestId, out _);
@@ -1701,6 +1733,87 @@ public sealed class WebViewCore
         {
             Send(answer);
         }
+    }
+
+    // The passkeys of a waiting conditional get for its focused webauthn field (#1427), raised on the core's context.
+    private async Task OfferPasskeysAsync(WebAuthnFieldFocused focused)
+    {
+        if (!_conditionalWebAuthn.TryGetValue(focused.RequestId, out var request))
+        {
+            return;
+        }
+
+        var passkeys = await ListPasskeys(Authenticator, request, CancellationToken.None);
+        if (passkeys.Count == 0 || !_conditionalWebAuthn.ContainsKey(focused.RequestId))
+        {
+            return;
+        }
+
+        var bounds = ToView(focused.Field).Bounds;
+        OnContext(() => PasskeysOffered?.Invoke(this, new WebViewPasskeysOfferedEventArgs(request.RpId, bounds, passkeys)));
+    }
+
+    /// <summary>
+    /// The passkeys <paramref name="authenticator"/> lists for the conditional <paramref name="request"/> (#1427): its RP's, and of
+    /// those only the ones of allowCredentials when the page named any; empty when it cannot list them or the listing fails.
+    /// </summary>
+    internal static async Task<IReadOnlyList<WebViewPasskey>> ListPasskeys(IAuthenticator? authenticator, WebAuthnRequested request,
+        CancellationToken cancellationToken)
+    {
+        if (authenticator is not { IsAvailable: true, CanListDiscoverableCredentials: true })
+        {
+            return [];
+        }
+
+        IReadOnlyList<DiscoverableCredential> listed;
+        try
+        {
+            listed = await authenticator.GetDiscoverableCredentialsAsync(request.RpId, cancellationToken);
+        }
+        catch (Exception exception) when (exception is AuthenticatorException or OperationCanceledException)
+        {
+            return [];
+        }
+
+        var allowed = request.Credentials ?? [];
+        return [.. listed
+            .Where(c => allowed.Length == 0 || allowed.Any(a => a.Id.AsSpan().SequenceEqual(c.CredentialId)))
+            .Select(c => new WebViewPasskey(request.RequestId, c.CredentialId, c.User.Name, c.User.DisplayName))];
+    }
+
+    /// <summary>
+    /// Completes the waiting conditional request of <paramref name="passkey"/> with it (#1427): the authenticator signs in with
+    /// only this credential (Windows may verify the person first) and the page's promise resolves with the assertion. False when
+    /// the request no longer waits, or the authenticator failed (the person cancelled): then the request keeps waiting.
+    /// </summary>
+    public async Task<bool> ChoosePasskeyAsync(WebViewPasskey passkey)
+    {
+        ArgumentNullException.ThrowIfNull(passkey);
+        if (!_conditionalWebAuthn.TryRemove(passkey.RequestId, out var request))
+        {
+            return false;
+        }
+
+        using var cancel = new CancellationTokenSource();
+        _webAuthnOperations[request.RequestId] = cancel;
+        var answer = await WebAuthnAnswer(Authenticator, request with
+        {
+            Credentials = [new WebAuthnCredentialDescriptor(passkey.CredentialId, WebAuthnTransports.Internal)],
+        }, cancel.Token);
+        _webAuthnOperations.TryRemove(request.RequestId, out _);
+        if (cancel.IsCancellationRequested)
+        {
+            return false;
+        }
+
+        if (answer.Error is not null)
+        {
+            _conditionalWebAuthn.TryAdd(request.RequestId, request);
+            return false;
+        }
+
+        Send(answer);
+        return true;
     }
 
     // NotAllowedError naming libfido2; the process's console gets the message once.
@@ -1760,6 +1873,12 @@ public sealed class WebViewCore
             {
                 return new WebAuthnAnswered(page, id, Available: authenticator is { IsAvailable: true }
                     && await authenticator.IsUserVerifyingPlatformAuthenticatorAvailableAsync(cancellationToken));
+            }
+
+            if (request.Operation == WebAuthnOperation.IsConditionalMediationAvailable)
+            {
+                // #1427: true where the authenticator can list a site's passkeys without asking the person (not libfido2's keys).
+                return new WebAuthnAnswered(page, id, Available: authenticator is { IsAvailable: true, CanListDiscoverableCredentials: true });
             }
 
             if (authenticator is not { IsAvailable: true })

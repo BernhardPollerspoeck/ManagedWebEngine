@@ -320,16 +320,35 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
 
     DocumentFragment IScriptHost.ParseFragment(string markup, Element context, bool allowDeclarativeShadowRoots)
     {
-        // Scripting stays off as for the document's own parse (noscript content is parsed as markup there too).
-        var nodes = _htmlParser.ParseFragment(markup, context,
-            new HtmlParseOptions(context.NodeDocument.Url) { AllowDeclarativeShadowRoots = allowDeclarativeShadowRoots });
+        // The fragment parser takes the scripting state of the context element's document (HTML 13.4): noscript content is
+        // raw text in a document with scripting, markup in one without (a DOMParser document).
+        var nodes = _htmlParser.ParseFragment(markup, context, new HtmlParseOptions(context.NodeDocument.Url)
+        {
+            AllowDeclarativeShadowRoots = allowDeclarativeShadowRoots,
+            ScriptingEnabled = context.NodeDocument.ScriptingEnabled,
+        });
         var fragment = context.NodeDocument.CreateDocumentFragment();
         foreach (var node in nodes)
         {
+            // Scripts of markup a script parsed (innerHTML, insertAdjacentHTML, ...) never run (HTML "already started").
+            MarkScriptsStarted(node);
             fragment.AppendChild(node);
         }
 
         return fragment;
+    }
+
+    private static void MarkScriptsStarted(Node node)
+    {
+        if (node is Element { LocalName: "script" } script)
+        {
+            script.ScriptStarted = true;
+        }
+
+        for (var child = node.FirstChild; child is not null; child = child.NextSibling)
+        {
+            MarkScriptsStarted(child);
+        }
     }
 
     string IScriptHost.SerializeNode(Node node, bool includeNode) =>
@@ -338,7 +357,12 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
     Document IScriptHost.ParseHtmlUnsafe(string html)
     {
         ManagedWebEngine.Primitives.Url.TryParse("about:blank", null, out var blank);
-        return _htmlParser.ParseDocument(System.Text.Encoding.UTF8.GetBytes(html), new HtmlParseOptions(blank!) { TransportEncoding = "utf-8" }).Document;
+        // DOMParser and Document.parseHTMLUnsafe parse with scripting disabled (HTML 8.5.1): noscript content stays markup,
+        // and its scripts never run, also once moved into a shown document.
+        var document = _htmlParser.ParseDocument(System.Text.Encoding.UTF8.GetBytes(html),
+            new HtmlParseOptions(blank!) { TransportEncoding = "utf-8", ScriptingEnabled = false }).Document;
+        MarkScriptsStarted(document);
+        return document;
     }
 
     string IScriptHost.GetHtml(Node node, bool serializableShadowRoots, IReadOnlyCollection<ShadowRoot> shadowRoots) =>

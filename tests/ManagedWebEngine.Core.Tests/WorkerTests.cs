@@ -102,6 +102,88 @@ public sealed class WorkerTests
     }
 
     [Fact]
+    public async Task A_readable_stream_transferred_to_a_worker_is_read_there_and_a_writable_stream_written_back()
+    {
+        // Transferable streams (#1430): the worker reads the page's stream through the page's transform stream and writes
+        // into the page's writable stream.
+        var lines = await RunAsync("""
+            const w = new Worker('/streams.js');
+            let i = 0;
+            const readable = new ReadableStream({ pull(c) { if (i < 3) c.enqueue('chunk ' + ++i); else c.close(); } });
+            const received = [];
+            const writable = new WritableStream({ write(chunk) { received.push(chunk); }, close() { log('page got', received.join(', ')); log('done'); } });
+            const transform = new TransformStream({ transform(chunk, c) { c.enqueue(chunk.toUpperCase()); } });
+            const unsent = new ReadableStream();
+            try { w.postMessage({ unsent, f() {} }, [unsent]); } catch (e) { log('failed', e.name, unsent.locked); }
+            w.postMessage({ readable, writable, transform }, [readable, writable, transform]);
+            log('locked', readable.locked, writable.locked, transform.readable.locked, transform.writable.locked);
+            try { structuredClone(readable, { transfer: [readable] }); } catch (e) { log('again', e.name); }
+            """, ("/streams.js", """
+            onmessage = async (e) => {
+              const { readable, writable, transform } = e.data;
+              const seen = [];
+              for await (const chunk of readable.pipeThrough(transform)) seen.push(chunk);
+              console.log('worker read', seen.join(', '), readable instanceof ReadableStream, transform instanceof TransformStream, 'ports ' + e.ports.length);
+              const writer = writable.getWriter();
+              for (const chunk of seen) await writer.write(chunk);
+              await writer.close();
+            };
+            """));
+
+        Assert.Equal([
+            "failed DataCloneError false",
+            "locked true true true true",
+            "again DataCloneError",
+            "worker read CHUNK 1, CHUNK 2, CHUNK 3 true true ports 0 [/streams.js]",
+            "page got CHUNK 1, CHUNK 2, CHUNK 3",
+        ], lines);
+    }
+
+    [Fact]
+    public async Task A_stream_transferred_with_a_message_port_leaves_the_port_in_the_event_ports()
+    {
+        // #1430: only the script's own MessagePorts are in event.ports, in either order of the transfer list; the port works.
+        var lines = await RunAsync("""
+            const w = new Worker('/ports.js');
+            const stream = () => new ReadableStream({ start(c) { c.enqueue('chunk'); c.close(); } });
+            let answers = 0;
+            const toWorker = (order) => {
+              const channel = new MessageChannel();
+              const s = stream();
+              channel.port1.onmessage = (e) => { log(order, e.data); if (++answers === 2) log('done'); };
+              w.postMessage({ s, port: channel.port2 }, order === 'stream first' ? [s, channel.port2] : [channel.port2, s]);
+            };
+            try { postMessage({ s: stream() }, '*'); } catch (e) { log('not serializable', e.name); }
+            const self = stream();
+            const own = new MessageChannel();
+            addEventListener('message', (e) => {
+              log('window', e.ports.length, e.ports[0] instanceof MessagePort, e.data.s instanceof ReadableStream);
+              e.ports[0].postMessage('via port');
+            }, { once: true });
+            own.port2.onmessage = (e) => {
+              log('window port', e.data);
+              toWorker('stream first');
+              toWorker('port first');
+            };
+            postMessage({ s: self, port: own.port1 }, '*', [self, own.port1]);
+            """, ("/ports.js", """
+            onmessage = async (e) => {
+              const reader = e.data.s.getReader();
+              const { value } = await reader.read();
+              e.ports[0].postMessage(e.ports.length + ' ' + (e.ports[0] === e.data.port) + ' ' + value);
+            };
+            """));
+
+        Assert.Equal([
+            "not serializable DataCloneError",
+            "window 1 true true",
+            "window port via port",
+            "stream first 1 true chunk",
+            "port first 1 true chunk",
+        ], lines);
+    }
+
+    [Fact]
     public async Task Messages_clone_every_supported_type_transfer_buffers_and_ports_and_reject_nodes()
     {
         var lines = await RunAsync("""
@@ -162,6 +244,30 @@ public sealed class WorkerTests
             "Uncaught TypeError: in handler [/throw.js]",
             "error event true Uncaught TypeError: in handler /throw.js 2 true",
         ], lines);
+    }
+
+    [Fact]
+    public async Task ReportError_in_a_worker_fires_a_cancelable_error_event_at_its_global_and_logs_unless_canceled()
+    {
+        var lines = await RunAsync("""
+            const w = new Worker('/report.js');
+            w.onerror = (e) => log('error event at the worker', e.message, new URL(e.filename).pathname, e.lineno);
+            w.onmessage = () => setTimeout(() => log('done'), 50);
+            """, ("/report.js", """
+            addEventListener('error', (e) => console.log(e instanceof ErrorEvent, e.cancelable, e.message, new URL(e.filename).pathname, e.lineno, e.error.message));
+            onerror = (message, filename, lineno, colno, error) => error.message === 'canceled';
+            reportError(new Error('x'));
+            reportError(new Error('canceled'));
+            postMessage('end');
+            """));
+
+        Assert.Equal([
+            "true true Uncaught Error: x /report.js 3 x [/report.js]",
+            "Uncaught Error: x [/report.js]",
+            "true true Uncaught Error: canceled /report.js 4 canceled [/report.js]",
+        ], lines.Where(line => line.EndsWith("[/report.js]", StringComparison.Ordinal)));
+        Assert.Equal(["error event at the worker Uncaught Error: x /report.js 3"],
+            lines.Where(line => !line.EndsWith("[/report.js]", StringComparison.Ordinal)));
     }
 
     [Fact]

@@ -58,6 +58,9 @@ internal sealed class MainWindow : Window
     /// <summary>The menu entry "Als PDF drucken…" of the window's menu "⋮" (#1301).</summary>
     internal MenuItem PrintToPdfMenuItem { get; } = new() { Header = "Als PDF drucken…" };
 
+    /// <summary>The menu entry "Cache leeren" of the window's menu "⋮": clears the engine's whole HTTP cache (#1431).</summary>
+    internal MenuItem ClearCacheMenuItem { get; } = new() { Header = "Cache leeren" };
+
     private readonly Button _menu = new() { Content = "⋮", Width = 36, Margin = new Thickness(4, 0, 0, 0), HorizontalContentAlignment = HorizontalAlignment.Center };
     private readonly Grid _split = new() { ColumnDefinitions = new ColumnDefinitions("*,0,0"), RowDefinitions = new RowDefinitions("Auto,*") };
     private readonly TextBlock _ownCaption = new() { Text = "Eigene Kennung", FontWeight = FontWeight.SemiBold, Margin = new Thickness(8, 4), IsVisible = false };
@@ -76,6 +79,7 @@ internal sealed class MainWindow : Window
     private readonly ScriptDialog _scriptDialog = new();
     private readonly AuthDialog _authDialog = new();
     private readonly SecurityKeyDialog _securityKeyDialog = new();
+    private readonly PasskeyList _passkeys;
 
     /// <summary>The toolbar's height above the page, added to a popup's requested height.</summary>
     private const double ToolbarHeight = 48;
@@ -136,7 +140,9 @@ internal sealed class MainWindow : Window
         // The window's menu: the system print dialog (#1304; also Ctrl+P and the page's window.print()) and printing to PDF (#1301).
         PrintMenuItem.Click += (_, _) => _ = PrintAsync();
         PrintToPdfMenuItem.Click += (_, _) => _ = PrintToPdfAsync();
-        _menu.Flyout = new MenuFlyout { Items = { PrintMenuItem, PrintToPdfMenuItem } };
+        // The HTTP cache on disk (#1431): emptied for every page of the engine.
+        ClearCacheMenuItem.Click += (_, _) => _view.ClearHttpCache();
+        _menu.Flyout = new MenuFlyout { Items = { PrintMenuItem, PrintToPdfMenuItem, new Separator(), ClearCacheMenuItem } };
         ToolTip.SetTip(_menu, "Menü");
         _address.KeyDown += (_, e) =>
         {
@@ -238,7 +244,9 @@ internal sealed class MainWindow : Window
         content.Children.AddRange([toolbar, _findBar, _loading, _errorBar, _noticeBar, _loginBar, _splitBar, _downloadBar, _pageArea]);
         // The script dialogs (#1271) lie over the whole window, so nothing else can be used while the page waits.
         var layers = new Grid();
-        layers.Children.AddRange([content, _scriptDialog, _authDialog, _securityKeyDialog]);
+        // The passkey list (#1427) lies under the field of the page, over the page but below the dialogs.
+        _passkeys = new PasskeyList(_view);
+        layers.Children.AddRange([content, _passkeys, _scriptDialog, _authDialog, _securityKeyDialog]);
         Content = layers;
 
         // The tab and the split view's test side are pages of one engine, so they share its cookies.
@@ -651,6 +659,8 @@ internal sealed class MainWindow : Window
     internal AuthDialog AuthDialog => _authDialog;
 
     internal SecurityKeyDialog SecurityKeyDialog => _securityKeyDialog;
+
+    internal PasskeyList Passkeys => _passkeys;
 
     /// <summary>F12: docks the inspector below the page (a third of the window, resizable) or closes it.</summary>
     /// <summary>The find bar (#1297) is open.</summary>

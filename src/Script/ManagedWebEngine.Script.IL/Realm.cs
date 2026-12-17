@@ -26,7 +26,7 @@ internal sealed partial class Realm : IScriptRealm
         try
         {
             ArrayPrototype = new JsArray(ObjectPrototype);
-            StringPrototype = new JsObject(ObjectPrototype) { Internal = string.Empty };
+            StringPrototype = new JsStringObject(ObjectPrototype, string.Empty);
             NumberPrototype = new JsObject(ObjectPrototype) { Internal = 0.0 };
             BooleanPrototype = new JsObject(ObjectPrototype) { Internal = false };
             ErrorPrototype = new JsObject(ObjectPrototype);
@@ -63,12 +63,16 @@ internal sealed partial class Realm : IScriptRealm
 
     public Dictionary<string, JsObject> ErrorPrototypes { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>The template objects of the tagged templates, per site (the parsed node: one per source location).</summary>
+    public Dictionary<Parser.TemplateLiteral, JsArray> TemplateObjects { get; } = new(ReferenceEqualityComparer.Instance);
+
     public IScriptHost Host => _options.Host;
 
     public JsObject MakeError(string name, string message)
     {
-        var error = new JsObject(ErrorPrototypes.GetValueOrDefault(name) ?? ErrorPrototype) { Internal = "Error" };
+        var error = new JsError(ErrorPrototypes.GetValueOrDefault(name) ?? ErrorPrototype);
         error.SetHidden("message", message);
+        error.SetHidden("stack", StackOf(name, message));
         return error;
     }
 
@@ -93,6 +97,18 @@ internal sealed partial class Realm : IScriptRealm
     }
 
     public void ExitCall() => _depth--;
+
+    /// <summary>
+    /// The stack check of a recursive built-in (JSON, Array.prototype.flat): a RangeError as for script calls, never a
+    /// StackOverflowException, which would end the process.
+    /// </summary>
+    public void EnsureStack()
+    {
+        if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
+            throw new JsThrow(MakeError("RangeError", "Maximum call stack size exceeded"));
+        }
+    }
 
     public void Tick()
     {
@@ -129,7 +145,7 @@ internal sealed partial class Realm : IScriptRealm
         FunctionCode code;
         try
         {
-            code = _engine.Compile(parsed.Program!);
+            code = _engine.Compile(parsed.Program!, source.Text);
         }
         catch (NotSupportedSyntaxException notSupported)
         {
@@ -140,7 +156,7 @@ internal sealed partial class Realm : IScriptRealm
             return new ScriptResult(new ScriptError(ScriptErrorKind.Syntax, "SyntaxError: This control flow is not supported yet (" + compileError.Message + ")", null, source.Url, 0, 0) { Name = "SyntaxError" });
         }
 
-        return Run(source.Url, () => code(null, GlobalObject, []));
+        return Run(source.Url, () => code(null, GlobalObject, [], Undefined.Value));
     }
 
     public ScriptResult EvaluateModule(ScriptSource source, bool inline = false) =>
@@ -253,7 +269,7 @@ internal sealed partial class Realm : IScriptRealm
 
     private ScriptError ErrorOf(object value, string url)
     {
-        if (value is JsObject { Internal: "Error" } error)
+        if (value is JsObject { Internal: "Error" } error and not JsStringObject)
         {
             var name = SafeString(Operations.Get(error, "name"));
             var message = SafeString(Operations.Get(error, "message"));
@@ -300,6 +316,7 @@ internal sealed partial class Realm : IScriptRealm
         Undefined or null => null,
         bool or double or string => value,
         JsFunction function => new Callback(function),
+        JsSymbol symbol => symbol.ToString(),
         _ => Operations.ToString(value),
     };
 

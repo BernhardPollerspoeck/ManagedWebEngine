@@ -73,6 +73,8 @@ internal sealed partial class ScriptRunner
             _reportedElementScroll.Remove(node);
         }
 
+        // Update animations and send events (#1429): the notices of the animations go to the realm's listeners.
+        SendAnimationNotices();
         if (_animationFrames.Count > 0)
         {
             var frames = _animationFrames.ToList();
@@ -181,6 +183,12 @@ internal sealed partial class ScriptRunner
             _ => InspectorData.Kebab(display.Outside.ToString()),
         };
         return text;
+    }
+
+    string IScriptHost.GetInnerText(Element element)
+    {
+        UpdateLayout();
+        return element.NodeDocument == _document ? RenderedText.Of(element) : element.TextContent ?? string.Empty;
     }
 
     IReadOnlyList<Rect> IScriptHost.GetRangeTextRects(Dom.Range range)
@@ -461,6 +469,24 @@ internal sealed partial class ScriptRunner
         }
 
         return node as Element;
+    }
+
+    bool IScriptHost.ExecCommand(string command, string value)
+    {
+        // The commands read the computed style (formatting state, line feeds in pre).
+        UpdateLayout();
+        return _context?.Page.ExecCommand(_document, command, value, (markup, context) => ((IScriptHost)this).ParseFragment(markup, context, false)) ?? false;
+    }
+
+    string IScriptHost.QueryCommand(EditingQuery query, string command)
+    {
+        if (query is EditingQuery.State or EditingQuery.Value)
+        {
+            // State and value read the computed style.
+            UpdateLayout();
+        }
+
+        return _context?.Page.QueryCommand(_document, query, command) ?? (query == EditingQuery.Value ? string.Empty : "false");
     }
 
     int IScriptHost.RequestAnimationFrame(ScriptCallback callback)

@@ -724,6 +724,46 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             }
         }
 
+        return Keyframes(element, state, scope, [.. byOffset.Select(pair => (pair.Key, pair.Value))]);
+    }
+
+    public IReadOnlyList<ComputedKeyframe> ComputeKeyframes(Element element, IReadOnlyList<(float Offset, string Declarations)> keyframes)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        ArgumentNullException.ThrowIfNull(keyframes);
+        if (!_documents.TryGetValue(element.NodeDocument, out var state) || state.Rules is not { } rules)
+        {
+            return [];
+        }
+
+        var options = new CssParseOptions(element.NodeDocument.Url, CssOrigin.Author) { Mode = element.NodeDocument.Mode };
+        var parsed = new List<(float, Dictionary<PropertyId, CssValue>)>(keyframes.Count);
+        foreach (var (offset, text) in keyframes)
+        {
+            var declarations = new Dictionary<PropertyId, CssValue>();
+            foreach (var declaration in _parser.ParseDeclarations(text, options).Declarations)
+            {
+                declarations[declaration.Property] = declaration.Value;
+            }
+
+            parsed.Add((offset, declarations));
+        }
+
+        return Keyframes(element, state, ScopeOf(element, rules, state.Environment), parsed);
+    }
+
+    public EasingFunction? ParseEasing(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        Url.TryParse("about:blank", null, out var blank);
+        var block = _parser.ParseDeclarations($"animation-timing-function: {text}", new CssParseOptions(blank!, CssOrigin.Author));
+        return block.Declarations is [{ Value: CssList { Items: [CssEasing only] } }] ? only.Value : null;
+    }
+
+    // Each keyframe's declarations on top of the element's own style (the cascade's matched rules, style attribute and hints).
+    private List<ComputedKeyframe> Keyframes(Element element, DocumentState state, StyleScope scope,
+        IReadOnlyList<(float Offset, Dictionary<PropertyId, CssValue> Declarations)> keyframes)
+    {
         var document = element.NodeDocument;
         var context = new StyleContext(state.Environment, document.DocumentElement is { } root ? root : null);
         var parent = element.ParentNode is Element parentElement ? ElementStyle.Of(parentElement)?.Style : null;
@@ -732,8 +772,8 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             ? _parser.ParseDeclarations(text, new CssParseOptions(document.Url, CssOrigin.Author) { Mode = document.Mode })
             : null;
         var hints = PresentationalHints.Of(element, _parser, context.Environment);
-        var result = new List<ComputedKeyframe>(byOffset.Count);
-        foreach (var (offset, declarations) in byOffset)
+        var result = new List<ComputedKeyframe>(keyframes.Count);
+        foreach (var (offset, declarations) in keyframes)
         {
             EasingFunction? easing = declarations.Remove(PropertyId.AnimationTimingFunction, out var timing)
                 && timing is CssList { Items: [CssEasing first, ..] } ? first.Value : null;

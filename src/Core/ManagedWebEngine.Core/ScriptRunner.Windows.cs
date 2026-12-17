@@ -73,14 +73,26 @@ internal sealed partial class ScriptRunner
 
     // A frame's window (#1324): the same restricted window as a frame's parent, for every iframe of the document that has a frame,
     // same-origin or not. A frame in another renderer (site isolation) has no document here: its window takes no messages.
+    // An iframe in a shadow tree (#1401) has its window here too, though it is not among window.frames.
     IScriptWindow? IScriptHost.ContentWindow(Element iframe) =>
-        FramesOf(_context).FirstOrDefault(child => child.Container == iframe) is { } frame ? WindowOf(frame) : null;
+        ConnectedFramesOf(_context).FirstOrDefault(child => child.Container == iframe) is { } frame ? WindowOf(frame) : null;
 
     IScriptWindow? IScriptHost.FrameAt(int index) =>
         FramesOf(_context) is var frames && index >= 0 && index < frames.Count ? WindowOf(frames[index]) : null;
 
-    /// <summary>The frames of a context's document in document order: the nested contexts whose iframe is still in that document.</summary>
+    /// <summary>
+    /// The frames of a context's document (window.frames, window.length): HTML's "document-tree child navigables", the nested
+    /// contexts whose iframe is still in that document's tree; an iframe in a shadow tree is not one of them (#1401).
+    /// </summary>
     private static List<BrowsingContext> FramesOf(BrowsingContext? context) =>
+        context is { Document: { } document }
+            ? [.. context.Children.Where(child => child.Container is { } iframe && iframe.GetRootNode() == document)]
+            : [];
+
+    /// <summary>
+    /// The nested contexts of a context's document whose iframe is connected: in its tree or in a shadow tree of it (#1401).
+    /// </summary>
+    private static List<BrowsingContext> ConnectedFramesOf(BrowsingContext? context) =>
         context is { Document: { } document }
             ? [.. context.Children.Where(child => child.Container is { IsConnected: true } iframe && iframe.OwnerDocument == document)]
             : [];
@@ -212,7 +224,7 @@ internal sealed partial class ScriptRunner
     /// </summary>
     private sealed class ContextWindow(ScriptRunner runner, BrowsingContext target) : IScriptWindow
     {
-        public bool Closed => runner._disposed || target.Parent is not { } parent || !FramesOf(parent).Contains(target);
+        public bool Closed => runner._disposed || target.Parent is not { } parent || !ConnectedFramesOf(parent).Contains(target);
 
         public string Name => target.Name;
 

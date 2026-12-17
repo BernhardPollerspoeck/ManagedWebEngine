@@ -47,6 +47,7 @@ internal sealed partial class JintRealm : IScriptRealm
 
     // Workers and messaging (null in a realm without the DOM bindings' events).
     private readonly MessagingBindings? _messaging;
+    private readonly StreamsBindings? _streams;
     private readonly GpuBindings? _gpu;
     private readonly CryptoBindings? _crypto;
     private readonly WasmBindings? _wasm;
@@ -105,22 +106,27 @@ internal sealed partial class JintRealm : IScriptRealm
 
         CaptureCloneIntrinsics();
         FunctionSourceText.Install(_engine);
+        BoundFunctionBind.Install(_engine);
         DefineStandardGlobals();
         if (options.Document is { } document)
         {
             _bindings = new DomBindings(_engine, _host, document, CallListener, ReportUncaught, QueueMicrotask);
-            _ = new NetworkBindings(_engine, _host, _documentUrl);
+            _streams = new StreamsBindings(_engine);
+            _ = new NetworkBindings(_engine, _host, _documentUrl, _streams.Internals);
             _crypto = new CryptoBindings(_engine, options.SecureContext);
             _messaging = new MessagingBindings(_engine, _host, this, _documentUrl, null);
+            _streams.UseMessageChannel(_engine.Global.Get("MessageChannel"));
             _bindings.WindowObject = _messaging.WindowObject;
             _bindings.Realm = this;
             RegisterDocument(document);
             _ = new CanvasBindings(_engine, _host);
+            _ = new TraversalBindings(_engine);
             _gpu = new GpuBindings(_engine, _host);
             _ = new WebGlBindings(_engine, _host);
             _ = new StorageBindings(_engine, _host);
             _ = new IndexedDbBindings(_engine, _host, this);
             _ = new MediaBindings(_engine, _host);
+            _ = new AnimationBindings(_engine, _host, _bindings);
             // WebAuthn (#1386): [SecureContext], so an http page has no navigator.credentials and no PublicKeyCredential.
             if (options.SecureContext)
             {
@@ -135,9 +141,11 @@ internal sealed partial class JintRealm : IScriptRealm
             // A worker's global scope: the events of the DOM bindings over a document no script can reach, no DOM.
             var scope = Url.TryParse(_documentUrl, null, out var url) || Url.TryParse("about:blank", null, out url) ? url! : null!;
             _bindings = new DomBindings(_engine, _host, new Dom.Document(scope), CallListener, ReportUncaught, QueueMicrotask, worker: true);
-            _ = new NetworkBindings(_engine, _host, _documentUrl);
+            _streams = new StreamsBindings(_engine);
+            _ = new NetworkBindings(_engine, _host, _documentUrl, _streams.Internals);
             _crypto = new CryptoBindings(_engine, options.SecureContext);
             _messaging = new MessagingBindings(_engine, _host, this, _documentUrl, worker);
+            _streams.UseMessageChannel(_engine.Global.Get("MessageChannel"));
             DefineCrossOriginIsolation(options.CrossOriginIsolated, window: false);
         }
 
@@ -570,19 +578,42 @@ internal sealed partial class JintRealm : IScriptRealm
     /// <summary>The script position of the running host call: the innermost script frame of a page script.</summary>
     private (string Url, int Line) CallerPosition()
     {
+        var (url, line, _) = CallerLocation();
+        return (url, line);
+    }
+
+    /// <summary>
+    /// The script position of the running host call with its column: the innermost script frame of a page script; the
+    /// document's URL and line 0 when no page script is on the stack.
+    /// </summary>
+    internal (string Url, int Line, int Column) CallerLocation()
+    {
         // Jint's stack text has one frame per line, innermost first: "   at name (url:line:column)".
         foreach (var frame in _engine.Advanced.StackTrace.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
             var match = FramePosition().Match(frame.Trim());
             if (match.Success && match.Groups["url"].Value is not (DomBindings.SourceUrl or NetworkBindings.SourceUrl or MessagingBindings.SourceUrl
                 or CanvasBindings.SourceUrl or GpuBindings.SourceUrl or WebGlBindings.SourceUrl or StorageBindings.SourceUrl
-                or MediaBindings.SourceUrl or CryptoBindings.SourceUrl or WasmBindings.SourceUrl or PerformanceBindings.SourceUrl))
+                or MediaBindings.SourceUrl or AnimationBindings.SourceUrl or StreamsBindings.SourceUrl or CryptoBindings.SourceUrl or WasmBindings.SourceUrl or PerformanceBindings.SourceUrl))
             {
-                return (DisplayUrl(match.Groups["url"].Value), int.Parse(match.Groups["line"].Value, CultureInfo.InvariantCulture));
+                return (DisplayUrl(match.Groups["url"].Value), int.Parse(match.Groups["line"].Value, CultureInfo.InvariantCulture),
+                    int.Parse(match.Groups["column"].Value, CultureInfo.InvariantCulture));
             }
         }
 
-        return (_documentUrl, 0);
+        return (_documentUrl, 0, 0);
+    }
+
+    /// <summary>
+    /// <c>reportError(e)</c> (#1402) whose error event nobody canceled: the console error of an uncaught exception, through the
+    /// host's <see cref="IScriptHost.ReportError"/> as for an exception of a callback (in a worker it also reaches the Worker).
+    /// </summary>
+    internal void ReportException(JsValue value, string message, string url, int line, int column)
+    {
+        var name = ErrorName(value);
+        var stack = value is ObjectInstance error && error.Get("stack") is JsString text ? text.ToString() : null;
+        _host.ReportError(new ScriptError(name == "SyntaxError" ? ScriptErrorKind.Syntax : ScriptErrorKind.Runtime, message, stack, url, line,
+            column) { Name = name });
     }
 
     /// <summary>The console arguments as one line: strings as they are, objects as JSON where possible, joined by spaces.</summary>

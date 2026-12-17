@@ -107,20 +107,29 @@ public sealed class Document : Node
     public Action<Element>? LinkChanged { get; set; }
 
     /// <summary>
-    /// Called after an element was inserted into the document tree (the inserted element, which may hold iframes; #1380): Core
-    /// creates the nested browsing context of every HTML iframe in it. Unset, it costs nothing. One callback per document,
+    /// Called after an element was inserted and is connected, in the document tree or in a shadow tree of a connected host (the
+    /// inserted element, which may hold iframes, also in its shadow trees; #1380, #1401): Core creates the nested browsing context
+    /// of every HTML iframe in it. Unset, it costs nothing. One callback per document,
     /// engine thread.
     /// </summary>
     public Action<Node>? FrameInserted { get; set; }
 
     /// <summary>
-    /// Called after an element was removed from the document tree (the removed element, which may hold iframes; #1380): Core
-    /// ends the nested browsing context of every iframe that left the document. One callback per document, engine thread.
+    /// Called after an element was inserted into the document tree (the inserted element, which may hold script elements;
+    /// #1432), and after a node was inserted into a script element in it (the script): Core prepares every script element in
+    /// it that has not started yet. Unset, it costs nothing. One callback per
+    /// document, engine thread.
+    /// </summary>
+    public Action<Node>? ScriptInserted { get; set; }
+
+    /// <summary>
+    /// Called after a connected element was removed, from the document tree or from a shadow tree (the removed element, which
+    /// may hold iframes; #1380, #1401): Core ends the nested browsing context of every iframe that is no longer connected. One callback per document, engine thread.
     /// </summary>
     public Action<Node>? FrameRemoved { get; set; }
 
     /// <summary>
-    /// Called after the srcdoc attribute of an HTML iframe in the document tree was set, changed or removed, or its src attribute
+    /// Called after the srcdoc attribute of a connected HTML iframe (also in a shadow tree, #1401) was set, changed or removed, or its src attribute
     /// while it has no srcdoc (#1380): Core navigates the iframe's nested browsing context. One callback per document, engine thread.
     /// </summary>
     public Action<Element>? FrameSourceChanged { get; set; }
@@ -133,6 +142,14 @@ public sealed class Document : Node
 
     /// <summary>Set by the parser (quirks).</summary>
     public DocumentMode Mode { get; set; }
+
+    /// <summary>
+    /// HTML "scripting is enabled" for this document: the engine has a script engine, its browsing context is not sandboxed
+    /// without allow-scripts (iframe sandbox, CSP sandbox) and scripts are not switched off. The parser parses noscript as raw
+    /// text then, layout gives noscript no box and the serializer writes its text unescaped. False for a document without a
+    /// browsing context (DOMParser, createHTMLDocument). Set by the parser from its options.
+    /// </summary>
+    public bool ScriptingEnabled { get; set; }
 
     /// <summary>
     /// The language of the HTTP Content-Language header when it names exactly one (the pragma-set default language, HTML
@@ -250,6 +267,25 @@ public sealed class Document : Node
     public void MarkLayoutDirty() => SetFlag(NodeFlags.LayoutDirty);
 
     private readonly List<Element> _topLayer = [];
+
+    private bool _designMode;
+
+    /// <summary>
+    /// designMode (HTML 6.8.2, #1421): the whole document is editable, its body (the document element without one) the editing
+    /// host. Turning it on marks layout dirty, as the caret may show.
+    /// </summary>
+    public bool DesignMode
+    {
+        get => _designMode;
+        set
+        {
+            if (_designMode != value)
+            {
+                _designMode = value;
+                MarkLayoutDirty();
+            }
+        }
+    }
 
     private EditingMarks? _editing;
 

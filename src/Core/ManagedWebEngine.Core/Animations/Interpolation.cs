@@ -74,7 +74,8 @@ internal static class Interpolation
             new(PropertyId.Filter, "filter", true,
                 (a, b, p, s) => s with { Filter = Filters(a.Filter, b.Filter, p) }, (a, b) => a.Filter.SequenceEqual(b.Filter)),
             new(PropertyId.Transform, "transform", true,
-                (a, b, p, s) => s with { Transform = Transforms(a.Transform, b.Transform, p) }, (a, b) => a.Transform.SequenceEqual(b.Transform)),
+                (a, b, p, s) => s with { Transform = Transforms(a.Transform, b.Transform, p) }, (a, b) => a.Transform.SequenceEqual(b.Transform),
+                (a, b, s) => s with { Transform = [.. a.Transform, .. b.Transform] }),
             new(PropertyId.Translate, "translate", true,
                 (a, b, p, s) => s with { Translate = a.Translate is null && b.Translate is null ? null : (TranslateTransform)Function(a.Translate ?? Identity(b.Translate!), b.Translate ?? Identity(a.Translate!), p) },
                 (a, b) => Equals(a.Translate, b.Translate)),
@@ -149,6 +150,14 @@ internal static class Interpolation
     /// <summary><paramref name="into"/> with the property set to the value between a's (progress 0) and b's (progress 1).</summary>
     public static ComputedStyle Blend(PropertyId property, ComputedStyle a, ComputedStyle b, double progress, ComputedStyle into) =>
         ById[property].Blend(a, b, progress, into);
+
+    /// <summary>
+    /// <paramref name="into"/> with the property set to <paramref name="underlying"/>'s value plus <paramref name="value"/>'s
+    /// (composite "add" and "accumulate", #1429): numbers, lengths and colours sum, transform lists concatenate; other
+    /// properties take <paramref name="value"/>'s value.
+    /// </summary>
+    public static ComputedStyle Add(PropertyId property, ComputedStyle underlying, ComputedStyle value, ComputedStyle into) =>
+        ById[property].Add is { } add ? add(underlying, value, into) : Copy(property, value, into);
 
     /// <summary><paramref name="into"/> with the property copied from <paramref name="source"/>.</summary>
     public static ComputedStyle Copy(PropertyId property, ComputedStyle source, ComputedStyle into) => ById[property].Blend(source, source, 0, into);
@@ -731,22 +740,30 @@ internal static class Interpolation
 
     private static AnimatableProperty Number(PropertyId id, string name, Func<ComputedStyle, float> get, Func<ComputedStyle, float, ComputedStyle> set,
         bool paintOnly = false) =>
-        new(id, name, paintOnly, (a, b, p, s) => set(s, (float)Lerp(get(a), get(b), p)), (a, b) => get(a) == get(b));
+        new(id, name, paintOnly, (a, b, p, s) => set(s, (float)Lerp(get(a), get(b), p)), (a, b) => get(a) == get(b),
+            (a, b, s) => set(s, get(a) + get(b)));
 
     private static AnimatableProperty Colour(PropertyId id, string name, Func<ComputedStyle, Color> get, Func<ComputedStyle, Color, ComputedStyle> set,
         bool paintOnly = true) =>
-        new(id, name, paintOnly, (a, b, p, s) => set(s, Lerp(get(a), get(b), p)), (a, b) => get(a) == get(b));
+        new(id, name, paintOnly, (a, b, p, s) => set(s, Lerp(get(a), get(b), p)), (a, b) => get(a) == get(b),
+            (a, b, s) => set(s, Sum(get(a), get(b))));
 
     private static AnimatableProperty Auto(PropertyId id, string name, Func<ComputedStyle, LengthPercentageAuto> get,
         Func<ComputedStyle, LengthPercentageAuto, ComputedStyle> set) =>
-        new(id, name, false, (a, b, p, s) => set(s, Lerp(get(a), get(b), p)), (a, b) => get(a) == get(b));
+        new(id, name, false, (a, b, p, s) => set(s, Lerp(get(a), get(b), p)), (a, b) => get(a) == get(b),
+            (a, b, s) => set(s, Lerp(new LengthPercentageAuto(0, LengthKind.Length), Lerp(get(a), get(b), 0.5), 2)));
 
     private static AnimatableProperty Max(PropertyId id, string name, Func<ComputedStyle, MaxSize> get, Func<ComputedStyle, MaxSize, ComputedStyle> set) =>
         new(id, name, false, (a, b, p, s) => set(s, Lerp(get(a), get(b), p)), (a, b) => get(a) == get(b));
 
     private static AnimatableProperty Length(PropertyId id, string name, Func<ComputedStyle, LengthPercentage> get,
         Func<ComputedStyle, LengthPercentage, ComputedStyle> set) =>
-        new(id, name, false, (a, b, p, s) => set(s, Lerp(get(a), get(b), p)), (a, b) => get(a) == get(b));
+        new(id, name, false, (a, b, p, s) => set(s, Lerp(get(a), get(b), p)), (a, b) => get(a) == get(b),
+            (a, b, s) => set(s, Lerp(new LengthPercentage(0, false), Lerp(get(a), get(b), 0.5), 2)));
+
+    // Colours add channel by channel, clamped (CSS Color 4: addition of colours).
+    private static Color Sum(Color a, Color b) =>
+        new((byte)Math.Min(255, a.R + b.R), (byte)Math.Min(255, a.G + b.G), (byte)Math.Min(255, a.B + b.B), (byte)Math.Min(255, a.A + b.A));
 
     /// <summary>
     /// clip-path (CSS Masking 1, §5.1, CSS Shapes 1, §3.2): shapes of the same kind with the same reference box (and
@@ -795,6 +812,8 @@ internal static class Interpolation
         new(id, name, true, (a, b, p, s) => set(s, new CornerRadius(Lerp(get(a).Horizontal, get(b).Horizontal, p), Lerp(get(a).Vertical, get(b).Vertical, p))),
             (a, b) => get(a) == get(b));
 
+    // Add: the underlying value plus the value (Web Animations 1, composite "add"); null for a property that only replaces.
     private sealed record AnimatableProperty(PropertyId Id, string Name, bool PaintOnly,
-        Func<ComputedStyle, ComputedStyle, double, ComputedStyle, ComputedStyle> Blend, Func<ComputedStyle, ComputedStyle, bool> Equal);
+        Func<ComputedStyle, ComputedStyle, double, ComputedStyle, ComputedStyle> Blend, Func<ComputedStyle, ComputedStyle, bool> Equal,
+        Func<ComputedStyle, ComputedStyle, ComputedStyle, ComputedStyle>? Add = null);
 }

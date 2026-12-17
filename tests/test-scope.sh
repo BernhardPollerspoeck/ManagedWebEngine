@@ -126,6 +126,7 @@ scope_touches_glob() {
 
 # The files tests read from the repository at run time, as "<path pattern>|<test project that reads them>":
 # - the Blazor template app (BlazorTests publishes it);
+# - the bundled TinyMCE page and build (TinyMceEditorTests loads tests/data/tinymce/editor.html, #1432);
 # - the reference pages: the interaction and state screenshot tests of the headless host load them (dialog/modal.html,
 #   selectors/form-states.html, ...), and the demo's inspector test loads web-components/shadow-dom.html;
 # - the WebAssembly spec suite (SpecSuiteTests), the test262 harness (Test262RunnerTests) and the WPT media-source clip
@@ -134,6 +135,7 @@ scope_touches_glob() {
 scope_data_rules=(
   "tests/reference-pages|tests/ManagedWebEngine.Host.Headless.Tests/ManagedWebEngine.Host.Headless.Tests.csproj"
   "tests/fixtures/BlazorSample|tests/ManagedWebEngine.Host.Headless.Tests/ManagedWebEngine.Host.Headless.Tests.csproj"
+  "tests/data/tinymce|tests/ManagedWebEngine.Host.Headless.Tests/ManagedWebEngine.Host.Headless.Tests.csproj"
   "tests/reference-pages|tests/ManagedWebEngine.Host.Demo.Tests/ManagedWebEngine.Host.Demo.Tests.csproj"
   "tests/data/wasm-spec|tests/ManagedWebEngine.Wasm.Text.Tests/ManagedWebEngine.Wasm.Text.Tests.csproj"
   "tests/data/test262/harness|tests/ManagedWebEngine.Conformance.Test262.Tests/ManagedWebEngine.Conformance.Test262.Tests.csproj"
@@ -231,6 +233,11 @@ for path in "${changed_files[@]}"; do
     tests/data/acid/*) run_acid2=1 ;;
     tests/data/wpt/resources/* | tests/data/wpt/common/* | tests/data/wpt/fonts/* | tests/data/wpt/images/* | \
       tests/data/wpt/media/*) prefix=dom/events/ ;;
+    # The editing/ pages (#1421) run each variant's cases in one script until the engine's script time limit stops it:
+    # their 95 variants take about six minutes on two cores, more than a run has left after build and tests, so a changed
+    # path there runs nothing here. They run in the nightly run of every testharness.js page (--wpt-testharness-all),
+    # which holds their baseline.
+    tests/data/wpt/editing/*) ;;
     tests/data/wpt/*/*)
       IFS=/ read -ra parts <<< "${path#tests/data/wpt/}"
       for part in "${parts[@]:0:${#parts[@]}-1}"; do

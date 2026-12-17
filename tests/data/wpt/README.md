@@ -191,9 +191,41 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   `inert`, `shadow-dom` and others) went from 280 to 334 of 680 subtests, run before and after the change.
   `baseline-testharness-all.txt` went up by both (14053 + 54 + 221 of 51838 + 530). Their reftests are not in the
   reftest run.
+- execCommand (#1421), at the same commit: the `editing/run/` pages of the commands of #1421 (bold, italic, underline, strikethrough, subscript, superscript, inserttext, inserthtml, delete, forwarddelete, insertparagraph, insertlinebreak, createlink, unlink, insertorderedlist, insertunorderedlist, indent, outdent, formatblock, removeformat, the four justify pages, forecolor, backcolor, fontname, fontsize, insertimage, inserthorizontalrule; upstream has no page for selectAll, styleWithCSS and defaultParagraphSeparator), their `editing/data/*.js` and `editing/include/implementation.js` and `reset.css`. The runner runs each page once per `<meta name=variant>` (1000 subtests each, as wptserve does). Each variant runs its cases in one synchronous script, which the engine stops at its 5 s script time limit; the runner then counts the subtests that finished as a harness error (before #1421 the page just waited for a result that never came, so all of them timed out), so the counts depend on the machine's speed. Measured in the ticket run of #1421 (2 cores, 10 s per page): 95 variants, 20520 of the 26113 reported subtests passed (78.6 %); 30 variants stopped at the script limit with their subtests, 9 finished, 56 reported nothing within 10 s. Per command (passed of reported): bold 552/815, delete 763/1000, fontname 643/810, fontsize 742/888, forecolor 811/986, formatblock 1737/1876, forwarddelete 1523/2000, indent 587/834, inserthtml 1011/1355, inserthorizontalrule 721/981, insertimage 539/704, insertparagraph 2593/3173, inserttext 543/794, insertunorderedlist 622/842, italic 52/73, justifycenter 2015/2325, justifyfull 1257/1619, justifyright 1151/1360, removeformat 910/1206, strikethrough 680/976, underline 783/1101, unlink 285/395; backcolor, createlink, insertlinebreak, insertorderedlist, justifyleft, outdent, subscript, superscript reported nothing within 10 s (no rate). `baseline-testharness-all.txt` went up by them (14328 + 20520 of 52368 + 26113 + 56, a timed-out variant counting as one); with the dom/events pages of the default run, whose `baseline-testharness.txt` went from 209 of 741 to 218 of 765 (compareDocumentPosition, and the dom/events pages with variants now running once per variant).
+- Web Animations (#1429), at the same commit: all of `web-animations/` (its testharness.js tests, reftests and support
+  files; `testcommon.js` and `resources/timing-utils.js` were here already, unchanged) except `animation-trigger/` and the
+  other tentative files, the crash tests (`crashtests/` and `-crash`), `META.yml`, the WPT server's Python handler
+  `resources/xhr-doc.py` (so `interfaces/Animatable/animate-no-browsing-context.html` does not find it) and
+  `interfaces/TimelineTrigger/constructor.html` (scroll and view timelines, out of scope). `idlharness.window.js` misses
+  `resources/WebIDLParser.js`, as the other idlharness tests do. Its testharness.js pages run in the nightly run of every
+  page: 754 of 1318 subtests passed when they were vendored (135 pages, 16 timed out). The 33 testharness.js pages of
+  other directories that use the API (`css/css-grid/animation`, container queries, `css/css-shadow` and others) went from
+  0 of 47 to 3 of 49 subtests, run before and after the change. `baseline-testharness-all.txt` went up by both
+  (14328 + 754 + 3 of 52368 + 1318 + 2). Its reftests are not in the reftest run.
+- Streams and compression (#1430), at the same commit: all of `streams/` and `compression/` (their testharness.js pages,
+  `.any.js` and `.window.js` tests, `resources/` folders and `compression/third_party/pako/`, MIT, with its license).
+  Left out as above: tentative tests (`owning-type*`, `invalid-realm`, `decompression-brotli-large-window`), `crashtests/`
+  and `-crash` pages, `META.yml`, `WEB_FEATURES.yml` and READMEs; the tentative and crashtest script tests are listed in
+  `needs-javascript.txt`. `encoding/streams` came with #1249. Measured when they were vendored: `streams/` 1189 of 1293
+  subtests (92.0 %; piping 227 of 230, readable streams 337 of 356, byte streams 233 of 248, writable streams 191 of 191,
+  transform streams 130 of 133, transferable 53 of 83), `compression/` 235 of 316, `encoding/streams` 104 of 119.
+  `baseline-testharness-all.txt` went up by the two new directories (14328 + 1189 + 235 of 52368 + 1293 + 316); the
+  change of `encoding/streams`, which had no `TextEncoderStream`/`TextDecoderStream` before, comes with the next nightly
+  run. `streams/transferable/window.html` passes 1 of 4: its case that posts a stream on a MessagePort and closes that
+  port at once times out (closing a port here drops what it has not delivered yet, unlike HTML), and the two cases after it
+  do not run; without that case they pass. Their pages run in the nightly run of every page (`--wpt-testharness-all`), not
+  in the default one.
 - `resources/testharnessreport.js` is NOT upstream's: it is our own hook, which writes the harness status and every
   subtest result to the console as one line (`wpt-testharness-result {json}`), and each finished subtest at once
   (`wpt-testharness-subtest {json}`), for the runner. Keep it when updating.
+- Permissions Policy (#1425), at the same commit: the testharness.js pages of `permissions-policy/` that need nothing the
+  runner's static server lacks (no `.sub.` pages, no `.https.` pages, no tentative files, no `experimental-features/` and
+  `reporting/`): `historical.html`, `historical-feature-policy-header.html`, `picture-in-picture-supported-by-permissions-policy.html`,
+  `policy-extends-to-data-url-all.html`, `policy-extends-to-sandbox.html` and `policy-extends-to-sandbox-all.html`, their
+  `.headers` files, and the resources they load (`resources/historical-iframe.html`, `resources/sandbox-self.html` with its
+  `.headers`, `resources/nested-sandbox.html`). The static server sends no `.headers` files, so the pages that test a
+  response header see none. `idlharness.window.js` is left out (`/resources/WebIDLParser.js` is not vendored). Their pages
+  run in the nightly run of every page (`--wpt-testharness-all`), not in the default one.
 - The runner's reftest run takes the reftests of `css/` (so also `css/css-shadow/`), of the JavaScript directories, of
   `html/canvas/`, of the dialog, popover and inert directories, of `shadow-dom/`, `intersection-observer/`,
   `resize-observer/` and `svg/`; its testharness run takes every testharness.js page that is no reftest and the generated window

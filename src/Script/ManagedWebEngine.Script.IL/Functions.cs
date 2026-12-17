@@ -2,14 +2,23 @@ using ManagedWebEngine.Script.Parser;
 
 namespace ManagedWebEngine.Script.IL;
 
-/// <summary>The compiled code of a function or script: <paramref name="callee"/> is null for a script.</summary>
-internal delegate object FunctionCode(ScriptFunctionObject? callee, object thisValue, object[] arguments);
+/// <summary>
+/// The compiled code of a function or script: <paramref name="callee"/> is null for a script; <paramref name="newTarget"/> is
+/// undefined for a call, the constructor <c>new</c> named for a construct.
+/// </summary>
+internal delegate object FunctionCode(ScriptFunctionObject? callee, object thisValue, object[] arguments, object newTarget);
 
 internal enum FunctionKind
 {
     Normal,
     Arrow,
     Method,
+
+    /// <summary>The constructor of a class without <c>extends</c>: <c>this</c> is made before its body runs.</summary>
+    BaseConstructor,
+
+    /// <summary>The constructor of a class with <c>extends</c>: <c>this</c> is bound by <c>super(...)</c>.</summary>
+    DerivedConstructor,
 }
 
 /// <summary>
@@ -19,17 +28,45 @@ internal enum FunctionKind
 internal sealed class FunctionTemplate
 {
     private readonly Lazy<FunctionCode> _code;
+    private readonly int? _sourceStart;
 
-    public FunctionTemplate(IFunction node, CompileScope? outer, FunctionKind kind, string name)
+    public FunctionTemplate(IFunction node, CompileScope? outer, FunctionKind kind, string name, string? source = null, int? sourceStart = null)
     {
+        Source = source;
+        _sourceStart = sourceStart;
         Node = node;
         Kind = kind;
         Name = name;
-        Length = node.Params.TakeWhile(p => p is Identifier).Count();
+        Strict = node.Strict;
+        Length = node.Params.TakeWhile(p => p is not (AssignmentPattern or RestElement)).Count();
         _code = new Lazy<FunctionCode>(() => Compiler.CompileFunction(this, outer), LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
+    /// <summary>A template whose code is written in C# (the default constructor of a class).</summary>
+    public FunctionTemplate(FunctionCode code, FunctionKind kind, string name)
+    {
+        Node = null!;
+        Kind = kind;
+        Name = name;
+        Strict = true;
+        _code = new Lazy<FunctionCode>(code);
+    }
+
+    /// <summary>The function's AST; null only for a template made from C# code.</summary>
     public IFunction Node { get; }
+
+    /// <summary>The whole text of the script the function was written in (for Function.prototype.toString).</summary>
+    public string? Source { get; }
+
+    /// <summary>
+    /// The function's own source text, for Function.prototype.toString (for a method or accessor of an object literal from
+    /// its property on); null without the script's text.
+    /// </summary>
+    public string? SourceText => Source is { } source && Node is Node node && node.End.Offset <= source.Length
+        ? source[(_sourceStart ?? node.Start.Offset)..node.End.Offset]
+        : null;
+
+    public bool Strict { get; }
 
     public FunctionKind Kind { get; }
 
@@ -38,6 +75,9 @@ internal sealed class FunctionTemplate
     public int Length { get; }
 
     public FunctionCode Code => _code.Value;
+
+    /// <summary>Its code resolves names at run time (it contains direct eval or with, or sits in such code); set when compiled.</summary>
+    public bool UsesDynamicLookups { get; set; }
 }
 
 /// <summary>A function written in script: its template and the scope it closes over.</summary>
@@ -49,7 +89,15 @@ internal sealed class ScriptFunctionObject : JsFunction
         Closure = closure;
         DefineOwn("length", new PropertySlot((double)template.Length, PropertyFlags.Configurable));
         DefineOwn("name", new PropertySlot(template.Name, PropertyFlags.Configurable));
-        if (template.Kind == FunctionKind.Normal)
+        if (template.Kind == FunctionKind.Normal && !template.Strict)
+        {
+            // As V8: a sloppy function has own caller and arguments (null), so Function.prototype's throwing accessors
+            // apply only to strict functions.
+            DefineOwn("caller", new PropertySlot(null!, PropertyFlags.None));
+            DefineOwn("arguments", new PropertySlot(null!, PropertyFlags.None));
+        }
+
+        if (template.Kind == FunctionKind.Normal && !template.Node.Generator)
         {
             var prototype = new JsObject(realm.ObjectPrototype);
             prototype.DefineOwn("constructor", new PropertySlot(this, PropertyFlags.Writable | PropertyFlags.Configurable));
@@ -61,12 +109,48 @@ internal sealed class ScriptFunctionObject : JsFunction
 
     public Env? Closure { get; }
 
-    public override bool IsConstructor => Template.Kind == FunctionKind.Normal;
+    /// <summary>[[HomeObject]]: the object whose prototype <c>super.x</c> looks in (methods of classes and object literals).</summary>
+    public JsObject? HomeObject { get; set; }
+
+    /// <summary>
+    /// The source text when it is not the function node's own: a class constructor's is its class, a method's its whole
+    /// definition with the key (Function.prototype.toString).
+    /// </summary>
+    public string? SourceOverride { get; set; }
+
+    /// <summary>[[Fields]] of a class constructor: the instance fields, in order (null while there are none).</summary>
+    public List<ClassField>? Fields { get; set; }
+
+    /// <summary>[[PrivateMethods]] of a class constructor: the instance private methods and accessors (null while there are none).</summary>
+    public List<PrivateElement>? PrivateMethods { get; set; }
+
+    public bool IsClassConstructor => Template.Kind is FunctionKind.BaseConstructor or FunctionKind.DerivedConstructor;
+
+    public override bool IsConstructor => Template.Kind is FunctionKind.Normal or FunctionKind.BaseConstructor or FunctionKind.DerivedConstructor;
+
+    /// <summary>The source text of the function (Function.prototype.toString), null for a function made from C# code.</summary>
+    public string? SourceText
+    {
+        get
+        {
+            if (SourceOverride is not null)
+            {
+                return SourceOverride;
+            }
+
+            return Template.SourceText;
+        }
+    }
 
     public override object Call(object thisValue, object[] arguments)
     {
         var realm = Operations.CurrentRealm!;
-        if (Template.Kind != FunctionKind.Arrow && !Template.Node.Strict)
+        if (IsClassConstructor)
+        {
+            throw Operations.TypeError($"Class constructor {Operations.Get(this, "name") as string ?? Template.Name} cannot be invoked without 'new'");
+        }
+
+        if (Template.Kind != FunctionKind.Arrow && !Template.Strict)
         {
             thisValue = thisValue is null or Undefined ? realm.GlobalObject : thisValue is JsObject ? thisValue : Operations.ToObject(thisValue);
         }
@@ -74,7 +158,7 @@ internal sealed class ScriptFunctionObject : JsFunction
         realm.EnterCall();
         try
         {
-            return Template.Code(this, thisValue, arguments);
+            return Template.Code(this, thisValue, arguments, Undefined.Value);
         }
         finally
         {
@@ -89,6 +173,34 @@ internal sealed class ScriptFunctionObject : JsFunction
             throw Operations.TypeError($"{Template.Name} is not a constructor");
         }
 
-        return base.Construct(arguments, newTarget);
+        var realm = Operations.CurrentRealm!;
+        JsObject? instance = null;
+        if (Template.Kind != FunctionKind.DerivedConstructor)
+        {
+            var prototype = Operations.Get(newTarget, "prototype") as JsObject ?? realm.ObjectPrototype;
+            instance = new JsObject(prototype);
+        }
+
+        realm.EnterCall();
+        try
+        {
+            if (instance is null)
+            {
+                // The compiled code of a derived constructor checks its result and returns its this binding.
+                return Template.Code(this, Hole.Value, arguments, newTarget);
+            }
+
+            if (Template.Kind == FunctionKind.BaseConstructor)
+            {
+                ClassRuntime.InitializeInstanceElements(instance, this);
+            }
+
+            var result = Template.Code(this, instance, arguments, newTarget);
+            return result is JsObject ? result : instance;
+        }
+        finally
+        {
+            realm.ExitCall();
+        }
     }
 }

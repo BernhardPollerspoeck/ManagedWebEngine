@@ -148,7 +148,7 @@ public sealed class LanguageTests
     [Fact]
     public void UnsupportedSyntaxFailsWithAClearSyntaxError()
     {
-        foreach (var script in new[] { "class A {}", "function* g() {}", "async function f() {}", "var [a] = [1];", "/x/.test('x');" })
+        foreach (var script in new[] { "class A { *g() {} }", "function* g() {}", "async function f() {}", "var b = 1n;", "/x/.test('x');" })
         {
             var result = _realm.Evaluate(new ScriptSource(script, "unsupported.js"));
             Assert.Equal(ScriptErrorKind.Syntax, result.Error?.Kind);
@@ -157,11 +157,87 @@ public sealed class LanguageTests
         }
 
         Assert.Equal(ScriptErrorKind.Syntax, _realm.Evaluate(new ScriptSource("var = ;", "bad.js")).Error?.Kind);
-        // Leaving a finally block with a jump: at the top level when the script compiles, in a function when it is called.
-        Assert.Contains("not supported yet", _realm.Evaluate(new ScriptSource("for (;;) { try { } finally { break; } }", "finally.js")).Error!.Message);
-        Assert.NotNull(_realm.Evaluate(new ScriptSource("function f() { try { } finally { return 1; } } f();", "finally2.js")).Error);
         Assert.Contains("not supported", _realm.EvaluateModule(new ScriptSource("export {};", "m.js")).Error!.Message);
         Assert.Equal("1", Run("console.log(1);"));
+    }
+
+    [Fact]
+    public void ReturnInFinallyOverridesAThrowAndAReturn()
+    {
+        var output = Run("""
+            function f() { try { throw new Error('lost'); } finally { return 'finally'; } }
+            function g() { try { return 'try'; } finally { return 'finally'; } }
+            function h() { try { throw 1; } catch (e) { return 'catch ' + e; } finally { console.log('h cleanup'); } }
+            function k() { try { try { return 'inner'; } finally { console.log('k inner'); } } finally { console.log('k outer'); } }
+            function m() { var i = 0; try { return i; } finally { i = 5; } }
+            console.log(f(), g(), h(), k(), m());
+            """);
+        Assert.Equal("h cleanup\nk inner\nk outer\nfinally finally catch 1 inner 0", output);
+        // A throw with no jump out of the finally block still reaches the caller after the finally block ran.
+        var thrown = _realm.Evaluate(new ScriptSource("try { throw new TypeError('kept'); } finally { console.log('ran'); }", "kept.js"));
+        Assert.Equal("TypeError: kept", thrown.Error?.Message);
+    }
+
+    [Fact]
+    public void BreakAndContinueLeaveThroughFinallyBlocks()
+    {
+        var output = Run("""
+            var log = [];
+            outer: {
+              try {
+                try { log.push('body'); break outer; } finally { log.push('first'); }
+              } finally { log.push('second'); }
+              log.push('not reached');
+            }
+            for (var i = 0; i < 3; i++) { try { if (i === 1) continue; log.push('i' + i); } finally { log.push('f' + i); } }
+            while (true) { try { throw new Error('x'); } finally { break; } }
+            var n = 0;
+            do { try { n++; } finally { if (n < 3) continue; break; } } while (true);
+            for (;;) { try { } finally { try { break; } finally { log.push('nested'); } } }
+            console.log(log.join(','), n);
+            """);
+        Assert.Equal("body,first,second,i0,f0,f1,i2,f2,nested 3", output);
+    }
+
+    [Fact]
+    public void OptionalChaining()
+    {
+        var output = Run("""
+            var o = { a: { b: 1, f: function () { return this.b; } }, k: 'a', n: null };
+            var u;
+            var calls = 0;
+            function count() { calls++; return 'b'; }
+            console.log(o?.a.b, u?.a.b, o.n?.x, o?.[o.k]?.b, u?.[count()], calls, o.a.f?.(), o.a?.f(), o.a.g?.(), u?.a.b.c.d());
+            console.log((o?.a).f(), (o.a?.f)(), (o.a?.f)?.(), (o.a?.g)?.(), delete u?.x, delete o?.k, o.k, typeof u?.x, null?.x, o.n ?? 'dflt');
+            try { o.n?.x.y; console.log('short'); (o.n?.x).y; } catch (e) { console.log(e.name); }
+            """);
+        Assert.Equal("1 undefined undefined 1 undefined 0 1 1 undefined undefined\n1 1 1 undefined true true undefined undefined undefined dflt\nshort\nTypeError", output);
+    }
+
+    [Fact]
+    public void TemplateLiteralsAndTaggedTemplates()
+    {
+        var output = Run("""
+            var o = { toString: function () { return 'obj'; } };
+            console.log(`a${1 + 1}b${'c'}${o}${null}${undefined}\u0041\n`.length, `x${o}y`);
+            function tag(strings) { return strings; }
+            function site() { return tag`one${1}two`; }
+            var first = site(), second = site(), other = tag`one${1}two`;
+            console.log(first === second, first === other, Object.isExtensible(first), Object.isExtensible(first.raw), Object.getOwnPropertyDescriptor(first, 0).writable,
+              Object.getOwnPropertyDescriptor(first, 'raw').enumerable,
+              first.length, first.raw.join('|'), Object.keys(first).join(','), Array.isArray(first.raw));
+            var cooked = tag`\unicode and \u{41}`;
+            console.log(cooked[0], cooked.raw[0]);
+            var obj = { name: 'me', m: function (s, v) { return this.name + s[0] + v + s[1]; } };
+            console.log(obj.m`<${42}>`, String.raw`a\n${1}b\t`, String.raw({ raw: ['x', 'y', 'z'] }, 1, 2, 3), String.raw({ raw: [] }));
+            debugger;
+            """);
+        Assert.Equal("""
+            22 xobjy
+            true false false false false false 2 one|two 0,1 true
+            undefined \unicode and \u{41}
+            me<42> a\n1b\t x1y2z 
+            """, output);
     }
 
     [Fact]

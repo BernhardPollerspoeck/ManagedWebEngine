@@ -1,5 +1,6 @@
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Net;
+using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Security;
 
 namespace ManagedWebEngine.Core;
@@ -118,6 +119,10 @@ internal sealed class Engine : IAsyncDisposable
                     Services, _connection, _hsts, _storage, _broadcasts, _serviceWorkers, _httpAuth);
                 _debugHosts[create.Page] = created.Debugging;
                 created.Windows = _windows;
+                // A frame page out of process (#1431): its requests are cached in the partition of the page that embeds it.
+                created.EmbedderTopLevelSite = create.TopLevelUrl is { } topLevelUrl && Url.TryParse(topLevelUrl, null, out var embedder) && embedder is not null
+                    ? PublicSuffixes.Site(embedder)
+                    : null;
                 created.Window = _windows.Attach(created, create.Opener, create.OpenerRequest);
                 _dialogHosts[create.Page] = created.ScriptDialogs;
                 _networkLogs[create.Page] = created.Network;
@@ -145,7 +150,25 @@ internal sealed class Engine : IAsyncDisposable
                 page.SetProxy(proxy.Proxy);
                 break;
 
+            // The engine's cache, not the page's (#1431): in a renderer it is the network process's.
+            case ClearHttpCache clear:
+                if (clear.Url is null)
+                {
+                    Services.HttpCache?.Clear();
+                }
+                else if (Url.TryParse(clear.Url, null, out var siteUrl) && siteUrl is not null)
+                {
+                    Services.HttpCache?.Clear(PublicSuffixes.Site(siteUrl));
+                }
+
+                break;
+
             case Navigate navigate when _pages.TryGetValue(navigate.Page, out var page):
+                if (navigate.FramePolicy is { } framePolicy)
+                {
+                    page.SetFramePolicy(framePolicy);
+                }
+
                 page.Navigate(navigate.Navigation, navigate.Url,
                     navigate.Method is { } method && !method.Equals("GET", StringComparison.OrdinalIgnoreCase)
                         ? new DocumentRequest(method, navigate.Body ?? [], navigate.ContentType)

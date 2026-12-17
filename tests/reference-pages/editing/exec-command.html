@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<!-- document.execCommand in an editing host (#1421): bold, italic, underline, a list, a link, a heading, centred text,
+     an indent and a colour, applied on load to selections in the host. -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>execCommand</title>
+<style>
+  body { margin: 16px; font: 18px sans-serif; background: #fff; }
+  #e { width: 600px; padding: 8px; border: 1px solid #888; outline: none; }
+  #e p { margin: 4px 0; }
+</style>
+</head>
+<body>
+<div id="e" contenteditable="true">
+<p id="a">Plain bold italic underlined text</p>
+<p id="b">First item</p>
+<p id="c">Second item</p>
+<p id="d">A link here</p>
+<p id="f">A heading</p>
+<p id="g">Centred and red</p>
+<p id="h">Indented paragraph</p>
+</div>
+<script>
+  function select(id, start, end, command, value) {
+    const text = document.getElementById(id).firstChild;
+    getSelection().setBaseAndExtent(text, start, text, end);
+    document.execCommand(command, false, value);
+  }
+  select('a', 6, 10, 'bold');
+  const rest = document.getElementById('a').lastChild;
+  getSelection().setBaseAndExtent(rest, 1, rest, 7);
+  document.execCommand('italic');
+  const tail = document.getElementById('a').lastChild;
+  getSelection().setBaseAndExtent(tail, 1, tail, 11);
+  document.execCommand('underline');
+  const first = document.getElementById('b').firstChild, second = document.getElementById('c').firstChild;
+  getSelection().setBaseAndExtent(first, 0, second, 3);
+  document.execCommand('insertUnorderedList');
+  select('d', 2, 6, 'createLink', 'https://example.com/');
+  select('f', 0, 1, 'formatBlock', 'h2');
+  select('g', 0, 6, 'justifyCenter');
+  select('g', 11, 15, 'foreColor', '#c00000');
+  select('h', 0, 8, 'indent');
+  getSelection().removeAllRanges();
+</script>
+</body>
+</html>

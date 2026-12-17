@@ -49,9 +49,12 @@ public static class HeadlessEngine
     /// <paramref name="animationTime"/> fixes the animation time (see <see cref="EngineServices.AnimationTime"/>).
     /// <paramref name="scriptLimits"/> replaces the default script limits (see <see cref="EngineServices.ScriptLimits"/>).
     /// <paramref name="userAgent"/> replaces <see cref="UserAgent"/>, e.g. to name the languages (#1295).
+    /// <paramref name="httpCache"/> replaces the in-memory HTTP cache, e.g. with a <see cref="FileHttpCache"/> the caller opens
+    /// and disposes (#1431).
     /// </summary>
     public static IEngineConnection Start(bool useSystemFonts = false, Action<PageId, RenderTimings>? timings = null,
-        TimeSpan? animationTime = null, Script.ScriptLimits? scriptLimits = null, UserAgentOptions? userAgent = null)
+        TimeSpan? animationTime = null, Script.ScriptLimits? scriptLimits = null, UserAgentOptions? userAgent = null,
+        IHttpCache? httpCache = null)
     {
         userAgent ??= UserAgent;
         var fonts = new HarfBuzzFontSystem(useSystemFonts);
@@ -77,7 +80,7 @@ public static class HeadlessEngine
             Cookies = new InMemoryCookieStore(),
             Storage = new MemoryStorageBackend(),
             IndexedDb = new MemoryIndexedDbBackend(),
-            HttpCache = new MemoryHttpCache(),
+            HttpCache = httpCache ?? new MemoryHttpCache(),
             CacheStore = new MemoryCacheStore(),
             Html = new AngleSharpHtmlParser(),
             CssParser = new AngleSharpCssParser(),
@@ -117,8 +120,10 @@ public static class HeadlessEngine
     /// Starts the same engine in its own process (the renderer program next to this assembly) and returns the host's end of
     /// the connection to it; see <see cref="IpcEngineConnection"/>. The phase timings stay in that process. As in
     /// <see cref="Start"/>, the caret of a focused field stays on and <paramref name="animationTime"/> fixes the animation time.
+    /// With <paramref name="cacheFolder"/> the network process keeps the HTTP cache on disk in that folder (#1431).
     /// </summary>
-    public static IEngineConnection StartOutOfProcess(bool useSystemFonts = false, TimeSpan? animationTime = null, UserAgentOptions? userAgent = null)
+    public static IEngineConnection StartOutOfProcess(bool useSystemFonts = false, TimeSpan? animationTime = null, UserAgentOptions? userAgent = null,
+        string? cacheFolder = null)
     {
         List<string> arguments = ["--no-caret-blink"];
         if (useSystemFonts)
@@ -131,7 +136,10 @@ public static class HeadlessEngine
             arguments.AddRange(["--animation-time", time.TotalMilliseconds.ToString(CultureInfo.InvariantCulture)]);
         }
 
-        return IpcEngineConnection.Start(RendererPath, arguments, options: new RendererProcessOptions { UserAgent = userAgent ?? UserAgent });
+        return IpcEngineConnection.Start(RendererPath, arguments, options: new RendererProcessOptions
+        {
+            UserAgent = userAgent ?? UserAgent, CacheFolder = cacheFolder,
+        });
     }
 
     /// <summary>The renderer program, copied next to the headless host by the build.</summary>

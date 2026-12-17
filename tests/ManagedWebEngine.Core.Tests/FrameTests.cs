@@ -278,6 +278,37 @@ public sealed class FrameTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Noscript_is_raw_text_without_a_box_where_scripts_run_and_markup_with_parseHTMLUnsafe()
+    {
+        // #1400: the document runs scripts, so its noscript holds one text node and generates no box, and innerHTML keeps its
+        // markup as text; a Document.parseHTMLUnsafe document parses it as elements, as before (the sandboxed frame: DeclarativeRefreshTests).
+        _site["index.html"] = Html("<noscript><p>JS off</p></noscript>"
+            + "<div id=\"host\"></div><script>"
+            + "addEventListener('load', () => {"
+            + "  const top = document.querySelector('noscript');"
+            + "  console.log('top', top.childNodes.length, top.firstChild.nodeType, top.firstChild.data, top.getClientRects().length);"
+            + "  const parsed = Document.parseHTMLUnsafe('<body><noscript><p>JS off</p></noscript>').querySelector('noscript');"
+            + "  console.log('parseHTMLUnsafe', parsed.firstElementChild.localName);"
+            + "  const host = document.getElementById('host');"
+            + "  host.innerHTML = '<noscript><b>a &amp; b</b></noscript>';"
+            + "  const inner = host.firstChild;"
+            + "  console.log('inner', inner.childNodes.length, inner.firstChild.data, inner.innerHTML, host.innerHTML);"
+            + "  inner.innerHTML = '<i>x</i>';"
+            + "  console.log('set', inner.childNodes.length, inner.firstChild.nodeType, inner.innerHTML);"
+            + "});</script>");
+
+        var messages = await OpenAsync(until: m => m is LoadStateChanged { State: LoadState.Complete });
+
+        var console = messages.OfType<ConsoleMessage>().Select(m => m.Text).ToList();
+        Assert.Equal([
+            "top 1 3 <p>JS off</p> 0",
+            "parseHTMLUnsafe p",
+            "inner 1 <b>a &amp; b</b> <b>a &amp; b</b> <noscript><b>a &amp; b</b></noscript>",
+            "set 1 3 <i>x</i>",
+        ], console);
+    }
+
+    [Fact]
     public async Task Iframes_a_script_inserts_load_and_fire_load_at_the_element_once_and_parsed_ones_before_the_window_load()
     {
         // #1380: appended with src, with srcdoc, through innerHTML and insertAdjacentHTML, and inside an appended subtree; the
@@ -501,6 +532,62 @@ public sealed class FrameTests : IAsyncDisposable
         await ReadUntilAsync(m => m is ConsoleMessage { Text: "after null true function SecurityError" });
     }
 
+    [Fact]
+    public async Task Iframes_in_open_closed_and_declarative_shadow_roots_load_fire_load_and_are_not_among_the_window_frames()
+    {
+        // #1401: an iframe connected inside a shadow root gets its context like one in the document; it is no document-tree
+        // child navigable (HTML), so window.length counts only the plain iframe; removing the host ends the frame.
+        _site["index.html"] = Html("<div id=\"declarative\"><template shadowrootmode=\"open\"><iframe src=\"child.html\"></iframe></template></div>"
+            + "<div id=\"open\"></div><div id=\"closed\"></div><iframe src=\"child.html\"></iframe><script>"
+            + "const attach = (mode) => { const root = document.getElementById(mode).attachShadow({ mode });"
+            + "  const frame = document.createElement('iframe'); frame.src = 'child.html';"
+            + "  frame.onload = () => console.log(mode, 'load', frame.contentDocument.body.textContent, frame.contentWindow.parent === window, frames.length);"
+            + "  root.appendChild(frame); return frame; };"
+            + "attach('open'); const closed = attach('closed');"
+            + "const declarative = document.getElementById('declarative').shadowRoot.querySelector('iframe');"
+            + "addEventListener('load', () => { console.log('declarative', declarative.contentDocument.body.textContent, frames.length, frames[1]);"
+            + "  const old = closed.contentWindow; document.getElementById('closed').remove();"
+            + "  console.log('removed', closed.contentWindow, old.closed, frames.length); });"
+            + "</script>");
+        _site["child.html"] = Html("<p>child</p>", delayMs: 100);
+
+        var messages = await OpenAsync(until: m => m is ConsoleMessage { Text: var text } && text.StartsWith("removed", StringComparison.Ordinal));
+
+        var console = messages.OfType<ConsoleMessage>().Select(m => m.Text).ToList();
+        Assert.Single(console, "open load child true 1");
+        Assert.Single(console, "closed load child true 1");
+        Assert.Contains("declarative child 1 undefined", console);
+        Assert.Equal("removed null true 1", console[^1]);
+        Assert.Equal(4, _site.Served.Count(path => path == "child.html"));
+    }
+
+    [Fact]
+    public async Task A_cross_site_iframe_in_a_closed_shadow_root_loads_talks_to_the_page_and_gets_clicks_and_keys()
+    {
+        // Turnstile's pattern (#1401): its api.js appends the challenge iframe of another site into a closed shadow root and
+        // waits for the frame's postMessage to the page.
+        _site["index.html"] = Html("<body style=\"margin:0\"><div id=\"widget\"></div><script>"
+            + "const root = document.getElementById('widget').attachShadow({ mode: 'closed' });"
+            + "const frame = document.createElement('iframe'); frame.src = 'https://challenges.other.test/challenge.html';"
+            + "frame.style.cssText = 'display:block;border:0;width:300px;height:100px';"
+            + "onmessage = (e) => console.log('message', e.data, e.origin);"
+            + "frame.onload = () => console.log('loaded', frame.contentWindow !== null, frames.length);"
+            + "root.appendChild(frame);"
+            + "</script></body>");
+        _site["https://challenges.other.test/challenge.html"] = Html("<body style=\"margin:0;height:100px\" onclick=\"parent.postMessage('clicked', '*')\">"
+            + "<input style=\"display:block;margin:0;width:100px;height:20px\" onkeydown=\"parent.postMessage('key ' + event.key, '*')\">"
+            + "<script>parent.postMessage('ready', '*');</script></body>");
+
+        var messages = await OpenAsync(until: m => m is LoadStateChanged { State: LoadState.Complete });
+        var console = messages.OfType<ConsoleMessage>().Select(m => m.Text).ToList();
+        Assert.Contains("message ready https://challenges.other.test", console);
+        Assert.Contains("loaded true 0", console);
+
+        await ClickAsync(10, 10, m => m is ConsoleMessage { Text: "message clicked https://challenges.other.test" });
+        await SendUntilAsync(new KeyInput(Page, KeyAction.Down, "a", "KeyA", Modifiers.None, false, 0),
+            m => m is ConsoleMessage { Text: "message key a https://challenges.other.test" });
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (_messages is not null)
@@ -651,7 +738,7 @@ public sealed class FrameTests : IAsyncDisposable
         public void Clear() => _store.Clear();
     }
 
-    /// <summary>Serves the resources below <see cref="Origin"/> (anything else is a 404) and records what it served.</summary>
+    /// <summary>Serves the resources below <see cref="Origin"/> by path and others by URL (anything else is a 404) and records what it served (by path).</summary>
     private sealed class Site : Dictionary<string, Resource>, IHttpTransport
     {
         private readonly ConcurrentQueue<string> _served = new();
@@ -661,7 +748,8 @@ public sealed class FrameTests : IAsyncDisposable
         public async Task<HttpResponse> SendAsync(HttpRequest request, CancellationToken cancellationToken)
         {
             var path = request.Url.Href[Origin.Length..];
-            var found = TryGetValue(path, out var resource);
+            // Below the origin by path; another site's resource by its whole URL (#1401).
+            var found = TryGetValue(path, out var resource) || TryGetValue(request.Url.Href, out resource);
             if (resource is { DelayMs: > 0 })
             {
                 await Task.Delay(resource.DelayMs, cancellationToken);

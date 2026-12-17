@@ -400,6 +400,14 @@ public interface IScriptHost
     /// </summary>
     IReadOnlyDictionary<string, string> GetComputedStyle(Element element, string? pseudoElement);
 
+    /// <summary>
+    /// <c>innerText</c> and <c>outerText</c> (#1403): the element's text as rendered (HTML, "rendered text collection steps":
+    /// hidden content left out, block boundaries, <c>&lt;br&gt;</c> and table rows as line feeds, tabs between table cells, a
+    /// blank line around <c>&lt;p&gt;</c>, white-space processing and text-transform applied); its text content when it is
+    /// not being rendered (as without a layout).
+    /// </summary>
+    string GetInnerText(Element element) => element.TextContent ?? string.Empty;
+
     /// <summary>The layout of an element (<c>getClientRects</c>, <c>offset*</c>, <c>client*</c>, <c>scroll*</c>); null if it has no box.</summary>
     ElementLayout? GetElementLayout(Element element);
 
@@ -433,6 +441,19 @@ public interface IScriptHost
     /// before its first layout (document.elementFromPoint).
     /// </summary>
     Element? ElementFromPoint(double x, double y) => null;
+
+    /// <summary>
+    /// <c>document.execCommand(command, showUI, value)</c> (#1421) on the realm's document: the editing command at the
+    /// document's selection, with beforeinput and input at its editing host. False for an unsupported command, outside an
+    /// editing host, or when a listener canceled the beforeinput.
+    /// </summary>
+    bool ExecCommand(string command, string value) => false;
+
+    /// <summary>
+    /// <c>queryCommandSupported</c>, <c>queryCommandEnabled</c>, <c>queryCommandState</c> and <c>queryCommandValue</c> (#1421):
+    /// <paramref name="query"/> says which; the answer as text ("true"/"false" for the first three).
+    /// </summary>
+    string QueryCommand(EditingQuery query, string command) => query == EditingQuery.Value ? string.Empty : "false";
 
     /// <summary>
     /// <c>canvas.getContext('2d')</c>: the bitmap of a &lt;canvas&gt; element, created by the host at the canvas's width and
@@ -723,6 +744,29 @@ public interface IScriptHost
     {
     }
 
+    /// <summary>
+    /// <c>new KeyframeEffect(target, keyframes, options)</c> of the Web Animations API (#1429): a keyframe effect on the
+    /// document's animation engine. The keyframes' property names are CSS names (<c>background-color</c>), their values CSS
+    /// text. Throws <see cref="ArgumentException"/> for an easing that does not parse (the realm's TypeError). Null without
+    /// an animation engine (bindings without a browsing context).
+    /// </summary>
+    IScriptAnimationEffect? CreateKeyframeEffect(Element? target, IReadOnlyList<ScriptKeyframe> keyframes, ScriptEffectTiming timing) => null;
+
+    /// <summary>
+    /// <c>new Animation(effect)</c> (#1429): an idle animation on the document's timeline. Null without an animation engine.
+    /// </summary>
+    IScriptAnimation? CreateAnimation(IScriptAnimationEffect? effect) => null;
+
+    /// <summary>
+    /// <c>document.getAnimations()</c> and <c>element.getAnimations({subtree})</c> (#1429): the relevant animations whose
+    /// effect targets <paramref name="root"/> (or, with <paramref name="subtree"/>, an element under it), the running CSS
+    /// transitions and animations included, in composite order.
+    /// </summary>
+    IReadOnlyList<IScriptAnimation> GetAnimations(Node root, bool subtree) => [];
+
+    /// <summary><c>document.timeline.currentTime</c> in ms (#1429); null when the document has no active timeline.</summary>
+    double? AnimationTimelineTime => null;
+
     /// <summary><c>history.length</c>: the number of entries in the host's session history (1 until the host tells otherwise).</summary>
     int HistoryLength { get; }
 
@@ -756,6 +800,19 @@ public interface IScriptHost
     /// NotAllowedError, and the availability is false).
     /// </summary>
     Task<ScriptCredential>? WebAuthn(ScriptCredentialRequest request, ScriptCallback completion, CancellationToken abort) => null;
+
+    /// <summary>
+    /// Permissions Policy (#1425): the policy-controlled features the host knows (<c>document.featurePolicy.features()</c>),
+    /// null where the realm's document has no policy (a worker; then <c>document.featurePolicy</c> is missing).
+    /// </summary>
+    IReadOnlyList<string>? PolicyFeatures => null;
+
+    /// <summary>
+    /// <c>document.featurePolicy.allowsFeature(feature, origin)</c> (#1425): whether the feature is enabled in the realm's
+    /// document for <paramref name="origin"/> (a URL; null: the document's own origin). False for an unknown feature or a
+    /// text that is no URL.
+    /// </summary>
+    bool AllowsFeature(string feature, string? origin) => false;
 
     // Workers and messaging (#1197).
 
@@ -1269,7 +1326,18 @@ public sealed record ScriptKeyStatus(byte[] KeyId, string Status);
 public enum ScriptMediaCommand : byte { Load, Play, Pause, Seek, Volume, Muted, PlaybackRate, DefaultPlaybackRate }
 
 /// <summary>The WebAuthn operation of <see cref="IScriptHost.WebAuthn"/>.</summary>
-public enum ScriptCredentialOperation { Create, Get, IsUserVerifyingPlatformAuthenticatorAvailable }
+public enum ScriptCredentialOperation
+{
+    Create,
+    Get,
+    IsUserVerifyingPlatformAuthenticatorAvailable,
+
+    /// <summary>A get with <c>mediation: 'conditional'</c> (#1427): it waits for the person's choice in a webauthn field.</summary>
+    ConditionalGet,
+
+    /// <summary><c>PublicKeyCredential.isConditionalMediationAvailable()</c> (#1427).</summary>
+    IsConditionalMediationAvailable,
+}
 
 /// <summary>
 /// A WebAuthn call of a page (#1386): the publicKey member of its options as JSON, with every BufferSource as a base64url
@@ -1291,4 +1359,13 @@ public sealed record ScriptCredential(byte[] RawId, byte[] ClientDataJson, byte[
 public sealed class ScriptCredentialException(string name, string message) : Exception(message)
 {
     public string Name { get; } = name;
+}
+
+/// <summary>Which of the queryCommand* methods asks (#1421).</summary>
+public enum EditingQuery
+{
+    Supported,
+    Enabled,
+    State,
+    Value,
 }

@@ -24,9 +24,11 @@ public abstract record EngineMessage(PageId Page);
 /// host accepted (#1270) names the page that asked for it (<paramref name="Opener"/>) and the request
 /// (<see cref="NewWindowRequested.RequestId"/>): in the same engine the new page becomes the window that <c>window.open</c>
 /// returned, with its name and <c>window.opener</c>. An unknown opener or request makes a page without opener (as with noopener).
+/// <paramref name="TopLevelUrl"/> is set by the process manager for a frame page (a cross-site iframe in a renderer of its own):
+/// the URL of the top-level page that embeds it, whose site partitions the HTTP cache for all the frame page's requests (#1431).
 /// </summary>
 public sealed record CreatePage(PageId Page, int Width, int Height, float DeviceScale, ProxySettings? Proxy = null,
-    PageId? Opener = null, long? OpenerRequest = null) : HostMessage(Page);
+    PageId? Opener = null, long? OpenerRequest = null, string? TopLevelUrl = null) : HostMessage(Page);
 
 /// <summary>
 /// The host's answer to <see cref="NewWindowRequested"/> when it opens no window (no handler, or the handler declined): the
@@ -37,21 +39,32 @@ public sealed record DeclineNewWindow(PageId Page, long RequestId) : HostMessage
 /// <summary>The page's proxy from its next navigation (or reload) on; null connects directly. A running navigation keeps its proxy.</summary>
 public sealed record SetProxy(PageId Page, ProxySettings? Proxy) : HostMessage(Page);
 
+/// <summary>
+/// Clears the engine's HTTP cache (#1431), shared by all its pages: all of it when <paramref name="Url"/> is null, otherwise the
+/// responses of that URL's site and those stored for its pages, over http and https alike (e.g. "https://example.com" clears
+/// example.com and www.example.com, also over http).
+/// </summary>
+public sealed record ClearHttpCache(PageId Page, string? Url = null) : HostMessage(Page);
+
 /// <summary>Releases the page and its frame buffers.</summary>
 public sealed record ClosePage(PageId Page) : HostMessage(Page);
 
 /// <summary>
 /// Starts a navigation; the host picks the id so it can match replies. Method is "GET" when null; a POST (a submitted form,
-/// <see cref="FormSubmitted"/>) carries its Body and the body's ContentType (null: none).
+/// <see cref="FormSubmitted"/>) carries its Body and the body's ContentType (null: none). FramePolicy (#1425): only the
+/// process manager sets it, on the navigations of a remote frame's page: the Permissions Policy its documents inherit
+/// (<see cref="RemoteFrameChanged.FramePolicy"/>); the page keeps the last one it was given.
 /// </summary>
 public sealed record Navigate(PageId Page, NavigationId Navigation, string Url, string? Method = null, byte[]? Body = null,
     string? ContentType = null) : HostMessage(Page)
 {
+    public string? FramePolicy { get; init; }
+
     public bool Equals(Navigate? other) =>
         other is not null && base.Equals(other) && Navigation == other.Navigation && Url == other.Url && Method == other.Method
-        && Body.AsSpan().SequenceEqual(other.Body) && ContentType == other.ContentType;
+        && Body.AsSpan().SequenceEqual(other.Body) && ContentType == other.ContentType && FramePolicy == other.FramePolicy;
 
-    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Navigation, Url, Method, Body?.Length, ContentType);
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Navigation, Url, Method, Body?.Length, ContentType, FramePolicy);
 }
 
 /// <summary>
@@ -636,12 +649,17 @@ public sealed record AuthenticationRequested(PageId Page, long RequestId, string
 /// or "cross-platform", Attestation "none", "indirect", "direct" or "enterprise". One request per page at a time; the
 /// engine sends <see cref="WebAuthnCancelled"/> when the page aborts, times out (TimeoutMs), navigates or closes.
 /// ClientDataJson is the clientDataJSON itself (#1387): a system authenticator that hashes it itself (webauthn.dll) needs it.
+/// Conditional (#1427): a Get with <c>mediation: 'conditional'</c>; the host shows no UI and asks no authenticator yet, it waits
+/// for <see cref="WebAuthnFieldFocused"/> and offers the RP's passkeys there; the one the person chooses answers it. It has no
+/// timeout and waits beside the availability requests; a modal Create or Get of the page cancels it (<see cref="WebAuthnCancelled"/>).
+/// IsConditionalMediationAvailable (#1427): <c>PublicKeyCredential.isConditionalMediationAvailable()</c>, answered with
+/// Available: the authenticator can list an RP's passkeys without asking the person.
 /// </summary>
 public sealed record WebAuthnRequested(PageId Page, long RequestId, WebAuthnOperation Operation, string Origin, string RpId,
     byte[] ClientDataHash, string RpName = "", byte[]? UserId = null, string UserName = "", string UserDisplayName = "",
     int[]? Algorithms = null, WebAuthnCredentialDescriptor[]? Credentials = null, string ResidentKey = "discouraged",
     string UserVerification = "preferred", string? Attachment = null, string Attestation = "none", int TimeoutMs = 0,
-    bool CredProps = false, byte[]? ClientDataJson = null) : EngineMessage(Page)
+    bool CredProps = false, byte[]? ClientDataJson = null, bool Conditional = false) : EngineMessage(Page)
 {
     public bool Equals(WebAuthnRequested? other) =>
         other is not null && base.Equals(other) && RequestId == other.RequestId && Operation == other.Operation && Origin == other.Origin
@@ -650,10 +668,17 @@ public sealed record WebAuthnRequested(PageId Page, long RequestId, WebAuthnOper
         && WebAuthnCredentialDescriptor.Same(Algorithms, other.Algorithms) && WebAuthnCredentialDescriptor.Same(Credentials, other.Credentials)
         && ResidentKey == other.ResidentKey && UserVerification == other.UserVerification && Attachment == other.Attachment
         && Attestation == other.Attestation && TimeoutMs == other.TimeoutMs && CredProps == other.CredProps
-        && WebAuthnCredentialDescriptor.Same(ClientDataJson, other.ClientDataJson);
+        && WebAuthnCredentialDescriptor.Same(ClientDataJson, other.ClientDataJson) && Conditional == other.Conditional;
 
     public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Operation, RpId);
 }
+
+/// <summary>
+/// A field with the <c>autocomplete</c> token <c>webauthn</c> got the focus while the conditional <see cref="WebAuthnRequested"/>
+/// RequestId of its document waits (#1427), or the request began while it had the focus: the host offers the passkeys of RpId
+/// at Field.Bounds (next to its saved passwords) and answers the request with the assertion of the one the person chooses.
+/// </summary>
+public sealed record WebAuthnFieldFocused(PageId Page, long RequestId, string RpId, LoginField Field) : EngineMessage(Page);
 
 /// <summary>
 /// The page no longer waits for the <see cref="WebAuthnRequested"/> with this RequestId (#1386: aborted, timed out,
@@ -662,7 +687,7 @@ public sealed record WebAuthnRequested(PageId Page, long RequestId, WebAuthnOper
 public sealed record WebAuthnCancelled(PageId Page, long RequestId) : EngineMessage(Page);
 
 /// <summary>The operation of a <see cref="WebAuthnRequested"/>.</summary>
-public enum WebAuthnOperation : byte { Create, Get, IsUserVerifyingPlatformAuthenticatorAvailable }
+public enum WebAuthnOperation : byte { Create, Get, IsUserVerifyingPlatformAuthenticatorAvailable, IsConditionalMediationAvailable }
 
 /// <summary>A credential of excludeCredentials or allowCredentials: its ID and its transports.</summary>
 public readonly record struct WebAuthnCredentialDescriptor(byte[] Id, WebAuthnTransports Transports)
@@ -1023,9 +1048,14 @@ public enum PageCrashReason : byte { Exited, Unresponsive }
 /// A cross-site iframe of the page is a remote frame: its document runs in another process. Sent when the frame appears and
 /// whenever its URL or its place changes: the iframe's content box (X, Y, Width, Height) and the part of it that is
 /// visible (Clip...), both in CSS px of the page's viewport. Width or Height 0: the iframe has no box (display: none).
+/// FramePolicy (#1425): the Permissions Policy the frame's document inherits from the iframe's document and its allow and
+/// allowfullscreen attributes, as the text of a Permissions-Policy header (per feature the origins it is enabled for).
 /// </summary>
 public sealed record RemoteFrameChanged(PageId Page, int Frame, string Url, float X, float Y, float Width, float Height,
-    float ClipX, float ClipY, float ClipWidth, float ClipHeight) : EngineMessage(Page);
+    float ClipX, float ClipY, float ClipWidth, float ClipHeight) : EngineMessage(Page)
+{
+    public string? FramePolicy { get; init; }
+}
 
 /// <summary>The remote frame is gone (its iframe or its document was removed).</summary>
 public sealed record RemoteFrameRemoved(PageId Page, int Frame) : EngineMessage(Page);

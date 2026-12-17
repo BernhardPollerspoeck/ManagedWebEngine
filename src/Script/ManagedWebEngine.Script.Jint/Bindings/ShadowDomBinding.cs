@@ -70,6 +70,30 @@ internal sealed partial class DomBindings
         Method(element, "getHTML", 0, (t, args) => GetHtml(This<Element>(t), args));
         Method((ObjectInstance)Engine.GetValue("Document"), "parseHTMLUnsafe", 1, (_, args) =>
             Wrap(Host.ParseHtmlUnsafe(Text(args, 0, "parseHTMLUnsafe"))));
+        // document.implementation (#1432): createHTMLDocument through the same parse, one DOMImplementation per realm.
+        var implementationPrototype = Interface("DOMImplementation", null);
+        Method(implementationPrototype, "createHTMLDocument", 0, (_, args) =>
+            Wrap(Host.ParseHtmlUnsafe(args.Length > 0 && !args[0].IsUndefined()
+                ? "<!DOCTYPE html><title>" + System.Net.WebUtility.HtmlEncode(TypeConverter.ToString(args[0])) + "</title>"
+                : "<!DOCTYPE html>")));
+        Method(implementationPrototype, "hasFeature", 0, (_, _) => JsBoolean.True);
+        var implementation = new JsObject(Engine) { Prototype = implementationPrototype };
+        Accessor(_prototypes["Document"], "implementation", _ => implementation);
+
+        // DOMParser (#1432): text/html through the same parse as parseHTMLUnsafe; the engine has no XML parser.
+        var domParser = Interface("DOMParser", null, (prototype, _) => new JsObject(Engine) { Prototype = prototype });
+        Method(domParser, "parseFromString", 2, (_, args) =>
+        {
+            var markup = Text(args, 0, "parseFromString");
+            var type = Text(args, 1, "parseFromString");
+            return type switch
+            {
+                "text/html" => Wrap(Host.ParseHtmlUnsafe(markup)),
+                "text/xml" or "application/xml" or "application/xhtml+xml" or "image/svg+xml" =>
+                    throw TypeError($"Failed to execute 'parseFromString' on 'DOMParser': XML documents ('{type}') are not supported."),
+                _ => throw TypeError($"Failed to execute 'parseFromString' on 'DOMParser': The provided value '{type}' is not a valid enum value of type DOMParserSupportedType."),
+            };
+        });
         Accessor(element, "shadowRoot", t => Wrap(This<Element>(t).ShadowRoot is { Mode: ShadowRootMode.Open } root ? root : null));
         Accessor(element, "assignedSlot", t => Wrap(OpenSlot(This<Element>(t))));
         Accessor(element, "slot", t => This<Element>(t).GetAttribute("slot") ?? string.Empty,

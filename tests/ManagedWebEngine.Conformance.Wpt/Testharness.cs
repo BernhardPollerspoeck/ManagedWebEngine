@@ -11,7 +11,7 @@ namespace ManagedWebEngine.Conformance.Wpt;
 /// static server, reads its result line from the console and writes the results and the report section: passed subtests
 /// out of all subtests. Never fails on a failing test.
 /// </summary>
-internal static class Testharness
+internal static partial class Testharness
 {
     private static readonly string[] TestExtensions = [".html", ".htm", ".xht", ".xhtml"];
 
@@ -25,9 +25,13 @@ internal static class Testharness
         var tests = Directory.EnumerateFiles(wptFolder, "*", SearchOption.AllDirectories)
             .Where(path => TestExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
             .Select(path => Path.GetRelativePath(wptFolder, path).Replace('\\', '/'))
-            .Where(relative => directories.Count == 0 || directories.Any(directory => relative.StartsWith(directory, StringComparison.Ordinal)))
+            .Where(relative => directories.Count == 0 || directories.Any(directory =>
+                relative.StartsWith(directory, StringComparison.Ordinal) || directory.StartsWith(relative + "?", StringComparison.Ordinal)))
             .Where(relative => !WptFiles.IsSupportFile(relative) && !WptFiles.IsLeftOut(relative))
-            .Where(relative => IsTestharnessTest(File.ReadAllText(Path.Combine(wptFolder, relative))))
+            .Select(relative => (Page: relative, Html: File.ReadAllText(Path.Combine(wptFolder, relative))))
+            .Where(test => IsTestharnessTest(test.Html))
+            .SelectMany(test => Variants(test.Html) is { Count: > 0 } variants ? variants.Select(variant => test.Page + variant) : [test.Page])
+            .Where(test => directories.Count == 0 || directories.Any(directory => test.StartsWith(directory, StringComparison.Ordinal)))
             .Concat(ScriptTestPages(wptFolder, directories))
             .Order(StringComparer.Ordinal)
             .ToList();
@@ -136,6 +140,17 @@ internal static class Testharness
             .Where(relative => !WptFiles.IsSupportFile(relative) && !WptFiles.IsLeftOut(relative))
             .SelectMany(relative => ScriptTest.TestPages(relative, ScriptTest.ParseMetadata(File.ReadAllText(Path.Combine(wptFolder, relative)))))
             .Where(page => directories.Count == 0 || directories.Any(directory => page.StartsWith(directory, StringComparison.Ordinal)));
+
+    /// <summary>
+    /// The variants a testharness.js page declares (<c>&lt;meta name="variant" content="?1-1000"&gt;</c>, as the editing/run
+    /// pages split their cases): the page runs once per variant, as wptserve's runner does; empty without any.
+    /// </summary>
+    internal static List<string> Variants(string html) =>
+        [.. VariantMeta().Matches(html).Select(match => match.Groups[1].Value).Where(variant => variant.Length > 0 && variant[0] is '?' or '#')];
+
+    [System.Text.RegularExpressions.GeneratedRegex("""<meta\s+name\s*=\s*["']?variant["']?\s+content\s*=\s*["']([^"']*)["']""",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex VariantMeta();
 
     /// <summary>A page that loads testharness.js and is not a reftest (a reftest with a script is judged by pixels).</summary>
     internal static bool IsTestharnessTest(string html) =>

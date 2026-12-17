@@ -26,7 +26,7 @@ internal sealed class NetworkBindings
     private readonly IScriptHost _host;
     private readonly Url? _documentUrl;
 
-    public NetworkBindings(Engine engine, IScriptHost host, string documentUrl)
+    public NetworkBindings(Engine engine, IScriptHost host, string documentUrl, JsValue streams)
     {
         _engine = engine;
         _host = host;
@@ -69,8 +69,9 @@ internal sealed class NetworkBindings
         native.Set("setInputFiles", Function("setInputFiles", SetInputFiles));
         native.Set("setFormValue", Function("setFormValue", SetFormValue));
         native.Set("formAssociatedEntries", Function("formAssociatedEntries", FormAssociatedEntries));
+        native.Set("decoder", Function("decoder", Decoder));
         var install = engine.Evaluate(Prepared);
-        engine.Call(install, native);
+        engine.Call(install, native, streams);
     }
 
     private ClrFunction Function(string name, Func<JsValue, JsValue[], JsValue> body) => new(_engine, name, body);
@@ -289,6 +290,69 @@ internal sealed class NetworkBindings
         }
     }
 
+    /// <summary>
+    /// decoder(encoding, fatal, ignoreBOM): a streaming decoder for TextDecoderStream, an object with decode(bytes, flush) that
+    /// keeps the bytes of a character split between chunks; a TypeError for invalid data when fatal.
+    /// </summary>
+    private JsValue Decoder(JsValue thisValue, JsValue[] args)
+    {
+        var name = TypeConverter.ToString(args[0]);
+        var fatal = TypeConverter.ToBoolean(args[1]);
+        var ignoreBom = TypeConverter.ToBoolean(args[2]);
+        Encoding encoding = name switch
+        {
+            "utf-16le" => new UnicodeEncoding(false, false, fatal),
+            "utf-16be" => new UnicodeEncoding(true, false, fatal),
+            "windows-1252" => Encoding.Latin1,
+            _ => new UTF8Encoding(false, fatal),
+        };
+        var preamble = name switch
+        {
+            "utf-16le" => new byte[] { 0xFF, 0xFE },
+            "utf-16be" => [0xFE, 0xFF],
+            "windows-1252" => [],
+            _ => [0xEF, 0xBB, 0xBF],
+        };
+        var decoder = encoding.GetDecoder();
+        var head = new List<byte>();
+        var bomChecked = ignoreBom || preamble.Length == 0;
+        var result = new JsObject(_engine);
+        result.Set("decode", Function("decode", (_, a) =>
+        {
+            var bytes = FromBinary(TypeConverter.ToString(a[0]));
+            var flush = TypeConverter.ToBoolean(a[1]);
+            if (!bomChecked)
+            {
+                // The byte order mark is taken off once, when the first bytes show whether they start with it.
+                head.AddRange(bytes);
+                if (head.Count < preamble.Length && !flush && preamble.AsSpan(0, head.Count).SequenceEqual(head.ToArray()))
+                {
+                    return string.Empty;
+                }
+
+                bytes = [.. head];
+                if (bytes.AsSpan().StartsWith(preamble))
+                {
+                    bytes = bytes[preamble.Length..];
+                }
+
+                bomChecked = true;
+            }
+
+            try
+            {
+                var chars = new char[decoder.GetCharCount(bytes, 0, bytes.Length, flush)];
+                var count = decoder.GetChars(bytes, 0, bytes.Length, chars, 0, flush);
+                return new string(chars, 0, count);
+            }
+            catch (DecoderFallbackException)
+            {
+                throw new JavaScriptException(_engine.Intrinsics.TypeError, "Failed to execute 'decode' on 'TextDecoderStream': The encoded data was not valid.");
+            }
+        }));
+        return result;
+    }
+
     /// <summary>The encodings TextDecoder knows, by their labels (Encoding standard); null for any other label.</summary>
     private static string? EncodingName(string label) => label.Trim().ToLowerInvariant() switch
     {
@@ -474,7 +538,7 @@ internal sealed class NetworkBindings
     private static readonly Prepared<Acornima.Ast.Script> Prepared = Engine.PrepareScript(Source, SourceUrl);
 
     private const string Source = """
-        (function (native) {
+        (function (native, streams) {
           'use strict';
           const g = globalThis;
           const state = new WeakMap();
@@ -572,6 +636,48 @@ internal sealed class NetworkBindings
             }
           }
 
+          // TextEncoderStream, TextDecoderStream (Encoding, #1430): transform streams over the encoder and a streaming decoder.
+          class TextEncoderStream {
+            constructor() {
+              let pending = null;
+              return streams.transformStream(TextEncoderStream.prototype, (chunk, enqueue) => {
+                let text = String(chunk);
+                if (pending !== null) { text = pending + text; pending = null; }
+                const last = text.charCodeAt(text.length - 1);
+                if (last >= 0xD800 && last <= 0xDBFF) { pending = text[text.length - 1]; text = text.slice(0, -1); }
+                if (text.length > 0) enqueue(utf8(text));
+              }, (enqueue) => { if (pending !== null) enqueue(new Uint8Array([0xEF, 0xBF, 0xBD])); });
+            }
+            get encoding() { streams.readableOf(this, 'encoding'); return 'utf-8'; }
+            get readable() { return streams.readableOf(this, 'readable'); }
+            get writable() { return streams.writableOf(this, 'writable'); }
+          }
+          const textDecoderStreams = new WeakMap();
+          class TextDecoderStream {
+            constructor(label = 'utf-8', options = {}) {
+              const encoding = native.encodingName(String(label));
+              if (encoding === null) throw new RangeError(`Failed to construct 'TextDecoderStream': The encoding label provided ('${label}') is invalid.`);
+              const fatal = !!(options && options.fatal), ignoreBOM = !!(options && options.ignoreBOM);
+              const decoder = native.decoder(encoding, fatal, ignoreBOM);
+              const api = streams.transformStream(TextDecoderStream.prototype, (chunk, enqueue) => {
+                const bytes = bufferSource(chunk);
+                if (bytes === null) throw new TypeError("Failed to execute 'write' on 'TextDecoderStream': The provided value is not of type '(ArrayBuffer or ArrayBufferView)'.");
+                const text = decoder.decode(bytesToBin(bytes), false);
+                if (text.length > 0) enqueue(text);
+              }, (enqueue) => {
+                const text = decoder.decode('', true);
+                if (text.length > 0) enqueue(text);
+              });
+              textDecoderStreams.set(api, { encoding, fatal, ignoreBOM });
+              return api;
+            }
+            get encoding() { return textDecoderStreams.get(this).encoding; }
+            get fatal() { return textDecoderStreams.get(this).fatal; }
+            get ignoreBOM() { return textDecoderStreams.get(this).ignoreBOM; }
+            get readable() { return streams.readableOf(this, 'readable'); }
+            get writable() { return streams.writableOf(this, 'writable'); }
+          }
+
           // Blob, File
           function partBytes(part) {
             if (part instanceof Blob) return blobBytes.get(part);
@@ -601,7 +707,10 @@ internal sealed class NetworkBindings
             text() { return Promise.resolve(decodeUtf8(blobBytes.get(this))); }
             arrayBuffer() { return Promise.resolve(blobBytes.get(this).slice().buffer); }
             bytes() { return Promise.resolve(blobBytes.get(this).slice()); }
-            stream() { return new ReadableStream({ start: (c) => { c.enqueue(blobBytes.get(this).slice()); c.close(); } }); }
+            stream() {
+              const bytes = blobBytes.get(this);
+              return streams.byteStream((c) => { if (bytes.length > 0) c.enqueue(bytes.slice()); c.close(); });
+            }
           }
           class File extends Blob {
             constructor(parts, name, options = {}) {
@@ -957,8 +1066,12 @@ internal sealed class NetworkBindings
           }
 
           // Bodies of Request and Response
-          function extractBody(body) {
+          function extractBody(body, what) {
             if (body === undefined || body === null) return null;
+            if (streams.isReadable(body)) {
+              if (streams.locked(body) || streams.disturbed(body)) throw new TypeError(`Failed to construct '${what}': The ReadableStream is locked or disturbed.`);
+              return { bytes: null, stream: body, type: null };
+            }
             if (body instanceof Blob) return { bytes: blobBytes.get(body), type: body.type || null };
             if (body instanceof URLSearchParams) return { bytes: utf8(body.toString()), type: 'application/x-www-form-urlencoded;charset=UTF-8' };
             if (body instanceof FormData) return multipart(body);
@@ -966,161 +1079,23 @@ internal sealed class NetworkBindings
             if (bytes !== null) return { bytes, type: null };
             return { bytes: utf8(body), type: 'text/plain;charset=UTF-8' };
           }
-          // ReadableStream (Streams Standard; #1258): the default stream with its reader and controller, without byte streams,
-          // tee or piping. .NET's HttpClient reads a fetch response through response.body.getReader(); the body of a Request or
-          // Response is such a stream over the bytes the engine already holds.
-          const streams = new WeakMap();
-          const controllerStreams = new WeakMap();
-          const readerStreams = new WeakMap();
-          function streamPull(st) {
-            if (!st.started || st.state !== 'readable' || st.closeRequested) return;
-            if (st.requests.length === 0 && st.queue.length >= st.highWaterMark) return;
-            if (st.pulling) { st.pullAgain = true; return; }
-            st.pulling = true;
-            new Promise((resolve) => resolve(st.source.pull ? st.source.pull.call(st.source, st.controller) : undefined)).then(() => {
-              st.pulling = false;
-              if (st.pullAgain) { st.pullAgain = false; streamPull(st); }
-            }, (e) => streamError(st, e));
-          }
-          function streamFinishClose(st) {
-            st.state = 'closed';
-            for (const request of st.requests.splice(0)) request.resolve({ value: undefined, done: true });
-            if (st.reader) readerStreams.get(st.reader).closed.resolve(undefined);
-          }
-          function streamError(st, e) {
-            if (st.state !== 'readable') return;
-            st.state = 'errored';
-            st.error = e;
-            st.queue = [];
-            for (const request of st.requests.splice(0)) request.reject(e);
-            if (st.reader) readerStreams.get(st.reader).closed.reject(e);
-          }
-          function streamCancel(st, reason) {
-            st.disturbed = true;
-            if (st.state === 'closed') return Promise.resolve(undefined);
-            if (st.state === 'errored') return Promise.reject(st.error);
-            st.queue = [];
-            streamFinishClose(st);
-            return new Promise((resolve) => resolve(st.source.cancel ? st.source.cancel.call(st.source, reason) : undefined)).then(() => undefined);
-          }
-          function deferred() {
-            let resolve, reject;
-            const promise = new Promise((a, b) => { resolve = a; reject = b; });
-            promise.catch(() => {});
-            return { promise, resolve, reject };
-          }
-          class ReadableStreamDefaultController {
-            constructor() { throw new TypeError('Illegal constructor'); }
-            get desiredSize() {
-              const st = controllerStreams.get(this);
-              return st.state === 'errored' ? null : st.state === 'closed' ? 0 : st.highWaterMark - st.queue.length;
-            }
-            enqueue(chunk) {
-              const st = controllerStreams.get(this);
-              if (st.closeRequested || st.state !== 'readable') throw new TypeError("Failed to execute 'enqueue' on 'ReadableStreamDefaultController': Cannot enqueue a chunk into a readable stream that is closed or has been requested to be closed");
-              if (st.requests.length > 0) st.requests.shift().resolve({ value: chunk, done: false });
-              else st.queue.push(chunk);
-              streamPull(st);
-            }
-            close() {
-              const st = controllerStreams.get(this);
-              if (st.closeRequested || st.state !== 'readable') throw new TypeError("Failed to execute 'close' on 'ReadableStreamDefaultController': Unable to close a stream that is closed or has been requested to be closed");
-              st.closeRequested = true;
-              if (st.queue.length === 0) streamFinishClose(st);
-            }
-            error(e) { streamError(controllerStreams.get(this), e); }
-          }
-          class ReadableStreamDefaultReader {
-            constructor(stream) {
-              const st = streams.get(stream);
-              if (!st) throw new TypeError("Failed to construct 'ReadableStreamDefaultReader': parameter 1 is not of type 'ReadableStream'.");
-              if (st.reader) throw new TypeError("Failed to construct 'ReadableStreamDefaultReader': ReadableStream is locked");
-              const closed = deferred();
-              readerStreams.set(this, { st, closed });
-              st.reader = this;
-              if (st.state === 'closed') closed.resolve(undefined);
-              else if (st.state === 'errored') closed.reject(st.error);
-            }
-            get closed() { return readerStreams.get(this).closed.promise; }
-            read() {
-              const st = readerStreams.get(this).st;
-              if (!st) return Promise.reject(new TypeError("Failed to execute 'read' on 'ReadableStreamDefaultReader': This readable stream reader has been released and cannot be used to read from its previous owner stream"));
-              st.disturbed = true;
-              if (st.queue.length > 0) {
-                const value = st.queue.shift();
-                if (st.closeRequested && st.queue.length === 0) streamFinishClose(st);
-                else streamPull(st);
-                return Promise.resolve({ value, done: false });
-              }
-              if (st.state === 'closed') return Promise.resolve({ value: undefined, done: true });
-              if (st.state === 'errored') return Promise.reject(st.error);
-              const request = deferred();
-              st.requests.push(request);
-              streamPull(st);
-              return request.promise;
-            }
-            cancel(reason) {
-              const st = readerStreams.get(this).st;
-              if (!st) return Promise.reject(new TypeError("Failed to execute 'cancel' on 'ReadableStreamDefaultReader': This readable stream reader has been released and cannot be used to cancel its previous owner stream"));
-              return streamCancel(st, reason);
-            }
-            releaseLock() {
-              const r = readerStreams.get(this);
-              if (!r.st) return;
-              const released = new TypeError('This readable stream reader has been released');
-              for (const request of r.st.requests.splice(0)) request.reject(released);
-              if (r.st.state === 'readable') r.closed.reject(released);
-              else { r.closed = deferred(); r.closed.reject(released); }
-              r.st.reader = null;
-              r.st = null;
-            }
-          }
-          class ReadableStream {
-            constructor(source = undefined, strategy = undefined) {
-              source = source === undefined || source === null ? {} : source;
-              if (source.type !== undefined) throw new RangeError("Failed to construct 'ReadableStream': byte streams are not supported");
-              const highWaterMark = strategy && strategy.highWaterMark !== undefined ? Number(strategy.highWaterMark) : 1;
-              const controller = Object.create(ReadableStreamDefaultController.prototype);
-              const st = { state: 'readable', queue: [], requests: [], reader: null, error: undefined, source, controller, highWaterMark,
-                started: false, pulling: false, pullAgain: false, closeRequested: false, disturbed: false };
-              streams.set(this, st);
-              controllerStreams.set(controller, st);
-              new Promise((resolve) => resolve(source.start ? source.start.call(source, controller) : undefined))
-                .then(() => { st.started = true; streamPull(st); }, (e) => streamError(st, e));
-            }
-            get locked() { return streams.get(this).reader !== null; }
-            cancel(reason) {
-              const st = streams.get(this);
-              if (st.reader) return Promise.reject(new TypeError("Failed to execute 'cancel' on 'ReadableStream': Cannot cancel a locked stream"));
-              return streamCancel(st, reason);
-            }
-            getReader(options = undefined) {
-              if (options && options.mode !== undefined) throw new TypeError("Failed to execute 'getReader' on 'ReadableStream': BYOB readers are not supported");
-              return new ReadableStreamDefaultReader(this);
-            }
-            values() {
-              const reader = this.getReader();
-              return {
-                next: () => reader.read(),
-                return: (value) => { reader.releaseLock(); return Promise.resolve({ value, done: true }); },
-                [Symbol.asyncIterator]() { return this; },
-              };
-            }
-            [Symbol.asyncIterator]() { return this.values(); }
-          }
-          // The body stream of a Request or Response: its bytes in one chunk; reading it uses the body up.
+          // The body stream of a Request or Response over the bytes the engine holds (Streams Standard, #1430): a byte stream
+          // with the bytes in one chunk; reading it uses the body up. A body given as a ReadableStream is that stream itself.
           function bodyStream(s) {
-            return new ReadableStream({
-              pull(controller) {
-                s.bodyUsed = true;
-                if (s.body.length > 0) controller.enqueue(s.body.slice());
-                controller.close();
-              },
-            }, { highWaterMark: 0 });
+            return streams.byteStream((controller) => {
+              s.bodyUsed = true;
+              if (s.body.length > 0) controller.enqueue(s.body.slice());
+              controller.close();
+            });
           }
           function consume(object, what) {
             const s = S(object);
-            if (s.stream && streams.get(s.stream).reader) return Promise.reject(new TypeError(`Failed to execute '${what}' on '${object[Symbol.toStringTag]}': body stream is locked`));
+            if (s.streamBody) {
+              if (streams.locked(s.stream)) return Promise.reject(new TypeError(`Failed to execute '${what}' on '${object[Symbol.toStringTag]}': body stream is locked`));
+              if (streams.disturbed(s.stream)) return Promise.reject(new TypeError(`Failed to execute '${what}' on '${object[Symbol.toStringTag]}': body stream already read`));
+              return streams.readAllBytes(s.stream).then(concat);
+            }
+            if (s.stream && streams.locked(s.stream)) return Promise.reject(new TypeError(`Failed to execute '${what}' on '${object[Symbol.toStringTag]}': body stream is locked`));
             if (s.bodyUsed) return Promise.reject(new TypeError(`Failed to execute '${what}' on '${object[Symbol.toStringTag]}': body stream already read`));
             if (s.body !== null) s.bodyUsed = true;
             return Promise.resolve(s.body === null ? new Uint8Array(0) : s.body);
@@ -1128,10 +1103,11 @@ internal sealed class NetworkBindings
           class Body {
             get body() {
               const s = S(this);
+              if (s.streamBody) return s.stream;
               if (s.body === null) return null;
               return s.stream || (s.stream = bodyStream(s));
             }
-            get bodyUsed() { return S(this).bodyUsed; }
+            get bodyUsed() { const s = S(this); return s.streamBody ? streams.disturbed(s.stream) : s.bodyUsed; }
             text() { return consume(this, 'text').then(decodeUtf8); }
             json() { return consume(this, 'json').then((bytes) => JSON.parse(decodeUtf8(bytes))); }
             arrayBuffer() { return consume(this, 'arrayBuffer').then((bytes) => bytes.slice().buffer); }
@@ -1163,19 +1139,26 @@ internal sealed class NetworkBindings
               const given = new Headers(init.headers !== undefined ? init.headers : source ? source.headers : undefined);
               for (const [n, v] of S(given).list) headers.append(n, v);
               let body = source ? source.body : null;
+              let stream = source && source.streamBody ? source.stream : null;
               if (init.body !== undefined && init.body !== null) {
                 if (method === 'GET' || method === 'HEAD') throw new TypeError("Failed to construct 'Request': Request with GET/HEAD method cannot have body.");
-                const extracted = extractBody(init.body);
+                const extracted = extractBody(init.body, 'Request');
                 body = extracted.bytes;
+                stream = extracted.stream || null;
                 if (extracted.type !== null && !headers.has('content-type')) headers.append('Content-Type', extracted.type);
               }
+              // A ReadableStream body (#1430) needs duplex 'half': the request is sent while the stream is read.
+              const duplex = init.duplex !== undefined ? String(init.duplex) : source ? source.duplex : undefined;
+              if (duplex !== undefined && duplex !== 'half') throw new TypeError(`Failed to construct 'Request': The provided value '${duplex}' is not a valid enum value of type RequestDuplex.`);
+              if (stream !== null && init.body !== undefined && duplex !== 'half') throw new TypeError("Failed to construct 'Request': The duplex member must be specified for a request with a streaming body");
               if (source && init.body === undefined && source.bodyUsed) throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a Request object that has already been used.");
               const credentials = String(init.credentials !== undefined ? init.credentials : source ? source.credentials : 'same-origin');
               if (!['omit', 'same-origin', 'include'].includes(credentials)) throw new TypeError(`Failed to construct 'Request': The provided value '${credentials}' is not a valid enum value of type RequestCredentials.`);
               let signal = init.signal !== undefined ? init.signal : source ? source.signal : null;
               if (signal === null) signal = new AbortController().signal;
               state.set(this, {
-                url, method, headers, body, bodyUsed: false, credentials, signal,
+                url, method, headers, body, bodyUsed: false, credentials, signal, duplex,
+                stream, streamBody: stream !== null,
                 mode: String(init.mode !== undefined ? init.mode : source ? source.mode : 'cors'),
                 cache: String(init.cache !== undefined ? init.cache : source ? source.cache : 'default'),
                 redirect: String(init.redirect !== undefined ? init.redirect : source ? source.redirect : 'follow'),
@@ -1189,9 +1172,16 @@ internal sealed class NetworkBindings
             get mode() { return S(this).mode; }
             get cache() { return S(this).cache; }
             get redirect() { return S(this).redirect; }
+            get duplex() { return 'half'; }
             clone() {
-              if (S(this).bodyUsed) throw new TypeError("Failed to execute 'clone' on 'Request': Request body is already used");
-              return new Request(this);
+              if (this.bodyUsed) throw new TypeError("Failed to execute 'clone' on 'Request': Request body is already used");
+              const s = S(this);
+              if (!s.streamBody) return new Request(this);
+              const [mine, theirs] = streams.tee(s.stream);
+              s.stream = mine;
+              const r = new Request(this);
+              S(r).stream = theirs;
+              return r;
             }
           }
 
@@ -1204,15 +1194,17 @@ internal sealed class NetworkBindings
               if (!(status >= 200 && status <= 599)) throw new RangeError(`Failed to construct 'Response': The status provided (${status}) is outside the range [200, 599].`);
               const headers = new Headers(init.headers);
               let bytes = null;
+              let stream = null;
               if (body !== null && body !== undefined) {
                 if ([204, 205, 304].includes(status)) throw new TypeError("Failed to construct 'Response': Response with null body status cannot have body");
-                const extracted = extractBody(body);
+                const extracted = extractBody(body, 'Response');
                 bytes = extracted.bytes;
+                stream = extracted.stream || null;
                 if (extracted.type !== null && !headers.has('content-type')) headers.append('Content-Type', extracted.type);
               }
               state.set(this, {
                 status, statusText: init.statusText !== undefined ? String(init.statusText) : '', headers, body: bytes, bodyUsed: false,
-                type: 'default', url: '', redirected: false,
+                type: 'default', url: '', redirected: false, stream, streamBody: stream !== null,
               });
             }
             static error() { const r = new Response(); Object.assign(S(r), { status: 0, type: 'error' }); immutable.add(S(r).headers); return r; }
@@ -1240,9 +1232,10 @@ internal sealed class NetworkBindings
             get redirected() { return S(this).redirected; }
             clone() {
               const s = S(this);
-              if (s.bodyUsed) throw new TypeError("Failed to execute 'clone' on 'Response': Response body is already used");
+              if (this.bodyUsed) throw new TypeError("Failed to execute 'clone' on 'Response': Response body is already used");
               const r = new Response();
               Object.assign(S(r), s, { headers: new Headers(s.headers), stream: null });
+              if (s.streamBody) [s.stream, S(r).stream] = streams.tee(s.stream);
               if (immutable.has(s.headers)) immutable.add(S(r).headers);
               return r;
             }
@@ -1270,23 +1263,41 @@ internal sealed class NetworkBindings
               const signal = s.signal;
               if (signal.aborted) { reject(signal.reason); return; }
               if (s.body !== null) s.bodyUsed = input instanceof Request && (init === undefined || init.body === undefined) ? (S(input).bodyUsed = true) : false;
+              // Watched from the start, also while a stream body is read.
               let settled = false;
               let abort = null;
+              let cancelBody = null;
               const onAbort = () => {
                 if (settled) return;
                 settled = true;
                 if (abort) abort();
+                if (cancelBody) cancelBody(signal.reason);
                 reject(signal.reason);
               };
               signal.addEventListener('abort', onAbort);
-              abort = native.send(s.method, s.url, requestHeaders(s.headers), s.body === null ? '' : bytesToBin(s.body), s.credentials, (kind, data) => {
+              const fail = (error) => {
                 signal.removeEventListener('abort', onAbort);
                 if (settled) return;
                 settled = true;
-                if (kind === 'ok') resolve(networkResponse(data));
-                else if (kind === 'abort') reject(abortError());
-                else reject(new TypeError('Failed to fetch'));
-              });
+                reject(error);
+              };
+              if (s.streamBody) {
+                // A ReadableStream body (#1430): read to its end, then sent with the request; an abort cancels it.
+                if (streams.locked(s.stream) || streams.disturbed(s.stream)) { fail(new TypeError('Failed to fetch: the request body stream is locked or disturbed')); return; }
+                streams.readAllBytes(s.stream, (cancel) => { cancelBody = cancel; })
+                  .then((chunks) => { cancelBody = null; send(concat(chunks)); }, () => fail(new TypeError('Failed to fetch')));
+              } else send(s.body);
+              function send(body) {
+                if (settled) return;
+                abort = native.send(s.method, s.url, requestHeaders(s.headers), body === null ? '' : bytesToBin(body), s.credentials, (kind, data) => {
+                  signal.removeEventListener('abort', onAbort);
+                  if (settled) return;
+                  settled = true;
+                  if (kind === 'ok') resolve(networkResponse(data));
+                  else if (kind === 'abort') reject(abortError());
+                  else reject(new TypeError('Failed to fetch'));
+                });
+              }
             });
           }
 
@@ -1908,8 +1919,7 @@ internal sealed class NetworkBindings
             [URLSearchParams, 'URLSearchParams'], [URL, 'URL'], [FormData, 'FormData'], [Headers, 'Headers'], [Request, 'Request'],
             [Response, 'Response'], [ProgressEvent, 'ProgressEvent'], [FileList, 'FileList'], [FileReader, 'FileReader'], [DataTransfer, 'DataTransfer'], [DataTransferItemList, 'DataTransferItemList'], [XMLHttpRequestEventTarget, 'XMLHttpRequestEventTarget'],
             [XMLHttpRequestUpload, 'XMLHttpRequestUpload'], [XMLHttpRequest, 'XMLHttpRequest'], [MessageEvent, 'MessageEvent'],
-            [CloseEvent, 'CloseEvent'], [WebSocket, 'WebSocket'], [ReadableStream, 'ReadableStream'],
-            [ReadableStreamDefaultReader, 'ReadableStreamDefaultReader'], [ReadableStreamDefaultController, 'ReadableStreamDefaultController']]) {
+            [CloseEvent, 'CloseEvent'], [WebSocket, 'WebSocket'], [TextEncoderStream, 'TextEncoderStream'], [TextDecoderStream, 'TextDecoderStream']]) {
             tag(C, name);
             define(name, C);
           }

@@ -53,6 +53,10 @@ internal static class Summary
             .Append(CultureInfo.InvariantCulture, $"s: seconds to the load event (timeout {options.SiteTimeout.TotalSeconds:0} s), then {options.Settle.TotalSeconds:0.#} s to settle before the screenshots. ")
             .Append("Errors: console messages at error level and uncaught script errors. Failed requests: failed, blocked or cancelled requests and HTTP status 400 and up. ")
             .Append(CultureInfo.InvariantCulture, $"Similarity: a rough indicator, not a pass or fail: the share of {Similarity.BlockSize}×{Similarity.BlockSize} px blocks of both first screens whose mean colours differ by at most {Similarity.Tolerance} of 255. ")
+            .Append(options.CacheFolder is null
+                ? ""
+                : string.Create(CultureInfo.InvariantCulture,
+                    $"HTTP cache on disk (#1431, kept across sites and runs, as in the demo window): {results.Sum(r => r.Engine.NetworkRequests ?? 0)} GET requests went to the network, {results.Sum(r => r.Engine.CacheHits ?? 0)} were served from the cache. "))
             .Append(CultureInfo.InvariantCulture, $"Took {duration.TotalMinutes:0.0} min ({date}). It never changes the exit code. All numbers: `results.json`.\n");
 
         foreach (var result in results)

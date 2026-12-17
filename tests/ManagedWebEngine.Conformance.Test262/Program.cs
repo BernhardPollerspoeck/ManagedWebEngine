@@ -12,7 +12,8 @@ using ManagedWebEngine.Script.Jint;
 // The optional prefix (for example "built-ins/Array/") runs only the tests below it, for a quick look while working.
 // With --parser first, it runs the parse-only mode of the own parser instead (ParserConformance, #1390).
 // With --engine il (before the folders) it runs against the own engine Script.IL (#1391) with its own skip list; the default
-// is --engine jint.
+// is --engine jint. With --intl402 after it, it runs test/intl402 instead (the own engine's Intl row, #1410); every other
+// run leaves test/intl402 out.
 var parserMode = args.Length > 0 && args[0] == "--parser";
 if (parserMode)
 {
@@ -24,6 +25,12 @@ if (args.Length > 1 && args[0] == "--engine")
 {
     engineName = args[1];
     args = args[2..];
+}
+
+var intl402 = args.Length > 0 && args[0] == "--intl402";
+if (intl402)
+{
+    args = args[1..];
 }
 
 if (engineName is not ("jint" or "il"))
@@ -48,7 +55,8 @@ var ownEngine = engineName == "il";
 
 var tests = Directory.EnumerateFiles(testFolder, "*.js", SearchOption.AllDirectories)
     .Select(path => Path.GetRelativePath(testFolder, path).Replace('\\', '/'))
-    .Where(path => !path.Contains("_FIXTURE", StringComparison.Ordinal) && path.StartsWith(prefix, StringComparison.Ordinal))
+    .Where(path => !path.Contains("_FIXTURE", StringComparison.Ordinal) && path.StartsWith(prefix, StringComparison.Ordinal)
+        && path.StartsWith("intl402/", StringComparison.Ordinal) == intl402)
     .Order(StringComparer.Ordinal)
     .ToArray();
 
@@ -148,7 +156,7 @@ foreach (var (directory, counts) in perDirectory)
 }
 
 var minutes = clock.Elapsed.TotalMinutes.ToString("0.0", CultureInfo.InvariantCulture);
-var section = parserMode ? ParserSection() : ownEngine ? OwnEngineSection() : new StringBuilder()
+var section = parserMode ? ParserSection() : intl402 ? Intl402Section() : ownEngine ? OwnEngineSection() : new StringBuilder()
     .Append("## test262\n\n")
     .Append(CultureInfo.InvariantCulture, $"test262: {passed} of {run} passed ({percent.ToString("0.0", CultureInfo.InvariantCulture)} %), {change}.\n\n")
     .Append("| Passed | Failed | Skipped: feature | Skipped: Atomics/agent |\n|---:|---:|---:|---:|\n")
@@ -164,7 +172,7 @@ var section = parserMode ? ParserSection() : ownEngine ? OwnEngineSection() : ne
 File.WriteAllText(Path.Combine(resultsFolder, "results.tsv"), results.ToString());
 File.WriteAllText(Path.Combine(resultsFolder, "per-dir.md"), table.ToString());
 File.WriteAllText(Path.Combine(resultsFolder, "report-section.md"), section.ToString());
-Console.WriteLine($"test262{(parserMode ? " syntax (own parser)" : ownEngine ? " (own engine)" : string.Empty)}: {passed} of {run} passed, skipped {skipFeature} feature, {skipAgent} Atomics/agent, {minutes} min");
+Console.WriteLine($"test262{(parserMode ? " syntax (own parser)" : intl402 ? " intl402" + (ownEngine ? " (own engine)" : string.Empty) : ownEngine ? " (own engine)" : string.Empty)}: {passed} of {run} passed, skipped {skipFeature} feature, {skipAgent} Atomics/agent, {minutes} min");
 return 0;
 
 StringBuilder ParserSection() => new StringBuilder()
@@ -189,4 +197,17 @@ StringBuilder OwnEngineSection() => new StringBuilder()
     .Append("does not have yet, and what no runner of the contract can give) and Atomics/agent tests; module tests fail (no modules yet). ")
     .Append(CultureInfo.InvariantCulture, $"Run time: {minutes} min on {Environment.ProcessorCount} threads. ")
     .Append("Per test: `test262-il/results.tsv`, per directory: `test262-il/per-dir.md`.\n\n")
+    .Append(table);
+
+StringBuilder Intl402Section() => new StringBuilder()
+    .Append("## test262 intl402 (own engine)\n\n")
+    .Append(CultureInfo.InvariantCulture, $"test262 intl402 (own engine): {passed} of {run} passed ({percent.ToString("0.0", CultureInfo.InvariantCulture)} %), {change}.\n\n")
+    .Append("| Passed | Failed | Skipped: feature | Skipped: Atomics/agent |\n|---:|---:|---:|---:|\n")
+    .Append(CultureInfo.InvariantCulture, $"| {passed} | {failed} | {skipFeature} | {skipAgent} |\n\n")
+    .Append("Engine: the own engine `ManagedWebEngine.Script.IL` with Intl on .NET globalization (#1410), through `IScriptEngine` with the same runner; ")
+    .Append("`test/intl402` only. Skipped: the features on the own engine's skip list (`FeatureSkipList.OwnEngine`, among them Temporal, ")
+    .Append("Intl.Segmenter, Intl.DurationFormat, Intl.supportedValuesOf and the Intl.Locale info methods). No threshold: small format differences to ")
+    .Append("Chrome (CLDR versions) are accepted. ")
+    .Append(CultureInfo.InvariantCulture, $"Run time: {minutes} min on {Environment.ProcessorCount} threads. ")
+    .Append("Per test: `test262-intl402/results.tsv`, per directory: `test262-intl402/per-dir.md`.\n\n")
     .Append(table);

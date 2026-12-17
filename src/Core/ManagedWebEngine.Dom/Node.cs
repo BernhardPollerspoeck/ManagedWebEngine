@@ -296,6 +296,8 @@ public abstract partial class Node : EventTarget
             {
                 var clone = document.CreateElementCore(element.NamespaceUri, element.Prefix, element.LocalName);
                 clone.IsValue = element.IsValue;
+                // HTML "cloning steps" of a script element: the clone keeps the "already started" flag.
+                clone.ScriptStarted = element.ScriptStarted;
                 foreach (var attribute in element.Attributes)
                 {
                     clone.AppendAttribute(attribute);
@@ -735,10 +737,22 @@ public abstract partial class Node : EventTarget
                 metaChanged(node);
             }
 
-            if (_document.FrameInserted is { } frameInserted && InDocumentTree)
+            // Connected (shadow-including): an iframe in a shadow tree whose host is in the document gets its context too (#1401).
+            if (_document.FrameInserted is { } frameInserted && IsConnected)
             {
                 frameInserted(node);
             }
+
+            if (_document.ScriptInserted is { } scriptInserted && InDocumentTree)
+            {
+                scriptInserted(node);
+            }
+        }
+
+        // A connected script element that has not started yet starts once it gets its text (HTML "children changed steps").
+        if (this is Element { IsHtml: true, LocalName: "script" } && _document.ScriptInserted is { } scriptChildrenChanged && InDocumentTree)
+        {
+            scriptChildrenChanged(this);
         }
 
         if (node is Element { IsHtml: true, LocalName: "link" } insertedLink)
@@ -766,6 +780,7 @@ public abstract partial class Node : EventTarget
         }
 
         var wasConnected = InDocumentTree;
+        var frameWasConnected = _document.FrameRemoved is not null && IsConnected;
         var oldShadowRoot = _document.HasShadowRoots ? GetRoot() as ShadowRoot : null;
         var previous = child._previousSibling;
         var next = child._nextSibling;
@@ -810,7 +825,7 @@ public abstract partial class Node : EventTarget
             _document.LinkChanged?.Invoke(removedLink);
         }
 
-        if (wasConnected && child is Element && _document.FrameRemoved is { } frameRemoved)
+        if (frameWasConnected && child is Element && _document.FrameRemoved is { } frameRemoved)
         {
             frameRemoved(child);
         }

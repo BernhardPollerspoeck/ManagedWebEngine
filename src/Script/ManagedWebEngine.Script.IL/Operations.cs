@@ -15,6 +15,8 @@ internal static class Operations
 
     public static JsThrow ReferenceError(string message) => new(R.MakeError("ReferenceError", message));
 
+    public static JsThrow SyntaxError(string message) => new(R.MakeError("SyntaxError", message));
+
     // ----- Conversions -----
 
     public static bool ToBoolean(object value) => value switch
@@ -35,6 +37,7 @@ internal static class Operations
         Undefined => double.NaN,
         string s => StringToNumber(s),
         JsObject o => ToNumber(ToPrimitive(o, "number")),
+        JsSymbol => throw TypeError("Cannot convert a Symbol value to a number"),
         _ => double.NaN,
     };
 
@@ -94,6 +97,7 @@ internal static class Operations
         null => "null",
         Undefined => "undefined",
         JsObject o => ToString(ToPrimitive(o, "string")),
+        JsSymbol => throw TypeError("Cannot convert a Symbol value to a string"),
         _ => value.ToString() ?? string.Empty,
     };
 
@@ -164,7 +168,20 @@ internal static class Operations
             return value;
         }
 
-        string[] order = hint == "string" ? ["toString", "valueOf"] : ["valueOf", "toString"];
+        var exotic = Get(o, JsSymbol.ToPrimitive);
+        if (exotic is not (null or Undefined))
+        {
+            if (exotic is not JsFunction toPrimitive)
+            {
+                throw TypeError("Symbol.toPrimitive is not a function");
+            }
+
+            var converted = toPrimitive.Call(o, [hint]);
+            return converted is JsObject ? throw TypeError("Cannot convert object to primitive value") : converted;
+        }
+
+        // A Date's @@toPrimitive treats the default hint as string (ECMA-262 21.4.4.45).
+        string[] order = hint == "string" || (hint == "default" && o is JsDate) ? ["toString", "valueOf"] : ["valueOf", "toString"];
         foreach (var name in order)
         {
             if (Get(o, name) is JsFunction method && method.Call(o, []) is var result && result is not JsObject)
@@ -180,10 +197,37 @@ internal static class Operations
     {
         JsObject o => o,
         null or Undefined => throw TypeError($"Cannot convert {ToString(value)} to object"),
+        string s => new JsStringObject(R.StringPrototype, s),
         _ => new JsObject(PrototypeOfPrimitive(value)) { Internal = value },
     };
 
-    public static string ToPropertyKey(object value) => value is string s ? s : ToString(ToPrimitive(value, "string"));
+    /// <summary>ToPropertyKey: a <see cref="string"/> or a <see cref="JsSymbol"/>.</summary>
+    public static object ToPropertyKey(object value) => value switch
+    {
+        string s => s,
+        JsSymbol symbol => symbol,
+        _ => ToPrimitive(value, "string") is var primitive && primitive is JsSymbol symbol ? symbol : ToString(primitive),
+    };
+
+    /// <summary>GetMethod: undefined for undefined or null, a TypeError for anything else that is not callable.</summary>
+    public static JsFunction? GetMethod(object value, object key) => Get(value, key) switch
+    {
+        null or Undefined => null,
+        JsFunction function => function,
+        _ => throw TypeError($"{ToDisplay(key)} is not a function"),
+    };
+
+    /// <summary>A value for an error message: never throws (a symbol is shown with its description).</summary>
+    public static string ToDisplay(object? value) => value switch
+    {
+        JsSymbol symbol => symbol.ToString(),
+        JsFunction => "function",
+        JsObject => "object",
+        _ => ToString(value),
+    };
+
+    public static object RequireObjectCoercible(object value) =>
+        value is null or Undefined ? throw TypeError($"Cannot destructure '{ToString(value)}' as it is {ToString(value)}.") : value;
 
     public static int ToInt32(object value) => ToInt32(ToNumber(value));
 
@@ -211,14 +255,15 @@ internal static class Operations
         string => R.StringPrototype,
         double => R.NumberPrototype,
         bool => R.BooleanPrototype,
+        JsSymbol => R.SymbolPrototype,
         _ => null,
     };
 
-    public static PropertySlot? Find(JsObject? obj, string key)
+    public static PropertySlot? Find(JsObject? obj, object key)
     {
         for (var o = obj; o is not null; o = o.Prototype)
         {
-            if (o.GetOwn(key) is { } slot)
+            if (o.GetOwnKey(key) is { } slot)
             {
                 return slot;
             }
@@ -227,7 +272,7 @@ internal static class Operations
         return null;
     }
 
-    public static object Get(object target, string key)
+    public static object Get(object target, object key)
     {
         JsObject? start;
         if (target is JsObject o)
@@ -236,12 +281,12 @@ internal static class Operations
         }
         else if (target is string s)
         {
-            if (key == "length")
+            if (key is "length")
             {
                 return (double)s.Length;
             }
 
-            if (JsObject.IsIndex(key) && int.TryParse(key, CultureInfo.InvariantCulture, out var i) && i < s.Length)
+            if (key is string name && JsObject.IsIndex(name) && int.TryParse(name, CultureInfo.InvariantCulture, out var i) && i < s.Length)
             {
                 return s[i].ToString();
             }
@@ -250,7 +295,7 @@ internal static class Operations
         }
         else if (target is null or Undefined)
         {
-            throw TypeError($"Cannot read properties of {ToString(target)} (reading '{key}')");
+            throw TypeError($"Cannot read properties of {ToString(target)} (reading '{ToDisplay(key)}')");
         }
         else
         {
@@ -275,7 +320,7 @@ internal static class Operations
 
         if (target is null or Undefined)
         {
-            throw TypeError($"Cannot read properties of {ToString(target)} (reading '{ToString(key)}')");
+            throw TypeError($"Cannot read properties of {ToString(target)} (reading '{ToDisplay(key)}')");
         }
 
         return Get(target, ToPropertyKey(key));
@@ -292,19 +337,19 @@ internal static class Operations
 
         if (target is null or Undefined)
         {
-            throw TypeError($"Cannot set properties of {ToString(target)} (setting '{ToString(key)}')");
+            throw TypeError($"Cannot set properties of {ToString(target)} (setting '{ToDisplay(key)}')");
         }
 
         return Set(target, ToPropertyKey(key), value, strict);
     }
 
-    public static object Set(object target, string key, object value, bool strict)
+    public static object Set(object target, object key, object value, bool strict)
     {
         if (target is not JsObject o)
         {
             if (target is null or Undefined)
             {
-                throw TypeError($"Cannot set properties of {ToString(target)} (setting '{key}')");
+                throw TypeError($"Cannot set properties of {ToString(target)} (setting '{ToDisplay(key)}')");
             }
 
             var protoSlot = Find(PrototypeOfPrimitive(target), key);
@@ -314,7 +359,7 @@ internal static class Operations
             }
             else if (strict)
             {
-                throw TypeError($"Cannot create property '{key}' on {ToString(target)}");
+                throw TypeError($"Cannot create property '{ToDisplay(key)}' on {ToDisplay(target)}");
             }
 
             return value;
@@ -322,16 +367,16 @@ internal static class Operations
 
         if (!TrySet(o, key, value) && strict)
         {
-            throw TypeError($"Cannot assign to read only property '{key}' of object");
+            throw TypeError($"Cannot assign to read only property '{ToDisplay(key)}' of object");
         }
 
         return value;
     }
 
     /// <summary>OrdinarySet with the receiver equal to the object.</summary>
-    public static bool TrySet(JsObject o, string key, object value)
+    public static bool TrySet(JsObject o, object key, object value)
     {
-        var own = o.GetOwn(key);
+        var own = o.GetOwnKey(key);
         if (own is not null && !own.IsAccessor)
         {
             if ((own.Flags & PropertyFlags.Writable) == 0)
@@ -339,9 +384,9 @@ internal static class Operations
                 return false;
             }
 
-            if (o is JsArray)
+            if ((o is JsArray or MappedArguments) && key is string arrayKey)
             {
-                o.DefineOwn(key, new PropertySlot(value, own.Flags));
+                o.DefineOwn(arrayKey, new PropertySlot(value, own.Flags));
             }
             else
             {
@@ -376,7 +421,7 @@ internal static class Operations
             return false;
         }
 
-        o.DefineOwn(key, new PropertySlot(value, PropertyFlags.All));
+        o.DefineOwnKey(key, new PropertySlot(value, PropertyFlags.All));
         return true;
     }
 
@@ -384,15 +429,15 @@ internal static class Operations
     {
         var obj = ToObject(target);
         var name = ToPropertyKey(key);
-        if (obj.DeleteOwn(name))
+        if (obj.DeleteOwnKey(name))
         {
             return true;
         }
 
-        return strict ? throw TypeError($"Cannot delete property '{name}' of object") : false;
+        return strict ? throw TypeError($"Cannot delete property '{ToDisplay(name)}' of object") : false;
     }
 
-    public static bool HasProperty(JsObject o, string key) => Find(o, key) is not null;
+    public static bool HasProperty(JsObject o, object key) => Find(o, key) is not null;
 
     // ----- Operators -----
 
@@ -492,7 +537,7 @@ internal static class Operations
         (bool x, bool y) => x == y,
         (null, null) => true,
         (Undefined, Undefined) => true,
-        _ => a is JsObject && ReferenceEquals(a, b),
+        _ => a is JsObject or JsSymbol && ReferenceEquals(a, b),
     };
 
     public static bool SameValue(object a, object b) => (a, b) switch
@@ -549,6 +594,7 @@ internal static class Operations
         Undefined => "undefined",
         null => "object",
         JsFunction => "function",
+        JsSymbol => "symbol",
         _ => "object",
     };
 
@@ -557,14 +603,34 @@ internal static class Operations
 
     public static bool InstanceOf(object value, object constructor)
     {
-        if (constructor is not JsFunction function)
+        if (constructor is not JsObject)
+        {
+            throw TypeError("Right-hand side of 'instanceof' is not an object");
+        }
+
+        if (GetMethod(constructor, JsSymbol.HasInstance) is { } hasInstance)
+        {
+            return ToBoolean(hasInstance.Call(constructor, [value]));
+        }
+
+        if (constructor is not JsFunction)
         {
             throw TypeError("Right-hand side of 'instanceof' is not callable");
         }
 
-        if (function is BoundFunction)
+        return OrdinaryHasInstance(constructor, value);
+    }
+
+    public static bool OrdinaryHasInstance(object constructor, object value)
+    {
+        if (constructor is not JsFunction function)
         {
             return false;
+        }
+
+        if (function is BoundFunction bound)
+        {
+            return InstanceOf(value, bound.Target);
         }
 
         if (value is not JsObject o)

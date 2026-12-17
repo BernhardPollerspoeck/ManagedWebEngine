@@ -20,7 +20,25 @@ public interface IAuthenticator
 
     /// <summary>authenticatorGetAssertion: a signature of an existing credential (<c>navigator.credentials.get</c>).</summary>
     Task<GetAssertionResult> GetAssertionAsync(GetAssertionRequest request, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Whether <see cref="GetDiscoverableCredentialsAsync"/> can list the passkeys of an RP without asking the person (#1427):
+    /// <c>PublicKeyCredential.isConditionalMediationAvailable()</c>. False by default (a security key needs its PIN for that).
+    /// </summary>
+    bool CanListDiscoverableCredentials => false;
+
+    /// <summary>
+    /// The discoverable credentials (passkeys) of the RP ID <paramref name="rpId"/>, listed without user verification (#1427), for
+    /// the suggestions of a field with <c>autocomplete="... webauthn"</c> while a conditional <c>get</c> waits. The one the person
+    /// chooses completes the get through <see cref="GetAssertionAsync"/> with only its ID in AllowCredentials. Empty when
+    /// <see cref="CanListDiscoverableCredentials"/> is false.
+    /// </summary>
+    Task<IReadOnlyList<DiscoverableCredential>> GetDiscoverableCredentialsAsync(string rpId, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<DiscoverableCredential>>([]);
 }
+
+/// <summary>A passkey of an RP (#1427): its credential ID and its user account (user handle, name, name to show).</summary>
+public sealed record DiscoverableCredential(byte[] CredentialId, UserEntity User);
 
 /// <summary>The relying party: its RP ID (a domain) and a name to show.</summary>
 public sealed record RelyingParty(string Id, string Name);
