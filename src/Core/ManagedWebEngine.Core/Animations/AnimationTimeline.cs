@@ -316,7 +316,7 @@ internal sealed class AnimationTimeline
             {
                 Events.Add(new AnimationEvent(element, AnimationEventKind.TransitionCancel, transition.Name, 0));
                 transition.Cancel();
-                _orphans.Add(transition);
+                Orphan(transition);
             }
 
             foreach (var animation in state.Animations)
@@ -327,7 +327,7 @@ internal sealed class AnimationTimeline
                 }
 
                 animation.Cancel();
-                _orphans.Add(animation);
+                Orphan(animation);
             }
 
             _states.Remove(element);
@@ -390,7 +390,7 @@ internal sealed class AnimationTimeline
             state.Transitions.Remove(property);
             Events.Add(new AnimationEvent(element, AnimationEventKind.TransitionCancel, running.Name, ElapsedOf(running)));
             running.Cancel();
-            _orphans.Add(running);
+            Orphan(running);
         }
 
         foreach (var (property, index) in matched)
@@ -417,7 +417,7 @@ internal sealed class AnimationTimeline
                 Events.Add(new AnimationEvent(element, AnimationEventKind.TransitionCancel, running.Name, ElapsedOf(running)));
                 var progress = running.Effect?.Sample().Progress ?? 0;
                 running.Cancel();
-                _orphans.Add(running);
+                Orphan(running);
                 if (combined <= 0 || duration <= 0)
                 {
                     continue;
@@ -514,7 +514,7 @@ internal sealed class AnimationTimeline
             }
 
             removed.Cancel();
-            _orphans.Add(removed);
+            Orphan(removed);
         }
 
         state.Animations = next;
@@ -549,7 +549,7 @@ internal sealed class AnimationTimeline
                 // Cancelled by a script: the transition is gone.
                 state.Transitions.Remove(property);
                 Events.Add(new AnimationEvent(element, AnimationEventKind.TransitionCancel, transition.Name, 0));
-                _orphans.Add(transition);
+                Orphan(transition);
                 continue;
             }
 
@@ -563,7 +563,7 @@ internal sealed class AnimationTimeline
             {
                 state.Transitions.Remove(property);
                 Events.Add(new AnimationEvent(element, AnimationEventKind.TransitionEnd, transition.Name, transition.Duration));
-                _orphans.Add(transition);
+                Orphan(transition);
                 continue;
             }
 
@@ -626,6 +626,15 @@ internal sealed class AnimationTimeline
             }
 
             set.UnionWith(properties);
+        }
+    }
+
+    // An animation that left the timeline keeps its notices for the script until the next rendering update; one without is let go.
+    private void Orphan(WebAnimation animation)
+    {
+        if (animation.HasNotices)
+        {
+            _orphans.Add(animation);
         }
     }
 

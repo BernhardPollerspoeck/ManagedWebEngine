@@ -6,7 +6,7 @@
 <!--
   #1429. Every animation runs 1 s, linear, fill both. Row 1 is a CSS animation, row 2 the same keyframes started with
   element.animate: both must look alike at 0 ms, 500 ms and 1000 ms (the autotest render step's --animation-time). Row 3 is
-  a CSS animation that the script paused through getAnimations()[0].pause() at its start: it stays at its first frame.
+  a CSS animation that the script paused through getAnimations()[0].pause() and seeked to 250 ms: it stays there.
   Row 4 adds a script animation's translateX to the box's own transform (composite: 'add').
 -->
 <style>
@@ -22,14 +22,16 @@
 <body>
 <div class="row"><span class="label">CSS animation</span><div class="box css"></div></div>
 <div class="row"><span class="label">element.animate()</span><div class="box" id="scripted"></div></div>
-<div class="row"><span class="label">CSS animation, paused by script</span><div class="box css" id="paused"></div></div>
+<div class="row"><span class="label">CSS animation, paused at 250 ms</span><div class="box css" id="paused"></div></div>
 <div class="row"><span class="label">composite: add</span><div class="box" id="added"></div></div>
 <script>
   document.getElementById('scripted').animate([
     { opacity: 0, transform: 'translateX(0) rotate(0deg)' },
     { opacity: 1, transform: 'translateX(400px) rotate(180deg)' },
   ], { duration: 1000, easing: 'linear', fill: 'both' });
-  document.getElementById('paused').getAnimations()[0].pause();
+  const paused = document.getElementById('paused').getAnimations()[0];
+  paused.pause();
+  paused.currentTime = 250;
   document.getElementById('added').animate({ transform: ['translateX(0)', 'translateX(400px)'] },
     { duration: 1000, fill: 'both', composite: 'add' });
 </script>
