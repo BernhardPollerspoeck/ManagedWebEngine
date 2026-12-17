@@ -37,11 +37,21 @@ internal sealed partial class Realm
         Unary("cos", Math.Cos);
         Unary("cosh", Math.Cosh);
         Unary("exp", Math.Exp);
-        Unary("expm1", d => d == 0 ? d : Math.Abs(d) < 1e-5 ? d + d * d / 2 + d * d * d / 6 : Math.Exp(d) - 1);
+        Unary("expm1", d =>
+        {
+            // Kahan's correction: exact to about an ulp near 0, where Math.Exp(d) - 1 loses the digits.
+            var u = Math.Exp(d);
+            return u == 1 ? d : u - 1 == -1 ? -1 : double.IsInfinity(u) ? u : (u - 1) * d / Math.Log(u);
+        });
         Unary("floor", Math.Floor);
         Unary("fround", d => (double)(float)d);
         Unary("log", Math.Log);
-        Unary("log1p", d => d == 0 ? d : Math.Abs(d) < 1e-4 ? d - d * d / 2 + d * d * d / 3 : Math.Log(1 + d));
+        Unary("log1p", d =>
+        {
+            // Kahan's correction of log(1 + d) for small d.
+            var u = 1 + d;
+            return u == 1 ? d : double.IsInfinity(u) ? Math.Log(u) : Math.Log(u) * d / (u - 1);
+        });
         Unary("log10", Math.Log10);
         Unary("log2", Math.Log2);
         Unary("round", d =>

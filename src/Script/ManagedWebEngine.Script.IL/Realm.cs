@@ -95,6 +95,18 @@ internal sealed partial class Realm : IScriptRealm
 
     public void ExitCall() => _depth--;
 
+    /// <summary>
+    /// The stack check of a recursive built-in (JSON, Array.prototype.flat): a RangeError as for script calls, never a
+    /// StackOverflowException, which would end the process.
+    /// </summary>
+    public void EnsureStack()
+    {
+        if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
+            throw new JsThrow(MakeError("RangeError", "Maximum call stack size exceeded"));
+        }
+    }
+
     public void Tick()
     {
         _statements++;

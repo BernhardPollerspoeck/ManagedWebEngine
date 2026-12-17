@@ -92,7 +92,9 @@ public sealed class StandardLibraryTests
     [InlineData("JSON.stringify(Object.assign({a: 1}, {b: 2}, null, {a: 3}))", """{"a":3,"b":2}""")]
     [InlineData("(function () { var o = Object.seal({a: 1}); o.a = 2; o.b = 3; return [Object.isSealed(o), Object.isFrozen(o), o.a, o.b, Object.hasOwn(o, 'a')]; })()", "true,false,2,,true")]
     [InlineData("Object.getOwnPropertyDescriptors({get x() { return 1; }}).x.get !== undefined", "true")]
-    [InlineData("new Function('a', 'b', 'return a + b')(2, 3) + ',' + Function('return this')() === globalThis", "false")]
+    [InlineData("Function('return this')() === globalThis", "true")]
+    [InlineData("({ foo(a) { return a; } }).foo.toString() + '|' + Object.getOwnPropertyDescriptor({ get x() { return 1; } }, 'x').get.toString()", "foo(a) { return a; }|get x() { return 1; }")]
+    [InlineData("[Math.abs(Math.log1p(1e-5) / (1e-5 - 5e-11 + 1e-15 / 3 - 2.5e-21) - 1) < 4e-16, Math.abs(Math.expm1(1e-5) / (1e-5 + 5e-11 + 1e-15 / 6 + 1e-20 / 24) - 1) < 4e-16, Math.log1p(-1), Math.expm1(-Infinity), Math.log1p(-Infinity)]", "true,true,-Infinity,-1,NaN")]
     [InlineData("new Function('a', 'b', 'return a + b')(2, 3)", "5")]
     [InlineData("(function f(a) { return a; }).toString()", "function f(a) { return a; }")]
     [InlineData("Math.max.toString()", "function max() { [native code] }")]
@@ -109,5 +111,16 @@ public sealed class StandardLibraryTests
         Assert.Equal("URIError", _realm.Evaluate(new ScriptSource("decodeURIComponent('%C3');", "uri2.js")).Error?.Name);
         Assert.Equal("SyntaxError", _realm.Evaluate(new ScriptSource("new Function('}); (function () {');", "inject.js")).Error?.Name);
         Assert.Equal("SyntaxError", _realm.Evaluate(new ScriptSource("Function('a)', '');", "params.js")).Error?.Name);
+        Assert.Equal("SyntaxError", _realm.Evaluate(new ScriptSource("Function('/*', '*/){');", "comment.js")).Error?.Name);
+        Assert.Equal("TypeError", _realm.Evaluate(new ScriptSource("'use strict'; Object.preventExtensions([1, 2]).unshift(0);", "unshift.js")).Error?.Name);
+    }
+
+    [Fact]
+    public void DeepRecursionInBuiltinsIsARangeError()
+    {
+        // Without the stack check these end the process with a StackOverflowException.
+        Assert.Equal("RangeError", _realm.Evaluate(new ScriptSource("JSON.parse('['.repeat(1000000) + ']'.repeat(1000000));", "parse.js")).Error?.Name);
+        Assert.Equal("RangeError", _realm.Evaluate(new ScriptSource("var o = {}; for (var i = 0; i < 1000000; i++) o = {a: o}; JSON.stringify(o);", "stringify.js")).Error?.Name);
+        Assert.Equal("RangeError", _realm.Evaluate(new ScriptSource("var a = []; a.push(a); a.flat(Infinity);", "flat.js")).Error?.Name);
     }
 }

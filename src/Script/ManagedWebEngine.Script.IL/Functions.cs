@@ -19,10 +19,12 @@ internal enum FunctionKind
 internal sealed class FunctionTemplate
 {
     private readonly Lazy<FunctionCode> _code;
+    private readonly int? _sourceStart;
 
-    public FunctionTemplate(IFunction node, CompileScope? outer, FunctionKind kind, string name, string source)
+    public FunctionTemplate(IFunction node, CompileScope? outer, FunctionKind kind, string name, string source, int? sourceStart = null)
     {
         Source = source;
+        _sourceStart = sourceStart;
         Node = node;
         Kind = kind;
         Name = name;
@@ -37,7 +39,7 @@ internal sealed class FunctionTemplate
 
     /// <summary>The function's own source text, for Function.prototype.toString.</summary>
     public string SourceText => Node is Node node && node.End.Offset <= Source.Length
-        ? Source[node.Start.Offset..node.End.Offset]
+        ? Source[(_sourceStart ?? node.Start.Offset)..node.End.Offset]
         : $"function {Name}() {{ [native code] }}";
 
     public FunctionKind Kind { get; }

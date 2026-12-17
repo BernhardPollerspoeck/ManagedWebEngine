@@ -29,27 +29,34 @@ internal sealed partial class Realm
     }
 
     /// <summary>
-    /// CreateDynamicFunction for normal functions: the source text the spec assembles goes through the parser like any
-    /// script; it must be exactly one function declaration, so a body or parameters cannot close it early.
+    /// CreateDynamicFunction for normal functions. As the spec does, the parameters are checked on their own as formal
+    /// parameters and the body on its own as a function body (so a comment or a brace cannot reach from one into the other),
+    /// then the source text the spec assembles goes through the own parser like any script.
     /// </summary>
     private ScriptFunctionObject CreateDynamicFunction(object[] args, JsObject prototype)
     {
         var parameters = string.Join(",", args.SkipLast(1).Select(v => Operations.ToString(v)));
         var body = args.Length == 0 ? string.Empty : Operations.ToString(args[^1]);
+        ParseSingleFunction($"function anonymous({parameters}\n) {{\n}}");
+        ParseSingleFunction($"function anonymous(\n) {{\n{body}\n}}");
         var source = $"function anonymous({parameters}\n) {{\n{body}\n}}";
+        var declaration = ParseSingleFunction(source);
+        var template = new FunctionTemplate(declaration, new CompileScope(null, null), FunctionKind.Normal, "anonymous", source);
+        return new ScriptFunctionObject(this, template, null) { Prototype = prototype };
+    }
+
+    /// <summary>Parses a text that must be exactly one function declaration up to its end, else a SyntaxError.</summary>
+    private Parser.FunctionDeclaration ParseSingleFunction(string source)
+    {
         var parsed = _engine.Parse(source);
         if (parsed.Error is { } error)
         {
             throw new JsThrow(MakeError("SyntaxError", error.Message));
         }
 
-        if (parsed.Program!.Body is not [Parser.FunctionDeclaration declaration] || declaration.End.Offset != source.Length)
-        {
-            throw new JsThrow(MakeError("SyntaxError", "Arg string terminates parameters early"));
-        }
-
-        var template = new FunctionTemplate(declaration, new CompileScope(null, null), FunctionKind.Normal, "anonymous", source);
-        return new ScriptFunctionObject(this, template, null) { Prototype = prototype };
+        return parsed.Program!.Body is [Parser.FunctionDeclaration declaration] && declaration.End.Offset == source.Length
+            ? declaration
+            : throw new JsThrow(MakeError("SyntaxError", "Arg string terminates parameters early"));
     }
 
     private object[] ListFromArrayLike(object value)

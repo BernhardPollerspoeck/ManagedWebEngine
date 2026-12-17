@@ -174,7 +174,7 @@ internal sealed partial class Realm
                     throw TypeError("Unshift would exceed the maximum array length");
                 }
 
-                if (o is JsArray array && array.LengthWritable && array.Properties.Count == 0 && array.Items.All(i => i is not Hole) && ArrayChainPlain(array))
+                if (o is JsArray array && array.LengthWritable && array.Extensible && array.Properties.Count == 0 && array.Items.All(i => i is not Hole) && ArrayChainPlain(array))
                 {
                     array.Items.InsertRange(0, a);
                     return (double)array.Items.Count;
@@ -775,6 +775,7 @@ internal sealed partial class Realm
 
     private double Flatten(JsObject target, JsObject source, double length, double start, double depth, JsFunction? mapper, object thisArg)
     {
+        EnsureStack();
         var to = start;
         for (var i = 0.0; i < length; i++)
         {

@@ -418,14 +418,15 @@ internal sealed class Compiler
         return MakeFunction(node, name, kind);
     }
 
-    private E MakeFunction(IFunction node, string name, FunctionKind kind)
+    /// <summary><paramref name="sourceStart"/>: where a method's or accessor's source text starts (its property, not the parameters).</summary>
+    private E MakeFunction(IFunction node, string name, FunctionKind kind, int? sourceStart = null)
     {
         if (node.Generator || node.Async)
         {
             throw new NotSupportedSyntaxException(node.Generator ? "A generator function" : "An async function");
         }
 
-        var template = new FunctionTemplate(node, _scope, kind, node.Id?.Name ?? name, _source);
+        var template = new FunctionTemplate(node, _scope, kind, node.Id?.Name ?? name, _source, sourceStart);
         return E.Call(Rt(nameof(Runtime.MakeFunction)), E.Constant(template), CurrentEnv());
     }
 
@@ -1003,7 +1004,7 @@ internal sealed class Compiler
             {
                 case PropertyKind.Get or PropertyKind.Set:
                     {
-                        var function = MakeFunction((IFunction)property.Value, (property.Kind == PropertyKind.Get ? "get " : "set ") + staticName, FunctionKind.Method);
+                        var function = MakeFunction((IFunction)property.Value, (property.Kind == PropertyKind.Get ? "get " : "set ") + staticName, FunctionKind.Method, property.Start.Offset);
                         list.Add(E.Call(Rt(nameof(Runtime.DefineAccessor)), target, key, function, E.Constant(property.Kind == PropertyKind.Get)));
                         break;
                     }
@@ -1014,7 +1015,7 @@ internal sealed class Compiler
                 default:
                     {
                         var value = property.Method
-                            ? MakeFunction((IFunction)property.Value, staticName, FunctionKind.Method)
+                            ? MakeFunction((IFunction)property.Value, staticName, FunctionKind.Method, property.Start.Offset)
                             : property.Computed ? Expr(property.Value) : NamedValue(property.Value, staticName);
                         list.Add(E.Call(Rt(nameof(Runtime.DefineData)), target, key, value));
                         break;

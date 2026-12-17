@@ -31,6 +31,7 @@ internal sealed partial class Realm
     private object Revive(JsObject holder, string name, JsFunction reviver)
     {
         Tick();
+        EnsureStack();
         var value = Get(holder, name);
         if (value is JsArray or JsObject && value is not JsFunction)
         {
@@ -85,6 +86,7 @@ internal sealed partial class Realm
         private object ReadValue()
         {
             realm.Tick();
+            realm.EnsureStack();
             SkipWhiteSpace();
             if (_position >= text.Length)
             {
@@ -389,6 +391,7 @@ internal sealed partial class Realm
         private string? Property(JsObject holder, string key, object value, string indent)
         {
             realm.Tick();
+            realm.EnsureStack();
             if (value is JsObject o && Get(o, "toJSON") is JsFunction toJson)
             {
                 value = toJson.Call(value, [key]);
