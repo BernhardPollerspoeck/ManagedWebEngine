@@ -48,7 +48,7 @@ internal sealed partial class Realm
         g.DefineOwn("Infinity", new PropertySlot(double.PositiveInfinity, PropertyFlags.None));
         g.DefineOwn("undefined", new PropertySlot(Undefined.Value, PropertyFlags.None));
         SetUpGlobalFunctions();
-        Method(g, "eval", 1, (_, a) => IndirectEval(A(a, 0)));
+        EvalFunction = Method(g, "eval", 1, (_, a) => IndirectEval(A(a, 0)));
         SetUpObject();
         SetUpFunction();
         SetUpArray();

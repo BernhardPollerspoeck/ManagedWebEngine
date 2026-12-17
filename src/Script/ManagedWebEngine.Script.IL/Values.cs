@@ -447,8 +447,19 @@ internal sealed class BoundFunction : JsFunction
 /// <summary>A runtime scope: the slots of the variables a function, block or loop iteration declares.</summary>
 internal sealed class Env(Env? parent, int size)
 {
+    public Env(Env? parent, int size, CompileScope? scope) : this(parent, size) => Scope = scope;
+
     public readonly Env? Parent = parent;
     public readonly object[] Slots = new object[size];
+
+    /// <summary>The compile-time scope of the slots: their names, for eval code and the dynamic mode, which resolve names at run time.</summary>
+    public CompileScope? Scope;
+
+    /// <summary>The object of a <c>with</c> statement's environment.</summary>
+    public JsObject? With;
+
+    /// <summary>The vars a sloppy direct eval declared in this function's (var-scope) environment.</summary>
+    public Dictionary<string, object>? Extra;
 }
 
 /// <summary>A JavaScript <c>throw</c>: the thrown value travels as a .NET exception.</summary>

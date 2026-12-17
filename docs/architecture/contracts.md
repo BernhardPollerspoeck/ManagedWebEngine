@@ -3299,7 +3299,31 @@ tickets of the epic build on; "now" is what the skeleton does, "later" what is d
 | limits | `ScriptLimits.Timeout` and `MaxStatements`: the compiled code calls `Runtime.Tick` on every loop back-edge and every call (a counter; the clock is read every 256 ticks), the realm throws `ScriptLimitException`, reported as `ScriptErrorKind.Limit`; `ScriptRealmOptions.Cancellation` is checked there too. `MaxRecursionDepth`: a depth counter per realm on every script function call, plus `RuntimeHelpers.TryEnsureSufficientExecutionStack`, both throw a catchable `RangeError` "Maximum call stack size exceeded"; the realm resets the depth after every evaluation, so it stays usable. `MaxMemoryBytes`: not enforced by the skeleton (decided: a later ticket counts the allocations of strings, arrays and objects per realm, an allocation budget checked at the same back-edges; the GC heap itself cannot be limited per realm). |
 | debugger | Later, the F12 Sources tab's `IScriptDebugger` (Jint's today, contracts.md 9.55) gets the same contract: the parser's exact positions give the **sequence points** (one per statement start); the compiler emits a debug check at each when the realm has a debugger (`ScriptRealmOptions.Debugger`): a call to a hook with the statement's id, which compares with the breakpoint table and the stepping mode (in, over, out by call depth) and blocks the engine thread in `IScriptDebugHost` as Jint does; scopes for the Variables pane come from the `Env` chain and the `CompileScope` names kept with each template. Code compiled without a debugger has no checks; setting the first breakpoint recompiles lazily (templates drop their code). |
 | DOM and Web API bindings | Later (epic "Own JavaScript engine: DOM and Web API bindings"): the Jint bindings in `Script.Jint/Bindings` are Jint-specific (Jint's `ObjectInstance`, `ClrFunction`, `PropertyDescriptor`). The new engine gets its own binding layer: host objects as `JsObject` subclasses wrapping the DOM node (one wrapper per node per realm, kept in a weak table), WebIDL operations and attributes as native functions and accessors on prototype objects built once per realm from a table of the interface, the conversions of WebIDL (DOMString, unsigned long, callback functions as `ScriptCallback`) in one place. The binding logic that is not Jint-specific (what an operation does with `IScriptHost`) moves into engine-neutral classes both engines call, so the two can run side by side until the switch. Until then a realm with `ScriptRealmOptions.Document` gets no DOM: `document` is not defined. |
-| contract members the skeleton cannot do | `EvaluateModule` returns the SyntaxError "Modules are not supported yet by the own engine (Script.IL)"; `EvaluateValue` and `CallFunction` return a `ScriptEvaluation` with an error "... is not supported yet"; `GetProperties` returns null; `Serialize`/`Deserialize` throw the `DataCloneError` the contract names for what cannot be cloned; `Debugger` is null. Syntax the compiler does not have (generators, async functions, generator and async methods of classes, `for await`, regular expression literals, BigInt literals, `with`, `eval`, `import()`) fails with `ScriptErrorKind.Syntax`, name SyntaxError, "<construct> is not supported yet" (inside a function: when the function is first called). |
+| contract members the skeleton cannot do | `EvaluateModule` returns the SyntaxError "Modules are not supported yet by the own engine (Script.IL)"; `EvaluateValue` and `CallFunction` return a `ScriptEvaluation` with an error "... is not supported yet"; `GetProperties` returns null; `Serialize`/`Deserialize` throw the `DataCloneError` the contract names for what cannot be cloned; `Debugger` is null. Syntax the compiler does not have (generators, async functions, generator and async methods of classes, `for await`, regular expression literals, BigInt literals, `import()`) fails with `ScriptErrorKind.Syntax`, name SyntaxError, "<construct> is not supported yet" (inside a function: when the function is first called). |
+
+**Direct eval, indirect eval, `with` and Annex B (#1417).** Every `Env` knows its `CompileScope` (the names of its slots), so
+names can be found at run time. A scope where names can appear at run time is *dynamic*: a `with` statement's scope (its `Env`
+holds the object), the function scope of a sloppy function with a direct eval (its vars land in the `Env`'s `Extra`
+dictionary) and the root of eval code (the caller's environments). A name whose compile-time lookup passes a dynamic scope
+before it is found compiles to a run-time lookup (`Runtime.LookupGet`/`LookupSet`/`LookupCallee`/..., Runtime.Dynamic.cs:
+with object, then the slot names, then `Extra`, then the global scope); every other name keeps its fixed slot, so a function
+without direct eval or `with` (and a strict function's own names) compiles exactly as before
+(`FunctionTemplate.UsesDynamicLookups` says which code has run-time lookups; Compiler.Dynamic.cs). `eval(...)` with the
+realm's `%eval%` as callee is a direct eval: the text is parsed by `Script.Parser` (strict when the caller is), compiled as
+eval code whose free names are all run-time lookups (so the compiled code does not depend on the caller and is kept in a
+small LRU of 64 texts per engine, not in the script cache) and run with the caller's `Env`; sloppy eval code declares its vars
+and functions in the nearest function's `Env` (or as deletable globals; a let of the same name in between is a SyntaxError),
+strict eval code in its own `Env`; the completion value is the last expression statement's value. The global `eval` is the
+indirect eval (global scope). Before compiling, the realm asks `IScriptHost.CheckStringCompilation` (CSP 'unsafe-eval', as
+Jint's `CompilationCheckingHost` does) and throws an EvalError with the host's message when it refuses. Annex B in sloppy
+code: a sloppy function with a simple parameter list gets a mapped `arguments` object (`MappedArguments`, indices alias the
+parameter slots until deleted or redefined), and a function declared in a block is also a var of the enclosing function (a
+global in a script) that gets its value when the declaration is reached (Compiler.AnnexB.cs). test262 (own engine) after
+#1417: **10135 of 17556** (57.7 %, +725, no test that passed before fails); `language/statements/with` 157 of 158,
+`built-ins/eval` 8 of 8, `language/eval-code` 168 of 324 (the failures are almost all generator and async function variants,
+which the skeleton does not compile yet; `annexB` is not vendored in `tests/data/test262`). Not yet: eval in parameter
+defaults gets no separate var environment, the `@@unscopables` of with objects (not read yet), the debugger's evaluation in
+a paused frame.
 
 What the skeleton runs (`tests/ManagedWebEngine.Script.IL.Tests`, `LanguageTests` and `LimitTests`): numbers, strings,
 booleans, undefined, null; var/let/const with TDZ; function declarations and expressions, closures, `this`, `arguments`,
@@ -3398,7 +3422,8 @@ stack frames yet. For the class tests that build code from strings, the ticket a
 (`Realm.Function.cs`; compiled at once, so syntax the engine lacks is its SyntaxError) and the global `eval` called indirectly
 (PerformEval with direct false: global var and function declarations, deletable and checked first; let, const and class in
 their own scope; strict eval code entirely in its own scope; the completion value of the last top-level expression
-statement); both ask `IScriptHost.CheckStringCompilation()` first and throw its EvalError when the host refuses. A direct `eval(...)` still fails with "eval is not supported yet". Not yet: generator and async methods (they fail
+statement); both ask `IScriptHost.CheckStringCompilation()` first and throw its EvalError when the host refuses. Since #1417
+the global `eval`, direct and indirect, is #1417's (Realm.Eval.cs, below), which replaced this indirect eval. Not yet: generator and async methods (they fail
 with "... is not supported yet"), decorators. test262 of the class features (`class`, `class-fields-*`,
 `class-methods-private`, `class-static-*`, `super`, `new.target`): **2195 of 2538** run pass (86.5 %), 3158 more are skipped
 for features on the list (generators, async iteration, destructuring, Symbol.iterator). The 343 failures, grouped: direct

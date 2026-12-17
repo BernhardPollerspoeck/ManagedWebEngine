@@ -4,8 +4,7 @@ namespace ManagedWebEngine.Script.IL;
 
 /// <summary>
 /// Code made from strings at run time: the Function constructor (CreateDynamicFunction, so <c>class X extends Function</c>
-/// constructs) and the global <c>eval</c> called indirectly (PerformEval with direct false). A direct <c>eval(...)</c> call,
-/// which sees the caller's scope, still fails to compile with "eval is not supported yet".
+/// constructs). eval, direct and indirect, is in Realm.Eval.cs (#1417).
 /// </summary>
 internal sealed partial class Realm
 {
@@ -66,33 +65,5 @@ internal sealed partial class Realm
         {
             throw new JsThrow(MakeError("EvalError", refusal));
         }
-    }
-
-    /// <summary>The global eval, called indirectly: the code runs in the global scope; its value is its completion value.</summary>
-    private object IndirectEval(object value)
-    {
-        if (value is not string text)
-        {
-            return value;
-        }
-
-        EnsureCanCompileStrings();
-        var parsed = JavaScriptParser.ParseScript(text);
-        if (parsed.Error is { } error)
-        {
-            throw new JsThrow(MakeError("SyntaxError", error.Message));
-        }
-
-        FunctionCode code;
-        try
-        {
-            code = Compiler.CompileProgram(parsed.Program!, text, eval: true);
-        }
-        catch (NotSupportedSyntaxException notSupported)
-        {
-            throw new JsThrow(MakeError("SyntaxError", notSupported.Message));
-        }
-
-        return code(null, GlobalObject, [], Undefined.Value);
     }
 }

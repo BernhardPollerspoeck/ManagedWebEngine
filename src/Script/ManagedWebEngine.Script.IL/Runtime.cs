@@ -4,7 +4,7 @@ using ManagedWebEngine.Script.Parser;
 namespace ManagedWebEngine.Script.IL;
 
 /// <summary>The helpers of the compiled code that need the realm: globals, function objects, literals, limits.</summary>
-internal static class Runtime
+internal static partial class Runtime
 {
     private static Realm R => Operations.CurrentRealm!;
 
@@ -135,7 +135,7 @@ internal static class Runtime
 
     public static Env CopyEnv(Env env)
     {
-        var copy = new Env(env.Parent, env.Slots.Length);
+        var copy = new Env(env.Parent, env.Slots.Length, env.Scope);
         Array.Copy(env.Slots, copy.Slots, env.Slots.Length);
         return copy;
     }
@@ -285,10 +285,19 @@ internal static class Runtime
 
     public static object Concat(object[] parts) => string.Concat(parts.Select(p => (string)p));
 
-    public static object CreateArguments(ScriptFunctionObject callee, object[] arguments)
+    public static object CreateArguments(ScriptFunctionObject callee, object[] arguments) =>
+        FillArguments(new JsObject(R.ObjectPrototype) { Internal = "Arguments" }, callee, arguments);
+
+    /// <summary>The arguments object of a sloppy function with simple parameters: index i aliases the slot parameterSlots[i].</summary>
+    public static object CreateMappedArguments(ScriptFunctionObject callee, object[] arguments, Env env, int[] parameterSlots)
+    {
+        var mapped = parameterSlots.Take(arguments.Length).ToArray();
+        return FillArguments(new MappedArguments(R.ObjectPrototype, env, mapped) { Internal = "Arguments" }, callee, arguments);
+    }
+
+    private static JsObject FillArguments(JsObject result, ScriptFunctionObject callee, object[] arguments)
     {
         var realm = R;
-        var result = new JsObject(realm.ObjectPrototype) { Internal = "Arguments" };
         for (var i = 0; i < arguments.Length; i++)
         {
             result.DefineOwn(i.ToString(System.Globalization.CultureInfo.InvariantCulture), new PropertySlot(arguments[i], PropertyFlags.All));

@@ -28,6 +28,15 @@ internal sealed class CompileScope(CompileScope? parent, FunctionContext? functi
     /// <summary>The scope of a derived constructor: its this binding is in its TDZ until <c>super(...)</c>.</summary>
     public bool DerivedThis { get; set; }
 
+    /// <summary>Names can appear here at run time (a with object, vars of a sloppy direct eval, the caller of eval code): names not found before it are resolved at run time.</summary>
+    public bool Dynamic { get; init; }
+
+    /// <summary>The root of eval code: <c>this</c> too comes from the caller's environments.</summary>
+    public bool EvalBoundary { get; init; }
+
+    /// <summary>A function's (or strict eval code's) own variable environment, where a sloppy direct eval declares its vars.</summary>
+    public bool VarScope { get; init; }
+
     public int Add(string name, bool lexical, bool isConst)
     {
         if (Names.TryGetValue(name, out var existing))
@@ -62,6 +71,9 @@ internal sealed class FunctionContext(bool strict)
 
     /// <summary>The try statements with a finally block (and the finally blocks) the code being compiled is inside, innermost last.</summary>
     public List<FinallyFrame> Finally { get; } = [];
+
+    /// <summary>The code resolves a name at run time (the dynamic mode of direct eval and with).</summary>
+    public bool UsesDynamicLookups { get; set; }
 }
 
 internal sealed record JumpEntry(IReadOnlyList<string> Labels, LabelTarget Break, LabelTarget? Continue, bool Breakable);
@@ -99,7 +111,7 @@ internal sealed partial class Compiler
     // ----- Entry points -----
 
     /// <summary>Compiles a script: the global declarations, then its statements.</summary>
-    public static FunctionCode CompileProgram(Parser.Program program, string? source = null, bool eval = false)
+    public static FunctionCode CompileProgram(Parser.Program program, string? source = null)
     {
         var fn = new FunctionContext(program.Strict);
         var global = new CompileScope(null, null);
@@ -108,62 +120,34 @@ internal sealed partial class Compiler
         var compiler = new Compiler(fn, scope, source);
         var env = E.Variable(typeof(Env), "scriptEnv");
         scope.EnvVar = env;
+        var body = new List<E>
+        {
+            E.Assign(env, NewEnv(E.Constant(null, typeof(Env)), 1, scope)),
+            E.Assign(E.ArrayAccess(E.Field(env, SlotsField), E.Constant(0)), fn.This),
+        };
         var lexical = program.Scope.Declarations.Where(d => d.Lexical).Select(d => d.Name).ToArray();
         var constants = program.Scope.Declarations.Where(d => d.Lexical && d.Kind == DeclarationKind.Const).Select(d => d.Name).ToArray();
         var vars = program.Scope.VarNames.ToArray();
-        // Indirect eval code (PerformEval): its let, const and class live in an environment of its own, and so do its var
-        // and function declarations when the code is strict; sloppy var and function declarations go to the global object.
-        var localVars = eval && program.Strict;
-        if (eval)
+        body.Add(E.Call(Rt(nameof(Runtime.DeclareGlobals)), E.Constant(lexical), E.Constant(constants), E.Constant(vars),
+            E.Constant(Array.Empty<string>()), E.Constant(false)));
+        if (!program.Strict)
         {
-            foreach (var name in lexical)
-            {
-                scope.Add(name, true, constants.Contains(name));
-            }
-
-            if (localVars)
-            {
-                foreach (var name in vars)
-                {
-                    scope.Add(name, false, false);
-                }
-            }
+            body.Add(compiler.DeclareAnnexBGlobals(scope, program));
         }
 
-        var body = new List<E>
-        {
-            E.Assign(env, E.New(typeof(Env).GetConstructor([typeof(Env), typeof(int)])!, E.Constant(null, typeof(Env)), E.Constant(scope.Names.Count))),
-            E.Assign(E.ArrayAccess(E.Field(env, SlotsField), E.Constant(0)), fn.This),
-        };
-        foreach (var (_, (index, isLexical, _)) in scope.Names.Where(n => n.Key != "%this"))
-        {
-            body.Add(E.Assign(E.ArrayAccess(E.Field(env, SlotsField), E.Constant(index)), E.Constant(isLexical ? Hole.Value : Undefined.Value, typeof(object))));
-        }
-
-        var functionNames = eval && !localVars ? program.Body.OfType<FunctionDeclaration>().Select(f => f.Id!.Name).ToArray() : [];
-        body.Add(E.Call(Rt(nameof(Runtime.DeclareGlobals)), E.Constant(eval ? [] : lexical), E.Constant(eval ? [] : constants),
-            E.Constant(localVars ? [] : vars), E.Constant(functionNames), E.Constant(eval)));
         foreach (var function in program.Body.OfType<FunctionDeclaration>())
         {
-            body.Add(localVars
-                ? compiler.Assign(scope, function.Id!.Name, compiler.MakeFunction(function, function.Id.Name))
-                : E.Call(Rt(nameof(Runtime.DeclareGlobalFunction)), E.Constant(function.Id!.Name), compiler.MakeFunction(function, function.Id.Name),
-                    E.Constant(eval)));
+            body.Add(E.Call(Rt(nameof(Runtime.DeclareGlobalFunction)), E.Constant(function.Id!.Name), compiler.MakeFunction(function, function.Id.Name),
+                E.Constant(false)));
         }
 
-        // The completion value of eval code: the value of its last top-level expression statement (nested statements'
-        // values are not tracked yet).
-        var completion = E.Variable(typeof(object), "completion");
-        body.Add(E.Assign(completion, UndefinedConstant));
         foreach (var statement in program.Body)
         {
-            body.Add(eval && statement is ExpressionStatement expression
-                ? E.Assign(completion, compiler.Expr(expression.Expression))
-                : compiler.Statement(statement));
+            body.Add(compiler.Statement(statement));
         }
 
-        body.Add(E.Label(fn.Return, completion));
-        var block = E.Block(typeof(object), [env, completion, .. fn.Locals], body);
+        body.Add(E.Label(fn.Return, UndefinedConstant));
+        var block = E.Block(typeof(object), [env, .. fn.Locals], body);
         return E.Lambda<FunctionCode>(block, "script", [fn.Callee, fn.This, fn.Arguments, fn.NewTarget]).Compile();
     }
 
@@ -179,7 +163,8 @@ internal sealed partial class Compiler
     {
         var node = template.Node;
         var fn = new FunctionContext(node.Strict);
-        var scope = new CompileScope(outer, fn);
+        // A sloppy function with a direct eval: the eval may declare vars in it, so names not found are resolved at run time.
+        var scope = new CompileScope(outer, fn) { VarScope = true, Dynamic = !node.Strict && node.Scope.HasDirectEval };
         var compiler = new Compiler(fn, scope, template.Source);
         var env = E.Variable(typeof(Env), "functionEnv");
         scope.EnvVar = env;
@@ -201,7 +186,7 @@ internal sealed partial class Compiler
             scope.Add(name, !simpleParameters, false);
         }
 
-        var usesArguments = template.Kind != FunctionKind.Arrow && node.Scope.UsesArguments && !parameterNames.Contains("arguments");
+        var usesArguments = template.Kind != FunctionKind.Arrow && (node.Scope.UsesArguments || node.Scope.HasDirectEval) && !parameterNames.Contains("arguments");
         if (usesArguments)
         {
             scope.Add("arguments", false, false);
@@ -215,6 +200,11 @@ internal sealed partial class Compiler
         foreach (var declaration in node.Scope.Declarations.Where(d => d.Lexical))
         {
             scope.Add(declaration.Name, true, declaration.Kind == DeclarationKind.Const);
+        }
+
+        if (!node.Strict && node.Body is FunctionBody functionBody)
+        {
+            compiler.DeclareAnnexBFunctions(scope, functionBody.Body, parameterNames);
         }
 
         if (node.Id is { } ownName && node is FunctionExpression && !scope.Names.ContainsKey(ownName.Name))
@@ -244,7 +234,7 @@ internal sealed partial class Compiler
             }
         }
 
-        body.Add(E.Assign(env, E.New(typeof(Env).GetConstructor([typeof(Env), typeof(int)])!, E.Property(fn.Callee, nameof(ScriptFunctionObject.Closure)), E.Constant(scope.Names.Count))));
+        body.Add(E.Assign(env, NewEnv(E.Property(fn.Callee, nameof(ScriptFunctionObject.Closure)), scope.Names.Count, scope)));
         foreach (var (name, (index, lexical, _)) in scope.Names)
         {
             body.Add(E.Assign(E.ArrayAccess(slots, E.Constant(index)), E.Constant(lexical ? Hole.Value : Undefined.Value, typeof(object))));
@@ -265,10 +255,15 @@ internal sealed partial class Compiler
         if (usesArguments)
         {
             body.Add(E.Assign(E.ArrayAccess(slots, E.Constant(scope.Names["arguments"].Index)),
-                E.Call(Rt(nameof(Runtime.CreateArguments)), fn.Callee, fn.Arguments)));
+                node.Strict || !node.Scope.HasSimpleParameters
+                    ? E.Call(Rt(nameof(Runtime.CreateArguments)), fn.Callee, fn.Arguments)
+                    : E.Call(Rt(nameof(Runtime.CreateMappedArguments)), fn.Callee, fn.Arguments, env,
+                        E.Constant(ParameterSlots(scope, node.Params.Select(p => ((Identifier)p).Name).ToList())))));
         }
 
-        // The parameters in order: names, defaults, patterns and the rest parameter (#1406).
+        // The parameters in order: names, defaults, patterns and the rest parameter (#1406); eval in a default value must
+        // not declare a var named arguments (#1417).
+        compiler._inParameters = true;
         for (var i = 0; i < node.Params.Count; i++)
         {
             var index = E.Constant(i);
@@ -277,8 +272,11 @@ internal sealed partial class Compiler
                 : compiler.BindElement((JsExpression)node.Params[i], () => E.Call(Op(nameof(Operations.Arg)), fn.Arguments, index), BindingMode.Initialize));
         }
 
+        compiler._inParameters = false;
+
         body.AddRange(bodyStatements);
         body.Add(E.Label(fn.Return, UndefinedConstant));
+        template.UsesDynamicLookups = fn.UsesDynamicLookups;
         var block = E.Block(typeof(object), [env, .. fn.Locals], body);
         if (template.Kind == FunctionKind.DerivedConstructor)
         {
@@ -357,6 +355,11 @@ internal sealed partial class Compiler
 
     private E ReadName(string name)
     {
+        if (NeedsDynamic(name))
+        {
+            return DynamicGet(name);
+        }
+
         if (Resolve(name) is { } local)
         {
             return local.Lexical ? E.Call(Rt(nameof(Runtime.CheckInitialized)), local.Slot, E.Constant(name)) : local.Slot;
@@ -370,6 +373,11 @@ internal sealed partial class Compiler
 
     private E WriteName(string name, E value, bool initialize = false)
     {
+        if (NeedsDynamic(name))
+        {
+            return DynamicSet(name, value);
+        }
+
         if (Resolve(name) is { } local)
         {
             if (initialize)
@@ -421,7 +429,7 @@ internal sealed partial class Compiler
     {
         var list = new List<E>
         {
-            E.Assign(scope.EnvVar!, E.New(typeof(Env).GetConstructor([typeof(Env), typeof(int)])!, ParentEnvOf(scope), E.Constant(scope.Names.Count))),
+            E.Assign(scope.EnvVar!, NewEnv(ParentEnvOf(scope), scope.Names.Count, scope)),
         };
         foreach (var (_, (index, lexical, _)) in scope.Names)
         {
@@ -477,14 +485,14 @@ internal sealed partial class Compiler
 
     // ----- Statements -----
 
-    private E Statement(Statement statement)
+    private E StatementCore(Statement statement)
     {
         var labels = _pendingLabels;
         _pendingLabels = [];
         switch (statement)
         {
             case ExpressionStatement expression:
-                return E.Block(typeof(void), Expr(expression.Expression));
+                return E.Block(typeof(void), Completion(Expr(expression.Expression)));
             case BlockStatement block:
                 return Block(block.Body, block.Scope, labels);
             case EmptyStatement or DebuggerStatement:
@@ -520,8 +528,8 @@ internal sealed partial class Compiler
                 return Try(tryStatement);
             case ForOfStatement loop:
                 return ForOf(loop, labels);
-            case WithStatement:
-                throw new NotSupportedSyntaxException("The with statement");
+            case WithStatement with:
+                return With(with);
             case ClassDeclaration declaration:
                 return E.Block(typeof(void), WriteName(declaration.Id!.Name,
                     Class(declaration.Id, declaration.SuperClass, declaration.Body, declaration.Id.Name, declaration), initialize: true));
@@ -894,10 +902,12 @@ internal sealed partial class Compiler
                     LiteralKind.RegExp => throw new NotSupportedSyntaxException("A regular expression"),
                     _ => throw new NotSupportedSyntaxException("BigInt"),
                 };
-            case Identifier { Name: "undefined" } when Resolve("undefined") is null:
+            case Identifier { Name: "undefined" } when !NeedsDynamic("undefined") && Resolve("undefined") is null:
                 return E.Call(Rt(nameof(Runtime.GetGlobal)), E.Constant("undefined"));
             case Identifier id:
                 return ReadName(id.Name);
+            case ThisExpression when NeedsDynamic("%this"):
+                return DynamicThis();
             case ThisExpression:
                 return ThisValue();
             case ParenthesizedExpression p:
@@ -1047,9 +1057,14 @@ internal sealed partial class Compiler
             return E.Call(Op(nameof(Operations.CallMember)), Expr(member.Object), Key(member), Arguments(call.Arguments), E.Constant(Describe(member)));
         }
 
-        if (callee is Identifier { Name: "eval" })
+        if (call.Callee is Identifier { Name: "eval" })
         {
-            throw new NotSupportedSyntaxException("eval");
+            return DirectEval(call);
+        }
+
+        if (callee is Identifier dynamic && NeedsDynamic(dynamic.Name))
+        {
+            return DynamicCall(dynamic.Name, call);
         }
 
         return E.Call(Op(nameof(Operations.Call)), Expr(callee), UndefinedConstant, Arguments(call.Arguments), E.Constant(Describe(callee)));
@@ -1154,6 +1169,10 @@ internal sealed partial class Compiler
     {
         switch (unary.Operator)
         {
+            case "typeof" when unary.Argument is ParenthesizedExpression { Expression: var inner }:
+                return Unary(unary with { Argument = inner });
+            case "typeof" when unary.Argument is Identifier dynamic && NeedsDynamic(dynamic.Name):
+                return DynamicTypeOf(dynamic.Name);
             case "typeof" when unary.Argument is Identifier id && Resolve(id.Name) is null:
                 return E.Call(Rt(nameof(Runtime.TypeOfGlobal)), E.Constant(id.Name));
             case "typeof":
@@ -1164,6 +1183,7 @@ internal sealed partial class Compiler
                     MemberExpression { Object: Super } => E.Block(typeof(object), ThisValue(),
                         E.Throw(E.Call(Op(nameof(Operations.ReferenceError)), E.Constant("Unsupported reference to 'super'"))), UndefinedConstant),
                     MemberExpression member => Box(E.Call(Op(nameof(Operations.Delete)), Expr(member.Object), Key(member), E.Constant(_fn.Strict))),
+                    Identifier dynamic when NeedsDynamic(dynamic.Name) => DynamicDelete(dynamic.Name),
                     Identifier id when Resolve(id.Name) is null => Box(E.Call(Rt(nameof(Runtime.DeleteGlobal)), E.Constant(id.Name))),
                     Identifier => E.Constant(false, typeof(object)),
                     ParenthesizedExpression { Expression: var inner } => Unary(unary with { Argument = inner }),

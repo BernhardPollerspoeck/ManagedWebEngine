@@ -75,6 +75,9 @@ internal sealed class FunctionTemplate
     public int Length { get; }
 
     public FunctionCode Code => _code.Value;
+
+    /// <summary>Its code resolves names at run time (it contains direct eval or with, or sits in such code); set when compiled.</summary>
+    public bool UsesDynamicLookups { get; set; }
 }
 
 /// <summary>A function written in script: its template and the scope it closes over.</summary>

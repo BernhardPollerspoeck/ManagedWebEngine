@@ -384,7 +384,7 @@ internal static class Operations
                 return false;
             }
 
-            if (o is JsArray && key is string arrayKey)
+            if ((o is JsArray or MappedArguments) && key is string arrayKey)
             {
                 o.DefineOwn(arrayKey, new PropertySlot(value, own.Flags));
             }
