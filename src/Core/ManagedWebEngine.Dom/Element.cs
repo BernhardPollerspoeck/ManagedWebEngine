@@ -549,7 +549,7 @@ public class Element : Node
         // HTML: srcdoc wins over src, so a src change of an iframe with a srcdoc attribute does not navigate it.
         if (attribute.NamespaceUri is null && IsHtml && LocalName == HtmlNames.Iframe
             && (attribute.LocalName == "srcdoc" || (attribute.LocalName == "src" && !HasAttribute("srcdoc")))
-            && NodeDocument.FrameSourceChanged is { } frameSourceChanged && InDocumentTree)
+            && NodeDocument.FrameSourceChanged is { } frameSourceChanged && IsConnected)
         {
             frameSourceChanged(this);
         }

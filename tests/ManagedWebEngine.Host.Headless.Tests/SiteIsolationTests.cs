@@ -135,6 +135,36 @@ public sealed class SiteIsolationTests
         Assert.DoesNotContain(reader.Seen, m => m is PageCrashed);
     }
 
+    [Fact]
+    public async Task A_cross_site_iframe_in_a_closed_shadow_root_gets_its_own_process_is_painted_at_its_place_and_gets_clicks()
+    {
+        // #1401, Turnstile's pattern: the iframe is appended into a closed shadow root; it loads in its own renderer, fires load
+        // at the element, is composited at its box (green over the blue page) and a click reaches its document.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(90));
+        await using var server = new TwoSiteServer();
+        await using var manager = new RendererProcessManager(HeadlessEngine.RendererPath, ["--no-caret-blink"]);
+        await using var reader = new Reader(manager, timeout.Token);
+        await manager.SendAsync(new CreatePage(CrossSite, 400, 340, 1), timeout.Token);
+        await manager.SendAsync(new Navigate(CrossSite, new NavigationId(1), server.Url("127.0.0.1", "/shadow.html?frame=localhost")), timeout.Token);
+
+        await reader.UntilAsync(m => m is ConsoleMessage { Text: "frame load 0" });
+        var frameProcess = Assert.Single(manager.GetFrameProcessIds(CrossSite));
+        Assert.NotEqual(manager.GetProcessId(CrossSite), frameProcess);
+        // The frame's box starts at (20, 20) and is 300×100: green inside, the page's blue around it.
+        await reader.UntilAsync(_ => reader.Color(CrossSite, 25, 25) == Green && reader.Color(CrossSite, 315, 115) == Green
+            && reader.Color(CrossSite, 10, 10) == Blue && reader.Color(CrossSite, 325, 125) == Blue);
+        var folder = Path.Combine(ScreenshotFolder(), "site-isolation");
+        Directory.CreateDirectory(folder);
+        await File.WriteAllBytesAsync(Path.Combine(folder, "shadow-root-frame.png"), reader.Png(CrossSite), timeout.Token);
+
+        await manager.SendAsync(new PointerInput(CrossSite, PointerAction.Down, 30, 30, MouseButton.Left, MouseButtons.Left, Modifiers.None, 1), timeout.Token);
+        await manager.SendAsync(new PointerInput(CrossSite, PointerAction.Up, 30, 30, MouseButton.Left, MouseButtons.None, Modifiers.None, 2), timeout.Token);
+        await reader.UntilAsync(_ => reader.Color(CrossSite, 25, 25) == Red);
+        Assert.Equal(Blue, reader.Color(CrossSite, 10, 10));
+        Assert.DoesNotContain(reader.Seen, m => m is PageCrashed);
+    }
+
     private static Process? TryGetProcess(int id)
     {
         try
@@ -295,6 +325,20 @@ public sealed class SiteIsolationTests
                           frame.src = '{{Url(context.Request.QueryString["frame"]!, "/frame.html")}}';
                           document.body.prepend(frame);
                         }, 0);
+                      </script>
+                      </body></html>
+                      """
+                    : context.Request.Url.AbsolutePath == "/shadow.html"
+                    ? $$"""
+                      <!DOCTYPE html><html><body style="margin:0;background:#0000ff">
+                      <div id="widget" style="padding:20px"></div>
+                      <script>
+                        const root = document.getElementById('widget').attachShadow({ mode: 'closed' });
+                        const frame = document.createElement('iframe');
+                        frame.style.cssText = 'display:block;border:0;width:300px;height:100px';
+                        frame.onload = () => console.log('frame load', frames.length);
+                        frame.src = '{{Url(context.Request.QueryString["frame"]!, "/frame.html")}}';
+                        root.appendChild(frame);
                       </script>
                       </body></html>
                       """
