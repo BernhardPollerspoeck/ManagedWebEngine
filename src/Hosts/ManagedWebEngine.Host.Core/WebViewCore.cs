@@ -614,7 +614,7 @@ public sealed class WebViewCore
 
     /// <summary>
     /// Clears the engine's HTTP cache (#1431), which all pages of the engine share: all of it when <paramref name="url"/> is
-    /// null, otherwise the responses of that URL's site and those stored for its pages. Needs a created page.
+    /// null, otherwise the responses of that URL's site and those stored for its pages, over http and https alike. Needs a created page.
     /// </summary>
     public void ClearHttpCache(string? url = null)
     {

@@ -256,8 +256,11 @@ public abstract class HttpCacheContract
         Store(cache, Request(), Response(200, "css", ("Cache-Control", "max-age=60")));
         Store(cache, Request("https://other.test/a.js"), Response(200, "js", ("Cache-Control", "max-age=60")));
         Store(cache, Request("https://cdn.test/b.js") with { TopLevelSite = "https://example.test" }, Response(200, "js", ("Cache-Control", "max-age=60")));
+        Store(cache, Request("http://example.test/plain.css"), Response(200, "css", ("Cache-Control", "max-age=60")));
 
+        // One site over both schemes.
         cache.Clear("https://example.test");
+        Assert.Null(cache.Lookup(Request("http://example.test/plain.css")));
 
         Assert.Null(cache.Lookup(Request()));
         Assert.Null(cache.Lookup(Request("https://cdn.test/b.js") with { TopLevelSite = "https://example.test" }));

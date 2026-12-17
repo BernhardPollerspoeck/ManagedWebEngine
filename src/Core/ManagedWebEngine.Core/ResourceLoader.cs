@@ -120,6 +120,12 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
     /// <summary>The page's blob URL store (#1272): blob: URLs load from it; a revoked or unknown one fails.</summary>
     public BlobUrls? Blobs { get; set; }
 
+    /// <summary>
+    /// The site of the top-level page that embeds this loader's page when that page is a frame page in a renderer of its own
+    /// (#1431): it replaces the top-level site of the HTTP cache's partition, which this page alone would take for its own.
+    /// </summary>
+    public string? EmbedderTopLevelSite { get; set; }
+
     /// <summary>True during a reload: requests carry <c>Cache-Control: max-age=0</c>, so cached responses are revalidated.</summary>
     public bool Revalidate { get; set; }
 
@@ -437,9 +443,11 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
                 Credentials = policy?.Credentials ?? RequestCredentials.Include,
                 Origin = origin,
                 Referrer = referrer,
-                // The HTTP cache's partition (#1431): the top-level document's site (this URL's for a top-level navigation)
-                // and the site of the document that makes the request (this URL's for a navigation).
-                TopLevelSite = PublicSuffixes.Site(cookieContext.IsTopLevelNavigation ? url : cookieContext.SiteForCookies ?? url),
+                // The HTTP cache's partition (#1431): the top-level document's site (this URL's for a top-level navigation, the
+                // embedding page's for a frame page in a renderer of its own) and the site of the document that makes the
+                // request (this URL's for a navigation).
+                TopLevelSite = EmbedderTopLevelSite ??
+                    PublicSuffixes.Site(cookieContext.IsTopLevelNavigation ? url : cookieContext.SiteForCookies ?? url),
                 FrameSite = policy is null ? PublicSuffixes.Site(url) : OriginSite(policy.Origin),
             };
             int status;

@@ -24,9 +24,11 @@ public abstract record EngineMessage(PageId Page);
 /// host accepted (#1270) names the page that asked for it (<paramref name="Opener"/>) and the request
 /// (<see cref="NewWindowRequested.RequestId"/>): in the same engine the new page becomes the window that <c>window.open</c>
 /// returned, with its name and <c>window.opener</c>. An unknown opener or request makes a page without opener (as with noopener).
+/// <paramref name="TopLevelUrl"/> is set by the process manager for a frame page (a cross-site iframe in a renderer of its own):
+/// the URL of the top-level page that embeds it, whose site partitions the HTTP cache for all the frame page's requests (#1431).
 /// </summary>
 public sealed record CreatePage(PageId Page, int Width, int Height, float DeviceScale, ProxySettings? Proxy = null,
-    PageId? Opener = null, long? OpenerRequest = null) : HostMessage(Page);
+    PageId? Opener = null, long? OpenerRequest = null, string? TopLevelUrl = null) : HostMessage(Page);
 
 /// <summary>
 /// The host's answer to <see cref="NewWindowRequested"/> when it opens no window (no handler, or the handler declined): the
@@ -39,7 +41,8 @@ public sealed record SetProxy(PageId Page, ProxySettings? Proxy) : HostMessage(P
 
 /// <summary>
 /// Clears the engine's HTTP cache (#1431), shared by all its pages: all of it when <paramref name="Url"/> is null, otherwise the
-/// responses of that URL's site and those stored for its pages (e.g. "https://example.com" clears example.com and www.example.com).
+/// responses of that URL's site and those stored for its pages, over http and https alike (e.g. "https://example.com" clears
+/// example.com and www.example.com, also over http).
 /// </summary>
 public sealed record ClearHttpCache(PageId Page, string? Url = null) : HostMessage(Page);
 

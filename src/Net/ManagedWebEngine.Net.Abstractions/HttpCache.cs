@@ -31,8 +31,8 @@ public interface IHttpCache
 
     /// <summary>
     /// Removes stored responses (#1431): all of them when <paramref name="site"/> is null, otherwise those whose URL is of that
-    /// site or that were stored for a top-level document of that site. <paramref name="site"/> is a site as
-    /// <see cref="PublicSuffixes.Site"/> writes it (e.g. <c>https://example.com</c>).
+    /// site or that were stored for a top-level document of that site, whatever the scheme (<c>https://example.com</c> clears
+    /// <c>http://example.com</c> too). <paramref name="site"/> is a site as <see cref="PublicSuffixes.Site"/> writes it.
     /// </summary>
     void Clear(string? site = null);
 }

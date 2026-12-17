@@ -12,7 +12,7 @@ namespace ManagedWebEngine.Net.Cache;
 /// One file per body under <c>bodies/</c> and one index, <c>index.json</c>, with the headers, the freshness data, the body's
 /// length and SHA-256 of every entry, most recently used first. Bodies and the index are written off the request path by a
 /// writer of its own (a new body is served from memory until it is written), each through a temporary file; the index a few
-/// seconds after a change and on <see cref="Dispose"/>. A crash leaves the old or the new index; an entry whose body is
+/// seconds after a change (a store, a 304, a removal, not a lookup) and on <see cref="Dispose"/>, with the recency order of then. A crash leaves the old or the new index; an entry whose body is
 /// missing, torn or changed is dropped, never served, and body files the index does not name are deleted when the cache
 /// opens. An index that cannot be read is moved aside (<c>index.json.damaged-*</c>) with a warning on standard error, and
 /// the cache starts empty. One cache per folder: a lock file (<c>cache.lock</c>) guards it while the cache is open. The
@@ -132,7 +132,8 @@ public sealed class FileHttpCache : IHttpCache, IDisposable
             var now = _clock.GetUtcNow();
             var age = entry.InitialAge + (now > entry.ResponseTime ? now - entry.ResponseTime : TimeSpan.Zero);
             fresh = CacheRules.IsFresh(entry.Headers, age, entry.Lifetime, directives);
-            ScheduleIndexWrite();
+            // A lookup alone does not write the index: the new recency order goes into the next write after a change, or
+            // on Dispose, so browsing from the cache causes no writes.
         }
 
         body ??= ReadBody(entry);

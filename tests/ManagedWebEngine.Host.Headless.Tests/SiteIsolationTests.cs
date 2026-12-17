@@ -135,6 +135,38 @@ public sealed class SiteIsolationTests
         Assert.DoesNotContain(reader.Seen, m => m is PageCrashed);
     }
 
+    [Fact]
+    public async Task A_cross_site_iframes_cached_responses_stay_in_the_partition_of_the_page_that_embeds_it()
+    {
+        // #1431: the frame on localhost runs in a renderer of its own, which alone would take itself for the top-level page.
+        // Its style sheet (fresh for ten minutes) is cached in the network process under the embedding page's site, so the
+        // same frame embedded again in a 127.0.0.1 page loads it from the cache, but localhost as a top-level page does not.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(90));
+        await using var server = new TwoSiteServer();
+        await using var manager = new RendererProcessManager(HeadlessEngine.RendererPath, ["--no-caret-blink"]);
+        await using var reader = new Reader(manager, timeout.Token);
+
+        await manager.SendAsync(new CreatePage(CrossSite, 400, 340, 1), timeout.Token);
+        await manager.SendAsync(new Navigate(CrossSite, new NavigationId(1), server.Url("127.0.0.1", "/page.html?frame=localhost&path=/styled.html")), timeout.Token);
+        await reader.UntilAsync(_ => manager.GetFrameProcessIds(CrossSite).Length == 1 && reader.Color(CrossSite, 5, 5) == Green);
+        Assert.Equal(1, server.Count("localhost", "/style.css"));
+
+        // localhost as the top-level page: its own partition, so the style sheet comes from the server again.
+        await manager.SendAsync(new CreatePage(SameSite, 400, 340, 1), timeout.Token);
+        await manager.SendAsync(new Navigate(SameSite, new NavigationId(1), server.Url("localhost", "/styled.html")), timeout.Token);
+        await reader.UntilAsync(_ => reader.Completed.Contains(SameSite) && reader.Color(SameSite, 5, 5) == Green);
+        Assert.Equal(2, server.Count("localhost", "/style.css"));
+
+        // The frame embedded once more by a 127.0.0.1 page: the cached style sheet of the first embedding.
+        await manager.SendAsync(new CreatePage(CrossSiteZoomed, 400, 340, 1), timeout.Token);
+        await manager.SendAsync(new Navigate(CrossSiteZoomed, new NavigationId(1), server.Url("127.0.0.1", "/page.html?frame=localhost&path=/styled.html")), timeout.Token);
+        await reader.UntilAsync(_ => manager.GetFrameProcessIds(CrossSiteZoomed).Length == 1 && reader.Color(CrossSiteZoomed, 5, 5) == Green);
+        Assert.Equal(2, server.Count("localhost", "/style.css"));
+        // The frame document itself has no freshness: three loads, three requests.
+        Assert.Equal(3, server.Count("localhost", "/styled.html"));
+    }
+
     private static Process? TryGetProcess(int id)
     {
         try
@@ -236,6 +268,9 @@ public sealed class SiteIsolationTests
 
         public void Clear() => _requests.Clear();
 
+        /// <summary>The number of requests for a path at a host.</summary>
+        public int Count(string host, string path) => _requests.Count(r => r.Host == host && r.Path == path);
+
         private readonly HttpListener _listener = new();
         private readonly Task _loop;
         private readonly int _port;
@@ -298,6 +333,10 @@ public sealed class SiteIsolationTests
                       </script>
                       </body></html>
                       """
+                    : context.Request.Url.AbsolutePath == "/styled.html"
+                    ? """
+                      <!DOCTYPE html><html><head><link rel="stylesheet" href="/style.css"></head><body style="margin:0;height:200px"></body></html>
+                      """
                     : context.Request.Url.AbsolutePath == "/login.html"
                     ? """
                       <!DOCTYPE html><html><body style="margin:0"><style>input,button{position:absolute;left:0;margin:0;box-sizing:border-box;width:150px;height:20px}</style>
@@ -307,8 +346,16 @@ public sealed class SiteIsolationTests
                     : """
                       <!DOCTYPE html><html><body style="margin:0;height:200px;background:#00ff00" onclick="document.body.style.background = '#ff0000'"></body></html>
                       """;
+                var css = context.Request.Url.AbsolutePath == "/style.css";
+                if (css)
+                {
+                    // Fresh for ten minutes: a second load takes it from the HTTP cache of its partition (#1431).
+                    html = "body { background: #00ff00 }";
+                    context.Response.Headers["Cache-Control"] = "max-age=600";
+                }
+
                 var body = Encoding.UTF8.GetBytes(html);
-                context.Response.ContentType = "text/html; charset=utf-8";
+                context.Response.ContentType = css ? "text/css" : "text/html; charset=utf-8";
                 context.Response.ContentLength64 = body.Length;
                 try
                 {

@@ -42,10 +42,15 @@ internal static class CacheRules
         return request.TopLevelSite is null && request.FrameSite is null ? url : $"{request.TopLevelSite} {request.FrameSite} {url}";
     }
 
-    /// <summary>True if a response of <paramref name="url"/> stored for <paramref name="topLevelSite"/> belongs to <paramref name="site"/>.</summary>
+    /// <summary>
+    /// True if a response of <paramref name="url"/> stored for <paramref name="topLevelSite"/> belongs to <paramref name="site"/>,
+    /// whatever the scheme: clearing https://example.com clears http://example.com too.
+    /// </summary>
     public static bool OfSite(string site, Url url, string? topLevelSite) =>
-        string.Equals(PublicSuffixes.Site(url), site, StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(topLevelSite, site, StringComparison.OrdinalIgnoreCase);
+        string.Equals(WithoutScheme(PublicSuffixes.Site(url)), WithoutScheme(site), StringComparison.OrdinalIgnoreCase) ||
+        (topLevelSite is not null && string.Equals(WithoutScheme(topLevelSite), WithoutScheme(site), StringComparison.OrdinalIgnoreCase));
+
+    private static string WithoutScheme(string site) => site.IndexOf("://", StringComparison.Ordinal) is var at and >= 0 ? site[(at + 3)..] : site;
 
     public static HeaderList Copy(HeaderList source)
     {

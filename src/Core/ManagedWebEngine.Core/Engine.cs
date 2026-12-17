@@ -119,6 +119,10 @@ internal sealed class Engine : IAsyncDisposable
                     Services, _connection, _hsts, _storage, _broadcasts, _serviceWorkers, _httpAuth);
                 _debugHosts[create.Page] = created.Debugging;
                 created.Windows = _windows;
+                // A frame page out of process (#1431): its requests are cached in the partition of the page that embeds it.
+                created.EmbedderTopLevelSite = create.TopLevelUrl is { } topLevelUrl && Url.TryParse(topLevelUrl, null, out var embedder) && embedder is not null
+                    ? PublicSuffixes.Site(embedder)
+                    : null;
                 created.Window = _windows.Attach(created, create.Opener, create.OpenerRequest);
                 _dialogHosts[create.Page] = created.ScriptDialogs;
                 _networkLogs[create.Page] = created.Network;

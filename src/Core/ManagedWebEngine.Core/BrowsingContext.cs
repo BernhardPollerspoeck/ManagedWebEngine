@@ -587,6 +587,7 @@ internal sealed partial class BrowsingContext : IDisposable
         _loader.Revalidate = revalidate;
         // Every request of this navigation (document, style sheets, images) goes through the page's proxy of now.
         _loader.Proxy = _page.Proxy;
+        _loader.EmbedderTopLevelSite = _page.EmbedderTopLevelSite;
         var loading = new CancellationTokenSource();
         _loading = loading;
         _navigation = navigation;
