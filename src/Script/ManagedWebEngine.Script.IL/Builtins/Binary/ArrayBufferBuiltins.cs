@@ -21,7 +21,7 @@ internal sealed partial class Realm
         }
 
         var prototype = newTarget is null ? ArrayBufferPrototype : PrototypeFrom(newTarget, ArrayBufferPrototype);
-        if (byteLength > MaxBufferLength || maxByteLength > 9007199254740991)
+        if (byteLength > MaxBufferLength || maxByteLength > MaxBufferLength)
         {
             throw RangeError("Array buffer allocation failed");
         }

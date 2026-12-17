@@ -232,8 +232,11 @@ internal sealed class JsTypedArray(JsObject? prototype, ElementKind kind, JsArra
         return NumberToString(n) == key ? n : null;
     }
 
-    public bool IsValidIndex(double index) =>
-        !IsOutOfBounds && index == Math.Truncate(index) && !(index == 0 && double.IsNegative(index)) && index >= 0 && index < Length;
+    /// <summary>An integer index within the length (-0 counts as 0 here; as a property key "-0" is never valid, see <see cref="IsValidKey"/>).</summary>
+    public bool IsValidIndex(double index) => !IsOutOfBounds && index == Math.Truncate(index) && index >= 0 && index < Length;
+
+    /// <summary>IsValidIntegerIndex for a canonical numeric property key.</summary>
+    public bool IsValidKey(double index) => !(index == 0 && double.IsNegative(index)) && IsValidIndex(index);
 
     /// <summary>TypedArrayGetElement: undefined for an invalid index.</summary>
     public object GetElement(double index) =>
@@ -256,7 +259,7 @@ internal sealed class JsTypedArray(JsObject? prototype, ElementKind kind, JsArra
             return base.GetOwn(key);
         }
 
-        return IsValidIndex(index) ? new PropertySlot(GetElement(index), PropertyFlags.All) : null;
+        return IsValidKey(index) ? new PropertySlot(GetElement(index), PropertyFlags.All) : null;
     }
 
     public override IEnumerable<string> OwnKeys()
@@ -279,7 +282,7 @@ internal sealed class JsTypedArray(JsObject? prototype, ElementKind kind, JsArra
             return;
         }
 
-        if (!IsValidIndex(index) || slot.IsAccessor || slot.Flags != PropertyFlags.All)
+        if (!IsValidKey(index) || slot.IsAccessor || slot.Flags != PropertyFlags.All)
         {
             throw Operations.TypeError($"Cannot redefine property: {key}");
         }
@@ -287,7 +290,7 @@ internal sealed class JsTypedArray(JsObject? prototype, ElementKind kind, JsArra
         SetElement(index, slot.Value);
     }
 
-    public override bool DeleteOwn(string key) => CanonicalNumeric(key) is not { } index ? base.DeleteOwn(key) : !IsValidIndex(index);
+    public override bool DeleteOwn(string key) => CanonicalNumeric(key) is not { } index ? base.DeleteOwn(key) : !IsValidKey(index);
 }
 
 /// <summary>A DataView: a byte offset into an ArrayBuffer, of a fixed length or tracking a resizable buffer's length.</summary>

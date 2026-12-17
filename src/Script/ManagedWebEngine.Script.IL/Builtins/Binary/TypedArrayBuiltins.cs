@@ -93,11 +93,14 @@ internal sealed partial class Realm
             {
                 var source = ToObject(A(a, 0));
                 var length = LengthOf(source);
-                values = [];
-                for (var i = 0; i < length; i++)
+                var fromArrayLike = CreateFromConstructor(constructor, [length]);
+                for (var k = 0; k < length; k++)
                 {
-                    values.Add(Get(source, Iteration.Index(i)));
+                    var item = Get(source, Iteration.Index(k));
+                    Set(fromArrayLike, Iteration.Index(k), mapper is null ? item : mapper.Call(A(a, 2), [item, (double)k]), true);
                 }
+
+                return fromArrayLike;
             }
 
             var target = CreateFromConstructor(constructor, [(double)values.Count]);
@@ -326,7 +329,7 @@ internal sealed partial class Realm
             {
                 if (o.IsValidIndex(k) && StrictEquals(o.GetElement(k), A(a, 0)))
                 {
-                    return k;
+                    return k == 0 ? 0.0 : k;
                 }
             }
 
@@ -351,7 +354,7 @@ internal sealed partial class Realm
             {
                 if (o.IsValidIndex(k) && StrictEquals(o.GetElement(k), A(a, 0)))
                 {
-                    return k;
+                    return k == 0 ? 0.0 : k;
                 }
             }
 
@@ -794,12 +797,15 @@ internal sealed partial class Realm
                     }
                     else
                     {
+                        // An array-like: its length is checked by the allocation before any element is read.
                         var length = LengthOf(first);
-                        values = [];
+                        var fromArrayLike = AllocateTypedArray(kind, prototype, length);
                         for (var i = 0; i < length; i++)
                         {
-                            values.Add(Get(first, Iteration.Index(i)));
+                            fromArrayLike.SetElement(i, Get(first, Iteration.Index(i)));
                         }
+
+                        return fromArrayLike;
                     }
 
                     var result = AllocateTypedArray(kind, prototype, values.Count);

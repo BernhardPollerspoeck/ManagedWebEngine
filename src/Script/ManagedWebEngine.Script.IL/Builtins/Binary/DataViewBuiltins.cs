@@ -65,15 +65,16 @@ internal sealed partial class Realm
             t as JsDataView ?? throw TypeError($"Method DataView.prototype.{method} called on incompatible receiver {ToDisplay(t)}");
 
         Getter(p, "buffer", "buffer", t => ThisView(t, "buffer").Buffer);
+        // A detached or out-of-bounds view has byteLength and byteOffset 0 (the current spec, as test262 has it).
         Getter(p, "byteLength", "byteLength", t =>
         {
             var view = ThisView(t, "byteLength");
-            return view.IsOutOfBounds ? throw TypeError("Cannot perform DataView.prototype.byteLength on a detached or out-of-bounds view") : (double)view.ViewByteLength;
+            return view.IsOutOfBounds ? 0.0 : (double)view.ViewByteLength;
         });
         Getter(p, "byteOffset", "byteOffset", t =>
         {
             var view = ThisView(t, "byteOffset");
-            return view.IsOutOfBounds ? throw TypeError("Cannot perform DataView.prototype.byteOffset on a detached or out-of-bounds view") : (double)view.ByteOffset;
+            return view.IsOutOfBounds ? 0.0 : (double)view.ByteOffset;
         });
         p.DefineOwnKey(JsSymbol.ToStringTag, new PropertySlot("DataView", PropertyFlags.Configurable));
 

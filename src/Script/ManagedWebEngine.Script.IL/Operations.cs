@@ -407,7 +407,8 @@ internal static class Operations
     {
         if (o is JsTypedArray typed && key is string name && JsTypedArray.CanonicalNumeric(name) is { } index)
         {
-            typed.SetElement(index, value);
+            // The key "-0" is no valid index: the value is still converted, nothing is written.
+            typed.SetElement(index == 0 && double.IsNegative(index) ? double.NaN : index, value);
             return true;
         }
 
