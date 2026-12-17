@@ -148,7 +148,7 @@ public sealed class LanguageTests
     [Fact]
     public void UnsupportedSyntaxFailsWithAClearSyntaxError()
     {
-        foreach (var script in new[] { "class A {}", "function* g() {}", "async function f() {}", "var [a] = [1];", "/x/.test('x');" })
+        foreach (var script in new[] { "class A { *g() {} }", "function* g() {}", "async function f() {}", "var [a] = [1];", "/x/.test('x');" })
         {
             var result = _realm.Evaluate(new ScriptSource(script, "unsupported.js"));
             Assert.Equal(ScriptErrorKind.Syntax, result.Error?.Kind);

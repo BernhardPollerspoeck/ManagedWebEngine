@@ -1,0 +1,478 @@
+namespace ManagedWebEngine.Script.IL;
+
+/// <summary>A Private Name: one per <c>#x</c> a class body declares, made fresh each time the class is evaluated.</summary>
+internal sealed class PrivateName(string description)
+{
+    /// <summary>The name with its <c>#</c>, e.g. <c>#x</c>.</summary>
+    public string Description { get; } = description;
+
+    public override string ToString() => Description;
+}
+
+internal enum PrivateElementKind
+{
+    Field,
+    Method,
+    Accessor,
+}
+
+/// <summary>A PrivateElement: a private field's value, a private method, or a private accessor's getter and setter.</summary>
+internal sealed class PrivateElement(PrivateName name, PrivateElementKind kind)
+{
+    public PrivateName Name { get; } = name;
+
+    public PrivateElementKind Kind { get; } = kind;
+
+    public object Value = Undefined.Value;
+    public object Getter = Undefined.Value;
+    public object Setter = Undefined.Value;
+}
+
+/// <summary>A ClassFieldDefinition: the key (a property key or a <see cref="PrivateName"/>) and the initializer, if any.</summary>
+internal sealed record ClassField(object Key, JsFunction? Initializer, bool NamesAnonymousFunction);
+
+/// <summary>
+/// ClassDefinitionEvaluation at run time: the compiled class body calls it element by element, in source order (the
+/// constructor first, then methods, accessors and fields with their computed keys, then the static elements).
+/// </summary>
+internal sealed class ClassBuilder
+{
+    private readonly List<object> _staticElements = [];
+    private readonly List<PrivateElement> _staticPrivateMethods = [];
+    private readonly JsObject? _constructorParent;
+
+    public ClassBuilder(bool hasHeritage, object superclass)
+    {
+        var realm = Operations.CurrentRealm!;
+        JsObject? protoParent = realm.ObjectPrototype;
+        _constructorParent = realm.FunctionPrototype;
+        if (hasHeritage)
+        {
+            if (superclass is null)
+            {
+                protoParent = null;
+            }
+            else if (superclass is not JsFunction { IsConstructor: true } superFunction)
+            {
+                throw Operations.TypeError($"Class extends value {Describe(superclass)} is not a constructor or null");
+            }
+            else
+            {
+                var parent = Operations.Get(superFunction, "prototype");
+                if (parent is not (JsObject or null))
+                {
+                    throw Operations.TypeError($"Class extends value does not have valid prototype property {Describe(parent)}");
+                }
+
+                protoParent = parent as JsObject;
+                _constructorParent = superFunction;
+            }
+        }
+
+        Prototype = new JsObject(protoParent);
+    }
+
+    public JsObject Prototype { get; }
+
+    public ScriptFunctionObject Constructor { get; private set; } = null!;
+
+    private static string Describe(object value) => value switch
+    {
+        string s => s,
+        JsFunction => "[object Function]",
+        JsObject => "#<Object>",
+        _ => Operations.ToString(value),
+    };
+
+    /// <summary>The class's constructor function F: its prototype, [[HomeObject]], name and source text.</summary>
+    public void SetConstructor(object function, string name, string? source)
+    {
+        var constructor = (ScriptFunctionObject)function;
+        Constructor = constructor;
+        constructor.Prototype = _constructorParent;
+        constructor.HomeObject = Prototype;
+        constructor.SourceOverride = source;
+        constructor.DefineOwn("name", new PropertySlot(name, PropertyFlags.Configurable));
+        constructor.DefineOwn("prototype", new PropertySlot(Prototype, PropertyFlags.None));
+        Prototype.DefineOwn("constructor", new PropertySlot(constructor, PropertyFlags.Writable | PropertyFlags.Configurable));
+    }
+
+    /// <summary>A method, getter or setter with a property key (kind: 0 method, 1 getter, 2 setter).</summary>
+    public void DefineMethod(bool isStatic, object key, object function, int kind)
+    {
+        var target = isStatic ? (JsObject)Constructor : Prototype;
+        var name = Operations.ToPropertyKey(key);
+        var method = (ScriptFunctionObject)function;
+        method.HomeObject = target;
+        method.DefineOwn("name", new PropertySlot(kind switch { 1 => "get " + name, 2 => "set " + name, _ => name }, PropertyFlags.Configurable));
+        if (target.GetOwn(name) is { } existing && (existing.Flags & PropertyFlags.Configurable) == 0)
+        {
+            throw Operations.TypeError($"Cannot redefine property: {name}");
+        }
+
+        if (kind == 0)
+        {
+            target.DefineOwn(name, new PropertySlot(method, PropertyFlags.Writable | PropertyFlags.Configurable));
+            return;
+        }
+
+        var slot = target.GetOwn(name);
+        if (slot is null || !slot.IsAccessor)
+        {
+            slot = new PropertySlot(Undefined.Value, PropertyFlags.Configurable | PropertyFlags.Accessor);
+            target.DefineOwn(name, slot);
+        }
+
+        if (kind == 1)
+        {
+            slot.Getter = method;
+        }
+        else
+        {
+            slot.Setter = method;
+        }
+    }
+
+    /// <summary>A private method, getter or setter (kind: 0 method, 1 getter, 2 setter).</summary>
+    public void DefinePrivateMethod(bool isStatic, object privateName, object function, int kind)
+    {
+        var name = (PrivateName)privateName;
+        var method = (ScriptFunctionObject)function;
+        method.HomeObject = isStatic ? Constructor : Prototype;
+        method.DefineOwn("name", new PropertySlot(kind switch { 1 => "get " + name.Description, 2 => "set " + name.Description, _ => name.Description },
+            PropertyFlags.Configurable));
+        var list = isStatic ? _staticPrivateMethods : Constructor.PrivateMethods;
+        if (kind == 0)
+        {
+            list.Add(new PrivateElement(name, PrivateElementKind.Method) { Value = method });
+            return;
+        }
+
+        var element = list.FirstOrDefault(e => e.Name == name);
+        if (element is null)
+        {
+            element = new PrivateElement(name, PrivateElementKind.Accessor);
+            list.Add(element);
+        }
+
+        if (kind == 1)
+        {
+            element.Getter = method;
+        }
+        else
+        {
+            element.Setter = method;
+        }
+    }
+
+    /// <summary>A field: its key is evaluated now (ToPropertyKey for a computed key), its initializer runs per instance.</summary>
+    public void DefineField(bool isStatic, object key, object initializer, bool namesAnonymousFunction)
+    {
+        var fieldKey = key is PrivateName ? key : Operations.ToPropertyKey(key);
+        var function = initializer as ScriptFunctionObject;
+        if (function is not null)
+        {
+            function.HomeObject = isStatic ? Constructor : Prototype;
+        }
+
+        var field = new ClassField(fieldKey, function, namesAnonymousFunction);
+        if (isStatic)
+        {
+            _staticElements.Add(field);
+        }
+        else
+        {
+            Constructor.Fields.Add(field);
+        }
+    }
+
+    /// <summary>A static block: a method of the class, called with the class as this.</summary>
+    public void DefineStaticBlock(object function)
+    {
+        var block = (ScriptFunctionObject)function;
+        block.HomeObject = Constructor;
+        _staticElements.Add(block);
+    }
+
+    /// <summary>The static private methods, then the static fields and blocks in order; returns F.</summary>
+    public object Finish()
+    {
+        var constructor = Constructor;
+        foreach (var method in _staticPrivateMethods)
+        {
+            ClassRuntime.AddPrivateMethod(constructor, method, constructor);
+        }
+
+        foreach (var element in _staticElements)
+        {
+            if (element is ClassField field)
+            {
+                ClassRuntime.DefineField(constructor, field);
+            }
+            else
+            {
+                ((JsFunction)element).Call(constructor, []);
+            }
+        }
+
+        return constructor;
+    }
+}
+
+/// <summary>The helpers of classes, private names and <c>super</c> that the compiled code calls.</summary>
+internal static class ClassRuntime
+{
+    public static ClassBuilder BeginClass(bool hasHeritage, object superclass) => new(hasHeritage, superclass);
+
+    public static object NewPrivateName(string description) => new PrivateName(description);
+
+    /// <summary>InitializeInstanceElements: the private methods, then the fields of the class F, on a new instance.</summary>
+    public static void InitializeInstanceElements(JsObject instance, ScriptFunctionObject constructor)
+    {
+        foreach (var method in constructor.PrivateMethods)
+        {
+            AddPrivateMethod(instance, method, constructor);
+        }
+
+        foreach (var field in constructor.Fields)
+        {
+            DefineField(instance, field);
+        }
+    }
+
+    public static void AddPrivateMethod(JsObject target, PrivateElement method, ScriptFunctionObject constructor)
+    {
+        target.PrivateElements ??= [];
+        if (target.PrivateElements.ContainsKey(method.Name))
+        {
+            var className = Operations.Get(constructor, "name") as string;
+            throw Operations.TypeError($"Cannot initialize private methods of class {(string.IsNullOrEmpty(className) ? "anonymous" : className)} twice on the same object");
+        }
+
+        target.PrivateElements[method.Name] = method;
+    }
+
+    public static void DefineField(JsObject receiver, ClassField field)
+    {
+        var value = field.Initializer is { } initializer ? initializer.Call(receiver, []) : Undefined.Value;
+        if (field.NamesAnonymousFunction && value is ScriptFunctionObject function && function.GetOwn("name") is { Value: "" })
+        {
+            function.DefineOwn("name", new PropertySlot(field.Key.ToString()!, PropertyFlags.Configurable));
+        }
+
+        if (field.Key is PrivateName name)
+        {
+            receiver.PrivateElements ??= [];
+            if (receiver.PrivateElements.ContainsKey(name))
+            {
+                throw Operations.TypeError($"Cannot initialize {name.Description} twice on the same object");
+            }
+
+            receiver.PrivateElements[name] = new PrivateElement(name, PrivateElementKind.Field) { Value = value };
+            return;
+        }
+
+        var key = (string)field.Key;
+        if (receiver.GetOwn(key) is { } existing && (existing.Flags & PropertyFlags.Configurable) == 0)
+        {
+            throw Operations.TypeError($"Cannot redefine property: {key}");
+        }
+
+        if (receiver.GetOwn(key) is null && !receiver.Extensible)
+        {
+            throw Operations.TypeError($"Cannot define property {key}, object is not extensible");
+        }
+
+        receiver.DefineOwn(key, new PropertySlot(value, PropertyFlags.All));
+    }
+
+    private static PrivateElement? FindPrivate(object target, PrivateName name) =>
+        target is JsObject { PrivateElements: { } elements } && elements.TryGetValue(name, out var element) ? element : null;
+
+    public static object PrivateGet(object target, object privateName)
+    {
+        var name = (PrivateName)privateName;
+        var element = FindPrivate(target, name)
+            ?? throw Operations.TypeError($"Cannot read private member {name.Description} from an object whose class did not declare it");
+        return element.Kind switch
+        {
+            PrivateElementKind.Field or PrivateElementKind.Method => element.Value,
+            _ => element.Getter is JsFunction getter ? getter.Call(target, []) : throw Operations.TypeError($"'{name.Description}' was defined without a getter"),
+        };
+    }
+
+    public static object PrivateSet(object target, object privateName, object value)
+    {
+        var name = (PrivateName)privateName;
+        var element = FindPrivate(target, name)
+            ?? throw Operations.TypeError($"Cannot write private member {name.Description} to an object whose class did not declare it");
+        switch (element.Kind)
+        {
+            case PrivateElementKind.Field:
+                element.Value = value;
+                break;
+            case PrivateElementKind.Method:
+                throw Operations.TypeError($"Private method '{name.Description}' is not writable");
+            default:
+                if (element.Setter is not JsFunction setter)
+                {
+                    throw Operations.TypeError($"'{name.Description}' was defined without a setter");
+                }
+
+                setter.Call(target, [value]);
+                break;
+        }
+
+        return value;
+    }
+
+    /// <summary><c>#x in obj</c>.</summary>
+    public static object PrivateIn(object privateName, object target)
+    {
+        var name = (PrivateName)privateName;
+        if (target is not JsObject)
+        {
+            throw Operations.TypeError($"Cannot use 'in' operator to search for '{name.Description}' in {Operations.ToString(target)}");
+        }
+
+        return FindPrivate(target, name) is not null;
+    }
+
+    // ----- this, super and new.target -----
+
+    /// <summary>Reads the this binding of a derived constructor: before <c>super()</c> it is in its TDZ.</summary>
+    public static object CheckThis(object value) =>
+        value is Hole ? throw Operations.ReferenceError("Must call super constructor in derived class before accessing 'this' or returning from derived constructor") : value;
+
+    private static JsObject? HomeOf(object callee) => (callee as ScriptFunctionObject)?.HomeObject;
+
+    /// <summary><c>super[key]</c> with <paramref name="thisValue"/> as the receiver.</summary>
+    public static object SuperGet(object callee, object thisValue, object key)
+    {
+        var home = HomeOf(callee) ?? throw Operations.SyntaxError("'super' keyword unexpected here");
+        var name = Operations.ToPropertyKey(key);
+        var slot = Operations.Find(home.Prototype, name);
+        if (slot is null)
+        {
+            return Undefined.Value;
+        }
+
+        return slot.IsAccessor ? slot.Getter is JsFunction getter ? getter.Call(thisValue, []) : Undefined.Value : slot.Value;
+    }
+
+    /// <summary><c>super[key] = value</c>: OrdinarySet on the home object's prototype with this as the receiver.</summary>
+    public static object SuperSet(object callee, object thisValue, object key, object value, bool strict)
+    {
+        var home = HomeOf(callee) ?? throw Operations.SyntaxError("'super' keyword unexpected here");
+        var name = Operations.ToPropertyKey(key);
+        var slot = Operations.Find(home.Prototype, name);
+        bool done;
+        if (slot is { IsAccessor: true })
+        {
+            done = slot.Setter is JsFunction setter && setter.Call(thisValue, [value]) is var _;
+        }
+        else if (slot is not null && (slot.Flags & PropertyFlags.Writable) == 0)
+        {
+            done = false;
+        }
+        else if (thisValue is not JsObject receiver)
+        {
+            done = false;
+        }
+        else if (receiver.GetOwn(name) is { } own)
+        {
+            done = !own.IsAccessor && (own.Flags & PropertyFlags.Writable) != 0;
+            if (done)
+            {
+                receiver.DefineOwn(name, new PropertySlot(value, own.Flags));
+            }
+        }
+        else
+        {
+            done = receiver.Extensible;
+            if (done)
+            {
+                receiver.DefineOwn(name, new PropertySlot(value, PropertyFlags.All));
+            }
+        }
+
+        if (!done && strict)
+        {
+            throw Operations.TypeError($"Cannot assign to read only property '{name}' of object");
+        }
+
+        return value;
+    }
+
+    /// <summary><c>super.m(...)</c>: the method of the home object's prototype, called with this.</summary>
+    public static object SuperCallMember(object callee, object thisValue, object key, object[] arguments, string description)
+    {
+        var function = SuperGet(callee, thisValue, key);
+        return function is JsFunction f ? f.Call(thisValue, arguments) : throw Operations.TypeError($"(intermediate value).{description} is not a function");
+    }
+
+    /// <summary><c>super(...)</c>: constructs the parent class with the new.target of the derived constructor.</summary>
+    public static object SuperConstruct(object callee, object newTarget, object[] arguments)
+    {
+        var active = (ScriptFunctionObject)callee;
+        if (active.Prototype is not JsFunction { IsConstructor: true } parent)
+        {
+            var parentName = active.Prototype is null ? "null" : Operations.ToString(Operations.Get(active.Prototype, "name"));
+            throw Operations.TypeError($"Super constructor {parentName} of anonymous class is not a constructor");
+        }
+
+        return parent.Construct(arguments, (JsFunction)newTarget);
+    }
+
+    /// <summary>Binds this after <c>super(...)</c> and initializes the fields of the derived class on it.</summary>
+    public static object BindThis(object current, object result, object callee)
+    {
+        if (current is not Hole)
+        {
+            throw Operations.ReferenceError("Super constructor may only be called once");
+        }
+
+        InitializeInstanceElements((JsObject)result, (ScriptFunctionObject)callee);
+        return result;
+    }
+
+    /// <summary>The end of a derived constructor: an object it returns, else its this binding (which must be bound).</summary>
+    public static object DerivedResult(object returned, object thisValue)
+    {
+        if (returned is JsObject)
+        {
+            return returned;
+        }
+
+        if (returned is not Undefined)
+        {
+            throw Operations.TypeError("Derived constructors may only return object or undefined");
+        }
+
+        return CheckThis(thisValue);
+    }
+
+    /// <summary>The default constructor of a derived class: <c>constructor(...args) { super(...args); }</c>.</summary>
+    public static object DefaultDerivedConstructor(ScriptFunctionObject? callee, object thisValue, object[] arguments, object newTarget)
+    {
+        var result = SuperConstruct(callee!, newTarget, arguments);
+        InitializeInstanceElements((JsObject)result, callee!);
+        return result;
+    }
+
+    public static object DefaultBaseConstructor(ScriptFunctionObject? callee, object thisValue, object[] arguments, object newTarget) => Undefined.Value;
+
+    /// <summary>Sets [[HomeObject]] of an object literal's method; returns the method.</summary>
+    public static object WithHome(object function, JsObject home)
+    {
+        ((ScriptFunctionObject)function).HomeObject = home;
+        return function;
+    }
+
+    /// <summary>Sets the source text of a method (its definition with the key); returns the method.</summary>
+    public static object WithSource(object function, string source)
+    {
+        ((ScriptFunctionObject)function).SourceOverride = source;
+        return function;
+    }
+}

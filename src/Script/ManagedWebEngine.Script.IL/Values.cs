@@ -58,6 +58,9 @@ internal class JsObject(JsObject? prototype)
     /// <summary>An error object's [[ErrorData]], a boxed primitive's value.</summary>
     public object? Internal;
 
+    /// <summary>[[PrivateElements]]: the private fields, methods and accessors of the classes that initialized this object.</summary>
+    public Dictionary<PrivateName, PrivateElement>? PrivateElements;
+
     public virtual PropertySlot? GetOwn(string key) => Properties.TryGetValue(key, out var slot) ? slot : null;
 
     public virtual IEnumerable<string> OwnKeys()

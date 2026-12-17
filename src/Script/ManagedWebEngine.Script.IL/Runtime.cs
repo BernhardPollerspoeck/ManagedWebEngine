@@ -211,7 +211,7 @@ internal static class Runtime
         }
 
         result.DefineOwn("length", new PropertySlot((double)arguments.Length, PropertyFlags.Writable | PropertyFlags.Configurable));
-        if (callee.Template.Node.Strict)
+        if (callee.Template.Strict)
         {
             var thrower = realm.ThrowTypeError;
             result.DefineOwn("callee", new PropertySlot(Undefined.Value, PropertyFlags.Accessor) { Getter = thrower, Setter = thrower });

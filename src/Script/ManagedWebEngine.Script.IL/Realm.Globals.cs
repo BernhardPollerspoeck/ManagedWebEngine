@@ -385,7 +385,9 @@ internal sealed partial class Realm
         Method(f, "call", 1, (t, a) => t is JsFunction fn ? fn.Call(A(a, 0), a.Length > 1 ? a[1..] : []) : throw TypeError("Function.prototype.call called on non-function"));
         Method(f, "apply", 2, (t, a) => t is JsFunction fn ? fn.Call(A(a, 0), ListFromArrayLike(A(a, 1))) : throw TypeError("Function.prototype.apply was called on non-function"));
         Method(f, "bind", 1, (t, a) => t is JsFunction fn ? new BoundFunction(fn, A(a, 0), a.Length > 1 ? a[1..] : []) : throw TypeError("Bind must be called on a function"));
-        Method(f, "toString", 0, (t, _) => t is JsFunction fn
+        Method(f, "toString", 0, (t, _) => t is ScriptFunctionObject { SourceText: { } text }
+            ? text
+            : t is JsFunction fn
             ? $"function {(Get(fn, "name") as string) ?? string.Empty}() {{ [native code] }}"
             : throw TypeError("Function.prototype.toString requires that 'this' be a Function"));
     }
@@ -777,6 +779,11 @@ internal sealed partial class Realm
                 error.SetHidden("message", Operations.ToString(message));
             }
 
+            // As V8: an own stack, its first line the error's name and message at construction (a subclass's prototype
+            // chain included); the engine has no stack frames yet, so one anonymous frame follows.
+            var name = Get(error, "name") is var n && n is Undefined ? "Error" : Operations.ToString(n);
+            var text = Get(error, "message") is var m && m is Undefined ? string.Empty : Operations.ToString(m);
+            error.SetHidden("stack", (name.Length == 0 ? text : text.Length == 0 ? name : name + ": " + text) + "\n    at <anonymous>");
             return error;
         }
 
