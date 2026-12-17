@@ -33,8 +33,11 @@ public sealed class PerformanceMetricsTests
         await session.ClickAsync(20, 20, 1000);
         var after = await MetricsAsync(session, 2);
 
-        var task = Assert.Single(after.LongTasks, t => t.Id > before.LongTasks.Select(b => b.Id).DefaultIfEmpty().Max());
-        Assert.Equal(LongTaskKind.Script, task.Kind);
+        // The handler's work is one long task, the only new one that ran script. On a loaded machine another task of the page
+        // without script (the metrics request, the press) can take more than 50 ms of wall time too, and then counts as long.
+        var added = after.LongTasks.Where(t => t.Id > before.LongTasks.Select(b => b.Id).DefaultIfEmpty().Max()).ToList();
+        var task = Assert.Single(added, t => t.Kind == LongTaskKind.Script);
+        Assert.All(added.Where(t => t != task), t => Assert.Equal("", t.Source));
         Assert.Equal(server.Url("/app.js"), task.Source);
         Assert.InRange(task.DurationMs, 195, 5000);
         Assert.InRange(task.StartMs, before.Counters.TimestampMs, after.Counters.TimestampMs);
