@@ -45,7 +45,7 @@ public sealed class ClipboardTests
     [Fact]
     public async Task A_canceled_cut_deletes_nothing_and_a_plain_cut_in_a_field_copies_and_deletes()
     {
-        await using var session = await Session.OpenAsync(Style + "<input id=f value=abc><script>"
+        await using var session = await Session.OpenAsync(Style + "<input id=f value=abc><script>const f=document.getElementById('f');"
             + "f.addEventListener('cut',e=>{if(window.cancel)e.preventDefault();});f.focus();f.select();</script>", scripts: true);
 
         await session.SendAsync(new EvaluateScript(Id, 1, "window.cancel=true", true, false, null));
@@ -66,7 +66,7 @@ public sealed class ClipboardTests
     [Fact]
     public async Task A_paste_handler_reads_text_html_and_files_and_a_canceled_paste_inserts_nothing()
     {
-        await using var session = await Session.OpenAsync(Style + "<div id=e contenteditable>ab</div><script>"
+        await using var session = await Session.OpenAsync(Style + "<div id=e contenteditable>ab</div><script>const e=document.getElementById('e');"
             + "e.addEventListener('paste',ev=>{const d=ev.clipboardData;const f=d.files[0];"
             + "console.log(['paste',d.types.join(','),d.getData('text'),d.getData('text/html'),d.items.length,d.items[2].kind,d.items[2].getAsFile()===f,f.name,f.type,f.size,f instanceof File].join('|'));"
             + "d.setData('text/plain','changed');if(window.cancel)ev.preventDefault();});"
@@ -90,7 +90,7 @@ public sealed class ClipboardTests
     [Fact]
     public async Task Pasted_html_arrives_without_scripts_event_handlers_javascript_links_and_embedded_content()
     {
-        await using var session = await Session.OpenAsync(Style + "<div id=e contenteditable></div><script>"
+        await using var session = await Session.OpenAsync(Style + "<div id=e contenteditable style=\"height:40px\"></div><script>const e=document.getElementById('e');"
             + "e.addEventListener('input',v=>console.log(['input',e.innerHTML].join('|')));e.focus();</script>", scripts: true);
 
         await session.ClickAsync(10, 10, 0);
@@ -113,21 +113,23 @@ public sealed class ClipboardTests
             ["https://site.test/"] = Style + "<body style='height:200px'><iframe src='https://other.test/frame' style='width:50px;height:50px'></iframe><script>"
                 + "const log=(...a)=>console.log(a.join('|'));const name=(p)=>p.then(()=>'resolved',e=>e.name);"
                 + "(async()=>{log('write-without',await name(navigator.clipboard.writeText('w')));log('read-without',await name(navigator.clipboard.readText()));})();"
-                + "document.body.onclick=async()=>{frames[0].postMessage('go','*');await navigator.clipboard.writeText('written');"
+                + "document.body.onclick=()=>{navigator.clipboard.writeText('written');frames[0].postMessage('go','*');setTimeout(async()=>{"
                 + "const items=await navigator.clipboard.read();log('types',items[0].types.join(','));"
-                + "log('html',await (await items[0].getType('text/html')).text());log('refused',await name(navigator.clipboard.readText()));};"
+                + "const hb=await items[0].getType('text/html');log('html',await hb.text());log('refused',await name(navigator.clipboard.readText()));},0);};"
                 + "</script></body>",
             ["https://other.test/frame"] = "<script>onmessage=async()=>{let r;try{await navigator.clipboard.writeText('x');r='resolved';}catch(e){r=e.name;}"
                 + "console.log('frame|'+r);};</script>",
         });
         await using var session = await Session.OpenAsync(string.Empty, http: pages, url: "https://site.test/", scripts: true);
 
-        var start = Lines(await session.SyncAsync());
+        // The page's first calls ran while it loaded, without activation.
+        await session.SyncAsync();
+        var start = Lines([.. session.Received]);
         Assert.Contains("write-without|NotAllowedError", start);
         Assert.Contains("read-without|NotAllowedError", start);
 
         await session.ClickAsync(300, 150, 0);
-        var messages = await session.SyncAsync();
+        var messages = await ReadUntilAsync(session, m => m is ClipboardReadRequested);
         Assert.Equal(new CopyToClipboard(Id, "written"), messages.OfType<CopyToClipboard>().Single());
         var read = messages.OfType<ClipboardReadRequested>().Single();
         Assert.Equal("https://site.test", read.Origin);
@@ -135,11 +137,12 @@ public sealed class ClipboardTests
 
         var second = await ReadUntilAsync(session, m => m is ClipboardReadRequested);
         await session.SendAsync(new ClipboardReadAnswered(Id, second.OfType<ClipboardReadRequested>().Single().RequestId, false));
-        var log = Lines(await ReadUntilAsync(session, m => m is ConsoleMessage { Text: var t } && t.StartsWith("refused", StringComparison.Ordinal)));
-        Assert.Contains("types|text/plain,text/html", [.. Lines(second), .. log]);
-        Assert.Contains("html|<b>t</b>", [.. Lines(second), .. log]);
+        await ReadUntilAsync(session, m => m is ConsoleMessage { Text: var t } && t.StartsWith("refused", StringComparison.Ordinal));
+        var log = Lines([.. session.Received]);
+        Assert.Contains("types|text/plain,text/html", log);
+        Assert.Contains("html|<b>t</b>", log);
         Assert.Contains("refused|NotAllowedError", log);
-        Assert.Contains("frame|NotAllowedError", [.. Lines(messages), .. Lines(second), .. log]);
+        Assert.Contains("frame|NotAllowedError", log);
     }
 
     private static ValueTask Ctrl(Session session, string key) =>
