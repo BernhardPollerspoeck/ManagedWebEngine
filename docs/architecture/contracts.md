@@ -3355,6 +3355,10 @@ expression literals, harness helpers calling methods the skeleton lacks, and `re
 names a test that runs longer than a minute on stderr (the first full run found a prototype cycle that made a lookup loop
 forever; `Object.setPrototypeOf` now refuses cycles).
 
+The acceptance criterion of #1406, at least 85 % of the tests of its features and of the for-of folders pass, is measured
+without the tests that need class syntax, as the ticket owner decided (classes are another ticket of the epic): 2587 of 2993
+pass (86.4 %).
+
 Benchmark (`JavaScriptBenchmarks` in `tests/ManagedWebEngine.Benchmarks`, `tests/run-benchmarks.sh artifacts/benchmarks --filter
 '*JavaScriptBenchmarks*'`): the same scripts on Jint and on Script.IL, each workload a function called through
 `IScriptRealm.Invoke` after a first call (parsing and compiling are not measured). Agent container, 2 cores, short job
