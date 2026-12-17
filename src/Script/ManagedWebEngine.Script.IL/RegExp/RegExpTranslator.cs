@@ -459,6 +459,17 @@ internal sealed class RegExpTranslator
             return BackReference(indices);
         }
 
+        if (_sets)
+        {
+            _pos--;
+            if (PropertyOfStrings() is { } strings)
+            {
+                return EmitClass((new CodePointSet(), strings, false));
+            }
+
+            _pos++;
+        }
+
         if (ClassEscape() is { } set)
         {
             return EmitSet(set, negated: false, inClass: false);
@@ -793,6 +804,11 @@ internal sealed class RegExpTranslator
             return (set, strings);
         }
 
+        if (PropertyOfStrings() is { } propertyStrings)
+        {
+            return (new CodePointSet(), propertyStrings);
+        }
+
         if (Peek() == '\\' && _pos + 1 < _source.Length)
         {
             _pos++;
@@ -855,6 +871,24 @@ internal sealed class RegExpTranslator
         return builder.ToString();
     }
 
+    /// <summary>\p{..} of a property of strings (v flag only) at the current backslash, its strings; null otherwise.</summary>
+    private HashSet<string>? PropertyOfStrings()
+    {
+        if (!_sets || Peek() != '\\' || Peek(1) != 'p' || Peek(2) != '{')
+        {
+            return null;
+        }
+
+        var close = _source.IndexOf('}', _pos);
+        if (CodePointSet.PropertyStrings(_source[(_pos + 3)..close]) is not { } strings)
+        {
+            return null;
+        }
+
+        _pos = close + 1;
+        return strings;
+    }
+
     // ----- Output -----
 
     /// <summary>
@@ -868,12 +902,19 @@ internal sealed class RegExpTranslator
         if (!_unicode)
         {
             var bmp = set.Clip(0, 0xFFFF);
+            if (_ignoreCase)
+            {
+                // Canonicalize without u (22.2.2.7.3) through own case classes; .NET's own case folding would join more.
+                bmp = CaseClosure(bmp);
+            }
+
             if (bmp.IsEmpty)
             {
                 return negated ? AnyCodeUnit : "(?!)";
             }
 
-            return (negated ? "[^" : "[") + RangesText(bmp.Ranges) + "]";
+            var text = (negated ? "[^" : "[") + RangesText(bmp.Ranges) + "]";
+            return _ignoreCase ? "(?-i:" + text + ")" : text;
         }
 
         if (negated)
@@ -911,6 +952,55 @@ internal sealed class RegExpTranslator
             1 when parts[0][0] == '[' && parts[0][^1] == ']' => parts[0],
             _ => "(?:" + string.Join('|', parts) + ")",
         };
+    }
+
+    private static int[]? s_canonical;
+    private static Dictionary<int, List<int>>? s_caseClasses;
+
+    /// <summary>
+    /// The set with every code unit that has the same Canonicalize value without u (22.2.2.7.3): the simple uppercase,
+    /// unless that leaves a non-ASCII code unit for an ASCII one.
+    /// </summary>
+    private static CodePointSet CaseClosure(CodePointSet set)
+    {
+        if (s_caseClasses is null)
+        {
+            var canonical = new int[0x10000];
+            var classes = new Dictionary<int, List<int>>();
+            for (var c = 0; c <= 0xFFFF; c++)
+            {
+                var upper = char.ToUpperInvariant((char)c);
+                canonical[c] = c >= 128 && upper < 128 ? c : upper;
+                if (!classes.TryGetValue(canonical[c], out var members))
+                {
+                    classes[canonical[c]] = members = [];
+                }
+
+                members.Add(c);
+            }
+
+            s_canonical = canonical;
+            s_caseClasses = classes;
+        }
+
+        var result = new CodePointSet();
+        var added = new List<(int Low, int High)>(set.Ranges);
+        foreach (var (low, high) in set.Ranges)
+        {
+            for (var c = low; c <= high; c++)
+            {
+                foreach (var member in s_caseClasses[s_canonical![c]])
+                {
+                    if (member < low || member > high)
+                    {
+                        added.Add((member, member));
+                    }
+                }
+            }
+        }
+
+        result.Ranges.AddRange(added);
+        return new CodePointSet(result.Ranges);
     }
 
     /// <summary>The surrogate pairs of an astral range, by high surrogate: partial blocks at the ends, full ones between.</summary>
@@ -975,6 +1065,11 @@ internal sealed class RegExpTranslator
     /// <summary>A literal code point; with u or v an astral one is its surrogate pair and a lone surrogate never half of a pair.</summary>
     private string Literal(int codePoint)
     {
+        if (_ignoreCase && !_unicode)
+        {
+            return EmitSet(CodePointSet.Of((codePoint, codePoint)), negated: false, inClass: false);
+        }
+
         if (codePoint > 0xFFFF)
         {
             var (high, low) = Split(codePoint);

@@ -178,7 +178,7 @@ internal sealed partial class Realm
             if (Operations.ToString(Get(match, "0")).Length == 0)
             {
                 var thisIndex = ToLength(Get(o.Matcher, "lastIndex"));
-                Set(o.Matcher, "lastIndex", (double)AdvanceStringIndex(o.Text, thisIndex, o.FullUnicode), true);
+                Set(o.Matcher, "lastIndex", AdvanceStringIndex(o.Text, thisIndex, o.FullUnicode), true);
             }
 
             return IterResult(match, false);
@@ -352,14 +352,14 @@ internal sealed partial class Realm
         return builder.ToString();
     }
 
-    private static int AdvanceStringIndex(string s, double index, bool unicode)
+    private static double AdvanceStringIndex(string s, double index, bool unicode)
     {
-        var i = (int)Math.Min(index, int.MaxValue - 2);
-        if (!unicode || i + 1 >= s.Length)
+        if (!unicode || index + 1 >= s.Length)
         {
-            return i + 1;
+            return index + 1;
         }
 
+        var i = (int)index;
         return char.IsHighSurrogate(s[i]) && char.IsLowSurrogate(s[i + 1]) ? i + 2 : i + 1;
     }
 
@@ -529,7 +529,7 @@ internal sealed partial class Realm
             if (matched.Length == 0)
             {
                 var thisIndex = ToLength(Get(rx, "lastIndex"));
-                Set(rx, "lastIndex", (double)AdvanceStringIndex(s, thisIndex, fullUnicode), true);
+                Set(rx, "lastIndex", AdvanceStringIndex(s, thisIndex, fullUnicode), true);
             }
         }
     }
@@ -587,7 +587,7 @@ internal sealed partial class Realm
             if (Operations.ToString(Get(result, "0")).Length == 0)
             {
                 var thisIndex = ToLength(Get(rx, "lastIndex"));
-                Set(rx, "lastIndex", (double)AdvanceStringIndex(s, thisIndex, fullUnicode), true);
+                Set(rx, "lastIndex", AdvanceStringIndex(s, thisIndex, fullUnicode), true);
             }
         }
 
@@ -793,7 +793,7 @@ internal sealed partial class Realm
                 z = e == p ? null : MatchResult(search, match, s, false);
                 if (z is null)
                 {
-                    q = AdvanceStringIndex(s, q, unicodeMatching);
+                    q = (int)AdvanceStringIndex(s, q, unicodeMatching);
                     continue;
                 }
             }
@@ -803,14 +803,14 @@ internal sealed partial class Realm
                 z = RegExpExec(splitter, s);
                 if (z is null)
                 {
-                    q = AdvanceStringIndex(s, q, unicodeMatching);
+                    q = (int)AdvanceStringIndex(s, q, unicodeMatching);
                     continue;
                 }
 
                 e = (int)Math.Min(ToLength(Get(splitter, "lastIndex")), size);
                 if (e == p)
                 {
-                    q = AdvanceStringIndex(s, q, unicodeMatching);
+                    q = (int)AdvanceStringIndex(s, q, unicodeMatching);
                     continue;
                 }
             }

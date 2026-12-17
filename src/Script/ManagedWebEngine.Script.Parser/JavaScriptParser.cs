@@ -42,7 +42,8 @@ public static class JavaScriptParser
     public static string? ValidateRegExp(string pattern, bool unicode, bool unicodeSets)
     {
         ArgumentNullException.ThrowIfNull(pattern);
-        return RegExpValidator.Validate(pattern, unicode, unicodeSets);
+        var backslashes = pattern.Length - pattern.TrimEnd('\\').Length;
+        return backslashes % 2 == 1 ? "\\ at end of pattern" : RegExpValidator.Validate(pattern, unicode, unicodeSets);
     }
 
     private static ParseResult Parse(string source, bool module, ParserOptions options)

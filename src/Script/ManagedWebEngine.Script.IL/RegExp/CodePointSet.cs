@@ -132,6 +132,29 @@ internal sealed class CodePointSet
                     return Of((0, 0x7F));
                 case "Assigned":
                     return CategorySet("Cn")!.Complement();
+                case "ASCII_Hex_Digit" or "AHex":
+                    return Of(('0', '9'), ('A', 'F'), ('a', 'f'));
+                case "Hex_Digit" or "Hex":
+                    return Of(('0', '9'), ('A', 'F'), ('a', 'f'), (0xFF10, 0xFF19), (0xFF21, 0xFF26), (0xFF41, 0xFF46));
+                case "White_Space" or "space":
+                    return Of((0x09, 0x0D), (0x20, 0x20), (0x85, 0x85), (0xA0, 0xA0), (0x1680, 0x1680), (0x2000, 0x200A), (0x2028, 0x2029),
+                        (0x202F, 0x202F), (0x205F, 0x205F), (0x3000, 0x3000));
+                case "Pattern_White_Space" or "Pat_WS":
+                    return Of((0x09, 0x0D), (0x20, 0x20), (0x85, 0x85), (0x200E, 0x200F), (0x2028, 0x2029));
+                case "Join_Control" or "Join_C":
+                    return Of((0x200C, 0x200D));
+                case "Bidi_Control" or "Bidi_C":
+                    return Of((0x061C, 0x061C), (0x200E, 0x200F), (0x202A, 0x202E), (0x2066, 0x2069));
+                case "Regional_Indicator" or "RI":
+                    return Of((0x1F1E6, 0x1F1FF));
+                case "Noncharacter_Code_Point" or "NChar":
+                    var nonCharacters = Of((0xFDD0, 0xFDEF));
+                    for (var plane = 0; plane <= 0x10; plane++)
+                    {
+                        nonCharacters.Add((plane << 16) | 0xFFFE, (plane << 16) | 0xFFFF);
+                    }
+
+                    return nonCharacters;
             }
 
             return CategorySet(name);
@@ -139,6 +162,11 @@ internal sealed class CodePointSet
 
         return name is "General_Category" or "gc" ? CategorySet(value) : null;
     }
+
+    /// <summary>The strings of a property of strings the translator knows (with the v flag): Emoji_Keycap_Sequence.</summary>
+    public static HashSet<string>? PropertyStrings(string name) => name == "Emoji_Keycap_Sequence"
+        ? new HashSet<string>("#*0123456789".Select(c => c + "\uFE0F\u20E3"), StringComparer.Ordinal)
+        : null;
 
     private static readonly Dictionary<string, UnicodeCategory[]> CategoryNames = BuildCategoryNames();
 
