@@ -170,15 +170,15 @@ internal static class Runtime
 
     public static JsObject CreateObject() => new(R.ObjectPrototype);
 
-    public static void DefineData(JsObject target, string key, object value) => target.DefineOwn(key, new PropertySlot(value, PropertyFlags.All));
+    public static void DefineData(JsObject target, object key, object value) => target.DefineOwnKey(key, new PropertySlot(value, PropertyFlags.All));
 
-    public static void DefineAccessor(JsObject target, string key, object function, bool getter)
+    public static void DefineAccessor(JsObject target, object key, object function, bool getter)
     {
-        var slot = target.GetOwn(key);
+        var slot = target.GetOwnKey(key);
         if (slot is null || !slot.IsAccessor)
         {
             slot = new PropertySlot(Undefined.Value, PropertyFlags.Enumerable | PropertyFlags.Configurable | PropertyFlags.Accessor);
-            target.DefineOwn(key, slot);
+            target.DefineOwnKey(key, slot);
         }
 
         if (getter)
@@ -211,6 +211,7 @@ internal static class Runtime
         }
 
         result.DefineOwn("length", new PropertySlot((double)arguments.Length, PropertyFlags.Writable | PropertyFlags.Configurable));
+        result.DefineOwnKey(JsSymbol.Iterator, new PropertySlot(realm.ArrayValues, PropertyFlags.Writable | PropertyFlags.Configurable));
         if (callee.Template.Node.Strict)
         {
             var thrower = realm.ThrowTypeError;

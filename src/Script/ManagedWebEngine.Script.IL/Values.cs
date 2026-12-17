@@ -2,7 +2,8 @@ namespace ManagedWebEngine.Script.IL;
 
 /// <summary>
 /// The value representation: a JS value is a boxed CLR <see cref="object"/>: <see cref="double"/> (number),
-/// <see cref="string"/>, <see cref="bool"/>, <see cref="Undefined.Value"/>, <c>null</c> (JS null) or a <see cref="JsObject"/>.
+/// <see cref="string"/>, <see cref="bool"/>, <see cref="Undefined.Value"/>, <c>null</c> (JS null), a <see cref="JsSymbol"/> or a
+/// <see cref="JsObject"/>. A property key is a <see cref="string"/> or a <see cref="JsSymbol"/>.
 /// </summary>
 internal sealed class Undefined
 {
@@ -13,6 +14,33 @@ internal sealed class Undefined
     }
 
     public override string ToString() => "undefined";
+}
+
+/// <summary>A Symbol value: identity is the reference; the well-known symbols are shared by every realm.</summary>
+internal sealed class JsSymbol(object description)
+{
+    public static readonly JsSymbol AsyncIterator = new("Symbol.asyncIterator");
+    public static readonly JsSymbol HasInstance = new("Symbol.hasInstance");
+    public static readonly JsSymbol IsConcatSpreadable = new("Symbol.isConcatSpreadable");
+    public static readonly JsSymbol Iterator = new("Symbol.iterator");
+    public static readonly JsSymbol Match = new("Symbol.match");
+    public static readonly JsSymbol MatchAll = new("Symbol.matchAll");
+    public static readonly JsSymbol Replace = new("Symbol.replace");
+    public static readonly JsSymbol Search = new("Symbol.search");
+    public static readonly JsSymbol Species = new("Symbol.species");
+    public static readonly JsSymbol Split = new("Symbol.split");
+    public static readonly JsSymbol ToPrimitive = new("Symbol.toPrimitive");
+    public static readonly JsSymbol ToStringTag = new("Symbol.toStringTag");
+    public static readonly JsSymbol Unscopables = new("Symbol.unscopables");
+
+    public static readonly JsSymbol[] WellKnown =
+        [AsyncIterator, HasInstance, IsConcatSpreadable, Iterator, Match, MatchAll, Replace, Search, Species, Split, ToPrimitive, ToStringTag, Unscopables];
+
+    /// <summary>The [[Description]]: a string or <see cref="Undefined.Value"/>.</summary>
+    public object Description { get; } = description;
+
+    /// <summary>SymbolDescriptiveString.</summary>
+    public override string ToString() => "Symbol(" + (Description as string ?? string.Empty) + ")";
 }
 
 /// <summary>The value of a let/const/class binding before its declaration ran (the temporal dead zone).</summary>
@@ -50,6 +78,9 @@ internal sealed class PropertySlot(object value, PropertyFlags flags)
 internal class JsObject(JsObject? prototype)
 {
     public readonly OrderedDictionary<string, PropertySlot> Properties = new(StringComparer.Ordinal);
+
+    /// <summary>The symbol-keyed own properties: after every string key in OrdinaryOwnPropertyKeys, in insertion order.</summary>
+    public readonly OrderedDictionary<JsSymbol, PropertySlot> SymbolProperties = new();
     public JsObject? Prototype = prototype;
     public bool Extensible = true;
 
@@ -89,6 +120,46 @@ internal class JsObject(JsObject? prototype)
         Properties.Remove(key);
         return true;
     }
+
+    /// <summary>[[GetOwnProperty]] for a string or symbol key.</summary>
+    public PropertySlot? GetOwnKey(object key) =>
+        key is JsSymbol symbol ? SymbolProperties.TryGetValue(symbol, out var slot) ? slot : null : GetOwn((string)key);
+
+    public void DefineOwnKey(object key, PropertySlot slot)
+    {
+        if (key is JsSymbol symbol)
+        {
+            SymbolProperties[symbol] = slot;
+        }
+        else
+        {
+            DefineOwn((string)key, slot);
+        }
+    }
+
+    public bool DeleteOwnKey(object key)
+    {
+        if (key is not JsSymbol symbol)
+        {
+            return DeleteOwn((string)key);
+        }
+
+        if (!SymbolProperties.TryGetValue(symbol, out var slot))
+        {
+            return true;
+        }
+
+        if ((slot.Flags & PropertyFlags.Configurable) == 0)
+        {
+            return false;
+        }
+
+        SymbolProperties.Remove(symbol);
+        return true;
+    }
+
+    /// <summary>OrdinaryOwnPropertyKeys: integer indices ascending, strings in creation order, then symbols in creation order.</summary>
+    public IEnumerable<object> OwnPropertyKeys() => OwnKeys().Cast<object>().Concat(SymbolProperties.Keys);
 
     public void SetHidden(string key, object value) => DefineOwn(key, new PropertySlot(value, PropertyFlags.Writable | PropertyFlags.Configurable));
 }
@@ -255,6 +326,8 @@ internal sealed class BoundFunction : JsFunction
     private readonly JsFunction _target;
     private readonly object _boundThis;
     private readonly object[] _boundArguments;
+
+    public JsFunction Target => _target;
 
     public BoundFunction(JsFunction target, object boundThis, object[] boundArguments) : base(target.Prototype)
     {

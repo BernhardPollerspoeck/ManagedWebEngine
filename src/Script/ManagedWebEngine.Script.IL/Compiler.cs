@@ -62,7 +62,7 @@ internal sealed record JumpEntry(IReadOnlyList<string> Labels, LabelTarget Break
 /// The compiler: the own parser's AST to expression trees, which the runtime compiles to IL in collectible dynamic
 /// methods. Each script is compiled at once; each function on its first call.
 /// </summary>
-internal sealed class Compiler
+internal sealed partial class Compiler
 {
     private readonly FunctionContext _fn;
     private CompileScope _scope;
@@ -136,28 +136,13 @@ internal sealed class Compiler
             scope.Add("%this", false, false);
         }
 
-        var parameters = new List<(string Name, JsExpression? Default)>();
-        foreach (var parameter in node.Params)
-        {
-            switch (parameter)
-            {
-                case Identifier id:
-                    parameters.Add((id.Name, null));
-                    break;
-                case AssignmentPattern { Left: Identifier id } withDefault:
-                    parameters.Add((id.Name, withDefault.Right));
-                    break;
-                default:
-                    throw new NotSupportedSyntaxException(parameter is RestElement ? "A rest parameter" : "A destructuring parameter");
-            }
-        }
-
-        foreach (var (name, _) in parameters)
+        var parameterNames = node.Scope.ParameterNames.ToList();
+        foreach (var name in parameterNames)
         {
             scope.Add(name, false, false);
         }
 
-        var usesArguments = template.Kind != FunctionKind.Arrow && node.Scope.UsesArguments && parameters.All(p => p.Name != "arguments");
+        var usesArguments = template.Kind != FunctionKind.Arrow && node.Scope.UsesArguments && !parameterNames.Contains("arguments");
         if (usesArguments)
         {
             scope.Add("arguments", false, false);
@@ -216,25 +201,19 @@ internal sealed class Compiler
             body.Add(E.Assign(E.ArrayAccess(slots, E.Constant(self.Index)), fn.Callee));
         }
 
-        for (var i = 0; i < parameters.Count; i++)
-        {
-            var (name, defaultValue) = parameters[i];
-            var target = E.ArrayAccess(slots, E.Constant(scope.Names[name].Index));
-            E argument = E.Call(Op(nameof(Operations.Arg)), fn.Arguments, E.Constant(i));
-            if (defaultValue is not null)
-            {
-                var temp = E.Variable(typeof(object), "argument");
-                argument = E.Block(typeof(object), [temp], E.Assign(temp, argument),
-                    E.Condition(E.TypeIs(temp, typeof(Undefined)), compiler.Expr(defaultValue), temp));
-            }
-
-            body.Add(E.Assign(target, argument));
-        }
-
         if (usesArguments)
         {
             body.Add(E.Assign(E.ArrayAccess(slots, E.Constant(scope.Names["arguments"].Index)),
                 E.Call(Rt(nameof(Runtime.CreateArguments)), fn.Callee, fn.Arguments)));
+        }
+
+        // The parameters in order: names, defaults, patterns and the rest parameter (#1406).
+        for (var i = 0; i < node.Params.Count; i++)
+        {
+            var index = E.Constant(i);
+            body.Add(node.Params[i] is RestElement rest
+                ? compiler.Bind(rest.Argument, E.Call(It(nameof(Iteration.RestArguments)), fn.Arguments, index), BindingMode.Initialize)
+                : compiler.BindElement((JsExpression)node.Params[i], () => E.Call(Op(nameof(Operations.Arg)), fn.Arguments, index), BindingMode.Initialize));
         }
 
         body.AddRange(bodyStatements);
@@ -470,8 +449,8 @@ internal sealed class Compiler
                 return Switch(switchStatement, labels);
             case TryStatement tryStatement:
                 return Try(tryStatement);
-            case ForOfStatement:
-                throw new NotSupportedSyntaxException("for-of");
+            case ForOfStatement loop:
+                return ForOf(loop, labels);
             case WithStatement:
                 throw new NotSupportedSyntaxException("The with statement");
             case ClassDeclaration:
@@ -663,9 +642,10 @@ internal sealed class Compiler
             {
                 VariableDeclaration { Declarations: [{ Id: Identifier id }] } declaration =>
                     WriteName(id.Name, key, initialize: declaration.Kind != VariableKind.Var),
-                Identifier id => WriteName(id.Name, key),
-                MemberExpression member => AssignMember(member, _ => key, "="),
-                _ => throw new NotSupportedSyntaxException("A destructuring for-in target"),
+                VariableDeclaration { Declarations: [var declarator] } declaration =>
+                    Bind(declarator.Id, key, declaration.Kind == VariableKind.Var ? BindingMode.Var : BindingMode.Initialize),
+                JsExpression left => Bind(left, key, BindingMode.Assign),
+                _ => throw new NotSupportedSyntaxException("This for-in target"),
             };
             _fn.Jumps.Add(entry);
             var body = Statement(loop.Body);
@@ -768,8 +748,11 @@ internal sealed class Compiler
                     case Identifier id:
                         list.Add(WriteName(id.Name, E.Property(exception, nameof(JsThrow.Value)), initialize: true));
                         break;
+                    case JsExpression pattern:
+                        list.Add(Bind(pattern, E.Property(exception, nameof(JsThrow.Value)), BindingMode.Initialize));
+                        break;
                     default:
-                        throw new NotSupportedSyntaxException("A destructuring catch parameter");
+                        throw new NotSupportedSyntaxException("This catch parameter");
                 }
 
                 list.Add(Statement(clause.Body));
@@ -794,7 +777,8 @@ internal sealed class Compiler
         {
             if (declarator.Id is not Identifier id)
             {
-                throw new NotSupportedSyntaxException("Destructuring");
+                list.Add(Bind(declarator.Id, Expr(declarator.Init!), declaration.Kind == VariableKind.Var ? BindingMode.Var : BindingMode.Initialize));
+                continue;
             }
 
             if (declarator.Init is null)
@@ -874,11 +858,12 @@ internal sealed class Compiler
                 return MakeFunction(function, string.Empty);
             case ArrowFunctionExpression arrow:
                 return MakeFunction(arrow, string.Empty);
+            case ArrayExpression array when array.Elements.Any(e => e is SpreadElement):
+                return SpreadList(array.Elements, nameof(Iteration.ListToArray));
             case ArrayExpression array:
                 return E.Call(Rt(nameof(Runtime.CreateArray)), E.NewArrayInit(typeof(object), array.Elements.Select(e => e switch
                 {
                     null => E.Constant(Hole.Value, typeof(object)),
-                    SpreadElement => throw new NotSupportedSyntaxException("Spread"),
                     _ => Expr(e),
                 })));
             case ObjectExpression obj:
@@ -931,8 +916,9 @@ internal sealed class Compiler
         _ => "expression",
     };
 
-    private E Arguments(IReadOnlyList<JsExpression> arguments) =>
-        E.NewArrayInit(typeof(object), arguments.Select(a => a is SpreadElement ? throw new NotSupportedSyntaxException("Spread") : Expr(a)));
+    private E Arguments(IReadOnlyList<JsExpression> arguments) => arguments.Any(a => a is SpreadElement)
+        ? SpreadList(arguments, nameof(Iteration.ToArguments))
+        : E.NewArrayInit(typeof(object), arguments.Select(Expr));
 
     private E Key(MemberExpression member) => member.Computed
         ? Expr(member.Property)
@@ -982,20 +968,20 @@ internal sealed class Compiler
         var list = new List<E> { E.Assign(target, E.Call(Rt(nameof(Runtime.CreateObject)))) };
         foreach (var node in obj.Properties)
         {
+            if (node is SpreadElement spread)
+            {
+                list.Add(E.Call(It(nameof(Iteration.SpreadObject)), target, Expr(spread.Argument)));
+                continue;
+            }
+
             if (node is not Property property)
             {
-                throw new NotSupportedSyntaxException("Spread in an object literal");
+                throw new NotSupportedSyntaxException(node.GetType().Name);
             }
 
             var key = property.Computed
                 ? (E)E.Call(Op(nameof(Operations.ToPropertyKey)), Expr(property.Key))
-                : E.Constant(property.Key switch
-                {
-                    Identifier id => id.Name,
-                    Literal { Value: string s } => s,
-                    Literal { Value: double d } => Operations.NumberToString(d),
-                    _ => throw new NotSupportedSyntaxException("This property key"),
-                });
+                : E.Constant(StaticKey(property.Key));
             var staticName = property.Computed ? string.Empty : (string)((ConstantExpression)key).Value!;
             switch (property.Kind)
             {
@@ -1147,7 +1133,8 @@ internal sealed class Compiler
             {
                 Identifier id => AssignIdentifier(id, NamedValue(assignment.Right, id.Name)),
                 MemberExpression member => AssignMember(member, _ => Expr(assignment.Right), "="),
-                _ => throw new NotSupportedSyntaxException("Destructuring assignment"),
+                ArrayPattern or ObjectPattern or ArrayExpression or ObjectExpression => DestructuringAssignment(target, assignment.Right),
+                _ => throw new NotSupportedSyntaxException("This assignment target"),
             };
         }
 

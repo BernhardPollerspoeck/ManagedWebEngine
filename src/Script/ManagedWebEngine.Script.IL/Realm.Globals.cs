@@ -56,6 +56,9 @@ internal sealed partial class Realm
         SetUpNumberAndBoolean();
         SetUpMath();
         SetUpErrors();
+        SetUpSymbol();
+        SetUpIterators();
+        SetUpAggregateError();
         SetUpHost();
     }
 
@@ -68,12 +71,12 @@ internal sealed partial class Realm
         Method(o, "hasOwnProperty", 1, (t, a) =>
         {
             var key = ToPropertyKey(A(a, 0));
-            return ToObject(t).GetOwn(key) is not null;
+            return ToObject(t).GetOwnKey(key) is not null;
         });
         Method(o, "propertyIsEnumerable", 1, (t, a) =>
         {
             var key = ToPropertyKey(A(a, 0));
-            return ToObject(t).GetOwn(key) is { } slot && (slot.Flags & PropertyFlags.Enumerable) != 0;
+            return ToObject(t).GetOwnKey(key) is { } slot && (slot.Flags & PropertyFlags.Enumerable) != 0;
         });
         Method(o, "isPrototypeOf", 1, (t, a) =>
         {
@@ -93,11 +96,20 @@ internal sealed partial class Realm
 
             return false;
         });
-        Method(o, "toString", 0, (t, _) => t switch
+        Method(o, "toString", 0, (t, _) =>
         {
-            Undefined => "[object Undefined]",
-            null => "[object Null]",
-            _ => "[object " + ToObject(t) switch
+            if (t is Undefined)
+            {
+                return "[object Undefined]";
+            }
+
+            if (t is null)
+            {
+                return "[object Null]";
+            }
+
+            var target = ToObject(t);
+            var builtinTag = target switch
             {
                 JsArray => "Array",
                 JsFunction => "Function",
@@ -107,7 +119,8 @@ internal sealed partial class Realm
                 { Internal: double } => "Number",
                 { Internal: bool } => "Boolean",
                 _ => "Object",
-            } + "]",
+            };
+            return "[object " + (Get(target, JsSymbol.ToStringTag) is string tag ? tag : builtinTag) + "]";
         });
         Method(o, "toLocaleString", 0, (t, _) => CallMember(t, "toString", [], "toString"));
         Method(o, "valueOf", 0, (t, _) => ToObject(t));
@@ -183,7 +196,7 @@ internal sealed partial class Realm
         Method(ctor, "getOwnPropertyDescriptor", 2, (_, a) =>
         {
             var target = ToObject(A(a, 0));
-            return target.GetOwn(ToPropertyKey(A(a, 1))) is { } slot ? FromSlot(slot) : Undefined.Value;
+            return target.GetOwnKey(ToPropertyKey(A(a, 1))) is { } slot ? FromSlot(slot) : Undefined.Value;
         });
         Method(ctor, "getOwnPropertyNames", 1, (_, a) => MakeArray(ToObject(A(a, 0)).OwnKeys().Cast<object>()));
         Method(ctor, "keys", 1, (_, a) =>
@@ -205,16 +218,16 @@ internal sealed partial class Realm
         {
             if (A(a, 0) is JsObject target)
             {
-                foreach (var key in target.OwnKeys().ToList())
+                foreach (var key in target.OwnPropertyKeys().ToList())
                 {
-                    var slot = target.GetOwn(key)!;
+                    var slot = target.GetOwnKey(key)!;
                     var flags = slot.Flags & ~PropertyFlags.Configurable;
                     if (!slot.IsAccessor)
                     {
                         flags &= ~PropertyFlags.Writable;
                     }
 
-                    target.DefineOwn(key, new PropertySlot(slot.Value, flags) { Getter = slot.Getter, Setter = slot.Setter });
+                    target.DefineOwnKey(key, new PropertySlot(slot.Value, flags) { Getter = slot.Getter, Setter = slot.Setter });
                 }
 
                 target.Extensible = false;
@@ -254,7 +267,7 @@ internal sealed partial class Realm
     private void DefineProperties(JsObject target, object properties)
     {
         var source = ToObject(properties);
-        var descriptors = source.OwnKeys().Where(k => source.GetOwn(k) is { } s && (s.Flags & PropertyFlags.Enumerable) != 0)
+        var descriptors = source.OwnPropertyKeys().Where(k => source.GetOwnKey(k) is { } s && (s.Flags & PropertyFlags.Enumerable) != 0)
             .Select(k => (k, Get(source, k))).ToList();
         foreach (var (key, descriptor) in descriptors)
         {
@@ -263,7 +276,7 @@ internal sealed partial class Realm
     }
 
     /// <summary>ValidateAndApplyPropertyDescriptor for an ordinary object (and an array's length and indices).</summary>
-    public bool DefineProperty(JsObject target, string key, object descriptorValue, bool throwOnFailure)
+    public bool DefineProperty(JsObject target, object key, object descriptorValue, bool throwOnFailure)
     {
         if (descriptorValue is not JsObject d)
         {
@@ -297,17 +310,17 @@ internal sealed partial class Realm
             throw TypeError("Invalid property descriptor. Cannot both specify accessors and a value or writable attribute");
         }
 
-        var current = target.GetOwn(key);
-        bool Fail() => throwOnFailure ? throw TypeError($"Cannot redefine property: {key}") : false;
+        var current = target.GetOwnKey(key);
+        bool Fail() => throwOnFailure ? throw TypeError($"Cannot redefine property: {ToDisplay(key)}") : false;
         if (current is null)
         {
             if (!target.Extensible)
             {
-                return throwOnFailure ? throw TypeError($"Cannot define property {key}, object is not extensible") : false;
+                return throwOnFailure ? throw TypeError($"Cannot define property {ToDisplay(key)}, object is not extensible") : false;
             }
 
             var flags = (enumerable == true ? PropertyFlags.Enumerable : 0) | (configurable == true ? PropertyFlags.Configurable : 0);
-            target.DefineOwn(key, accessor
+            target.DefineOwnKey(key, accessor
                 ? new PropertySlot(Undefined.Value, flags | PropertyFlags.Accessor) { Getter = getter, Setter = setter }
                 : new PropertySlot(value, flags | (writable == true ? PropertyFlags.Writable : 0)));
             return true;
@@ -370,7 +383,7 @@ internal sealed partial class Realm
             updated = new PropertySlot(hasValue ? value : current.Value, newFlags) { Getter = current.Getter, Setter = current.Setter };
         }
 
-        target.DefineOwn(key, updated);
+        target.DefineOwnKey(key, updated);
         return true;
     }
 
@@ -600,7 +613,7 @@ internal sealed partial class Realm
         var p = StringPrototype;
         p.DefineOwn("length", new PropertySlot(0.0, PropertyFlags.None));
         var ctor = Constructor("String", 1, p,
-            (_, a) => a.Length == 0 ? string.Empty : Operations.ToString(a[0]),
+            (_, a) => a.Length == 0 ? string.Empty : a[0] is JsSymbol symbol ? symbol.ToString() : Operations.ToString(a[0]),
             (a, nt) => new JsObject(PrototypeFrom(nt, StringPrototype)) { Internal = a.Length == 0 ? string.Empty : Operations.ToString(a[0]) });
         Method(ctor, "fromCharCode", 1, (_, a) => new string(a.Select(c => (char)(ToUint32(ToNumber(c)) & 0xFFFF)).ToArray()));
         object ThisStringValue(object t) => t switch
