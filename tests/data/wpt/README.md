@@ -191,6 +191,16 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   `inert`, `shadow-dom` and others) went from 280 to 334 of 680 subtests, run before and after the change.
   `baseline-testharness-all.txt` went up by both (14053 + 54 + 221 of 51838 + 530). Their reftests are not in the
   reftest run.
+- Web Animations (#1429), at the same commit: all of `web-animations/` (its testharness.js tests, reftests and support
+  files; `testcommon.js` and `resources/timing-utils.js` were here already, unchanged) except `animation-trigger/` and the
+  other tentative files, the crash tests (`crashtests/` and `-crash`), `META.yml`, the WPT server's Python handler
+  `resources/xhr-doc.py` (so `interfaces/Animatable/animate-no-browsing-context.html` does not find it) and
+  `interfaces/TimelineTrigger/constructor.html` (scroll and view timelines, out of scope). `idlharness.window.js` misses
+  `resources/WebIDLParser.js`, as the other idlharness tests do. Its testharness.js pages run in the nightly run of every
+  page: 754 of 1318 subtests passed when they were vendored (135 pages, 16 timed out). The 33 testharness.js pages of
+  other directories that use the API (`css/css-grid/animation`, container queries, `css/css-shadow` and others) went from
+  0 of 47 to 3 of 49 subtests, run before and after the change. `baseline-testharness-all.txt` went up by both
+  (14328 + 754 + 3 of 52368 + 1318 + 2). Its reftests are not in the reftest run.
 - `resources/testharnessreport.js` is NOT upstream's: it is our own hook, which writes the harness status and every
   subtest result to the console as one line (`wpt-testharness-result {json}`), and each finished subtest at once
   (`wpt-testharness-subtest {json}`), for the runner. Keep it when updating.
