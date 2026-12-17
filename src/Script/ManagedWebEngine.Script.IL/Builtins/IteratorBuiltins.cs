@@ -350,7 +350,7 @@ internal sealed partial class Realm
         }
 
         var integer = double.IsNaN(number) ? double.NaN : ToIntegerOrInfinity(number);
-        if (double.IsNaN(integer) || integer < 0)
+        if (double.IsNaN(integer) || integer < 0 || (double.IsFinite(integer) && integer > 9007199254740991))
         {
             Iteration.CloseOnThrow(new IteratorRecord(receiver, Undefined.Value));
             throw new JsThrow(Operations.CurrentRealm!.MakeError("RangeError", $"{ToDisplay(limit)} must be positive"));

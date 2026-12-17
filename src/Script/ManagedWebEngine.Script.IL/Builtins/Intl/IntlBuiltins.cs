@@ -222,15 +222,16 @@ internal sealed partial class Realm
         return [.. codes];
     });
 
-    /// <summary>The canonical IANA ids of the system's time zones that DateTimeFormat accepts, and UTC.</summary>
+    /// <summary>The canonical IANA ids of the system's time zones and the Etc/GMT offsets that DateTimeFormat accepts, and UTC.</summary>
     private static readonly Lazy<string[]> SupportedTimeZones = new(() =>
     {
         var ids = new HashSet<string>(StringComparer.Ordinal) { "UTC" };
-        foreach (var zone in TimeZoneInfo.GetSystemTimeZones())
+        var candidates = TimeZoneInfo.GetSystemTimeZones()
+            .Select(zone => TimeZoneInfo.TryConvertWindowsIdToIanaId(zone.Id, out var iana) ? iana : zone.Id)
+            .Concat(Enumerable.Range(-14, 27).Where(h => h != 0).Select(h => FormattableString.Invariant($"Etc/GMT{h:+0;-0}")));
+        foreach (var id in candidates)
         {
-            var id = TimeZoneInfo.TryConvertWindowsIdToIanaId(zone.Id, out var iana) ? iana : zone.Id;
-            if (id.Contains('/', StringComparison.Ordinal) && !id.StartsWith("Etc/", StringComparison.Ordinal)
-                && DateTimeFormatter.FindZone(id) is { } found && found.Id == id)
+            if (id.Contains('/', StringComparison.Ordinal) && DateTimeFormatter.FindZone(id) is { } found && found.Id == id)
             {
                 ids.Add(id);
             }
