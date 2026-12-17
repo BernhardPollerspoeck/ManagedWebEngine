@@ -46,6 +46,17 @@ public sealed class HtmlSerializerTests
         Assert.Equal("<noscript>&lt;b&gt;a &amp; b&lt;/b&gt;</noscript>", HtmlSerializer.Serialize(noscript));
     }
 
+    [Fact]
+    public void Text_in_noscript_is_not_escaped_when_scripting_is_enabled()
+    {
+        var document = NewDocument();
+        document.ScriptingEnabled = true;
+        var noscript = document.CreateElement("noscript");
+        noscript.AppendChild(document.CreateTextNode("<b>a & b</b>"));
+
+        Assert.Equal("<noscript><b>a & b</b></noscript>", HtmlSerializer.Serialize(noscript));
+    }
+
     private static Document NewDocument()
     {
         Url.TryParse("https://example.test/", null, out var url);
