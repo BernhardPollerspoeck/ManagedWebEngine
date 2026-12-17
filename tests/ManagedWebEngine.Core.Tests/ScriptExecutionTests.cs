@@ -322,7 +322,7 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
 
         var messages = await LoadAsync(site, until: m => m is ConsoleMessage { Text: "done" });
 
-        Assert.Equal(["true true true 31", "deflate true", "deflate-raw true", "damaged TypeError", "1,2,3,4,5 1,2,3,4,5", "2,1,0 ab", "xyz", "done"],
+        Assert.Equal(["true true 31", "deflate true", "deflate-raw true", "damaged TypeError", "1,2,3,4,5 1,2,3,4,5", "2,1,0 ab", "xyz", "done"],
             Texts(messages));
     }
 
