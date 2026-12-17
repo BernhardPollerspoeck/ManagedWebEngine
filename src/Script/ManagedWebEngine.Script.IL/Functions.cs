@@ -28,6 +28,7 @@ internal enum FunctionKind
 internal sealed class FunctionTemplate
 {
     private readonly Lazy<FunctionCode> _code;
+    private readonly Lazy<ResumableCode>? _resumable;
     private readonly int? _sourceStart;
 
     public FunctionTemplate(IFunction node, CompileScope? outer, FunctionKind kind, string name, string? source = null, int? sourceStart = null)
@@ -40,6 +41,10 @@ internal sealed class FunctionTemplate
         Strict = node.Strict;
         Length = node.Params.TakeWhile(p => p is not (AssignmentPattern or RestElement)).Count();
         _code = new Lazy<FunctionCode>(() => Compiler.CompileFunction(this, outer), LazyThreadSafetyMode.ExecutionAndPublication);
+        if (node.Async)
+        {
+            _resumable = new Lazy<ResumableCode>(() => Compiler.CompileResumable(this, outer), LazyThreadSafetyMode.ExecutionAndPublication);
+        }
     }
 
     /// <summary>A template whose code is written in C# (the default constructor of a class).</summary>
@@ -76,6 +81,11 @@ internal sealed class FunctionTemplate
 
     public FunctionCode Code => _code.Value;
 
+    /// <summary>An async function: its body as a resumable state machine.</summary>
+    public bool IsAsync => _resumable is not null;
+
+    public ResumableCode Resumable => _resumable!.Value;
+
     /// <summary>Its code resolves names at run time (it contains direct eval or with, or sits in such code); set when compiled.</summary>
     public bool UsesDynamicLookups { get; set; }
 }
@@ -83,13 +93,14 @@ internal sealed class FunctionTemplate
 /// <summary>A function written in script: its template and the scope it closes over.</summary>
 internal sealed class ScriptFunctionObject : JsFunction
 {
-    public ScriptFunctionObject(Realm realm, FunctionTemplate template, Env? closure) : base(realm.FunctionPrototype)
+    public ScriptFunctionObject(Realm realm, FunctionTemplate template, Env? closure)
+        : base(template.IsAsync ? realm.AsyncFunctionPrototype : realm.FunctionPrototype)
     {
         Template = template;
         Closure = closure;
         DefineOwn("length", new PropertySlot((double)template.Length, PropertyFlags.Configurable));
         DefineOwn("name", new PropertySlot(template.Name, PropertyFlags.Configurable));
-        if (template.Kind == FunctionKind.Normal && !template.Strict)
+        if (template.Kind == FunctionKind.Normal && !template.Strict && !template.IsAsync)
         {
             // As V8: a sloppy function has own caller and arguments (null), so Function.prototype's throwing accessors
             // apply only to strict functions.
@@ -97,7 +108,7 @@ internal sealed class ScriptFunctionObject : JsFunction
             DefineOwn("arguments", new PropertySlot(null!, PropertyFlags.None));
         }
 
-        if (template.Kind == FunctionKind.Normal && !template.Node.Generator)
+        if (template.Kind == FunctionKind.Normal && !template.Node.Generator && !template.IsAsync)
         {
             var prototype = new JsObject(realm.ObjectPrototype);
             prototype.DefineOwn("constructor", new PropertySlot(this, PropertyFlags.Writable | PropertyFlags.Configurable));
@@ -126,7 +137,7 @@ internal sealed class ScriptFunctionObject : JsFunction
 
     public bool IsClassConstructor => Template.Kind is FunctionKind.BaseConstructor or FunctionKind.DerivedConstructor;
 
-    public override bool IsConstructor => Template.Kind is FunctionKind.Normal or FunctionKind.BaseConstructor or FunctionKind.DerivedConstructor;
+    public override bool IsConstructor => !Template.IsAsync && Template.Kind is FunctionKind.Normal or FunctionKind.BaseConstructor or FunctionKind.DerivedConstructor;
 
     /// <summary>The source text of the function (Function.prototype.toString), null for a function made from C# code.</summary>
     public string? SourceText
@@ -153,6 +164,11 @@ internal sealed class ScriptFunctionObject : JsFunction
         if (Template.Kind != FunctionKind.Arrow && !Template.Strict)
         {
             thisValue = thisValue is null or Undefined ? realm.GlobalObject : thisValue is JsObject ? thisValue : Operations.ToObject(thisValue);
+        }
+
+        if (Template.IsAsync)
+        {
+            return AsyncFunctionRun.Start(realm, this, thisValue, arguments);
         }
 
         realm.EnterCall();
