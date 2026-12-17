@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>iframes in shadow roots</title>
+<style>
+  body { font-family: sans-serif; margin: 16px; }
+  h1 { font-size: 22px; }
+  #log { padding: 8px 8px 8px 28px; background: #f4f4f4; }
+  .host { margin-bottom: 8px; }
+</style>
+</head>
+<body>
+  <h1>iframes in shadow roots (#1401)</h1>
+  <p>Each frame below sits inside a shadow root of its own: a declarative one, one attached by script (open, with <code>src</code>),
+  one attached by script (closed, with <code>srcdoc</code>), and, as Cloudflare Turnstile does it, a cross-origin frame in a closed shadow root that talks to this
+  page with <code>postMessage</code>. Every frame shows its document, and the list says what this page saw.</p>
+  <ul id="log"><li>The iframes have not loaded.</li></ul>
+  <div class="host" id="declarative"><template shadowrootmode="open"><iframe style="display:block;width:480px;height:50px;border:1px solid #888" srcdoc="<body style='margin:8px;background:#fff3d6;font-family:sans-serif'>Frame in a declarative shadow root (srcdoc).</body>"></iframe></template></div>
+  <div class="host" id="open"></div>
+  <div class="host" id="closed"></div>
+  <div class="host" id="widget"></div>
+  <script>
+    // What the page saw, one line per frame, in a fixed order whatever order the loads and messages come in.
+    const lines = new Map();
+    const show = (key, text) => {
+      lines.set(key, text);
+      document.getElementById('log').innerHTML = [...lines.keys()].sort().map(k => '<li>' + lines.get(k) + '</li>').join('');
+    };
+    // A file: page has an opaque origin, so the src frame's document is not reachable from here; the srcdoc one's is.
+    const frameIn = (hostId, mode, attribute, value) => {
+      const root = document.getElementById(hostId).attachShadow({ mode });
+      const frame = document.createElement('iframe');
+      frame.style.cssText = 'display:block;width:480px;height:80px;border:1px solid #888';
+      frame.setAttribute(attribute, value);
+      root.appendChild(frame);
+      return frame;
+    };
+    const open = frameIn('open', 'open', 'src', 'frames/local-page.html');
+    open.addEventListener('load', () => show('2', 'Open shadow root (src): load fired, contentWindow '
+      + (open.contentWindow !== null ? 'present' : 'missing')));
+    const closed = frameIn('closed', 'closed', 'srcdoc',
+      "<body style='margin:8px;background:#f0e6ff;font-family:sans-serif'>Frame in a closed shadow root (srcdoc).</body>");
+    closed.addEventListener('load', () => show('3', 'Closed shadow root (srcdoc): load fired, contentWindow '
+      + (closed.contentWindow !== null ? 'present' : 'missing') + ', contentDocument text "' + closed.contentDocument.body.textContent + '"'));
+
+    // Turnstile's pattern: a frame of another origin (here a sandboxed srcdoc, an opaque origin) in a closed shadow root;
+    // it posts "ready" at once, and "clicked" or the key pressed when a person clicks or types into it.
+    const widgetRoot = document.getElementById('widget').attachShadow({ mode: 'closed' });
+    const widget = document.createElement('iframe');
+    widget.sandbox = 'allow-scripts';
+    widget.style.cssText = 'display:block;width:480px;height:60px;border:1px solid #888';
+    widget.srcdoc = "<body style='margin:8px;background:#e6ffe6;font-family:sans-serif' onclick=\"parent.postMessage('clicked', '*')\">"
+      + "Cross-origin frame in a closed shadow root: click here or type: <input size='6' onkeydown=\"parent.postMessage('key ' + event.key, '*')\">"
+      + "<script>parent.postMessage('ready', '*')</scr" + "ipt></body>";
+    widgetRoot.appendChild(widget);
+    const messages = [];
+    addEventListener('message', (event) => {
+      messages.push(event.data);
+      show('4', 'Messages from the cross-origin frame (origin ' + event.origin + '): ' + messages.join(', '));
+    });
+
+    addEventListener('load', () => {
+      const declarative = document.getElementById('declarative').shadowRoot.querySelector('iframe');
+      show('1', 'Declarative shadow root (srcdoc): contentDocument text "' + declarative.contentDocument.body.textContent + '"');
+      show('5', 'window.length: ' + window.length + ' (iframes in shadow roots are not counted, as in other browsers)');
+    });
+  </script>
+</body>
+</html>
