@@ -91,8 +91,9 @@ internal static class HtmlSerializer
                 break;
 
             case Dom.Text text:
-                // noscript counts as raw text only with scripting enabled; this engine has no JavaScript yet.
-                if (text.ParentNode is Element { IsHtml: true } parent && RawTextElements.Contains(parent.LocalName))
+                // noscript counts as raw text only when its document has scripting enabled (HTML 13.3).
+                if (text.ParentNode is Element { IsHtml: true } parent && (RawTextElements.Contains(parent.LocalName)
+                    || (parent.LocalName == "noscript" && parent.NodeDocument.ScriptingEnabled)))
                 {
                     builder.Append(text.Data);
                 }

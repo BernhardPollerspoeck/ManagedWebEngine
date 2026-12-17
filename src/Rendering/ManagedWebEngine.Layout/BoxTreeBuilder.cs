@@ -245,7 +245,9 @@ public sealed partial class BoxTreeBuilder
             style = style with { Position = Position.Fixed };
         }
 
-        if (style.Display.Outside == DisplayOutside.None)
+        // noscript in a document with scripting enabled generates no box (HTML 15.3.1): its content is raw text then.
+        if (style.Display.Outside == DisplayOutside.None
+            || (element.IsHtml && element.LocalName == HtmlNames.Noscript && element.NodeDocument.ScriptingEnabled))
         {
             // An element that generates no box neither changes nor uses counters (CSS Lists 3, §4.5).
             return;
