@@ -570,6 +570,16 @@ internal sealed partial class JintRealm : IScriptRealm
     /// <summary>The script position of the running host call: the innermost script frame of a page script.</summary>
     private (string Url, int Line) CallerPosition()
     {
+        var (url, line, _) = CallerLocation();
+        return (url, line);
+    }
+
+    /// <summary>
+    /// The script position of the running host call with its column: the innermost script frame of a page script; the
+    /// document's URL and line 0 when no page script is on the stack.
+    /// </summary>
+    internal (string Url, int Line, int Column) CallerLocation()
+    {
         // Jint's stack text has one frame per line, innermost first: "   at name (url:line:column)".
         foreach (var frame in _engine.Advanced.StackTrace.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
@@ -578,11 +588,24 @@ internal sealed partial class JintRealm : IScriptRealm
                 or CanvasBindings.SourceUrl or GpuBindings.SourceUrl or WebGlBindings.SourceUrl or StorageBindings.SourceUrl
                 or MediaBindings.SourceUrl or CryptoBindings.SourceUrl or WasmBindings.SourceUrl or PerformanceBindings.SourceUrl))
             {
-                return (DisplayUrl(match.Groups["url"].Value), int.Parse(match.Groups["line"].Value, CultureInfo.InvariantCulture));
+                return (DisplayUrl(match.Groups["url"].Value), int.Parse(match.Groups["line"].Value, CultureInfo.InvariantCulture),
+                    int.Parse(match.Groups["column"].Value, CultureInfo.InvariantCulture));
             }
         }
 
-        return (_documentUrl, 0);
+        return (_documentUrl, 0, 0);
+    }
+
+    /// <summary>
+    /// <c>reportError(e)</c> (#1402) whose error event nobody canceled: the console error of an uncaught exception, through the
+    /// host's <see cref="IScriptHost.ReportError"/> as for an exception of a callback (in a worker it also reaches the Worker).
+    /// </summary>
+    internal void ReportException(JsValue value, string message, string url, int line, int column)
+    {
+        var name = ErrorName(value);
+        var stack = value is ObjectInstance error && error.Get("stack") is JsString text ? text.ToString() : null;
+        _host.ReportError(new ScriptError(name == "SyntaxError" ? ScriptErrorKind.Syntax : ScriptErrorKind.Runtime, message, stack, url, line,
+            column) { Name = name });
     }
 
     /// <summary>The console arguments as one line: strings as they are, objects as JSON where possible, joined by spaces.</summary>

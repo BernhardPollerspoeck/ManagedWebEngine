@@ -165,6 +165,30 @@ public sealed class WorkerTests
     }
 
     [Fact]
+    public async Task ReportError_in_a_worker_fires_a_cancelable_error_event_at_its_global_and_logs_unless_canceled()
+    {
+        var lines = await RunAsync("""
+            const w = new Worker('/report.js');
+            w.onerror = (e) => log('error event at the worker', e.message, new URL(e.filename).pathname, e.lineno);
+            w.onmessage = () => setTimeout(() => log('done'), 50);
+            """, ("/report.js", """
+            addEventListener('error', (e) => console.log(e instanceof ErrorEvent, e.cancelable, e.message, new URL(e.filename).pathname, e.lineno, e.error.message));
+            onerror = (message, filename, lineno, colno, error) => error.message === 'canceled';
+            reportError(new Error('x'));
+            reportError(new Error('canceled'));
+            postMessage('end');
+            """));
+
+        Assert.Equal([
+            "true true Uncaught Error: x /report.js 3 x [/report.js]",
+            "Uncaught Error: x [/report.js]",
+            "true true Uncaught Error: canceled /report.js 4 canceled [/report.js]",
+        ], lines.Where(line => line.EndsWith("[/report.js]", StringComparison.Ordinal)));
+        Assert.Equal(["error event at the worker Uncaught Error: x /report.js 3"],
+            lines.Where(line => !line.EndsWith("[/report.js]", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public async Task ImportScripts_nests_and_module_workers_import()
     {
         var lines = await RunAsync("""

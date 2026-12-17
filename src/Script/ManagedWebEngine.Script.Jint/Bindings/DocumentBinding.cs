@@ -102,7 +102,14 @@ internal sealed partial class DomBindings
         Accessor(doctype, "systemId", t => This<DocumentType>(t).SystemId);
         DefineChildNode(doctype);
 
-        var fragment = Interface("DocumentFragment", "Node");
+        // new DocumentFragment() (DOM 4.7): a fragment of the realm's document. GitHub's bundle extends it (#1402).
+        var fragment = Interface("DocumentFragment", "Node", (prototype, _) =>
+        {
+            var created = Document.CreateDocumentFragment();
+            var wrapper = new NodeWrapper(this, created, prototype);
+            created.ScriptWrapper = wrapper;
+            return wrapper;
+        });
         Method(fragment, "getElementById", 1, (t, args) =>
         {
             var id = Text(args, 0, "getElementById");

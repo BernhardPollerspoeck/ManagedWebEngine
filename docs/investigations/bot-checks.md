@@ -41,7 +41,7 @@ as in a real browser), **blocked** (the site refuses the browser), **error page*
 | [hCaptcha demo](https://accounts.hcaptcha.com/demo) | broken: "Your browser plugins or privacy policies are blocking the hCaptcha service" | same | passed (checkbox shown) | unknown (script time high) |
 | [Google sign-in](https://accounts.google.com/ServiceLogin) | error page: "Couldn't sign you in … doesn't support JavaScript" | same, after the script ran out of memory | passed (identifier form) | missing feature (`<noscript>`); script memory limit; user agent decides the flow |
 | [Microsoft sign-in](https://login.microsoftonline.com/) | error page: `/jsdisabled`, "JavaScript is required to sign in" | same | passed (identifier form) | missing feature (`<noscript>`) |
-| [GitHub sign-in](https://github.com/login) | broken: form styled but script errors | same | passed (form) | missing web API (`reportError`), script error (`super class is not a constructor`), script time |
+| [GitHub sign-in](https://github.com/login) | broken: form styled but script errors (after #1402: other errors, see below) | same | passed (form) | ~~missing web API (`reportError`), script error (`super class is not a constructor`)~~ fixed in #1402; now missing CSSOM (`insertRule`), unknown script errors; script time |
 
 TLS fingerprint: no site in this list blocked the engine before its first document; every page answered the engine with
 the same HTTP status as Chromium (the managed challenge answers 403 to both). So no failure here is attributed to TLS; the
@@ -176,14 +176,30 @@ constructor`: a class of GitHub's bundle extends a constructor the engine does n
 error names no class). **Script time**: 11 s to the load event, 4.7 s of script. Not a bot check: GitHub does not refuse
 the engine.
 
+**After #1402** (re-run of 2026-12-17, GitHub only, same command with `--settle-seconds 8`, Chromium 156.0.8078.4): `reportError`
+is there, and the class was found with a temporary diagnostic (each `class … extends X` of the page's scripts wrapped in a
+check of `X`, not committed): GitHub's bundle extends `(globalThis.DocumentFragment || EventTarget)`, and the engine's
+`DocumentFragment` was no constructor. It is one now (`new DocumentFragment()`, DOM 4.7). Neither error is left; the
+scripts now get further and stop on other errors, the same with the Firefox mask (7 each, Chromium 0):
+
+| | Engine (own) | Engine (Firefox mask) | Chromium |
+|---|---|---|---|
+| HTTP, load | 200, 10.6 s | 200, 11.0 s | 200, 0.5 s |
+| Script errors | 3 × `Uncaught TypeError: Cannot read property 'indexOf' of undefined`; `Uncaught TypeError: Property 'insertRule' of object is not a function`; `Uncaught TypeError: Property 'i' of object is not a function`; `Uncaught TypeError: Property 'n' of object is not a function`; `Uncaught Error: Unable to get document domain` | same | 0 |
+| Script, long tasks | 5420 ms; 10 (8730 ms), 3355 ms in `settings-….js` | 5684 ms; 10 (9328 ms), 3845 ms in `core-….js` | 278 ms; 2 (213 ms) |
+
+Next causes: **missing feature** (CSSOM: `CSSStyleSheet.insertRule` is not a function on the sheet GitHub writes to);
+**unknown**: the `indexOf` of `undefined` errors and "Unable to get document domain" are GitHub's own errors, several now
+reported through `reportError`; the `'i'`/`'n'` errors are most likely follow-ups of modules that failed before them.
+
 ## Classified causes
 
 | Cause class | Sites | Evidence |
 |---|---|---|
 | Missing feature: `<noscript>` parsed and shown with scripts on | Microsoft, Google, reCAPTCHA (fallback shown), Cloudflare challenge (text shown) | diagnostic `noscript.children.length === 1`; `/jsdisabled` and `rejected?…rhlk=js` as second documents; noscript texts in the screenshots |
 | Iframe problem: no browsing context for an iframe in a shadow root | Turnstile, Cloudflare challenge | diagnostic: Turnstile's iframe in a closed shadow root, 0×0, `contentWindow === null`; a plain iframe there gets no document |
-| Missing web API | GitHub | `reportError is not defined` |
-| Script error | GitHub | `super class is not a constructor` (class unknown) |
+| Missing web API | GitHub | ~~`reportError is not defined`~~ (fixed in #1402); `insertRule` not a function (after #1402) |
+| Script error | GitHub | ~~`super class is not a constructor`~~ (`DocumentFragment`, fixed in #1402); `indexOf` of undefined, "Unable to get document domain" (after #1402, unknown) |
 | Script time and limits | Google (Firefox mask), hCaptcha, GitHub | memory limit hit; long tasks of 1–7.5 s where Chromium's are under 0.4 s |
 | User agent | reCAPTCHA, Google | different fallback text and sign-in flow per identity |
 | TLS fingerprint | none observed | every site answered the engine as it answered Chromium |

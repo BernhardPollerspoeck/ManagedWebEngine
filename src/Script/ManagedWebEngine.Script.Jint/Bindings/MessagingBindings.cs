@@ -85,6 +85,18 @@ internal sealed class MessagingBindings
             var transfer = args.Length > 1 && args[1] is JsArray list ? list.ToArray() : [];
             return _realm.DeserializeValue(_realm.SerializeValue(args.Length > 0 ? args[0] : JsValue.Undefined, transfer), out JsValue[] ports);
         }));
+        // reportError (#1402): the caller's script position, and the console report of an error event nobody canceled.
+        native.Set("position", Function("position", (_, _) =>
+        {
+            var (url, line, column) = _realm.CallerLocation();
+            return new JsArray(_engine, [url, line, column]);
+        }));
+        native.Set("reportException", Function("reportException", (_, args) =>
+        {
+            _realm.ReportException(args[0], TypeConverter.ToString(args[1]), TypeConverter.ToString(args[2]), TypeConverter.ToInt32(args[3]),
+                TypeConverter.ToInt32(args[4]));
+            return JsValue.Undefined;
+        }));
         native.Set("openChannel", Function("openChannel", OpenChannel));
         native.Set("postChannel", Function("postChannel", (_, args) =>
         {
@@ -448,7 +460,10 @@ internal sealed class MessagingBindings
                   self.addEventListener(type, function (event) {
                     const handler = entry.value;
                     if (typeof handler === 'function') {
-                      const result = handler.call(this, event);
+                      // The global's onerror is an OnErrorEventHandler (HTML 8.1.8.1): message, filename, lineno, colno, error.
+                      const result = type === 'error' && self === globalThis && event instanceof ErrorEvent
+                        ? handler.call(this, event.message, event.filename, event.lineno, event.colno, event.error)
+                        : handler.call(this, event);
                       if (type === 'error' && result === true) event.preventDefault();
                     }
                   });
@@ -637,6 +652,17 @@ internal sealed class MessagingBindings
           }
 
           define('ErrorEvent', ErrorEvent);
+
+          // reportError (HTML "report an exception", #1402): a cancelable ErrorEvent at the global; when nobody cancels it, the
+          // console error of an uncaught exception (in a worker also the error event at the Worker object).
+          define('reportError', function reportError(e) {
+            if (arguments.length === 0) throw new TypeError("Failed to execute 'reportError': 1 argument required, but only 0 present.");
+            let text;
+            try { text = String(e); } catch { text = 'exception'; }
+            const [filename, lineno, colno] = native.position();
+            const event = new ErrorEvent('error', { message: 'Uncaught ' + text, filename, lineno, colno, error: e, cancelable: true });
+            if (globalThis.dispatchEvent(event)) native.reportException(e, text, filename, lineno, colno);
+          });
           define('MessagePort', MessagePort);
           define('MessageChannel', MessageChannel);
           define('BroadcastChannel', BroadcastChannel);
@@ -756,6 +782,7 @@ internal sealed class MessagingBindings
               for (const href of hrefs) native.importScript(href);
             });
             Object.defineProperty(globalThis, 'name', { value: native.name, writable: true, enumerable: true, configurable: true });
+            handlerProperty(globalThis, 'error');
             handlerProperty(globalThis, 'message');
             handlerProperty(globalThis, 'messageerror');
             native.start(native.scope, globalThis);
