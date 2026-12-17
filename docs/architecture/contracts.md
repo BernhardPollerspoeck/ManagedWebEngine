@@ -3336,3 +3336,18 @@ Benchmark (`JavaScriptBenchmarks` in `tests/ManagedWebEngine.Benchmarks`, `tests
 
 The planned next steps follow from it: a `JsValue` struct to stop boxing numbers, strings that concatenate lazily, then
 hidden classes and inline caches.
+
+### 9.103 Script-inserted scripts and style sheets, DOM traversal, DOMParser (#1432)
+
+TinyMCE 6 (tests/data/tinymce) needs them to start: it adds its theme, model, icons and plugins as script elements and its
+skin as a link, parses with `DOMParser` and `document.implementation`, walks with `TreeWalker` and `NodeIterator`, and binds
+methods that are bound already.
+
+| Where | Was | Now | Why |
+|---|---|---|---|
+| 4.1 DOM (`Element.ScriptStarted`, `Document.ScriptInserted`) | Core ran only the scripts it collected after the document's parse (row 3.3 of #1171 above) | the "already started" flag of a script element (set for parsed scripts, prepared ones, scripts of markup a script parsed and of `DOMParser`/`createHTMLDocument` documents; a clone keeps it) and a callback after an element was inserted into the document tree | HTML "prepare the script element" |
+| 4.8 Core (`BrowsingContext.RunInsertedScripts`) | a script element a script inserted never ran | an external one is fetched (CSP as not parser-inserted) and runs when it arrives, then `load` fires at it, `error` when it did not load or was refused; an inline one runs as a task of its own right after the inserting script (a browser runs it during the insertion); import maps and data blocks never run; an inline script without text waits for its text. Not yet: `async = false` ordering (all run as they arrive), a `src` set after the insertion | loaders (TinyMCE, script loaders of sites) insert their scripts and wait for `load` |
+| 4.8 Core (`BrowsingContext.LoadInsertedStyleSheetAsync`) | a style sheet link a script inserted never loaded | it loads when it is inserted or its `href` changes, applies after the parsed sheets (in the order they arrive) and fires `load` at the link, `error` when it did not load. Not yet: a removed link's sheet stays applied, an inserted `<style>` | TinyMCE waits for its skin's `load` |
+| 3.3 Script (`TraversalBindings`) | no `NodeFilter`, `TreeWalker`, `NodeIterator` | the DOM standard's interfaces and `document.createTreeWalker`/`createNodeIterator`, in JavaScript on the node bindings. Not yet: a NodeIterator's reference node does not follow removals | TinyMCE, DOMPurify |
+| 3.3 Script (`DOMParser`, `document.implementation`) | — | `parseFromString` for text/html (XML types are a TypeError: no XML parser) and `createHTMLDocument(title)`, both through `IScriptHost.ParseHtmlUnsafe`; `hasFeature()` true | TinyMCE's parser and undo manager |
+| 3.3 Script (`BoundFunctionBind`) | Jint 4.6.2 throws a TypeError without a message when a bound function is bound again | the realm's `Function.prototype.bind` binds a bound function's target with its this value and arguments plus the new ones (same calls and constructs) and names the result "bound " + the name | TinyMCE binds its walker's bound methods |
