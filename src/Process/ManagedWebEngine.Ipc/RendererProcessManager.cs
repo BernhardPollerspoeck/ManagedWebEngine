@@ -757,10 +757,20 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         return page;
     }
 
-    // True if the RP ID is the origin's host or a domain suffix of it (the renderer has checked the registrable domain).
-    private static bool RpIdOf(string origin, string rpId) =>
-        Uri.TryCreate(origin, UriKind.Absolute, out var uri) && rpId.Length > 0
-        && (uri.Host.Equals(rpId, StringComparison.OrdinalIgnoreCase) || uri.Host.EndsWith("." + rpId, StringComparison.OrdinalIgnoreCase));
+    // True if the RP ID is the origin's host or a domain suffix of it that is neither a public suffix nor an IP address, the
+    // engine's own rule (ScriptRunner.RpId), checked again here so a compromised renderer cannot name another site's RP ID.
+    internal static bool RpIdOf(string origin, string rpId)
+    {
+        if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri) || rpId.Length == 0)
+        {
+            return false;
+        }
+
+        var host = uri.Host.ToLowerInvariant();
+        rpId = rpId.ToLowerInvariant();
+        return rpId == host || (host.EndsWith("." + rpId, StringComparison.Ordinal) && !Net.PublicSuffixes.IsPublicSuffix(rpId)
+            && !Net.PublicSuffixes.IsIpAddress(rpId));
+    }
 
     // Called under _lock: the frame page is gone; the host stops the WebAuthn operations it still runs for it (#1426).
     private void CancelFrameWebAuthn(PageState framePage)

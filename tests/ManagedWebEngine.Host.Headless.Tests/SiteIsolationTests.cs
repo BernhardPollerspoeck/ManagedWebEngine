@@ -368,6 +368,20 @@ public sealed class SiteIsolationTests
         // #1392: login messages naming another site are dropped, so a compromised renderer gets no other site's login.
         Assert.Equal(accepted, RendererProcessManager.SameSite(frameUrl, origin));
 
+    [Theory]
+    [InlineData("https://login.example.com", "login.example.com", true)]
+    [InlineData("https://login.example.com", "example.com", true)]
+    [InlineData("http://localhost:5000", "localhost", true)]
+    [InlineData("https://login.example.com", "com", false)]
+    [InlineData("https://shop.example.co.uk", "co.uk", false)]
+    [InlineData("https://anna.github.io", "github.io", false)]
+    [InlineData("https://login.example.com", "bank.test", false)]
+    [InlineData("https://login.example.com", "ample.com", false)]
+    [InlineData("https://login.example.com", "", false)]
+    public void A_frame_renderer_s_webauthn_rp_id_must_be_its_origin_s_host_or_a_registrable_suffix(string origin, string rpId, bool accepted) =>
+        // #1426: a WebAuthn request of a frame renderer naming a public suffix or another site's RP ID is refused.
+        Assert.Equal(accepted, RendererProcessManager.RpIdOf(origin, rpId));
+
     private sealed class TwoSiteServer : IAsyncDisposable
     {
         private readonly System.Collections.Concurrent.ConcurrentQueue<(string Host, string Path, string UserAgent)> _requests = [];
