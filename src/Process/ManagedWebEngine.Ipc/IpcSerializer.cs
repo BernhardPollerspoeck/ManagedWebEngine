@@ -14,7 +14,7 @@ public static class IpcSerializer
 {
     private static readonly Type[] HostMessageTypes =
     [
-        typeof(CreatePage), typeof(DeclineNewWindow), typeof(SetProxy), typeof(ClosePage), typeof(Navigate), typeof(Reload), typeof(Stop), typeof(Resize),
+        typeof(CreatePage), typeof(DeclineNewWindow), typeof(SetProxy), typeof(ClearHttpCache), typeof(ClosePage), typeof(Navigate), typeof(Reload), typeof(Stop), typeof(Resize),
         typeof(PointerInput), typeof(WheelInput), typeof(KeyInput), typeof(TextInput), typeof(PasteText), typeof(CompositionUpdate), typeof(CompositionCommit),
         typeof(CompositionCancel), typeof(ScrollTo), typeof(PopState), typeof(SetHistoryLength),
         typeof(GetPageText), typeof(FrameAck), typeof(SerializeDocument), typeof(PrintToPdf), typeof(GetAccessibilityTree),
@@ -107,6 +107,7 @@ public static class IpcSerializer
 [JsonSerializable(typeof(NewWindowRequested))]
 [JsonSerializable(typeof(WindowCloseRequested))]
 [JsonSerializable(typeof(SetProxy))]
+[JsonSerializable(typeof(ClearHttpCache))]
 [JsonSerializable(typeof(ClosePage))]
 [JsonSerializable(typeof(Navigate))]
 [JsonSerializable(typeof(FormSubmitted))]

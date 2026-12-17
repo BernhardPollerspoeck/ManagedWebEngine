@@ -16,6 +16,8 @@ public sealed class NetworkProcess : IAsyncDisposable
     private readonly TimeSpan _startTimeout;
     private readonly string? _allowedIdentity;
     private readonly string? _cookieFolder;
+    private readonly string? _cacheFolder;
+    private readonly long? _cacheMaxBytes;
     private readonly UserAgentOptions _userAgent;
     private readonly Lock _lock = new();
     private readonly CancellationTokenSource _stop = new();
@@ -28,10 +30,12 @@ public sealed class NetworkProcess : IAsyncDisposable
     private bool _disposed;
 
     private NetworkProcess(string programPath, string sessionDirectory, string endpoint, TimeSpan startTimeout, string? allowedIdentity,
-        string? cookieFolder, UserAgentOptions userAgent, Process process, string secret)
+        string? cookieFolder, string? cacheFolder, long? cacheMaxBytes, UserAgentOptions userAgent, Process process, string secret)
     {
         _allowedIdentity = allowedIdentity;
         _cookieFolder = cookieFolder;
+        _cacheFolder = cacheFolder;
+        _cacheMaxBytes = cacheMaxBytes;
         _userAgent = userAgent;
         _secret = secret;
         _programPath = programPath;
@@ -72,10 +76,12 @@ public sealed class NetworkProcess : IAsyncDisposable
     /// may connect to the network process's pipe too. With <paramref name="cookieFolder"/> the network process keeps the
     /// persistent cookies in that folder (one engine per folder; a restarted network process reads them back), without it its
     /// cookie jar is in memory. <paramref name="userAgent"/> names the identity its transports send when a request names none
-    /// (#1274; Core names one on every request); null takes the default options.
+    /// (#1274; Core names one on every request); null takes the default options. With <paramref name="cacheFolder"/> the HTTP
+    /// cache is kept on disk in that folder (#1431, one engine per folder, at most <paramref name="cacheMaxBytes"/>, 256 MB when
+    /// null), without it in memory.
     /// </summary>
     public static NetworkProcess Start(string programPath, TimeSpan? startTimeout = null, string? allowedIdentity = null,
-        string? cookieFolder = null, UserAgentOptions? userAgent = null)
+        string? cookieFolder = null, UserAgentOptions? userAgent = null, string? cacheFolder = null, long? cacheMaxBytes = null)
     {
         userAgent ??= new UserAgentOptions();
         ArgumentException.ThrowIfNullOrEmpty(programPath);
@@ -87,8 +93,9 @@ public sealed class NetworkProcess : IAsyncDisposable
         try
         {
             var secret = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
-            var process = StartProgram(programPath, endpoint, timeout, allowedIdentity, cookieFolder, userAgent, secret);
-            return new NetworkProcess(programPath, sessionDirectory, endpoint, timeout, allowedIdentity, cookieFolder, userAgent, process, secret);
+            var process = StartProgram(programPath, endpoint, timeout, allowedIdentity, cookieFolder, cacheFolder, cacheMaxBytes, userAgent, secret);
+            return new NetworkProcess(programPath, sessionDirectory, endpoint, timeout, allowedIdentity, cookieFolder, cacheFolder, cacheMaxBytes,
+                userAgent, process, secret);
         }
         catch
         {
@@ -149,7 +156,8 @@ public sealed class NetworkProcess : IAsyncDisposable
         {
             try
             {
-                var next = StartProgram(_programPath, Endpoint, _startTimeout, _allowedIdentity, _cookieFolder, _userAgent, _secret);
+                var next = StartProgram(_programPath, Endpoint, _startTimeout, _allowedIdentity, _cookieFolder, _cacheFolder, _cacheMaxBytes,
+                    _userAgent, _secret);
                 lock (_lock)
                 {
                     if (_disposed)
@@ -240,7 +248,7 @@ public sealed class NetworkProcess : IAsyncDisposable
         })], cancellationToken);
 
     private static Process StartProgram(string programPath, string endpoint, TimeSpan timeout, string? allowedIdentity, string? cookieFolder,
-        UserAgentOptions userAgent, string secret)
+        string? cacheFolder, long? cacheMaxBytes, UserAgentOptions userAgent, string secret)
     {
         var start = IpcEngineConnection.RendererStartInfo(programPath);
         start.ArgumentList.Add("--endpoint");
@@ -257,6 +265,17 @@ public sealed class NetworkProcess : IAsyncDisposable
         {
             start.ArgumentList.Add("--cookies");
             start.ArgumentList.Add(Path.GetFullPath(cookieFolder));
+        }
+
+        if (cacheFolder is not null)
+        {
+            start.ArgumentList.Add("--cache");
+            start.ArgumentList.Add(Path.GetFullPath(cacheFolder));
+            if (cacheMaxBytes is { } maxBytes)
+            {
+                start.ArgumentList.Add("--cache-size");
+                start.ArgumentList.Add(maxBytes.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
         }
 
         start.RedirectStandardInput = true;

@@ -1,5 +1,6 @@
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Net;
+using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Security;
 
 namespace ManagedWebEngine.Core;
@@ -143,6 +144,19 @@ internal sealed class Engine : IAsyncDisposable
 
             case SetProxy proxy when _pages.TryGetValue(proxy.Page, out var page):
                 page.SetProxy(proxy.Proxy);
+                break;
+
+            // The engine's cache, not the page's (#1431): in a renderer it is the network process's.
+            case ClearHttpCache clear:
+                if (clear.Url is null)
+                {
+                    Services.HttpCache?.Clear();
+                }
+                else if (Url.TryParse(clear.Url, null, out var siteUrl) && siteUrl is not null)
+                {
+                    Services.HttpCache?.Clear(PublicSuffixes.Site(siteUrl));
+                }
+
                 break;
 
             case Navigate navigate when _pages.TryGetValue(navigate.Page, out var page):

@@ -58,6 +58,9 @@ internal sealed class MainWindow : Window
     /// <summary>The menu entry "Als PDF drucken…" of the window's menu "⋮" (#1301).</summary>
     internal MenuItem PrintToPdfMenuItem { get; } = new() { Header = "Als PDF drucken…" };
 
+    /// <summary>The menu entry "Cache leeren" of the window's menu "⋮": clears the engine's whole HTTP cache (#1431).</summary>
+    internal MenuItem ClearCacheMenuItem { get; } = new() { Header = "Cache leeren" };
+
     private readonly Button _menu = new() { Content = "⋮", Width = 36, Margin = new Thickness(4, 0, 0, 0), HorizontalContentAlignment = HorizontalAlignment.Center };
     private readonly Grid _split = new() { ColumnDefinitions = new ColumnDefinitions("*,0,0"), RowDefinitions = new RowDefinitions("Auto,*") };
     private readonly TextBlock _ownCaption = new() { Text = "Eigene Kennung", FontWeight = FontWeight.SemiBold, Margin = new Thickness(8, 4), IsVisible = false };
@@ -136,7 +139,9 @@ internal sealed class MainWindow : Window
         // The window's menu: the system print dialog (#1304; also Ctrl+P and the page's window.print()) and printing to PDF (#1301).
         PrintMenuItem.Click += (_, _) => _ = PrintAsync();
         PrintToPdfMenuItem.Click += (_, _) => _ = PrintToPdfAsync();
-        _menu.Flyout = new MenuFlyout { Items = { PrintMenuItem, PrintToPdfMenuItem } };
+        // The HTTP cache on disk (#1431): emptied for every page of the engine.
+        ClearCacheMenuItem.Click += (_, _) => _view.ClearHttpCache();
+        _menu.Flyout = new MenuFlyout { Items = { PrintMenuItem, PrintToPdfMenuItem, new Separator(), ClearCacheMenuItem } };
         ToolTip.SetTip(_menu, "Menü");
         _address.KeyDown += (_, e) =>
         {

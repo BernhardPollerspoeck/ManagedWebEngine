@@ -434,6 +434,9 @@ public static class NetworkServer
             case NetworkMessageKind.ClearCookies:
                 cookies.Clear();
                 return NetworkWire.Message(NetworkMessageKind.Reply, id);
+            case NetworkMessageKind.CacheClear:
+                cache.Clear(reader.ReadNullableString());
+                return NetworkWire.Message(NetworkMessageKind.Reply, id);
             case NetworkMessageKind.CacheLookup:
             {
                 var cached = cache.Lookup(reader.ReadRequest());

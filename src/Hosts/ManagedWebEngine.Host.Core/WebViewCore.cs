@@ -613,6 +613,18 @@ public sealed class WebViewCore
     }
 
     /// <summary>
+    /// Clears the engine's HTTP cache (#1431), which all pages of the engine share: all of it when <paramref name="url"/> is
+    /// null, otherwise the responses of that URL's site and those stored for its pages. Needs a created page.
+    /// </summary>
+    public void ClearHttpCache(string? url = null)
+    {
+        if (IsPageCreated)
+        {
+            Send(new Host.ClearHttpCache(_page, url));
+        }
+    }
+
+    /// <summary>
     /// Asks the page whether it may be closed (#1271): its beforeunload may ask the person (<see cref="JavaScriptDialogRequested"/>).
     /// True: close it (the wrapper disposes the view or the connection); false: the person chose to stay. A page that does
     /// not exist yet, or crashed, may always be closed.

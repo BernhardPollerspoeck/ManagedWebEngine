@@ -37,6 +37,12 @@ public sealed record DeclineNewWindow(PageId Page, long RequestId) : HostMessage
 /// <summary>The page's proxy from its next navigation (or reload) on; null connects directly. A running navigation keeps its proxy.</summary>
 public sealed record SetProxy(PageId Page, ProxySettings? Proxy) : HostMessage(Page);
 
+/// <summary>
+/// Clears the engine's HTTP cache (#1431), shared by all its pages: all of it when <paramref name="Url"/> is null, otherwise the
+/// responses of that URL's site and those stored for its pages (e.g. "https://example.com" clears example.com and www.example.com).
+/// </summary>
+public sealed record ClearHttpCache(PageId Page, string? Url = null) : HostMessage(Page);
+
 /// <summary>Releases the page and its frame buffers.</summary>
 public sealed record ClosePage(PageId Page) : HostMessage(Page);
 

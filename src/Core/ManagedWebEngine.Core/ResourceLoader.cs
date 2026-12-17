@@ -437,6 +437,10 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
                 Credentials = policy?.Credentials ?? RequestCredentials.Include,
                 Origin = origin,
                 Referrer = referrer,
+                // The HTTP cache's partition (#1431): the top-level document's site (this URL's for a top-level navigation)
+                // and the site of the document that makes the request (this URL's for a navigation).
+                TopLevelSite = PublicSuffixes.Site(cookieContext.IsTopLevelNavigation ? url : cookieContext.SiteForCookies ?? url),
+                FrameSite = policy is null ? PublicSuffixes.Site(url) : OriginSite(policy.Origin),
             };
             int status;
             string statusText;
@@ -660,6 +664,10 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
 
         _preflights.Store(origin, url, credentials, result);
     }
+
+    // The site of an origin; "null" for an opaque one.
+    private static string OriginSite(Origin origin) =>
+        !origin.IsOpaque && Url.TryParse(origin.Serialize(), null, out var url) && url is not null ? PublicSuffixes.Site(url) : "null";
 
     /// <summary>
     /// One hop: a fresh cached response, or the network with a conditional request for a stale one (304 = the cached body).
