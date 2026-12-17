@@ -21,7 +21,7 @@ internal sealed partial class Realm
                 throw TypeError("Function.prototype.apply was called on " + ToDisplay(A(a, 0)) + ", which is not a function");
             }
 
-            return function.Call(A(a, 1), ListFromArrayLike(A(a, 2)));
+            return function.Call(A(a, 1), Operations.ListFromArrayLike(A(a, 2)));
         });
         Method(r, "construct", 2, (_, a) =>
         {
@@ -36,7 +36,7 @@ internal sealed partial class Realm
                 throw TypeError(ToDisplay(newTarget) + " is not a constructor");
             }
 
-            return target.Construct(ListFromArrayLike(A(a, 1)), nt);
+            return target.Construct(Operations.ListFromArrayLike(A(a, 1)), nt);
         });
         Method(r, "defineProperty", 3, (_, a) =>
         {

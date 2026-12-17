@@ -81,7 +81,7 @@ internal sealed partial class Realm
         // Function.prototype[@@hasInstance] and the iterator-taking parts of Object.
         SymbolMethod(FunctionPrototype, JsSymbol.HasInstance, "[Symbol.hasInstance]", 1, (t, a) => OrdinaryHasInstance(t, A(a, 0)), PropertyFlags.None);
         var objectCtor = (JsObject)Get(GlobalObject, "Object");
-        Method(objectCtor, "getOwnPropertySymbols", 1, (_, a) => MakeArray(ToObject(A(a, 0)).SymbolProperties.Keys));
+        Method(objectCtor, "getOwnPropertySymbols", 1, (_, a) => MakeArray(ToObject(A(a, 0)).OwnPropertyKeys().Where(k => k is JsSymbol)));
         Method(objectCtor, "fromEntries", 1, (_, a) =>
         {
             var iterable = RequireObjectCoercible(A(a, 0));
