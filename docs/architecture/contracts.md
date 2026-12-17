@@ -3336,3 +3336,13 @@ Benchmark (`JavaScriptBenchmarks` in `tests/ManagedWebEngine.Benchmarks`, `tests
 
 The planned next steps follow from it: a `JsValue` struct to stop boxing numbers, strings that concatenate lazily, then
 hidden classes and inline caches.
+
+### 9.103 reportError and a constructible DocumentFragment for GitHub's sign-in page (#1402)
+
+| Where | Was | Now | Why |
+|---|---|---|---|
+| 3.3 Script.Jint (`MessagingBindings`) | no `reportError`; the global's `onerror` of a worker missing | `self.reportError(e)` in windows and workers (HTML "report an exception"): a cancelable `ErrorEvent` at the global (`message` `"Uncaught "` and the value as a string, `filename`, `lineno` and `colno` of the calling script, `error`); not canceled, `JintRealm.ReportException` hands it to `IScriptHost.ReportError` as an uncaught exception (the console line, in a worker also the error event at the Worker object). The worker global gets `onerror` | GitHub's bundle calls `reportError` (bot-check investigation #1389) |
+| 3.3 Script.Jint (`EventBinding`, `MessagingBindings`) | the global's `onerror` was called with the event | the global's `onerror` is an `OnErrorEventHandler`: an `ErrorEvent` calls it with message, filename, lineno, colno and error, and `true` cancels | HTML 8.1.8.1 |
+| 3.3 Script.Jint (`DocumentBinding`) | `DocumentFragment` threw "Illegal constructor" and was no constructor, so `class extends DocumentFragment` failed with "super class is not a constructor" | `new DocumentFragment()` (DOM 4.7): a fragment of the realm's document with the prototype of `new.target`, so subclasses work | GitHub's bundle extends `(globalThis.DocumentFragment \|\| EventTarget)`, found with a temporary diagnostic on github.com/login |
+| tests | — | `DomBindingTests.A_class_extends_DocumentFragment_as_in_GitHubs_bundle_and_new_DocumentFragment_works`, `DomBindingTests.ReportError_fires_a_cancelable_error_event_at_the_window_and_logs_unless_canceled`, `WorkerTests.ReportError_in_a_worker_fires_a_cancelable_error_event_at_its_global_and_logs_unless_canceled` (Core.Tests) | the ticket |
+| — | — | not in #1402: the other interface objects without a constructor (`Node`, `Element`, `Text`, `Comment`, `AbortSignal`, ...) are still no constructors, so `class extends` them fails as before (in Chrome every interface object is a constructor); uncaught exceptions of scripts do not fire an `ErrorEvent` at the window yet | out of scope |
