@@ -1433,6 +1433,7 @@ internal sealed partial class BrowsingContext : IDisposable
         var started = IsTop ? _page.NavigationStarted : Stopwatch.GetTimestamp();
         Animations = new AnimationTimeline(_styleEngine, () => Stopwatch.GetElapsedTime(started).TotalMilliseconds,
             _page.Services.AnimationTime?.TotalMilliseconds);
+        Animations.FrameRequested = _page.RequestFrame;
         DocumentSize = default;
         BaseUrl = baseUrl;
         Fragments = null;

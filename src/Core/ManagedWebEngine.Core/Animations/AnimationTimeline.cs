@@ -33,6 +33,11 @@ internal sealed record TimelineUpdate(bool Changed, bool NeedsLayout, bool Needs
 /// engine: it notices new computed styles, starts, updates and cancels transitions and animations, and writes the animated
 /// style over each animated element's computed style before layout and paint. Time is in ms on the page's clock; with a
 /// fixed time (the headless host's --animation-time) every transition and animation is sampled that long after it started.
+/// Since #1429 it is the document timeline of the Web Animations API too: CSS transitions, CSS animations and script
+/// animations (<c>element.animate</c>) are all <see cref="WebAnimation"/>s with a <see cref="KeyframeEffect"/>, on one
+/// playback model; per element the effect stack is the element's own style, its CSS animations, its script animations in
+/// creation order, then its transitions (their cascade origin is above the animations'). Finished fill animations that
+/// later ones replace entirely are removed (Web Animations 1, §5.5).
 /// </summary>
 internal sealed class AnimationTimeline
 {
@@ -40,6 +45,9 @@ internal sealed class AnimationTimeline
     private readonly Func<double> _clock;
     private readonly double? _fixedTime;
     private readonly Dictionary<Element, State> _states = new(ReferenceEqualityComparer.Instance);
+    private readonly List<WebAnimation> _scriptAnimations = [];
+    private readonly List<WebAnimation> _orphans = [];
+    private bool _updating;
 
     public AnimationTimeline(IStyleEngine styleEngine, Func<double> clock, double? fixedTime = null)
     {
@@ -48,14 +56,110 @@ internal sealed class AnimationTimeline
         _fixedTime = fixedTime;
     }
 
+    /// <summary>Asks for a frame: a script changed an animation (set by the browsing context).</summary>
+    public Action? FrameRequested { get; set; }
+
+    public IStyleEngine StyleEngine => _styleEngine;
+
+    /// <summary>The timeline's current time (document.timeline.currentTime).</summary>
+    public double Time => Now;
+
+    /// <summary>
+    /// The time a pending animation becomes ready at: now, or 0 with a fixed time, so that every animation is sampled that
+    /// long after it started.
+    /// </summary>
+    public double ReadyTime => StartTime;
+
     /// <summary>The events since the last <see cref="Events"/> clear, in the order they happened.</summary>
     public List<AnimationEvent> Events { get; } = [];
 
     /// <summary>
     /// True while a transition or an animation is running, so the page needs another frame; false when the page is idle, when
-    /// every animation is paused or has ended, and always with a fixed time.
+    /// every animation is paused or has ended, and always with a fixed time; true while an animation has notices for the
+    /// script (its promises and events follow in the next frame's rendering steps).
     /// </summary>
     public bool NeedsFrames { get; private set; }
+
+    public void RequestFrame()
+    {
+        if (!_updating)
+        {
+            FrameRequested?.Invoke();
+        }
+    }
+
+    /// <summary>An easing's CSS text parsed; <see cref="ArgumentException"/> if it does not parse (the realm's TypeError).</summary>
+    public EasingFunction ParseEasing(string text) =>
+        text == "linear" ? EasingFunction.Linear
+        : _styleEngine.ParseEasing(text) ?? throw new ArgumentException($"'{text}' is not a valid value for easing");
+
+    /// <summary>A script animation joins the timeline's list (the global animation list) when it is played, paused or seeked.</summary>
+    public void Attach(WebAnimation animation)
+    {
+        if (animation is not (CssAnimation or CssTransition) && !_scriptAnimations.Contains(animation))
+        {
+            _scriptAnimations.Add(animation);
+        }
+
+        RequestFrame();
+    }
+
+    /// <summary>The animations with notices for the script; the ones of elements that left the document included, once.</summary>
+    public List<WebAnimation> TakeAnimationsWithNotices()
+    {
+        var result = _orphans.Where(a => a.HasNotices).ToList();
+        _orphans.Clear();
+        result.AddRange(_states.Values.SelectMany(s => s.Animations.Concat<WebAnimation>(s.Transitions.Values)).Where(a => a.HasNotices));
+        result.AddRange(_scriptAnimations.Where(a => a.HasNotices));
+        return result;
+    }
+
+    /// <summary>
+    /// getAnimations (#1429): the relevant animations whose target is <paramref name="root"/> (or, with
+    /// <paramref name="subtree"/>, an inclusive descendant): CSS transitions, then CSS animations, each in tree order, then
+    /// script animations in creation order.
+    /// </summary>
+    public List<WebAnimation> GetAnimations(Node root, bool subtree)
+    {
+        bool Includes(Element? target)
+        {
+            if (target is null)
+            {
+                return false;
+            }
+
+            if (!subtree)
+            {
+                return ReferenceEquals(target, root);
+            }
+
+            for (Node? node = target; node is not null; node = node.ParentNode)
+            {
+                if (ReferenceEquals(node, root))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        var result = new List<WebAnimation>();
+        var elements = Elements(root.NodeDocument).Where(e => _states.ContainsKey(e) && Includes(e)).ToList();
+        result.AddRange(elements.SelectMany(e => _states[e].Transitions.Values).Where(a => a.IsRelevant));
+        result.AddRange(elements.SelectMany(e => _states[e].Animations).Where(a => a.IsRelevant));
+        result.AddRange(_scriptAnimations.Where(a => a.IsRelevant && Includes(a.Effect?.Target)).OrderBy(a => a.Sequence));
+        return result;
+    }
+
+    /// <summary>commitStyles: the effect's animated values at its current time over the target's own style, as CSS text.</summary>
+    public IReadOnlyList<KeyValuePair<string, string>> CommitStyles(WebAnimation animation, Element target)
+    {
+        var baseStyle = _states.TryGetValue(target, out var state) ? state.Base.Style : ElementStyle.Of(target)!.Style;
+        var effect = animation.Effect!;
+        var style = effect.Apply(target, baseStyle, baseStyle, effect.Sample());
+        return [.. effect.Properties(target, baseStyle).Select(p => new KeyValuePair<string, string>(Interpolation.NameOf(p), KeyframeEffect.CssText(p, style)))];
+    }
 
     private double Now => _fixedTime ?? _clock();
 
@@ -85,7 +189,40 @@ internal sealed class AnimationTimeline
     /// </summary>
     public TimelineUpdate Update(Document document, bool restylePass = false)
     {
+        _updating = true;
+        try
+        {
+            return UpdateAnimations(document, restylePass);
+        }
+        finally
+        {
+            _updating = false;
+        }
+    }
+
+    private TimelineUpdate UpdateAnimations(Document document, bool restylePass)
+    {
         var now = Now;
+        // The script animations' pending tasks run and their finished state follows the time; idle ones leave the list.
+        foreach (var animation in _scriptAnimations.ToList())
+        {
+            animation.Tick(ReadyTime);
+            if (animation.PlayState == "idle" && !animation.HasNotices)
+            {
+                _scriptAnimations.Remove(animation);
+            }
+        }
+
+        RemoveReplacedAnimations();
+        var scripted = new Dictionary<Element, List<WebAnimation>>(ReferenceEqualityComparer.Instance);
+        foreach (var animation in _scriptAnimations.OrderBy(a => a.Sequence))
+        {
+            if (animation.Effect?.Target is { } target && animation.ReplaceState != "removed")
+            {
+                (scripted.TryGetValue(target, out var list) ? list : scripted[target] = []).Add(animation);
+            }
+        }
+
         var changed = false;
         var needsLayout = false;
         var needsRestyle = false;
@@ -124,13 +261,14 @@ internal sealed class AnimationTimeline
 
             var previous = state.Applied.Style;
             ElementStyle applied;
-            if (state.Transitions.Count == 0 && state.Animations.Count == 0)
+            scripted.TryGetValue(element, out var scripts);
+            if (state.Transitions.Count == 0 && state.Animations.Count == 0 && scripts is null)
             {
                 applied = state.Base;
             }
             else
             {
-                var style = Sample(element, state, now, ref needsFrames);
+                var style = Sample(element, state, scripts, ref needsFrames);
                 applied = Equals(style, state.Base.Style) ? state.Base : new ElementStyle(style, state.Base.Before, state.Base.After);
             }
 
@@ -177,17 +315,27 @@ internal sealed class AnimationTimeline
             foreach (var transition in state.Transitions.Values)
             {
                 Events.Add(new AnimationEvent(element, AnimationEventKind.TransitionCancel, transition.Name, 0));
+                transition.Cancel();
+                Orphan(transition);
             }
 
-            foreach (var animation in state.Animations.Where(a => a.LastPhase == Phase.Active))
+            foreach (var animation in state.Animations)
             {
-                Events.Add(new AnimationEvent(element, AnimationEventKind.AnimationCancel, animation.Name, 0));
+                if (animation.LastPhase == EffectPhase.Active)
+                {
+                    Events.Add(new AnimationEvent(element, AnimationEventKind.AnimationCancel, animation.Name, 0));
+                }
+
+                animation.Cancel();
+                Orphan(animation);
             }
 
             _states.Remove(element);
         }
 
-        NeedsFrames = needsFrames && _fixedTime is null;
+        needsFrames |= _scriptAnimations.Any(a => a.Running);
+        NeedsFrames = (needsFrames && _fixedTime is null) || _scriptAnimations.Any(a => a.HasNotices)
+            || _orphans.Any(a => a.HasNotices) || _states.Values.Any(s => s.Animations.Any(a => a.HasNotices) || s.Transitions.Values.Any(t => t.HasNotices));
         return changed || needsRestyle
             ? new TimelineUpdate(changed, needsLayout, needsRestyle,
                 paintChanged ?? new Dictionary<Element, (ComputedStyle, ComputedStyle)>(ReferenceEqualityComparer.Instance))
@@ -240,7 +388,9 @@ internal sealed class AnimationTimeline
         foreach (var (property, running) in state.Transitions.Where(pair => !matched.ContainsKey(pair.Key)).ToList())
         {
             state.Transitions.Remove(property);
-            Events.Add(new AnimationEvent(element, AnimationEventKind.TransitionCancel, running.Name, ElapsedOf(running, now)));
+            Events.Add(new AnimationEvent(element, AnimationEventKind.TransitionCancel, running.Name, ElapsedOf(running)));
+            running.Cancel();
+            Orphan(running);
         }
 
         foreach (var (property, index) in matched)
@@ -264,24 +414,26 @@ internal sealed class AnimationTimeline
             if (running is not null)
             {
                 state.Transitions.Remove(property);
-                Events.Add(new AnimationEvent(element, AnimationEventKind.TransitionCancel, running.Name, ElapsedOf(running, now)));
+                Events.Add(new AnimationEvent(element, AnimationEventKind.TransitionCancel, running.Name, ElapsedOf(running)));
+                var progress = running.Effect?.Sample().Progress ?? 0;
+                running.Cancel();
+                Orphan(running);
                 if (combined <= 0 || duration <= 0)
                 {
                     continue;
                 }
 
-                var progress = Progress(running, now);
                 var current = Interpolation.Blend(property, running.From, running.To, progress, after);
-                Transition next;
+                CssTransition next;
                 if (Interpolation.Equal(property, running.ReversingAdjustedStart, after))
                 {
                     var factor = Math.Clamp(Math.Abs(progress * running.ShorteningFactor + 1 - running.ShorteningFactor), 0, 1);
-                    next = new Transition(name, property, current, after, StartTime, delay < 0 ? delay * factor : delay, duration * factor,
+                    next = new CssTransition(this, element, name, property, current, after, delay < 0 ? delay * factor : delay, duration * factor,
                         easing, running.To, factor);
                 }
                 else
                 {
-                    next = new Transition(name, property, current, after, StartTime, delay, duration, easing, current, 1);
+                    next = new CssTransition(this, element, name, property, current, after, delay, duration, easing, current, 1);
                 }
 
                 state.Transitions[property] = next;
@@ -289,14 +441,15 @@ internal sealed class AnimationTimeline
             }
             else if (combined > 0 && duration > 0)
             {
-                state.Transitions[property] = new Transition(name, property, before, after, StartTime, delay, duration, easing, before, 1);
+                state.Transitions[property] = new CssTransition(this, element, name, property, before, after, delay, duration, easing, before, 1);
                 Events.Add(new AnimationEvent(element, AnimationEventKind.TransitionRun, name, 0));
             }
         }
     }
 
     // CSS Animations 1, §4.2: one animation per name of animation-name; an animation whose name stays keeps running with
-    // the new parameters, a new name starts one, a removed name cancels it.
+    // the new parameters, a new name starts one, a removed name cancels it. Once a script played or paused a CSS animation,
+    // its animation-play-state no longer applies (CSS Animations 2, §4.2).
     private void UpdateAnimations(Element element, State state, ComputedStyle style, double now)
     {
         var previous = state.Animations;
@@ -316,144 +469,128 @@ internal sealed class AnimationTimeline
 
             var paused = Item(style.AnimationPlayState, i) == AnimationPlayState.Paused;
             var animation = previous.FirstOrDefault(a => a.Name == name && !next.Contains(a));
-            if (animation is null)
-            {
-                animation = new CssAnimation(name) { Start = StartTime, Paused = paused, PausedAt = Now };
-            }
-            else if (paused != animation.Paused)
+            var created = animation is null;
+            animation ??= new CssAnimation(this, element, name);
+            var effect = animation.Effect!;
+            effect.SetComputedKeyframes(keyframes);
+            effect.KeyframeEasing = Item(style.AnimationTimingFunction, i);
+            effect.Timing.Duration = Math.Max(0, Item(style.AnimationDuration, i));
+            effect.Timing.Delay = Item(style.AnimationDelay, i);
+            effect.Timing.Iterations = Item(style.AnimationIterationCount, i);
+            effect.Timing.Direction = Item(style.AnimationDirection, i);
+            effect.Timing.Fill = Item(style.AnimationFillMode, i);
+            if (created)
             {
                 if (paused)
                 {
-                    animation.PausedAt = now;
+                    animation.Pause();
                 }
                 else
                 {
-                    animation.Start += now - animation.PausedAt;
+                    animation.Play();
                 }
-
-                animation.Paused = paused;
+            }
+            else if (!animation.PlayStateOverridden && animation.PlayState != "idle")
+            {
+                var isPaused = animation.PlayState == "paused";
+                if (paused && !isPaused)
+                {
+                    animation.Pause();
+                }
+                else if (!paused && isPaused)
+                {
+                    animation.Play(autoRewind: false);
+                }
             }
 
-            animation.Keyframes = keyframes;
-            animation.Duration = Math.Max(0, Item(style.AnimationDuration, i));
-            animation.Delay = Item(style.AnimationDelay, i);
-            animation.Iterations = Item(style.AnimationIterationCount, i);
-            animation.Easing = Item(style.AnimationTimingFunction, i);
-            animation.Direction = Item(style.AnimationDirection, i);
-            animation.Fill = Item(style.AnimationFillMode, i);
             next.Add(animation);
         }
 
-        foreach (var removed in previous.Where(a => !next.Contains(a) && a.LastPhase == Phase.Active))
+        foreach (var removed in previous.Where(a => !next.Contains(a)))
         {
-            Events.Add(new AnimationEvent(element, AnimationEventKind.AnimationCancel, removed.Name, 0));
+            if (removed.LastPhase == EffectPhase.Active)
+            {
+                Events.Add(new AnimationEvent(element, AnimationEventKind.AnimationCancel, removed.Name, 0));
+            }
+
+            removed.Cancel();
+            Orphan(removed);
         }
 
         state.Animations = next;
     }
 
-    // The element's base style with the animations (in animation-name order, later ones win) and then the transitions
-    // (above the animations in the cascade, CSS Cascade 5, 6.1) applied.
-    private ComputedStyle Sample(Element element, State state, double now, ref bool needsFrames)
+    // The element's effect stack: its own style, then its CSS animations (in animation-name order, later ones win), then its
+    // script animations (in creation order), then the transitions (above the animations in the cascade, CSS Cascade 5, 6.1).
+    private ComputedStyle Sample(Element element, State state, List<WebAnimation>? scripts, ref bool needsFrames)
     {
         var style = state.Base.Style;
         foreach (var animation in state.Animations)
         {
-            style = Sample(element, animation, state.Base.Style, style, now, ref needsFrames);
+            animation.Tick(ReadyTime);
+            var effect = animation.Effect!;
+            var sample = effect.Sample();
+            Report(element, animation, sample.Phase, sample.CurrentIteration ?? 0, effect.Timing.ActiveDuration);
+            needsFrames |= animation.Running;
+            style = effect.Apply(element, state.Base.Style, style, sample);
+        }
+
+        foreach (var animation in scripts ?? [])
+        {
+            style = animation.Effect!.Apply(element, state.Base.Style, style, animation.Effect.Sample());
         }
 
         foreach (var (property, transition) in state.Transitions.ToList())
         {
-            var local = now - transition.Start - transition.Delay;
-            if (!transition.Started && local >= 0)
+            transition.Tick(ReadyTime);
+            var sample = transition.Effect!.Sample();
+            if (sample.LocalTime is null)
+            {
+                // Cancelled by a script: the transition is gone.
+                state.Transitions.Remove(property);
+                Events.Add(new AnimationEvent(element, AnimationEventKind.TransitionCancel, transition.Name, 0));
+                Orphan(transition);
+                continue;
+            }
+
+            if (!transition.Started && sample.Phase != EffectPhase.Before)
             {
                 transition.Started = true;
                 Events.Add(new AnimationEvent(element, AnimationEventKind.TransitionStart, transition.Name, Math.Max(0, -transition.Delay)));
             }
 
-            if (local >= transition.Duration)
+            if (sample.Phase == EffectPhase.After && transition.EffectivePlaybackRate >= 0)
             {
                 state.Transitions.Remove(property);
                 Events.Add(new AnimationEvent(element, AnimationEventKind.TransitionEnd, transition.Name, transition.Duration));
+                Orphan(transition);
                 continue;
             }
 
-            needsFrames = true;
-            style = Interpolation.Blend(property, transition.From, transition.To, Progress(transition, now), style);
+            needsFrames |= transition.Running;
+            style = transition.Effect.Apply(element, state.Base.Style, style, sample);
         }
 
         return style;
     }
 
-    private ComputedStyle Sample(Element element, CssAnimation animation, ComputedStyle baseStyle, ComputedStyle style, double now,
-        ref bool needsFrames)
+    private void Report(Element element, CssAnimation animation, EffectPhase phase, double iteration, double activeDuration)
     {
-        var elapsed = (animation.Paused ? animation.PausedAt : now) - animation.Start;
-        var activeDuration = animation.Duration == 0 ? 0 : animation.Duration * animation.Iterations;
-        var t = elapsed - animation.Delay;
-        var phase = t < 0 ? Phase.Before : t >= activeDuration ? Phase.After : Phase.Active;
-        double? activeTime = phase switch
-        {
-            Phase.Before => animation.Fill is AnimationFillMode.Backwards or AnimationFillMode.Both ? 0 : null,
-            Phase.Active => t,
-            _ => animation.Fill is AnimationFillMode.Forwards or AnimationFillMode.Both ? activeDuration : null,
-        };
-
-        double overall = 0;
-        if (activeTime is { } active)
-        {
-            overall = animation.Duration == 0
-                ? phase == Phase.After && !double.IsInfinity(animation.Iterations) ? animation.Iterations : 0
-                : active / animation.Duration;
-        }
-
-        var iteration = Math.Floor(overall);
-        var iterationProgress = overall - iteration;
-        if (iterationProgress == 0 && phase == Phase.After && overall != 0)
-        {
-            iterationProgress = 1;
-            iteration--;
-        }
-
-        Report(element, animation, phase, iteration, activeDuration);
-        if (phase != Phase.After && !animation.Paused)
-        {
-            needsFrames = true;
-        }
-
-        if (activeTime is null)
-        {
-            return style;
-        }
-
-        var reversed = animation.Direction switch
-        {
-            AnimationDirection.Reverse => true,
-            AnimationDirection.Alternate => iteration % 2 == 1,
-            AnimationDirection.AlternateReverse => iteration % 2 == 0,
-            _ => false,
-        };
-        var progress = reversed ? 1 - iterationProgress : iterationProgress;
-        return Apply(animation, baseStyle, style, progress, phase == Phase.Before);
-    }
-
-    private void Report(Element element, CssAnimation animation, Phase phase, double iteration, double activeDuration)
-    {
-        if (phase == animation.LastPhase && (phase != Phase.Active || iteration <= animation.LastIteration))
+        if (phase == animation.LastPhase && (phase != EffectPhase.Active || iteration <= animation.LastIteration))
         {
             return;
         }
 
-        if (animation.LastPhase == Phase.Before && phase != Phase.Before)
+        if (animation.LastPhase == EffectPhase.Before && phase != EffectPhase.Before)
         {
-            Events.Add(new AnimationEvent(element, AnimationEventKind.AnimationStart, animation.Name, Math.Max(0, -animation.Delay)));
+            Events.Add(new AnimationEvent(element, AnimationEventKind.AnimationStart, animation.Name, Math.Max(0, -animation.Effect!.Timing.Delay)));
         }
-        else if (phase == Phase.Active && animation.LastPhase == Phase.Active && iteration > animation.LastIteration)
+        else if (phase == EffectPhase.Active && animation.LastPhase == EffectPhase.Active && iteration > animation.LastIteration)
         {
-            Events.Add(new AnimationEvent(element, AnimationEventKind.AnimationIteration, animation.Name, iteration * animation.Duration));
+            Events.Add(new AnimationEvent(element, AnimationEventKind.AnimationIteration, animation.Name, iteration * animation.Effect!.Timing.IterationDuration));
         }
 
-        if (phase == Phase.After && animation.LastPhase != Phase.After)
+        if (phase == EffectPhase.After && animation.LastPhase != EffectPhase.After)
         {
             Events.Add(new AnimationEvent(element, AnimationEventKind.AnimationEnd, animation.Name, activeDuration));
         }
@@ -462,63 +599,52 @@ internal sealed class AnimationTimeline
         animation.LastIteration = iteration;
     }
 
-    // The keyframes' values at the directed progress: per property its keyframes, with 0% and 100% from the element's own
-    // style where the rule has none (CSS Animations 1, §3), the segment's easing applied.
-    private static ComputedStyle Apply(CssAnimation animation, ComputedStyle baseStyle, ComputedStyle style, double progress, bool before)
+    // Web Animations 1, §5.5: a finished script animation that fills forwards is removed when, for each property it animates
+    // on its target, a later replaceable animation animates the same property of the same target.
+    private void RemoveReplacedAnimations()
     {
-        var properties = animation.Keyframes.SelectMany(k => k.Properties).Where(Interpolation.IsAnimatable).Distinct();
-        foreach (var property in properties)
+        var covered = new Dictionary<Element, HashSet<PropertyId>>(ReferenceEqualityComparer.Instance);
+        foreach (var animation in _scriptAnimations.OrderByDescending(a => a.Sequence))
         {
-            var frames = new List<(double Offset, ComputedStyle Style, EasingFunction? Easing)>();
-            foreach (var keyframe in animation.Keyframes)
+            if (animation.ReplaceState == "removed" || animation.PlayState != "finished" || animation.Effect is not { Target: { } target } effect
+                || effect.Sample().ActiveTime is null || ElementStyle.Of(target) is null)
             {
-                if (keyframe.Properties.Contains(property))
-                {
-                    frames.Add((keyframe.Offset, keyframe.Style, keyframe.Easing));
-                }
+                continue;
             }
 
-            if (frames[0].Offset > 0)
+            var baseStyle = _states.TryGetValue(target, out var state) ? state.Base.Style : ElementStyle.Of(target)!.Style;
+            var properties = effect.Properties(target, baseStyle).ToList();
+            if (!covered.TryGetValue(target, out var set))
             {
-                frames.Insert(0, (0, baseStyle, null));
+                covered[target] = set = [];
             }
 
-            if (frames[^1].Offset < 1)
+            if (animation.ReplaceState == "active" && properties.Count > 0 && properties.All(set.Contains))
             {
-                frames.Add((1, baseStyle, null));
+                animation.Remove();
+                continue;
             }
 
-            var index = 0;
-            while (index < frames.Count - 2 && frames[index + 1].Offset <= progress)
-            {
-                index++;
-            }
-
-            var (fromOffset, fromStyle, easing) = frames[index];
-            var (toOffset, toStyle, _) = frames[index + 1];
-            var local = toOffset > fromOffset ? (progress - fromOffset) / (toOffset - fromOffset) : 1;
-            var eased = Easing.Apply(easing ?? animation.Easing, local, before);
-            style = Interpolation.Blend(property, fromStyle, toStyle, eased, style);
+            set.UnionWith(properties);
         }
-
-        return style;
     }
 
-    private static double Progress(Transition transition, double now)
+    // An animation that left the timeline keeps its notices for the script until the next rendering update; one without is let go.
+    private void Orphan(WebAnimation animation)
     {
-        var local = now - transition.Start - transition.Delay;
-        return local <= 0 ? 0 : Easing.Apply(transition.Easing, Math.Min(1, local / transition.Duration), before: false);
+        if (animation.HasNotices)
+        {
+            _orphans.Add(animation);
+        }
     }
 
-    private static double ElapsedOf(Transition transition, double now) =>
-        Math.Clamp(now - transition.Start - transition.Delay, 0, transition.Duration);
+    private static double ElapsedOf(CssTransition transition) =>
+        Math.Clamp((transition.CurrentTime ?? 0) - transition.Delay, 0, transition.Duration);
 
     private static string NameOf(PropertyId property) => Interpolation.NameOf(property);
 
     // The lists of the longhands repeat to the length of transition-property or animation-name (CSS Animations 1, §4.2).
     private static T Item<T>(IReadOnlyList<T> list, int index) => list[index % list.Count];
-
-    private enum Phase : byte { Before, Active, After }
 
     private sealed class State(ElementStyle style)
     {
@@ -531,41 +657,77 @@ internal sealed class AnimationTimeline
         /// <summary>Applied differs from Base in an inherited property.</summary>
         public bool AnimatesInherited { get; set; }
 
-        public Dictionary<PropertyId, Transition> Transitions { get; } = [];
+        public Dictionary<PropertyId, CssTransition> Transitions { get; } = [];
 
         public List<CssAnimation> Animations { get; set; } = [];
     }
+}
 
-    private sealed class Transition(string name, PropertyId property, ComputedStyle from, ComputedStyle to, double start, double delay,
-        double duration, EasingFunction easing, ComputedStyle reversingAdjustedStart, double shorteningFactor)
+/// <summary>
+/// A CSS transition as an animation (CSS Transitions 2, CSSTransition): a keyframe effect from the old to the new value of
+/// one property, the transition's delay and duration, its timing function as the effect's easing, filling backwards during
+/// the delay. It starts at once (no pending play).
+/// </summary>
+internal sealed class CssTransition : WebAnimation
+{
+    public CssTransition(AnimationTimeline timeline, Element target, string name, PropertyId property, ComputedStyle from, ComputedStyle to,
+        double delay, double duration, EasingFunction easing, ComputedStyle reversingAdjustedStart, double shorteningFactor)
+        : base(timeline, new KeyframeEffect(timeline))
     {
-        public string Name { get; } = name;
-        public PropertyId Property { get; } = property;
-        public ComputedStyle From { get; } = from;
-        public ComputedStyle To { get; } = to;
-        public double Start { get; } = start;
-        public double Delay { get; } = delay;
-        public double Duration { get; } = duration;
-        public EasingFunction Easing { get; } = easing;
-        public ComputedStyle ReversingAdjustedStart { get; } = reversingAdjustedStart;
-        public double ShorteningFactor { get; } = shorteningFactor;
-        public bool Started { get; set; }
+        TransitionName = name;
+        From = from;
+        To = to;
+        ReversingAdjustedStart = reversingAdjustedStart;
+        ShorteningFactor = shorteningFactor;
+        var effect = Effect!;
+        effect.Target = target;
+        effect.Timing.Delay = delay;
+        effect.Timing.Duration = duration;
+        effect.Timing.Fill = AnimationFillMode.Backwards;
+        effect.Timing.Easing = easing;
+        effect.SetComputedKeyframes([new ComputedKeyframe(0, from, new HashSet<PropertyId> { property }, null),
+            new ComputedKeyframe(1, to, new HashSet<PropertyId> { property }, null)]);
+        effect.KeyframeEasing = EasingFunction.Linear;
+        StartTime = timeline.ReadyTime;
     }
 
-    private sealed class CssAnimation(string name)
+    public override string Kind => "CSSTransition";
+
+    public override string Name => TransitionName;
+
+    public string TransitionName { get; }
+
+    public ComputedStyle From { get; }
+
+    public ComputedStyle To { get; }
+
+    public ComputedStyle ReversingAdjustedStart { get; }
+
+    public double ShorteningFactor { get; }
+
+    public double Delay => Effect!.Timing.Delay;
+
+    public double Duration => Effect!.Timing.IterationDuration;
+
+    public bool Started { get; set; }
+}
+
+/// <summary>A CSS animation as an animation (CSS Animations 2, CSSAnimation): its @keyframes and animation-* longhands.</summary>
+internal sealed class CssAnimation : WebAnimation
+{
+    public CssAnimation(AnimationTimeline timeline, Element target, string name) : base(timeline, new KeyframeEffect(timeline))
     {
-        public string Name { get; } = name;
-        public double Start { get; set; }
-        public bool Paused { get; set; }
-        public double PausedAt { get; set; }
-        public IReadOnlyList<ComputedKeyframe> Keyframes { get; set; } = [];
-        public double Duration { get; set; }
-        public double Delay { get; set; }
-        public double Iterations { get; set; } = 1;
-        public EasingFunction Easing { get; set; } = EasingFunction.Ease;
-        public AnimationDirection Direction { get; set; }
-        public AnimationFillMode Fill { get; set; }
-        public Phase LastPhase { get; set; }
-        public double LastIteration { get; set; }
+        AnimationName = name;
+        Effect!.Target = target;
     }
+
+    public override string Kind => "CSSAnimation";
+
+    public override string Name => AnimationName;
+
+    public string AnimationName { get; }
+
+    public EffectPhase LastPhase { get; set; }
+
+    public double LastIteration { get; set; }
 }
