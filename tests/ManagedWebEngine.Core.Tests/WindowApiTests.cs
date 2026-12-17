@@ -6,6 +6,7 @@ using ManagedWebEngine.Layout;
 using ManagedWebEngine.Layout.Block;
 using ManagedWebEngine.Layout.Inline;
 using ManagedWebEngine.Layout.Paint;
+using ManagedWebEngine.Layout.Table;
 using ManagedWebEngine.Net;
 using ManagedWebEngine.Paint.Skia;
 using ManagedWebEngine.Script;
@@ -184,6 +185,59 @@ public sealed class WindowApiTests
         Assert.Equal("\"Text!\"", rest.OfType<ScriptEvaluated>().Single(a => a.RequestId == 5).Result!.Value.Json);
         Assert.Null(rest.OfType<RemoteProperties>().Single(a => a.RequestId == 6).Exception);
         Assert.Equal("Could not find object with given id", rest.OfType<RemoteProperties>().Single(a => a.RequestId == 7).Exception!.Value.Text);
+    }
+
+    [Fact]
+    public async Task InnerText_is_the_rendered_text_and_its_setters_put_br_for_line_breaks()
+    {
+        // #1403: the getter follows the layout's computed style; the setters replace the children or the element itself.
+        await using var session = await Session.OpenAsync("""
+            <div id="script">a<script>var hidden = 1;</script><style>p{}</style>b</div>
+            <div id="none">one<span style="display:none">two</span> three<span style="visibility:hidden">four</span></div>
+            <div id="blocks">  start <div>nested <div>deeper</div>after</div><p>para</p>end  </div>
+            <div id="table"><table><tr><td>a</td><td> b </td></tr><tr><th>c</th><td>d</td></tr></table></div>
+            <div id="br">line<br>next   text</div>
+            <div id="upper" style="text-transform:uppercase">mixed Case</div>
+            <div id="pre" style="white-space:pre">  keep   this  </div>
+            <div style="display:none"><p id="hidden">  not <b>rendered</b>  </p></div>
+            <div id="set"></div>
+            <div id="outer">x<span id="inner">old</span>y</div>
+            <script>
+              const text = id => JSON.stringify(document.getElementById(id).innerText);
+              console.log('script', text('script'));
+              console.log('none', text('none'));
+              console.log('blocks', text('blocks'));
+              console.log('table', text('table'));
+              console.log('br', text('br'));
+              console.log('upper', text('upper'), JSON.stringify(document.getElementById('upper').outerText));
+              console.log('pre', text('pre'));
+              console.log('hidden', text('hidden'));
+              const set = document.getElementById('set');
+              set.innerText = 'a\nb\r\nc';
+              console.log('set', set.innerHTML, set.childNodes.length);
+              set.innerText = null;
+              console.log('null', JSON.stringify(set.innerHTML));
+              const outer = document.getElementById('outer');
+              document.getElementById('inner').outerText = 'new';
+              console.log('outer', outer.innerHTML, outer.childNodes.length);
+              try { document.createElement('span').outerText = 'x'; } catch (e) { console.log('detached', e.name); }
+            </script>
+            """);
+
+        var console = session.Console();
+
+        Assert.Contains("script \"ab\"", console);
+        Assert.Contains("none \"one three\"", console);
+        Assert.Contains("blocks \"start\\nnested\\ndeeper\\nafter\\n\\npara\\n\\nend\"", console);
+        Assert.Contains("table \"a\\tb\\nc\\td\"", console);
+        Assert.Contains("br \"line\\nnext text\"", console);
+        Assert.Contains("upper \"MIXED CASE\" \"MIXED CASE\"", console);
+        Assert.Contains("pre \"  keep   this  \"", console);
+        Assert.Contains("hidden \"  not rendered  \"", console);
+        Assert.Contains("set a<br>b<br>c 5", console);
+        Assert.Contains("null \"\"", console);
+        Assert.Contains("outer xnewy 1", console);
+        Assert.Contains("detached NoModificationAllowedError", console);
     }
 
     [Fact]
@@ -878,7 +932,7 @@ public sealed class WindowApiTests
                 BidiResolver = new UnicodeBidiResolver(),
                 Layout = layout => new LayoutEngine(layout),
                 FormattingContexts = new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(),
-                    new BlockFormattingContext(), new BlockFormattingContext(), new BlockFormattingContext()),
+                    new BlockFormattingContext(), new TableFormattingContext(), new BlockFormattingContext()),
                 PaintPhase = new PaintPhase(),
                 Paint = new SkiaPaintBackend(),
                 Compositor = new LayerCompositor(new SkiaPaintBackend()),

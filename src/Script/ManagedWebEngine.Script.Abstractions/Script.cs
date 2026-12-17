@@ -400,6 +400,14 @@ public interface IScriptHost
     /// </summary>
     IReadOnlyDictionary<string, string> GetComputedStyle(Element element, string? pseudoElement);
 
+    /// <summary>
+    /// <c>innerText</c> and <c>outerText</c> (#1403): the element's text as rendered (HTML, "rendered text collection steps":
+    /// hidden content left out, block boundaries, <c>&lt;br&gt;</c> and table rows as line feeds, tabs between table cells, a
+    /// blank line around <c>&lt;p&gt;</c>, white-space processing and text-transform applied); its text content when it is
+    /// not being rendered (as without a layout).
+    /// </summary>
+    string GetInnerText(Element element) => element.TextContent ?? string.Empty;
+
     /// <summary>The layout of an element (<c>getClientRects</c>, <c>offset*</c>, <c>client*</c>, <c>scroll*</c>); null if it has no box.</summary>
     ElementLayout? GetElementLayout(Element element);
 
