@@ -12,7 +12,8 @@
 #   --wpt-all              runs every WPT reftest, the dom/events testharness.js pages (both against their baselines) and
 #                          Acid2, whatever changed (about 13 minutes on two cores; nightly, and a ticket that moves a WPT
 #                          pass count to update the baselines). Without it the WPT runs take only the WPT directories the
-#                          changed paths touch (tests/test-scope.sh, #1282).
+#                          changed paths touch (tests/test-scope.sh, #1282), within a time budget of 240 s for both WPT
+#                          steps together (#1433; the pages not reached are named in report.md); --wpt-all has no budget.
 #   --wpt-testharness-all  runs every vendored WPT testharness.js page instead of the dom/events subset (long; nightly);
 #                          implies --wpt-all.
 #   --speedometer          also runs Speedometer 3 in the engine and in Playwright's Chromium (long; nightly).
@@ -211,6 +212,14 @@ if [ "$run_html5lib" -eq 1 ]; then
   phase_end
 fi
 
+# The time budget of both WPT steps together (#1433): without --wpt-all they share 240 s; once it is used up, a step starts no
+# further page, and its report section names the pages it did not reach (they run nightly and with --wpt-all). WPT pages
+# that stall in the runner (#1421) would otherwise make a review package's full run, or a ticket run, take too long.
+# --wpt-all runs every page without a budget.
+wpt_budget_seconds=240
+wpt_budget_args=()
+if [ "$wpt_all" -eq 0 ]; then wpt_budget_args=(--budget "$wpt_budget_seconds"); fi
+
 # The WPT reftests (with and without scripts): rendered by the headless host, numbers into report.md, never the exit code.
 # On a ticket branch only the changed WPT directories run (wpt_prefixes, tests/test-scope.sh), not compared with the
 # baseline ("-").
@@ -222,11 +231,17 @@ fi
 wpt_status=skipped
 if [ "$run_wpt" -eq 1 ]; then
   phase_begin "WPT reftests"
+  wpt_started=$(date +%s)
   dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release --no-build -- \
-    tests/data/wpt "$results/wpt" "${reftest_args[@]}" \
+    "${wpt_budget_args[@]}" tests/data/wpt "$results/wpt" "${reftest_args[@]}" \
     2>&1 | tee "$results/wpt.log"
   wpt_status=${PIPESTATUS[0]}
   phase_end
+  # The testharness step gets what the reftests left of the budget.
+  if [ "$wpt_all" -eq 0 ]; then
+    left=$((wpt_budget_seconds - ($(date +%s) - wpt_started)))
+    wpt_budget_args=(--budget "$((left > 0 ? left : 0))")
+  fi
 fi
 
 # The WPT testharness.js pages: run in the headless engine, their results read from the console, passed subtests out of
@@ -248,7 +263,7 @@ testharness_status=skipped
 if [ "$run_wpt" -eq 1 ]; then
   phase_begin "WPT testharness.js pages"
   dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release --no-build -- \
-    --testharness tests/data/wpt "$results/wpt-testharness" "${testharness_args[@]}" \
+    "${wpt_budget_args[@]}" --testharness tests/data/wpt "$results/wpt-testharness" "${testharness_args[@]}" \
     2>&1 | tee "$results/wpt-testharness.log"
   testharness_status=${PIPESTATUS[0]}
   phase_end
@@ -523,7 +538,7 @@ report="$results/report.md"
   echo
   case "$scope_mode" in
     full) echo "Full run ($scope_reason): every test project and every step; the WPT runs $(if [ "$wpt_all" -eq 1 ]; then echo "for every WPT test (\`--wpt-all\`)"; else echo "only for the WPT directories the changed paths touch (changed paths from $changed_source: ${#changed_files[@]}; every WPT test runs nightly and with \`--wpt-all\`)"; fi)." ;;
-    ticket) echo "Partial run on a ticket branch (\`HUAIBRIDGE_TEST_SCOPE=ticket\`, $scope_reason): the test projects and steps the changed paths reach (\`tests/test-scope.sh\`). The test classes that ran are listed in \`partial-run.txt\`." ;;
+    ticket) echo "Partial run on a ticket branch (\`HUAIBRIDGE_TEST_SCOPE=ticket\`, $scope_reason): the test projects and steps the changed paths reach directly (\`tests/test-scope.sh\`, #1433; what they reach only through other projects runs in the review package's full run). The test classes that ran are listed in \`partial-run.txt\`." ;;
     narrow) echo "Narrow run on a ticket branch (\`HUAIBRIDGE_TEST_NARROW=1\`, $scope_reason): only the test projects and steps the changed paths reach directly (\`tests/test-scope.sh\`). The test classes that ran are listed in \`partial-run.txt\`." ;;
   esac
   if [ "$scope_mode" = "full" ]; then
