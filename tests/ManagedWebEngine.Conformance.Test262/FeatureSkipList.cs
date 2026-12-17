@@ -57,7 +57,7 @@ internal static class FeatureSkipList
                 "regexp-dotall", "regexp-lookbehind", "regexp-named-groups", "regexp-unicode-property-escapes", "regexp-match-indices",
                 "regexp-modifiers", "regexp-duplicate-named-groups", "regexp-v-flag", "RegExp.escape", "String.prototype.matchAll",
                 "json-superset", "json-parse-with-source", "Intl", "Temporal", "dynamic-import", "import.meta", "top-level-await",
-                "iterator-helpers", "set-methods", "array-grouping", "change-array-by-copy", "resizable-arraybuffer",
+                "iterator-helpers", "set-methods", "array-grouping", "resizable-arraybuffer",
                 "arraybuffer-transfer", "Float16Array", "Math.sumPrecise", "uint8array-base64", "Array.fromAsync",
                 "explicit-resource-management", "decorators", "promise-with-resolvers", "promise-try", "iterator-sequencing",
                 "Error.isError", "upsert", "canonical-tz", "legacy-regexp", "error-stack-accessor", "Atomics.waitAsync",

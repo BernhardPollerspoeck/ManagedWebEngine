@@ -58,6 +58,14 @@ internal sealed class ScriptFunctionObject : JsFunction
         Closure = closure;
         DefineOwn("length", new PropertySlot((double)template.Length, PropertyFlags.Configurable));
         DefineOwn("name", new PropertySlot(template.Name, PropertyFlags.Configurable));
+        if (template.Kind == FunctionKind.Normal && !template.Node.Strict)
+        {
+            // As V8: a sloppy function has own caller and arguments (null), so Function.prototype's throwing accessors
+            // apply only to strict functions.
+            DefineOwn("caller", new PropertySlot(null!, PropertyFlags.None));
+            DefineOwn("arguments", new PropertySlot(null!, PropertyFlags.None));
+        }
+
         if (template.Kind == FunctionKind.Normal)
         {
             var prototype = new JsObject(realm.ObjectPrototype);

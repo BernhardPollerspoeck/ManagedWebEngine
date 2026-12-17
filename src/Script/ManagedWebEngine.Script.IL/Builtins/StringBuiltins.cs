@@ -297,8 +297,8 @@ internal sealed partial class Realm
         var trimEnd = Method(p, "trimEnd", 0, (t, _) => ThisString(t, "trimEnd").TrimEnd(TrimCharacters));
         p.DefineOwn("trimLeft", new PropertySlot(trimStart, PropertyFlags.Writable | PropertyFlags.Configurable));
         p.DefineOwn("trimRight", new PropertySlot(trimEnd, PropertyFlags.Writable | PropertyFlags.Configurable));
-        Method(p, "padStart", 2, (t, a) => Pad(ThisString(t, "padStart"), a, atStart: true));
-        Method(p, "padEnd", 2, (t, a) => Pad(ThisString(t, "padEnd"), a, atStart: false));
+        Method(p, "padStart", 1, (t, a) => Pad(ThisString(t, "padStart"), a, atStart: true));
+        Method(p, "padEnd", 1, (t, a) => Pad(ThisString(t, "padEnd"), a, atStart: false));
         Method(p, "repeat", 1, (t, a) =>
         {
             var s = ThisString(t, "repeat");

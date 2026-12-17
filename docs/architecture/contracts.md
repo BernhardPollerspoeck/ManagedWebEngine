@@ -3336,3 +3336,32 @@ Benchmark (`JavaScriptBenchmarks` in `tests/ManagedWebEngine.Benchmarks`, `tests
 
 The planned next steps follow from it: a `JsValue` struct to stop boxing numbers, strings that concatenate lazily, then
 hidden classes and inline caches.
+
+### 9.103 Script.IL: the standard library part 1 (#1409)
+
+The own engine's core built-ins per ECMAScript 2025, as far as they need neither Symbol/iterators nor RegExp. Each built-in
+lives in its own file under `src/Script/ManagedWebEngine.Script.IL/Builtins/` (a part of the partial `Realm`), and
+`Realm.Globals.cs` only registers them and keeps the shared helpers, so the parallel tickets of the epic touch different files.
+
+| Built-in | What it has |
+|---|---|
+| Object (`ObjectBuiltins.cs`) | assign, entries, values, hasOwn, getOwnPropertyDescriptors, seal/isSealed/freeze/isFrozen/preventExtensions/isExtensible beside the skeleton's members; Annex B `__proto__`, `__defineGetter__`/`__defineSetter__`/`__lookupGetter__`/`__lookupSetter__`. Not here: fromEntries and groupBy (iterators), getOwnPropertySymbols (Symbol ticket). |
+| Function (`FunctionBuiltins.cs`) | The Function constructor: the source text the spec assembles (`function anonymous(params\n) {\nbody\n}`) goes through the own parser like any script (same engine, so the same cache and the realm's limits when it runs) and must be exactly one function declaration, so parameters or a body cannot close it early (SyntaxError). `Function.prototype.toString` returns the source text of script functions (each function template keeps the text of its script) and `function name() { [native code] }` for native ones. Function.prototype has the throwing `caller`/`arguments` accessors; sloppy functions have own `caller`/`arguments` null, as in V8. |
+| Array (`ArrayBuiltins.cs`) | Every member except the iterator-based ones (keys, values, entries, `@@iterator`) and Array.from over iterables (it takes array-likes and strings): splice, sort (a stable merge sort, comparator NaN counts as equal, undefined last, holes removed), reverse, shift/unshift, lastIndexOf, includes (SameValueZero), find/findIndex/findLast/findLastIndex, filter, reduce/reduceRight, some/every, fill, copyWithin, flat/flatMap, at, toReversed/toSorted/toSpliced/with, Array.of, generic over array-likes with the length semantics of the spec (2^53-1 checks). Species is not consulted (no Symbol): results are plain arrays. |
+| String (`StringBuiltins.cs`) | padStart/padEnd, trim/trimStart/trimEnd (and trimLeft/trimRight), repeat, startsWith/endsWith/includes, at, codePointAt, fromCodePoint, raw, normalize, isWellFormed/toWellFormed, concat, lastIndexOf, substr, replace/replaceAll/split with string patterns (`$$`, `$&`, `` $` ``, `$'`), localeCompare and the toLocale*Case members as the ordinal fallback. String objects are their own type (`JsStringObject`: read-only length and index properties). match, matchAll, search and the RegExp forms of replace/split come with the RegExp ticket. |
+| Number and Boolean (`NumberBuiltins.cs`) | toFixed, toExponential and toPrecision exact (the double as a fraction of BigIntegers, ties to the larger n as the spec says); toString(radix) with V8's digits (DoubleToRadixCString); the shortest round-trip digits for toString(); the constants, isFinite, isInteger, isSafeInteger, Number.parseFloat/parseInt (the global functions). |
+| Math (`MathBuiltins.cs`) | All functions and constants of ES2025 (f16round and sumPrecise are separate features, still skipped). |
+| JSON (`JsonBuiltins.cs`) | An own strict JSON reader (SyntaxError with V8-like messages), parse with reviver (InternalizeJSONProperty), stringify with a replacer function or property list, indent (number or string, at most 10), toJSON, boxed primitives, TypeError "Converting circular structure to JSON", lone surrogates escaped (well-formed stringify). |
+| Error (`ErrorBuiltins.cs`) | The cause option (InstallErrorCause); `stack` as an own non-enumerable data property as Chrome has it, `Name: message` followed by one frame line `    at <anonymous>`: the engine keeps no call frames yet, so it cannot list the real ones. |
+| global (`GlobalBuiltins.cs`) | encodeURI/encodeURIComponent/decodeURI/decodeURIComponent (UTF-8, URIError on lone surrogates and bad sequences, the reserved set kept by decodeURI), escape/unescape (Annex B), parseInt, parseFloat, isNaN, isFinite, globalThis. |
+
+test262 (`--engine il`, baseline-il.txt): **12660 of 17641** passed (71.8 %, was 9410 of 17556), 29935 skipped by feature, 1.6
+min on 2 cores; `change-array-by-copy` is off the own engine's skip list. Per folder of the ticket (passed of run): Array 2529
+of 2664 (94.9 %), Boolean 42 of 46 (91.3 %), Error 38 of 40 (95.0 %), Function 388 of 434 (89.4 %), JSON 110 of 111 (99.1 %),
+Math 268 of 268, NativeErrors 81 of 81, Number 310 of 313 (99.0 %), Object 2929 of 3204 (91.4 %), String 854 of 1022 (83.6 %;
+132 of its 168 failures are in match, search, split and replace with a RegExp, without them 854 of 890, 96.0 %),
+encodeURI/encodeURIComponent/decodeURI/decodeURIComponent 169 of 169, parseInt/parseFloat/isNaN/isFinite 121 of 121, global
+16 of 29 (55.2 %). The failures left need what other tickets bring: Date (112 Object tests), RegExp, eval, `with`, classes,
+generators, Proxy, BigInt and the iterator-based members (Object.fromEntries, Array.from over iterables). Unit tests:
+`StandardLibraryTests` (sort stability, JSON round trips and errors, number formatting, the string, URI and error edge cases,
+the Function constructor's early-close check).
