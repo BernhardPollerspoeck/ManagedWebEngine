@@ -48,6 +48,7 @@
     <Project Path="src/Security/ManagedWebEngine.Auth.Abstractions/ManagedWebEngine.Auth.Abstractions.csproj" />
     <Project Path="src/Security/ManagedWebEngine.Auth.Windows/ManagedWebEngine.Auth.Windows.csproj" />
     <Project Path="src/Security/ManagedWebEngine.Auth.Fido2/ManagedWebEngine.Auth.Fido2.csproj" />
+    <Project Path="src/Security/ManagedWebEngine.Auth.Virtual/ManagedWebEngine.Auth.Virtual.csproj" />
   </Folder>
   <Folder Name="/src/WebApi/">
     <Project Path="src/WebApi/ManagedWebEngine.WebApi.Abstractions/ManagedWebEngine.WebApi.Abstractions.csproj" />

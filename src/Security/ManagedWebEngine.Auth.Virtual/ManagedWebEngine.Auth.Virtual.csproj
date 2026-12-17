@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Auth.Virtual</RootNamespace>
+    <Description>The virtual WebAuthn authenticator of ManagedWebEngine for automated tests (the CDP WebAuthn domain): ES256 keys on the runtime's ECDsa, attestation "none", its credentials (resident or not) in memory, protocol ctap2 or u2f, a transport, resident key and user verification support, user verification and presence switchable; no package.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Auth.Abstractions\ManagedWebEngine.Auth.Abstractions.csproj" />
+  </ItemGroup>
+</Project>
