@@ -63,6 +63,9 @@ internal sealed partial class Realm : IScriptRealm
 
     public Dictionary<string, JsObject> ErrorPrototypes { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>The template objects of the tagged templates, per site (the parsed node: one per source location).</summary>
+    public Dictionary<Parser.TemplateLiteral, JsArray> TemplateObjects { get; } = new(ReferenceEqualityComparer.Instance);
+
     public IScriptHost Host => _options.Host;
 
     public JsObject MakeError(string name, string message)
