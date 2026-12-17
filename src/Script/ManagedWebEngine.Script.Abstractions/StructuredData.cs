@@ -42,6 +42,18 @@ public sealed class ClonedArray(long length)
     public List<KeyValuePair<string, object?>> Properties { get; } = [];
 }
 
+/// <summary>
+/// A transferred ReadableStream or WritableStream (<see cref="Kind"/> "readable" or "writable"): the realm that receives it
+/// recreates the stream on <see cref="Port"/>, one of <see cref="StructuredData.Ports"/>, over which the original stream's
+/// chunks travel (Streams Standard, cross-realm transform).
+/// </summary>
+public sealed class ClonedStream(string kind, IScriptMessagePort port)
+{
+    public string Kind { get; } = kind;
+
+    public IScriptMessagePort Port { get; } = port;
+}
+
 /// <summary>A Date: its time value (ms since the epoch, NaN for an invalid date).</summary>
 public sealed class ClonedDate(double time)
 {
