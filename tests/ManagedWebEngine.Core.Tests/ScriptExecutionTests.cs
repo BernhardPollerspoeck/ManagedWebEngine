@@ -290,6 +290,9 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
                   console.log('deflate-raw ' + await roundTrip('deflate-raw'));
                   try { await new Response(new Blob([new Uint8Array([1, 2, 3])]).stream().pipeThrough(new DecompressionStream('gzip'))).text(); }
                   catch (e) { console.log('damaged ' + e.name); }
+                  const deflated = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer();
+                  try { await new Response(new Blob([deflated.slice(0, deflated.byteLength - 2)]).stream().pipeThrough(new DecompressionStream('deflate'))).text(); }
+                  catch (e) { console.log('cut off ' + e.name); }
 
                   let i = 0;
                   const source = new ReadableStream({ pull(c) { if (i < 5) c.enqueue(++i); else c.close(); } });
@@ -322,7 +325,7 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
 
         var messages = await LoadAsync(site, until: m => m is ConsoleMessage { Text: "done" });
 
-        Assert.Equal(["true true 31", "deflate true", "deflate-raw true", "damaged TypeError", "1,2,3,4,5 1,2,3,4,5", "2,1,0 ab", "xyz", "done"],
+        Assert.Equal(["true true 31", "deflate true", "deflate-raw true", "damaged TypeError", "cut off TypeError", "1,2,3,4,5 1,2,3,4,5", "2,1,0 ab", "xyz", "done"],
             Texts(messages));
     }
 

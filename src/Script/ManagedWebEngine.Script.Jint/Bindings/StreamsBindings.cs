@@ -90,8 +90,9 @@ internal sealed class StreamsBindings
 
     /// <summary>
     /// decompressor(format): an object with write(bytes) and end(). The compressed bytes are fed to the decompressor as they
-    /// come; write returns what it could decompress so far, end the rest. Damaged data and data after the end of the
-    /// compressed data are a TypeError; compressed data that stops early ends the output where it stops.
+    /// come; write returns what it could decompress so far, end the rest. Damaged data, data after the end of the
+    /// compressed data and deflate or deflate-raw data that stops early are a TypeError; gzip data that stops early ends the
+    /// output where it stops.
     /// </summary>
     private JsValue Decompressor(string format)
     {
@@ -156,7 +157,15 @@ internal sealed class StreamsBindings
         }));
         result.Set("end", new ClrFunction(_engine, "end", (_, _) =>
         {
-            return Drain();
+            var rest = Drain();
+            // deflate and deflate-raw end without asking for more input; one that still asks was cut off. A gzip
+            // decompressor always asks (for a next member), so cut-off gzip data still ends the output where it stops.
+            if (!ended && format != "gzip")
+            {
+                throw new JavaScriptException(_engine.Intrinsics.TypeError, "Failed to decompress: the compressed data ended too early.");
+            }
+
+            return rest;
         }));
         return result;
     }
