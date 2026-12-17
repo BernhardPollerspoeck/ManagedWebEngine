@@ -25,7 +25,7 @@ internal sealed class FunctionTemplate
         Node = node;
         Kind = kind;
         Name = name;
-        Length = node.Params.TakeWhile(p => p is Identifier).Count();
+        Length = node.Params.TakeWhile(p => p is not (AssignmentPattern or RestElement)).Count();
         _code = new Lazy<FunctionCode>(() => Compiler.CompileFunction(this, outer), LazyThreadSafetyMode.ExecutionAndPublication);
     }
 

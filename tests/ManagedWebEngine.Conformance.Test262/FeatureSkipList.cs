@@ -38,7 +38,8 @@ internal static class FeatureSkipList
 
     /// <summary>
     /// The own engine's list (Script.IL, #1391): what no runner of the contract can give, as for Jint, and the language
-    /// and library the walking skeleton does not have yet; later tickets of the epic take entries off.
+    /// and library the walking skeleton does not have yet; later tickets of the epic take entries off (#1406: Symbol, the
+    /// well-known symbols the language core uses, destructuring, spread, rest, for-of and Object.groupBy).
     /// </summary>
     public static IReadOnlyDictionary<string, string> OwnEngine { get; } = new Dictionary<string, string>(
         Features.Where(feature => !feature.Value.StartsWith("Jint", StringComparison.Ordinal))
@@ -46,18 +47,16 @@ internal static class FeatureSkipList
             {
                 "class", "class-fields-private", "class-fields-public", "class-methods-private", "class-static-block",
                 "class-static-fields-private", "class-static-fields-public", "class-static-methods-private", "super", "new.target",
-                "generators", "async-functions", "async-iteration", "Symbol", "Symbol.iterator", "Symbol.asyncIterator",
-                "Symbol.toPrimitive", "Symbol.toStringTag", "Symbol.species", "Symbol.hasInstance", "Symbol.unscopables",
+                "generators", "async-functions", "async-iteration", "Symbol.asyncIterator", "Symbol.species", "Symbol.unscopables",
                 "Symbol.isConcatSpreadable", "Symbol.match", "Symbol.matchAll", "Symbol.replace", "Symbol.search", "Symbol.split",
                 "Proxy", "Reflect", "Reflect.construct", "Reflect.set", "Reflect.setPrototypeOf", "TypedArray", "ArrayBuffer",
                 "DataView", "SharedArrayBuffer", "Atomics", "BigInt", "Promise", "Promise.allSettled", "Promise.any",
                 "Promise.prototype.finally", "Map", "Set", "WeakMap", "WeakSet", "WeakRef", "FinalizationRegistry",
-                "destructuring-binding", "destructuring-assignment", "object-spread", "object-rest", "optional-chaining",
-                "rest-parameters", "for-of", "tagged-template", "tail-call-optimization",
+                "optional-chaining", "tagged-template", "tail-call-optimization",
                 "regexp-dotall", "regexp-lookbehind", "regexp-named-groups", "regexp-unicode-property-escapes", "regexp-match-indices",
                 "regexp-modifiers", "regexp-duplicate-named-groups", "regexp-v-flag", "RegExp.escape", "String.prototype.matchAll",
                 "json-superset", "json-parse-with-source", "Intl", "Temporal", "dynamic-import", "import.meta", "top-level-await",
-                "iterator-helpers", "set-methods", "array-grouping", "change-array-by-copy", "resizable-arraybuffer",
+                "iterator-helpers", "set-methods", "change-array-by-copy", "resizable-arraybuffer",
                 "arraybuffer-transfer", "Float16Array", "Math.sumPrecise", "uint8array-base64", "Array.fromAsync",
                 "explicit-resource-management", "decorators", "promise-with-resolvers", "promise-try", "iterator-sequencing",
                 "Error.isError", "upsert", "canonical-tz", "legacy-regexp", "error-stack-accessor", "Atomics.waitAsync",

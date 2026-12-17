@@ -300,6 +300,7 @@ internal sealed partial class Realm : IScriptRealm
         Undefined or null => null,
         bool or double or string => value,
         JsFunction function => new Callback(function),
+        JsSymbol symbol => symbol.ToString(),
         _ => Operations.ToString(value),
     };
 
