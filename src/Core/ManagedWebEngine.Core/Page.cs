@@ -153,6 +153,12 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     /// </summary>
     public string? EmbedderTopLevelSite { get; set; }
 
+    /// <summary>
+    /// For a frame page: the serialized origin of the top-level page that embeds it, the topOrigin of its WebAuthn client data
+    /// (#1426); null for a top-level page.
+    /// </summary>
+    public string? EmbedderTopOrigin { get; set; }
+
     public int Width { get; private set; }
 
     public int Height { get; private set; }

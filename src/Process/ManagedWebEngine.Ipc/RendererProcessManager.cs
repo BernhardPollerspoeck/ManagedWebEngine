@@ -40,6 +40,11 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
     private int _nextFramePage;
     private bool _disposed;
 
+    // WebAuthn requests of frame pages that went to the host as their top-level page's (#1426): by the id the host knows
+    // (negative, so it never meets an id of the top-level page's own renderer), the frame page and its own id.
+    private readonly Dictionary<long, (PageState Top, PageState Frame, long RequestId)> _frameWebAuthn = [];
+    private long _nextFrameWebAuthn;
+
     /// <summary>
     /// <paramref name="rendererPath"/> and <paramref name="rendererArguments"/> as for <see cref="IpcEngineConnection.Start"/>;
     /// <paramref name="options"/> default to a heartbeat every second with a timeout of 10 s and no memory limit. Throws
@@ -190,6 +195,14 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                     }
 
                     break;
+            }
+
+            // The host's answer to a frame page's WebAuthn request (#1426) goes to the frame's own renderer, under its own id.
+            if (message is WebAuthnAnswered answered && _frameWebAuthn.TryGetValue(answered.RequestId, out var asked) && asked.Top == page)
+            {
+                _frameWebAuthn.Remove(answered.RequestId);
+                Send(asked.Frame, answered with { Page = asked.Frame.Create.Page, RequestId = asked.RequestId });
+                return ValueTask.CompletedTask;
             }
 
             // A fill for a login form of a cross-site frame (#1392) goes to the frame's own renderer, under its own names.
@@ -473,7 +486,9 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
             page.Base = null;
             if (page.Owner is { } owner)
             {
-                // A frame page: the page around it shows the crashed frame and keeps running; the host hears nothing.
+                // A frame page: the page around it shows the crashed frame and keeps running; the host hears nothing but the
+                // end of the WebAuthn operations it ran for the frame.
+                CancelFrameWebAuthn(page);
                 _pages.Remove(page.Create.Page);
                 if (owner.Frames.TryGetValue(page.OwnerFrame, out var frame) && frame.Child == page)
                 {
@@ -650,10 +665,31 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                     Page = outer.Create.Page, X = x, Y = y, PageUrl = outer.Url ?? menu.PageUrl, NodeId = null,
                 });
                 break;
-            case WebAuthnRequested request:
-                // WebAuthn in a cross-site frame (#1386) needs the permissions policy, which is not there yet.
+            case WebAuthnRequested request when !SameSite(framePage.FrameUrl, request.Origin) || !RpIdOf(request.Origin, request.RpId):
+                // A renderer names an origin of another site than the one the manager sent its frame to, or an RP ID that is
+                // not its origin's: refused, so a compromised renderer cannot sign in to another site (#1426).
                 Send(framePage, new WebAuthnAnswered(framePage.Create.Page, request.RequestId, "NotAllowedError",
-                    "WebAuthn is not allowed in a cross-origin frame."));
+                    "The request does not belong to the frame's site."));
+                break;
+            case WebAuthnRequested { Conditional: true }:
+                // A conditional get of a frame (#1427) waits: the host offers passkeys only in the top-level page's fields.
+                break;
+            case WebAuthnRequested request:
+                // WebAuthn in a cross-site frame the Permissions Policy allows it to (#1426): the frame's renderer has checked
+                // the policy, the user activation and the RP ID and built the client data with the topOrigin; the host gets the
+                // request as the top-level page's, under an id of its own, and its answer comes back to the frame.
+                var asker = TopOf(framePage);
+                var forwarded = -++_nextFrameWebAuthn;
+                _frameWebAuthn[forwarded] = (asker, framePage, request.RequestId);
+                _toHost.Writer.TryWrite(request with { Page = asker.Create.Page, RequestId = forwarded });
+                break;
+            case WebAuthnCancelled cancelled:
+                foreach (var (forwardedId, pending) in _frameWebAuthn.Where(f => f.Value.Frame == framePage && f.Value.RequestId == cancelled.RequestId).ToList())
+                {
+                    _frameWebAuthn.Remove(forwardedId);
+                    _toHost.Writer.TryWrite(new WebAuthnCancelled(pending.Top.Create.Page, forwardedId));
+                }
+
                 break;
             case LoginFormsFound or LoginFieldFocused or LoginSubmitted
                 when !SameSite(framePage.FrameUrl, message switch
@@ -707,6 +743,32 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
 
                 _toHost.Writer.TryWrite(message with { Page = top.Create.Page });
                 break;
+        }
+    }
+
+    // Called under _lock: the top-level page around a frame page.
+    private static PageState TopOf(PageState page)
+    {
+        while (page.Owner is { } around)
+        {
+            page = around;
+        }
+
+        return page;
+    }
+
+    // True if the RP ID is the origin's host or a domain suffix of it (the renderer has checked the registrable domain).
+    private static bool RpIdOf(string origin, string rpId) =>
+        Uri.TryCreate(origin, UriKind.Absolute, out var uri) && rpId.Length > 0
+        && (uri.Host.Equals(rpId, StringComparison.OrdinalIgnoreCase) || uri.Host.EndsWith("." + rpId, StringComparison.OrdinalIgnoreCase));
+
+    // Called under _lock: the frame page is gone; the host stops the WebAuthn operations it still runs for it (#1426).
+    private void CancelFrameWebAuthn(PageState framePage)
+    {
+        foreach (var (forwardedId, pending) in _frameWebAuthn.Where(f => f.Value.Frame == framePage).ToList())
+        {
+            _frameWebAuthn.Remove(forwardedId);
+            _toHost.Writer.TryWrite(new WebAuthnCancelled(pending.Top.Create.Page, forwardedId));
         }
     }
 
@@ -832,6 +894,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
     // Called under _lock: a frame page goes away with its process.
     private void EndPage(PageState framePage)
     {
+        CancelFrameWebAuthn(framePage);
         EndFrames(framePage);
         _pages.Remove(framePage.Create.Page);
         DropBuffers(framePage.Current);
