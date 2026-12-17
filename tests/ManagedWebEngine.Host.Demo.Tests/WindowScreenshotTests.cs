@@ -654,7 +654,9 @@ public sealed class WindowScreenshotTests
                 window.PrintToPdfMenuItem.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
                 RunUntil(window, () => pdfs.Count == 2 && File.Exists(pdfs[1]) && window.Notice!.Contains(Path.GetFileName(pdfs[1]), StringComparison.Ordinal));
                 var notice = window.Notice;
-                // The window's menu "⋮" with both entries.
+                // "Cache leeren" (#1431) clears the engine's HTTP cache; the page stays as it is.
+                window.ClearCacheMenuItem.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
+                // The window's menu "⋮" with both print entries and "Cache leeren".
                 window.MenuButton.Flyout!.ShowAt(window.MenuButton);
                 RunUntil(window, () => window.MenuButton.Flyout.IsOpen);
                 var menu = Save(window, "print-menu.png");
