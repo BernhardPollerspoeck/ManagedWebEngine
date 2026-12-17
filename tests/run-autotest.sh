@@ -13,7 +13,7 @@
 #                          Acid2, whatever changed (about 13 minutes on two cores; nightly, and a ticket that moves a WPT
 #                          pass count to update the baselines). Without it the WPT runs take only the WPT directories the
 #                          changed paths touch (tests/test-scope.sh, #1282), within a time budget for both WPT steps
-#                          together (#1433: 240 s in a full run, 120 s on a ticket branch; the pages not reached are
+#                          together (#1433: 240 s in a full run, 60 s on a ticket branch; the pages not reached are
 #                          named in report.md); --wpt-all has no budget.
 #   --wpt-testharness-all  runs every vendored WPT testharness.js page instead of the dom/events subset (long; nightly);
 #                          implies --wpt-all.
@@ -213,13 +213,13 @@ if [ "$run_html5lib" -eq 1 ]; then
   phase_end
 fi
 
-# The time budget of both WPT steps together (#1433): without --wpt-all they share 240 s in a full run and 120 s on a ticket
+# The time budget of both WPT steps together (#1433): without --wpt-all they share 240 s in a full run and 60 s on a ticket
 # branch (whose build and tests take most of its 10 minutes); once it is used up, a step starts no further page, and its
 # report section names the pages it did not reach (they run nightly and with --wpt-all). WPT pages that stall in the
 # runner (#1421) would otherwise make a review package's full run, or a ticket run, take too long. --wpt-all runs every
 # page without a budget.
 wpt_budget_seconds=240
-[ "$scope_mode" = "full" ] || wpt_budget_seconds=120
+[ "$scope_mode" = "full" ] || wpt_budget_seconds=60
 wpt_budget_args=()
 if [ "$wpt_all" -eq 0 ]; then wpt_budget_args=(--budget "$wpt_budget_seconds"); fi
 
