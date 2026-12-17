@@ -140,7 +140,7 @@ public sealed class Test262RunnerTests : IDisposable
         [
             "/*---\ndescription: ok\n---*/\nassert.sameValue(1 + 1, 2); assert.throws(TypeError, function () { null.x; });",
             "/*---\ndescription: bad\n---*/\nassert.sameValue(1, 2, 'one is not two');",
-            "/*---\nfeatures: [class]\n---*/\nclass A {}",
+            "/*---\nfeatures: [generators]\n---*/\nfunction* g() {}",
         ];
         var outcomes = sources.Select(source =>
         {
@@ -152,8 +152,9 @@ public sealed class Test262RunnerTests : IDisposable
         Assert.Equal(TestResult.Fail, outcomes[1].Result);
         Assert.Contains("one is not two", outcomes[1].Note, StringComparison.Ordinal);
         Assert.Equal(TestResult.SkipFeature, outcomes[2].Result);
-        // Jint's list is unchanged: it runs class tests.
-        Assert.DoesNotContain("class", FeatureSkipList.For("jint").Keys);
+        // Jint's list is unchanged: it runs generator and class tests; the own engine runs class tests since #1407.
+        Assert.DoesNotContain("generators", FeatureSkipList.For("jint").Keys);
+        Assert.DoesNotContain("class", FeatureSkipList.For("il").Keys);
     }
 
     private TestOutcome Run(string source)
