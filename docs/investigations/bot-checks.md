@@ -1,9 +1,199 @@
 # Bot checks and big-site sign-ins in ManagedWebEngine (#1389)
 
-Which bot checks and sign-in pages of everyday use pass in ManagedWebEngine, and if not, why. No fix in this ticket; the
-follow-ups are proposed at the end.
+Which bot checks and sign-in pages of everyday use pass in ManagedWebEngine, and if not, why. No fix in these tickets; each
+run ends with its prioritised follow-ups.
 
-## How it was measured
+The newest run is the re-run of 2026-12-17 (#1405) directly below; the first run of 2026-12-16 (#1389) follows it as "before".
+
+## Re-run of 2026-12-17 after `<noscript>` and iframes in shadow trees (#1405)
+
+Follow-ups 4 and 5 of the first run below: the same list after #1400 (`<noscript>` is raw text with scripting on) and #1401
+(iframes in shadow trees get their browsing context), and a diagnostic page per widget for reCAPTCHA and hCaptcha. The
+section "First run of 2026-12-16" below is the first run (#1389), kept unchanged as "before".
+
+### How it was measured
+
+- Same command and settings as before, on main after #1400, #1401, #1402 and #1431 (Chromium 156.0.8078.4 headless):
+  `dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- tests/bot-checks.txt artifacts/bot-checks --firefox-mask --settle-seconds 8`.
+  Load event (timeout 30 s), 8 s to settle; no cookies kept, nothing clicked or typed, no account used.
+- The first screens and `results.json` of this run are in [bot-checks/2026-12-17/](bot-checks/2026-12-17/); the files
+  directly under [bot-checks/](bot-checks/) are the first run's.
+- Widget diagnostics (temporary, not committed): a local page per widget on `http://127.0.0.1:8765/`, loaded through the same
+  tool in the engine and in Chromium, with the widget's public test site key (reCAPTCHA `6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI`,
+  hCaptcha `10000000-ffff-ffff-ffff-000000000001`) and an explicit `render`. A wrapper script logs through `console.error`
+  what `api.js` does: the APIs it feature-detects (typeof of about 45 globals and properties), `createElement` of iframes and
+  scripts, every insertion of an iframe or script (`appendChild`, `insertBefore`, `append`, …), `attachShadow`, the iframes'
+  `load` with their box and `contentWindow`, every `message` event, XHR and `fetch`, and the iframes every few seconds. For
+  hCaptcha a second page traced every DOM method call and accessor of the prototypes `EventTarget` to `CSSStyleDeclaration`
+  during `hcaptcha.render`. For the source of each error the tool's console line got the message's `Source:Line` in a local
+  build (not committed).
+
+### Overview: before and now
+
+| Site | Before (2026-12-16), engine own / Firefox | Now, engine (own) | Now, engine (Firefox mask) | Chromium (headless) | Next cause |
+|---|---|---|---|---|---|
+| [Cloudflare Turnstile demo](https://demo.turnstile.workers.dev/) | broken: no widget (iframe in a closed shadow root without a browsing context) | broken: no widget; the challenge frame loads and its script stops with `TypeError: Cannot convert a BigInt value to a number` | same | passed ("Success!") | script engine: BigInt to number |
+| [Cloudflare managed challenge](https://www.scrapingcourse.com/cloudflare-challenge) | broken: `<noscript>` text, challenge never runs | broken: blank page, title "Just a moment...", the challenge script is refused by CSP | same | challenge shown ("Performing security verification") | missing feature: the `nonce` IDL attribute |
+| [reCAPTCHA v2 demo](https://www.google.com/recaptcha/api2/demo) | error page: `<noscript>` fallback ("upgrade to a supported browser" / "enable JavaScript") | broken: form with an empty 308×82 frame where the checkbox belongs; `TypeError: Cannot read property 'r3' of undefined` | same | passed (checkbox shown) | script error in the anchor frame (unknown, narrowed down) |
+| [hCaptcha demo](https://accounts.hcaptcha.com/demo) | broken: "Your browser plugins or privacy policies are blocking the hCaptcha service" | same message | same | passed (checkbox shown) | missing web API: `style` of SVG elements |
+| [Google sign-in](https://accounts.google.com/ServiceLogin) | error page: "Couldn't sign you in … doesn't support JavaScript" (`rhlk=js`) | identifier page stays (`WebLiteSignIn`), only two links drawn; script stopped on the memory limit | identifier page (`GlifWebSignIn`), memory limit, 6.1 s style and layout task | passed (identifier form) | script limits (memory) |
+| [Microsoft sign-in](https://login.microsoftonline.com/) | error page: `/jsdisabled` | broken: blank page on the authorize URL; `RangeError: Maximum call stack size exceeded` | same | passed ("Sign in" form) | script limits (call stack depth) |
+| [GitHub sign-in](https://github.com/login) | broken: script errors (`reportError`, `DocumentFragment`; after #1402: `insertRule` and others) | form drawn, same 7 errors as after #1402 | same | passed (form) | missing CSSOM `insertRule`; unknown script errors |
+
+`<noscript>` is solved everywhere: no site jumps to its "JavaScript off" page any more and no fallback is drawn (Google stays on
+its identifier page, Microsoft on its authorize page, reCAPTCHA's demo no longer draws the `api/fallback` frame, the Cloudflare
+page no longer shows "Enable JavaScript and cookies"). Iframes in shadow trees are solved for Turnstile: its frame now loads and
+runs. Every site now stops one layer further, and in every case inside the engine (a missing API, a limit or a script error), not
+at a refusal by the site.
+
+**User agent**: no site answers the two identities differently any more apart from Google's flow choice (own identity and
+Chromium headless: `WebLiteSignIn`; Firefox: `GlifWebSignIn`, the full flow, which hits the memory limit harder: 16 long
+tasks, 25.2 s, against 6 and 7.4 s). The reCAPTCHA difference of the first run was the `<noscript>` fallback's text, which no
+longer shows. Every state above is the same with both identities. **TLS fingerprint**: again no site refused the engine before
+or after its first document: every page answered with the same HTTP status as in Chromium (the managed challenge 403 to
+both, the challenge page itself is served to the engine), and the Cloudflare challenge now fails in the engine's own CSP check,
+before its script could send anything. So nothing in this list is decided by the TLS fingerprint so far; the Cloudflare
+challenge is the first place where it could show once its script runs.
+
+### Per site (2026-12-17)
+
+Paths are below [bot-checks/2026-12-17/](bot-checks/2026-12-17/). Script: the cumulative script time in ms; long tasks: count
+(sum). Engine figures are own identity / Firefox mask.
+
+| Site | Screenshots | Engine HTTP, load | Script (ms) | Long tasks | Chromium load, script, long tasks |
+|---|---|---|---|---|---|
+| Turnstile | [engine](bot-checks/2026-12-17/cloudflare-turnstile/engine.png), [firefox](bot-checks/2026-12-17/cloudflare-turnstile/engine-firefox.png), [chromium](bot-checks/2026-12-17/cloudflare-turnstile/chromium.png) | 200, 4.4 s / 3.6 s | 1732 / 1583 | 6 (4648 ms) / 5 (3868 ms); 1482 ms in the challenge frame's script | 0.4 s, 27 ms, 0 |
+| Cloudflare challenge | [engine](bot-checks/2026-12-17/cloudflare-challenge/engine.png), [firefox](bot-checks/2026-12-17/cloudflare-challenge/engine-firefox.png), [chromium](bot-checks/2026-12-17/cloudflare-challenge/chromium.png) | 403, 2.3 s / 2.5 s | 42 / 42 | 2 (1804 ms) / 1 (1926 ms) | 0.7 s, 692 ms, 4 (574 ms); 3 documents |
+| reCAPTCHA v2 | [engine](bot-checks/2026-12-17/recaptcha-v2/engine.png), [firefox](bot-checks/2026-12-17/recaptcha-v2/engine-firefox.png), [chromium](bot-checks/2026-12-17/recaptcha-v2/chromium.png) | 200, 6.6 s / 6.6 s | 3239 / 3148 | 4 (5508 ms) / 5 (5397 ms); 1837 ms in the anchor frame's script | 0.6 s, 600 ms, 4 (424 ms); 3 iframes |
+| hCaptcha | [engine](bot-checks/2026-12-17/hcaptcha/engine.png), [firefox](bot-checks/2026-12-17/hcaptcha/engine-firefox.png), [chromium](bot-checks/2026-12-17/hcaptcha/chromium.png) | 200, 3.8 s / 4.1 s | 2309 / 2660 | 4 (4186 ms) / 5 (4769 ms) | 0.3 s, 714 ms, 5 (752 ms); 2 iframes |
+| Google | [engine](bot-checks/2026-12-17/google-signin/engine.png), [firefox](bot-checks/2026-12-17/google-signin/engine-firefox.png), [chromium](bot-checks/2026-12-17/google-signin/chromium.png) | 200, 8.4 s / 17.0 s | 4372 / 6124 | 6 (7419 ms) / 16 (25210 ms); longest 3992 ms script / 6126 ms style and layout | 0.3 s, 126 ms, 2 (161 ms) |
+| Microsoft | [engine](bot-checks/2026-12-17/microsoft-signin/engine.png), [firefox](bot-checks/2026-12-17/microsoft-signin/engine-firefox.png), [chromium](bot-checks/2026-12-17/microsoft-signin/chromium.png) | 200, 4.2 s / 4.4 s | 1177 / 1203 | 4 (3164 ms) / 4 (3257 ms) | 0.5 s, 113 ms, 0; 5 documents |
+| GitHub | [engine](bot-checks/2026-12-17/github-signin/engine.png), [firefox](bot-checks/2026-12-17/github-signin/engine-firefox.png), [chromium](bot-checks/2026-12-17/github-signin/chromium.png) | 200, 10.8 s / 10.7 s | 5624 / 5460 | 9 (9231 ms) / 8 (8976 ms); ~2.9 s in `core-….js` | 0.6 s, 196 ms, 2 (156 ms) |
+
+**Cloudflare Turnstile.** As noted under #1401: the challenge iframe in the closed shadow root gets its browsing context,
+loads from `challenges.cloudflare.com` and runs about 1.5 s of script, which stops with the uncaught
+`TypeError: Cannot convert a BigInt value to a number` (same with both identities). The widget's box stays empty, so Turnstile
+never gets to its check. Cause: **script error** in the script engine (a BigInt where a Number is expected; Jint throws where the
+page's code does not expect a throw); which operation is not visible from the message.
+
+**Cloudflare managed challenge.** The `<noscript>` text is gone; the page is blank. Its inline script (with the page's nonce)
+creates the orchestration script as `var a = document.createElement('script'); a.nonce = '…'; a.src = '/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=…'`
+and the engine refuses it twice: "Refused to load the script '…/orchestrate/chl_page/v1?ray=…' because it violates the following
+Content Security Policy directive: "script-src 'nonce-…' 'unsafe-eval' https://challenges.cloudflare.com"". The page's policy
+allows the script only through the nonce. The engine has no `nonce` IDL attribute (no `nonce` in the script bindings), so
+`a.nonce = …` stays a plain JavaScript property, and the CSP check reads only the content attribute `nonce`
+(`element.GetAttribute("nonce")` in `BrowsingContext`), which a script-created element does not have. Chromium loads the
+script (its `nonce` IDL attribute sets the element's nonce) and shows "Performing security verification". Cause: **missing
+feature** (HTML `HTMLOrSVGElement.nonce`, the element's nonce slot used by CSP). The earlier CSP refusals of `data:` images
+(follow-up 7 below) are gone with #1400, as predicted. TLS and user agent still cannot be judged here: the challenge never
+reaches Cloudflare.
+
+**reCAPTCHA v2** (demo and diagnostic page alike). `api.js` and `recaptcha__en.js` load and run, `grecaptcha.render` returns
+widget id 0 and inserts the anchor iframe (`/recaptcha/api2/anchor?…`); the page posts its own `recaptcha-setup` message. In the
+engine the anchor frame loads 2–3 s after it is inserted (Chromium 0.4 s), gets a 308×82 box and a `contentWindow`, runs about 1.8 s of
+script, and then stops with `Uncaught TypeError: Cannot read property 'r3' of undefined` at `recaptcha__en.js:324` (the error
+comes after the frame's `load`, between the 3 s and 6 s checks, so it is the frame's copy of the script, not the page's). In
+Chromium the anchor frame answers with `recaptcha-setup` from `https://www.google.com` at 0.7 s, after which the page inserts the
+bframe (`/recaptcha/api2/bframe?…`) and a helper frame; in the engine no message comes from the frame, so the page never
+inserts them. `r3` is the internal field of the obfuscated protobuf (jspb) message class; the code at line 324 reads it from a
+message that is `undefined`, i.e. a decode step got no message. Result: **unknown, narrowed down** to a script error in the
+anchor frame's protobuf decoding. Ruled out: the user agent (same with both identities and on the local page), the network (no
+failed or refused request, no CSP message from the frame), frames (the anchor frame has its browsing context, box and
+`contentWindow`; `postMessage` from the page works), and the feature probes (every one of the ~45 globals and properties `api.js`
+could detect is there, `Promise`, `fetch`, `MutationObserver`, `IntersectionObserver`, `crypto.subtle`, `TextEncoder`,
+`WebAssembly`, `Proxy`, storage, canvas and WebGL alike). Next step: the same wrapper inside the anchor frame (a copy of the
+anchor page cannot run on another origin; it needs a script-engine hook for uncaught errors with a stack).
+
+**hCaptcha** (demo and diagnostic page alike). `api.js` loads, calls the `onload` callback, `hcaptcha.render` creates the
+checkbox iframe in a `DocumentFragment` and then returns `undefined` and draws "Your browser plugins or privacy policies are
+blocking the hCaptcha service": `render` wraps the widget's constructor in `try … catch` and shows this text for any exception
+(`try{var O=new Sr(r,f,m)}catch(Rr){Ne("api",Rr);var A="Your browser plugins …"` in `api.js`), so no error reaches the console.
+The DOM trace pins the exception: Chromium goes on from the challenge frame's arrow `svg` (`createElementNS`, five
+`setAttribute`) to `svg.style.display = "block"` and the arrow's `path`; the engine leaves the constructor right after the five
+`setAttribute` calls. A probe confirms it: in the engine `document.createElementNS("http://www.w3.org/2000/svg", "svg").style` is
+`undefined` (Chromium: a `CSSStyleDeclaration`), so `svg.style.display = "block"` throws a `TypeError`. Cause: **missing web
+API**, the `style` attribute of SVG elements (CSSOM `ElementCSSInlineStyle` on `SVGElement`). The same probe found more gaps
+`api.js` and other widgets touch, not causes here: `svg.createSVGRect` is missing (hCaptcha then picks its PNG images instead
+of SVG), and the iframe IDL attributes `frameBorder`, `scrolling` and `allow` are missing (setting them makes plain
+properties, `allow` then never reaches the Permissions Policy). Also `document.scripts` is `undefined` (Chromium: an
+`HTMLCollection`). Ruled out: user agent, network, frames, all feature probes as for reCAPTCHA. The long script time of the
+first run (about 2.4 s in `api.js`) is unchanged but not the cause.
+
+**Google sign-in.** The `rhlk=js` "JavaScript off" page is gone: the engine stays on
+`/v3/signin/identifier?flowName=WebLiteSignIn` with the own identity (as Chromium) and on `GlifWebSignIn` with the Firefox mask.
+In both the script is stopped with "The script used more memory than allowed and was stopped." The own identity's page is
+drawn only partly (the links "Forgot email?" and "Learn more about using Guest mode"; heading, field and buttons missing), the
+Firefox flow spends 25 s in 16 long tasks, the longest 6.1 s of style and layout. **The password step is not reached**: the
+engine stops on the identifier page, before the identifier could be entered, because the page's script runs out of the engine's
+memory limit. (The tool types nothing and the ticket rules out accounts, so the step after "Next" was not exercised in Chromium
+either; it would need an address, which this investigation does not use.) Cause: **script limits** (memory), the same as the
+first run's Firefox case, now also with the own identity because the page gets further.
+
+**Microsoft sign-in.** The `/jsdisabled` jump is gone: the engine stays on the `oauth2/v2.0/authorize` page, but it stays
+blank. The page's body is hidden until its script shows it (its inline `$Config` script, which the engine's text evidence
+returns because the hidden body has no rendered text), and the script logs
+`RangeError: Maximum call stack size exceeded (o->call->…->isStackSizeGreaterThan->getStackSize->r->r->…)` at error level.
+Microsoft's `getStackSize` recurses on purpose until the engine throws, to measure the stack; in the engine the code that
+follows does not show the page (Chromium: 5 documents, redirects through
+office.com and the form). **The password step is not reached**: the engine stops before the identifier form appears. Cause:
+**script limits** (call stack depth of the script engine) most likely; whether the RangeError itself or a later step leaves the
+body hidden is not visible from the errors.
+
+**GitHub sign-in.** Unchanged from the re-run after #1402: the form is drawn, 7 script errors (`insertRule` not a function,
+3 × `indexOf` of undefined, `'i'`/`'n'` not a function, "Unable to get document domain"), 10.8 s to the load event. Not a bot
+check; GitHub does not refuse the engine.
+
+### Classified causes (2026-12-17)
+
+| Cause class | Sites | Evidence |
+|---|---|---|
+| Missing feature: `nonce` IDL attribute (CSP nonce of script-created elements) | Cloudflare challenge | CSP refusal of the orchestration script; `a.nonce = …` in the page; no `nonce` binding, CSP reads only the content attribute |
+| Missing web API: `style` of SVG elements | hCaptcha | DOM trace stops after the arrow `svg`'s `setAttribute` calls; probe `svg.style === undefined` |
+| Script error in the script engine: BigInt to number | Turnstile | `TypeError: Cannot convert a BigInt value to a number` in the challenge frame |
+| Script limits: memory | Google (both identities) | "The script used more memory than allowed and was stopped."; long tasks up to 6.1 s |
+| Script limits: call stack depth | Microsoft | `RangeError: Maximum call stack size exceeded` in `getStackSize`; blank page |
+| Missing feature: CSSOM `insertRule`; unknown script errors | GitHub | as after #1402 |
+| Unknown, narrowed down | reCAPTCHA | `'r3' of undefined` in the anchor frame's protobuf decoding; frame, network, user agent and feature probes ruled out |
+| User agent | Google (flow choice only) | `WebLiteSignIn` vs `GlifWebSignIn`; no site refuses either identity |
+| TLS fingerprint | none observed | same HTTP status as Chromium everywhere; the Cloudflare challenge stops in the engine before it can tell |
+| Solved since the first run | Microsoft, Google, reCAPTCHA, Cloudflare challenge (`<noscript>`, #1400); Turnstile (shadow-tree iframe, #1401) | no `/jsdisabled`, no `rhlk=js`, no fallback frame or text; Turnstile's frame loads and runs |
+
+### Proposed follow-up tickets (prioritised, 2026-12-17)
+
+1. **`nonce` IDL attribute** (P1, Script.Jint bindings and Core's CSP checks): `HTMLElement.nonce`/`SVGElement.nonce` as in HTML
+   (the element's internal nonce, set by the IDL attribute and from the content attribute), and the CSP checks of script and style elements read the internal nonce. Where:
+   `ManagedWebEngine.Script.Jint` element bindings, `BrowsingContext` (`element.GetAttribute("nonce")` in the script and style
+   paths). Expected effect: the Cloudflare managed challenge's orchestration script loads; then whether Cloudflare's checks
+   (and TLS fingerprinting) let the engine through becomes visible. Every page with a nonce-based CSP that inserts scripts
+   benefits. Small.
+2. **`style` on SVG elements** (P1, Script.Jint bindings, Css): `SVGElement.style` as a `CSSStyleDeclaration` of the element's
+   inline style, as on HTML elements. Expected effect: `hcaptcha.render` no longer throws; hCaptcha's widget frames get
+   created (the next layer then shows). Small.
+3. **BigInt to number in the challenge script** (P1, Script.Jint): find the operation in Turnstile's challenge frame that
+   throws `Cannot convert a BigInt value to a number` (a diagnostic with the error's stack, or a reduced case from the frame's
+   script) and fix it where Jint differs from the spec. Expected effect: Turnstile's widget and the Cloudflare challenge's
+   widget can run their check.
+4. **Script memory limit and long tasks on Google's sign-in** (P2, Script.Jint limits, Layout): the memory limit now stops
+   both of Google's flows; check whether the limit is too low for a real page or memory is held too long, and the 6.1 s style
+   and layout task. Expected effect: Google's identifier form comes up; then whether Google lets the engine on to the password
+   step can be checked (needs a person's decision about a test account, which this list rules out).
+5. **Call stack depth** (P2, Script.Jint limits): Microsoft's `getStackSize` recursion hits the engine's recursion limit; compare
+   the engine's depth with a browser's and check why the page stays hidden after the RangeError. Expected effect: Microsoft's identifier form comes up.
+6. **Uncaught errors with a stack, and reCAPTCHA's anchor frame** (P2, Core/Script.Jint, diagnostics): the console's uncaught
+   errors carry only message, source and line; a stack (function names, columns) would locate errors in minified code. Then
+   find why reCAPTCHA's anchor frame decodes `undefined` (`r3` at `recaptcha__en.js:324`). Expected effect: a concrete cause
+   for reCAPTCHA, and faster diagnostics for every script error in this list.
+7. **Small DOM gaps found by the probes** (P3, Script.Jint bindings): `document.scripts`, `SVGSVGElement.createSVGRect`, and the
+   iframe IDL attributes `frameBorder`, `scrolling` and `allow` (`allow` must reach the Permissions Policy of #1425). Expected
+   effect: fewer branches into fallbacks in widget scripts; none of them is a blocker in this list.
+8. **CSSOM `insertRule` and GitHub's remaining errors** (P3, Css/Script.Jint): unchanged from the first run's GitHub notes.
+   Expected effect: GitHub's sign-in scripts run without errors.
+9. **Re-run after 1 to 5** (P3, tests): the same list and diagnostics; then Cloudflare's verdict on the engine and the TLS
+   question.
+
+## First run of 2026-12-16 (#1389, before)
+
+### How it was measured
 
 - List: [tests/bot-checks.txt](../../tests/bot-checks.txt), run with the real-site tool, locally only (not in the nightly
   workflow or CI):
@@ -27,7 +217,7 @@ follow-ups are proposed at the end.
   and the ticket rules out real accounts and typing; for Google and Microsoft the engine never reaches the identifier form, so
   the password step is moot for now.
 
-## Overview
+### Overview
 
 States: **passed** (the check or form works as in a browser), **challenge shown** (an interactive check waits for a person,
 as in a real browser), **blocked** (the site refuses the browser), **error page** (the site shows its "not supported" or
@@ -47,12 +237,12 @@ TLS fingerprint: no site in this list blocked the engine before its first docume
 the same HTTP status as Chromium (the managed challenge answers 403 to both). So no failure here is attributed to TLS; the
 managed challenge never gets far enough to tell (see below).
 
-## Per site
+### Per site
 
 Paths are below [bot-checks/](bot-checks/). Script and tasks: the engine's cumulative script time and engine-thread task time
 in ms; long tasks: count (sum).
 
-### Cloudflare Turnstile demo
+#### Cloudflare Turnstile demo
 
 | | Engine (own) | Engine (Firefox mask) | Chromium |
 |---|---|---|---|
@@ -78,7 +268,7 @@ widget still does not show: its box stays 0 px high, the `cf-turnstile-response`
 BigInt-to-number conversion in the script engine, not frames. Out of process (site isolation) the challenge frame is
 cross-site and its `postMessage` to the page is not relayed between renderers (contracts.md 9.81, 9.104).
 
-### Cloudflare managed challenge (scrapingcourse.com)
+#### Cloudflare managed challenge (scrapingcourse.com)
 
 | | Engine (own) | Engine (Firefox mask) | Chromium |
 |---|---|---|---|
@@ -98,7 +288,7 @@ made several), with no script error; why the orchestration script stops is not v
 `data:` SVG images are no CSP bug: see follow-up 7 (the engine's check is right; its cause is the `<noscript>` parse). TLS fingerprint and
 user agent cannot be judged while the challenge does not run.
 
-### reCAPTCHA v2 demo
+#### reCAPTCHA v2 demo
 
 | | Engine (own) | Engine (Firefox mask) | Chromium |
 |---|---|---|---|
@@ -115,7 +305,7 @@ Causes: **missing feature** (`<noscript>`): the iframe the engine shows is the d
 with "enable JavaScript", so Google decides by the user agent. **Unknown**: `api.js` inserted no widget iframe at all (Chromium:
 3) and reported no error; only 46 ms of script ran.
 
-### hCaptcha demo
+#### hCaptcha demo
 
 | | Engine (own) | Engine (Firefox mask) | Chromium |
 |---|---|---|---|
@@ -131,7 +321,7 @@ Cause: **unknown**, with **script time** as a lead. hCaptcha's own message is it
 no iframe is left in the document and no script error is reported. `api.js` alone takes about 2.4 s of script in the engine;
 whether a time-out in `api.js` or a missing API gives up the widget is not visible without a deeper diagnostic.
 
-### Google sign-in
+#### Google sign-in
 
 | | Engine (own) | Engine (Firefox mask) | Chromium |
 |---|---|---|---|
@@ -152,7 +342,7 @@ Firefox mask Google serves its full flow, and the engine stops its script on the
 layout in one task. **User agent**: the flow differs by identity (lite for the own identity, full for Firefox). Whether
 Google lets the engine log in after the identifier step stays open until the page gets that far.
 
-### Microsoft sign-in
+#### Microsoft sign-in
 
 | | Engine (own) | Engine (Firefox mask) | Chromium |
 |---|---|---|---|
@@ -167,7 +357,7 @@ Google lets the engine log in after the identifier step stays open until the pag
 Cause: **missing feature** (`<noscript>`), most likely: `/jsdisabled` is where Microsoft sends browsers without JavaScript, typically by a `<noscript>` refresh (not read from the page source in this run); the engine
 follows it although its scripts run (Microsoft's script ran 0.9 s before). Identity makes no difference.
 
-### GitHub sign-in
+#### GitHub sign-in
 
 | | Engine (own) | Engine (Firefox mask) | Chromium |
 |---|---|---|---|
@@ -199,7 +389,7 @@ Next causes: **missing feature** (CSSOM: `CSSStyleSheet.insertRule` is not a fun
 **unknown**: the `indexOf` of `undefined` errors and "Unable to get document domain" are GitHub's own errors, several now
 reported through `reportError`; the `'i'`/`'n'` errors are most likely follow-ups of modules that failed before them.
 
-## Classified causes
+### Classified causes
 
 | Cause class | Sites | Evidence |
 |---|---|---|
@@ -212,7 +402,7 @@ reported through `reportError`; the `'i'`/`'n'` errors are most likely follow-up
 | TLS fingerprint | none observed | every site answered the engine as it answered Chromium |
 | Unknown | reCAPTCHA (widget not rendered), hCaptcha (no frames), Cloudflare challenge (script stops) | no error, no failed request explains it |
 
-## Proposed follow-up tickets (prioritised)
+### Proposed follow-up tickets (prioritised)
 
 1. **`<noscript>` with scripting on** (P1, HTML parser and Core): parse `<noscript>` as raw text when scripting is enabled
    (HTML standard, "scripting flag"), so its content is neither rendered nor its `<meta refresh>` followed. Where: the
