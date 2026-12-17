@@ -18,8 +18,8 @@ public sealed class ExecCommandTests
     // t(markup, command, value): the markup into the host, the selection between [ and ], the command; logs
     // "command|result|innerHTML".
     private const string Harness = "<script>const e=document.getElementById('e');"
-        + "function sel(html){e.innerHTML=html;let s=null,f=null;const w=document.createTreeWalker(e,4);const n=[];"
-        + "while(w.nextNode())n.push(w.currentNode);for(const x of n){let i;while((i=x.data.search(/[\\[\\]]/))>=0){const c=x.data[i];"
+        + "function sel(html){e.innerHTML=html;let s=null,f=null;const n=[];const walk=x=>{if(x.nodeType==3)n.push(x);for(const c of x.childNodes)walk(c);};walk(e);"
+        + "for(const x of n){let i;while((i=x.data.search(/[\\[\\]]/))>=0){const c=x.data[i];"
         + "x.deleteData(i,1);if(c=='[')s=[x,i];else f=[x,i];}}getSelection().setBaseAndExtent(s[0],s[1],f[0],f[1]);}"
         + "function t(html,cmd,val){sel(html);const r=document.execCommand(cmd,false,val);console.log([cmd,r,e.innerHTML].join('|'));}"
         + "</script>";
@@ -53,7 +53,7 @@ public sealed class ExecCommandTests
             + "t('<ul><li>a</li><li>[b]</li></ul>','indent');"
             + "t('[a]','foreColor','red');t('[a]','backColor','yellow');t('[a]','fontName','serif');t('[a]','fontSize','5');"
             + "t('<b>[a</b><i>b]</i>','removeFormat');"
-            + "t('<p>a</p>','bogus');"
+            + "t('<p>[a]</p>','bogus');"
             + "</script>", scripts: true);
 
         Assert.Equal(
