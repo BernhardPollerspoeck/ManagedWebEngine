@@ -33,6 +33,19 @@ public class JavaScriptBenchmarks
             keep(function () { var sum = 0; for (var k = 0; k < numbers.length; k++) { sum += numbers[k]; } return sum; });
             """,
         ["string concat"] = "keep(function () { var s = ''; for (var i = 0; i < 2000; i++) { s += 'ab' + i; } return s.length; });",
+        // A typical tokenizer regex (#1412): identifiers, numbers, strings, comments and punctuators over 100 KB of source.
+        ["regex tokenizer"] = """
+            var unit = "function add(a, b) { return a + b * 42.5; } // sum\nvar name = 'tokenizer', list = [1, 2, 3];\n";
+            var source = '';
+            while (source.length < 100000) { source += unit; }
+            var token = /\s+|\/\/[^\n]*|[A-Za-z_$][\w$]*|\d+(?:\.\d+)?|'(?:[^'\\]|\\.)*'|[{}()[\];,.=+*\/-]/g;
+            keep(function () {
+              var count = 0, m;
+              token.lastIndex = 0;
+              while ((m = token.exec(source)) !== null) { count++; }
+              return count;
+            });
+            """,
     };
 
     private IScriptRealm _jint = null!;
@@ -40,7 +53,7 @@ public class JavaScriptBenchmarks
     private ScriptCallback _jintWorkload = null!;
     private ScriptCallback _ownWorkload = null!;
 
-    [Params("fib(20)", "property loop", "array sum", "string concat")]
+    [Params("fib(20)", "property loop", "array sum", "string concat", "regex tokenizer")]
     public string Workload { get; set; } = string.Empty;
 
     [GlobalSetup]

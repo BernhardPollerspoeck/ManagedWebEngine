@@ -336,6 +336,8 @@ internal sealed class RegExpTranslator
 
     private string Group()
     {
+        // Deep nesting ends as a SyntaxError of the RegExp (the realm catches it), never as a stack overflow.
+        System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
         _pos++;
         if (!Eat('?'))
         {
@@ -723,6 +725,7 @@ internal sealed class RegExpTranslator
     /// <summary>A ClassSetExpression after its "[": the code points and the strings (from \q{..}) of the class.</summary>
     private (CodePointSet Set, HashSet<string> Strings, bool Negated) ClassSetExpression()
     {
+        System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
         var negated = Eat('^');
         var (set, strings) = ClassSetOperand();
         if (Peek() == '&' && Peek(1) == '&')

@@ -283,6 +283,10 @@ internal sealed partial class Realm
         {
             throw SyntaxError($"Invalid regular expression: /{pattern}/{flags}: {unsupported.Message}");
         }
+        catch (InsufficientExecutionStackException)
+        {
+            throw SyntaxError($"Invalid regular expression: /{pattern}/{flags}: Maximum call stack size exceeded");
+        }
         catch (ArgumentException translation)
         {
             throw SyntaxError($"Invalid regular expression: /{pattern}/{flags}: the own engine cannot translate it to .NET ({translation.Message})");
