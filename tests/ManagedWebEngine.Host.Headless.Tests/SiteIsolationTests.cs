@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using ManagedWebEngine.Ipc;
+using ManagedWebEngine.TestDoubles;
 
 namespace ManagedWebEngine.Host.Headless.Tests;
 
@@ -236,6 +238,64 @@ public sealed class SiteIsolationTests
     }
 
     [Fact]
+    public async Task A_cross_site_frame_with_the_allow_attribute_registers_and_signs_in_through_the_top_level_page_and_without_it_is_refused()
+    {
+        // #1426: the localhost frame of a 127.0.0.1 page, in its own process, registers after a click and signs in with the
+        // software authenticator; the host is asked as the top-level page's, for the frame's origin and RP ID, and the client
+        // data names the top origin. Without allow the frame gets NotAllowedError and the host is never asked.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(90));
+        await using var server = new TwoSiteServer();
+        await using var manager = new RendererProcessManager(HeadlessEngine.RendererPath, ["--no-caret-blink"]);
+        await using var reader = new Reader(manager, timeout.Token);
+        var authenticator = new SoftwareAuthenticator();
+        var requests = new List<WebAuthnRequested>();
+        var results = new Dictionary<PageId, string>();
+        foreach (var (page, query) in ((PageId, string)[])[(CrossSite, "?allow"), (SameSite, "")])
+        {
+            await manager.SendAsync(new CreatePage(page, 400, 340, 1), timeout.Token);
+            await manager.SendAsync(new Navigate(page, new NavigationId(1), server.Url("127.0.0.1", "/webauthn.html" + query)), timeout.Token);
+            await reader.UntilAsync(_ => reader.Completed.Contains(page)
+                && reader.Seen.Any(m => m is ConsoleMessage { Text: "webauthn click" } click && click.Page == page));
+            Assert.Single(manager.GetFrameProcessIds(page));
+            await manager.SendAsync(new PointerInput(page, PointerAction.Down, 5, 5, MouseButton.Left, MouseButtons.Left, Modifiers.None, 1), timeout.Token);
+            await manager.SendAsync(new PointerInput(page, PointerAction.Up, 5, 5, MouseButton.Left, MouseButtons.None, Modifiers.None, 2), timeout.Token);
+            while (!results.ContainsKey(page))
+            {
+                switch (await reader.UntilAsync(m => m is WebAuthnRequested
+                    || (m is ConsoleMessage { Text: var text } line && line.Page == page && text.StartsWith("webauthn ", StringComparison.Ordinal))))
+                {
+                    case WebAuthnRequested request:
+                        requests.Add(request);
+                        await manager.SendAsync(await WebViewCore.WebAuthnAnswer(authenticator, request, timeout.Token), timeout.Token);
+                        break;
+                    case ConsoleMessage line:
+                        results[page] = line.Text;
+                        break;
+                }
+            }
+        }
+
+        var origin = server.Url("localhost", "");
+        var topOrigin = server.Url("127.0.0.1", "");
+        Assert.Equal([WebAuthnOperation.Create, WebAuthnOperation.Get], requests.Select(r => r.Operation));
+        Assert.All(requests, r => Assert.Equal((CrossSite, origin, "localhost"), (r.Page, r.Origin, r.RpId)));
+        var parts = results[CrossSite].Split(' ');
+        Assert.Equal("done", parts[1]);
+        Assert.Equal($$"""{"type":"webauthn.create","challenge":"CQkJ","origin":"{{origin}}","crossOrigin":true,"topOrigin":"{{topOrigin}}"}""", parts[2]);
+        Assert.Equal($$"""{"type":"webauthn.get","challenge":"Bw","origin":"{{origin}}","crossOrigin":true,"topOrigin":"{{topOrigin}}"}""", parts[3]);
+        using var key = ECDsa.Create();
+        key.ImportSubjectPublicKeyInfo(Convert.FromBase64String(parts[4]), out _);
+        var authenticatorData = Convert.FromBase64String(parts[5]);
+        Assert.Equal(SHA256.HashData("localhost"u8), authenticatorData[..32]);
+        Assert.True(key.VerifyData((byte[])[.. authenticatorData, .. SHA256.HashData(Encoding.UTF8.GetBytes(parts[3]))],
+            Convert.FromBase64String(parts[6]), HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence));
+        Assert.Equal(1u, authenticator.Credentials[0].SignCount);
+
+        Assert.Equal("webauthn failed NotAllowedError", results[SameSite]);
+    }
+
+    [Fact]
     public async Task A_masked_page_masks_its_cross_site_frame_in_the_other_process_and_an_unlisted_page_stays_own()
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
@@ -410,6 +470,14 @@ public sealed class SiteIsolationTests
                       <iframe src="{Url("127.0.0.1", "/policy-inner.html?plain")}" style="width:100px;height:50px"></iframe>
                       </body></html>
                       """
+                    : context.Request.Url.AbsolutePath == "/webauthn.html"
+                    ? $"""
+                      <!DOCTYPE html><html><body style="margin:0">
+                      <iframe src="{Url("localhost", "/webauthn-frame.html")}" {(context.Request.Url.Query == "?allow" ? "allow=\"publickey-credentials-create; publickey-credentials-get\"" : "")} style="display:block;border:0;width:360px;height:200px"></iframe>
+                      </body></html>
+                      """
+                    : context.Request.Url.AbsolutePath == "/webauthn-frame.html"
+                    ? "<!DOCTYPE html><html><body style=\"margin:0;height:200px\">" + WebAuthnFrame + "</body></html>"
                     : context.Request.Url.AbsolutePath == "/policy-inner.html"
                     ? "<!DOCTYPE html><html><body>" + PolicyReport + "</body></html>"
                     : context.Request.Url.AbsolutePath == "/styled.html"
@@ -452,6 +520,25 @@ public sealed class SiteIsolationTests
     private const string PolicyReport = """
         <script>console.log('policy ' + location.host.split(':')[0] + (location.search || ' frame') + ' '
           + document.featurePolicy.allowsFeature('fullscreen') + ' ' + document.featurePolicy.allowsFeature('publickey-credentials-get'));</script>
+        """;
+
+    // The WebAuthn test's frame (#1426): after a click it registers and signs in, and logs both clientDataJSONs, the public key,
+    // the authenticator data and the signature (base64), or the error's name.
+    private const string WebAuthnFrame = """
+        <script>
+        const text = (b) => String.fromCharCode(...new Uint8Array(b));
+        const base64 = (b) => btoa(text(b));
+        (async () => {
+          const clicked = new Promise((resolve) => { document.body.onclick = () => resolve(); });
+          console.log('webauthn click');
+          await clicked;
+          const cred = await navigator.credentials.create({ publicKey: { rp: { name: 'Local' }, user: { id: new Uint8Array([1]), name: 'anna', displayName: 'Anna' },
+            challenge: new Uint8Array([9, 9, 9]), pubKeyCredParams: [{ type: 'public-key', alg: -7 }] } });
+          const a = await navigator.credentials.get({ publicKey: { challenge: new Uint8Array([7]), allowCredentials: [{ type: 'public-key', id: cred.rawId }] } });
+          console.log(['webauthn done', text(cred.response.clientDataJSON), text(a.response.clientDataJSON), base64(cred.response.getPublicKey()),
+            base64(a.response.authenticatorData), base64(a.response.signature)].join(' '));
+        })().catch((e) => console.log('webauthn failed ' + e.name));
+        </script>
         """;
 
     /// <summary>Reads the manager's messages, keeps every page's last frame and acknowledges it.</summary>
