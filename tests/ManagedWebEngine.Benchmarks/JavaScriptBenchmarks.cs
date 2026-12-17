@@ -78,8 +78,10 @@ public class JavaScriptBenchmarks
 
     private (IScriptRealm Realm, ScriptCallback Workload) Prepare(IScriptEngine engine)
     {
-        // No memory limit: Jint counts the thread's allocations, which the tokenizer's 100 KB of matches exceed (#1412).
-        var limits = new ScriptLimits { Timeout = null, MaxRecursionDepth = 1000, MaxMemoryBytes = null };
+        // The tokenizer without the memory limit: Jint counts the thread's allocations, which its 100 KB of matches exceed (#1412).
+        var limits = Workload == "regex tokenizer"
+            ? new ScriptLimits { Timeout = null, MaxRecursionDepth = 1000, MaxMemoryBytes = null }
+            : new ScriptLimits { Timeout = null, MaxRecursionDepth = 1000 };
         var realm = engine.CreateRealm(new ScriptRealmOptions("about:blank", new RunnerHost()) { Limits = limits });
         ScriptCallback? workload = null;
         realm.DefineGlobal("keep", new ScriptFunction(arguments =>

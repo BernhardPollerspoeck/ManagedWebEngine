@@ -243,12 +243,16 @@ internal sealed class RegExpTranslator
         return Quantified(atom);
     }
 
-    private static string WordBoundary(bool boundary)
+    /// <summary>
+    /// \b and \B over JavaScript's word characters (with u or v and i also ſ and the Kelvin sign), with .NET's case
+    /// folding off, so it adds no characters of its own.
+    /// </summary>
+    private string WordBoundary(bool boundary)
     {
-        const string w = "[0-9A-Z_a-z]";
+        var w = _unicode && _ignoreCase ? @"[0-9A-Z_a-z\u017F\u212A]" : "[0-9A-Z_a-z]";
         return boundary
-            ? $"(?:(?<={w})(?!{w})|(?<!{w})(?={w}))"
-            : $"(?:(?<={w})(?={w})|(?<!{w})(?!{w}))";
+            ? $"(?-i:(?<={w})(?!{w})|(?<!{w})(?={w}))"
+            : $"(?-i:(?<={w})(?={w})|(?<!{w})(?!{w}))";
     }
 
     private string Quantified(string atom)
@@ -466,7 +470,7 @@ internal sealed class RegExpTranslator
             _pos--;
             if (PropertyOfStrings() is { } strings)
             {
-                return EmitClass((new CodePointSet(), strings, false));
+                return EmitClass((strings.CodePoints, strings.Strings, false));
             }
 
             _pos++;
@@ -548,10 +552,10 @@ internal sealed class RegExpTranslator
                 var text = _source[_pos..close];
                 _pos = close + 1;
                 var equals = text.IndexOf('=', StringComparison.Ordinal);
-                var set = equals < 0 ? CodePointSet.Property(text, null) : CodePointSet.Property(text[..equals], text[(equals + 1)..]);
+                var set = equals < 0 ? UnicodeProperties.Lookup(text, null) : UnicodeProperties.Lookup(text[..equals], text[(equals + 1)..]);
                 if (set is null)
                 {
-                    throw new RegExpTranslationException($"The Unicode property \\{(negated ? 'P' : 'p')}{{{text}}} is not supported by the own engine");
+                    throw new RegExpTranslationException("Invalid property name");
                 }
 
                 return negated ? set.Complement() : set;
@@ -809,7 +813,7 @@ internal sealed class RegExpTranslator
 
         if (PropertyOfStrings() is { } propertyStrings)
         {
-            return (new CodePointSet(), propertyStrings);
+            return propertyStrings;
         }
 
         if (Peek() == '\\' && _pos + 1 < _source.Length)
@@ -874,8 +878,8 @@ internal sealed class RegExpTranslator
         return builder.ToString();
     }
 
-    /// <summary>\p{..} of a property of strings (v flag only) at the current backslash, its strings; null otherwise.</summary>
-    private HashSet<string>? PropertyOfStrings()
+    /// <summary>\p{..} of a property of strings (v flag only) at the current backslash: a copy of its code points and strings; null otherwise.</summary>
+    private (CodePointSet CodePoints, HashSet<string> Strings)? PropertyOfStrings()
     {
         if (!_sets || Peek() != '\\' || Peek(1) != 'p' || Peek(2) != '{')
         {
@@ -883,13 +887,13 @@ internal sealed class RegExpTranslator
         }
 
         var close = _source.IndexOf('}', _pos);
-        if (CodePointSet.PropertyStrings(_source[(_pos + 3)..close]) is not { } strings)
+        if (UnicodeProperties.LookupStrings(_source[(_pos + 3)..close]) is not { } property)
         {
             return null;
         }
 
         _pos = close + 1;
-        return strings;
+        return (new CodePointSet(property.CodePoints.Ranges), new HashSet<string>(property.Strings, StringComparer.Ordinal));
     }
 
     // ----- Output -----
@@ -944,10 +948,7 @@ internal sealed class RegExpTranslator
             parts.Add(@"(?<![\uD800-\uDBFF])[" + RangesText(low.Ranges) + "]");
         }
 
-        foreach (var (from, to) in set.Clip(0x10000, CodePointSet.MaxCodePoint).Ranges)
-        {
-            AstralRange(parts, from, to);
-        }
+        AstralParts(parts, set.Clip(0x10000, CodePointSet.MaxCodePoint));
 
         return parts.Count switch
         {
@@ -1006,39 +1007,53 @@ internal sealed class RegExpTranslator
         return new CodePointSet(result.Ranges);
     }
 
-    /// <summary>The surrogate pairs of an astral range, by high surrogate: partial blocks at the ends, full ones between.</summary>
-    private static void AstralRange(List<string> parts, int from, int to)
+    /// <summary>
+    /// The surrogate pairs of the astral part of a set: one alternative per run of high surrogates that share the same low
+    /// surrogates (<c>[\uD800-\uD805][\uDC00-\uDFFF]</c>), so even a property's complement stays a few hundred alternatives.
+    /// </summary>
+    private static void AstralParts(List<string> parts, CodePointSet astral)
     {
-        var (fromHigh, fromLow) = Split(from);
-        var (toHigh, toLow) = Split(to);
-        if (fromHigh == toHigh)
+        var lows = new SortedDictionary<int, List<(int Low, int High)>>();
+        foreach (var (from, to) in astral.Ranges)
         {
-            parts.Add($"{Unit(fromHigh)}[{Unit(fromLow)}-{Unit(toLow)}]");
-            return;
+            var (fromHigh, fromLow) = Split(from);
+            var (toHigh, toLow) = Split(to);
+            for (var high = fromHigh; high <= toHigh; high++)
+            {
+                if (!lows.TryGetValue(high, out var list))
+                {
+                    lows[high] = list = [];
+                }
+
+                list.Add((high == fromHigh ? fromLow : 0xDC00, high == toHigh ? toLow : 0xDFFF));
+            }
         }
 
-        var firstFull = fromHigh;
-        if (fromLow != 0xDC00)
+        var runStart = -1;
+        var runEnd = -1;
+        string? runLows = null;
+        void Flush()
         {
-            parts.Add($@"{Unit(fromHigh)}[{Unit(fromLow)}-\uDFFF]");
-            firstFull++;
+            if (runLows is not null)
+            {
+                parts.Add((runStart == runEnd ? Unit(runStart) : $"[{Unit(runStart)}-{Unit(runEnd)}]") + "[" + runLows + "]");
+            }
         }
 
-        var lastFull = toHigh;
-        if (toLow != 0xDFFF)
+        foreach (var (high, list) in lows)
         {
-            lastFull--;
+            var text = RangesText(list);
+            if (runLows == text && high == runEnd + 1)
+            {
+                runEnd = high;
+                continue;
+            }
+
+            Flush();
+            (runStart, runEnd, runLows) = (high, high, text);
         }
 
-        if (firstFull <= lastFull)
-        {
-            parts.Add($@"[{Unit(firstFull)}-{Unit(lastFull)}][\uDC00-\uDFFF]");
-        }
-
-        if (toLow != 0xDFFF)
-        {
-            parts.Add($@"{Unit(toHigh)}[\uDC00-{Unit(toLow)}]");
-        }
+        Flush();
     }
 
     private static (int High, int Low) Split(int codePoint)

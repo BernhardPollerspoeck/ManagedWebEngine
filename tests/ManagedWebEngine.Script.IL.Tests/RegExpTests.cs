@@ -38,11 +38,17 @@ public sealed class RegExpTests
     // Lookbehind, named groups with groups, match indices.
     [InlineData(@"/(?<=\$)\d+/.exec('cost $42')[0] + ',' + /(?<y>\d{4})-(?<m>\d\d)/.exec('2026-12').groups.m", "42,12")]
     [InlineData(@"/a(?<z>b)?/d.exec('xab').indices.join(';') + ',' + /a(b)?/d.exec('a').indices[1]", "1,3;2,3,undefined")]
-    // Unicode property escapes from the runtime's General_Category, also for astral code points.
+    // Unicode property escapes from the Unicode 17 tables: General_Category (also astral), Script, Script_Extensions, binary
+    // properties and, with v, properties of strings.
+    [InlineData(@"/^\p{Script=Greek}+$/u.test('αβγ') + ',' + /\p{sc=Grek}/u.test('a') + ',' + /^\p{scx=Deva}$/u.test('\u0964') + ',' + /^\p{Script=Devanagari}$/u.test('\u0964')", "true,false,true,false")]
+    [InlineData(@"/^\p{Alphabetic}+$/u.test('aä文') + ',' + /^\p{Emoji_Presentation}$/u.test('😀') + ',' + /^\p{RGI_Emoji}$/v.test('👍🏽') + ',' + /^\p{RGI_Emoji_Flag_Sequence}$/v.test('🇦🇹')", "true,true,true,true")]
+    [InlineData(@"(function () { try { new RegExp('\\p{Script=Klingon}', 'u'); } catch (e) { return e.name; } })()", "SyntaxError")]
     [InlineData(@"/^\p{Lu}+$/u.test('ÄBΓ') + ',' + /\p{L}/u.test('1') + ',' + /^\p{Lu}$/u.test('𝐀') + ',' + /^\P{L}$/u.test('😀')", "true,false,true,true")]
     // v: set operations and string disjunctions.
     [InlineData(@"/^[\p{L}--[a-z]]+$/v.test('ABä') + ',' + /^[\p{L}--[a-z]]+$/v.test('Ab') + ',' + /^[[a-z]&&[^aeiou]]+$/v.test('xyz')", "true,false,true")]
     [InlineData(@"/^[\q{abc|d}x]+$/v.test('abcxd') + ',' + /^[\q{abc}]$/v.test('ab')", "true,false")]
+    // \b under i: without u the Kelvin sign and ſ are no word characters, with u they are.
+    [InlineData(@"/\b/i.test('\u212A') + ',' + /\b/iu.test('\u212A') + ',' + /a\B/i.test('a\u017F')", "false,true,false")]
     // Modifiers: i on for a part of the pattern.
     [InlineData(@"/a(?i:b)c/.test('aBc') + ',' + /a(?i:b)c/.test('aBC')", "true,false")]
     public void TranslationRules(string expression, string expected) => Assert.Equal(expected, Eval(expression));
@@ -64,6 +70,22 @@ public sealed class RegExpTests
     [InlineData(@"'aaa'.replaceAll(/a/g, 'b') + ',' + (function () { try { 'a'.replaceAll(/a/, 'b'); } catch (e) { return e.name; } })()", "bbb,TypeError")]
     [InlineData(@"'x'.replace({ [Symbol.replace]: function (s, r) { return s + r; } }, '!')", "x!")]
     public void TheStringMethods(string expression, string expected) => Assert.Equal(expected, Eval(expression));
+
+    [Fact]
+    public void ACatastrophicPatternStopsWhenTheRealmIsCancelled()
+    {
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+        var realm = new ILScriptEngine().CreateRealm(new ScriptRealmOptions("about:blank", _host)
+        {
+            Limits = new ScriptLimits { Timeout = null },
+            Cancellation = cancellation.Token,
+        });
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var result = realm.Evaluate(new ScriptSource("/^(a+)+$/.test('a'.repeat(40) + 'b');", "redos.js"));
+        Assert.Equal(ScriptErrorKind.Limit, result.Error?.Kind);
+        Assert.Contains("cancelled", result.Error!.Message);
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5));
+    }
 
     [Fact]
     public void ACatastrophicPatternStopsAtTheTimeLimit()

@@ -32,10 +32,14 @@ internal sealed class RegExpProgram
     /// <summary>The executions after which the Regex is rebuilt with <see cref="RegexOptions.Compiled"/>.</summary>
     public const int HotThreshold = 64;
 
+    /// <summary>The pattern length from which the Regex is built with <see cref="RegexOptions.Compiled"/> right away.</summary>
+    public const int LargePattern = 2000;
+
     public RegExpProgram(TranslatedPattern translated)
     {
         Translated = translated;
-        Regex = new TimedRegex(translated.Pattern, translated.Options);
+        // A large pattern (a Unicode property's classes) is compiled at once: matching dominates its cost.
+        Regex = new TimedRegex(translated.Pattern, translated.Pattern.Length > LargePattern ? translated.Options | RegexOptions.Compiled : translated.Options);
         GroupNumbers = new int[translated.GroupCount + 1];
         for (var i = 1; i <= translated.GroupCount; i++)
         {
@@ -55,7 +59,7 @@ internal sealed class RegExpProgram
 
     public Match Run(string input, int start, TimeSpan timeout)
     {
-        if (++Uses == HotThreshold)
+        if (++Uses == HotThreshold && Translated.Pattern.Length <= LargePattern)
         {
             Regex = new TimedRegex(Translated.Pattern, Translated.Options | RegexOptions.Compiled);
         }
@@ -386,27 +390,42 @@ internal sealed partial class Realm
         return RegExpBuiltinExec(r as JsRegExp ?? throw TypeError("RegExp exec method called on an incompatible receiver"), s) as JsObject;
     }
 
-    /// <summary>The rest of the script's time as the Regex match timeout, so a catastrophic pattern ends at the limit.</summary>
-    private TimeSpan RegexTimeout()
-    {
-        if (_deadline == long.MaxValue)
-        {
-            return Regex.InfiniteMatchTimeout;
-        }
+    /// <summary>The first slice of a match when the realm can be cancelled: the match is retried with doubled slices.</summary>
+    private static readonly TimeSpan CancellationSlice = TimeSpan.FromMilliseconds(50);
 
-        var seconds = (_deadline - Stopwatch.GetTimestamp()) / (double)Stopwatch.Frequency;
-        return TimeSpan.FromMilliseconds(Math.Clamp(seconds * 1000, 1, int.MaxValue - 1));
-    }
-
+    /// <summary>
+    /// A match under the realm's limits: the rest of the script's time is the Regex match timeout, so catastrophic
+    /// backtracking ends as the time limit. When the realm can be cancelled the match runs in slices (50 ms, then doubled,
+    /// at most the rest of the time): after each slice that timed out the cancellation is checked and the match retried,
+    /// so cancelling stops a catastrophic pattern too (a long match costs at most about twice its time).
+    /// </summary>
     private Match RunRegex(RegExpProgram program, string s, int start)
     {
-        try
+        var slice = _options.Cancellation.CanBeCanceled ? CancellationSlice : Regex.InfiniteMatchTimeout;
+        while (true)
         {
-            return program.Run(s, start, RegexTimeout());
-        }
-        catch (RegexMatchTimeoutException)
-        {
-            throw new ScriptLimitException($"The script ran longer than {_options.Limits.Timeout!.Value.TotalSeconds:0.###} s and was stopped.");
+            var remaining = _deadline == long.MaxValue
+                ? Regex.InfiniteMatchTimeout
+                : TimeSpan.FromMilliseconds(Math.Clamp((_deadline - Stopwatch.GetTimestamp()) * 1000.0 / Stopwatch.Frequency, 1, int.MaxValue - 1));
+            var timeout = slice == Regex.InfiniteMatchTimeout || (remaining != Regex.InfiniteMatchTimeout && remaining <= slice) ? remaining : slice;
+            try
+            {
+                return program.Run(s, start, timeout);
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                if (_options.Cancellation.IsCancellationRequested)
+                {
+                    throw new ScriptLimitException("The script was cancelled.");
+                }
+
+                if (timeout == remaining)
+                {
+                    throw new ScriptLimitException($"The script ran longer than {_options.Limits.Timeout!.Value.TotalSeconds:0.###} s and was stopped.");
+                }
+
+                slice = slice < TimeSpan.FromDays(1) ? slice * 2 : Regex.InfiniteMatchTimeout;
+            }
         }
     }
 
