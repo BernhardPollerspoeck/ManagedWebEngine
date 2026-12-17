@@ -283,7 +283,7 @@ internal static class Operations
                 return o.Get(key, receiver);
             }
 
-            if (o.GetOwnKey(key) is { } slot)
+            if (o.OrdinaryGetOwnKey(key) is { } slot)
             {
                 return slot.IsAccessor ? slot.Getter is JsFunction getter ? getter.Call(receiver, []) : Undefined.Value : slot.Value;
             }
@@ -391,7 +391,7 @@ internal static class Operations
             return o.Set(key, value, o);
         }
 
-        var own = o.GetOwnKey(key);
+        var own = o.OrdinaryGetOwnKey(key);
         if (own is not null && !own.IsAccessor)
         {
             if ((own.Flags & PropertyFlags.Writable) == 0)
@@ -419,7 +419,7 @@ internal static class Operations
                 return p.Set(key, value, o);
             }
 
-            if ((slot = p.GetOwnKey(key)) is not null)
+            if ((slot = p.OrdinaryGetOwnKey(key)) is not null)
             {
                 break;
             }
@@ -511,7 +511,7 @@ internal static class Operations
                 return p.HasProperty(key);
             }
 
-            if (p.GetOwnKey(key) is not null)
+            if (p.OrdinaryGetOwnKey(key) is not null)
             {
                 return true;
             }

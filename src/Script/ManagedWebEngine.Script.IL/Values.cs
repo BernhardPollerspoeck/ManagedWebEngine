@@ -242,7 +242,10 @@ internal class JsObject(JsObject? prototype)
     }
 
     /// <summary>[[GetOwnProperty]] for a string or symbol key.</summary>
-    public virtual PropertySlot? GetOwnKey(object key) =>
+    public virtual PropertySlot? GetOwnKey(object key) => OrdinaryGetOwnKey(key);
+
+    /// <summary>The ordinary [[GetOwnProperty]], not virtual: the fast paths of Operations call it once they know the object is no proxy.</summary>
+    public PropertySlot? OrdinaryGetOwnKey(object key) =>
         key is JsSymbol symbol ? SymbolProperties.TryGetValue(symbol, out var slot) ? slot : null : GetOwn((string)key);
 
     /// <summary>Puts a slot in place without validation (callers check); a proxy turns it into [[DefineOwnProperty]].</summary>
