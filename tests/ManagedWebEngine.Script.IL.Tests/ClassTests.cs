@@ -107,6 +107,14 @@ public sealed class ClassTests
               obj.greet(), Object.getPrototypeOf(Dog) === Animal, Object.getPrototypeOf(N.prototype), new N() instanceof N);
             """);
         Assert.Equal("Rex! makes a sound (woof) dog/animal Dog 4 Bit! Puppy 4 true false true hi from proto true null true", output);
+        // The fields of a derived class run after super() bound this, so an arrow made before super() sees it there.
+        Assert.EndsWith("true", Run("""
+            var probe;
+            class Base {}
+            class Derived extends Base { seen = probe(); constructor() { probe = () => this; super(); } }
+            var d2 = new Derived();
+            console.log(d2.seen === d2);
+            """));
     }
 
     [Fact]
@@ -157,6 +165,8 @@ public sealed class ClassTests
     [InlineData("class B { constructor(o) { return o; } } class A extends B { #x = 1; } var o = {}; new A(o); new A(o);", "TypeError", "Cannot initialize #x twice on the same object")]
     [InlineData("class A extends 5 {}", "TypeError", "Class extends value 5 is not a constructor or null")]
     [InlineData("class A extends null {} new A();", "TypeError", "of anonymous class is not a constructor")]
+    [InlineData("class C extends null { m() { return super.x; } } C.prototype.m();", "TypeError", "Cannot read properties of null (reading 'x')")]
+    [InlineData("class B { constructor(o) { return o; } } class A extends B { #x; } new A(Object.preventExtensions({}));", "TypeError", "Cannot define private field #x on a non-extensible object")]
     [InlineData("new C(); class C {}", "ReferenceError", "Cannot access 'C' before initialization")]
     [InlineData("class C extends C {}", "ReferenceError", "Cannot access 'C' before initialization")]
     [InlineData("class C { static m() { undeclared = 1; } } C.m();", "ReferenceError", "undeclared is not defined")]

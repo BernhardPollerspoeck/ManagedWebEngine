@@ -242,6 +242,11 @@ internal static class ClassRuntime
 
     public static void AddPrivateMethod(JsObject target, PrivateElement method, ScriptFunctionObject constructor)
     {
+        if (!target.Extensible)
+        {
+            throw Operations.TypeError($"Cannot define private method {method.Name.Description} on a non-extensible object");
+        }
+
         target.PrivateElements ??= [];
         if (target.PrivateElements.ContainsKey(method.Name))
         {
@@ -266,6 +271,11 @@ internal static class ClassRuntime
             if (receiver.PrivateElements.ContainsKey(name))
             {
                 throw Operations.TypeError($"Cannot initialize {name.Description} twice on the same object");
+            }
+
+            if (!receiver.Extensible)
+            {
+                throw Operations.TypeError($"Cannot define private field {name.Description} on a non-extensible object");
             }
 
             receiver.PrivateElements[name] = new PrivateElement(name, PrivateElementKind.Field) { Value = value };
@@ -351,7 +361,7 @@ internal static class ClassRuntime
     {
         var home = HomeOf(callee) ?? throw Operations.SyntaxError("'super' keyword unexpected here");
         var name = Operations.ToPropertyKey(key);
-        var slot = Operations.Find(home.Prototype, name);
+        var slot = Operations.Find(home.Prototype ?? throw Operations.TypeError($"Cannot read properties of null (reading '{name}')"), name);
         if (slot is null)
         {
             return Undefined.Value;
@@ -365,7 +375,7 @@ internal static class ClassRuntime
     {
         var home = HomeOf(callee) ?? throw Operations.SyntaxError("'super' keyword unexpected here");
         var name = Operations.ToPropertyKey(key);
-        var slot = Operations.Find(home.Prototype, name);
+        var slot = Operations.Find(home.Prototype ?? throw Operations.TypeError($"Cannot set properties of null (setting '{name}')"), name);
         bool done;
         if (slot is { IsAccessor: true })
         {
@@ -424,14 +434,13 @@ internal static class ClassRuntime
         return parent.Construct(arguments, (JsFunction)newTarget);
     }
 
-    /// <summary>Binds this after <c>super(...)</c> and initializes the fields of the derived class on it.</summary>
-    public static object BindThis(object current, object result, object callee)
-    {
-        if (current is not Hole)
-        {
-            throw Operations.ReferenceError("Super constructor may only be called once");
-        }
+    /// <summary>BindThisValue after <c>super(...)</c>: the this binding must still be in its TDZ.</summary>
+    public static object BindThis(object current, object result) =>
+        current is not Hole ? throw Operations.ReferenceError("Super constructor may only be called once") : result;
 
+    /// <summary>After <c>super(...)</c> bound this: the fields of the derived class on the new object; returns it.</summary>
+    public static object InitializeFields(object result, object callee)
+    {
         InitializeInstanceElements((JsObject)result, (ScriptFunctionObject)callee);
         return result;
     }
@@ -455,9 +464,7 @@ internal static class ClassRuntime
     /// <summary>The default constructor of a derived class: <c>constructor(...args) { super(...args); }</c>.</summary>
     public static object DefaultDerivedConstructor(ScriptFunctionObject? callee, object thisValue, object[] arguments, object newTarget)
     {
-        var result = SuperConstruct(callee!, newTarget, arguments);
-        InitializeInstanceElements((JsObject)result, callee!);
-        return result;
+        return InitializeFields(SuperConstruct(callee!, newTarget, arguments), callee!);
     }
 
     public static object DefaultBaseConstructor(ScriptFunctionObject? callee, object thisValue, object[] arguments, object newTarget) => Undefined.Value;
