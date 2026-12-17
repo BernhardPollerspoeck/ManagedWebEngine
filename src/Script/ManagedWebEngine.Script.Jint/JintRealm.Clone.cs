@@ -102,13 +102,19 @@ internal sealed partial class JintRealm
                 // A ReadableStream or WritableStream (Streams Standard, #1430): it travels as the other end of a message
                 // channel the stream is piped through here, and comes back as a stream on that port in the other realm.
                 var streamPort = transferred.Port is ObjectInstance portObject ? _messaging?.PortOf(portObject) : null;
-                if (streamPort is null)
+                var writablePort = transferred.WritablePort is ObjectInstance writableObject ? _messaging?.PortOf(writableObject) : null;
+                if (streamPort is null || (transferred.Kind == "transform" && writablePort is null))
                 {
                     throw CloneError("A stream in the transfer list could not be transferred.");
                 }
 
                 ports.Add(streamPort);
-                memo[stream] = new ClonedStream(transferred.Kind, streamPort);
+                if (writablePort is not null)
+                {
+                    ports.Add(writablePort);
+                }
+
+                memo[stream] = new ClonedStream(transferred.Kind, streamPort, writablePort);
             }
             else
             {
@@ -379,7 +385,8 @@ internal sealed partial class JintRealm
                 return memo[value] = _crypto?.Deserialize(cryptoKey, item => Read(item, memo)) ?? throw CloneError("A CryptoKey could not be recreated.");
 
             case ClonedStream stream:
-                return memo[value] = _streams?.Receive(stream.Kind, memo[stream.Port]) ?? throw CloneError("A stream could not be recreated.");
+                return memo[value] = _streams?.Receive(stream.Kind, memo[stream.Port], stream.WritablePort is { } writable ? memo[writable] : JsValue.Undefined)
+                    ?? throw CloneError("A stream could not be recreated.");
 
             case ClonedWasmModule wasmModule:
                 return memo[value] = _wasm?.WrapModule(wasmModule.Module) ?? throw CloneError("A WebAssembly.Module could not be recreated.");

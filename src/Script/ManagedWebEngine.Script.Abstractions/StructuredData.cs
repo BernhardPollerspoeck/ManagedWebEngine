@@ -43,15 +43,20 @@ public sealed class ClonedArray(long length)
 }
 
 /// <summary>
-/// A transferred ReadableStream or WritableStream (<see cref="Kind"/> "readable" or "writable"): the realm that receives it
-/// recreates the stream on <see cref="Port"/>, one of <see cref="StructuredData.Ports"/>, over which the original stream's
-/// chunks travel (Streams Standard, cross-realm transform).
+/// A transferred ReadableStream, WritableStream or TransformStream (<see cref="Kind"/> "readable", "writable" or
+/// "transform"): the realm that receives it recreates the stream on <see cref="Port"/>, one of
+/// <see cref="StructuredData.Ports"/>, over which the original stream's chunks travel (Streams Standard, cross-realm
+/// transform). A TransformStream's readable side travels on <see cref="Port"/>, its writable side on
+/// <see cref="WritablePort"/>.
 /// </summary>
-public sealed class ClonedStream(string kind, IScriptMessagePort port)
+public sealed class ClonedStream(string kind, IScriptMessagePort port, IScriptMessagePort? writablePort = null)
 {
     public string Kind { get; } = kind;
 
     public IScriptMessagePort Port { get; } = port;
+
+    /// <summary>The port of a TransformStream's writable side; null for the other kinds.</summary>
+    public IScriptMessagePort? WritablePort { get; } = writablePort;
 }
 
 /// <summary>A Date: its time value (ms since the epoch, NaN for an invalid date).</summary>

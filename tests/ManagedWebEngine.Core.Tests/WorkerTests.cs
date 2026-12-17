@@ -104,32 +104,34 @@ public sealed class WorkerTests
     [Fact]
     public async Task A_readable_stream_transferred_to_a_worker_is_read_there_and_a_writable_stream_written_back()
     {
-        // Transferable streams (#1430): the worker reads the page's stream and writes into the page's writable stream.
+        // Transferable streams (#1430): the worker reads the page's stream through the page's transform stream and writes
+        // into the page's writable stream.
         var lines = await RunAsync("""
             const w = new Worker('/streams.js');
             let i = 0;
             const readable = new ReadableStream({ pull(c) { if (i < 3) c.enqueue('chunk ' + ++i); else c.close(); } });
             const received = [];
             const writable = new WritableStream({ write(chunk) { received.push(chunk); }, close() { log('page got', received.join(', ')); log('done'); } });
-            w.postMessage({ readable, writable }, [readable, writable]);
-            log('locked', readable.locked, writable.locked);
+            const transform = new TransformStream({ transform(chunk, c) { c.enqueue(chunk.toUpperCase()); } });
+            w.postMessage({ readable, writable, transform }, [readable, writable, transform]);
+            log('locked', readable.locked, writable.locked, transform.readable.locked, transform.writable.locked);
             try { structuredClone(readable, { transfer: [readable] }); } catch (e) { log('again', e.name); }
             """, ("/streams.js", """
             onmessage = async (e) => {
-              const { readable, writable } = e.data;
+              const { readable, writable, transform } = e.data;
               const seen = [];
-              for await (const chunk of readable) seen.push(chunk);
-              console.log('worker read', seen.join(', '), readable instanceof ReadableStream);
+              for await (const chunk of readable.pipeThrough(transform)) seen.push(chunk);
+              console.log('worker read', seen.join(', '), readable instanceof ReadableStream, transform instanceof TransformStream);
               const writer = writable.getWriter();
-              for (const chunk of seen) await writer.write(chunk.toUpperCase());
+              for (const chunk of seen) await writer.write(chunk);
               await writer.close();
             };
             """));
 
         Assert.Equal([
-            "locked true true",
+            "locked true true true true",
             "again DataCloneError",
-            "worker read chunk 1, chunk 2, chunk 3 true [/streams.js]",
+            "worker read CHUNK 1, CHUNK 2, CHUNK 3 true true [/streams.js]",
             "page got CHUNK 1, CHUNK 2, CHUNK 3",
         ], lines);
     }

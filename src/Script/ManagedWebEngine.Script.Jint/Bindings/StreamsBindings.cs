@@ -39,8 +39,11 @@ internal sealed class StreamsBindings
     public void UseMessageChannel(JsValue messageChannel) =>
         _engine.Call(((global::Jint.Native.Object.ObjectInstance)Internals).Get("useMessageChannel"), Internals, [messageChannel]);
 
-    /// <summary>A port for <paramref name="stream"/> when it is a stream that can be transferred: its kind and the port's other end.</summary>
-    public (string Kind, JsValue Port)? Transfer(JsValue stream)
+    /// <summary>
+    /// A port for <paramref name="stream"/> when it is a stream that can be transferred: its kind and the port's other end (a
+    /// TransformStream: the ports of its readable and its writable side; undefined for the others).
+    /// </summary>
+    public (string Kind, JsValue Port, JsValue WritablePort)? Transfer(JsValue stream)
     {
         var result = _engine.Call(((global::Jint.Native.Object.ObjectInstance)Internals).Get("transfer"), Internals, [stream]);
         if (result is not global::Jint.Native.Object.ObjectInstance pair)
@@ -48,12 +51,15 @@ internal sealed class StreamsBindings
             return null;
         }
 
-        return (TypeConverter.ToString(pair.Get("kind")), pair.Get("port"));
+        return (TypeConverter.ToString(pair.Get("kind")), pair.Get("port"), pair.Get("writablePort"));
     }
 
-    /// <summary>The stream that a transferred stream of <paramref name="kind"/> becomes in this realm, on its port.</summary>
-    public JsValue Receive(string kind, JsValue port) =>
-        _engine.Call(((global::Jint.Native.Object.ObjectInstance)Internals).Get("receive"), Internals, [kind, port]);
+    /// <summary>
+    /// The stream that a transferred stream of <paramref name="kind"/> becomes in this realm, on its port (a TransformStream:
+    /// its readable side on <paramref name="port"/>, its writable side on <paramref name="writablePort"/>).
+    /// </summary>
+    public JsValue Receive(string kind, JsValue port, JsValue writablePort) =>
+        _engine.Call(((global::Jint.Native.Object.ObjectInstance)Internals).Get("receive"), Internals, [kind, port, writablePort]);
 
     private static CompressionLevel Level => CompressionLevel.Optimal;
 
@@ -2078,11 +2084,23 @@ internal sealed class StreamsBindings
               if (!r || !MessageChannelClass) return null;
               if (r.kind === 'readable') return { kind: 'readable', port: transferReadable(r) };
               if (r.kind === 'writable') return { kind: 'writable', port: transferWritable(r) };
+              if (r.kind === 'transform') {
+                // A TransformStream travels as its readable and its writable side, each on a port of its own.
+                if (isLocked(r.readable)) throw new DOMException('A TransformStream could not be cloned because its readable side was locked', 'DataCloneError');
+                if (r.writable.writer !== undefined) throw new DOMException('A TransformStream could not be cloned because its writable side was locked', 'DataCloneError');
+                return { kind: 'transform', port: transferReadable(r.readable), writablePort: transferWritable(r.writable) };
+              }
               return null;
             },
-            receive: (kind, port) => {
+            receive: (kind, port, writablePort) => {
               port.start && port.start();
               if (kind === 'readable') return setUpCrossRealmTransformReadable(port).api;
+              if (kind === 'transform') {
+                writablePort.start && writablePort.start();
+                const api = Object.create(TransformStream.prototype);
+                $.set(api, { kind: 'transform', api, readable: setUpCrossRealmTransformReadable(port), writable: setUpCrossRealmTransformWritable(writablePort) });
+                return api;
+              }
               return setUpCrossRealmTransformWritable(port).api;
             },
           };
