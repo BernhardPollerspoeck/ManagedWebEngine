@@ -211,6 +211,33 @@ public sealed class WindowsAuthenticatorTests
         Assert.Null(api.Last);
     }
 
+    [Fact]
+    public async Task The_platform_passkeys_of_an_rp_are_listed_from_api_version_4_and_the_list_is_freed()
+    {
+        var api = new FakeWebAuthnApi { ApiVersion = 4 };
+        api.PlatformCredentials.Add(([1, 2], [9, 8, 7], "anna", "Anna Example"));
+        api.PlatformCredentials.Add(([3], [6], "ben", "Ben"));
+        IAuthenticator authenticator = new WindowsAuthenticator(api, null);
+        IAuthenticator older = new WindowsAuthenticator(new FakeWebAuthnApi { ApiVersion = 3 }, null);
+
+        var listed = await authenticator.GetDiscoverableCredentialsAsync("example.com", CancellationToken.None);
+
+        Assert.True(authenticator.CanListDiscoverableCredentials);
+        Assert.Equal("example.com", api.ListedRpId);
+        Assert.Equal(2, listed.Count);
+        Assert.Equal([1, 2], listed[0].CredentialId);
+        Assert.Equal(new byte[] { 9, 8, 7 }, listed[0].User.Id);
+        Assert.Equal("anna", listed[0].User.Name);
+        Assert.Equal("Anna Example", listed[0].User.DisplayName);
+        Assert.Equal("ben", listed[1].User.Name);
+        Assert.Equal(["credential list"], api.Freed);
+        Assert.False(older.CanListDiscoverableCredentials);
+        Assert.Empty(await older.GetDiscoverableCredentialsAsync("example.com", CancellationToken.None));
+
+        api.PlatformCredentials.Clear();
+        Assert.Empty(await authenticator.GetDiscoverableCredentialsAsync("example.com", CancellationToken.None));
+    }
+
     private static MakeCredentialRequest Request(ResidentKeyRequirement residentKey) => new(
         new RelyingParty("example.com", "Example"), new UserEntity([9, 8, 7], "anna", "Anna Example"), new byte[32], [-7, -257],
         [new CredentialDescriptor([4, 4], ["usb", "hybrid"])],

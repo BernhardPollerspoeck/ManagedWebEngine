@@ -131,6 +131,61 @@ internal sealed unsafe class FakeWebAuthnApi : IWebAuthnApi
         NativeMemory.Free(assertion);
     }
 
+    // The platform's passkeys WebAuthNGetPlatformCredentialList returns (#1427), and the RP ID it was asked for.
+    public List<(byte[] Id, byte[] UserId, string Name, string DisplayName)> PlatformCredentials { get; } = [];
+    public string? ListedRpId { get; private set; }
+
+    public int GetPlatformCredentialList(WEBAUTHN_GET_CREDENTIALS_OPTIONS* options, WEBAUTHN_CREDENTIAL_DETAILS_LIST** list)
+    {
+        Assert.Equal(1u, options->dwVersion);
+        ListedRpId = Text(options->pwszRpId);
+        if (PlatformCredentials.Count == 0)
+        {
+            return unchecked((int)0x80090011);
+        }
+
+        var result = (WEBAUTHN_CREDENTIAL_DETAILS_LIST*)NativeMemory.AllocZeroed((nuint)sizeof(WEBAUTHN_CREDENTIAL_DETAILS_LIST));
+        result->cCredentialDetails = (uint)PlatformCredentials.Count;
+        result->ppCredentialDetails = (WEBAUTHN_CREDENTIAL_DETAILS**)NativeMemory.AllocZeroed((nuint)(sizeof(nint) * PlatformCredentials.Count));
+        for (var i = 0; i < PlatformCredentials.Count; i++)
+        {
+            var (id, userId, name, displayName) = PlatformCredentials[i];
+            var details = (WEBAUTHN_CREDENTIAL_DETAILS*)NativeMemory.AllocZeroed((nuint)sizeof(WEBAUTHN_CREDENTIAL_DETAILS));
+            details->dwVersion = 1;
+            details->cbCredentialID = (uint)id.Length;
+            details->pbCredentialID = Native(id);
+            var user = (WEBAUTHN_USER_ENTITY_INFORMATION*)NativeMemory.AllocZeroed((nuint)sizeof(WEBAUTHN_USER_ENTITY_INFORMATION));
+            user->dwVersion = 1;
+            user->cbId = (uint)userId.Length;
+            user->pbId = Native(userId);
+            user->pwszName = (char*)Marshal.StringToHGlobalUni(name);
+            user->pwszDisplayName = (char*)Marshal.StringToHGlobalUni(displayName);
+            details->pUserInformation = user;
+            result->ppCredentialDetails[i] = details;
+        }
+
+        *list = result;
+        return 0;
+    }
+
+    public void FreePlatformCredentialList(WEBAUTHN_CREDENTIAL_DETAILS_LIST* list)
+    {
+        Freed.Add("credential list");
+        for (var i = 0; i < list->cCredentialDetails; i++)
+        {
+            var details = list->ppCredentialDetails[i];
+            NativeMemory.Free(details->pbCredentialID);
+            NativeMemory.Free(details->pUserInformation->pbId);
+            Marshal.FreeHGlobal((nint)details->pUserInformation->pwszName);
+            Marshal.FreeHGlobal((nint)details->pUserInformation->pwszDisplayName);
+            NativeMemory.Free(details->pUserInformation);
+            NativeMemory.Free(details);
+        }
+
+        NativeMemory.Free(list->ppCredentialDetails);
+        NativeMemory.Free(list);
+    }
+
     // Called when the authenticator fetches the cancellation ID, before its thread calls webauthn.dll.
     public Action? OnCancellationId { get; set; }
 
