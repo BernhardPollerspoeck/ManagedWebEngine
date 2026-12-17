@@ -146,6 +146,11 @@ internal sealed class Engine : IAsyncDisposable
                 break;
 
             case Navigate navigate when _pages.TryGetValue(navigate.Page, out var page):
+                if (navigate.FramePolicy is { } framePolicy)
+                {
+                    page.SetFramePolicy(framePolicy);
+                }
+
                 page.Navigate(navigate.Navigation, navigate.Url,
                     navigate.Method is { } method && !method.Equals("GET", StringComparison.OrdinalIgnoreCase)
                         ? new DocumentRequest(method, navigate.Body ?? [], navigate.ContentType)

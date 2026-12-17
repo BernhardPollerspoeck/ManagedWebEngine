@@ -245,6 +245,13 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
 
     public bool Muted { get; private set; }
 
+    /// <summary>
+    /// Whether the autoplay attribute starts the element (HTML, "eligible for autoplay"): only while muted, and only where its
+    /// document may use the "autoplay" feature (Permissions Policy, #1425).
+    /// </summary>
+    private bool EligibleForAutoplay =>
+        _element.HasAttribute("autoplay") && Muted && BrowsingContext.FeatureEnabled(_element.NodeDocument, "autoplay");
+
     /// <summary>Whether the fullscreen button last asked the host for fullscreen.</summary>
     public bool Fullscreen { get; set; }
 
@@ -617,7 +624,7 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
         }
 
         CurrentSrc = selected.Url.Href;
-        var autoplay = _element.HasAttribute("autoplay") && Muted;
+        var autoplay = EligibleForAutoplay;
         if (string.Equals(_element.GetAttribute("preload")?.Trim(), "none", StringComparison.OrdinalIgnoreCase) && !autoplay)
         {
             // preload=none: nothing is fetched until play().
@@ -719,7 +726,7 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
                 }
 
                 // Autoplay only while muted.
-                if (_autoplaying && Paused && _element.HasAttribute("autoplay") && Muted)
+                if (_autoplaying && Paused && EligibleForAutoplay)
                 {
                     Paused = false;
                     Fire("play");

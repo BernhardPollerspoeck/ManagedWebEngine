@@ -4,7 +4,9 @@ using System.Text.Json;
 using ManagedWebEngine.Auth;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Net;
+using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Script;
+using ManagedWebEngine.Security;
 
 namespace ManagedWebEngine.Core;
 
@@ -13,7 +15,8 @@ namespace ManagedWebEngine.Core;
 /// credential is only used for the page's own domain: the RP ID is the document's host or a registrable suffix of it (never
 /// a public suffix, never for an IP address), the origin is https or localhost, and the clientDataJSON with the page's
 /// challenge and origin is built here, so the host's authenticator only ever signs its SHA-256. A same-origin frame asks
-/// through its page; a cross-origin frame may not (NotAllowedError, as without the permissions policy in Chrome).
+/// through its page; a cross-origin frame may not (NotAllowedError), and create and get need the Permissions Policy features
+/// publickey-credentials-create and -get in the document (#1425).
 /// </summary>
 internal sealed partial class ScriptRunner
 {
@@ -36,8 +39,39 @@ internal sealed partial class ScriptRunner
         return task;
     }
 
+    IReadOnlyList<string>? IScriptHost.PolicyFeatures => _worker is null ? [.. PermissionsPolicy.Features.Keys] : null;
+
+    bool IScriptHost.AllowsFeature(string feature, string? origin)
+    {
+        if (_worker is not null || BrowsingContext.PermissionsPolicyOf(_document) is not { } policy)
+        {
+            return false;
+        }
+
+        if (origin is null)
+        {
+            return policy.IsEnabled(feature);
+        }
+
+        return Url.TryParse(origin, null, out var url) && policy.IsEnabled(feature, url!.Origin);
+    }
+
     private async Task<ScriptCredential> WebAuthnAsync(BrowsingContext context, ScriptCredentialRequest request, CancellationToken abort)
     {
+        // Permissions Policy (#1425): create and get need their feature in the document; a cross-origin frame gets them only
+        // through its iframe's allow attribute (the default allowlist is 'self').
+        var feature = request.Operation switch
+        {
+            ScriptCredentialOperation.Create => "publickey-credentials-create",
+            ScriptCredentialOperation.Get => "publickey-credentials-get",
+            _ => null,
+        };
+        if (feature is not null && !BrowsingContext.FeatureEnabled(_document, feature))
+        {
+            throw Failure("NotAllowedError", $"The '{feature}' feature is not enabled in this document. Permissions Policy may be used "
+                + "to delegate Web Authentication capabilities to cross-origin child frames.");
+        }
+
         var top = context.Page.Top.Document;
         if (!context.IsTop && (top is null || !top.Origin.IsSameOrigin(_document.Origin)))
         {

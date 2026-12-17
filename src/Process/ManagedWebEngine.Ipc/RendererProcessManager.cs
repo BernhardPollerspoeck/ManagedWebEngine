@@ -322,6 +322,13 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         ];
         foreach (var message in (HostMessage[])[page.Create, .. restore, .. first])
         {
+            // A remote frame's page gets its inherited Permissions Policy with every navigation (#1425), also after a restart.
+            if (message is Navigate navigate && page.FramePolicy is { } framePolicy)
+            {
+                renderer.Outgoing.Writer.TryWrite(navigate with { FramePolicy = framePolicy });
+                continue;
+            }
+
             renderer.Outgoing.Writer.TryWrite(message);
         }
 
@@ -494,6 +501,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 OwnerFrame = changed.Frame,
                 Url = changed.Url,
                 FrameUrl = changed.Url,
+                FramePolicy = changed.FramePolicy,
                 // A masked page's remote frame is masked for all its requests, without events of its own (#1274).
                 MaskTest = page.MaskTest || page.MaskActive,
             };
@@ -506,11 +514,13 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         var previous = frame.Place;
         frame.Place = changed;
         var framePage = frame.Child;
+        // The inherited Permissions Policy (#1425) applies from the frame's next navigation on, as an iframe's allow attribute.
+        framePage.FramePolicy = changed.FramePolicy;
         SizeFrame(page, frame);
         if (!framePage.Crashed && changed.Url != previous.Url)
         {
             framePage.Url = framePage.FrameUrl = changed.Url;
-            Send(framePage, new Navigate(framePage.Create.Page, default, changed.Url));
+            Send(framePage, new Navigate(framePage.Create.Page, default, changed.Url) { FramePolicy = framePage.FramePolicy });
         }
 
         Compose(page);
@@ -606,11 +616,14 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 break;
             case LinkClicked link:
                 framePage.Url = framePage.FrameUrl = link.Url;
-                Send(framePage, new Navigate(framePage.Create.Page, default, link.Url));
+                Send(framePage, new Navigate(framePage.Create.Page, default, link.Url) { FramePolicy = framePage.FramePolicy });
                 break;
             case FormSubmitted form:
                 framePage.FrameUrl = form.Url;
-                Send(framePage, new Navigate(framePage.Create.Page, default, form.Url, form.Method, form.Body, form.ContentType));
+                Send(framePage, new Navigate(framePage.Create.Page, default, form.Url, form.Method, form.Body, form.ContentType)
+                {
+                    FramePolicy = framePage.FramePolicy,
+                });
                 break;
             case ContextMenuRequested menu:
                 // The host's context menu (#1296) at the point in the top-level page: moved by each iframe's place on the way
@@ -839,6 +852,9 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         /// messages of its renderer must name (#1392).
         /// </summary>
         public string? FrameUrl { get; set; }
+
+        /// <summary>The Permissions Policy a remote frame's page inherits from its iframe (#1425); null for a top-level page.</summary>
+        public string? FramePolicy { get; set; }
 
         public Renderer Current { get; set; } = null!;
 
