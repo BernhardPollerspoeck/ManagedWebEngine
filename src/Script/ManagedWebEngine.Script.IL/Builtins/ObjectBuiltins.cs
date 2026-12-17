@@ -320,6 +320,7 @@ internal sealed partial class Realm
             JsArray => "Array",
             JsFunction => "Function",
             JsStringObject => "String",
+            JsDate => "Date",
             { Internal: "Error" } => "Error",
             { Internal: "Arguments" } => "Arguments",
             { Internal: "Date" } => "Date",

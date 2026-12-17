@@ -56,6 +56,8 @@ internal sealed partial class Realm
         SetUpNumberAndBoolean();
         SetUpMath();
         SetUpJson();
+        SetUpDate();
+        SetUpIntl();
         SetUpErrors();
         SetUpSymbol();
         SetUpIterators();
