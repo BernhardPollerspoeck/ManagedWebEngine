@@ -3316,7 +3316,10 @@ indirect eval (global scope). Before compiling, the realm asks `IScriptHost.Chec
 Jint's `CompilationCheckingHost` does) and throws an EvalError with the host's message when it refuses. Annex B in sloppy
 code: a sloppy function with a simple parameter list gets a mapped `arguments` object (`MappedArguments`, indices alias the
 parameter slots until deleted or redefined), and a function declared in a block is also a var of the enclosing function (a
-global in a script) that gets its value when the declaration is reached (Compiler.AnnexB.cs). Not yet: eval in parameter
+global in a script) that gets its value when the declaration is reached (Compiler.AnnexB.cs). test262 (own engine) after
+#1417: **10135 of 17556** (57.7 %, +725, no test that passed before fails); `language/statements/with` 157 of 158,
+`built-ins/eval` 8 of 8, `language/eval-code` 168 of 324 (the failures are almost all generator and async function variants,
+which the skeleton does not compile yet; `annexB` is not vendored in `tests/data/test262`). Not yet: eval in parameter
 defaults gets no separate var environment, the `@@unscopables` of with objects (no symbols yet), the debugger's evaluation in
 a paused frame.
 
