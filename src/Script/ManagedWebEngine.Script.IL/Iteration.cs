@@ -189,17 +189,6 @@ internal static class Iteration
             return;
         }
 
-        if (source is string text)
-        {
-            for (var i = 0; i < text.Length; i++)
-            {
-                if (!excluded.Any(e => Equals(e, Index(i))))
-                {
-                    target.DefineOwn(Index(i), new PropertySlot(text[i].ToString(), PropertyFlags.All));
-                }
-            }
-        }
-
         var from = Operations.ToObject(source);
         foreach (var key in from.OwnPropertyKeys().ToList())
         {

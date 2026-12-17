@@ -194,6 +194,7 @@ internal static class Operations
     {
         JsObject o => o,
         null or Undefined => throw TypeError($"Cannot convert {ToString(value)} to object"),
+        string s => new JsStringObject(R.StringPrototype, s),
         _ => new JsObject(PrototypeOfPrimitive(value)) { Internal = value },
     };
 

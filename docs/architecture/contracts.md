@@ -3330,21 +3330,25 @@ value wins over errors of `return()`) and whose finally closes it on break, retu
 elements and close the iterator afterwards if it is not done. A `ScriptLimitException` marks the iterator done without running
 `return()`, so no script runs while a limit unwinds. A member target of a destructuring assignment evaluates its object and key
 before the value is fetched (the spec's order); a function, arrow or method under a computed key (a symbol gives
-`[description]`) gets its name at run time.
+`[description]`) gets its name at run time. A parameter list with defaults, patterns or a rest parameter keeps its names in
+their TDZ until each is initialized, in order (`function f(a = b, b) {}` throws a ReferenceError). A String object
+(`JsStringObject`, from ToObject or `new String`) has its characters as own enumerable read-only index properties and an own
+`length`, so object spread, `Object.keys` and `Object.getOwnPropertyNames` see them.
 
 test262: `tests/ManagedWebEngine.Conformance.Test262 --engine il` runs the same runner against the own engine with its own
 skip list (`FeatureSkipList.OwnEngine`: the contract's own limits as for Jint, and the features the skeleton does not have) and
-its own baseline `baseline-il.txt`: **12213 of 21180** passed (57.7 %; the skeleton alone: 9410 of 17556), 26396 skipped by
-feature, 121 Atomics/agent, 2.0 min on 2 cores. #1406 took Symbol, Symbol.iterator, Symbol.toPrimitive, Symbol.toStringTag,
+its own baseline `baseline-il.txt`: **12251 of 21180** passed (57.8 %; the skeleton alone: 9410 of 17556), 26396 skipped by
+feature, 121 Atomics/agent, 1.9 min on 2 cores. #1406 took Symbol, Symbol.iterator, Symbol.toPrimitive, Symbol.toStringTag,
 Symbol.hasInstance, destructuring-binding, destructuring-assignment, object-spread, object-rest, rest-parameters, for-of and
-array-grouping off the skip list (the other well-known symbols stay: species, unscopables, isConcatSpreadable, asyncIterator and
-the RegExp ones need constructs the engine does not have yet). The tests of these features and of the for-of folders: 2586 of
-3654 run pass (70.8 %); of the 1068 failures, 661 use class syntax (another ticket of the epic; without them 86.4 %), 307 need
-built-ins the engine does not have yet (Date, Promise, Map, Set, WeakMap, ArrayBuffer, DataView, RegExp, JSON, typed arrays),
-about 75 call methods of existing built-ins it lacks (String trimStart/trimEnd/replaceAll, Array find/flatMap, Object
-assign/entries/values/hasOwn, `__defineGetter__`, `__proto__`), 25 other missing syntax (eval, generators, regular expression
-literals, BigInt), and a handful are left: the mapped arguments object (for-of over aliased `arguments`), `Object.getOwnPropertyNames`
-of a primitive string, two argument-order details of `toPrecision` and `split`, and a bound function's length; `tests/run-autotest.sh --test262` runs it after the Jint run and the parser run (section "test262 (own engine)" in
+array-grouping off the skip list (the other well-known symbols stay: species, unscopables, isConcatSpreadable, asyncIterator
+and the RegExp ones need constructs the engine does not have yet). The tests of these features and of the for-of folders: 2587
+of 3654 run pass (70.8 %); of the 1067 failures, 661 use class syntax (another ticket of the epic; without them 86.4 %), 307
+need built-ins the engine does not have yet (Date, Promise, Map, Set, WeakMap, ArrayBuffer, DataView, RegExp, JSON, typed
+arrays), 70 call methods of existing built-ins it lacks (String trimStart/trimEnd/replaceAll, Array find/flatMap, Object
+assign/entries/values/hasOwn, `__defineGetter__`, `__proto__`), 25 need other missing syntax (eval, generators, regular
+expression literals, BigInt), and 4 are left: the mapped arguments object (for-of over aliased `arguments`), two argument-order
+details of `toPrecision` and `split`, and a bound function's length. `tests/run-autotest.sh --test262` runs it after the Jint
+run and the parser run (section "test262 (own engine)" in
 report.md). Jint's run, list and baseline are unchanged (`--engine jint` is the default). The most frequent failures name the
 next steps: built-ins not there yet (Date, Promise, ArrayBuffer, RegExp, JSON, Map, the Function constructor), regular
 expression literals, harness helpers calling methods the skeleton lacks, and `return` out of a `finally` block. The runner

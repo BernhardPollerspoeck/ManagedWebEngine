@@ -279,6 +279,56 @@ internal sealed class JsArray(JsObject? prototype) : JsObject(prototype)
     }
 }
 
+/// <summary>
+/// A String object (a string wrapped by ToObject or made by <c>new String</c>): its characters are own enumerable, read-only
+/// index properties and its <c>length</c> an own read-only property, as String exotic objects have them.
+/// </summary>
+internal sealed class JsStringObject : JsObject
+{
+    public JsStringObject(JsObject? prototype, string value) : base(prototype)
+    {
+        Internal = value;
+        Value = value;
+    }
+
+    public string Value { get; }
+
+    private bool IsOwnIndex(string key, out int index)
+    {
+        index = 0;
+        return IsIndex(key) && uint.TryParse(key, System.Globalization.CultureInfo.InvariantCulture, out var i) && i < Value.Length
+            && (index = (int)i) == i;
+    }
+
+    public override PropertySlot? GetOwn(string key)
+    {
+        if (key == "length")
+        {
+            return new PropertySlot((double)Value.Length, PropertyFlags.None);
+        }
+
+        return IsOwnIndex(key, out var index) ? new PropertySlot(Value[index].ToString(), PropertyFlags.Enumerable) : base.GetOwn(key);
+    }
+
+    public override IEnumerable<string> OwnKeys()
+    {
+        var indices = Enumerable.Range(0, Value.Length).Select(i => i.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        var own = base.OwnKeys().ToList();
+        return indices.Concat(own.Where(IsIndex)).Append("length").Concat(own.Where(k => !IsIndex(k)));
+    }
+
+    public override void DefineOwn(string key, PropertySlot slot)
+    {
+        // The characters and the length cannot change: [[DefineOwnProperty]] validates against GetOwn first.
+        if (key != "length" && !IsOwnIndex(key, out _))
+        {
+            base.DefineOwn(key, slot);
+        }
+    }
+
+    public override bool DeleteOwn(string key) => key != "length" && !IsOwnIndex(key, out _) && base.DeleteOwn(key);
+}
+
 /// <summary>A function object: native or compiled script code.</summary>
 internal abstract class JsFunction(JsObject? prototype) : JsObject(prototype)
 {

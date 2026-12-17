@@ -131,6 +131,11 @@ public sealed class IterationTests
             """);
         Assert.Equal("0,1,2,1,2,5 7 xy 0=h&1=i&a=1&b=3 9 2 9", output);
         Assert.Equal("TypeError", ErrorName("[...123];"));
+        // A String object has its characters as own enumerable properties, so an object spread copies them.
+        Assert.Equal("0=a&1=b 0,1,length", Run("""
+            var wrapped = { ...new String('ab') };
+            console.log(Object.keys(wrapped).map(k => k + '=' + wrapped[k]).join('&'), Object.getOwnPropertyNames('ab').join());
+            """).Split('\n')[^1]);
     }
 
     [Fact]
@@ -180,6 +185,10 @@ public sealed class IterationTests
               params(), params([3], { r: 'r' }, 1, 2), arrow({ k: 'k' }, 'l'), params.length, ((x, ...y) => 0).length);
             """);
         Assert.Equal("1 2 X dy extra X a b,c 1,2,,s,0 3,,r,s,2 kl 0 1", output);
+        // Parameters with defaults or patterns are in their temporal dead zone until their own initialization.
+        Assert.Equal("ReferenceError", ErrorName("function later(a = b, b) {} later();"));
+        Assert.Equal("ReferenceError", ErrorName("function laterPattern({ x } = y, y) {} laterPattern();"));
+        Assert.Equal("2", Run("function earlier(a, b = a + 1) { return b; } console.log(earlier(1));").Split('\n')[^1]);
         Assert.Equal("caught", Run("try { throw { code: 'caught' }; } catch ({ code }) { console.log(code); }").Split('\n')[^1]);
     }
 

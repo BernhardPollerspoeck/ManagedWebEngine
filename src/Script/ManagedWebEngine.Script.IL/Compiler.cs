@@ -136,10 +136,13 @@ internal sealed partial class Compiler
             scope.Add("%this", false, false);
         }
 
+        // A parameter list with defaults, patterns or a rest parameter initializes its names in order, each in its temporal
+        // dead zone until then (`function f(a = b, b) {}` throws a ReferenceError); a simple list needs no check.
         var parameterNames = node.Scope.ParameterNames.ToList();
+        var simpleParameters = node.Params.All(p => p is Identifier);
         foreach (var name in parameterNames)
         {
-            scope.Add(name, false, false);
+            scope.Add(name, !simpleParameters, false);
         }
 
         var usesArguments = template.Kind != FunctionKind.Arrow && node.Scope.UsesArguments && !parameterNames.Contains("arguments");

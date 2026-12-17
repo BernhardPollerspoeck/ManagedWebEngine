@@ -614,7 +614,7 @@ internal sealed partial class Realm
         p.DefineOwn("length", new PropertySlot(0.0, PropertyFlags.None));
         var ctor = Constructor("String", 1, p,
             (_, a) => a.Length == 0 ? string.Empty : a[0] is JsSymbol symbol ? symbol.ToString() : Operations.ToString(a[0]),
-            (a, nt) => new JsObject(PrototypeFrom(nt, StringPrototype)) { Internal = a.Length == 0 ? string.Empty : Operations.ToString(a[0]) });
+            (a, nt) => new JsStringObject(PrototypeFrom(nt, StringPrototype), a.Length == 0 ? string.Empty : Operations.ToString(a[0])));
         Method(ctor, "fromCharCode", 1, (_, a) => new string(a.Select(c => (char)(ToUint32(ToNumber(c)) & 0xFFFF)).ToArray()));
         object ThisStringValue(object t) => t switch
         {
