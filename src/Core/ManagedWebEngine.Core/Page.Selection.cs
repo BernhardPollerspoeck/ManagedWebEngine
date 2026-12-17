@@ -161,10 +161,13 @@ internal sealed partial class Page
 
         if (key.Key is "c" or "C")
         {
-            if (context.Selection.Range is { } range && context.Fragments is { } fragments
-                && TextSelection.TextOf(fragments, range) is { Length: > 0 } text)
+            // The copy event (#1423) first; the selection's text and HTML unless a listener canceled it.
+            if ((FocusedEditingHost ?? ClipboardTarget(context)) is { } target)
             {
-                Publish(new CopyToClipboard(_id, text));
+                CopyOrCut(target, isCut: false, () => context.Selection.Range is { } range && context.Fragments is { } fragments
+                    && TextSelection.TextOf(fragments, range) is { Length: > 0 } text
+                        ? (text, context.Document is { } document ? SelectionHtml(document) : string.Empty)
+                        : null, null);
             }
 
             return true;

@@ -95,6 +95,9 @@ internal sealed partial class DomBindings : ICustomElementReactions
     /// <summary>The realm of a document's bindings (#1325): a frame's document and window are reached through it. Null in a worker.</summary>
     public JintRealm? Realm { get; set; }
 
+    /// <summary>The network bindings, whose DataTransfer stands for a clipboard event's data (#1423).</summary>
+    public NetworkBindings? DataTransfers { get; set; }
+
     // The wrappers of nodes, events and targets whose single slot another realm's wrapper holds (#1325): a page's script reaching
     // into its same-origin frame, or a frame into its parent. Each realm keeps its own wrapper (and its expandos) this way.
     private readonly ConditionalWeakTable<object, ObjectInstance> _foreignWrappers = new();

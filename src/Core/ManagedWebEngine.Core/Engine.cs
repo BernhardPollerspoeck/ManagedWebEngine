@@ -191,6 +191,10 @@ internal sealed class Engine : IAsyncDisposable
                 page.AnswerWebAuthn(answer);
                 break;
 
+            case ClipboardReadAnswered answer when _pages.TryGetValue(answer.Page, out var page):
+                page.AnswerClipboardRead(answer);
+                break;
+
             case JavaScriptDialogClosed:
                 // An answer to a dialog that is no longer open.
                 break;
@@ -254,7 +258,7 @@ internal sealed class Engine : IAsyncDisposable
                 break;
 
             case PasteText paste when _pages.TryGetValue(paste.Page, out var page):
-                page.Paste(paste.Text);
+                page.Paste(paste.Text, paste.Html, paste.Files ?? []);
                 page.RunMicrotasks();
                 break;
 

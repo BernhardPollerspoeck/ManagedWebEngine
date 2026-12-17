@@ -208,14 +208,21 @@ internal sealed partial class Page
                 return false;
 
             case "x" or "X" when control:
-                UpdateLayoutNow();
-                if (start != end && (_focusedContext ?? _top) is { Fragments: { } fragments } context
-                    && context.Selection.Range is { } selected && TextSelection.TextOf(fragments, selected) is { Length: > 0 } cut)
+                // The cut event (#1423) at the host; the selection's text and HTML, then its deletion, unless a listener canceled it.
+                CopyOrCut(host, isCut: true, () =>
                 {
-                    Publish(new CopyToClipboard(_id, cut));
-                    RunEditing(host, "deleteByCut", null, (start, end), () => DeleteSelection(host));
-                }
-
+                    UpdateLayoutNow();
+                    return HostSelection(host) is var (from, to) && from != to && (_focusedContext ?? _top) is { Fragments: { } fragments } context
+                        && context.Selection.Range is { } selected && TextSelection.TextOf(fragments, selected) is { Length: > 0 } cut
+                        ? (cut, SelectionHtml(host.OwnerDocument!))
+                        : null;
+                }, () =>
+                {
+                    if (HostSelection(host) is { } selection && FocusedEditingHost == host)
+                    {
+                        RunEditing(host, "deleteByCut", null, selection, () => DeleteSelection(host));
+                    }
+                });
                 return true;
 
             case "v" or "V" when control:

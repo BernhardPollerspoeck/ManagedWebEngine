@@ -25,6 +25,10 @@ internal sealed partial class Page
     /// <summary>A trusted mouse press, key press or accessibility click: the page has transient activation for a while.</summary>
     internal void Activate() => _activation = Stopwatch.GetTimestamp();
 
+    /// <summary>Whether the page has transient activation now, without taking it (navigator.clipboard, #1423).</summary>
+    internal bool HasTransientActivation =>
+        _activation != long.MinValue && Stopwatch.GetElapsedTime(_activation) < ActivationDuration;
+
     /// <summary>Takes the transient activation (a popup consumes it, as in Chrome); false when there was none.</summary>
     internal bool ConsumeActivation()
     {
