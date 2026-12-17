@@ -1,0 +1,61 @@
+using static ManagedWebEngine.Script.IL.Operations;
+
+namespace ManagedWebEngine.Script.IL;
+
+/// <summary>Error and the native errors (ECMAScript 2025, 20.5), with the cause option and a Chrome-style stack.</summary>
+internal sealed partial class Realm
+{
+    /// <summary>The stack text as Chrome starts it; the engine has no call frames to list, so one anonymous frame follows.</summary>
+    private static string StackOf(string name, string message) =>
+        (message.Length == 0 ? name : name + ": " + message) + "\n    at <anonymous>";
+
+    private JsObject NewError(JsObject prototype, object message, object options)
+    {
+        var error = new JsObject(prototype) { Internal = "Error" };
+        var text = message is Undefined ? string.Empty : Operations.ToString(message);
+        if (message is not Undefined)
+        {
+            error.SetHidden("message", text);
+        }
+
+        if (options is JsObject o && HasProperty(o, "cause"))
+        {
+            error.SetHidden("cause", Get(o, "cause"));
+        }
+
+        var name = Get(error, "name") is string n ? n : "Error";
+        error.SetHidden("stack", StackOf(name, text));
+        return error;
+    }
+
+    private void SetUpErrors()
+    {
+        var p = ErrorPrototype;
+        var errorCtor = Constructor("Error", 1, p, (_, a) => NewError(ErrorPrototype, A(a, 0), A(a, 1)),
+            (a, nt) => NewError(PrototypeFrom(nt, ErrorPrototype), A(a, 0), A(a, 1)));
+        p.SetHidden("name", "Error");
+        p.SetHidden("message", string.Empty);
+        Method(p, "toString", 0, (t, _) =>
+        {
+            if (t is not JsObject o)
+            {
+                throw TypeError("Error.prototype.toString called on non-object");
+            }
+
+            var name = Get(o, "name") is Undefined ? "Error" : Operations.ToString(Get(o, "name"));
+            var message = Get(o, "message") is Undefined ? string.Empty : Operations.ToString(Get(o, "message"));
+            return name.Length == 0 ? message : message.Length == 0 ? name : name + ": " + message;
+        });
+        ErrorPrototypes["Error"] = p;
+        foreach (var name in new[] { "TypeError", "RangeError", "ReferenceError", "SyntaxError", "EvalError", "URIError" })
+        {
+            var prototype = new JsObject(p);
+            ErrorPrototypes[name] = prototype;
+            prototype.SetHidden("name", name);
+            prototype.SetHidden("message", string.Empty);
+            var ctor = Constructor(name, 1, prototype, (_, a) => NewError(prototype, A(a, 0), A(a, 1)),
+                (a, nt) => NewError(PrototypeFrom(nt, prototype), A(a, 0), A(a, 1)));
+            ctor.Prototype = errorCtor;
+        }
+    }
+}

@@ -20,8 +20,9 @@ internal sealed class FunctionTemplate
 {
     private readonly Lazy<FunctionCode> _code;
 
-    public FunctionTemplate(IFunction node, CompileScope? outer, FunctionKind kind, string name)
+    public FunctionTemplate(IFunction node, CompileScope? outer, FunctionKind kind, string name, string source)
     {
+        Source = source;
         Node = node;
         Kind = kind;
         Name = name;
@@ -30,6 +31,14 @@ internal sealed class FunctionTemplate
     }
 
     public IFunction Node { get; }
+
+    /// <summary>The text of the whole script the function was written in.</summary>
+    public string Source { get; }
+
+    /// <summary>The function's own source text, for Function.prototype.toString.</summary>
+    public string SourceText => Node is Node node && node.End.Offset <= Source.Length
+        ? Source[node.Start.Offset..node.End.Offset]
+        : $"function {Name}() {{ [native code] }}";
 
     public FunctionKind Kind { get; }
 

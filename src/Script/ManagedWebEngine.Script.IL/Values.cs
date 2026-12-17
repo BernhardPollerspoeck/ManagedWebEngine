@@ -208,6 +208,55 @@ internal sealed class JsArray(JsObject? prototype) : JsObject(prototype)
     }
 }
 
+/// <summary>A String object: its value's length and indices are read-only own properties (10.4.3).</summary>
+internal sealed class JsStringObject : JsObject
+{
+    public JsStringObject(JsObject? prototype, string value) : base(prototype)
+    {
+        Internal = value;
+        Value = value;
+    }
+
+    public string Value { get; }
+
+    public override string ClassName => "String";
+
+    public override PropertySlot? GetOwn(string key)
+    {
+        if (key == "length")
+        {
+            return new PropertySlot((double)Value.Length, PropertyFlags.None);
+        }
+
+        if (IsIndex(key) && uint.Parse(key, System.Globalization.CultureInfo.InvariantCulture) is var index && index < Value.Length)
+        {
+            return new PropertySlot(Value[(int)index].ToString(), PropertyFlags.Enumerable);
+        }
+
+        return base.GetOwn(key);
+    }
+
+    public override IEnumerable<string> OwnKeys()
+    {
+        var indices = Enumerable.Range(0, Value.Length).Select(i => i.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToList();
+        var rest = base.OwnKeys().ToList();
+        return indices.Concat(rest.Where(JsObject.IsIndex)).Append("length").Concat(rest.Where(k => !JsObject.IsIndex(k)));
+    }
+
+    public override void DefineOwn(string key, PropertySlot slot)
+    {
+        if (key == "length" || (IsIndex(key) && uint.Parse(key, System.Globalization.CultureInfo.InvariantCulture) < Value.Length))
+        {
+            return;
+        }
+
+        base.DefineOwn(key, slot);
+    }
+
+    public override bool DeleteOwn(string key) =>
+        key != "length" && !(IsIndex(key) && uint.Parse(key, System.Globalization.CultureInfo.InvariantCulture) < Value.Length) && base.DeleteOwn(key);
+}
+
 /// <summary>A function object: native or compiled script code.</summary>
 internal abstract class JsFunction(JsObject? prototype) : JsObject(prototype)
 {

@@ -36,13 +36,13 @@ public sealed class ILScriptEngine : IScriptEngine
         return result;
     }
 
-    internal FunctionCode Compile(Parser.Program program)
+    internal FunctionCode Compile(Parser.Program program, string source)
     {
         if (!_parsed.Values.Contains(program))
         {
-            return Compiler.CompileProgram(program);
+            return Compiler.CompileProgram(program, source);
         }
 
-        return _compiled.GetOrAdd(program, p => new Lazy<FunctionCode>(() => Compiler.CompileProgram(p))).Value;
+        return _compiled.GetOrAdd(program, p => new Lazy<FunctionCode>(() => Compiler.CompileProgram(p, source))).Value;
     }
 }

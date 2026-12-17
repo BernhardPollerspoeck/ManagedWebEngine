@@ -26,7 +26,7 @@ internal sealed partial class Realm : IScriptRealm
         try
         {
             ArrayPrototype = new JsArray(ObjectPrototype);
-            StringPrototype = new JsObject(ObjectPrototype) { Internal = string.Empty };
+            StringPrototype = new JsStringObject(ObjectPrototype, string.Empty);
             NumberPrototype = new JsObject(ObjectPrototype) { Internal = 0.0 };
             BooleanPrototype = new JsObject(ObjectPrototype) { Internal = false };
             ErrorPrototype = new JsObject(ObjectPrototype);
@@ -69,6 +69,7 @@ internal sealed partial class Realm : IScriptRealm
     {
         var error = new JsObject(ErrorPrototypes.GetValueOrDefault(name) ?? ErrorPrototype) { Internal = "Error" };
         error.SetHidden("message", message);
+        error.SetHidden("stack", StackOf(name, message));
         return error;
     }
 
@@ -129,7 +130,7 @@ internal sealed partial class Realm : IScriptRealm
         FunctionCode code;
         try
         {
-            code = _engine.Compile(parsed.Program!);
+            code = _engine.Compile(parsed.Program!, source.Text);
         }
         catch (NotSupportedSyntaxException notSupported)
         {
@@ -253,7 +254,7 @@ internal sealed partial class Realm : IScriptRealm
 
     private ScriptError ErrorOf(object value, string url)
     {
-        if (value is JsObject { Internal: "Error" } error)
+        if (value is JsObject { Internal: "Error" } error and not JsStringObject)
         {
             var name = SafeString(Operations.Get(error, "name"));
             var message = SafeString(Operations.Get(error, "message"));

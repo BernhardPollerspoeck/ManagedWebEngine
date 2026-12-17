@@ -66,12 +66,14 @@ internal sealed class Compiler
 {
     private readonly FunctionContext _fn;
     private CompileScope _scope;
+    private readonly string _source;
     private IReadOnlyList<string> _pendingLabels = [];
 
-    private Compiler(FunctionContext fn, CompileScope scope)
+    private Compiler(FunctionContext fn, CompileScope scope, string source)
     {
         _fn = fn;
         _scope = scope;
+        _source = source;
     }
 
     private static MethodInfo Op(string name) => typeof(Operations).GetMethod(name, BindingFlags.Public | BindingFlags.Static)
@@ -89,13 +91,13 @@ internal sealed class Compiler
     // ----- Entry points -----
 
     /// <summary>Compiles a script: the global declarations, then its statements.</summary>
-    public static FunctionCode CompileProgram(Parser.Program program)
+    public static FunctionCode CompileProgram(Parser.Program program, string source)
     {
         var fn = new FunctionContext(program.Strict);
         var global = new CompileScope(null, null);
         var scope = new CompileScope(global, fn);
         scope.Add("%this", false, false);
-        var compiler = new Compiler(fn, scope);
+        var compiler = new Compiler(fn, scope, source);
         var env = E.Variable(typeof(Env), "scriptEnv");
         scope.EnvVar = env;
         var body = new List<E>
@@ -128,7 +130,7 @@ internal sealed class Compiler
         var node = template.Node;
         var fn = new FunctionContext(node.Strict);
         var scope = new CompileScope(outer, fn);
-        var compiler = new Compiler(fn, scope);
+        var compiler = new Compiler(fn, scope, template.Source);
         var env = E.Variable(typeof(Env), "functionEnv");
         scope.EnvVar = env;
         if (template.Kind != FunctionKind.Arrow)
@@ -423,7 +425,7 @@ internal sealed class Compiler
             throw new NotSupportedSyntaxException(node.Generator ? "A generator function" : "An async function");
         }
 
-        var template = new FunctionTemplate(node, _scope, kind, node.Id?.Name ?? name);
+        var template = new FunctionTemplate(node, _scope, kind, node.Id?.Name ?? name, _source);
         return E.Call(Rt(nameof(Runtime.MakeFunction)), E.Constant(template), CurrentEnv());
     }
 
