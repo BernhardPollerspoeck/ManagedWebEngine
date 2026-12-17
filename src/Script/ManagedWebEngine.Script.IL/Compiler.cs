@@ -25,6 +25,9 @@ internal sealed class CompileScope(CompileScope? parent, FunctionContext? functi
 
     public ParameterExpression? EnvVar { get; set; }
 
+    /// <summary>The scope of a derived constructor: its this binding is in its TDZ until <c>super(...)</c>.</summary>
+    public bool DerivedThis { get; set; }
+
     public int Add(string name, bool lexical, bool isConst)
     {
         if (Names.TryGetValue(name, out var existing))
@@ -49,6 +52,8 @@ internal sealed class FunctionContext(bool strict)
 
     public ParameterExpression Arguments { get; } = E.Parameter(typeof(object[]), "arguments");
 
+    public ParameterExpression NewTarget { get; } = E.Parameter(typeof(object), "newTarget");
+
     public LabelTarget Return { get; } = E.Label(typeof(object), "return");
 
     public List<JumpEntry> Jumps { get; } = [];
@@ -65,13 +70,15 @@ internal sealed record JumpEntry(IReadOnlyList<string> Labels, LabelTarget Break
 internal sealed partial class Compiler
 {
     private readonly FunctionContext _fn;
+    private readonly string? _source;
     private CompileScope _scope;
     private IReadOnlyList<string> _pendingLabels = [];
 
-    private Compiler(FunctionContext fn, CompileScope scope)
+    private Compiler(FunctionContext fn, CompileScope scope, string? source)
     {
         _fn = fn;
         _scope = scope;
+        _source = source;
     }
 
     private static MethodInfo Op(string name) => typeof(Operations).GetMethod(name, BindingFlags.Public | BindingFlags.Static)
@@ -89,38 +96,80 @@ internal sealed partial class Compiler
     // ----- Entry points -----
 
     /// <summary>Compiles a script: the global declarations, then its statements.</summary>
-    public static FunctionCode CompileProgram(Parser.Program program)
+    public static FunctionCode CompileProgram(Parser.Program program, string? source = null, bool eval = false)
     {
         var fn = new FunctionContext(program.Strict);
         var global = new CompileScope(null, null);
         var scope = new CompileScope(global, fn);
         scope.Add("%this", false, false);
-        var compiler = new Compiler(fn, scope);
+        var compiler = new Compiler(fn, scope, source);
         var env = E.Variable(typeof(Env), "scriptEnv");
         scope.EnvVar = env;
-        var body = new List<E>
-        {
-            E.Assign(env, E.New(typeof(Env).GetConstructor([typeof(Env), typeof(int)])!, E.Constant(null, typeof(Env)), E.Constant(1))),
-            E.Assign(E.ArrayAccess(E.Field(env, SlotsField), E.Constant(0)), fn.This),
-        };
         var lexical = program.Scope.Declarations.Where(d => d.Lexical).Select(d => d.Name).ToArray();
         var constants = program.Scope.Declarations.Where(d => d.Lexical && d.Kind == DeclarationKind.Const).Select(d => d.Name).ToArray();
         var vars = program.Scope.VarNames.ToArray();
-        body.Add(E.Call(Rt(nameof(Runtime.DeclareGlobals)), E.Constant(lexical), E.Constant(constants), E.Constant(vars)));
+        // Indirect eval code (PerformEval): its let, const and class live in an environment of its own, and so do its var
+        // and function declarations when the code is strict; sloppy var and function declarations go to the global object.
+        var localVars = eval && program.Strict;
+        if (eval)
+        {
+            foreach (var name in lexical)
+            {
+                scope.Add(name, true, constants.Contains(name));
+            }
+
+            if (localVars)
+            {
+                foreach (var name in vars)
+                {
+                    scope.Add(name, false, false);
+                }
+            }
+        }
+
+        var body = new List<E>
+        {
+            E.Assign(env, E.New(typeof(Env).GetConstructor([typeof(Env), typeof(int)])!, E.Constant(null, typeof(Env)), E.Constant(scope.Names.Count))),
+            E.Assign(E.ArrayAccess(E.Field(env, SlotsField), E.Constant(0)), fn.This),
+        };
+        foreach (var (_, (index, isLexical, _)) in scope.Names.Where(n => n.Key != "%this"))
+        {
+            body.Add(E.Assign(E.ArrayAccess(E.Field(env, SlotsField), E.Constant(index)), E.Constant(isLexical ? Hole.Value : Undefined.Value, typeof(object))));
+        }
+
+        var functionNames = eval && !localVars ? program.Body.OfType<FunctionDeclaration>().Select(f => f.Id!.Name).ToArray() : [];
+        body.Add(E.Call(Rt(nameof(Runtime.DeclareGlobals)), E.Constant(eval ? [] : lexical), E.Constant(eval ? [] : constants),
+            E.Constant(localVars ? [] : vars), E.Constant(functionNames), E.Constant(eval)));
         foreach (var function in program.Body.OfType<FunctionDeclaration>())
         {
-            body.Add(E.Call(Rt(nameof(Runtime.DeclareGlobalFunction)), E.Constant(function.Id!.Name), compiler.MakeFunction(function, function.Id.Name)));
+            body.Add(localVars
+                ? compiler.Assign(scope, function.Id!.Name, compiler.MakeFunction(function, function.Id.Name))
+                : E.Call(Rt(nameof(Runtime.DeclareGlobalFunction)), E.Constant(function.Id!.Name), compiler.MakeFunction(function, function.Id.Name),
+                    E.Constant(eval)));
         }
 
+        // The completion value of eval code: the value of its last top-level expression statement (nested statements'
+        // values are not tracked yet).
+        var completion = E.Variable(typeof(object), "completion");
+        body.Add(E.Assign(completion, UndefinedConstant));
         foreach (var statement in program.Body)
         {
-            body.Add(compiler.Statement(statement));
+            body.Add(eval && statement is ExpressionStatement expression
+                ? E.Assign(completion, compiler.Expr(expression.Expression))
+                : compiler.Statement(statement));
         }
 
-        body.Add(E.Label(fn.Return, UndefinedConstant));
-        var block = E.Block(typeof(object), [env, .. fn.Locals], body);
-        return E.Lambda<FunctionCode>(block, "script", [fn.Callee, fn.This, fn.Arguments]).Compile();
+        body.Add(E.Label(fn.Return, completion));
+        var block = E.Block(typeof(object), [env, completion, .. fn.Locals], body);
+        return E.Lambda<FunctionCode>(block, "script", [fn.Callee, fn.This, fn.Arguments, fn.NewTarget]).Compile();
     }
+
+    /// <summary>
+    /// The function the Function constructor makes: <paramref name="node"/> parsed from <paramref name="source"/>, closing
+    /// over the global scope only.
+    /// </summary>
+    public static FunctionTemplate DynamicFunction(FunctionExpression node, string source) =>
+        new(node, new CompileScope(null, null), FunctionKind.Normal, "anonymous", source);
 
     /// <summary>Compiles a function's body (lazily, on its first call).</summary>
     public static FunctionCode CompileFunction(FunctionTemplate template, CompileScope? outer)
@@ -128,12 +177,16 @@ internal sealed partial class Compiler
         var node = template.Node;
         var fn = new FunctionContext(node.Strict);
         var scope = new CompileScope(outer, fn);
-        var compiler = new Compiler(fn, scope);
+        var compiler = new Compiler(fn, scope, template.Source);
         var env = E.Variable(typeof(Env), "functionEnv");
         scope.EnvVar = env;
         if (template.Kind != FunctionKind.Arrow)
         {
+            // The function's own this, the function itself ([[HomeObject]] for super, the class for super(...)) and new.target.
             scope.Add("%this", false, false);
+            scope.Add("%callee", false, false);
+            scope.Add("%newtarget", false, false);
+            scope.DerivedThis = template.Kind == FunctionKind.DerivedConstructor;
         }
 
         // A parameter list with defaults, patterns or a rest parameter initializes its names in order, each in its temporal
@@ -197,6 +250,8 @@ internal sealed partial class Compiler
         if (scope.Names.TryGetValue("%this", out var thisSlot))
         {
             body.Add(E.Assign(E.ArrayAccess(slots, E.Constant(thisSlot.Index)), fn.This));
+            body.Add(E.Assign(E.ArrayAccess(slots, E.Constant(scope.Names["%callee"].Index)), E.Convert(fn.Callee, typeof(object))));
+            body.Add(E.Assign(E.ArrayAccess(slots, E.Constant(scope.Names["%newtarget"].Index)), fn.NewTarget));
         }
 
         if (node.Id is { } selfName && node is FunctionExpression && scope.Names.TryGetValue(selfName.Name, out var self) && self.Const)
@@ -222,7 +277,14 @@ internal sealed partial class Compiler
         body.AddRange(bodyStatements);
         body.Add(E.Label(fn.Return, UndefinedConstant));
         var block = E.Block(typeof(object), [env, .. fn.Locals], body);
-        return E.Lambda<FunctionCode>(block, template.Name.Length > 0 ? template.Name : "anonymous", [fn.Callee, fn.This, fn.Arguments]).Compile();
+        if (template.Kind == FunctionKind.DerivedConstructor)
+        {
+            // A derived constructor returns an object it returns, else its this binding, which super(...) must have bound.
+            block = E.Block(typeof(object), [env, .. fn.Locals], E.Call(typeof(ClassRuntime).GetMethod(nameof(ClassRuntime.DerivedResult))!,
+                E.Block(typeof(object), body), E.ArrayAccess(slots, E.Constant(thisSlot.Index))));
+        }
+
+        return E.Lambda<FunctionCode>(block, template.Name.Length > 0 ? template.Name : "anonymous", [fn.Callee, fn.This, fn.Arguments, fn.NewTarget]).Compile();
     }
 
     // ----- Scopes and variables -----
@@ -405,7 +467,7 @@ internal sealed partial class Compiler
             throw new NotSupportedSyntaxException(node.Generator ? "A generator function" : "An async function");
         }
 
-        var template = new FunctionTemplate(node, _scope, kind, node.Id?.Name ?? name);
+        var template = new FunctionTemplate(node, _scope, kind, node.Id?.Name ?? name, _source);
         return E.Call(Rt(nameof(Runtime.MakeFunction)), E.Constant(template), CurrentEnv());
     }
 
@@ -456,8 +518,9 @@ internal sealed partial class Compiler
                 return ForOf(loop, labels);
             case WithStatement:
                 throw new NotSupportedSyntaxException("The with statement");
-            case ClassDeclaration:
-                throw new NotSupportedSyntaxException("A class");
+            case ClassDeclaration declaration:
+                return E.Block(typeof(void), WriteName(declaration.Id!.Name,
+                    Class(declaration.Id, declaration.SuperClass, declaration.Body, declaration.Id.Name, declaration), initialize: true));
             default:
                 throw new NotSupportedSyntaxException(statement.GetType().Name);
         }
@@ -806,7 +869,8 @@ internal sealed partial class Compiler
     {
         FunctionExpression { Id: null } function => MakeFunction(function, name),
         ArrowFunctionExpression arrow => MakeFunction(arrow, name),
-        ParenthesizedExpression { Expression: FunctionExpression { Id: null } or ArrowFunctionExpression } p => NamedValue(p.Expression, name),
+        ClassExpression { Id: null } classExpression => Class(null, classExpression.SuperClass, classExpression.Body, name, classExpression),
+        ParenthesizedExpression { Expression: FunctionExpression { Id: null } or ArrowFunctionExpression or ClassExpression { Id: null } } p => NamedValue(p.Expression, name),
         _ => Expr(value),
     };
 
@@ -833,7 +897,7 @@ internal sealed partial class Compiler
             case Identifier id:
                 return ReadName(id.Name);
             case ThisExpression:
-                return Resolve("%this") is { } thisSlot ? thisSlot.Slot : _fn.This;
+                return ThisValue();
             case ParenthesizedExpression p:
                 return Expr(p.Expression);
             case SequenceExpression sequence:
@@ -842,6 +906,8 @@ internal sealed partial class Compiler
                 return E.Condition(Test(conditional.Test), Expr(conditional.Consequent), Expr(conditional.Alternate), typeof(object));
             case LogicalExpression logical:
                 return Logical(logical.Operator, Expr(logical.Left), () => Expr(logical.Right));
+            case BinaryExpression { Operator: "in", Left: PrivateIdentifier privateName } privateIn:
+                return E.Call(Cr(nameof(ClassRuntime.PrivateIn)), PrivateRef(privateName), Expr(privateIn.Right));
             case BinaryExpression binary:
                 return Binary(binary.Operator, Expr(binary.Left), Expr(binary.Right));
             case UnaryExpression unary:
@@ -852,6 +918,8 @@ internal sealed partial class Compiler
                 return Assignment(assignment);
             case MemberExpression member:
                 return Member(member);
+            case CallExpression { Callee: Super } superCall:
+                return SuperCall(superCall);
             case CallExpression call:
                 return Call(call);
             case NewExpression newExpression:
@@ -886,8 +954,8 @@ internal sealed partial class Compiler
                     return E.Call(Rt(nameof(Runtime.Concat)), E.NewArrayInit(typeof(object), parts.Select(Box)));
                 }
 
-            case ClassExpression:
-                throw new NotSupportedSyntaxException("A class");
+            case ClassExpression classExpression:
+                return Class(classExpression.Id, classExpression.SuperClass, classExpression.Body, classExpression.Id?.Name ?? string.Empty, classExpression);
             case ChainExpression:
                 throw new NotSupportedSyntaxException("Optional chaining");
             case TaggedTemplateExpression:
@@ -896,6 +964,8 @@ internal sealed partial class Compiler
                 throw new NotSupportedSyntaxException("yield");
             case AwaitExpression:
                 throw new NotSupportedSyntaxException("await");
+            case MetaProperty { Meta.Name: "new", Property.Name: "target" }:
+                return Resolve("%newtarget") is { } newTarget ? newTarget.Slot : UndefinedConstant;
             case MetaProperty meta:
                 throw new NotSupportedSyntaxException($"{meta.Meta.Name}.{meta.Property.Name}");
             case ImportExpression:
@@ -913,7 +983,9 @@ internal sealed partial class Compiler
     {
         Identifier id => id.Name,
         MemberExpression { Computed: false, Property: Identifier p } m => Describe(m.Object) + "." + p.Name,
+        MemberExpression { Property: PrivateIdentifier p } m => Describe(m.Object) + ".#" + p.Name,
         MemberExpression m => Describe(m.Object) + "[...]",
+        Super => "super",
         ThisExpression => "this",
         ParenthesizedExpression p => Describe(p.Expression),
         _ => "expression",
@@ -934,6 +1006,12 @@ internal sealed partial class Compiler
             throw new NotSupportedSyntaxException("Optional chaining");
         }
 
+        if (member.Object is Super || member.Property is PrivateIdentifier)
+        {
+            var (obj, key, kind) = Access(member);
+            return GetAccess(kind, obj, key);
+        }
+
         return !member.Computed && member.Property is Identifier id
             ? E.Call(Op(nameof(Operations.Get)), Expr(member.Object), E.Constant(id.Name))
             : E.Call(Op(nameof(Operations.GetIndexed)), Expr(member.Object), Key(member));
@@ -951,7 +1029,17 @@ internal sealed partial class Compiler
         {
             if (member.Object is Super)
             {
-                throw new NotSupportedSyntaxException("super");
+                var (thisValue, superKey, _) = Access(member);
+                return E.Call(Cr(nameof(ClassRuntime.SuperCallMember)), CalleeRef(), thisValue, superKey, Arguments(call.Arguments), E.Constant(Describe(member.Property)));
+            }
+
+            if (member.Property is PrivateIdentifier)
+            {
+                var (obj, key, _) = Access(member);
+                var target = E.Variable(typeof(object), "target");
+                return E.Block(typeof(object), [target], E.Assign(target, obj),
+                    E.Call(Op(nameof(Operations.Call)), E.Call(Cr(nameof(ClassRuntime.PrivateGet)), target, key), target, Arguments(call.Arguments),
+                        E.Constant(Describe(member))));
             }
 
             return E.Call(Op(nameof(Operations.CallMember)), Expr(member.Object), Key(member), Arguments(call.Arguments), E.Constant(Describe(member)));
@@ -999,7 +1087,8 @@ internal sealed partial class Compiler
             {
                 case PropertyKind.Get or PropertyKind.Set:
                     {
-                        var function = MakeFunction((IFunction)property.Value, (property.Kind == PropertyKind.Get ? "get " : "set ") + staticName, FunctionKind.Method);
+                        var function = E.Call(Cr(nameof(ClassRuntime.WithHome)), WithSource(
+                            MakeFunction((IFunction)property.Value, (property.Kind == PropertyKind.Get ? "get " : "set ") + staticName, FunctionKind.Method), property), target);
                         list.Add(E.Call(Rt(nameof(Runtime.DefineAccessor)), target, key, Named(function, property.Kind == PropertyKind.Get ? "get" : "set"),
                             E.Constant(property.Kind == PropertyKind.Get)));
                         break;
@@ -1011,7 +1100,7 @@ internal sealed partial class Compiler
                 default:
                     {
                         var value = property.Method
-                            ? Named(MakeFunction((IFunction)property.Value, staticName, FunctionKind.Method), string.Empty)
+                            ? Named(E.Call(Cr(nameof(ClassRuntime.WithHome)), WithSource(MakeFunction((IFunction)property.Value, staticName, FunctionKind.Method), property), target), string.Empty)
                             : property.Computed
                                 ? IsAnonymousFunction(property.Value) ? Named(Expr(property.Value), string.Empty) : Expr(property.Value)
                                 : NamedValue(property.Value, staticName);
@@ -1070,6 +1159,8 @@ internal sealed partial class Compiler
             case "delete":
                 return unary.Argument switch
                 {
+                    MemberExpression { Object: Super } => E.Block(typeof(object), ThisValue(),
+                        E.Throw(E.Call(Op(nameof(Operations.ReferenceError)), E.Constant("Unsupported reference to 'super'"))), UndefinedConstant),
                     MemberExpression member => Box(E.Call(Op(nameof(Operations.Delete)), Expr(member.Object), Key(member), E.Constant(_fn.Strict))),
                     Identifier id when Resolve(id.Name) is null => Box(E.Call(Rt(nameof(Runtime.DeleteGlobal)), E.Constant(id.Name))),
                     Identifier => E.Constant(false, typeof(object)),
@@ -1108,12 +1199,13 @@ internal sealed partial class Compiler
                 {
                     var obj = E.Variable(typeof(object), "target");
                     var key = E.Variable(typeof(object), "key");
+                    var (objValue, keyValue, kind) = Access(member);
                     return E.Block(typeof(object), [obj, key, old, updated],
-                        E.Assign(obj, Expr(member.Object)),
-                        E.Assign(key, Key(member)),
-                        E.Assign(old, E.Call(Op(nameof(Operations.GetIndexed)), obj, key)),
+                        E.Assign(obj, objValue),
+                        E.Assign(key, keyValue),
+                        E.Assign(old, GetAccess(kind, obj, key)),
                         E.Assign(updated, compute(old)),
-                        E.Call(Op(nameof(Operations.SetIndexed)), obj, key, updated, E.Constant(_fn.Strict)),
+                        SetAccess(kind, obj, key, updated),
                         result(old, updated));
                 }
 
@@ -1137,8 +1229,9 @@ internal sealed partial class Compiler
     {
         var obj = E.Variable(typeof(object), "target");
         var key = E.Variable(typeof(object), "key");
-        return E.Block(typeof(object), [obj, key], E.Assign(obj, Expr(member.Object)), E.Assign(key, Key(member)),
-            E.Call(Op(nameof(Operations.SetIndexed)), obj, key, value(obj), E.Constant(_fn.Strict)));
+        var (objValue, keyValue, kind) = Access(member);
+        return E.Block(typeof(object), [obj, key], E.Assign(obj, objValue), E.Assign(key, keyValue),
+            SetAccess(kind, obj, key, value(obj)));
     }
 
     private E Assignment(AssignmentExpression assignment)
@@ -1185,8 +1278,8 @@ internal sealed partial class Compiler
     {
         var obj = E.Variable(typeof(object), "target");
         var key = E.Variable(typeof(object), "key");
-        return E.Block(typeof(object), [obj, key], E.Assign(obj, Expr(member.Object)), E.Assign(key, Key(member)),
-            Logical(op, E.Call(Op(nameof(Operations.GetIndexed)), obj, key),
-                () => E.Call(Op(nameof(Operations.SetIndexed)), obj, key, Expr(right), E.Constant(_fn.Strict))));
+        var (objValue, keyValue, kind) = Access(member);
+        return E.Block(typeof(object), [obj, key], E.Assign(obj, objValue), E.Assign(key, keyValue),
+            Logical(op, GetAccess(kind, obj, key), () => SetAccess(kind, obj, key, Expr(right))));
     }
 }

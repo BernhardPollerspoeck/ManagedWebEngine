@@ -15,6 +15,8 @@ internal static class Operations
 
     public static JsThrow ReferenceError(string message) => new(R.MakeError("ReferenceError", message));
 
+    public static JsThrow SyntaxError(string message) => new(R.MakeError("SyntaxError", message));
+
     // ----- Conversions -----
 
     public static bool ToBoolean(object value) => value switch

@@ -186,15 +186,6 @@ internal sealed partial class Compiler
         return E.Block(typeof(void), variables, list);
     }
 
-    /// <summary>The key of a non-computed property name.</summary>
-    private static string StaticKey(JsExpression key) => key switch
-    {
-        Identifier id => id.Name,
-        Literal { Value: string s } => s,
-        Literal { Value: double d } => Operations.NumberToString(d),
-        _ => throw new NotSupportedSyntaxException("This property key"),
-    };
-
     /// <summary>A destructuring assignment expression: its value is the right-hand side.</summary>
     private E DestructuringAssignment(JsExpression pattern, JsExpression right)
     {

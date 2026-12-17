@@ -3299,7 +3299,7 @@ tickets of the epic build on; "now" is what the skeleton does, "later" what is d
 | limits | `ScriptLimits.Timeout` and `MaxStatements`: the compiled code calls `Runtime.Tick` on every loop back-edge and every call (a counter; the clock is read every 256 ticks), the realm throws `ScriptLimitException`, reported as `ScriptErrorKind.Limit`; `ScriptRealmOptions.Cancellation` is checked there too. `MaxRecursionDepth`: a depth counter per realm on every script function call, plus `RuntimeHelpers.TryEnsureSufficientExecutionStack`, both throw a catchable `RangeError` "Maximum call stack size exceeded"; the realm resets the depth after every evaluation, so it stays usable. `MaxMemoryBytes`: not enforced by the skeleton (decided: a later ticket counts the allocations of strings, arrays and objects per realm, an allocation budget checked at the same back-edges; the GC heap itself cannot be limited per realm). |
 | debugger | Later, the F12 Sources tab's `IScriptDebugger` (Jint's today, contracts.md 9.55) gets the same contract: the parser's exact positions give the **sequence points** (one per statement start); the compiler emits a debug check at each when the realm has a debugger (`ScriptRealmOptions.Debugger`): a call to a hook with the statement's id, which compares with the breakpoint table and the stepping mode (in, over, out by call depth) and blocks the engine thread in `IScriptDebugHost` as Jint does; scopes for the Variables pane come from the `Env` chain and the `CompileScope` names kept with each template. Code compiled without a debugger has no checks; setting the first breakpoint recompiles lazily (templates drop their code). |
 | DOM and Web API bindings | Later (epic "Own JavaScript engine: DOM and Web API bindings"): the Jint bindings in `Script.Jint/Bindings` are Jint-specific (Jint's `ObjectInstance`, `ClrFunction`, `PropertyDescriptor`). The new engine gets its own binding layer: host objects as `JsObject` subclasses wrapping the DOM node (one wrapper per node per realm, kept in a weak table), WebIDL operations and attributes as native functions and accessors on prototype objects built once per realm from a table of the interface, the conversions of WebIDL (DOMString, unsigned long, callback functions as `ScriptCallback`) in one place. The binding logic that is not Jint-specific (what an operation does with `IScriptHost`) moves into engine-neutral classes both engines call, so the two can run side by side until the switch. Until then a realm with `ScriptRealmOptions.Document` gets no DOM: `document` is not defined. |
-| contract members the skeleton cannot do | `EvaluateModule` returns the SyntaxError "Modules are not supported yet by the own engine (Script.IL)"; `EvaluateValue` and `CallFunction` return a `ScriptEvaluation` with an error "... is not supported yet"; `GetProperties` returns null; `Serialize`/`Deserialize` throw the `DataCloneError` the contract names for what cannot be cloned; `Debugger` is null. Syntax the compiler does not have (classes, generators, async functions, `for await`, optional chaining, tagged templates, regular expression literals, BigInt literals, `with`, `eval`, `super`, `new.target`, `import()`) fails with `ScriptErrorKind.Syntax`, name SyntaxError, "<construct> is not supported yet" (inside a function: when the function is first called). |
+| contract members the skeleton cannot do | `EvaluateModule` returns the SyntaxError "Modules are not supported yet by the own engine (Script.IL)"; `EvaluateValue` and `CallFunction` return a `ScriptEvaluation` with an error "... is not supported yet"; `GetProperties` returns null; `Serialize`/`Deserialize` throw the `DataCloneError` the contract names for what cannot be cloned; `Debugger` is null. Syntax the compiler does not have (generators, async functions, generator and async methods of classes, `for await`, optional chaining, tagged templates, regular expression literals, BigInt literals, `with`, `eval`, `import()`) fails with `ScriptErrorKind.Syntax`, name SyntaxError, "<construct> is not supported yet" (inside a function: when the function is first called). |
 
 What the skeleton runs (`tests/ManagedWebEngine.Script.IL.Tests`, `LanguageTests` and `LimitTests`): numbers, strings,
 booleans, undefined, null; var/let/const with TDZ; function declarations and expressions, closures, `this`, `arguments`,
@@ -3339,8 +3339,9 @@ their TDZ until each is initialized, in order (`function f(a = b, b) {}` throws 
 
 test262: `tests/ManagedWebEngine.Conformance.Test262 --engine il` runs the same runner against the own engine with its own
 skip list (`FeatureSkipList.OwnEngine`: the contract's own limits as for Jint, and the features the skeleton does not have) and
-its own baseline `baseline-il.txt`: **12251 of 21180** passed (57.8 %; the skeleton alone: 9410 of 17556), 26396 skipped by
-feature, 121 Atomics/agent, 1.9 min on 2 cores. #1406 took Symbol, Symbol.iterator, Symbol.toPrimitive, Symbol.toStringTag,
+its own baseline `baseline-il.txt`: **12276 of 20094** passed (61.1 %, 27482 skipped by feature, 121 Atomics/agent, 2.4 min on
+2 cores, measured by #1407 alone with classes, the Function constructor and indirect eval; #1406 alone: 12251 of 21180, 57.8 %,
+26396 skipped by feature, 1.9 min; the skeleton alone: 9410 of 17556). #1406 took Symbol, Symbol.iterator, Symbol.toPrimitive, Symbol.toStringTag,
 Symbol.hasInstance, destructuring-binding, destructuring-assignment, object-spread, object-rest, rest-parameters, for-of and
 array-grouping off the skip list (the other well-known symbols stay: species, unscopables, isConcatSpreadable, asyncIterator
 and the RegExp ones need constructs the engine does not have yet). The tests of these features and of the for-of folders: 2587
@@ -3352,7 +3353,7 @@ expression literals, BigInt), and 4 are left: the mapped arguments object (for-o
 details of `toPrecision` and `split`, and a bound function's length. `tests/run-autotest.sh --test262` runs it after the Jint
 run and the parser run (section "test262 (own engine)" in
 report.md). Jint's run, list and baseline are unchanged (`--engine jint` is the default). The most frequent failures name the
-next steps: built-ins not there yet (Date, Promise, ArrayBuffer, RegExp, JSON, Map, the Function constructor), regular
+next steps: built-ins not there yet (Date, Promise, ArrayBuffer, RegExp, JSON, Map), regular
 expression literals, harness helpers calling methods the skeleton lacks, and `return` out of a `finally` block. The runner
 names a test that runs longer than a minute on stderr (the first full run found a prototype cycle that made a lookup loop
 forever; `Object.setPrototypeOf` now refuses cycles).
@@ -3360,6 +3361,30 @@ forever; `Object.setPrototypeOf` now refuses cycles).
 The acceptance criterion of #1406, at least 85 % of the tests of its features and of the for-of folders pass, is measured
 without the tests that need class syntax, as the ticket owner decided (classes are another ticket of the epic): 2587 of 2993
 pass (86.4 %).
+
+Classes (#1407, `Compiler.Classes.cs`, `ClassRuntime.cs`, `ClassTests`): declarations and expressions, constructors, methods,
+getters and setters, static members, computed keys, public and private instance and static fields, private methods and
+accessors, `#x in obj`, static blocks, `extends` (also `null` and the built-in constructors, which take their prototype from
+new.target, so `class X extends Array` keeps a tracking `length`, `extends Error` an `[[ErrorData]]` and `extends Function`
+makes functions), `super(...)`, `super.x` (also in object literal methods through their [[HomeObject]]), `new.target`, the
+class TDZ, the this TDZ of derived constructors and `Function.prototype.toString` with the source text of classes, methods
+(without `static`) and functions. A class body is a scope of its own: the inner class binding and one slot per private name,
+which holds a fresh Private Name each time the class is evaluated; private elements live in a dictionary per object
+([[PrivateElements]]), brand checks throw Chrome's TypeErrors ("Cannot read private member #x from an object whose class did
+not declare it"). Every non-arrow function keeps itself and new.target in two slots of its scope, so arrows find
+[[HomeObject]], the class for `super(...)` and new.target lexically. Error objects have V8's own `stack`, made when it is first
+read (so a subclass can set `name` after `super(...)`): the name and message, then one `at <anonymous>` line, as there are no
+stack frames yet. For the class tests that build code from strings, the ticket also brings the Function constructor
+(`Realm.Function.cs`; compiled at once, so syntax the engine lacks is its SyntaxError) and the global `eval` called indirectly
+(PerformEval with direct false: global var and function declarations, deletable and checked first; let, const and class in
+their own scope; strict eval code entirely in its own scope; the completion value of the last top-level expression
+statement); both ask `IScriptHost.CheckStringCompilation()` first and throw its EvalError when the host refuses. A direct `eval(...)` still fails with "eval is not supported yet". Not yet: generator and async methods (they fail
+with "... is not supported yet"), decorators. test262 of the class features (`class`, `class-fields-*`,
+`class-methods-private`, `class-static-*`, `super`, `new.target`): **2195 of 2538** run pass (86.5 %), 3158 more are skipped
+for features on the list (generators, async iteration, destructuring, Symbol.iterator). The 343 failures, grouped: direct
+`eval` 141, generator methods 96, async methods 46, Symbol 14, Promise 11, destructuring 7, Proxy 6, spread 4, Reflect 4,
+`__lookupGetter__`/`__lookupSetter__` 4, Unicode 17 identifiers of the parser 4, modules 2, regular expression literals 2,
+tagged templates 1, `for-of` 1: none of them a class construct of this ticket.
 
 Benchmark (`JavaScriptBenchmarks` in `tests/ManagedWebEngine.Benchmarks`, `tests/run-benchmarks.sh artifacts/benchmarks --filter
 '*JavaScriptBenchmarks*'`): the same scripts on Jint and on Script.IL, each workload a function called through

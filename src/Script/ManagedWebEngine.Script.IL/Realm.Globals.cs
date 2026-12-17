@@ -49,6 +49,7 @@ internal sealed partial class Realm
         Method(g, "isFinite", 1, (_, a) => double.IsFinite(ToNumber(A(a, 0))));
         Method(g, "parseFloat", 1, (_, a) => ParseFloat(Operations.ToString(A(a, 0))));
         Method(g, "parseInt", 2, (_, a) => ParseInt(Operations.ToString(A(a, 0)), A(a, 1)));
+        Method(g, "eval", 1, (_, a) => IndirectEval(A(a, 0)));
         SetUpObject();
         SetUpFunction();
         SetUpArray();
@@ -392,13 +393,13 @@ internal sealed partial class Realm
         var f = FunctionPrototype;
         f.DefineOwn("length", new PropertySlot(0.0, PropertyFlags.Configurable));
         f.DefineOwn("name", new PropertySlot(string.Empty, PropertyFlags.Configurable));
-        Constructor("Function", 1, f,
-            (_, _) => throw new JsThrow(MakeError("SyntaxError", "The Function constructor is not supported yet")),
-            (_, _) => throw new JsThrow(MakeError("SyntaxError", "The Function constructor is not supported yet")));
+        Constructor("Function", 1, f, (_, a) => CreateDynamicFunction(a, null), CreateDynamicFunction);
         Method(f, "call", 1, (t, a) => t is JsFunction fn ? fn.Call(A(a, 0), a.Length > 1 ? a[1..] : []) : throw TypeError("Function.prototype.call called on non-function"));
         Method(f, "apply", 2, (t, a) => t is JsFunction fn ? fn.Call(A(a, 0), ListFromArrayLike(A(a, 1))) : throw TypeError("Function.prototype.apply was called on non-function"));
         Method(f, "bind", 1, (t, a) => t is JsFunction fn ? new BoundFunction(fn, A(a, 0), a.Length > 1 ? a[1..] : []) : throw TypeError("Bind must be called on a function"));
-        Method(f, "toString", 0, (t, _) => t is JsFunction fn
+        Method(f, "toString", 0, (t, _) => t is ScriptFunctionObject { SourceText: { } text }
+            ? text
+            : t is JsFunction fn
             ? $"function {(Get(fn, "name") as string) ?? string.Empty}() {{ [native code] }}"
             : throw TypeError("Function.prototype.toString requires that 'this' be a Function"));
     }
@@ -784,7 +785,7 @@ internal sealed partial class Realm
         var p = ErrorPrototype;
         JsObject MakeErrorObject(JsObject prototype, object message)
         {
-            var error = new JsObject(prototype) { Internal = "Error" };
+            var error = new JsError(prototype);
             if (message is not Undefined)
             {
                 error.SetHidden("message", Operations.ToString(message));

@@ -67,7 +67,7 @@ internal sealed partial class Realm : IScriptRealm
 
     public JsObject MakeError(string name, string message)
     {
-        var error = new JsObject(ErrorPrototypes.GetValueOrDefault(name) ?? ErrorPrototype) { Internal = "Error" };
+        var error = new JsError(ErrorPrototypes.GetValueOrDefault(name) ?? ErrorPrototype);
         error.SetHidden("message", message);
         return error;
     }
@@ -129,7 +129,7 @@ internal sealed partial class Realm : IScriptRealm
         FunctionCode code;
         try
         {
-            code = _engine.Compile(parsed.Program!);
+            code = _engine.Compile(parsed.Program!, source.Text);
         }
         catch (NotSupportedSyntaxException notSupported)
         {
@@ -140,7 +140,7 @@ internal sealed partial class Realm : IScriptRealm
             return new ScriptResult(new ScriptError(ScriptErrorKind.Syntax, "SyntaxError: This control flow is not supported yet (" + compileError.Message + ")", null, source.Url, 0, 0) { Name = "SyntaxError" });
         }
 
-        return Run(source.Url, () => code(null, GlobalObject, []));
+        return Run(source.Url, () => code(null, GlobalObject, [], Undefined.Value));
     }
 
     public ScriptResult EvaluateModule(ScriptSource source, bool inline = false) =>
