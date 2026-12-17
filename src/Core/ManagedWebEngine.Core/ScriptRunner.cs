@@ -326,10 +326,25 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
         var fragment = context.NodeDocument.CreateDocumentFragment();
         foreach (var node in nodes)
         {
+            // Scripts of markup a script parsed (innerHTML, insertAdjacentHTML, ...) never run (HTML "already started").
+            MarkScriptsStarted(node);
             fragment.AppendChild(node);
         }
 
         return fragment;
+    }
+
+    private static void MarkScriptsStarted(Node node)
+    {
+        if (node is Element { LocalName: "script" } script)
+        {
+            script.ScriptStarted = true;
+        }
+
+        for (var child = node.FirstChild; child is not null; child = child.NextSibling)
+        {
+            MarkScriptsStarted(child);
+        }
     }
 
     string IScriptHost.SerializeNode(Node node, bool includeNode) =>
@@ -338,7 +353,10 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
     Document IScriptHost.ParseHtmlUnsafe(string html)
     {
         ManagedWebEngine.Primitives.Url.TryParse("about:blank", null, out var blank);
-        return _htmlParser.ParseDocument(System.Text.Encoding.UTF8.GetBytes(html), new HtmlParseOptions(blank!) { TransportEncoding = "utf-8" }).Document;
+        // Its scripts never run, also once moved into a shown document (HTML: scripting is disabled for this parse).
+        var document = _htmlParser.ParseDocument(System.Text.Encoding.UTF8.GetBytes(html), new HtmlParseOptions(blank!) { TransportEncoding = "utf-8" }).Document;
+        MarkScriptsStarted(document);
+        return document;
     }
 
     string IScriptHost.GetHtml(Node node, bool serializableShadowRoots, IReadOnlyCollection<ShadowRoot> shadowRoots) =>

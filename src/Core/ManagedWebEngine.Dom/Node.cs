@@ -296,6 +296,8 @@ public abstract partial class Node : EventTarget
             {
                 var clone = document.CreateElementCore(element.NamespaceUri, element.Prefix, element.LocalName);
                 clone.IsValue = element.IsValue;
+                // HTML "cloning steps" of a script element: the clone keeps the "already started" flag.
+                clone.ScriptStarted = element.ScriptStarted;
                 foreach (var attribute in element.Attributes)
                 {
                     clone.AppendAttribute(attribute);
@@ -738,6 +740,11 @@ public abstract partial class Node : EventTarget
             if (_document.FrameInserted is { } frameInserted && InDocumentTree)
             {
                 frameInserted(node);
+            }
+
+            if (_document.ScriptInserted is { } scriptInserted && InDocumentTree)
+            {
+                scriptInserted(node);
             }
         }
 
