@@ -764,7 +764,8 @@ internal sealed partial class Page : IFrameLookup, IDisposable
                 media.SetVolume(MediaControlsLayout.Fraction(partRect, local));
                 media.SetMuted(false);
                 break;
-            case MediaControlPart.Fullscreen:
+            // Permissions Policy (#1425): entering fullscreen needs "fullscreen" in the media element's document; leaving never does.
+            case MediaControlPart.Fullscreen when media.Fullscreen || BrowsingContext.FeatureEnabled(element.NodeDocument, "fullscreen"):
                 media.Fullscreen = !media.Fullscreen;
                 Publish(new MediaFullscreenRequested(_id, media.Fullscreen));
                 break;

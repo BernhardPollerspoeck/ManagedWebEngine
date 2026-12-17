@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Jint;
 using Jint.Native;
 using Jint.Native.Object;
@@ -6,7 +7,19 @@ using ManagedWebEngine.Dom;
 
 namespace ManagedWebEngine.Script.Jint.Bindings;
 
-/// <summary>Document, HTMLDocument, DocumentType and DocumentFragment.</summary>
+/// <summary>The FeaturePolicy object of a document (#1425).</summary>
+internal sealed class FeaturePolicyWrapper : ObjectInstance
+{
+    public FeaturePolicyWrapper(DomBindings bindings, Document target, ObjectInstance prototype) : base(bindings.Engine)
+    {
+        Target = target;
+        Prototype = prototype;
+    }
+
+    public Document Target { get; }
+}
+
+/// <summary>Document, HTMLDocument, DocumentType and DocumentFragment, and FeaturePolicy.</summary>
 internal sealed partial class DomBindings
 {
     /// <summary>
@@ -98,6 +111,20 @@ internal sealed partial class DomBindings
         Accessor(document, "defaultView", t => This<Document>(t) is var own && own == Document ? Engine.Global
             : Realm is { } realm && JintRealm.RealmOf(own) is { } owner ? realm.WindowOf(owner) : JsValue.Null);
 
+        // document.featurePolicy (#1425, Chrome's FeaturePolicy): the Permissions Policy of the document's own realm.
+        var featurePolicy = Interface("FeaturePolicy", null);
+        Method(featurePolicy, "allowsFeature", 1, (t, args) => FeaturePolicyHost(t).AllowsFeature(Text(args, 0, "allowsFeature"),
+            args.Length > 1 && !args[1].IsUndefined() ? TypeConverter.ToString(args[1]) : null));
+        Method(featurePolicy, "features", 0, (t, _) => StringArray(FeaturePolicyHost(t).PolicyFeatures ?? []));
+        Method(featurePolicy, "allowedFeatures", 0, (t, _) =>
+        {
+            var host = FeaturePolicyHost(t);
+            return StringArray([.. (host.PolicyFeatures ?? []).Where(feature => host.AllowsFeature(feature, null))]);
+        });
+        Accessor(document, "featurePolicy", t => This<Document>(t) is var own && HostOf(own).PolicyFeatures is not null
+            ? _featurePolicies.GetValue(own, owner => new FeaturePolicyWrapper(this, owner, featurePolicy))
+            : JsValue.Null);
+
         Method(document, "createElement", 1, (t, args) =>
             CreateElement(This<Document>(t).CreateElement(Text(args, 0, "createElement")), IsOption(args, 1)));
         Method(document, "createElementNS", 2, (t, args) =>
@@ -150,6 +177,14 @@ internal sealed partial class DomBindings
         });
         DefineParentNode(fragment);
     }
+
+    private readonly ConditionalWeakTable<Document, FeaturePolicyWrapper> _featurePolicies = [];
+
+    /// <summary>The host of the realm whose document the FeaturePolicy object belongs to.</summary>
+    private IScriptHost FeaturePolicyHost(JsValue thisObject) =>
+        thisObject is FeaturePolicyWrapper wrapper ? HostOf(wrapper.Target) : throw TypeError("Illegal invocation");
+
+    private JsArray StringArray(IReadOnlyList<string> values) => new(Engine, [.. values.Select(value => (JsValue)new JsString(value))]);
 
     /// <summary>getElementsByTagName and getElementsByClassName (Document and Element): live HTMLCollections.</summary>
     private void DefineElementQueries(ObjectInstance prototype)

@@ -42,16 +42,20 @@ public sealed record ClosePage(PageId Page) : HostMessage(Page);
 
 /// <summary>
 /// Starts a navigation; the host picks the id so it can match replies. Method is "GET" when null; a POST (a submitted form,
-/// <see cref="FormSubmitted"/>) carries its Body and the body's ContentType (null: none).
+/// <see cref="FormSubmitted"/>) carries its Body and the body's ContentType (null: none). FramePolicy (#1425): only the
+/// process manager sets it, on the navigations of a remote frame's page: the Permissions Policy its documents inherit
+/// (<see cref="RemoteFrameChanged.FramePolicy"/>); the page keeps the last one it was given.
 /// </summary>
 public sealed record Navigate(PageId Page, NavigationId Navigation, string Url, string? Method = null, byte[]? Body = null,
     string? ContentType = null) : HostMessage(Page)
 {
+    public string? FramePolicy { get; init; }
+
     public bool Equals(Navigate? other) =>
         other is not null && base.Equals(other) && Navigation == other.Navigation && Url == other.Url && Method == other.Method
-        && Body.AsSpan().SequenceEqual(other.Body) && ContentType == other.ContentType;
+        && Body.AsSpan().SequenceEqual(other.Body) && ContentType == other.ContentType && FramePolicy == other.FramePolicy;
 
-    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Navigation, Url, Method, Body?.Length, ContentType);
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Navigation, Url, Method, Body?.Length, ContentType, FramePolicy);
 }
 
 /// <summary>
@@ -1023,9 +1027,14 @@ public enum PageCrashReason : byte { Exited, Unresponsive }
 /// A cross-site iframe of the page is a remote frame: its document runs in another process. Sent when the frame appears and
 /// whenever its URL or its place changes: the iframe's content box (X, Y, Width, Height) and the part of it that is
 /// visible (Clip...), both in CSS px of the page's viewport. Width or Height 0: the iframe has no box (display: none).
+/// FramePolicy (#1425): the Permissions Policy the frame's document inherits from the iframe's document and its allow and
+/// allowfullscreen attributes, as the text of a Permissions-Policy header (per feature the origins it is enabled for).
 /// </summary>
 public sealed record RemoteFrameChanged(PageId Page, int Frame, string Url, float X, float Y, float Width, float Height,
-    float ClipX, float ClipY, float ClipWidth, float ClipHeight) : EngineMessage(Page);
+    float ClipX, float ClipY, float ClipWidth, float ClipHeight) : EngineMessage(Page)
+{
+    public string? FramePolicy { get; init; }
+}
 
 /// <summary>The remote frame is gone (its iframe or its document was removed).</summary>
 public sealed record RemoteFrameRemoved(PageId Page, int Frame) : EngineMessage(Page);

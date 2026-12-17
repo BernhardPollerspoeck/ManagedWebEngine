@@ -111,6 +111,20 @@ public sealed class WebAuthnTests
     }
 
     [Fact]
+    public async Task A_permissions_policy_without_the_publickey_credentials_features_rejects_create_and_get_before_the_authenticator()
+    {
+        // #1425: the Permissions-Policy header disables both features in the page; the host is never asked.
+        var (log, requests) = await Run("""
+            log(document.featurePolicy.allowsFeature('publickey-credentials-create'), document.featurePolicy.allowsFeature('publickey-credentials-get'));
+            log('create', await name(navigator.credentials.create({ publicKey: { rp: { name: 'X' }, user, challenge: new Uint8Array(1), pubKeyCredParams: es256 } })));
+            log('get', await name(navigator.credentials.get({ publicKey: { challenge: new Uint8Array(1) } })));
+            """, new SoftwareAuthenticator(), permissionsPolicy: "publickey-credentials-create=(), publickey-credentials-get=()");
+
+        Assert.Equal(["false false", "create NotAllowedError", "get NotAllowedError"], log);
+        Assert.DoesNotContain(requests, r => r is WebAuthnRequested);
+    }
+
+    [Fact]
     public async Task Exclusion_abort_timeout_a_second_request_and_a_missing_authenticator_reject_with_their_dom_exceptions()
     {
         var authenticator = new SoftwareAuthenticator();
@@ -193,13 +207,13 @@ public sealed class WebAuthnTests
     /// <c>hold()</c> makes the authenticator wait from then on (for abort and timeout).
     /// </summary>
     private static async Task<(List<string> Log, List<EngineMessage> Requests)> Run(string script, SoftwareAuthenticator? authenticator,
-        string url = "https://login.example.com/", Func<bool>? until = null)
+        string url = "https://login.example.com/", Func<bool>? until = null, string? permissionsPolicy = null)
     {
         var html = "<!DOCTYPE html><script>" + Helpers + "\n(async () => { try {\n" + script
             + "\n} catch (e) { log('failed', e && e.name, e && e.message); } log('end'); })();</script>";
         await using var connection = InProcessEngine.Start(Fakes.Services() with
         {
-            Http = new OnePage(html),
+            Http = new OnePage(html, permissionsPolicy),
             Html = new AngleSharpHtmlParser(),
             Script = new JintScriptEngine(),
         });
@@ -286,12 +300,17 @@ public sealed class WebAuthnTests
         return Convert.FromBase64String(base64.PadRight(base64.Length + (4 - base64.Length % 4) % 4, '='));
     }
 
-    private sealed class OnePage(string html) : Net.IHttpTransport
+    private sealed class OnePage(string html, string? permissionsPolicy = null) : Net.IHttpTransport
     {
         public Task<Net.HttpResponse> SendAsync(Net.HttpRequest request, CancellationToken cancellationToken)
         {
             var headers = new Net.HeaderList();
             headers.Add("Content-Type", "text/html; charset=utf-8");
+            if (permissionsPolicy is not null)
+            {
+                headers.Add("Permissions-Policy", permissionsPolicy);
+            }
+
             return Task.FromResult(new Net.HttpResponse
             {
                 Url = request.Url,

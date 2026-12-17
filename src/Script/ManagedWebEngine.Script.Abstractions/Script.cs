@@ -778,6 +778,19 @@ public interface IScriptHost
     /// </summary>
     Task<ScriptCredential>? WebAuthn(ScriptCredentialRequest request, ScriptCallback completion, CancellationToken abort) => null;
 
+    /// <summary>
+    /// Permissions Policy (#1425): the policy-controlled features the host knows (<c>document.featurePolicy.features()</c>),
+    /// null where the realm's document has no policy (a worker; then <c>document.featurePolicy</c> is missing).
+    /// </summary>
+    IReadOnlyList<string>? PolicyFeatures => null;
+
+    /// <summary>
+    /// <c>document.featurePolicy.allowsFeature(feature, origin)</c> (#1425): whether the feature is enabled in the realm's
+    /// document for <paramref name="origin"/> (a URL; null: the document's own origin). False for an unknown feature or a
+    /// text that is no URL.
+    /// </summary>
+    bool AllowsFeature(string feature, string? origin) => false;
+
     // Workers and messaging (#1197).
 
     /// <summary>

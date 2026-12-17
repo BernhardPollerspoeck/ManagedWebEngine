@@ -68,6 +68,12 @@ internal sealed partial class BrowsingContext : IDisposable
     // The Content-Security-Policy(-Report-Only) header policies of the response being shown next.
     private IReadOnlyList<CspPolicy> _responseCsp = [];
 
+    // The Permissions-Policy header of the response being shown next (#1425).
+    private string? _responsePermissionsPolicy;
+
+    // The Permissions Policy of every shown document (#1425).
+    private static readonly ConditionalWeakTable<Document, PermissionsPolicy> PermissionsPolicies = new();
+
     // The declarative refresh of the shown document (#1293): the Refresh header of the response being shown, whether the shared
     // refresh steps ran for the document ("will declaratively refresh"), a refresh declared before the document completely
     // loaded, and the pending timer.
@@ -272,7 +278,8 @@ internal sealed partial class BrowsingContext : IDisposable
     {
         if (IsTop)
         {
-            return CrossOriginIsolation.IsIsolated(true, _responseOpenerPolicy, _responseEmbedderPolicy);
+            return CrossOriginIsolation.IsIsolated(true, _responseOpenerPolicy, _responseEmbedderPolicy)
+                && FeatureEnabled(document, "cross-origin-isolated");
         }
 
         if (Parent!.Document is not { } parentDocument || !Parent.CrossOriginIsolatedByHeaders(parentDocument)
@@ -281,13 +288,62 @@ internal sealed partial class BrowsingContext : IDisposable
             return false;
         }
 
-        return parentDocument.Origin.IsSameOrigin(document.Origin) || AllowsCrossOriginIsolated(Container);
+        return FeatureEnabled(document, "cross-origin-isolated");
     }
 
-    /// <summary>Whether an iframe's allow attribute enables "cross-origin-isolated" (a directive without the allowlist 'none').</summary>
-    private static bool AllowsCrossOriginIsolated(Element? iframe) =>
-        (iframe?.GetAttribute("allow") ?? string.Empty).Split(';').Select(d => d.Split((char[])[' ', '\t', '\n', '\r', '\f'],
-            StringSplitOptions.RemoveEmptyEntries)).Any(tokens => tokens is ["cross-origin-isolated", ..] && !tokens.Contains("'none'"));
+    /// <summary>
+    /// Whether the policy-controlled <paramref name="feature"/> is enabled in <paramref name="document"/> for its own origin
+    /// (Permissions Policy, #1425); a document no context showed (DOMParser, createHTMLDocument) has no policy of its own and
+    /// is not restricted here.
+    /// </summary>
+    internal static bool FeatureEnabled(Document document, string feature) =>
+        !PermissionsPolicies.TryGetValue(document, out var policy) || policy.IsEnabled(feature);
+
+    /// <summary>The Permissions Policy of a shown document (#1425); null for a document no context showed.</summary>
+    internal static PermissionsPolicy? PermissionsPolicyOf(Document document) =>
+        PermissionsPolicies.TryGetValue(document, out var policy) ? policy : null;
+
+    /// <summary>
+    /// The Permissions Policy of a document this context shows (#1425): inherited from the remote frame's iframe in another
+    /// process (the page's <see cref="Page.FramePolicy"/>) for a top-level document, from the document around the iframe and
+    /// the iframe's allow and allowfullscreen attributes for a nested one; declared by its response's Permissions-Policy
+    /// header (an about:blank or about:srcdoc document and the engine's own pages declare none).
+    /// </summary>
+    private void AdoptPermissionsPolicy(Document document, string? header)
+    {
+        var inherited = IsTop ? _page.FramePolicy
+            : Parent!.Document is { } parentDocument && PermissionsPolicyOf(parentDocument) is { } parentPolicy
+                ? parentPolicy.ForFrame(ContainerPolicy(parentDocument))
+                : null;
+        PermissionsPolicies.AddOrUpdate(document, PermissionsPolicy.Create(document.Origin, inherited, header));
+    }
+
+    /// <summary>
+    /// The container policy of this nested context's iframe (HTML, "process permissions policy attributes"): 'self' is the
+    /// origin of the document around it, 'src' the origin its srcdoc (the document around it) or its src URL declares.
+    /// </summary>
+    private IReadOnlyDictionary<string, PermissionsAllowlist> ContainerPolicy(Document parentDocument)
+    {
+        var iframe = Container!;
+        var src = parentDocument.Origin;
+        if (!iframe.HasAttribute("srcdoc") && iframe.GetAttribute("src")?.Trim() is { Length: > 0 } text
+            && Url.TryParse(text, Parent!.BaseUrl ?? parentDocument.Url, out var url) && url!.Scheme != "about" && !url.Origin.IsOpaque)
+        {
+            src = url.Origin;
+        }
+
+        return PermissionsPolicy.ParseContainerPolicy(iframe.GetAttribute("allow"), iframe.HasAttribute("allowfullscreen"),
+            parentDocument.Origin, src);
+    }
+
+    /// <summary>
+    /// The Permissions Policy the document of this context's remote frame inherits (#1425), as header text for the process
+    /// manager (<see cref="RemoteFrameChanged.FramePolicy"/>); null without a document around the iframe.
+    /// </summary>
+    internal string? RemoteFramePolicy() =>
+        Parent?.Document is { } parentDocument && PermissionsPolicyOf(parentDocument) is { } parentPolicy
+            ? PermissionsPolicy.Serialize(parentPolicy.ForFrame(ContainerPolicy(parentDocument)))
+            : null;
 
     /// <summary>The nested contexts of the iframes of the current document, in tree order.</summary>
     public IReadOnlyList<BrowsingContext> Children => _children;
@@ -629,10 +685,12 @@ internal sealed partial class BrowsingContext : IDisposable
         _responseRefresh = null;
         _responseOpenerPolicy = CrossOriginOpenerPolicy.UnsafeNone;
         _responseEmbedderPolicy = Parent?.EmbedderPolicy ?? CrossOriginEmbedderPolicy.UnsafeNone;
+        _responsePermissionsPolicy = null;
         var baseUrl = AdoptPolicies(document, parentBase, enginePage: false);
         if (SandboxedOrigin)
         {
             document.Origin = Origin.CreateOpaque();
+            AdoptPermissionsPolicy(document, null);
         }
 
         _styleEngine.SetStyleSheets(document, []);
@@ -976,6 +1034,7 @@ internal sealed partial class BrowsingContext : IDisposable
                 // An about:srcdoc document has the embedder policy of the document around it.
                 _responseOpenerPolicy = CrossOriginOpenerPolicy.UnsafeNone;
                 _responseEmbedderPolicy = Parent?.EmbedderPolicy ?? CrossOriginEmbedderPolicy.UnsafeNone;
+                _responsePermissionsPolicy = null;
                 await ShowDocumentAsync(inlineParsed.Document, inline.Base, cancellationToken);
                 return;
             }
@@ -1106,6 +1165,7 @@ internal sealed partial class BrowsingContext : IDisposable
             _responseRefresh = resource.Headers.Get("Refresh");
             _responseOpenerPolicy = CrossOriginIsolation.ParseOpenerPolicy(resource.Headers.Get("Cross-Origin-Opener-Policy"));
             _responseEmbedderPolicy = CrossOriginIsolation.ParseEmbedderPolicy(resource.Headers.Get("Cross-Origin-Embedder-Policy"));
+            _responsePermissionsPolicy = resource.Headers.Get("Permissions-Policy");
             // :lang() falls back to the Content-Language header when it names exactly one language (#1234).
             parsed.Document.ContentLanguage = resource.Headers.Get("Content-Language")?.Split(',') is [var language]
                 && language.Trim().Length > 0 ? language.Trim() : null;
@@ -1339,6 +1399,8 @@ internal sealed partial class BrowsingContext : IDisposable
         DocumentPolicies.AddOrUpdate(document, enginePage ? CspList.Empty
             : (parentDocument is not null ? CspOf(parentDocument) : new CspList(headerCsp)).With(MetaPolicies(document)));
         var documentCsp = CspOf(document);
+        AdoptPermissionsPolicy(document, enginePage || parentDocument is not null ? null : _responsePermissionsPolicy);
+        _responsePermissionsPolicy = null;
         _styleEngine.SetStyleAttributeFilter(document, documentCsp.Policies.Count == 0 ? null : StyleAttributeFilter(document, documentCsp));
         TargetElement.Update(document);
 

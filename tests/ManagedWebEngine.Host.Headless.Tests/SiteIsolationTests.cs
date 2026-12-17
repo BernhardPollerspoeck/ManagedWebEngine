@@ -184,6 +184,26 @@ public sealed class SiteIsolationTests
 
     /// <summary>One HTTP server on 127.0.0.1 and localhost: the page with an iframe of the site named in its query, and the frame.</summary>
     [Fact]
+    public async Task The_permissions_policy_reaches_a_cross_site_frame_and_its_own_cross_site_frames_in_their_processes()
+    {
+        // #1425: the page (127.0.0.1) delegates fullscreen to its localhost frame with allow; that frame, in its own process,
+        // delegates it on to one of its two 127.0.0.1 frames (in processes of their own), the other one does not get it.
+        // publickey-credentials-get ('self') reaches none of them.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(90));
+        await using var server = new TwoSiteServer();
+        await using var manager = new RendererProcessManager(HeadlessEngine.RendererPath, ["--no-caret-blink"]);
+        await using var reader = new Reader(manager, timeout.Token);
+        await manager.SendAsync(new CreatePage(CrossSite, 400, 340, 1), timeout.Token);
+        await manager.SendAsync(new Navigate(CrossSite, new NavigationId(1), server.Url("127.0.0.1", "/policy.html")), timeout.Token);
+
+        await reader.UntilAsync(_ => reader.Seen.OfType<ConsoleMessage>().Count(m => m.Text.StartsWith("policy ", StringComparison.Ordinal)) == 3);
+        Assert.Equal(["policy 127.0.0.1?allowed true false", "policy 127.0.0.1?plain false false", "policy localhost frame true false"],
+            reader.Seen.OfType<ConsoleMessage>().Select(m => m.Text).Where(t => t.StartsWith("policy ", StringComparison.Ordinal)).Order());
+        Assert.Single(manager.GetFrameProcessIds(CrossSite));
+    }
+
+    [Fact]
     public async Task A_masked_page_masks_its_cross_site_frame_in_the_other_process_and_an_unlisted_page_stays_own()
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
@@ -342,6 +362,21 @@ public sealed class SiteIsolationTests
                       </script>
                       </body></html>
                       """
+                    : context.Request.Url.AbsolutePath == "/policy.html"
+                    ? $"""
+                      <!DOCTYPE html><html><body style="margin:0">
+                      <iframe src="{Url("localhost", "/policy-frame.html")}" allow="fullscreen" style="display:block;border:0;width:360px;height:200px"></iframe>
+                      </body></html>
+                      """
+                    : context.Request.Url.AbsolutePath == "/policy-frame.html"
+                    ? $"""
+                      <!DOCTYPE html><html><body style="margin:0">{PolicyReport}
+                      <iframe src="{Url("127.0.0.1", "/policy-inner.html?allowed")}" allow="fullscreen" style="width:100px;height:50px"></iframe>
+                      <iframe src="{Url("127.0.0.1", "/policy-inner.html?plain")}" style="width:100px;height:50px"></iframe>
+                      </body></html>
+                      """
+                    : context.Request.Url.AbsolutePath == "/policy-inner.html"
+                    ? "<!DOCTYPE html><html><body>" + PolicyReport + "</body></html>"
                     : context.Request.Url.AbsolutePath == "/login.html"
                     ? """
                       <!DOCTYPE html><html><body style="margin:0"><style>input,button{position:absolute;left:0;margin:0;box-sizing:border-box;width:150px;height:20px}</style>
@@ -365,6 +400,12 @@ public sealed class SiteIsolationTests
             }
         }
     }
+
+    // The Permissions Policy test's frames log where they are and whether fullscreen and publickey-credentials-get are enabled.
+    private const string PolicyReport = """
+        <script>console.log('policy ' + location.host.split(':')[0] + (location.search || ' frame') + ' '
+          + document.featurePolicy.allowsFeature('fullscreen') + ' ' + document.featurePolicy.allowsFeature('publickey-credentials-get'));</script>
+        """;
 
     /// <summary>Reads the manager's messages, keeps every page's last frame and acknowledges it.</summary>
     private sealed class Reader(RendererProcessManager manager, CancellationToken cancellationToken) : IAsyncDisposable
