@@ -44,8 +44,6 @@ internal static class FeatureSkipList
         Features.Where(feature => !feature.Value.StartsWith("Jint", StringComparison.Ordinal))
             .Concat(new[]
             {
-                "class", "class-fields-private", "class-fields-public", "class-methods-private", "class-static-block",
-                "class-static-fields-private", "class-static-fields-public", "class-static-methods-private", "super", "new.target",
                 "generators", "async-functions", "async-iteration", "Symbol", "Symbol.iterator", "Symbol.asyncIterator",
                 "Symbol.toPrimitive", "Symbol.toStringTag", "Symbol.species", "Symbol.hasInstance", "Symbol.unscopables",
                 "Symbol.isConcatSpreadable", "Symbol.match", "Symbol.matchAll", "Symbol.replace", "Symbol.search", "Symbol.split",
