@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Globalization;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Host.Headless;
+using ManagedWebEngine.Net;
+using ManagedWebEngine.Net.Cache;
 using SkiaSharp;
 
 namespace ManagedWebEngine.RealSites;
@@ -34,6 +36,7 @@ internal static class EngineRunner
         start.ArgumentList.Add(options.SiteTimeout.TotalSeconds.ToString(CultureInfo.InvariantCulture));
         start.ArgumentList.Add(options.Settle.TotalSeconds.ToString(CultureInfo.InvariantCulture));
         start.ArgumentList.Add(masked ? MaskSite(site.Url) : "-");
+        start.ArgumentList.Add(options.CacheFolder ?? "-");
 
         var capture = new PageCapture();
         double? loadSeconds = null;
@@ -41,6 +44,7 @@ internal static class EngineRunner
         PageStatus? status = null;
         string? reason = null;
         var documents = 0;
+        (int Network, int Cache)? cacheCounts = null;
         (string? Url, string? Title, string? Text, int? Iframes) page = (null, null, null, null);
         (double? ScriptMs, double? TaskMs, int? LongTasks, double? LongTaskMs) metrics = (null, null, null, null);
         var longest = new List<string>();
@@ -82,6 +86,9 @@ internal static class EngineRunner
                     case ["longtask", var text]:
                         longest.Add(text);
                         break;
+                    case ["requests", var network, var cached]:
+                        cacheCounts = (int.Parse(network, CultureInfo.InvariantCulture), int.Parse(cached, CultureInfo.InvariantCulture));
+                        break;
                     case ["done", var outcome, var why]:
                         status = Enum.Parse<PageStatus>(outcome);
                         reason = why.Length == 0 ? null : why;
@@ -103,7 +110,7 @@ internal static class EngineRunner
             File.Exists(Path.Combine(resultsFolder, viewport)) ? viewport : null,
             File.Exists(Path.Combine(resultsFolder, fullPage)) ? fullPage : null,
             new PageEvidence(page.Url, page.Title, page.Text, page.Iframes, documents, metrics.ScriptMs, metrics.TaskMs, metrics.LongTasks,
-                metrics.LongTaskMs, longest));
+                metrics.LongTaskMs, longest)) with { NetworkRequests = cacheCounts?.Network, CacheHits = cacheCounts?.Cache };
     }
 
     /// <summary>The site of the mask list for a URL: its host's registrable domain, the host itself without one.</summary>
@@ -155,21 +162,35 @@ internal static class EngineRunner
     /// The child side: loads the site, writes what it finds to stdout ("console", "script", "request", "loaded", "http", and the
     /// evidence before the screenshots: "page", "metrics", "longtask") and ends with "done\t&lt;status&gt;\t&lt;reason&gt;". The
     /// screenshots go to the two paths. <paramref name="maskSite"/>: the site of the mask list, "-" for the own identity.
+    /// <paramref name="cacheFolder"/>: the folder of the HTTP cache on disk (#1431), "-" for one in memory; with it, the cache is
+    /// closed (its bodies and index written) and "requests\t&lt;to the network&gt;\t&lt;from the cache&gt;" sent before "done".
     /// </summary>
     public static async Task<int> RunWorkerAsync(string url, string viewportPath, string fullPagePath, TimeSpan timeout, TimeSpan settle,
-        string maskSite = "-")
+        string maskSite = "-", string cacheFolder = "-")
     {
         var output = Console.Out;
         Console.SetOut(Console.Error);
-        async Task Send(params string[] fields)
+        var cache = cacheFolder == "-" ? null : new CountingHttpCache(new FileHttpCache(cacheFolder));
+        async Task Write(string[] fields)
         {
             await output.WriteLineAsync(string.Join('\t', fields.Select(field => field.ReplaceLineEndings(" ").Replace('\t', ' '))));
             await output.FlushAsync();
         }
 
+        async Task Send(params string[] fields)
+        {
+            // The parent stops the child soon after "done": the cache is on disk before it.
+            if (fields is ["done", ..] && cache is not null && cache.Close())
+            {
+                await Write(["requests", cache.Network.ToString(CultureInfo.InvariantCulture), cache.Hits.ToString(CultureInfo.InvariantCulture)]);
+            }
+
+            await Write(fields);
+        }
+
         try
         {
-            await new EngineWorker(url, viewportPath, fullPagePath, timeout, settle, maskSite == "-" ? null : maskSite, Send).RunAsync();
+            await new EngineWorker(url, viewportPath, fullPagePath, timeout, settle, maskSite == "-" ? null : maskSite, cache, Send).RunAsync();
         }
         catch (Exception exception)
         {
@@ -186,7 +207,7 @@ internal static class EngineRunner
     /// title, text, iframes) and its performance figures.
     /// </summary>
     private sealed class EngineWorker(string url, string viewportPath, string fullPagePath, TimeSpan timeout, TimeSpan settle,
-        string? maskSite, Func<string[], Task> send)
+        string? maskSite, IHttpCache? httpCache, Func<string[], Task> send)
     {
         private enum Phase { Loading, Settling, Evidence, WaitingForFrame, FullPage }
 
@@ -225,7 +246,7 @@ internal static class EngineRunner
 
         public async Task RunAsync()
         {
-            await using var connection = HeadlessEngine.Start(useSystemFonts: true);
+            await using var connection = HeadlessEngine.Start(useSystemFonts: true, httpCache: httpCache);
             _connection = connection;
             var stopwatch = Stopwatch.StartNew();
             await connection.SendAsync(new CreatePage(_page, RunOptions.Width, RunOptions.Height, 1f));
@@ -465,5 +486,47 @@ internal static class EngineRunner
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             await File.WriteAllBytesAsync(path, data.ToArray());
         }
+    }
+}
+
+/// <summary>
+/// The disk cache of a worker (#1431) that counts what it answered: GET lookups the cache served fresh (no request to the
+/// server) and the others (a miss or a revalidation, which go to the network).
+/// </summary>
+internal sealed class CountingHttpCache(FileHttpCache inner) : IHttpCache
+{
+    private int _network;
+    private int _hits;
+    private int _closed;
+
+    public int Network => Volatile.Read(ref _network);
+
+    public int Hits => Volatile.Read(ref _hits);
+
+    public CachedResponse? Lookup(HttpRequest request)
+    {
+        var cached = inner.Lookup(request);
+        Interlocked.Increment(ref cached is { IsFresh: true } ? ref _hits : ref _network);
+        return cached;
+    }
+
+    public bool Store(HttpRequest request, HttpResponse response, byte[] body) => inner.Store(request, response, body);
+
+    public void AddConditionalHeaders(CachedResponse stored, HeaderList requestHeaders) => inner.AddConditionalHeaders(stored, requestHeaders);
+
+    public CachedResponse Freshen(HttpRequest request, CachedResponse stored, HttpResponse notModified) => inner.Freshen(request, stored, notModified);
+
+    public void Clear(string? site = null) => inner.Clear(site);
+
+    /// <summary>Writes the cache's bodies and index and releases its folder; true the first time.</summary>
+    public bool Close()
+    {
+        if (Interlocked.Exchange(ref _closed, 1) != 0)
+        {
+            return false;
+        }
+
+        inner.Dispose();
+        return true;
     }
 }

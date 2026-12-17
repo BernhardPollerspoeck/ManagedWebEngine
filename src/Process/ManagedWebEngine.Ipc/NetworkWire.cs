@@ -17,6 +17,8 @@ internal enum NetworkMessageKind : byte
     CacheStore = 7,
     CacheConditionalHeaders = 8,
     CacheFreshen = 9,
+    // Clears the HTTP cache (#1431): all of it, or one site's entries.
+    CacheClear = 28,
 
     // Access to local files (#1217). Bind: the host's first message on a connection it hands to a sandboxed renderer, with the
     // renderer's token. Control: the host's first message on its own connection, with the secret it gave the network program on
@@ -178,6 +180,8 @@ internal static class NetworkWire
         writer.Write((byte)request.Credentials);
         writer.WriteNullableString(request.Origin);
         writer.WriteNullableString(request.Referrer);
+        writer.WriteNullableString(request.TopLevelSite);
+        writer.WriteNullableString(request.FrameSite);
     }
 
     private static void WriteProxy(this BinaryWriter writer, ProxyRoute? route)
@@ -211,10 +215,12 @@ internal static class NetworkWire
         var credentials = (RequestCredentials)reader.ReadByte();
         var origin = reader.ReadNullableString();
         var referrer = reader.ReadNullableString();
+        var topLevelSite = reader.ReadNullableString();
+        var frameSite = reader.ReadNullableString();
         return new HttpRequest(url, method, headers)
         {
             Body = body, Timeout = timeout, Destination = destination, Proxy = proxy, Mode = mode, Credentials = credentials,
-            Origin = origin, Referrer = referrer,
+            Origin = origin, Referrer = referrer, TopLevelSite = topLevelSite, FrameSite = frameSite,
         };
     }
 

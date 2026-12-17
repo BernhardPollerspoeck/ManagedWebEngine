@@ -500,6 +500,9 @@ public sealed class WebView : Control
     /// <summary>Cancels the running navigation and outstanding loads.</summary>
     public void Stop() => Core.Stop();
 
+    /// <summary>Clears the engine's HTTP cache: all of it, or one site's responses (see <see cref="WebViewCore.ClearHttpCache"/>).</summary>
+    public void ClearHttpCache(string? url = null) => Core.ClearHttpCache(url);
+
     /// <summary>Searches the page's visible text; see <see cref="WebViewCore.Find"/> (#1297).</summary>
     public void Find(string text, FindOptions? options = null) => Core.Find(text, options);
 

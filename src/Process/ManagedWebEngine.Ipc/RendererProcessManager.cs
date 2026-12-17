@@ -55,7 +55,8 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         _rendererArguments = [.. rendererArguments ?? [], "--site-isolation"];
         _options = options ?? new RendererProcessOptions { HeartbeatInterval = TimeSpan.FromSeconds(1) };
         _network = NetworkProcess.Start(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.Network.dll"),
-            allowedIdentity: _options.Sandbox?.ChannelIdentity, cookieFolder: _options.CookieFolder, userAgent: _options.UserAgent);
+            allowedIdentity: _options.Sandbox?.ChannelIdentity, cookieFolder: _options.CookieFolder, userAgent: _options.UserAgent,
+            cacheFolder: _options.CacheFolder, cacheMaxBytes: _options.CacheMaxBytes);
         _gpu = _options.GpuInProcess
             ? null
             : new GpuProcess(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.GpuProcess.dll"),
@@ -495,7 +496,14 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         {
             var id = new PageId(-++_nextFramePage);
             var (width, height) = DeviceSize(changed, page.Create.DeviceScale);
-            var child = new PageState(new CreatePage(id, width, height, page.Create.DeviceScale, page.Create.Proxy))
+            // The top-level page's URL partitions the frame page's HTTP cache entries (#1431), also of frames in frames.
+            var top = page;
+            while (top.Owner is { } owner)
+            {
+                top = owner;
+            }
+
+            var child = new PageState(new CreatePage(id, width, height, page.Create.DeviceScale, page.Create.Proxy, TopLevelUrl: top.Url))
             {
                 Owner = page,
                 OwnerFrame = changed.Frame,

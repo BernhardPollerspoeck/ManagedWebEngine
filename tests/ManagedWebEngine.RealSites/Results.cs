@@ -44,6 +44,15 @@ internal sealed record BrowserResult(
 
     /// <summary>Console errors and uncaught script errors together.</summary>
     public int ErrorCount => ConsoleErrors.Count + ScriptErrors.Count;
+
+    /// <summary>
+    /// With the HTTP cache on disk (<see cref="RunOptions.CacheFolder"/>, #1431): the http(s) GET requests that went to the
+    /// network (revalidations included) and those the cache answered without asking the server; null without it.
+    /// </summary>
+    public int? NetworkRequests { get; init; }
+
+    /// <inheritdoc cref="NetworkRequests"/>
+    public int? CacheHits { get; init; }
 }
 
 /// <summary>

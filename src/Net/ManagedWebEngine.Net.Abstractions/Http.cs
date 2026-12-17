@@ -33,6 +33,16 @@ public sealed record HttpRequest(Url Url, string Method, HeaderList Headers)
 
     /// <summary>The referrer as the referrer policy left it; the transport sends it as the Referer header, null sends none.</summary>
     public string? Referrer { get; init; }
+
+    /// <summary>
+    /// The site of the top-level document the request is made for (<see cref="PublicSuffixes.Site"/>): with
+    /// <see cref="FrameSite"/> the HTTP cache's partition (#1431), so a response cached for one site is never served to another.
+    /// Null: no partition (the transport ignores both).
+    /// </summary>
+    public string? TopLevelSite { get; init; }
+
+    /// <summary>The site of the frame (document) that makes the request; the second half of the HTTP cache's partition.</summary>
+    public string? FrameSite { get; init; }
 }
 
 public enum RequestDestination : byte { Document, Style, Image, Font, Other }

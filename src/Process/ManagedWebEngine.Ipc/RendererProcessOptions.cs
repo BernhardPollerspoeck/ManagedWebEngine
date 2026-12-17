@@ -44,6 +44,15 @@ public sealed record RendererProcessOptions
     public string? CookieFolder { get; init; }
 
     /// <summary>
+    /// The folder the engine's network process keeps the HTTP cache in (its <c>--cache</c>, #1431), or null for a cache in
+    /// memory; one engine per folder, a second one falls back to memory. Used where <see cref="CookieFolder"/> is.
+    /// </summary>
+    public string? CacheFolder { get; init; }
+
+    /// <summary>The size limit of the cache in <see cref="CacheFolder"/> (its <c>--cache-size</c>); null takes 256 MB.</summary>
+    public long? CacheMaxBytes { get; init; }
+
+    /// <summary>
     /// Keeps WebGPU and WebGL in each renderer's own process instead of the engine's GPU process (#1222): for debugging, and
     /// where a GPU process is not wanted. Off by default: the renderers reach the GPU only through the GPU process.
     /// </summary>

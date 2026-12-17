@@ -45,6 +45,42 @@ public sealed class HttpCacheLoadingTests
         Assert.Equal(("\"page\"", "max-age=0"), (reloaded.IfNoneMatch, reloaded.CacheControl));
     }
 
+    [Fact]
+    public async Task A_style_sheet_cached_on_disk_is_loaded_from_there_after_the_engine_restarts_under_the_pages_partition()
+    {
+        var folder = Directory.CreateTempSubdirectory("mwe-engine-cache-").FullName;
+        var transport = new ValidatingTransport();
+        try
+        {
+            // Two engine lifetimes on one cache folder (#1431): the second start fetches only the page, which has no freshness.
+            for (var start = 0; start < 2; start++)
+            {
+                using var cache = new FileHttpCache(folder);
+                var services = Fakes.Services() with
+                {
+                    Http = transport,
+                    HttpCache = cache,
+                    Html = new LinkingParser(),
+                    CssParser = new EmptyCssParser(),
+                };
+                await using var connection = InProcessEngine.Start(services);
+                var page = new PageId(1);
+                await connection.SendAsync(new CreatePage(page, 800, 600, 1), TestContext.Current.CancellationToken);
+                await connection.SendAsync(new Navigate(page, new NavigationId(1), PageUrl), TestContext.Current.CancellationToken);
+                await ReadUntilCompleteAsync(connection, page, new NavigationId(1));
+            }
+
+            var sheet = Assert.Single(transport.Requests, r => r.Url == SheetUrl);
+            Assert.Equal(2, transport.Requests.Count(r => r.Url == PageUrl));
+            // The sheet was cached for the page's top-level site and requested by the page itself.
+            Assert.Equal(("https://example.test", "https://example.test"), (sheet.TopLevelSite, sheet.FrameSite));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
     private static async Task ReadUntilCompleteAsync(IEngineConnection connection, PageId page, NavigationId navigation)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
@@ -65,7 +101,7 @@ public sealed class HttpCacheLoadingTests
         }
     }
 
-    private sealed record Sent(string Url, string? IfNoneMatch, string? CacheControl);
+    private sealed record Sent(string Url, string? IfNoneMatch, string? CacheControl, string? TopLevelSite = null, string? FrameSite = null);
 
     /// <summary>The page (ETag, no freshness) and its style sheet (ETag, fresh for an hour); answers a matching If-None-Match with 304.</summary>
     private sealed class ValidatingTransport : IHttpTransport
@@ -89,7 +125,7 @@ public sealed class HttpCacheLoadingTests
             var ifNoneMatch = request.Headers.Get("If-None-Match");
             lock (_lock)
             {
-                _requests.Add(new Sent(request.Url.Href, ifNoneMatch, request.Headers.Get("Cache-Control")));
+                _requests.Add(new Sent(request.Url.Href, ifNoneMatch, request.Headers.Get("Cache-Control"), request.TopLevelSite, request.FrameSite));
             }
 
             var isSheet = request.Url.Href == SheetUrl;

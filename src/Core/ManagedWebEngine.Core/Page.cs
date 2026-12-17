@@ -147,6 +147,12 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     /// <summary>The proxy of the next navigation of any of the page's contexts.</summary>
     public ProxyRoute? Proxy { get; private set; }
 
+    /// <summary>
+    /// For a frame page (a cross-site iframe in a renderer of its own): the site of the top-level page that embeds it, the top
+    /// half of the HTTP cache's partition for all its requests (#1431); null for a top-level page.
+    /// </summary>
+    public string? EmbedderTopLevelSite { get; set; }
+
     public int Width { get; private set; }
 
     public int Height { get; private set; }

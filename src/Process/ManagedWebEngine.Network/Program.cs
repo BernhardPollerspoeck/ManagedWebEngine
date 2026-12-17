@@ -5,16 +5,20 @@ using ManagedWebEngine.Net.Cache;
 using ManagedWebEngine.Net.Cookies;
 using ManagedWebEngine.Net.HttpClient;
 
-// ManagedWebEngine.Network --endpoint <pipe-name-or-socket-path> [--allow <sid>] [--cookies <folder>] [--user-agent <json>]
+// ManagedWebEngine.Network --endpoint <pipe-name-or-socket-path> [--allow <sid>] [--cookies <folder>] [--cache <folder>]
+//     [--cache-size <bytes>] [--user-agent <json>]
 // Started by the host (NetworkProcess.Start), not by people, and the composition root of the network process: one HTTP
 // transport, cookie jar and HTTP cache for every renderer of the engine. Prints "listening" once renderers can connect and
 // ends when its standard input closes (the host disposed it or ended). With --allow the renderers' sandbox identity (their
 // AppContainer SID on Windows) may connect to the pipe too. With --cookies the persistent cookies are kept in that folder
-// (FileCookieStore); without, the cookie jar is in memory. Its first input line is the host's control secret. --user-agent
+// (FileCookieStore); without, the cookie jar is in memory. With --cache the HTTP cache is kept on disk in that folder
+// (FileHttpCache, #1431, at most --cache-size bytes, 256 MB by default); without, it is in memory. Its first input line is the host's control secret. --user-agent
 // carries the host's identity options (#1274): the transports send the own identity when a request names none.
 string? endpoint = null;
 string? allowed = null;
 string? cookieFolder = null;
+string? cacheFolder = null;
+var cacheMaxBytes = FileHttpCache.DefaultMaxBytes;
 var userAgent = new UserAgentOptions();
 for (var i = 0; i < args.Length; i++)
 {
@@ -36,6 +40,20 @@ for (var i = 0; i < args.Length; i++)
         continue;
     }
 
+    if (args[i] == "--cache" && i + 1 < args.Length)
+    {
+        cacheFolder = args[++i];
+        continue;
+    }
+
+    if (args[i] == "--cache-size" && i + 1 < args.Length && long.TryParse(args[i + 1], System.Globalization.NumberStyles.None,
+        System.Globalization.CultureInfo.InvariantCulture, out var size) && size > 0)
+    {
+        cacheMaxBytes = size;
+        i++;
+        continue;
+    }
+
     if (args[i] == "--user-agent" && i + 1 < args.Length)
     {
         userAgent = IpcSerializer.DeserializeUserAgent(args[++i]);
@@ -48,7 +66,7 @@ for (var i = 0; i < args.Length; i++)
 
 if (endpoint is null)
 {
-    Console.Error.WriteLine("Usage: ManagedWebEngine.Network --endpoint <name> [--allow <sid>] [--cookies <folder>]");
+    Console.Error.WriteLine("Usage: ManagedWebEngine.Network --endpoint <name> [--allow <sid>] [--cookies <folder>] [--cache <folder>] [--cache-size <bytes>]");
     return 2;
 }
 
@@ -63,7 +81,11 @@ var certificateExceptions = new CertificateExceptionList();
 using var http = new HttpClientTransport { UserAgent = ownUserAgent, AcceptLanguage = acceptLanguage, CertificateExceptions = certificateExceptions };
 // Disposed when the program ends, which writes the cookie file's pending changes.
 using var fileCookies = OpenCookies(cookieFolder);
-var serve = NetworkServer.ServeAsync(http, (ICookieStore?)fileCookies ?? new InMemoryCookieStore(), new MemoryHttpCache(), endpoint, () =>
+// The HTTP cache on disk (#1431), or in memory when no folder is named or another engine has it open; disposed when the
+// program ends, which writes its pending bodies and index.
+var cache = cacheFolder is null ? new MemoryHttpCache() : FileHttpCache.OpenOrInMemory(cacheFolder, cacheMaxBytes);
+using var fileCache = cache as IDisposable;
+var serve = NetworkServer.ServeAsync(http, (ICookieStore?)fileCookies ?? new InMemoryCookieStore(), cache, endpoint, () =>
 {
     Console.Out.WriteLine("listening");
     Console.Out.Flush();
