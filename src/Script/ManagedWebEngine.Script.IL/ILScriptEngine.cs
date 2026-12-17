@@ -12,8 +12,8 @@ public sealed class ILScriptEngine : IScriptEngine
 {
     private const int CacheLimit = 256;
     private const int EvalCacheLimit = 64;
-    private readonly Dictionary<(bool Strict, string Text), LinkedListNode<((bool Strict, string Text) Key, EvalCode Code)>> _evalCache = [];
-    private readonly LinkedList<((bool Strict, string Text) Key, EvalCode Code)> _evalOrder = new();
+    private readonly Dictionary<(bool Strict, string Text), LinkedListNode<((bool Strict, string Text) Key, EvalCode Code, bool DeclaresArguments)>> _evalCache = [];
+    private readonly LinkedList<((bool Strict, string Text) Key, EvalCode Code, bool DeclaresArguments)> _evalOrder = new();
     private readonly ConcurrentDictionary<string, Parser.Program> _parsed = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<Parser.Program, Lazy<FunctionCode>> _compiled = new();
 
@@ -44,9 +44,10 @@ public sealed class ILScriptEngine : IScriptEngine
     /// small LRU of compiled eval code (keyed by text and strictness; eval code resolves its free names at run time, so
     /// the code does not depend on the caller) keeps the texts a page evaluates again and again.
     /// </summary>
-    internal EvalCode? CompileEval(string text, bool strict, out string? syntaxError)
+    internal EvalCode? CompileEval(string text, bool strict, out bool declaresArguments, out string? syntaxError)
     {
         syntaxError = null;
+        declaresArguments = false;
         var key = (strict, text);
         lock (_evalOrder)
         {
@@ -54,6 +55,7 @@ public sealed class ILScriptEngine : IScriptEngine
             {
                 _evalOrder.Remove(node);
                 _evalOrder.AddFirst(node);
+                declaresArguments = node.Value.DeclaresArguments;
                 return node.Value.Code;
             }
         }
@@ -66,11 +68,12 @@ public sealed class ILScriptEngine : IScriptEngine
         }
 
         var code = Compiler.CompileEval(parsed.Program!);
+        declaresArguments = !parsed.Program!.Strict && parsed.Program.Scope.VarNames.Contains("arguments");
         lock (_evalOrder)
         {
             if (!_evalCache.ContainsKey(key))
             {
-                _evalCache[key] = _evalOrder.AddFirst((key, code));
+                _evalCache[key] = _evalOrder.AddFirst((key, code, declaresArguments));
                 if (_evalOrder.Count > EvalCacheLimit)
                 {
                     _evalCache.Remove(_evalOrder.Last!.Value.Key);

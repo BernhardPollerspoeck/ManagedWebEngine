@@ -21,6 +21,9 @@ internal sealed partial class Compiler
     /// <summary>The completion value of eval code; null outside eval code.</summary>
     private ParameterExpression? _completion;
 
+    /// <summary>Compiling a parameter's default value: eval there must not declare a var named arguments.</summary>
+    private bool _inParameters;
+
     private static E NewEnv(E parent, int size, CompileScope scope) => E.New(EnvConstructor, parent, E.Constant(size), E.Constant(scope));
 
     /// <summary>Compiles eval code (direct or indirect); its free names are resolved at run time in the caller's environments.</summary>
@@ -53,7 +56,8 @@ internal sealed partial class Compiler
         var statements = new List<E>();
         if (!strict && varNames.Length > 0)
         {
-            statements.Add(E.Call(Rt(nameof(Runtime.EvalDeclareVars)), caller, E.Constant(varNames)));
+            var functionNames = program.Body.OfType<FunctionDeclaration>().Select(f => f.Id!.Name).Distinct().ToArray();
+            statements.Add(E.Call(Rt(nameof(Runtime.EvalDeclareVars)), caller, E.Constant(varNames), E.Constant(functionNames)));
         }
 
         foreach (var function in program.Body.OfType<FunctionDeclaration>())
@@ -133,20 +137,27 @@ internal sealed partial class Compiler
         }
     }
 
-    private E DynamicGet(string name) => E.Call(Rt(nameof(Runtime.LookupGet)), CurrentEnv(), E.Constant(name));
+    private E Dynamic(E lookup)
+    {
+        _fn.UsesDynamicLookups = true;
+        return lookup;
+    }
 
-    private E DynamicSet(string name, E value) =>
-        E.Call(Rt(nameof(Runtime.LookupSet)), CurrentEnv(), E.Constant(name), value, E.Constant(_fn.Strict));
+    private E DynamicGet(string name) => Dynamic(E.Call(Rt(nameof(Runtime.LookupGet)), CurrentEnv(), E.Constant(name)));
 
-    private E DynamicThis() => E.Call(Rt(nameof(Runtime.LookupThis)), CurrentEnv());
+    private E DynamicSet(string name, E value) => Dynamic(
+        E.Call(Rt(nameof(Runtime.LookupSet)), CurrentEnv(), E.Constant(name), value, E.Constant(_fn.Strict)));
 
-    private E DynamicTypeOf(string name) => E.Call(Rt(nameof(Runtime.LookupTypeOf)), CurrentEnv(), E.Constant(name));
+    private E DynamicThis() => Dynamic(E.Call(Rt(nameof(Runtime.LookupThis)), CurrentEnv()));
 
-    private E DynamicDelete(string name) => Box(E.Call(Rt(nameof(Runtime.LookupDelete)), CurrentEnv(), E.Constant(name)));
+    private E DynamicTypeOf(string name) => Dynamic(E.Call(Rt(nameof(Runtime.LookupTypeOf)), CurrentEnv(), E.Constant(name)));
+
+    private E DynamicDelete(string name) => Dynamic(Box(E.Call(Rt(nameof(Runtime.LookupDelete)), CurrentEnv(), E.Constant(name))));
 
     /// <summary>A call of a name resolved at run time: a function found on a with object is called with the object as this.</summary>
     private E DynamicCall(string name, CallExpression call)
     {
+        _fn.UsesDynamicLookups = true;
         var callee = E.Variable(typeof(ValueTuple<object, object>), "callee");
         return E.Block(typeof(object), [callee],
             E.Assign(callee, E.Call(Rt(nameof(Runtime.LookupCallee)), CurrentEnv(), E.Constant(name))),
@@ -163,6 +174,6 @@ internal sealed partial class Compiler
         return E.Block(typeof(object), [callee],
             E.Assign(callee, lookup),
             E.Call(Rt(nameof(Runtime.CallEval)), E.Field(callee, "Item1"), E.Field(callee, "Item2"), Arguments(call.Arguments), CurrentEnv(),
-                E.Constant(_fn.Strict)));
+                E.Constant(_fn.Strict), E.Constant(_inParameters)));
     }
 }

@@ -138,7 +138,7 @@ internal static partial class Runtime
     /// The vars (and functions) of sloppy eval code (EvalDeclarationInstantiation): a let, const or class of the same name
     /// between the eval and its variable environment is a SyntaxError; the new vars can be deleted.
     /// </summary>
-    public static void EvalDeclareVars(Env? caller, string[] names)
+    public static void EvalDeclareVars(Env? caller, string[] names, string[] functions)
     {
         var realm = R;
         var varEnv = VarEnvOf(caller);
@@ -161,6 +161,20 @@ internal static partial class Runtime
             {
                 throw new JsThrow(realm.MakeError("SyntaxError", $"Identifier '{name}' has already been declared"));
             }
+
+            // CanDeclareGlobalFunction and CanDeclareGlobalVar: checked for all names before any is declared.
+            if (varEnv is null && realm.GlobalObject.GetOwn(name) is var existing)
+            {
+                var function = functions.Contains(name);
+                var cannot = existing is null
+                    ? !realm.GlobalObject.Extensible
+                    : function && (existing.Flags & PropertyFlags.Configurable) == 0
+                        && (existing.IsAccessor || (existing.Flags & (PropertyFlags.Writable | PropertyFlags.Enumerable)) != (PropertyFlags.Writable | PropertyFlags.Enumerable));
+                if (cannot)
+                {
+                    throw Operations.TypeError($"Cannot declare global {(function ? "function" : "variable")} {name}");
+                }
+            }
         }
 
         foreach (var name in names)
@@ -169,11 +183,6 @@ internal static partial class Runtime
             {
                 if (realm.GlobalObject.GetOwn(name) is null)
                 {
-                    if (!realm.GlobalObject.Extensible)
-                    {
-                        throw Operations.TypeError($"Cannot define variable {name}: the global object is not extensible");
-                    }
-
                     realm.GlobalObject.DefineOwn(name, new PropertySlot(Undefined.Value, PropertyFlags.All));
                 }
             }
@@ -211,7 +220,7 @@ internal static partial class Runtime
     }
 
     /// <summary><c>eval(...)</c> in code: a direct eval when the callee is the realm's eval function, else an ordinary call.</summary>
-    public static object CallEval(object callee, object thisValue, object[] arguments, Env? env, bool strict)
+    public static object CallEval(object callee, object thisValue, object[] arguments, Env? env, bool strict, bool inParameters)
     {
         var realm = R;
         if (!ReferenceEquals(callee, realm.EvalFunction))
@@ -224,6 +233,6 @@ internal static partial class Runtime
             return Undefined.Value;
         }
 
-        return arguments[0] is string text ? realm.RunEval(text, strict, env) : arguments[0];
+        return arguments[0] is string text ? realm.RunEval(text, strict, env, inParameters) : arguments[0];
     }
 }

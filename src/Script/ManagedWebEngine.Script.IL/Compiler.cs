@@ -63,6 +63,9 @@ internal sealed class FunctionContext(bool strict)
     public List<JumpEntry> Jumps { get; } = [];
 
     public List<ParameterExpression> Locals { get; } = [];
+
+    /// <summary>The code resolves a name at run time (the dynamic mode of direct eval and with).</summary>
+    public bool UsesDynamicLookups { get; set; }
 }
 
 internal sealed record JumpEntry(IReadOnlyList<string> Labels, LabelTarget Break, LabelTarget? Continue, bool Breakable);
@@ -234,8 +237,10 @@ internal sealed partial class Compiler
             if (defaultValue is not null)
             {
                 var temp = E.Variable(typeof(object), "argument");
+                compiler._inParameters = true;
                 argument = E.Block(typeof(object), [temp], E.Assign(temp, argument),
                     E.Condition(E.TypeIs(temp, typeof(Undefined)), compiler.Expr(defaultValue), temp));
+                compiler._inParameters = false;
             }
 
             body.Add(E.Assign(target, argument));
@@ -249,6 +254,7 @@ internal sealed partial class Compiler
 
         body.AddRange(bodyStatements);
         body.Add(E.Label(fn.Return, UndefinedConstant));
+        template.UsesDynamicLookups = fn.UsesDynamicLookups;
         var block = E.Block(typeof(object), [env, .. fn.Locals], body);
         return E.Lambda<FunctionCode>(block, template.Name.Length > 0 ? template.Name : "anonymous", [fn.Callee, fn.This, fn.Arguments]).Compile();
     }
@@ -1082,6 +1088,8 @@ internal sealed partial class Compiler
     {
         switch (unary.Operator)
         {
+            case "typeof" when unary.Argument is ParenthesizedExpression { Expression: var inner }:
+                return Unary(unary with { Argument = inner });
             case "typeof" when unary.Argument is Identifier dynamic && NeedsDynamic(dynamic.Name):
                 return DynamicTypeOf(dynamic.Name);
             case "typeof" when unary.Argument is Identifier id && Resolve(id.Name) is null:

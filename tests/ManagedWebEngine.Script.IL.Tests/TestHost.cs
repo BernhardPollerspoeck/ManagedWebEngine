@@ -11,6 +11,11 @@ internal sealed class TestHost : IScriptHost
 
     public void Console(ScriptConsoleLevel level, string text, string url, int line) => Lines.Add(text);
 
+    /// <summary>The refusal of string compilation (a CSP without 'unsafe-eval'), or null to allow eval.</summary>
+    public string? StringCompilationRefusal { get; set; }
+
+    public string? CheckStringCompilation() => StringCompilationRefusal;
+
     public int SetTimer(ScriptCallback callback, double delayMilliseconds, bool repeat)
     {
         Microtasks.Enqueue(callback);
