@@ -172,7 +172,7 @@ internal sealed class ProxyCore(JsObject target, JsObject handler)
         {
             if (!extensible)
             {
-                throw Invariant("defineProperty", $"trap returned truish for adding property '{ToDisplay(key)}'  to the non-extensible proxy target");
+                throw Invariant("defineProperty", $"trap returned truish for adding property '{ToDisplay(key)}' to the non-extensible proxy target");
             }
 
             if (settingConfigFalse)
@@ -185,7 +185,7 @@ internal sealed class ProxyCore(JsObject target, JsObject handler)
 
         if (!PropertyDescriptor.ValidateAndApply(null, key, extensible, descriptor, targetSlot))
         {
-            throw Invariant("defineProperty", $"trap returned truish for adding property '{ToDisplay(key)}'  that is incompatible with the existing property in the proxy target");
+            throw Invariant("defineProperty", $"trap returned truish for adding property '{ToDisplay(key)}' that is incompatible with the existing property in the proxy target");
         }
 
         var targetConfigurable = (targetSlot.Flags & PropertyFlags.Configurable) != 0;
@@ -316,15 +316,15 @@ internal sealed class ProxyCore(JsObject target, JsObject handler)
         }
 
         var trapResult = ListFromArrayLike(trap.Call(handler, [target]), keysOnly: true).ToList();
-        var unchecked_ = new List<object>(trapResult.Count);
+        var uncheckedKeys = new List<object>(trapResult.Count);
         foreach (var key in trapResult)
         {
-            if (unchecked_.Contains(key))
+            if (uncheckedKeys.Contains(key))
             {
                 throw Invariant("ownKeys", $"trap returned duplicate entries");
             }
 
-            unchecked_.Add(key);
+            uncheckedKeys.Add(key);
         }
 
         var extensible = target.IsExtensible();
@@ -349,7 +349,7 @@ internal sealed class ProxyCore(JsObject target, JsObject handler)
 
         foreach (var key in nonconfigurableKeys)
         {
-            if (!unchecked_.Remove(key))
+            if (!uncheckedKeys.Remove(key))
             {
                 throw Invariant("ownKeys", $"trap result did not include '{ToDisplay(key)}'");
             }
@@ -362,13 +362,13 @@ internal sealed class ProxyCore(JsObject target, JsObject handler)
 
         foreach (var key in configurableKeys)
         {
-            if (!unchecked_.Remove(key))
+            if (!uncheckedKeys.Remove(key))
             {
                 throw Invariant("ownKeys", $"trap result did not include '{ToDisplay(key)}'");
             }
         }
 
-        return unchecked_.Count == 0 ? trapResult : throw Invariant("ownKeys", "trap returned extra keys but proxy target is non-extensible");
+        return uncheckedKeys.Count == 0 ? trapResult : throw Invariant("ownKeys", "trap returned extra keys but proxy target is non-extensible");
     }
 
     public object Call(object thisValue, object[] arguments)

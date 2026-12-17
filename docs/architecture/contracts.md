@@ -3436,11 +3436,11 @@ Proxy and Reflect (#1415, `JsProxy.cs`, `Builtins/ProxyBuiltins.cs`, `Builtins/R
 constructor (only with `new`, no `prototype` property) with all 13 traps and their invariant checks (ECMA-262 10.5, V8's
 TypeError texts "'get' on proxy: ..."), `Proxy.revocable`, callable proxies (a function target: `typeof` gives "function") and
 constructible ones (a constructor target), and every function of `Reflect`. The traps sit behind the internal methods of the
-object model row above, so the language and the built-ins observe them as the spec says: property access, `in`, `delete`,
+object model row above, so the language and the built-ins observe them as the spec says: property access, `super.x` and `super.x = v` ([[Get]] and [[Set]] on the home object's [[GetPrototypeOf]] with `this` as the receiver), `bind` (the bound function's prototype from [[GetPrototypeOf]]), `in`, `delete`,
 `instanceof`, `with`, for-in (ownKeys, getOwnPropertyDescriptor per key, getPrototypeOf; a proxy is asked once per key, as
 EnumerateObjectProperties does), spread and rest (CopyDataProperties), Object's functions (keys, entries, assign,
 defineProperty, freeze, seal, getPrototypeOf, ...), JSON.parse's reviver and JSON.stringify, `Array.isArray`, `concat`, `flat`
-and Object.prototype.toString (IsArray sees through a proxy). Object.prototype is an immutable prototype exotic object. test262
+and Object.prototype.toString (IsArray sees through a proxy). The argument lists of `Reflect.apply`, `Reflect.construct` and the keys of an ownKeys trap longer than 10,000,000 are a RangeError. Object.prototype is an immutable prototype exotic object. test262
 (`--engine il`) with `Proxy`, `Reflect`, `Reflect.construct`, `Reflect.set` and `Reflect.setPrototypeOf` off the skip list:
 `built-ins/Proxy` **265 of 271** (97.8 %; the 6 failures need regular expression literals or modules), `built-ins/Reflect`
 **153 of 153**; the whole run **21772 of 25209** (86.4 %, 22367 skipped by feature, 3.2 min on 2 cores), main before the

@@ -79,6 +79,33 @@ public sealed class ProxyTests
         Assert.Equal("TypeError", ErrorName("new (new Proxy(() => 0, {}))();"));
     }
 
+    [Fact]
+    public void SuperAndBindGoThroughTheInternalMethods()
+    {
+        var output = Run("""
+            var log = [];
+            var base = new Proxy({ x: 1 }, {
+              get: function (t, k, r) { log.push('get:' + String(k)); return Reflect.get(t, k, r); },
+              set: function (t, k, v, r) { log.push('set:' + String(k)); return Reflect.set(t, k, v, r); },
+            });
+            var o = { read() { return super.x; }, write() { super.y = 2; return this.y; } };
+            Object.setPrototypeOf(o, base);
+            var read = o.read(), written = o.write();
+            class A { static s() { return 'static'; } }
+            class B extends new Proxy(A, { get: function (t, k, r) { log.push('static:' + String(k)); return Reflect.get(t, k, r); } }) {
+              static t() { return super.s(); }
+            }
+            var fromStatic = B.t();
+            var bound = new Proxy(function () { return this; }, {
+              getPrototypeOf: function (t) { log.push('getPrototypeOf'); return Function.prototype; },
+            }).bind(7);
+            console.log(read, written, Object.prototype.hasOwnProperty.call(o, 'y'), fromStatic, typeof bound.call, Object.getPrototypeOf(bound) === Function.prototype,
+              log.join());
+            """);
+        Assert.Equal("1 2 true static function true get:x,set:y,static:prototype,static:s,getPrototypeOf", output);
+        Assert.Equal("RangeError", ErrorName("Reflect.apply(function () {}, null, { length: 2 ** 32 });"));
+    }
+
     [Theory]
     [InlineData("var t = {}; Object.defineProperty(t, 'x', { value: 1 }); new Proxy(t, { get: function () { return 2; } }).x;")]
     [InlineData("var t = {}; Object.defineProperty(t, 'x', { value: 1 }); 'x' in new Proxy(t, { has: function () { return false; } });")]

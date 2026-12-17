@@ -634,7 +634,7 @@ internal sealed class BoundFunction : JsFunction
 
     public JsFunction Target => _target;
 
-    public BoundFunction(JsFunction target, object boundThis, object[] boundArguments) : base(target.Prototype)
+    public BoundFunction(JsFunction target, object boundThis, object[] boundArguments) : base(target.GetPrototypeOf())
     {
         _target = target;
         _boundThis = boundThis;

@@ -493,7 +493,6 @@ internal static class Operations
         return strict ? throw TypeError($"Cannot delete property '{ToDisplay(name)}' of object") : false;
     }
 
-    /// <summary>[[HasProperty]] along the chain; the first proxy on it answers with its own [[HasProperty]].</summary>
     /// <summary>IsArray (7.2.2): an array, or a proxy whose target is one.</summary>
     public static bool IsArray(object value) => value switch
     {
@@ -502,6 +501,7 @@ internal static class Operations
         _ => false,
     };
 
+    /// <summary>[[HasProperty]] along the chain; the first proxy on it answers with its own [[HasProperty]].</summary>
     public static bool HasProperty(JsObject o, object key)
     {
         for (JsObject? p = o; p is not null; p = p.Prototype)
@@ -877,8 +877,14 @@ internal static class Operations
             throw TypeError("CreateListFromArrayLike called on non-object");
         }
 
-        var length = Math.Min(ToIntegerOrInfinity(Get(o, "length")), 10_000_000);
-        var list = new object[(int)Math.Max(length, 0)];
+        // LengthOfArrayLike; a list longer than an array can be is a RangeError, as in V8.
+        var length = Math.Max(ToIntegerOrInfinity(Get(o, "length")), 0);
+        if (length > 10_000_000)
+        {
+            throw new JsThrow(R.MakeError("RangeError", "Invalid array length"));
+        }
+
+        var list = new object[(int)length];
         for (var i = 0; i < list.Length; i++)
         {
             list[i] = Get(o, i.ToString(CultureInfo.InvariantCulture));
