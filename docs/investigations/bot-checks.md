@@ -71,6 +71,13 @@ adds its hidden `cf-turnstile-response` input, then appends its iframe
 event either. #1380 gives iframes in the document a browsing context, not iframes in a shadow tree. The Firefox mask changes
 nothing. (`iframes: 0` in Chromium too: the shadow root is closed, so the document's query cannot see it.)
 
+After #1401 (2026-12-17, headless engine in process, 18 s after load): the challenge iframe in the closed shadow root gets its
+browsing context, loads `challenges.cloudflare.com` and runs its script, which now stops with the uncaught
+`TypeError: Cannot convert a BigInt value to a number` in the frame's document (line 1 of the challenge page's script). The
+widget still does not show: its box stays 0 px high, the `cf-turnstile-response` input stays empty. Next cause: the
+BigInt-to-number conversion in the script engine, not frames. Out of process (site isolation) the challenge frame is
+cross-site and its `postMessage` to the page is not relayed between renderers (contracts.md 9.81, 9.103).
+
 ### Cloudflare managed challenge (scrapingcourse.com)
 
 | | Engine (own) | Engine (Firefox mask) | Chromium |
