@@ -36,7 +36,7 @@ section "First run of 2026-12-16" below is the first run (#1389), kept unchanged
 | [Cloudflare managed challenge](https://www.scrapingcourse.com/cloudflare-challenge) | broken: `<noscript>` text, challenge never runs | broken: blank page, title "Just a moment...", the challenge script is refused by CSP | same | challenge shown ("Performing security verification") | missing feature: the `nonce` IDL attribute |
 | [reCAPTCHA v2 demo](https://www.google.com/recaptcha/api2/demo) | error page: `<noscript>` fallback ("upgrade to a supported browser" / "enable JavaScript") | broken: form with an empty 308×82 frame where the checkbox belongs; `TypeError: Cannot read property 'r3' of undefined` | same | passed (checkbox shown) | script error in the anchor frame (unknown, narrowed down) |
 | [hCaptcha demo](https://accounts.hcaptcha.com/demo) | broken: "Your browser plugins or privacy policies are blocking the hCaptcha service" | same message | same | passed (checkbox shown) | missing web API: `style` of SVG elements |
-| [Google sign-in](https://accounts.google.com/ServiceLogin) | error page: "Couldn't sign you in … doesn't support JavaScript" (`rhlk=js`) | identifier page stays (`WebLiteSignIn`), only two links drawn; script stopped on the memory limit | identifier page (`GlifWebSignIn`), memory limit, 6.1 s style and layout task | passed (identifier form) | script limits (memory) |
+| [Google sign-in](https://accounts.google.com/ServiceLogin) | error page: "Couldn't sign you in … doesn't support JavaScript" (`rhlk=js`) | broken: identifier page stays (`WebLiteSignIn`), only two links drawn (heading, field and buttons not painted); memory limit in this run, not in two re-runs | identifier form drawn completely (`GlifWebSignIn`); script stopped on the memory limit, `TypeError: Cannot read property 'length' of undefined`, 6.1 s style and layout task | passed (identifier form, `WebLiteSignIn`) | own: unknown, form not painted; Firefox: script limits (memory), script error; user agent decides whether the form shows |
 | [Microsoft sign-in](https://login.microsoftonline.com/) | error page: `/jsdisabled` | broken: blank page on the authorize URL; `RangeError: Maximum call stack size exceeded` | same | passed ("Sign in" form) | script limits (call stack depth) |
 | [GitHub sign-in](https://github.com/login) | broken: script errors (`reportError`, `DocumentFragment`; after #1402: `insertRule` and others) | form drawn, same 7 errors as after #1402 | same | passed (form) | missing CSSOM `insertRule`; unknown script errors |
 
@@ -46,10 +46,12 @@ page no longer shows "Enable JavaScript and cookies"). Iframes in shadow trees a
 runs. Every site now stops one layer further, and in every case inside the engine (a missing API, a limit or a script error), not
 at a refusal by the site.
 
-**User agent**: no site answers the two identities differently any more apart from Google's flow choice (own identity and
-Chromium headless: `WebLiteSignIn`; Firefox: `GlifWebSignIn`, the full flow, which hits the memory limit harder: 16 long
-tasks, 25.2 s, against 6 and 7.4 s). The reCAPTCHA difference of the first run was the `<noscript>` fallback's text, which no
-longer shows. Every state above is the same with both identities. **TLS fingerprint**: again no site refused the engine before
+**User agent**: it decides at Google. Google serves the own identity (as headless Chromium) its lite flow `WebLiteSignIn`, in
+which the engine paints only two links of the identifier form, and the Firefox identity its full flow `GlifWebSignIn`, in which
+the engine draws the complete identifier form (logo, "Sign in", the "Email or phone" field, "Create account", "Next"), although
+that flow's script hits the memory limit and throws a `TypeError` (16 long tasks, 25.2 s, against 6 and 7.4 s). So with the
+engine as it is, the Firefox mask is what makes Google's sign-in form appear. Every other site is in the same state with both
+identities; the reCAPTCHA difference of the first run was the `<noscript>` fallback's text, which no longer shows. **TLS fingerprint**: again no site refused the engine before
 or after its first document: every page answered with the same HTTP status as in Chromium (the managed challenge 403 to
 both, the challenge page itself is served to the engine), and the Cloudflare challenge now fails in the engine's own CSP check,
 before its script could send anything. So nothing in this list is decided by the TLS fingerprint so far; the Cloudflare
@@ -121,13 +123,31 @@ first run (about 2.4 s in `api.js`) is unchanged but not the cause.
 
 **Google sign-in.** The `rhlk=js` "JavaScript off" page is gone: the engine stays on
 `/v3/signin/identifier?flowName=WebLiteSignIn` with the own identity (as Chromium) and on `GlifWebSignIn` with the Firefox mask.
-In both the script is stopped with "The script used more memory than allowed and was stopped." The own identity's page is
-drawn only partly (the links "Forgot email?" and "Learn more about using Guest mode"; heading, field and buttons missing), the
-Firefox flow spends 25 s in 16 long tasks, the longest 6.1 s of style and layout. **The password step is not reached**: the
-engine stops on the identifier page, before the identifier could be entered, because the page's script runs out of the engine's
-memory limit. (The tool types nothing and the ticket rules out accounts, so the step after "Next" was not exercised in Chromium
-either; it would need an address, which this investigation does not use.) Cause: **script limits** (memory), the same as the
-first run's Firefox case, now also with the own identity because the page gets further.
+The two identities end differently; two more Google-only runs the same evening (same command, Firefox mask, the tool's console
+line with the message's source and line in a local build, not committed) gave the same pictures and errors:
+
+- **Own identity (`WebLiteSignIn`)**: only the links "Forgot email?" and "Learn more about using Guest mode" are painted; the
+  logo, the heading, the "Email or phone" field and the buttons are not, although the page's text evidence (`innerText`, which
+  counts only rendered text) contains "Sign in Use your Google Account Email or phone …", so they are in the DOM and laid out. In
+  the main run the page's script also hit the memory limit, in the two re-runs it did not and the picture was the same, with no
+  error at all. So the memory limit is not why the form is missing; the cause is **unknown** (style, layout or paint of the lite
+  page; the 3–5 s script and "Other" tasks on the page are the only lead).
+- **Firefox mask (`GlifWebSignIn`)**: the **identifier form is drawn completely**
+  ([engine-firefox](bot-checks/2026-12-17/google-signin/engine-firefox.png)): logo, "Sign in", "Use your Google Account", the
+  "Email or phone" field, "Forgot email?", "Create account" and "Next". Two errors, in all three runs: "The script used more
+  memory than allowed and was stopped." (in the identifier page's own inline script) and
+  `Uncaught TypeError: Cannot read property 'length' of undefined` at line 677 of Google's sign-in bundle
+  (`www.gstatic.com/_/mss/boq-identity/…/k=boq-identity.AccountsSignInUi.en_US…/m=_b,_tp`). The flow takes 17–23 s to the load
+  event, 16–17 long tasks (25–30 s), the longest 6.1–9.1 s of style and layout; the text evidence still starts with "Loading".
+
+**The password step is not reached** in this investigation. With the own identity the engine stops before the identifier form is
+usable (it is not painted). With the Firefox mask the form is there, but whether it works is open: the memory-limit stop and the
+`TypeError` in `AccountsSignInUi` hit the very script that runs the form, so "Next" may have no handler; and the step after
+"Next" was not exercised, because the tool types and clicks nothing and the ticket rules out accounts (the identifier step would
+need an address). That step is where Google decides whether it accepts the browser ("This browser or app may not be secure"),
+so it is also where the user agent and TLS could decide next; it stays **unknown**. Causes: own identity **unknown** (form not
+painted); Firefox mask **script limits** (memory) and a **script error** (`length` of `undefined` in `AccountsSignInUi`, most
+likely a follow-up of the stopped script); **user agent**: it decides which flow and so whether the form appears.
 
 **Microsoft sign-in.** The `/jsdisabled` jump is gone: the engine stays on the `oauth2/v2.0/authorize` page, but it stays
 blank. The page's body is hidden until its script shows it (its inline `$Config` script, which the engine's text evidence
@@ -150,11 +170,12 @@ check; GitHub does not refuse the engine.
 | Missing feature: `nonce` IDL attribute (CSP nonce of script-created elements) | Cloudflare challenge | CSP refusal of the orchestration script; `a.nonce = …` in the page; no `nonce` binding, CSP reads only the content attribute |
 | Missing web API: `style` of SVG elements | hCaptcha | DOM trace stops after the arrow `svg`'s `setAttribute` calls; probe `svg.style === undefined` |
 | Script error in the script engine: BigInt to number | Turnstile | `TypeError: Cannot convert a BigInt value to a number` in the challenge frame |
-| Script limits: memory | Google (both identities) | "The script used more memory than allowed and was stopped."; long tasks up to 6.1 s |
+| Script limits: memory; script error | Google (Firefox mask; own identity in one of three runs) | "The script used more memory than allowed and was stopped." in the identifier page's script; `TypeError: Cannot read property 'length' of undefined` in `AccountsSignInUi` line 677; style and layout tasks of 6–9 s |
+| Unknown: form not painted | Google (own identity, `WebLiteSignIn`) | only two links painted, heading, field and buttons in `innerText` but not on screen; same without any error |
 | Script limits: call stack depth | Microsoft | `RangeError: Maximum call stack size exceeded` in `getStackSize`; blank page |
 | Missing feature: CSSOM `insertRule`; unknown script errors | GitHub | as after #1402 |
 | Unknown, narrowed down | reCAPTCHA | `'r3' of undefined` in the anchor frame's protobuf decoding; frame, network, user agent and feature probes ruled out |
-| User agent | Google (flow choice only) | `WebLiteSignIn` vs `GlifWebSignIn`; no site refuses either identity |
+| User agent | Google | own identity gets `WebLiteSignIn` (form not painted), Firefox gets `GlifWebSignIn` (form drawn completely); no site refuses either identity |
 | TLS fingerprint | none observed | same HTTP status as Chromium everywhere; the Cloudflare challenge stops in the engine before it can tell |
 | Solved since the first run | Microsoft, Google, reCAPTCHA, Cloudflare challenge (`<noscript>`, #1400); Turnstile (shadow-tree iframe, #1401) | no `/jsdisabled`, no `rhlk=js`, no fallback frame or text; Turnstile's frame loads and runs |
 
@@ -173,23 +194,30 @@ check; GitHub does not refuse the engine.
    throws `Cannot convert a BigInt value to a number` (a diagnostic with the error's stack, or a reduced case from the frame's
    script) and fix it where Jint differs from the spec. Expected effect: Turnstile's widget and the Cloudflare challenge's
    widget can run their check.
-4. **Script memory limit and long tasks on Google's sign-in** (P2, Script.Jint limits, Layout): the memory limit now stops
-   both of Google's flows; check whether the limit is too low for a real page or memory is held too long, and the 6.1 s style
-   and layout task. Expected effect: Google's identifier form comes up; then whether Google lets the engine on to the password
-   step can be checked (needs a person's decision about a test account, which this list rules out).
-5. **Call stack depth** (P2, Script.Jint limits): Microsoft's `getStackSize` recursion hits the engine's recursion limit; compare
+4. **Google's lite sign-in form is not painted** (P1, Css/Layout/Paint, a diagnostic first): with the own identity Google
+   serves `WebLiteSignIn`, and the engine paints only two links of the identifier form, although heading, field and buttons are
+   in `innerText`, without any script error. Find which style, layout or paint step drops them (computed style and fragments
+   of the heading and the field). Expected effect: Google's sign-in form comes up without the Firefox mask, the default for
+   every host.
+5. **Script memory limit, `AccountsSignInUi` error and long tasks on Google's full flow** (P2, Script.Jint limits, Layout): with
+   the Firefox mask the form is drawn, but the memory limit stops the identifier page's script and `AccountsSignInUi` throws
+   `Cannot read property 'length' of undefined` (line 677); one style and layout task takes 6–9 s. Check whether the limit is too
+   low for a real page or memory is held too long, and whether the `TypeError` follows from it. Expected effect: the form's
+   script runs completely, so "Next" can work; whether Google then lets the engine on to the password step can only be checked
+   with an address (a person's decision about a test account, which this list rules out).
+6. **Call stack depth** (P2, Script.Jint limits): Microsoft's `getStackSize` recursion hits the engine's recursion limit; compare
    the engine's depth with a browser's and check why the page stays hidden after the RangeError. Expected effect: Microsoft's identifier form comes up.
-6. **Uncaught errors with a stack, and reCAPTCHA's anchor frame** (P2, Core/Script.Jint, diagnostics): the console's uncaught
+7. **Uncaught errors with a stack, and reCAPTCHA's anchor frame** (P2, Core/Script.Jint, diagnostics): the console's uncaught
    errors carry only message, source and line; a stack (function names, columns) would locate errors in minified code. Then
    find why reCAPTCHA's anchor frame decodes `undefined` (`r3` at `recaptcha__en.js:324`). Expected effect: a concrete cause
    for reCAPTCHA, and faster diagnostics for every script error in this list.
-7. **Small DOM gaps found by the probes** (P3, Script.Jint bindings): `document.scripts`, `SVGSVGElement.createSVGRect`, and the
+8. **Small DOM gaps found by the probes** (P3, Script.Jint bindings): `document.scripts`, `SVGSVGElement.createSVGRect`, and the
    iframe IDL attributes `frameBorder`, `scrolling` and `allow` (`allow` must reach the Permissions Policy of #1425). Expected
    effect: fewer branches into fallbacks in widget scripts; none of them is a blocker in this list.
-8. **CSSOM `insertRule` and GitHub's remaining errors** (P3, Css/Script.Jint): unchanged from the first run's GitHub notes.
+9. **CSSOM `insertRule` and GitHub's remaining errors** (P3, Css/Script.Jint): unchanged from the first run's GitHub notes.
    Expected effect: GitHub's sign-in scripts run without errors.
-9. **Re-run after 1 to 5** (P3, tests): the same list and diagnostics; then Cloudflare's verdict on the engine and the TLS
-   question.
+10. **Re-run after 1 to 6** (P3, tests): the same list and diagnostics; then Cloudflare's verdict on the engine, the TLS
+   question, and whether Google's form works with both identities.
 
 ## First run of 2026-12-16 (#1389, before)
 
