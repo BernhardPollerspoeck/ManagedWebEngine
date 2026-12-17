@@ -50,7 +50,7 @@ internal static class FeatureSkipList
                 "Proxy", "Reflect", "Reflect.construct", "Reflect.set", "Reflect.setPrototypeOf", "TypedArray", "ArrayBuffer",
                 "DataView", "SharedArrayBuffer", "Atomics", "BigInt", "Promise", "Promise.allSettled", "Promise.any",
                 "Promise.prototype.finally", "Map", "Set", "WeakMap", "WeakSet", "WeakRef", "FinalizationRegistry",
-                "optional-chaining", "tagged-template", "tail-call-optimization",
+                "tail-call-optimization",
                 "regexp-dotall", "regexp-lookbehind", "regexp-named-groups", "regexp-unicode-property-escapes", "regexp-match-indices",
                 "regexp-modifiers", "regexp-duplicate-named-groups", "regexp-v-flag", "RegExp.escape", "String.prototype.matchAll",
                 "json-superset", "json-parse-with-source", "Intl", "Temporal", "dynamic-import", "import.meta", "top-level-await",

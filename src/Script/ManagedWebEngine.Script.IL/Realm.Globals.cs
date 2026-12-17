@@ -219,19 +219,7 @@ internal sealed partial class Realm
         {
             if (A(a, 0) is JsObject target)
             {
-                foreach (var key in target.OwnPropertyKeys().ToList())
-                {
-                    var slot = target.GetOwnKey(key)!;
-                    var flags = slot.Flags & ~PropertyFlags.Configurable;
-                    if (!slot.IsAccessor)
-                    {
-                        flags &= ~PropertyFlags.Writable;
-                    }
-
-                    target.DefineOwnKey(key, new PropertySlot(slot.Value, flags) { Getter = slot.Getter, Setter = slot.Setter });
-                }
-
-                target.Extensible = false;
+                Runtime.Freeze(target);
             }
 
             return A(a, 0);
@@ -617,6 +605,33 @@ internal sealed partial class Realm
             (_, a) => a.Length == 0 ? string.Empty : a[0] is JsSymbol symbol ? symbol.ToString() : Operations.ToString(a[0]),
             (a, nt) => new JsStringObject(PrototypeFrom(nt, StringPrototype), a.Length == 0 ? string.Empty : Operations.ToString(a[0])));
         Method(ctor, "fromCharCode", 1, (_, a) => new string(a.Select(c => (char)(ToUint32(ToNumber(c)) & 0xFFFF)).ToArray()));
+        Method(ctor, "raw", 1, (_, a) =>
+        {
+            // String.raw (ECMA-262 22.1.2.4): the raw strings of the call site, with the substitutions between them.
+            var raw = ToObject(Operations.Get(ToObject(A(a, 0)), "raw"));
+            var length = LengthOf(raw);
+            if (length == 0)
+            {
+                return string.Empty;
+            }
+
+            var builder = new StringBuilder();
+            for (var i = 0.0; ; i++)
+            {
+                // A huge raw length stops at the realm's limits, as every native loop does.
+                Tick();
+                builder.Append(Operations.ToString(Operations.Get(raw, NumberToString(i))));
+                if (i + 1 >= length)
+                {
+                    return builder.ToString();
+                }
+
+                if (i + 1 < a.Length)
+                {
+                    builder.Append(Operations.ToString(a[(int)i + 1]));
+                }
+            }
+        });
         object ThisStringValue(object t) => t switch
         {
             string s => s,

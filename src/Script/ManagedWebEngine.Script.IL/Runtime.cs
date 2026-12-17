@@ -1,3 +1,6 @@
+using System.Runtime.ExceptionServices;
+using ManagedWebEngine.Script.Parser;
+
 namespace ManagedWebEngine.Script.IL;
 
 /// <summary>The helpers of the compiled code that need the realm: globals, function objects, literals, limits.</summary>
@@ -185,6 +188,63 @@ internal static class Runtime
     }
 
     public static JsObject CreateObject() => new(R.ObjectPrototype);
+
+    /// <summary>Makes every own property non-configurable (data properties also non-writable) and the object non-extensible.</summary>
+    public static void Freeze(JsObject target)
+    {
+        foreach (var key in target.OwnPropertyKeys().ToList())
+        {
+            var slot = target.GetOwnKey(key)!;
+            var flags = slot.Flags & ~PropertyFlags.Configurable;
+            if (!slot.IsAccessor)
+            {
+                flags &= ~PropertyFlags.Writable;
+            }
+
+            target.DefineOwnKey(key, new PropertySlot(slot.Value, flags) { Getter = slot.Getter, Setter = slot.Setter });
+        }
+
+        target.Extensible = false;
+    }
+
+    /// <summary>
+    /// The template object of a tagged template's site (ECMA-262 13.2.8.4 GetTemplateObject): the cooked strings (undefined
+    /// for an invalid escape) and, as its non-enumerable raw property, the raw strings, both frozen; one per realm and site.
+    /// </summary>
+    public static object GetTemplateObject(TemplateLiteral site)
+    {
+        var realm = R;
+        if (realm.TemplateObjects.TryGetValue(site, out var cached))
+        {
+            return cached;
+        }
+
+        var cooked = new JsArray(realm.ArrayPrototype);
+        var raw = new JsArray(realm.ArrayPrototype);
+        foreach (var quasi in site.Quasis)
+        {
+            cooked.Items.Add(quasi.Cooked is { } text ? text : Undefined.Value);
+            raw.Items.Add(quasi.Raw);
+        }
+
+        Freeze(raw);
+        cooked.DefineOwn("raw", new PropertySlot(raw, PropertyFlags.None));
+        Freeze(cooked);
+        realm.TemplateObjects[site] = cooked;
+        return cooked;
+    }
+
+    /// <summary>Throws the exception again with its original stack trace: a throw that waited for a finally block.</summary>
+    public static void Rethrow(Exception exception) => ExceptionDispatchInfo.Throw(exception);
+
+    /// <summary>A jump out of a finally block drops a pending JavaScript exception, but a limit or an engine error still unwinds.</summary>
+    public static void RethrowIfNotScript(Exception? pending)
+    {
+        if (pending is not null and not JsThrow)
+        {
+            ExceptionDispatchInfo.Throw(pending);
+        }
+    }
 
     public static void DefineData(JsObject target, object key, object value) => target.DefineOwnKey(key, new PropertySlot(value, PropertyFlags.All));
 

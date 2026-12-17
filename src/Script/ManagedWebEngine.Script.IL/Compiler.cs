@@ -59,6 +59,9 @@ internal sealed class FunctionContext(bool strict)
     public List<JumpEntry> Jumps { get; } = [];
 
     public List<ParameterExpression> Locals { get; } = [];
+
+    /// <summary>The try statements with a finally block (and the finally blocks) the code being compiled is inside, innermost last.</summary>
+    public List<FinallyFrame> Finally { get; } = [];
 }
 
 internal sealed record JumpEntry(IReadOnlyList<string> Labels, LabelTarget Break, LabelTarget? Continue, bool Breakable);
@@ -490,7 +493,7 @@ internal sealed partial class Compiler
             case VariableDeclaration declaration:
                 return VariableDeclaration(declaration);
             case ReturnStatement ret:
-                return E.Return(_fn.Return, ret.Argument is null ? UndefinedConstant : Expr(ret.Argument));
+                return Jump(null, isContinue: false, ret.Argument is null ? UndefinedConstant : Expr(ret.Argument));
             case IfStatement ifStatement:
                 return E.IfThenElse(Test(ifStatement.Test), Statement(ifStatement.Consequent),
                     ifStatement.Alternate is null ? E.Empty() : Statement(ifStatement.Alternate));
@@ -499,9 +502,9 @@ internal sealed partial class Compiler
             case LabeledStatement labeled:
                 return Labeled(labeled, labels);
             case BreakStatement breakStatement:
-                return E.Break(FindJump(breakStatement.Label?.Name, isContinue: false).Break);
+                return Jump(FindJump(breakStatement.Label?.Name, isContinue: false), isContinue: false, null);
             case ContinueStatement continueStatement:
-                return E.Continue(FindJump(continueStatement.Label?.Name, isContinue: true).Continue!);
+                return Jump(FindJump(continueStatement.Label?.Name, isContinue: true), isContinue: true, null);
             case WhileStatement loop:
                 return Loop(labels, null, loop.Test, null, loop.Body, testFirst: true);
             case DoWhileStatement loop:
@@ -790,7 +793,8 @@ internal sealed partial class Compiler
         }
     }
 
-    private E Try(TryStatement statement)
+    /// <summary>The try statement without its finally block: the block and the catch clause.</summary>
+    private E TryCatch(TryStatement statement)
     {
         var block = Statement(statement.Block);
         CatchBlock? handler = null;
@@ -830,10 +834,7 @@ internal sealed partial class Compiler
             }
         }
 
-        var finalizer = statement.Finalizer is null ? null : Statement(statement.Finalizer);
-        return handler is null
-            ? E.TryFinally(block, finalizer!)
-            : finalizer is null ? E.TryCatch(block, handler) : E.TryCatchFinally(block, finalizer, handler);
+        return handler is null ? block : E.TryCatch(block, handler);
     }
 
     private E VariableDeclaration(VariableDeclaration declaration)
@@ -956,10 +957,10 @@ internal sealed partial class Compiler
 
             case ClassExpression classExpression:
                 return Class(classExpression.Id, classExpression.SuperClass, classExpression.Body, classExpression.Id?.Name ?? string.Empty, classExpression);
-            case ChainExpression:
-                throw new NotSupportedSyntaxException("Optional chaining");
-            case TaggedTemplateExpression:
-                throw new NotSupportedSyntaxException("A tagged template");
+            case ChainExpression chain:
+                return Chain(chain.Expression, value => value, UndefinedConstant);
+            case TaggedTemplateExpression tagged:
+                return TaggedTemplate(tagged);
             case YieldExpression:
                 throw new NotSupportedSyntaxException("yield");
             case AwaitExpression:
@@ -1001,27 +1002,27 @@ internal sealed partial class Compiler
 
     private E Member(MemberExpression member)
     {
-        if (member.Optional)
-        {
-            throw new NotSupportedSyntaxException("Optional chaining");
-        }
-
         if (member.Object is Super || member.Property is PrivateIdentifier)
         {
             var (obj, key, kind) = Access(member);
             return GetAccess(kind, obj, key);
         }
 
-        return !member.Computed && member.Property is Identifier id
-            ? E.Call(Op(nameof(Operations.Get)), Expr(member.Object), E.Constant(id.Name))
-            : E.Call(Op(nameof(Operations.GetIndexed)), Expr(member.Object), Key(member));
+        return GetMember(Expr(member.Object), member);
     }
+
+    /// <summary>Reads the member's property (or private name) of an already evaluated object.</summary>
+    private E GetMember(E target, MemberExpression member) => member.Property is PrivateIdentifier name
+        ? E.Call(Cr(nameof(ClassRuntime.PrivateGet)), target, PrivateRef(name))
+        : !member.Computed && member.Property is Identifier id
+            ? E.Call(Op(nameof(Operations.Get)), target, E.Constant(id.Name))
+            : E.Call(Op(nameof(Operations.GetIndexed)), target, Key(member));
 
     private E Call(CallExpression call)
     {
-        if (call.Optional)
+        if (call.Callee is ParenthesizedExpression { Expression: ChainExpression { Expression: MemberExpression chained } })
         {
-            throw new NotSupportedSyntaxException("Optional chaining");
+            return CallParenthesizedChain(chained, call);
         }
 
         var callee = call.Callee is ParenthesizedExpression { Expression: MemberExpression inner } ? inner : call.Callee;
@@ -1165,6 +1166,7 @@ internal sealed partial class Compiler
                     Identifier id when Resolve(id.Name) is null => Box(E.Call(Rt(nameof(Runtime.DeleteGlobal)), E.Constant(id.Name))),
                     Identifier => E.Constant(false, typeof(object)),
                     ParenthesizedExpression { Expression: var inner } => Unary(unary with { Argument = inner }),
+                    ChainExpression { Expression: MemberExpression member } => DeleteChain(member),
                     _ => E.Block(typeof(object), Expr(unary.Argument), E.Constant(true, typeof(object))),
                 };
             case "void":
