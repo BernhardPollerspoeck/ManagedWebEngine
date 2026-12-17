@@ -191,6 +191,16 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   `inert`, `shadow-dom` and others) went from 280 to 334 of 680 subtests, run before and after the change.
   `baseline-testharness-all.txt` went up by both (14053 + 54 + 221 of 51838 + 530). Their reftests are not in the
   reftest run.
+- Streams and compression (#1430), at the same commit: all of `streams/` and `compression/` (their testharness.js pages,
+  `.any.js` and `.window.js` tests, `resources/` folders and `compression/third_party/pako/`, MIT, with its license).
+  Left out as above: tentative tests (`owning-type*`, `invalid-realm`, `decompression-brotli-large-window`), `crashtests/`
+  and `-crash` pages, `META.yml`, `WEB_FEATURES.yml` and READMEs; the tentative and crashtest script tests are listed in
+  `needs-javascript.txt`. `encoding/streams` came with #1249. Measured when they were vendored: `streams/` 1179 of 1293
+  subtests (91.2 %; piping 227 of 230, readable streams 337 of 356, byte streams 233 of 248, writable streams 191 of 191,
+  transform streams 130 of 133, transferable 43 of 83), `compression/` 207 of 288, `encoding/streams` 104 of 119.
+  `baseline-testharness-all.txt` went up by the two new directories (14328 + 1179 + 207 of 52368 + 1293 + 288); the
+  change of `encoding/streams`, which had no `TextEncoderStream`/`TextDecoderStream` before, comes with the next nightly
+  run. Their pages run in the nightly run of every page (`--wpt-testharness-all`), not in the default one.
 - `resources/testharnessreport.js` is NOT upstream's: it is our own hook, which writes the harness status and every
   subtest result to the console as one line (`wpt-testharness-result {json}`), and each finished subtest at once
   (`wpt-testharness-subtest {json}`), for the runner. Keep it when updating.
