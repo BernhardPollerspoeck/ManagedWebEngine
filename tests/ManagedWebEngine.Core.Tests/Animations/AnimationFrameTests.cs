@@ -71,6 +71,36 @@ public sealed class AnimationFrameTests
         Assert.True(frames >= 1);
     }
 
+    [Fact]
+    public async Task Element_animate_runs_resolves_its_promises_commits_its_styles_and_pauses_a_CSS_animation()
+    {
+        await using var session = await FrameSession.OpenAsync("""
+            <style>@keyframes k { to { opacity: 0 } } #c { animation: k 10s linear }</style>
+            <p id="b">Script</p><p id="c">CSS</p>
+            <script>
+              const box = document.getElementById('b');
+              const a = box.animate([{ opacity: 0, transform: 'translateX(0px)' }, { opacity: 0.5, transform: 'translateX(100px)' }],
+                { duration: 50, fill: 'forwards' });
+              console.log(`state ${a.playState} ${a.pending} ${a instanceof Animation} ${a.effect instanceof KeyframeEffect} ${document.timeline instanceof DocumentTimeline} ${document.getAnimations().length}`);
+              a.ready.then(() => console.log(`ready ${a.pending}`));
+              a.onfinish = (e) => console.log(`event ${e.type} ${e instanceof AnimationPlaybackEvent}`);
+              a.finished.then(() => { a.commitStyles(); a.cancel(); console.log(`finished ${box.style.opacity} ${box.getAnimations().length}`); });
+              const css = document.getElementById('c').getAnimations()[0];
+              css.pause();
+              console.log(`css ${css.animationName} ${css instanceof CSSAnimation} ${css.playState} ${css === document.getAnimations()[0]}`);
+              console.log(`keyframes ${JSON.stringify(a.effect.getKeyframes()[1])}`);
+            </script>
+            """);
+
+        Assert.True(session.Console.Contains("state running true true true true 2"), string.Join(" | ", session.Console));
+        Assert.Contains("css k true paused true", session.Console);
+        Assert.Contains("""keyframes {"offset":null,"computedOffset":1,"easing":"linear","composite":"auto","opacity":"0.5","transform":"translateX(100px)"}""",
+            session.Console);
+        await session.WaitForConsoleAsync("ready false");
+        await session.WaitForConsoleAsync("finished 0.5 0");
+        await session.WaitForConsoleAsync("event finish true");
+    }
+
     private sealed class FrameSession : IAsyncDisposable
     {
         private readonly IEngineConnection _connection;
@@ -99,6 +129,7 @@ public sealed class AnimationFrameTests
                 PaintPhase = new PaintPhase(),
                 Paint = new SkiaPaintBackend(),
                 Compositor = new LayerCompositor(new SkiaPaintBackend()),
+                Script = new ManagedWebEngine.Script.Jint.JintScriptEngine(),
             };
             var session = new FrameSession(InProcessEngine.Start(services));
             await session.SendAsync(new CreatePage(Page, 200, 100, 1));
@@ -110,6 +141,9 @@ public sealed class AnimationFrameTests
             {
                 switch (session._messages.Current)
                 {
+                    case ConsoleMessage console:
+                        session.Console.Add(console.Text);
+                        break;
                     case LoadStateChanged { State: LoadState.Complete }:
                         complete = true;
                         break;
@@ -123,6 +157,40 @@ public sealed class AnimationFrameTests
             }
 
             throw new InvalidOperationException("The page did not complete.");
+        }
+
+        /// <summary>The console messages of the page so far.</summary>
+        public List<string> Console { get; } = [];
+
+        /// <summary>Acknowledges frames until the page logs <paramref name="text"/> (or has logged it already).</summary>
+        public async Task WaitForConsoleAsync(string text)
+        {
+            if (Console.Contains(text))
+            {
+                return;
+            }
+
+            await SendAsync(new FrameAck(Page, _lastFrame));
+            while (await _messages.MoveNextAsync())
+            {
+                switch (_messages.Current)
+                {
+                    case ConsoleMessage console:
+                        Console.Add(console.Text);
+                        if (console.Text == text)
+                        {
+                            return;
+                        }
+
+                        break;
+                    case FrameReady frame:
+                        _lastFrame = frame.FrameId;
+                        await SendAsync(new FrameAck(Page, frame.FrameId));
+                        break;
+                }
+            }
+
+            throw new InvalidOperationException($"The page never logged '{text}'; it logged: {string.Join(" | ", Console)}");
         }
 
         /// <summary>Whether the page's last frame asked for another animation frame (read before that frame is acknowledged).</summary>
