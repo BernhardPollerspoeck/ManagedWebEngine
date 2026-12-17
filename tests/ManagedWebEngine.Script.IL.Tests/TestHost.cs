@@ -9,6 +9,11 @@ internal sealed class TestHost : IScriptHost
 
     public Queue<ScriptCallback> Microtasks { get; } = new();
 
+    /// <summary>When set, eval and the Function constructor are refused with this message (as by a CSP without 'unsafe-eval').</summary>
+    public string? StringCompilationRefusal { get; set; }
+
+    public string? CheckStringCompilation() => StringCompilationRefusal;
+
     public void Console(ScriptConsoleLevel level, string text, string url, int line) => Lines.Add(text);
 
     public int SetTimer(ScriptCallback callback, double delayMilliseconds, bool repeat)

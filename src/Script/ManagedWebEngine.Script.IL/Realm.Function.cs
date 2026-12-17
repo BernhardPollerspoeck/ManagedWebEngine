@@ -14,6 +14,7 @@ internal sealed partial class Realm
     {
         var parameters = arguments.Length > 1 ? string.Join(",", arguments[..^1].Select(a => Operations.ToString(a))) : string.Empty;
         var body = arguments.Length > 0 ? Operations.ToString(arguments[^1]) : string.Empty;
+        EnsureCanCompileStrings();
         var text = $"(function anonymous({parameters}\n) {{\n{body}\n}})";
         var parsed = JavaScriptParser.ParseScript(text);
         if (parsed.Error is { } error)
@@ -53,6 +54,15 @@ internal sealed partial class Realm
         return function;
     }
 
+    /// <summary>HostEnsureCanCompileStrings: the host (its Content Security Policy) may refuse with an EvalError.</summary>
+    private void EnsureCanCompileStrings()
+    {
+        if (Host.CheckStringCompilation() is { } refusal)
+        {
+            throw new JsThrow(MakeError("EvalError", refusal));
+        }
+    }
+
     /// <summary>The global eval, called indirectly: the code runs in the global scope; its value is its completion value.</summary>
     private object IndirectEval(object value)
     {
@@ -61,6 +71,7 @@ internal sealed partial class Realm
             return value;
         }
 
+        EnsureCanCompileStrings();
         var parsed = JavaScriptParser.ParseScript(text);
         if (parsed.Error is { } error)
         {

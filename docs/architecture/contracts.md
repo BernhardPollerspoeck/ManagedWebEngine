@@ -3338,7 +3338,7 @@ stack frames yet. For the class tests that build code from strings, the ticket a
 (`Realm.Function.cs`; compiled at once, so syntax the engine lacks is its SyntaxError) and the global `eval` called indirectly
 (PerformEval with direct false: global var and function declarations, deletable and checked first; let, const and class in
 their own scope; strict eval code entirely in its own scope; the completion value of the last top-level expression
-statement). A direct `eval(...)` still fails with "eval is not supported yet". Not yet: generator and async methods (they fail
+statement); both ask `IScriptHost.CheckStringCompilation()` first and throw its EvalError when the host refuses. A direct `eval(...)` still fails with "eval is not supported yet". Not yet: generator and async methods (they fail
 with "... is not supported yet"), decorators. test262 of the class features (`class`, `class-fields-*`,
 `class-methods-private`, `class-static-*`, `super`, `new.target`): **2195 of 2538** run pass (86.5 %), 3158 more are skipped
 for features on the list (generators, async iteration, destructuring, Symbol.iterator). The 343 failures, grouped: direct

@@ -196,6 +196,11 @@ public sealed class ClassTests
             """);
         Assert.Equal("3 1 undefined 1 5 1 undefined", output);
         Assert.Equal("SyntaxError", Fail("(0, eval)('super.x');").Name);
+        // The host may refuse to compile strings (a Content Security Policy without 'unsafe-eval').
+        _host.StringCompilationRefusal = "Refused to evaluate a string as JavaScript";
+        Assert.Equal("EvalError: Refused to evaluate a string as JavaScript", Fail("(0, eval)('1');").Message);
+        Assert.Equal("EvalError", Fail("new Function('return 1');").Name);
+        _host.StringCompilationRefusal = null;
         // Function declarations are checked before any is made; eval's globals can be deleted.
         Assert.Equal("1 undefined true", Run("""
             var made; try { (0, eval)('function before() {} function NaN() {}'); } catch (e) { made = e instanceof TypeError ? 1 : 0; }
