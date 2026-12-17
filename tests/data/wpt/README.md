@@ -202,6 +202,19 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   other directories that use the API (`css/css-grid/animation`, container queries, `css/css-shadow` and others) went from
   0 of 47 to 3 of 49 subtests, run before and after the change. `baseline-testharness-all.txt` went up by both
   (14328 + 754 + 3 of 52368 + 1318 + 2). Its reftests are not in the reftest run.
+- Streams and compression (#1430), at the same commit: all of `streams/` and `compression/` (their testharness.js pages,
+  `.any.js` and `.window.js` tests, `resources/` folders and `compression/third_party/pako/`, MIT, with its license).
+  Left out as above: tentative tests (`owning-type*`, `invalid-realm`, `decompression-brotli-large-window`), `crashtests/`
+  and `-crash` pages, `META.yml`, `WEB_FEATURES.yml` and READMEs; the tentative and crashtest script tests are listed in
+  `needs-javascript.txt`. `encoding/streams` came with #1249. Measured when they were vendored: `streams/` 1189 of 1293
+  subtests (92.0 %; piping 227 of 230, readable streams 337 of 356, byte streams 233 of 248, writable streams 191 of 191,
+  transform streams 130 of 133, transferable 53 of 83), `compression/` 235 of 316, `encoding/streams` 104 of 119.
+  `baseline-testharness-all.txt` went up by the two new directories (14328 + 1189 + 235 of 52368 + 1293 + 316); the
+  change of `encoding/streams`, which had no `TextEncoderStream`/`TextDecoderStream` before, comes with the next nightly
+  run. `streams/transferable/window.html` passes 1 of 4: its case that posts a stream on a MessagePort and closes that
+  port at once times out (closing a port here drops what it has not delivered yet, unlike HTML), and the two cases after it
+  do not run; without that case they pass. Their pages run in the nightly run of every page (`--wpt-testharness-all`), not
+  in the default one.
 - `resources/testharnessreport.js` is NOT upstream's: it is our own hook, which writes the harness status and every
   subtest result to the console as one line (`wpt-testharness-result {json}`), and each finished subtest at once
   (`wpt-testharness-subtest {json}`), for the runner. Keep it when updating.

@@ -47,6 +47,7 @@ internal sealed partial class JintRealm : IScriptRealm
 
     // Workers and messaging (null in a realm without the DOM bindings' events).
     private readonly MessagingBindings? _messaging;
+    private readonly StreamsBindings? _streams;
     private readonly GpuBindings? _gpu;
     private readonly CryptoBindings? _crypto;
     private readonly WasmBindings? _wasm;
@@ -109,9 +110,11 @@ internal sealed partial class JintRealm : IScriptRealm
         if (options.Document is { } document)
         {
             _bindings = new DomBindings(_engine, _host, document, CallListener, ReportUncaught, QueueMicrotask);
-            _ = new NetworkBindings(_engine, _host, _documentUrl);
+            _streams = new StreamsBindings(_engine);
+            _ = new NetworkBindings(_engine, _host, _documentUrl, _streams.Internals);
             _crypto = new CryptoBindings(_engine, options.SecureContext);
             _messaging = new MessagingBindings(_engine, _host, this, _documentUrl, null);
+            _streams.UseMessageChannel(_engine.Global.Get("MessageChannel"));
             _bindings.WindowObject = _messaging.WindowObject;
             _bindings.Realm = this;
             RegisterDocument(document);
@@ -136,9 +139,11 @@ internal sealed partial class JintRealm : IScriptRealm
             // A worker's global scope: the events of the DOM bindings over a document no script can reach, no DOM.
             var scope = Url.TryParse(_documentUrl, null, out var url) || Url.TryParse("about:blank", null, out url) ? url! : null!;
             _bindings = new DomBindings(_engine, _host, new Dom.Document(scope), CallListener, ReportUncaught, QueueMicrotask, worker: true);
-            _ = new NetworkBindings(_engine, _host, _documentUrl);
+            _streams = new StreamsBindings(_engine);
+            _ = new NetworkBindings(_engine, _host, _documentUrl, _streams.Internals);
             _crypto = new CryptoBindings(_engine, options.SecureContext);
             _messaging = new MessagingBindings(_engine, _host, this, _documentUrl, worker);
+            _streams.UseMessageChannel(_engine.Global.Get("MessageChannel"));
             DefineCrossOriginIsolation(options.CrossOriginIsolated, window: false);
         }
 
@@ -587,7 +592,7 @@ internal sealed partial class JintRealm : IScriptRealm
             var match = FramePosition().Match(frame.Trim());
             if (match.Success && match.Groups["url"].Value is not (DomBindings.SourceUrl or NetworkBindings.SourceUrl or MessagingBindings.SourceUrl
                 or CanvasBindings.SourceUrl or GpuBindings.SourceUrl or WebGlBindings.SourceUrl or StorageBindings.SourceUrl
-                or MediaBindings.SourceUrl or AnimationBindings.SourceUrl or CryptoBindings.SourceUrl or WasmBindings.SourceUrl or PerformanceBindings.SourceUrl))
+                or MediaBindings.SourceUrl or AnimationBindings.SourceUrl or StreamsBindings.SourceUrl or CryptoBindings.SourceUrl or WasmBindings.SourceUrl or PerformanceBindings.SourceUrl))
             {
                 return (DisplayUrl(match.Groups["url"].Value), int.Parse(match.Groups["line"].Value, CultureInfo.InvariantCulture),
                     int.Parse(match.Groups["column"].Value, CultureInfo.InvariantCulture));
