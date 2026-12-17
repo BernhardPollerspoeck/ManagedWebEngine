@@ -691,5 +691,8 @@ internal static class Operations
         return function.Construct(arguments, function);
     }
 
+    /// <summary>A regular expression literal's evaluation: a new RegExp object (#1412).</summary>
+    public static object RegExpLiteral(string pattern, string flags) => R.RegExpLiteral(pattern, flags);
+
     public static object Arg(object[] arguments, int index) => index < arguments.Length ? arguments[index] : Undefined.Value;
 }

@@ -1,0 +1,882 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.RegularExpressions;
+using ManagedWebEngine.Script.Parser;
+using static ManagedWebEngine.Script.IL.Operations;
+
+namespace ManagedWebEngine.Script.IL;
+
+/// <summary>A RegExp instance: [[OriginalSource]], [[OriginalFlags]] and the translated .NET program ([[RegExpMatcher]]).</summary>
+internal sealed class JsRegExp : JsObject
+{
+    public JsRegExp(JsObject? prototype) : base(prototype)
+    {
+        Internal = "RegExp";
+        DefineOwn("lastIndex", new PropertySlot(0.0, PropertyFlags.Writable));
+    }
+
+    public string Source = string.Empty;
+    public string Flags = string.Empty;
+    public RegExpProgram Program = null!;
+}
+
+/// <summary>A .NET Regex whose match timeout the realm sets before every match: the rest of the script's time limit.</summary>
+internal sealed class TimedRegex(string pattern, RegexOptions options) : Regex(pattern, options)
+{
+    public void SetTimeout(TimeSpan timeout) => internalMatchTimeout = timeout;
+}
+
+/// <summary>A translated pattern with its Regex, cached per realm by pattern and flags.</summary>
+internal sealed class RegExpProgram
+{
+    /// <summary>The executions after which the Regex is rebuilt with <see cref="RegexOptions.Compiled"/>.</summary>
+    public const int HotThreshold = 64;
+
+    public RegExpProgram(TranslatedPattern translated)
+    {
+        Translated = translated;
+        Regex = new TimedRegex(translated.Pattern, translated.Options);
+        GroupNumbers = new int[translated.GroupCount + 1];
+        for (var i = 1; i <= translated.GroupCount; i++)
+        {
+            GroupNumbers[i] = Regex.GroupNumberFromName("g" + i.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+    }
+
+    public TranslatedPattern Translated { get; }
+
+    public TimedRegex Regex { get; private set; }
+
+    public int[] GroupNumbers { get; }
+
+    public int Uses { get; private set; }
+
+    public bool HasNamedGroups => Translated.GroupNames.Any(name => name is not null);
+
+    public Match Run(string input, int start, TimeSpan timeout)
+    {
+        if (++Uses == HotThreshold)
+        {
+            Regex = new TimedRegex(Translated.Pattern, Translated.Options | RegexOptions.Compiled);
+        }
+
+        Regex.SetTimeout(timeout);
+        return Regex.Match(input, start);
+    }
+}
+
+/// <summary>RegExp, RegExp.prototype and the RegExp String Iterator (ECMAScript 2025, 22.2), on .NET's Regex (#1412).</summary>
+internal sealed partial class Realm
+{
+    private const int RegExpCacheSize = 512;
+    private readonly Dictionary<string, RegExpProgram> _regExpCache = new(StringComparer.Ordinal);
+
+    public JsObject RegExpPrototype { get; private set; } = null!;
+
+    private JsFunction RegExpConstructor { get; set; } = null!;
+
+    private JsFunction RegExpExecFunction { get; set; } = null!;
+
+    private JsObject RegExpStringIteratorPrototype { get; set; } = null!;
+
+    private void SetUpRegExp()
+    {
+        var p = RegExpPrototype = new JsObject(ObjectPrototype);
+        NativeFunction ctor = null!;
+        ctor = Constructor("RegExp", 2, p,
+            (_, a) => ConstructRegExp(A(a, 0), A(a, 1), null, ctor),
+            (a, nt) => ConstructRegExp(A(a, 0), A(a, 1), nt, ctor));
+        RegExpConstructor = ctor;
+        Getter(ctor, JsSymbol.Species, "[Symbol.species]", t => t);
+
+        RegExpExecFunction = Method(p, "exec", 1, (t, a) => RegExpBuiltinExec(t as JsRegExp ?? throw TypeError("RegExp.prototype.exec called on incompatible receiver " + ToDisplay(t)), Operations.ToString(A(a, 0))));
+        Method(p, "test", 1, (t, a) => RegExpExec(ThisObject(t, "test"), Operations.ToString(A(a, 0))) is not null);
+        Method(p, "toString", 0, (t, _) =>
+        {
+            var r = ThisObject(t, "toString");
+            return "/" + Operations.ToString(Get(r, "source")) + "/" + Operations.ToString(Get(r, "flags"));
+        });
+        Method(p, "compile", 2, (t, a) =>
+        {
+            var r = t as JsRegExp ?? throw TypeError("RegExp.prototype.compile called on incompatible receiver " + ToDisplay(t));
+            if (A(a, 0) is JsRegExp pattern)
+            {
+                if (A(a, 1) is not Undefined)
+                {
+                    throw TypeError("Cannot supply flags when constructing one RegExp from another");
+                }
+
+                return RegExpInitialize(r, pattern.Source, pattern.Flags);
+            }
+
+            return RegExpInitialize(r, A(a, 0), A(a, 1));
+        });
+
+        Getter(p, "flags", "flags", t =>
+        {
+            var r = ThisObject(t, "flags");
+            var builder = new StringBuilder();
+            foreach (var (flag, name) in FlagNames)
+            {
+                if (ToBoolean(Get(r, name)))
+                {
+                    builder.Append(flag);
+                }
+            }
+
+            return builder.ToString();
+        });
+        foreach (var (flag, name) in FlagNames)
+        {
+            Getter(p, name, name, t => t switch
+            {
+                JsRegExp r => r.Flags.Contains(flag, StringComparison.Ordinal),
+                _ when ReferenceEquals(t, RegExpPrototype) => Undefined.Value,
+                _ => throw TypeError($"RegExp.prototype.{name} getter called on non-RegExp object"),
+            });
+        }
+
+        Getter(p, "source", "source", t => t switch
+        {
+            JsRegExp r => EscapeRegExpPattern(r.Source),
+            _ when ReferenceEquals(t, RegExpPrototype) => "(?:)",
+            _ => throw TypeError("RegExp.prototype.source getter called on non-RegExp object"),
+        });
+
+        SymbolMethod(p, JsSymbol.Match, "[Symbol.match]", 1, (t, a) => SymbolMatch(ThisObject(t, "@@match"), Operations.ToString(A(a, 0))));
+        SymbolMethod(p, JsSymbol.MatchAll, "[Symbol.matchAll]", 1, (t, a) => SymbolMatchAll(ThisObject(t, "@@matchAll"), Operations.ToString(A(a, 0))));
+        SymbolMethod(p, JsSymbol.Replace, "[Symbol.replace]", 2, (t, a) => SymbolReplace(ThisObject(t, "@@replace"), Operations.ToString(A(a, 0)), A(a, 1)));
+        SymbolMethod(p, JsSymbol.Search, "[Symbol.search]", 1, (t, a) => SymbolSearch(ThisObject(t, "@@search"), Operations.ToString(A(a, 0))));
+        SymbolMethod(p, JsSymbol.Split, "[Symbol.split]", 2, (t, a) => SymbolSplit(ThisObject(t, "@@split"), Operations.ToString(A(a, 0)), A(a, 1)));
+
+        var iterator = RegExpStringIteratorPrototype = new JsObject(IteratorPrototype);
+        Method(iterator, "next", 0, (t, _) =>
+        {
+            if (t is not RegExpStringIterator o)
+            {
+                throw TypeError("%RegExpStringIterator%.prototype.next called on incompatible receiver " + ToDisplay(t));
+            }
+
+            if (o.Done)
+            {
+                return IterResult(Undefined.Value, true);
+            }
+
+            var match = RegExpExec(o.Matcher, o.Text);
+            if (match is null)
+            {
+                o.Done = true;
+                return IterResult(Undefined.Value, true);
+            }
+
+            if (!o.Global)
+            {
+                o.Done = true;
+                return IterResult(match, false);
+            }
+
+            if (Operations.ToString(Get(match, "0")).Length == 0)
+            {
+                var thisIndex = ToLength(Get(o.Matcher, "lastIndex"));
+                Set(o.Matcher, "lastIndex", (double)AdvanceStringIndex(o.Text, thisIndex, o.FullUnicode), true);
+            }
+
+            return IterResult(match, false);
+        });
+        iterator.DefineOwnKey(JsSymbol.ToStringTag, new PropertySlot("RegExp String Iterator", PropertyFlags.Configurable));
+    }
+
+    private static readonly (char Flag, string Name)[] FlagNames =
+    [
+        ('d', "hasIndices"), ('g', "global"), ('i', "ignoreCase"), ('m', "multiline"), ('s', "dotAll"), ('u', "unicode"),
+        ('v', "unicodeSets"), ('y', "sticky"),
+    ];
+
+    private static JsObject ThisObject(object thisValue, string method) =>
+        thisValue as JsObject ?? throw TypeError($"RegExp.prototype.{method} called on incompatible receiver {ToDisplay(thisValue)}");
+
+    /// <summary>The RegExp constructor (22.2.4.1), called (newTarget null) or constructed.</summary>
+    private object ConstructRegExp(object pattern, object flags, JsFunction? newTarget, JsFunction ctor)
+    {
+        var patternIsRegExp = IsRegExp(pattern);
+        if (newTarget is null)
+        {
+            newTarget = ctor;
+            if (patternIsRegExp && flags is Undefined && SameValue(newTarget, Get(pattern, "constructor")))
+            {
+                return pattern;
+            }
+        }
+
+        object p, f;
+        if (pattern is JsRegExp regExp)
+        {
+            p = regExp.Source;
+            f = flags is Undefined ? regExp.Flags : flags;
+        }
+        else if (patternIsRegExp)
+        {
+            p = Get(pattern, "source");
+            f = flags is Undefined ? Get(pattern, "flags") : flags;
+        }
+        else
+        {
+            (p, f) = (pattern, flags);
+        }
+
+        var o = new JsRegExp(PrototypeFrom(newTarget, RegExpPrototype));
+        return RegExpInitialize(o, p, f);
+    }
+
+    /// <summary>RegExpInitialize (22.2.3.3): validates flags and pattern with the own parser's validator and translates.</summary>
+    private JsRegExp RegExpInitialize(JsRegExp o, object pattern, object flags)
+    {
+        var p = pattern is Undefined ? string.Empty : Operations.ToString(pattern);
+        var f = flags is Undefined ? string.Empty : Operations.ToString(flags);
+        foreach (var (c, i) in f.Select((c, i) => (c, i)))
+        {
+            if (!"dgimsuvy".Contains(c, StringComparison.Ordinal) || f.IndexOf(c, StringComparison.Ordinal) != i)
+            {
+                throw SyntaxError($"Invalid flags supplied to RegExp constructor '{f}'");
+            }
+        }
+
+        var unicode = f.Contains('u', StringComparison.Ordinal);
+        var sets = f.Contains('v', StringComparison.Ordinal);
+        if (unicode && sets)
+        {
+            throw SyntaxError($"Invalid flags supplied to RegExp constructor '{f}'");
+        }
+
+        if (JavaScriptParser.ValidateRegExp(p, unicode, sets) is { } error)
+        {
+            throw SyntaxError($"Invalid regular expression: /{p}/{f}: {error}");
+        }
+
+        o.Program = RegExpProgramOf(p, f);
+        o.Source = p;
+        o.Flags = f;
+        Set(o, "lastIndex", 0.0, true);
+        return o;
+    }
+
+    /// <summary>A regular expression literal: a new RegExp object on every evaluation (13.2.7.3), the program cached.</summary>
+    public JsRegExp RegExpLiteral(string pattern, string flags)
+    {
+        var o = new JsRegExp(RegExpPrototype) { Program = RegExpProgramOf(pattern, flags), Source = pattern, Flags = flags };
+        return o;
+    }
+
+    private RegExpProgram RegExpProgramOf(string pattern, string flags)
+    {
+        var key = flags + "/" + pattern;
+        if (_regExpCache.TryGetValue(key, out var program))
+        {
+            return program;
+        }
+
+        try
+        {
+            program = new RegExpProgram(RegExpTranslator.Translate(pattern, flags));
+        }
+        catch (RegExpTranslationException unsupported)
+        {
+            throw SyntaxError($"Invalid regular expression: /{pattern}/{flags}: {unsupported.Message}");
+        }
+        catch (ArgumentException translation)
+        {
+            throw SyntaxError($"Invalid regular expression: /{pattern}/{flags}: the own engine cannot translate it to .NET ({translation.Message})");
+        }
+
+        if (_regExpCache.Count >= RegExpCacheSize)
+        {
+            _regExpCache.Clear();
+        }
+
+        _regExpCache[key] = program;
+        return program;
+    }
+
+    /// <summary>IsRegExp (7.2.6): @@match decides, else [[RegExpMatcher]].</summary>
+    private static bool IsRegExp(object value)
+    {
+        if (value is not JsObject o)
+        {
+            return false;
+        }
+
+        var matcher = Get(o, JsSymbol.Match);
+        return matcher is not Undefined ? ToBoolean(matcher) : o is JsRegExp;
+    }
+
+    private static string EscapeRegExpPattern(string source)
+    {
+        if (source.Length == 0)
+        {
+            return "(?:)";
+        }
+
+        var builder = new StringBuilder();
+        var inClass = false;
+        for (var i = 0; i < source.Length; i++)
+        {
+            var c = source[i];
+            if (c == '\\' && i + 1 < source.Length)
+            {
+                builder.Append(c);
+                c = source[++i];
+            }
+            else if (c == '[')
+            {
+                inClass = true;
+            }
+            else if (c == ']')
+            {
+                inClass = false;
+            }
+            else if (c == '/' && !inClass)
+            {
+                builder.Append('\\');
+            }
+
+            builder.Append(c switch
+            {
+                '\n' => builder.Length > 0 && builder[^1] == '\\' ? "n" : "\\n",
+                '\r' => builder.Length > 0 && builder[^1] == '\\' ? "r" : "\\r",
+                '\u2028' => builder.Length > 0 && builder[^1] == '\\' ? "u2028" : "\\u2028",
+                '\u2029' => builder.Length > 0 && builder[^1] == '\\' ? "u2029" : "\\u2029",
+                _ => c.ToString(),
+            });
+        }
+
+        return builder.ToString();
+    }
+
+    private static int AdvanceStringIndex(string s, double index, bool unicode)
+    {
+        var i = (int)Math.Min(index, int.MaxValue - 2);
+        if (!unicode || i + 1 >= s.Length)
+        {
+            return i + 1;
+        }
+
+        return char.IsHighSurrogate(s[i]) && char.IsLowSurrogate(s[i + 1]) ? i + 2 : i + 1;
+    }
+
+    // ----- Matching -----
+
+    /// <summary>RegExpExec (22.2.7.1): a user "exec" if there is one, else the built-in.</summary>
+    private JsObject? RegExpExec(JsObject r, string s)
+    {
+        var exec = Get(r, "exec");
+        if (exec is JsFunction function)
+        {
+            return function.Call(r, [s]) switch
+            {
+                JsObject result => result,
+                null => null,
+                _ => throw TypeError("The result of a RegExp exec method must be an object or null"),
+            };
+        }
+
+        return RegExpBuiltinExec(r as JsRegExp ?? throw TypeError("RegExp exec method called on an incompatible receiver"), s) as JsObject;
+    }
+
+    /// <summary>The rest of the script's time as the Regex match timeout, so a catastrophic pattern ends at the limit.</summary>
+    private TimeSpan RegexTimeout()
+    {
+        if (_deadline == long.MaxValue)
+        {
+            return Regex.InfiniteMatchTimeout;
+        }
+
+        var seconds = (_deadline - Stopwatch.GetTimestamp()) / (double)Stopwatch.Frequency;
+        return TimeSpan.FromMilliseconds(Math.Clamp(seconds * 1000, 1, int.MaxValue - 1));
+    }
+
+    private Match RunRegex(RegExpProgram program, string s, int start)
+    {
+        try
+        {
+            return program.Run(s, start, RegexTimeout());
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            throw new ScriptLimitException($"The script ran longer than {_options.Limits.Timeout!.Value.TotalSeconds:0.###} s and was stopped.");
+        }
+    }
+
+    /// <summary>RegExpBuiltinExec (22.2.7.2).</summary>
+    private object RegExpBuiltinExec(JsRegExp r, string s)
+    {
+        var lastIndex = ToLength(Get(r, "lastIndex"));
+        var flags = r.Flags;
+        var global = flags.Contains('g', StringComparison.Ordinal);
+        var sticky = flags.Contains('y', StringComparison.Ordinal);
+        if (!global && !sticky)
+        {
+            lastIndex = 0;
+        }
+
+        if (lastIndex > s.Length)
+        {
+            if (global || sticky)
+            {
+                Set(r, "lastIndex", 0.0, true);
+            }
+
+            return null!;
+        }
+
+        var match = RunRegex(r.Program, s, (int)lastIndex);
+        if (!match.Success)
+        {
+            if (global || sticky)
+            {
+                Set(r, "lastIndex", 0.0, true);
+            }
+
+            return null!;
+        }
+
+        if (global || sticky)
+        {
+            Set(r, "lastIndex", (double)(match.Index + match.Length), true);
+        }
+
+        return MatchResult(r.Program, match, s, flags.Contains('d', StringComparison.Ordinal));
+    }
+
+    /// <summary>The match array: the match and the captures (undefined for groups that did not take part), index, input, groups, indices.</summary>
+    private JsArray MatchResult(RegExpProgram program, Match match, string s, bool hasIndices)
+    {
+        var translated = program.Translated;
+        var groups = new Group?[translated.GroupCount + 1];
+        var items = new object[translated.GroupCount + 1];
+        items[0] = match.Value;
+        for (var i = 1; i <= translated.GroupCount; i++)
+        {
+            var group = match.Groups[program.GroupNumbers[i]];
+            groups[i] = group.Success ? group : null;
+            items[i] = group.Success ? group.Value : Undefined.Value;
+        }
+
+        var a = MakeArray(items);
+        a.DefineOwn("index", new PropertySlot((double)match.Index, PropertyFlags.All));
+        a.DefineOwn("input", new PropertySlot(s, PropertyFlags.All));
+        object groupsObject = Undefined.Value;
+        object indexGroups = Undefined.Value;
+        if (program.HasNamedGroups)
+        {
+            var named = new JsObject(null);
+            var namedIndices = new JsObject(null);
+            for (var i = 1; i <= translated.GroupCount; i++)
+            {
+                if (translated.GroupNames[i] is not { } name || (named.GetOwn(name) is { } existing && existing.Value is not Undefined))
+                {
+                    continue;
+                }
+
+                named.DefineOwn(name, new PropertySlot(items[i], PropertyFlags.All));
+                namedIndices.DefineOwn(name, new PropertySlot(IndexPair(groups[i]), PropertyFlags.All));
+            }
+
+            (groupsObject, indexGroups) = (named, namedIndices);
+        }
+
+        a.DefineOwn("groups", new PropertySlot(groupsObject, PropertyFlags.All));
+        if (hasIndices)
+        {
+            var pairs = new object[translated.GroupCount + 1];
+            pairs[0] = IndexPair(match);
+            for (var i = 1; i <= translated.GroupCount; i++)
+            {
+                pairs[i] = IndexPair(groups[i]);
+            }
+
+            var indices = MakeArray(pairs);
+            indices.DefineOwn("groups", new PropertySlot(indexGroups, PropertyFlags.All));
+            a.DefineOwn("indices", new PropertySlot(indices, PropertyFlags.All));
+        }
+
+        return a;
+    }
+
+    private object IndexPair(Group? group) => group is null ? Undefined.Value : MakeArray([(double)group.Index, (double)(group.Index + group.Length)]);
+
+    // ----- The Symbol-based protocol -----
+
+    private object SymbolMatch(JsObject rx, string s)
+    {
+        var flags = Operations.ToString(Get(rx, "flags"));
+        if (!flags.Contains('g', StringComparison.Ordinal))
+        {
+            return (object?)RegExpExec(rx, s) ?? null!;
+        }
+
+        var fullUnicode = flags.Contains('u', StringComparison.Ordinal) || flags.Contains('v', StringComparison.Ordinal);
+        Set(rx, "lastIndex", 0.0, true);
+        var found = new List<object>();
+        while (true)
+        {
+            if (RegExpExec(rx, s) is not { } result)
+            {
+                return found.Count == 0 ? null! : MakeArray(found);
+            }
+
+            var matched = Operations.ToString(Get(result, "0"));
+            found.Add(matched);
+            if (matched.Length == 0)
+            {
+                var thisIndex = ToLength(Get(rx, "lastIndex"));
+                Set(rx, "lastIndex", (double)AdvanceStringIndex(s, thisIndex, fullUnicode), true);
+            }
+        }
+    }
+
+    private object SymbolMatchAll(JsObject r, string s)
+    {
+        var c = SpeciesConstructor(r);
+        var flags = Operations.ToString(Get(r, "flags"));
+        var matcher = (JsObject)Construct(c, [r, flags], "RegExp");
+        var lastIndex = ToLength(Get(r, "lastIndex"));
+        Set(matcher, "lastIndex", lastIndex, true);
+        return new RegExpStringIterator(RegExpStringIteratorPrototype, matcher, s, flags.Contains('g', StringComparison.Ordinal),
+            flags.Contains('u', StringComparison.Ordinal) || flags.Contains('v', StringComparison.Ordinal));
+    }
+
+    private object SymbolSearch(JsObject rx, string s)
+    {
+        var previous = Get(rx, "lastIndex");
+        if (!SameValue(previous, 0.0))
+        {
+            Set(rx, "lastIndex", 0.0, true);
+        }
+
+        var result = RegExpExec(rx, s);
+        if (!SameValue(Get(rx, "lastIndex"), previous))
+        {
+            Set(rx, "lastIndex", previous, true);
+        }
+
+        return result is null ? -1.0 : Get(result, "index");
+    }
+
+    private object SymbolReplace(JsObject rx, string s, object replaceValue)
+    {
+        var function = replaceValue as JsFunction;
+        var template = function is null ? Operations.ToString(replaceValue) : string.Empty;
+        var flags = Operations.ToString(Get(rx, "flags"));
+        var global = flags.Contains('g', StringComparison.Ordinal);
+        var fullUnicode = false;
+        if (global)
+        {
+            fullUnicode = flags.Contains('u', StringComparison.Ordinal) || flags.Contains('v', StringComparison.Ordinal);
+            Set(rx, "lastIndex", 0.0, true);
+        }
+
+        var results = new List<JsObject>();
+        while (RegExpExec(rx, s) is { } result)
+        {
+            results.Add(result);
+            if (!global)
+            {
+                break;
+            }
+
+            if (Operations.ToString(Get(result, "0")).Length == 0)
+            {
+                var thisIndex = ToLength(Get(rx, "lastIndex"));
+                Set(rx, "lastIndex", (double)AdvanceStringIndex(s, thisIndex, fullUnicode), true);
+            }
+        }
+
+        var accumulated = new StringBuilder();
+        var nextSourcePosition = 0;
+        foreach (var result in results)
+        {
+            var captureCount = (int)Math.Max(LengthOf(result) - 1, 0);
+            var matched = Operations.ToString(Get(result, "0"));
+            var position = (int)Math.Max(Math.Min(ToIntegerOrInfinity(Get(result, "index")), s.Length), 0);
+            var captures = new List<object>();
+            for (var n = 1; n <= captureCount; n++)
+            {
+                var capture = Get(result, Iteration.Index(n));
+                captures.Add(capture is Undefined ? capture : Operations.ToString(capture));
+            }
+
+            var namedCaptures = Get(result, "groups");
+            string replacement;
+            if (function is not null)
+            {
+                var args = new List<object> { matched };
+                args.AddRange(captures);
+                args.Add((double)position);
+                args.Add(s);
+                if (namedCaptures is not Undefined)
+                {
+                    args.Add(namedCaptures);
+                }
+
+                replacement = Operations.ToString(function.Call(Undefined.Value, [.. args]));
+            }
+            else
+            {
+                if (namedCaptures is not Undefined)
+                {
+                    namedCaptures = ToObject(namedCaptures);
+                }
+
+                replacement = GetSubstitution(matched, s, position, captures, namedCaptures, template);
+            }
+
+            if (position >= nextSourcePosition)
+            {
+                accumulated.Append(s, nextSourcePosition, position - nextSourcePosition).Append(replacement);
+                nextSourcePosition = position + matched.Length;
+            }
+        }
+
+        if (nextSourcePosition >= s.Length)
+        {
+            return accumulated.ToString();
+        }
+
+        return accumulated.Append(s, nextSourcePosition, s.Length - nextSourcePosition).ToString();
+    }
+
+    /// <summary>GetSubstitution (22.1.3.19.1): $$, $&amp;, $`, $', $n, $nn and $&lt;name&gt;.</summary>
+    private static string GetSubstitution(string matched, string str, int position, List<object> captures, object namedCaptures, string template)
+    {
+        var result = new StringBuilder();
+        var i = 0;
+        while (i < template.Length)
+        {
+            var c = template[i];
+            var next = i + 1 < template.Length ? template[i + 1] : '\0';
+            if (c != '$' || i + 1 >= template.Length)
+            {
+                result.Append(c);
+                i++;
+                continue;
+            }
+
+            switch (next)
+            {
+                case '$':
+                    result.Append('$');
+                    i += 2;
+                    continue;
+                case '`':
+                    result.Append(str, 0, position);
+                    i += 2;
+                    continue;
+                case '&':
+                    result.Append(matched);
+                    i += 2;
+                    continue;
+                case '\'':
+                    var tail = position + matched.Length;
+                    if (tail < str.Length)
+                    {
+                        result.Append(str, tail, str.Length - tail);
+                    }
+
+                    i += 2;
+                    continue;
+            }
+
+            if (char.IsAsciiDigit(next))
+            {
+                var digitCount = i + 2 < template.Length && char.IsAsciiDigit(template[i + 2]) ? 2 : 1;
+                var index = int.Parse(template.AsSpan(i + 1, digitCount), System.Globalization.CultureInfo.InvariantCulture);
+                if (index > captures.Count && digitCount == 2)
+                {
+                    digitCount = 1;
+                    index = next - '0';
+                }
+
+                if (index >= 1 && index <= captures.Count)
+                {
+                    if (captures[index - 1] is string capture)
+                    {
+                        result.Append(capture);
+                    }
+                }
+                else
+                {
+                    result.Append(template, i, 1 + digitCount);
+                }
+
+                i += 1 + digitCount;
+                continue;
+            }
+
+            if (next == '<')
+            {
+                var gt = template.IndexOf('>', i);
+                if (gt < 0 || namedCaptures is Undefined)
+                {
+                    result.Append("$<");
+                    i += 2;
+                    continue;
+                }
+
+                var capture = Get(namedCaptures, template[(i + 2)..gt]);
+                if (capture is not Undefined)
+                {
+                    result.Append(Operations.ToString(capture));
+                }
+
+                i = gt + 1;
+                continue;
+            }
+
+            result.Append('$');
+            i++;
+        }
+
+        return result.ToString();
+    }
+
+    private object SymbolSplit(JsObject rx, string s, object limit)
+    {
+        var c = SpeciesConstructor(rx);
+        var flags = Operations.ToString(Get(rx, "flags"));
+        var unicodeMatching = flags.Contains('u', StringComparison.Ordinal) || flags.Contains('v', StringComparison.Ordinal);
+        var newFlags = flags.Contains('y', StringComparison.Ordinal) ? flags : flags + "y";
+        var splitter = (JsObject)Construct(c, [rx, newFlags], "RegExp");
+        var parts = new List<object>();
+        var lim = limit is Undefined ? uint.MaxValue : ToUint32(ToNumber(limit));
+        if (lim == 0)
+        {
+            return MakeArray(parts);
+        }
+
+        if (s.Length == 0)
+        {
+            if (RegExpExec(splitter, s) is null)
+            {
+                parts.Add(s);
+            }
+
+            return MakeArray(parts);
+        }
+
+        // The built-in splitter with the built-in exec: search forward instead of a sticky match at every position (the
+        // first position where the sticky match succeeds is where the forward search finds its match).
+        var search = splitter is JsRegExp builtIn && ReferenceEquals(Get(splitter, "exec"), RegExpExecFunction) && !unicodeMatching
+            ? RegExpProgramOf(builtIn.Source, builtIn.Flags.Replace("y", string.Empty, StringComparison.Ordinal).Replace("g", string.Empty, StringComparison.Ordinal))
+            : null;
+        var size = s.Length;
+        var p = 0;
+        var q = p;
+        while (q < size)
+        {
+            JsObject? z;
+            int e;
+            if (search is not null)
+            {
+                var match = RunRegex(search, s, q);
+                if (!match.Success)
+                {
+                    break;
+                }
+
+                q = match.Index;
+                if (q >= size)
+                {
+                    break;
+                }
+
+                e = Math.Min(match.Index + match.Length, size);
+                z = e == p ? null : MatchResult(search, match, s, false);
+                if (z is null)
+                {
+                    q = AdvanceStringIndex(s, q, unicodeMatching);
+                    continue;
+                }
+            }
+            else
+            {
+                Set(splitter, "lastIndex", (double)q, true);
+                z = RegExpExec(splitter, s);
+                if (z is null)
+                {
+                    q = AdvanceStringIndex(s, q, unicodeMatching);
+                    continue;
+                }
+
+                e = (int)Math.Min(ToLength(Get(splitter, "lastIndex")), size);
+                if (e == p)
+                {
+                    q = AdvanceStringIndex(s, q, unicodeMatching);
+                    continue;
+                }
+            }
+
+            parts.Add(s[p..q]);
+            if (parts.Count == lim)
+            {
+                return MakeArray(parts);
+            }
+
+            p = e;
+            var captureCount = (int)Math.Max(LengthOf(z) - 1, 0);
+            for (var i = 1; i <= captureCount; i++)
+            {
+                parts.Add(Get(z, Iteration.Index(i)));
+                if (parts.Count == lim)
+                {
+                    return MakeArray(parts);
+                }
+            }
+
+            q = p;
+        }
+
+        parts.Add(s[p..size]);
+        return MakeArray(parts);
+    }
+
+    /// <summary>SpeciesConstructor (7.3.22) with %RegExp% as the default.</summary>
+    private object SpeciesConstructor(JsObject o)
+    {
+        var c = Get(o, "constructor");
+        if (c is Undefined)
+        {
+            return RegExpConstructor;
+        }
+
+        if (c is not JsObject)
+        {
+            throw TypeError("object.constructor is not an object");
+        }
+
+        var species = Get(c, JsSymbol.Species);
+        if (species is Undefined or null)
+        {
+            return RegExpConstructor;
+        }
+
+        if (species is JsFunction function && function.IsConstructor)
+        {
+            return function;
+        }
+
+        throw TypeError("object.constructor[Symbol.species] is not a constructor");
+    }
+
+    private sealed class RegExpStringIterator(JsObject prototype, JsObject matcher, string text, bool global, bool fullUnicode) : JsObject(prototype)
+    {
+        public JsObject Matcher { get; } = matcher;
+
+        public string Text { get; } = text;
+
+        public bool Global { get; } = global;
+
+        public bool FullUnicode { get; } = fullUnicode;
+
+        public bool Done { get; set; }
+    }
+}

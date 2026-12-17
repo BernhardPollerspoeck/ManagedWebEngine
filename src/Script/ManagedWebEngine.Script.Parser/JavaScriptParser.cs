@@ -35,6 +35,16 @@ public static class JavaScriptParser
     public static ParseResult ParseModule(string source, ParserOptions? options = null) =>
         Parse(source, module: true, options ?? new ParserOptions());
 
+    /// <summary>
+    /// The early errors of a regular expression pattern (22.2.1), as for a literal: null when the pattern is valid, else
+    /// V8's message. For <c>new RegExp(pattern, flags)</c> in the own engine.
+    /// </summary>
+    public static string? ValidateRegExp(string pattern, bool unicode, bool unicodeSets)
+    {
+        ArgumentNullException.ThrowIfNull(pattern);
+        return RegExpValidator.Validate(pattern, unicode, unicodeSets);
+    }
+
     private static ParseResult Parse(string source, bool module, ParserOptions options)
     {
         ArgumentNullException.ThrowIfNull(source);
