@@ -1,4 +1,5 @@
 using System.Text;
+using ManagedWebEngine.Css.AngleSharp;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Html.AngleSharp;
 using ManagedWebEngine.Net;
@@ -562,6 +563,123 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
         }
     }
 
+    [Fact]
+    public async Task Scripts_a_script_inserts_run_fire_load_or_error_and_delay_the_load()
+    {
+        // HTML "prepare the script element" for script-inserted scripts (#1432): TinyMCE loads its theme and plugins this way.
+        var site = new Site
+        {
+            ["index.html"] = new(Encoding.UTF8.GetBytes("""
+                <!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline'"></head>
+                <body><script>
+                const add = (attributes, text) => {
+                  const script = document.createElement('script');
+                  for (const [name, value] of Object.entries(attributes)) script.setAttribute(name, value);
+                  if (text) script.textContent = text;
+                  const what = attributes.src || attributes.type || (text ? 'inline' : 'empty');
+                  script.onload = () => console.log('load ' + what);
+                  script.onerror = () => console.log('error ' + what);
+                  document.head.appendChild(script);
+                  return script;
+                };
+                add({ src: 'slow.js' });
+                add({ src: 'missing.js' });
+                add({ src: 'https://elsewhere.test/refused.js' });
+                add({ src: 'https://[' });
+                add({}, "console.log('inline inserted ran')");
+                add({ type: 'importmap' }, '{"imports":{}}');
+                add({ type: 'text/plain' }, "console.log('data block ran')");
+                add({ nomodule: '' }, "console.log('nomodule ran')");
+                add({}).textContent = "console.log('text given later ran')";
+                window.addEventListener('load', () => console.log('window load'));
+                console.log('inserter done');
+                </script></body></html>
+                """), "text/html; charset=utf-8"),
+            ["slow.js"] = Js("console.log('slow ran')", delayMs: 300),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is LoadStateChanged { State: LoadState.Complete });
+
+        var logs = messages.OfType<ConsoleMessage>().Where(m => m.Level == ConsoleLevel.Log).Select(m => m.Text).ToList();
+        Assert.Equal(
+            ["error https://[", "error https://elsewhere.test/refused.js", "error missing.js", "inline inserted ran", "inserter done",
+                "load slow.js", "slow ran", "text given later ran", "window load"],
+            logs.Order(StringComparer.Ordinal));
+        Assert.Equal("inserter done", logs[0]);
+        Assert.True(logs.IndexOf("slow ran") < logs.IndexOf("load slow.js"));
+        // The window's load waits for the inserted scripts, the slow one included.
+        Assert.Equal("window load", logs[^1]);
+        Assert.Contains(messages, m => m is ConsoleMessage { Level: ConsoleLevel.Error } error && error.Text.Contains("missing.js", StringComparison.Ordinal));
+        Assert.DoesNotContain("refused.js", site.Requests);
+    }
+
+    [Fact]
+    public async Task Scripts_that_started_or_came_from_parsed_markup_never_run_when_inserted()
+    {
+        // The "already started" flag (#1432): parsed scripts, their clones, and scripts of markup a script parsed.
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <script id="parsed">console.log('parsed ran')</script>
+                <script>
+                const parsedScript = document.getElementById('parsed');
+                document.body.appendChild(parsedScript.cloneNode(true));
+                document.body.appendChild(parsedScript);
+                const fresh = document.createElement('script');
+                fresh.textContent = "console.log('clone of a fresh script ran')";
+                document.body.appendChild(fresh.cloneNode(true));
+                const fromParser = new DOMParser().parseFromString("<script>console.log('DOMParser script ran')<\/script>", 'text/html');
+                document.body.appendChild(fromParser.querySelector('script'));
+                const created = document.implementation.createHTMLDocument();
+                created.body.innerHTML = "<script>console.log('createHTMLDocument script ran')<\/script>";
+                document.body.appendChild(created.body.firstChild);
+                document.body.insertAdjacentHTML('beforeend', "<script>console.log('markup script ran')<\/script>");
+                console.log('done');
+                </script>
+                """),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is LoadStateChanged { State: LoadState.Complete }, realCss: true);
+
+        Assert.Equal(["parsed ran", "done", "clone of a fresh script ran"], Texts(messages));
+    }
+
+    [Fact]
+    public async Task Style_sheet_links_a_script_inserts_apply_fire_load_or_error_and_load_again_on_an_href_change()
+    {
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <div id="t">text</div>
+                <script>
+                const color = () => getComputedStyle(document.getElementById('t')).color;
+                const link = (href) => {
+                  const element = document.createElement('link');
+                  element.setAttribute('rel', 'stylesheet');
+                  element.setAttribute('href', href);
+                  element.onload = () => console.log('load ' + element.getAttribute('href') + ' ' + color());
+                  element.onerror = () => console.log('error ' + element.getAttribute('href'));
+                  document.head.appendChild(element);
+                  return element;
+                };
+                const first = link('a.css');
+                first.addEventListener('load', () => first.setAttribute('href', 'b.css'), { once: true });
+                link('missing.css');
+                window.addEventListener('load', () => console.log('window load ' + color()));
+                console.log('before ' + color());
+                </script>
+                """),
+            ["a.css"] = new(Encoding.UTF8.GetBytes("#t { color: rgb(1, 2, 3) }"), "text/css", DelayMs: 100),
+            ["b.css"] = new(Encoding.UTF8.GetBytes("#t { color: rgb(4, 5, 6) }"), "text/css", DelayMs: 100),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is LoadStateChanged { State: LoadState.Complete }, realCss: true);
+
+        var logs = Texts(messages);
+        Assert.Equal(["before rgb(0, 0, 0)", "error missing.css", "load a.css rgb(1, 2, 3)", "load b.css rgb(4, 5, 6)", "window load rgb(4, 5, 6)"],
+            logs.Where(text => !text.StartsWith("Failed", StringComparison.Ordinal)));
+    }
+
     private static Resource Html(string body) => new(Encoding.UTF8.GetBytes($"<!DOCTYPE html><html><body>{body}</body></html>"), "text/html; charset=utf-8");
 
     private static Resource Js(string body, int delayMs = 0) => new(Encoding.UTF8.GetBytes(body), "text/javascript", delayMs);
@@ -571,7 +689,7 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
 
     /// <summary>Navigates to index.html of the site and collects the messages (acknowledging frames) until one matches.</summary>
     private async Task<List<EngineMessage>> LoadAsync(Site site, Func<EngineMessage, bool> until, ScriptLimits? limits = null,
-        string? url = null)
+        string? url = null, bool realCss = false)
     {
         var services = Fakes.Services() with
         {
@@ -580,6 +698,12 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
             Script = new JintScriptEngine(),
             ScriptLimits = limits ?? ScriptLimits.Default,
         };
+        if (realCss)
+        {
+            // Selector queries and computed styles need the real CSS parser and style engine.
+            services = services with { CssParser = new AngleSharpCssParser(), StyleEngine = parser => new AngleSharpStyleEngine(parser) };
+        }
+
         _connection = InProcessEngine.Start(services);
         await _connection.SendAsync(new CreatePage(Page, 400, 300, 1), TestContext.Current.CancellationToken);
         await _connection.SendAsync(new Navigate(Page, new NavigationId(1), url ?? Origin + "index.html"), TestContext.Current.CancellationToken);

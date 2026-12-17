@@ -115,7 +115,8 @@ public sealed class Document : Node
 
     /// <summary>
     /// Called after an element was inserted into the document tree (the inserted element, which may hold script elements;
-    /// #1432): Core prepares every script element in it that has not started yet. Unset, it costs nothing. One callback per
+    /// #1432), and after a node was inserted into a script element in it (the script): Core prepares every script element in
+    /// it that has not started yet. Unset, it costs nothing. One callback per
     /// document, engine thread.
     /// </summary>
     public Action<Node>? ScriptInserted { get; set; }

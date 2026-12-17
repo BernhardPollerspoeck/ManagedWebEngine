@@ -748,6 +748,12 @@ public abstract partial class Node : EventTarget
             }
         }
 
+        // A connected script element that has not started yet starts once it gets its text (HTML "children changed steps").
+        if (this is Element { IsHtml: true, LocalName: "script" } && _document.ScriptInserted is { } scriptChildrenChanged && InDocumentTree)
+        {
+            scriptChildrenChanged(this);
+        }
+
         if (node is Element { IsHtml: true, LocalName: "link" } insertedLink)
         {
             _document.LinkChanged?.Invoke(insertedLink);
