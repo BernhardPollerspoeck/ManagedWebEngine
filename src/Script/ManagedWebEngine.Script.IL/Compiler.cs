@@ -965,6 +965,7 @@ internal sealed partial class Compiler
     private E ObjectLiteral(ObjectExpression obj)
     {
         var target = E.Variable(typeof(JsObject), "object");
+        var computedKey = E.Variable(typeof(object), "computedKey");
         var list = new List<E> { E.Assign(target, E.Call(Rt(nameof(Runtime.CreateObject)))) };
         foreach (var node in obj.Properties)
         {
@@ -979,16 +980,25 @@ internal sealed partial class Compiler
                 throw new NotSupportedSyntaxException(node.GetType().Name);
             }
 
-            var key = property.Computed
-                ? (E)E.Call(Op(nameof(Operations.ToPropertyKey)), Expr(property.Key))
-                : E.Constant(StaticKey(property.Key));
+            if (property.Computed)
+            {
+                list.Add(E.Assign(computedKey, E.Call(Op(nameof(Operations.ToPropertyKey)), Expr(property.Key))));
+            }
+
+            var key = property.Computed ? computedKey : (E)E.Constant(StaticKey(property.Key));
             var staticName = property.Computed ? string.Empty : (string)((ConstantExpression)key).Value!;
+
+            // SetFunctionName with a computed key (a string or a symbol) happens at run time.
+            E Named(E function, string prefix) => property.Computed
+                ? E.Call(Rt(nameof(Runtime.SetFunctionName)), function, computedKey, E.Constant(prefix))
+                : function;
             switch (property.Kind)
             {
                 case PropertyKind.Get or PropertyKind.Set:
                     {
                         var function = MakeFunction((IFunction)property.Value, (property.Kind == PropertyKind.Get ? "get " : "set ") + staticName, FunctionKind.Method);
-                        list.Add(E.Call(Rt(nameof(Runtime.DefineAccessor)), target, key, function, E.Constant(property.Kind == PropertyKind.Get)));
+                        list.Add(E.Call(Rt(nameof(Runtime.DefineAccessor)), target, key, Named(function, property.Kind == PropertyKind.Get ? "get" : "set"),
+                            E.Constant(property.Kind == PropertyKind.Get)));
                         break;
                     }
 
@@ -998,8 +1008,10 @@ internal sealed partial class Compiler
                 default:
                     {
                         var value = property.Method
-                            ? MakeFunction((IFunction)property.Value, staticName, FunctionKind.Method)
-                            : property.Computed ? Expr(property.Value) : NamedValue(property.Value, staticName);
+                            ? Named(MakeFunction((IFunction)property.Value, staticName, FunctionKind.Method), string.Empty)
+                            : property.Computed
+                                ? IsAnonymousFunction(property.Value) ? Named(Expr(property.Value), string.Empty) : Expr(property.Value)
+                                : NamedValue(property.Value, staticName);
                         list.Add(E.Call(Rt(nameof(Runtime.DefineData)), target, key, value));
                         break;
                     }
@@ -1007,8 +1019,15 @@ internal sealed partial class Compiler
         }
 
         list.Add(E.Convert(target, typeof(object)));
-        return E.Block(typeof(object), [target], list);
+        return E.Block(typeof(object), [target, computedKey], list);
     }
+
+    private static bool IsAnonymousFunction(JsExpression value) => value switch
+    {
+        FunctionExpression { Id: null } or ArrowFunctionExpression => true,
+        ParenthesizedExpression p => IsAnonymousFunction(p.Expression),
+        _ => false,
+    };
 
     private E Logical(string op, E left, Func<E> right)
     {

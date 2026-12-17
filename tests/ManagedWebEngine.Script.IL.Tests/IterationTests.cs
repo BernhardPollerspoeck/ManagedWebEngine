@@ -46,6 +46,10 @@ public sealed class IterationTests
               Object(s) instanceof Symbol, Object(s) == s, typeof Symbol.iterator, Symbol.iterator.toString());
             """);
         Assert.Equal("symbol false Symbol(tag) tag Symbol(tag) undefined 2 3 a,b 3 true true true k undefined true true symbol Symbol(Symbol.iterator)", output);
+        Assert.Equal("[tag] get [tag] computed", Run("""
+            var named = { [s]() {}, get [t]() { return 1; }, ['comp' + 'uted']: () => 0 };
+            console.log(named[s].name, Object.getOwnPropertyDescriptor(named, t).get.name, named.computed.name);
+            """).Split('\n')[^1]);
         Assert.Equal("TypeError", ErrorName("Symbol() + '';"));
         Assert.Equal("TypeError", ErrorName("`${Symbol()}`;"));
         Assert.Equal("TypeError", ErrorName("+Symbol();"));

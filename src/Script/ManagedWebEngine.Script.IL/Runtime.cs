@@ -191,6 +191,14 @@ internal static class Runtime
         }
     }
 
+    /// <summary>SetFunctionName for a computed key: a symbol gives "[description]", a prefix "get" or "set" goes in front.</summary>
+    public static object SetFunctionName(object function, object key, string prefix)
+    {
+        var name = key is JsSymbol symbol ? symbol.Description is string description ? "[" + description + "]" : string.Empty : (string)key;
+        ((JsObject)function).DefineOwn("name", new PropertySlot(prefix.Length > 0 ? prefix + " " + name : name, PropertyFlags.Configurable));
+        return function;
+    }
+
     public static void SetLiteralPrototype(JsObject target, object prototype)
     {
         if (prototype is JsObject or null)
