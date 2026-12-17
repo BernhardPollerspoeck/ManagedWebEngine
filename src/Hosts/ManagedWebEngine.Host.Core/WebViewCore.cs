@@ -244,8 +244,25 @@ public sealed class WebViewCore
     /// </summary>
     public event EventHandler<WebViewFilePickerRequestedEventArgs>? FilePickerRequested;
 
-    /// <summary>A copy in the page: the wrapper puts the text on its window's clipboard (the engine owns no clipboard).</summary>
+    /// <summary>
+    /// A copy or cut in the page, or a page's <c>navigator.clipboard.write</c>: the wrapper puts the text and the HTML (#1423;
+    /// in its platform's HTML format, see <see cref="ClipboardHtml"/>) on its window's clipboard (the engine owns no clipboard).
+    /// </summary>
     public event EventHandler<WebViewClipboardEventArgs>? CopyRequested;
+
+    /// <summary>
+    /// A page wants to read the clipboard (<c>navigator.clipboard.readText</c> or <c>read</c>, #1423): the handler asks the person
+    /// (every time, nothing is stored) and sets <see cref="WebViewClipboardReadEventArgs.Allow"/>, at once or later through a
+    /// deferral; then the core reads the clipboard with <see cref="ClipboardReader"/> and hands it to the page. Without a
+    /// handler, or without a reader, the page is refused.
+    /// </summary>
+    public event EventHandler<WebViewClipboardReadEventArgs>? ClipboardReadRequested;
+
+    /// <summary>
+    /// Reads the window's clipboard (#1423): its text, HTML (the fragment only) and files (images as PNG). The wrappers set
+    /// it; it serves <see cref="ClipboardReadRequested"/> once the person allowed it.
+    /// </summary>
+    public Func<Task<WebViewClipboardContent>>? ClipboardReader { get; set; }
 
     /// <summary>
     /// The caret of the page's focused text field moved, or the focus left it (#1384): the wrapper places its IME's
@@ -794,6 +811,39 @@ public sealed class WebViewCore
     }
 
     /// <summary>
+    /// The window's clipboard after <see cref="PasteRequested"/> (#1423): its text, HTML (the fragment only) and files. The page's
+    /// paste event gets all of them; a text field takes the text, an editing host the sanitized HTML.
+    /// </summary>
+    public void Paste(WebViewClipboardContent content)
+    {
+        if (content.Text.Length > 0 || content.Html.Length > 0 || content.Files.Count > 0)
+        {
+            Send(new PasteText(_page, content.Text, content.Html, content.Files));
+        }
+    }
+
+    // The answer to a clipboard read: the clipboard's content when the person allowed it and the wrapper can read it.
+    private async Task AnswerClipboardReadAsync(long request, bool allowed)
+    {
+        if (!allowed || ClipboardReader is not { } reader)
+        {
+            Send(new ClipboardReadAnswered(_page, request, Allowed: false));
+            return;
+        }
+
+        try
+        {
+            var content = await reader();
+            Send(new ClipboardReadAnswered(_page, request, Allowed: true, content.Text, content.Html, content.Files));
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // An unreadable clipboard refuses the page, as a person who said no.
+            Send(new ClipboardReadAnswered(_page, request, Allowed: false));
+        }
+    }
+
+    /// <summary>
     /// Searches the page's visible text for <paramref name="text"/> (#1297): every match is highlighted, the active one in its
     /// own colour and scrolled into view; <see cref="FindResultChanged"/> reports the count. Case-insensitive unless
     /// <see cref="FindOptions.MatchCase"/>; the same text again stays on the active match. An empty text ends the search.
@@ -1060,7 +1110,14 @@ public sealed class WebViewCore
                 break;
 
             case CopyToClipboard copy:
-                CopyRequested?.Invoke(this, new WebViewClipboardEventArgs(copy.Text));
+                CopyRequested?.Invoke(this, new WebViewClipboardEventArgs(copy.Text, copy.Html));
+                break;
+
+            case ClipboardReadRequested read:
+                var readRequest = read.RequestId;
+                var readArgs = new WebViewClipboardReadEventArgs(read.Origin, allowed => _ = AnswerClipboardReadAsync(readRequest, allowed));
+                ClipboardReadRequested?.Invoke(this, readArgs);
+                readArgs.CompleteUnlessDeferred();
                 break;
 
             case Host.TextInputCaret caret:
