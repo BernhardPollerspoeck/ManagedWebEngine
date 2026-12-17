@@ -208,10 +208,10 @@ public sealed class LanguageTests
             var calls = 0;
             function count() { calls++; return 'b'; }
             console.log(o?.a.b, u?.a.b, o.n?.x, o?.[o.k]?.b, u?.[count()], calls, o.a.f?.(), o.a?.f(), o.a.g?.(), u?.a.b.c.d());
-            console.log((o?.a).f(), (o.a?.f)(), delete u?.x, delete o?.k, o.k, typeof u?.x, null?.x, o.n ?? 'dflt');
+            console.log((o?.a).f(), (o.a?.f)(), (o.a?.f)?.(), (o.a?.g)?.(), delete u?.x, delete o?.k, o.k, typeof u?.x, null?.x, o.n ?? 'dflt');
             try { o.n?.x.y; console.log('short'); (o.n?.x).y; } catch (e) { console.log(e.name); }
             """);
-        Assert.Equal("1 undefined undefined 1 undefined 0 1 1 undefined undefined\n1 1 true true undefined undefined undefined dflt\nshort\nTypeError", output);
+        Assert.Equal("1 undefined undefined 1 undefined 0 1 1 undefined undefined\n1 1 1 undefined true true undefined undefined undefined dflt\nshort\nTypeError", output);
     }
 
     [Fact]

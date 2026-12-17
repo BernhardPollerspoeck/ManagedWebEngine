@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using ManagedWebEngine.Script.Parser;
 using E = System.Linq.Expressions.Expression;
 using JsExpression = ManagedWebEngine.Script.Parser.Expression;
@@ -22,6 +23,15 @@ internal sealed partial class Compiler
                 return Chain(member.Object, target => Guarded(target, member.Optional, shortValue, t => rest(GetMember(t, member))), shortValue);
             case CallExpression call:
                 {
+                    if (call.Callee is ParenthesizedExpression { Expression: ChainExpression { Expression: MemberExpression chained } })
+                    {
+                        // (a?.b)?.(): the inner chain's object is the function's this.
+                        var thisValue = E.Variable(typeof(object), "thisValue");
+                        return E.Block(typeof(object), [thisValue], E.Assign(thisValue, UndefinedConstant),
+                            Guarded(ChainedCallee(chained, thisValue), call.Optional, shortValue, function =>
+                                rest(E.Call(Op(nameof(Operations.Call)), function, thisValue, Arguments(call.Arguments), E.Constant(Describe(chained))))));
+                    }
+
                     var callee = call.Callee is ParenthesizedExpression { Expression: MemberExpression inner } ? inner : call.Callee;
                     if (callee is MemberExpression member && member.Object is not Super)
                     {
@@ -54,11 +64,14 @@ internal sealed partial class Compiler
     private E CallParenthesizedChain(MemberExpression member, CallExpression call)
     {
         var thisValue = E.Variable(typeof(object), "thisValue");
-        var function = Chain(member.Object, target => Guarded(target, member.Optional, UndefinedConstant,
-            t => E.Block(typeof(object), E.Assign(thisValue, t), GetMember(t, member))), UndefinedConstant);
         return E.Block(typeof(object), [thisValue], E.Assign(thisValue, UndefinedConstant),
-            E.Call(Op(nameof(Operations.Call)), function, thisValue, Arguments(call.Arguments), E.Constant(Describe(member))));
+            E.Call(Op(nameof(Operations.Call)), ChainedCallee(member, thisValue), thisValue, Arguments(call.Arguments), E.Constant(Describe(member))));
     }
+
+    /// <summary>The value of the chain <c>a?.b</c> in parentheses, keeping <c>a</c> in <paramref name="thisValue"/>.</summary>
+    private E ChainedCallee(MemberExpression member, ParameterExpression thisValue) =>
+        Chain(member.Object, target => Guarded(target, member.Optional, UndefinedConstant,
+            t => E.Block(typeof(object), E.Assign(thisValue, t), GetMember(t, member))), UndefinedConstant);
 
     /// <summary><c>delete a?.b</c>: true when the chain short-circuits.</summary>
     private E DeleteChain(MemberExpression member) =>
