@@ -164,7 +164,8 @@ internal static class Operations
             return value;
         }
 
-        string[] order = hint == "string" ? ["toString", "valueOf"] : ["valueOf", "toString"];
+        // A Date's @@toPrimitive treats the default hint as string (ECMA-262 21.4.4.45).
+        string[] order = hint == "string" || (hint == "default" && o is JsDate) ? ["toString", "valueOf"] : ["valueOf", "toString"];
         foreach (var name in order)
         {
             if (Get(o, name) is JsFunction method && method.Call(o, []) is var result && result is not JsObject)

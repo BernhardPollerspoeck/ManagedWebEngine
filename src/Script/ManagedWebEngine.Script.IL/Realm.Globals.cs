@@ -55,6 +55,8 @@ internal sealed partial class Realm
         SetUpString();
         SetUpNumberAndBoolean();
         SetUpMath();
+        SetUpDate();
+        SetUpIntl();
         SetUpErrors();
         SetUpHost();
     }
@@ -101,6 +103,7 @@ internal sealed partial class Realm
             {
                 JsArray => "Array",
                 JsFunction => "Function",
+                JsDate => "Date",
                 { Internal: "Error" } => "Error",
                 { Internal: "Arguments" } => "Arguments",
                 { Internal: string } => "String",

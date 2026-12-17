@@ -56,13 +56,16 @@ internal static class FeatureSkipList
                 "rest-parameters", "for-of", "tagged-template", "tail-call-optimization",
                 "regexp-dotall", "regexp-lookbehind", "regexp-named-groups", "regexp-unicode-property-escapes", "regexp-match-indices",
                 "regexp-modifiers", "regexp-duplicate-named-groups", "regexp-v-flag", "RegExp.escape", "String.prototype.matchAll",
-                "json-superset", "json-parse-with-source", "Intl", "Temporal", "dynamic-import", "import.meta", "top-level-await",
+                "json-superset", "json-parse-with-source", "Temporal", "dynamic-import", "import.meta", "top-level-await",
                 "iterator-helpers", "set-methods", "array-grouping", "change-array-by-copy", "resizable-arraybuffer",
                 "arraybuffer-transfer", "Float16Array", "Math.sumPrecise", "uint8array-base64", "Array.fromAsync",
                 "explicit-resource-management", "decorators", "promise-with-resolvers", "promise-try", "iterator-sequencing",
                 "Error.isError", "upsert", "canonical-tz", "legacy-regexp", "error-stack-accessor", "Atomics.waitAsync",
                 "import-defer", "source-phase-imports", "source-phase-imports-module-source", "iterator-chunking",
                 "iterator-includes", "Iterator.prototype.join",
-            }.Select(feature => new KeyValuePair<string, string>(feature, "not in the own engine's walking skeleton yet"))),
+            }.Select(feature => new KeyValuePair<string, string>(feature, "not in the own engine's walking skeleton yet")))
+            // Intl (#1410): what the ticket leaves out (Segmenter and supportedValuesOf need iterators) or does not name.
+            .Concat(new[] { "Intl.Segmenter", "Intl-enumeration", "Intl.DurationFormat", "Intl.Locale-info" }
+                .Select(feature => new KeyValuePair<string, string>(feature, "not in the own engine's Intl yet"))),
         StringComparer.Ordinal);
 }
