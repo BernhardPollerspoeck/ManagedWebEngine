@@ -75,7 +75,7 @@ internal sealed partial class ScriptRunner
 
         // sameOriginWithAncestors (WebAuthn 5.1.3, 5.1.4) false: the top-level origin goes into the client data (#1426).
         var topOrigin = TopOriginIfCrossOrigin(context);
-        if (topOrigin is not null && request.Operation == ScriptCredentialOperation.Create && !context.Page.ConsumeActivation())
+        if (topOrigin is not null && request.Operation == ScriptCredentialOperation.Create && !context.Page.ConsumeActivation(context))
         {
             throw Failure("NotAllowedError", "A user activation is required to create a credential in a cross-origin iframe.");
         }

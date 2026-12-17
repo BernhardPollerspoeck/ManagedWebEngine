@@ -352,7 +352,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         var context = _focusedContext ?? _top;
         if (key.Action == KeyAction.Down && key.Key is not ("Escape" or "Shift" or "Control" or "Alt" or "Meta"))
         {
-            Activate();
+            Activate(context);
         }
 
         if (!FireKey(context, key) || ContextMenuKey(context, key) || EscapeKey(context, key) || FieldKey(key) || EditingKey(key) || FormKey(key)
@@ -595,7 +595,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         {
             WebAuthnFieldPressed(target);
             // A press is an activation-triggering input event (HTML, user activation): window.open may open a popup now.
-            Activate();
+            Activate(context);
         }
 
         if (pointer.Action == PointerAction.Down && pointer.Button == MouseButton.Left && ScrollbarPress(context, target, pointer.X, pointer.Y))

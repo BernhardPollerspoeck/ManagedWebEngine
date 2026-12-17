@@ -134,13 +134,19 @@ public sealed class WebAuthnTests
     [Fact]
     public async Task A_cross_site_iframe_with_the_allow_attribute_registers_and_signs_in_with_cross_origin_client_data_and_without_it_is_refused()
     {
-        // #1426: https://top.example.org embeds https://login.example.com; with allow the frame registers (after a click, the
-        // user activation create needs there) and signs in for its own RP ID, the client data names the top origin.
+        // #1426: https://top.example.org embeds https://login.example.com; with allow the frame registers (after a click into
+        // it, the user activation create needs there; a click outside it does not count) and signs in for its own RP ID, the
+        // client data names the top origin.
         const string frameScript = """
             log('policy', document.featurePolicy.allowsFeature('publickey-credentials-create'), document.featurePolicy.allowsFeature('publickey-credentials-get'));
             const options = { publicKey: { rp: { id: 'example.com', name: 'Example' }, user, challenge: new Uint8Array([9, 9, 9]), pubKeyCredParams: es256 } };
             log('no activation', await name(navigator.credentials.create(options)));
             log('top rp', await name(navigator.credentials.get({ publicKey: { challenge: new Uint8Array(1), rpId: 'top.example.org' } })));
+            // A click in the embedding page, outside the frame, does not activate the cross-origin frame (as in Chrome).
+            const pressed = new Promise((resolve) => addEventListener('message', (e) => { if (e.data === 'pressed') resolve(); }));
+            console.log('click outside');
+            await pressed;
+            log('outside click', await name(navigator.credentials.create(options)));
             const clicked = new Promise((resolve) => { document.body.onclick = () => resolve(); });
             document.body.style.height = '100px';
             console.log('click');
@@ -152,13 +158,17 @@ public sealed class WebAuthnTests
             """;
         var authenticator = new SoftwareAuthenticator();
         var (log, requests) = await Run(frameScript, authenticator,
-            embedder: """<iframe src="https://login.example.com/" allow="publickey-credentials-create; publickey-credentials-get"></iframe>""");
+            embedder: """
+                <iframe src="https://login.example.com/" allow="publickey-credentials-create; publickey-credentials-get"></iframe>
+                <div style="height:100px"></div>
+                <script>addEventListener('mousedown', () => frames[0].postMessage('pressed', '*'));</script>
+                """);
 
-        Assert.Equal(["policy true true", "no activation NotAllowedError", "top rp SecurityError"], log[..3]);
-        var created = log[3].Split(' ');
+        Assert.Equal(["policy true true", "no activation NotAllowedError", "top rp SecurityError", "outside click NotAllowedError"], log[..4]);
+        var created = log[4].Split(' ');
         Assert.Equal("""{"type":"webauthn.create","challenge":"CQkJ","origin":"https://login.example.com","crossOrigin":true,"topOrigin":"https://top.example.org"}""",
             Encoding.UTF8.GetString(FromBase64Url(created[1])));
-        var assertion = log[4].Split(' ');
+        var assertion = log[5].Split(' ');
         var clientData = FromBase64Url(assertion[3]);
         Assert.Equal("""{"type":"webauthn.get","challenge":"Bw","origin":"https://login.example.com","crossOrigin":true,"topOrigin":"https://top.example.org"}""",
             Encoding.UTF8.GetString(clientData));
@@ -340,7 +350,7 @@ public sealed class WebAuthnTests
     /// <paramref name="authenticator"/> as the web view core does, until the page logs "end" and <paramref name="until"/> holds.
     /// <c>hold()</c> makes the authenticator wait from then on (for abort and timeout). With <paramref name="embedder"/> the page
     /// opens https://top.example.org/ with that markup, which embeds the script's page (#1426); <c>console.log('click')</c>
-    /// clicks at (10, 10).
+    /// clicks at (10, 10), into the frame, <c>console.log('click outside')</c> at (10, 200), below it.
     /// </summary>
     private static async Task<(List<string> Log, List<EngineMessage> Requests)> Run(string script, SoftwareAuthenticator? authenticator,
         string url = "https://login.example.com/", Func<bool>? until = null, string? permissionsPolicy = null, string? embedder = null)
@@ -386,6 +396,7 @@ public sealed class WebAuthnTests
         var waiting = new ConcurrentDictionary<long, WebAuthnRequested>();
         var ended = false;
         var (clickDue, loaded) = (false, false);
+        int? clickY = null;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(60));
         await using var messages = connection.ReadMessagesAsync(timeout.Token).GetAsyncEnumerator(timeout.Token);
@@ -422,7 +433,10 @@ public sealed class WebAuthnTests
                     ended = true;
                     break;
                 case ConsoleMessage { Text: "click" }:
-                    clickDue = true;
+                    (clickDue, clickY) = (true, 10);
+                    break;
+                case ConsoleMessage { Text: "click outside" }:
+                    (clickDue, clickY) = (true, 200);
                     break;
                 case LoadStateChanged { State: LoadState.Complete }:
                     loaded = true;
@@ -481,10 +495,10 @@ public sealed class WebAuthnTests
 
             if (clickDue && loaded)
             {
-                // The click of the cross-site frame test, once the page (and so the iframe) is laid out.
+                // The clicks of the cross-site frame test, once the page (and so the iframe) is laid out.
                 clickDue = false;
-                await connection.SendAsync(new PointerInput(page, PointerAction.Down, 10, 10, MouseButton.Left, MouseButtons.Left, Modifiers.None, 1), token);
-                await connection.SendAsync(new PointerInput(page, PointerAction.Up, 10, 10, MouseButton.Left, MouseButtons.None, Modifiers.None, 2), token);
+                await connection.SendAsync(new PointerInput(page, PointerAction.Down, 10, clickY!.Value, MouseButton.Left, MouseButtons.Left, Modifiers.None, 1), token);
+                await connection.SendAsync(new PointerInput(page, PointerAction.Up, 10, clickY.Value, MouseButton.Left, MouseButtons.None, Modifiers.None, 2), token);
             }
         }
 
