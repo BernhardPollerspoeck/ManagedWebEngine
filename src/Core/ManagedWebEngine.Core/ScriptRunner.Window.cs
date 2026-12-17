@@ -463,6 +463,24 @@ internal sealed partial class ScriptRunner
         return node as Element;
     }
 
+    bool IScriptHost.ExecCommand(string command, string value)
+    {
+        // The commands read the computed style (formatting state, line feeds in pre).
+        UpdateLayout();
+        return _context?.Page.ExecCommand(_document, command, value, (markup, context) => ((IScriptHost)this).ParseFragment(markup, context, false)) ?? false;
+    }
+
+    string IScriptHost.QueryCommand(EditingQuery query, string command)
+    {
+        if (query is EditingQuery.State or EditingQuery.Value)
+        {
+            // State and value read the computed style.
+            UpdateLayout();
+        }
+
+        return _context?.Page.QueryCommand(_document, query, command) ?? (query == EditingQuery.Value ? string.Empty : "false");
+    }
+
     int IScriptHost.RequestAnimationFrame(ScriptCallback callback)
     {
         var id = ++_lastAnimationFrameId;

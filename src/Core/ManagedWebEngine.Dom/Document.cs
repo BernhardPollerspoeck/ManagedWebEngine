@@ -251,6 +251,25 @@ public sealed class Document : Node
 
     private readonly List<Element> _topLayer = [];
 
+    private bool _designMode;
+
+    /// <summary>
+    /// designMode (HTML 6.8.2, #1421): the whole document is editable, its body (the document element without one) the editing
+    /// host. Turning it on marks layout dirty, as the caret may show.
+    /// </summary>
+    public bool DesignMode
+    {
+        get => _designMode;
+        set
+        {
+            if (_designMode != value)
+            {
+                _designMode = value;
+                MarkLayoutDirty();
+            }
+        }
+    }
+
     private EditingMarks? _editing;
 
     /// <summary>

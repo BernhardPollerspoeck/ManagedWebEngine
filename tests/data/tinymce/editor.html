@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<!-- TinyMCE 6.8.5 (MIT, see license.txt), bundled for the manual check of #1421: bold, lists, links and typing in the demo
+     window. Open this file in the demo window (or the test browser). The editor is inline (a contenteditable div), so its
+     commands run through document.execCommand and the engine's editing. -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>TinyMCE (execCommand check)</title>
+<style>
+  body { margin: 16px; font: 16px sans-serif; }
+  #editor { min-height: 160px; padding: 8px; border: 1px solid #888; }
+</style>
+<script src="tinymce.min.js"></script>
+</head>
+<body>
+<h1>TinyMCE 6</h1>
+<p>Click into the box, type, select text and use the toolbar (bold, italic, underline, lists, link) or Ctrl+B/I/U.</p>
+<div id="editor"><p>Hello <strong>TinyMCE</strong>, type here.</p></div>
+<script>
+  tinymce.init({
+    selector: '#editor',
+    inline: true,
+    menubar: false,
+    plugins: 'lists link',
+    toolbar: 'bold italic underline | bullist numlist | link',
+    license_key: 'gpl',
+    promotion: false,
+    branding: false
+  });
+</script>
+</body>
+</html>
