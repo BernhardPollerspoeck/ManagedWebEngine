@@ -3324,7 +3324,8 @@ gets the same objects; an `eval` would differ, eval is round 3). `String.raw`. `
 blocks and out of `try` with a `finally` (the exceptions row). `debugger` is a no-op (no debugger in the skeleton).
 test262 since #1408: `optional-chaining` and `tagged-template` are off `FeatureSkipList.OwnEngine`; of the 147 tests that run
 in `language/expressions/optional-chaining`, `tagged-template`, `template-literal`, `built-ins/String/raw` and with those
-features elsewhere, 128 pass (87.1 %; 90.1 % without the 5 that need `eval`, round 3); the other 14 fail on what later
+features elsewhere, 128 pass (87.1 %; 90.1 % without the 5 that need `eval`, round 3: the count the ticket's 90 % target is measured by, as
+the product owner decided); the other 14 fail on what later
 tickets bring (classes, async functions, for-of, spread, `Reflect`, the Function constructor).
 
 test262: `tests/ManagedWebEngine.Conformance.Test262 --engine il` runs the same runner against the own engine with its own
