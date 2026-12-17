@@ -28,6 +28,7 @@ public sealed class AngleSharpHtmlParser : IHtmlParser
         {
             CharacterSet = sniffed.Name,
             Mode = ToDocumentMode(source),
+            ScriptingEnabled = options.ScriptingEnabled,
         };
         DomConverter.CopyChildren(source, document, shadowRoots);
 

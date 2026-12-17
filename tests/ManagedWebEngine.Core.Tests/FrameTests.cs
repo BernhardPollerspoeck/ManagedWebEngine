@@ -278,6 +278,37 @@ public sealed class FrameTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Noscript_is_raw_text_without_a_box_where_scripts_run_and_markup_with_parseHTMLUnsafe()
+    {
+        // #1400: the document runs scripts, so its noscript holds one text node and generates no box, and innerHTML keeps its
+        // markup as text; a Document.parseHTMLUnsafe document parses it as elements, as before (the sandboxed frame: DeclarativeRefreshTests).
+        _site["index.html"] = Html("<noscript><p>JS off</p></noscript>"
+            + "<div id=\"host\"></div><script>"
+            + "addEventListener('load', () => {"
+            + "  const top = document.querySelector('noscript');"
+            + "  console.log('top', top.childNodes.length, top.firstChild.nodeType, top.firstChild.data, top.getClientRects().length);"
+            + "  const parsed = Document.parseHTMLUnsafe('<body><noscript><p>JS off</p></noscript>').querySelector('noscript');"
+            + "  console.log('parseHTMLUnsafe', parsed.firstElementChild.localName);"
+            + "  const host = document.getElementById('host');"
+            + "  host.innerHTML = '<noscript><b>a &amp; b</b></noscript>';"
+            + "  const inner = host.firstChild;"
+            + "  console.log('inner', inner.childNodes.length, inner.firstChild.data, inner.innerHTML, host.innerHTML);"
+            + "  inner.innerHTML = '<i>x</i>';"
+            + "  console.log('set', inner.childNodes.length, inner.firstChild.nodeType, inner.innerHTML);"
+            + "});</script>");
+
+        var messages = await OpenAsync(until: m => m is LoadStateChanged { State: LoadState.Complete });
+
+        var console = messages.OfType<ConsoleMessage>().Select(m => m.Text).ToList();
+        Assert.Equal([
+            "top 1 3 <p>JS off</p> 0",
+            "parseHTMLUnsafe p",
+            "inner 1 <b>a &amp; b</b> <b>a &amp; b</b> <noscript><b>a &amp; b</b></noscript>",
+            "set 1 3 <i>x</i>",
+        ], console);
+    }
+
+    [Fact]
     public async Task Iframes_a_script_inserts_load_and_fire_load_at_the_element_once_and_parsed_ones_before_the_window_load()
     {
         // #1380: appended with src, with srcdoc, through innerHTML and insertAdjacentHTML, and inside an appended subtree; the

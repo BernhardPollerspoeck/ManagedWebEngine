@@ -378,11 +378,13 @@ internal sealed partial class BrowsingContext : IDisposable
 
     /// <summary>
     /// The scripts of the current document, created now if it has no realm yet (a tool evaluates in a page without
-    /// scripts, or the page has init scripts); null without a document, without a script engine or with scripts off.
+    /// scripts, or the page has init scripts); null without a document, without a script engine or with scripts off (a
+    /// sandbox without allow-scripts, or a document parsed with scripting disabled).
     /// </summary>
     internal ScriptRunner? EnsureScripts()
     {
-        if (_scripts is null && _createScripts is { } create && _page.Services.Script is not null && !ScriptsDisabled)
+        if (_scripts is null && _createScripts is { } create && _page.Services.Script is not null && !ScriptsDisabled
+            && Document?.ScriptingEnabled != false)
         {
             create();
         }
@@ -447,6 +449,19 @@ internal sealed partial class BrowsingContext : IDisposable
         || (Container?.GetAttribute("sandbox") is { } sandbox
             && !sandbox.Split((char[])[' ', '\t', '\n', '\f', '\r'], StringSplitOptions.RemoveEmptyEntries)
                 .Any(token => token.Equals("allow-scripts", StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>
+    /// HTML "scripting is enabled" for a document this context is about to parse: the page has a script engine, the context
+    /// is not sandboxed without allow-scripts (<see cref="ScriptsDisabled"/>), no enforced sandbox directive of the response's
+    /// <paramref name="responseCsp"/> leaves allow-scripts out, and the document around a nested context has scripting (the
+    /// sandboxing flags of its CSP carry over to its frames). The parser parses noscript as raw text with it (#1400).
+    /// </summary>
+    private bool ScriptingEnabledFor(IReadOnlyList<CspPolicy> responseCsp) =>
+        _page.Services.Script is not null
+        && !ScriptsDisabled
+        && Parent?.Document?.ScriptingEnabled != false
+        && !responseCsp.Any(policy => !policy.ReportOnly && policy.Directives.TryGetValue("sandbox", out var sandbox)
+            && !sandbox.Values.Any(token => token.Equals("allow-scripts", StringComparison.OrdinalIgnoreCase)));
 
     /// <summary>
     /// The document of an iframe with a sandbox attribute without the allow-same-origin token, and of everything nested in it,
@@ -564,7 +579,7 @@ internal sealed partial class BrowsingContext : IDisposable
             var ownName = string.IsNullOrWhiteSpace(options.HostProduct) ? "ManagedWebEngine" : options.HostProduct.Trim();
             var bytes = UserAgentMaskWarningPage.Build(System.Globalization.CultureInfo.CurrentUICulture, site, ownName,
                 _page.OwnIdentity.UserAgent, _page.MaskedIdentity.UserAgent);
-            var (parsed, parseTime) = await Task.Run(() => TimedParse(bytes, new HtmlParseOptions(url)), cancellationToken);
+            var (parsed, parseTime) = await Task.Run(() => TimedParse(bytes, new HtmlParseOptions(url) { ScriptingEnabled = ScriptingEnabledFor([]) }), cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             _page.AddParseTime(parseTime);
             _maskWarning = (url.Href, site, parsed.Document);
@@ -603,7 +618,7 @@ internal sealed partial class BrowsingContext : IDisposable
     private void ShowInitialDocument(Url parentBase)
     {
         Url.TryParse("about:blank", null, out var blank);
-        var (parsed, parseTime) = TimedParse([], new HtmlParseOptions(blank!) { TransportEncoding = "utf-8" });
+        var (parsed, parseTime) = TimedParse([], new HtmlParseOptions(blank!) { TransportEncoding = "utf-8", ScriptingEnabled = ScriptingEnabledFor([]) });
         _page.AddParseTime(parseTime);
         var document = parsed.Document;
         var loading = new CancellationTokenSource();
@@ -783,7 +798,7 @@ internal sealed partial class BrowsingContext : IDisposable
         {
             Url.TryParse("about:blank", null, out var blank);
             var bytes = ErrorPage.Build(urlText, "This frame crashed", "The process of this frame ended. The page around it keeps running.");
-            var (parsed, parseTime) = await Task.Run(() => TimedParse(bytes, new HtmlParseOptions(blank!)), cancellationToken);
+            var (parsed, parseTime) = await Task.Run(() => TimedParse(bytes, new HtmlParseOptions(blank!) { ScriptingEnabled = ScriptingEnabledFor([]) }), cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             _page.AddParseTime(parseTime);
             await ShowDocumentAsync(parsed.Document, null, cancellationToken, enginePage: true);
@@ -952,7 +967,7 @@ internal sealed partial class BrowsingContext : IDisposable
                 Url.TryParse("about:srcdoc", null, out var srcdocUrl);
                 var bytes = Encoding.UTF8.GetBytes(inline.Html);
                 var (inlineParsed, inlineTime) = await Task.Run(() => TimedParse(bytes,
-                    new HtmlParseOptions(srcdocUrl!) { TransportEncoding = "utf-8" }), cancellationToken);
+                    new HtmlParseOptions(srcdocUrl!) { TransportEncoding = "utf-8", ScriptingEnabled = ScriptingEnabledFor([]) }), cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
                 _page.AddParseTime(inlineTime);
                 _responseReferrerPolicy = null;
@@ -1034,7 +1049,13 @@ internal sealed partial class BrowsingContext : IDisposable
                 return;
             }
 
-            var options = new HtmlParseOptions(resource.Url) { TransportEncoding = resource.Charset };
+            // The response's CSP comes first: its sandbox directive decides whether scripting is enabled for the parse.
+            var responseCsp = ParseCspHeaders(resource);
+            var options = new HtmlParseOptions(resource.Url)
+            {
+                TransportEncoding = resource.Charset,
+                ScriptingEnabled = ScriptingEnabledFor(responseCsp),
+            };
             var (parsed, parseTime) = await Task.Run(() => TimedParse(resource.Body, options), cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             _page.AddParseTime(parseTime);
@@ -1045,7 +1066,6 @@ internal sealed partial class BrowsingContext : IDisposable
                 _currentUrl = resource.Url.Href;
             }
 
-            var responseCsp = ParseCspHeaders(resource);
             if (!IsTop && FrameAncestorsRefuse(new CspList(responseCsp), resource.Url))
             {
                 await ShowErrorAsync(navigation, urlText, resource.Url, NavigationError.Other,
@@ -1171,7 +1191,7 @@ internal sealed partial class BrowsingContext : IDisposable
         var (title, message) = UrlWarningPage.TextOf(threat);
         Publish(new NavigationFailed(_page.Id, navigation, urlText, NavigationError.UnsafeUrl, message));
         var bytes = UrlWarningPage.Build(url.Href, title, message);
-        var (parsed, parseTime) = await Task.Run(() => TimedParse(bytes, new HtmlParseOptions(url)), cancellationToken);
+        var (parsed, parseTime) = await Task.Run(() => TimedParse(bytes, new HtmlParseOptions(url) { ScriptingEnabled = ScriptingEnabledFor([]) }), cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         _page.AddParseTime(parseTime);
         _urlWarning = (url.Href, threat, parsed.Document);
@@ -1191,7 +1211,7 @@ internal sealed partial class BrowsingContext : IDisposable
         Publish(new NavigationFailed(_page.Id, navigation, url.Href, NavigationError.Certificate,
             $"{CertificateWarningPage.Title}: {CertificateWarningPage.ReasonText(certificate.Reason)}"));
         var bytes = CertificateWarningPage.Build(certificate, canContinue);
-        var (parsed, parseTime) = await Task.Run(() => TimedParse(bytes, new HtmlParseOptions(url)), cancellationToken);
+        var (parsed, parseTime) = await Task.Run(() => TimedParse(bytes, new HtmlParseOptions(url) { ScriptingEnabled = ScriptingEnabledFor([]) }), cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         _page.AddParseTime(parseTime);
         _certificateWarning = (url.Href, certificate, canContinue, parsed.Document);
@@ -1203,6 +1223,9 @@ internal sealed partial class BrowsingContext : IDisposable
     {
         var start = Stopwatch.GetTimestamp();
         var result = _page.Services.Html.ParseDocument(bytes, options);
+        // The document keeps the parse's scripting state whatever parser built it: the scripts, layout (noscript) and the
+        // serializer follow it.
+        result.Document.ScriptingEnabled = options.ScriptingEnabled;
         return (result, Stopwatch.GetElapsedTime(start));
     }
 
@@ -1215,7 +1238,7 @@ internal sealed partial class BrowsingContext : IDisposable
         Publish(new NavigationFailed(_page.Id, navigation, urlText, error, message));
         Url.TryParse("about:blank", null, out var blank);
         var bytes = ErrorPage.Build(urlText, "This page cannot be shown", message);
-        var (parsed, parseTime) = await Task.Run(() => TimedParse(bytes, new HtmlParseOptions(url ?? blank!)), cancellationToken);
+        var (parsed, parseTime) = await Task.Run(() => TimedParse(bytes, new HtmlParseOptions(url ?? blank!) { ScriptingEnabled = ScriptingEnabledFor([]) }), cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         _page.AddParseTime(parseTime);
         await ShowDocumentAsync(parsed.Document, null, cancellationToken, enginePage: true);
@@ -1833,7 +1856,8 @@ internal sealed partial class BrowsingContext : IDisposable
     /// </summary>
     private async Task<Task> RunScriptsAsync(Document document, Url baseUrl, CancellationToken cancellationToken)
     {
-        if (_page.Services.Script is not { } engine || ScriptsDisabled)
+        // A document parsed with scripting disabled (a CSP sandbox without allow-scripts) runs none either.
+        if (_page.Services.Script is not { } engine || ScriptsDisabled || !document.ScriptingEnabled)
         {
             return Task.CompletedTask;
         }

@@ -18,7 +18,11 @@ public readonly record struct HtmlParseOptions(Url DocumentUrl)
     /// <summary>Charset label from Content-Type, e.g. "iso-8859-1".</summary>
     public string? TransportEncoding { get; init; }
 
-    /// <summary>Affects &lt;noscript&gt;; false in M1 (no JS).</summary>
+    /// <summary>
+    /// HTML "scripting is enabled" of the document being parsed: with it, &lt;noscript&gt; content is raw text, not markup.
+    /// A document parse puts it on <see cref="Document.ScriptingEnabled"/>; a fragment parse takes the context element's
+    /// document's. Off for documents without a browsing context (DOMParser, Document.parseHTMLUnsafe).
+    /// </summary>
     public bool ScriptingEnabled { get; init; }
 
     /// <summary>

@@ -135,6 +135,14 @@ public sealed class Document : Node
     public DocumentMode Mode { get; set; }
 
     /// <summary>
+    /// HTML "scripting is enabled" for this document: the engine has a script engine, its browsing context is not sandboxed
+    /// without allow-scripts (iframe sandbox, CSP sandbox) and scripts are not switched off. The parser parses noscript as raw
+    /// text then, layout gives noscript no box and the serializer writes its text unescaped. False for a document without a
+    /// browsing context (DOMParser, createHTMLDocument). Set by the parser from its options.
+    /// </summary>
+    public bool ScriptingEnabled { get; set; }
+
+    /// <summary>
     /// The language of the HTTP Content-Language header when it names exactly one (the pragma-set default language, HTML
     /// 3.2.6.2), for :lang() on elements without a lang attribute (#1234); null otherwise. Set by Core when it loads the document.
     /// </summary>

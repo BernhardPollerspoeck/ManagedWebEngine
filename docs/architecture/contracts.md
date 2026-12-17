@@ -493,7 +493,7 @@ public interface IHtmlParser
 public readonly record struct HtmlParseOptions(Url DocumentUrl)
 {
     public string? TransportEncoding { get; init; }      // charset label from Content-Type, e.g. "iso-8859-1"
-    public bool ScriptingEnabled { get; init; }          // affects <noscript>; false in M1 (no JS)
+    public bool ScriptingEnabled { get; init; }          // HTML "scripting is enabled": <noscript> content is raw text (#1400)
     public bool CollectErrors { get; init; }             // fill HtmlParseResult.Errors
 }
 
@@ -511,6 +511,7 @@ public readonly record struct HtmlParseError(int Line, int Column, string Code);
 - **Encoding:** the parser owns the WHATWG encoding sniffing: BOM, then `TransportEncoding`, then the `<meta charset>` prescan, then the default `windows-1252`. Encoding names are WHATWG labels as strings.
 - **Errors:** never throws on markup. Parse errors are data in `Errors` when asked for.
 - **The result** has `Document.Mode` (quirks) set and `<template>` contents in `TemplateElement.Content`.
+- **Scripting (#1400):** `ScriptingEnabled` is HTML's "scripting is enabled" of the document being parsed and ends up on `Document.ScriptingEnabled`. Core sets it per browsing context: a script engine, no iframe `sandbox` without `allow-scripts` (inherited), no enforced CSP `sandbox` without `allow-scripts` (inherited by nested contexts), and no such state on the parent document. A fragment parse (`innerHTML`, `outerHTML`, `insertAdjacentHTML`) takes the context element's document's state; `Document.parseHTMLUnsafe` parses with it off (as `DOMParser` will; it has no binding yet). With it, `<noscript>` content is one text node, layout gives `noscript` no box, the serializer writes its text unescaped, and a document parsed with it off runs no scripts.
 
 **First implementation: `ManagedWebEngine.Html.AngleSharp`** (`src/Html`). AngleSharp's `HtmlParser` builds its own tree; the adapter converts it into our DOM and drops it:
 
@@ -1683,7 +1684,7 @@ When `Html.Native` arrives, it adds one derived class and inherits the whole sui
 - Output: `report.md` with passed/total and the percentage overall and per `.dat` file, written by the run and committed by the WP at each change, so the number is visible in the repository and its history is the curve over time.
 - Not part of the regular `dotnet test` run (CLAUDE.md: conformance suites run in their own tickets).
 - How the test data gets into the run is Q11.
-- **As built (#1124):** the ticket decided differently from Q11 and 8.4: the `.dat` files are vendored under `tests/data/html5lib-tests/` (with the MIT LICENSE and the upstream commit in its README; upstream moved the tree-construction tests to WPT after that commit), the runner is a console program run by `tests/run-autotest.sh` in every autotest run, and `report.md` of the results folder shows passed/total, the percentage and the change against the committed `baseline.txt`; the per-file table is `html5lib/per-file.md` in the results folder. Tests marked `#script-on` count as skipped; the others run with scripting off only.
+- **As built (#1124):** the ticket decided differently from Q11 and 8.4: the `.dat` files are vendored under `tests/data/html5lib-tests/` (with the MIT LICENSE and the upstream commit in its README; upstream moved the tree-construction tests to WPT after that commit), the runner is a console program run by `tests/run-autotest.sh` in every autotest run, and `report.md` of the results folder shows passed/total, the percentage and the change against the committed `baseline.txt`; the per-file table is `html5lib/per-file.md` in the results folder. Tests marked `#script-on` count as skipped; the others run with scripting off only. Since #1400 the `#script-on` tests run with scripting enabled; nothing is skipped.
 
 ---
 
