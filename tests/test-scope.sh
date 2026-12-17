@@ -4,7 +4,7 @@
 #   pages) only for the WPT directories the changed paths touch (#1282, as on a ticket branch below; the changed paths
 #   come from HUAIBRIDGE_CHANGED_FILES when given, otherwise from git diff origin/main...HEAD). Every WPT test runs with
 #   tests/run-autotest.sh --wpt-all (the nightly workflow, and a ticket that moves a WPT pass count). Without --wpt-all
-#   both WPT steps share a time budget of 240 s (tests/run-autotest.sh, #1433), in full and ticket runs alike; report.md
+#   both WPT steps share a time budget (tests/run-autotest.sh, #1433: 240 s in a full run, 120 s in a ticket run); report.md
 #   names the pages they did not reach.
 # - With HUAIBRIDGE_TEST_SCOPE=ticket and HUAIBRIDGE_CHANGED_FILES (a file with one changed path per line) only the parts
 #   the changed paths reach directly run (#1433): a test project runs when a changed path lies in its own folder, in the
