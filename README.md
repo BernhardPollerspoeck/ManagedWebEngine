@@ -88,7 +88,7 @@ tests/update-readme-images.sh
 - **Storage:** `localStorage` and `sessionStorage` with storage events, `document.cookie`, IndexedDB and the Cache API; in memory, or in files per origin (the demo keeps them in its app-data folder).
 - **Accessibility:** an accessibility tree with roles (HTML-AAM, ARIA), accessible names (accname 1.2), states and bounds; the Avalonia, WPF and WinForms `WebView`s expose it to screen readers (UI Automation, AT-SPI).
 - **Process model and sandbox:** the engine can run out of process: one renderer process per page (named pipe or Unix domain socket, frames in shared memory) and one shared network process and one GPU process (WebGPU and WebGL, started on first use; a driver crash ends that process, not the pages, and the renderers need no GPU access); a crashed or hung renderer shows a crash page with Reload. Renderers are sandboxed: on Windows in an AppContainer and a job object, on Linux in their own namespaces with a seccomp-bpf filter. Site isolation puts cross-site iframes into renderer processes of their own.
-- **Tooling:** a headless host that renders pages to PNG, a Chrome DevTools Protocol (CDP) server that Playwright attaches to (`connectOverCDP`), an MCP server so AI agents can use the engine as their browser (tools: `navigate`, `screenshot`, `read_page`, `read_tree`, `click`, `focus`, `type`, `select_option`, `scroll`, `back`, `forward`, `reload`, `handle_dialog`), a test browser as a web host (with a split view that compares a page with its own identity and masked as Firefox, and per-site Firefox masking for all its tabs), and the native F12 inspector with the Elements, Console, Network and Sources (JavaScript debugger with breakpoints and steps) tabs.
+- **Tooling:** a headless host that renders pages to PNG, a Chrome DevTools Protocol (CDP) server that Playwright attaches to (`connectOverCDP`), with Chrome's `WebAuthn` domain (virtual authenticators, so passkey sign-ins can be tested automatically), an MCP server so AI agents can use the engine as their browser (tools: `navigate`, `screenshot`, `read_page`, `read_tree`, `click`, `focus`, `type`, `select_option`, `scroll`, `back`, `forward`, `reload`, `handle_dialog`), a test browser as a web host (with a split view that compares a page with its own identity and masked as Firefox, and per-site Firefox masking for all its tabs), and the native F12 inspector with the Elements, Console, Network and Sources (JavaScript debugger with breakpoints and steps) tabs.
 - **Host core:** `WebViewCore` (`ManagedWebEngine.Host.Core`, NuGet), the framework-neutral logic of a web view (connection, frames, navigation and history, zoom, scrolling, input, crash page state, accessibility mirror), so any UI framework embeds the engine with a thin wrapper; new web view features land there.
 - **Skia host:** `ManagedWebEngine.Host.Skia` (NuGet) draws a `WebViewCore`'s frame, scrollbar and crash page into an `SKCanvas`, for custom integrations.
 - **Avalonia controls:** `WebView` (navigation, history, events, zoom, screen readers, crash page; a wrapper of `WebViewCore`, reachable as `Core`) and `DevToolsView` (the F12 inspector), both as NuGet packages, plus a demo desktop app.
@@ -126,6 +126,24 @@ dotnet run --project src/Hosts/ManagedWebEngine.Host.Demo -c Release -- [url-or-
 
 ```bash
 dotnet run --project src/Hosts/ManagedWebEngine.Host.Headless -c Release -- serve --cdp-port 9222
+```
+
+Passkey tests work as with Chrome: a CDP session enables the `WebAuthn` domain and adds a virtual authenticator, which then
+answers the page's `navigator.credentials` calls (`enable`, `disable`, `addVirtualAuthenticator`,
+`removeVirtualAuthenticator`, `addCredential`, `getCredentials`, `getCredential`, `removeCredential`, `clearCredentials`,
+`setUserVerified`, `setAutomaticPresenceSimulation`, events `credentialAdded` and `credentialAsserted`):
+
+```csharp
+var cdp = await page.Context.NewCDPSessionAsync(page);
+await cdp.SendAsync("WebAuthn.enable");
+await cdp.SendAsync("WebAuthn.addVirtualAuthenticator", new Dictionary<string, object>
+{
+    ["options"] = new Dictionary<string, object>
+    {
+        ["protocol"] = "ctap2", ["transport"] = "internal", ["hasResidentKey"] = true,
+        ["hasUserVerification"] = true, ["isUserVerified"] = true,
+    },
+});
 ```
 
 **Embed the Avalonia `WebView`** (`ManagedWebEngine.Host.Avalonia`). The control contains no engine: the host creates one and passes its `IEngineConnection`:
