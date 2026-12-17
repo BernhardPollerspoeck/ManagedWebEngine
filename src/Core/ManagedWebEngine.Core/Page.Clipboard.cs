@@ -112,9 +112,9 @@ internal sealed partial class Page
     /// Pasted text, HTML and files from the host's clipboard: the paste event, then (not canceled) the text into a text field
     /// or the HTML into an editing host.
     /// </summary>
-    public void Paste(string text, string html, IReadOnlyList<ClipboardFile> files)
+    public void Paste(string text, string html, ClipboardFile[] files)
     {
-        if (ToFocusedRemoteFrame(new PasteText(_id, text, html, files)))
+        if (ToFocusedRemoteFrame(new PasteText(_id, text, html, files.Length > 0 ? files : null)))
         {
             return;
         }

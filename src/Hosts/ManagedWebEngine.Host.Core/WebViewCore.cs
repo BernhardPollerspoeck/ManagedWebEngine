@@ -818,7 +818,7 @@ public sealed class WebViewCore
     {
         if (content.Text.Length > 0 || content.Html.Length > 0 || content.Files.Count > 0)
         {
-            Send(new PasteText(_page, content.Text, content.Html, content.Files));
+            Send(new PasteText(_page, content.Text, content.Html, content.Files.Count > 0 ? [.. content.Files] : null));
         }
     }
 
@@ -834,7 +834,8 @@ public sealed class WebViewCore
         try
         {
             var content = await reader();
-            Send(new ClipboardReadAnswered(_page, request, Allowed: true, content.Text, content.Html, content.Files));
+            Send(new ClipboardReadAnswered(_page, request, Allowed: true, content.Text, content.Html,
+                content.Files.Count > 0 ? [.. content.Files] : null));
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {

@@ -189,10 +189,21 @@ public sealed record TextInput(PageId Page, string Text) : HostMessage(Page);
 /// image/png). The engine fires a cancelable <c>paste</c> event whose clipboardData holds them; unless a listener cancels it,
 /// a text field takes Text, an editing host the sanitized Html (Text without Html, and in a plaintext-only host).
 /// </summary>
-public sealed record PasteText(PageId Page, string Text, string Html = "", IReadOnlyList<ClipboardFile>? Files = null) : HostMessage(Page);
+public sealed record PasteText(PageId Page, string Text, string Html = "", ClipboardFile[]? Files = null) : HostMessage(Page)
+{
+    public bool Equals(PasteText? other) =>
+        other is not null && base.Equals(other) && Text == other.Text && Html == other.Html && WebAuthnCredentialDescriptor.Same(Files, other.Files);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Text, Html, Files?.Length);
+}
 
 /// <summary>A file on the clipboard (#1423): its name, MIME type (an image as "image/png") and bytes.</summary>
-public sealed record ClipboardFile(string Name, string Type, byte[] Data);
+public readonly record struct ClipboardFile(string Name, string Type, byte[] Data)
+{
+    public bool Equals(ClipboardFile other) => Name == other.Name && Type == other.Type && WebAuthnCredentialDescriptor.Same(Data, other.Data);
+
+    public override int GetHashCode() => HashCode.Combine(Name, Type, Data?.Length);
+}
 
 /// <summary>
 /// The host's answer to <see cref="ClipboardReadRequested"/> with the same RequestId (#1423): Allowed false when the person
@@ -200,7 +211,14 @@ public sealed record ClipboardFile(string Name, string Type, byte[] Data);
 /// An unknown RequestId is ignored.
 /// </summary>
 public sealed record ClipboardReadAnswered(PageId Page, long RequestId, bool Allowed, string Text = "", string Html = "",
-    IReadOnlyList<ClipboardFile>? Files = null) : HostMessage(Page);
+    ClipboardFile[]? Files = null) : HostMessage(Page)
+{
+    public bool Equals(ClipboardReadAnswered? other) =>
+        other is not null && base.Equals(other) && RequestId == other.RequestId && Allowed == other.Allowed && Text == other.Text
+        && Html == other.Html && WebAuthnCredentialDescriptor.Same(Files, other.Files);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Allowed, Text, Html, Files?.Length);
+}
 
 /// <summary>
 /// An IME composition in progress (#1384): Text is the whole composition text as the IME shows it now (empty when the
@@ -1097,8 +1115,15 @@ public sealed record RemoteFrameKey(PageId Page, int Frame, KeyAction Action, st
     long TimestampMs) : EngineMessage(Page);
 
 /// <summary>A <see cref="TextInput"/> (Paste false) or <see cref="PasteText"/> (Paste true) while the remote frame has the focus.</summary>
-public sealed record RemoteFrameText(PageId Page, int Frame, string Text, bool Paste, string Html = "", IReadOnlyList<ClipboardFile>? Files = null)
-    : EngineMessage(Page);
+public sealed record RemoteFrameText(PageId Page, int Frame, string Text, bool Paste, string Html = "", ClipboardFile[]? Files = null)
+    : EngineMessage(Page)
+{
+    public bool Equals(RemoteFrameText? other) =>
+        other is not null && base.Equals(other) && Frame == other.Frame && Text == other.Text && Paste == other.Paste && Html == other.Html
+        && WebAuthnCredentialDescriptor.Same(Files, other.Files);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Frame, Text, Paste, Html, Files?.Length);
+}
 
 /// <summary>
 /// A <see cref="CompositionUpdate"/>, <see cref="CompositionCommit"/> or <see cref="CompositionCancel"/> while the remote frame
