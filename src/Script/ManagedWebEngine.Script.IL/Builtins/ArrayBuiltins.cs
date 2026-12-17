@@ -24,6 +24,16 @@ internal sealed partial class Realm
     /// <summary>CreateDataPropertyOrThrow.</summary>
     private static void CreateData(JsObject o, string key, object value)
     {
+        if (o.IsProxy)
+        {
+            if (!o.DefineOwnProperty(key, PropertyDescriptor.Data(value, PropertyFlags.All)))
+            {
+                throw TypeError($"'defineProperty' on proxy: trap returned falsish for property '{key}'");
+            }
+
+            return;
+        }
+
         if (o.GetOwn(key) is { } slot && (slot.Flags & PropertyFlags.Configurable) == 0
             && (slot.IsAccessor || (slot.Flags & (PropertyFlags.Writable | PropertyFlags.Enumerable)) != (PropertyFlags.Writable | PropertyFlags.Enumerable)))
         {
@@ -58,7 +68,7 @@ internal sealed partial class Realm
     {
         var p = ArrayPrototype;
         var ctor = Constructor("Array", 1, p, (_, a) => NewArray(a, ArrayPrototype), (a, nt) => NewArray(a, PrototypeFrom(nt, ArrayPrototype)));
-        Method(ctor, "isArray", 1, (_, a) => A(a, 0) is JsArray);
+        Method(ctor, "isArray", 1, (_, a) => IsArray(A(a, 0)));
         Method(ctor, "of", 0, (t, a) =>
         {
             var result = t is JsFunction { IsConstructor: true } c && !ReferenceEquals(c, ctor) ? (JsObject)c.Construct([(double)a.Length], c) : new JsArray(ArrayPrototype);
@@ -662,7 +672,7 @@ internal sealed partial class Realm
             var n = 0.0;
             foreach (var item in a.Prepend(ToObject(t)))
             {
-                if (item is JsArray array)
+                if (item is JsObject array && IsArray(array))
                 {
                     var length = LengthOf(array);
                     if (n + length > MaxSafeInteger)
@@ -792,7 +802,7 @@ internal sealed partial class Realm
                 element = mapper.Call(thisArg, [element, i, source]);
             }
 
-            if (depth > 0 && element is JsArray inner)
+            if (depth > 0 && element is JsObject inner && IsArray(inner))
             {
                 to = Flatten(target, inner, LengthOf(inner), to, depth - 1, null, Undefined.Value);
             }

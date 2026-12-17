@@ -71,6 +71,123 @@ internal sealed class PropertySlot(object value, PropertyFlags flags)
     public bool IsAccessor => (Flags & PropertyFlags.Accessor) != 0;
 }
 
+/// <summary>A Property Descriptor (ECMA-262 6.2.6): each field may be absent; the argument and result of [[DefineOwnProperty]].</summary>
+internal sealed class PropertyDescriptor
+{
+    public object Value = Undefined.Value;
+    public bool HasValue;
+    public object Getter = Undefined.Value;
+    public bool HasGet;
+    public object Setter = Undefined.Value;
+    public bool HasSet;
+    public bool? Writable;
+    public bool? Enumerable;
+    public bool? Configurable;
+
+    public bool IsAccessor => HasGet || HasSet;
+
+    public bool IsData => HasValue || Writable is not null;
+
+    /// <summary>A complete descriptor of an existing slot.</summary>
+    public static PropertyDescriptor FromSlot(PropertySlot slot) => slot.IsAccessor
+        ? new() { Getter = slot.Getter, HasGet = true, Setter = slot.Setter, HasSet = true, Enumerable = (slot.Flags & PropertyFlags.Enumerable) != 0, Configurable = (slot.Flags & PropertyFlags.Configurable) != 0 }
+        : new() { Value = slot.Value, HasValue = true, Writable = (slot.Flags & PropertyFlags.Writable) != 0, Enumerable = (slot.Flags & PropertyFlags.Enumerable) != 0, Configurable = (slot.Flags & PropertyFlags.Configurable) != 0 };
+
+    /// <summary>A data descriptor with every field.</summary>
+    public static PropertyDescriptor Data(object value, PropertyFlags flags) => FromSlot(new PropertySlot(value, flags));
+
+    /// <summary>CompletePropertyDescriptor, as a slot.</summary>
+    public PropertySlot ToSlot()
+    {
+        var flags = (Enumerable == true ? PropertyFlags.Enumerable : 0) | (Configurable == true ? PropertyFlags.Configurable : 0);
+        return IsAccessor
+            ? new PropertySlot(Undefined.Value, flags | PropertyFlags.Accessor) { Getter = Getter, Setter = Setter }
+            : new PropertySlot(Value, flags | (Writable == true ? PropertyFlags.Writable : 0));
+    }
+
+    /// <summary>
+    /// ValidateAndApplyPropertyDescriptor (10.1.6.3): with <paramref name="target"/> null it only validates (IsCompatiblePropertyDescriptor).
+    /// </summary>
+    public static bool ValidateAndApply(JsObject? target, object key, bool extensible, PropertyDescriptor d, PropertySlot? current)
+    {
+        if (current is null)
+        {
+            if (!extensible)
+            {
+                return false;
+            }
+
+            target?.DefineOwnKey(key, d.ToSlot());
+            return true;
+        }
+
+        var accessor = d.IsAccessor;
+        if ((current.Flags & PropertyFlags.Configurable) == 0)
+        {
+            if (d.Configurable == true || (d.Enumerable is { } e && e != ((current.Flags & PropertyFlags.Enumerable) != 0)))
+            {
+                return false;
+            }
+
+            if (accessor != current.IsAccessor && (accessor || d.IsData))
+            {
+                return false;
+            }
+
+            if (current.IsAccessor)
+            {
+                if ((d.HasGet && !Operations.SameValue(d.Getter, current.Getter)) || (d.HasSet && !Operations.SameValue(d.Setter, current.Setter)))
+                {
+                    return false;
+                }
+            }
+            else if ((current.Flags & PropertyFlags.Writable) == 0)
+            {
+                if (d.Writable == true || (d.HasValue && !Operations.SameValue(d.Value, current.Value)))
+                {
+                    return false;
+                }
+            }
+        }
+
+        if (target is null)
+        {
+            return true;
+        }
+
+        var newFlags = current.Flags;
+        void SetFlag(PropertyFlags flag, bool? on)
+        {
+            if (on is { } v)
+            {
+                newFlags = v ? newFlags | flag : newFlags & ~flag;
+            }
+        }
+
+        SetFlag(PropertyFlags.Enumerable, d.Enumerable);
+        SetFlag(PropertyFlags.Configurable, d.Configurable);
+        PropertySlot updated;
+        if (accessor)
+        {
+            updated = current.IsAccessor
+                ? new PropertySlot(Undefined.Value, newFlags) { Getter = d.HasGet ? d.Getter : current.Getter, Setter = d.HasSet ? d.Setter : current.Setter }
+                : new PropertySlot(Undefined.Value, (newFlags & ~PropertyFlags.Writable) | PropertyFlags.Accessor) { Getter = d.Getter, Setter = d.Setter };
+        }
+        else if (current.IsAccessor && d.IsData)
+        {
+            updated = new PropertySlot(d.Value, (newFlags & ~PropertyFlags.Accessor) | (d.Writable == true ? PropertyFlags.Writable : 0));
+        }
+        else
+        {
+            SetFlag(PropertyFlags.Writable, d.Writable);
+            updated = new PropertySlot(d.HasValue ? d.Value : current.Value, newFlags) { Getter = current.Getter, Setter = current.Setter };
+        }
+
+        target.DefineOwnKey(key, updated);
+        return true;
+    }
+}
+
 /// <summary>
 /// An object in dictionary mode: own properties in insertion order (integer keys are not reordered in the skeleton),
 /// the prototype and the extensible flag. Shapes and inline caches replace the dictionary in a later ticket.
@@ -125,10 +242,11 @@ internal class JsObject(JsObject? prototype)
     }
 
     /// <summary>[[GetOwnProperty]] for a string or symbol key.</summary>
-    public PropertySlot? GetOwnKey(object key) =>
+    public virtual PropertySlot? GetOwnKey(object key) =>
         key is JsSymbol symbol ? SymbolProperties.TryGetValue(symbol, out var slot) ? slot : null : GetOwn((string)key);
 
-    public void DefineOwnKey(object key, PropertySlot slot)
+    /// <summary>Puts a slot in place without validation (callers check); a proxy turns it into [[DefineOwnProperty]].</summary>
+    public virtual void DefineOwnKey(object key, PropertySlot slot)
     {
         if (key is JsSymbol symbol)
         {
@@ -140,7 +258,7 @@ internal class JsObject(JsObject? prototype)
         }
     }
 
-    public bool DeleteOwnKey(object key)
+    public virtual bool DeleteOwnKey(object key)
     {
         if (key is not JsSymbol symbol)
         {
@@ -161,8 +279,94 @@ internal class JsObject(JsObject? prototype)
         return true;
     }
 
-    /// <summary>OrdinaryOwnPropertyKeys: integer indices ascending, strings in creation order, then symbols in creation order.</summary>
-    public IEnumerable<object> OwnPropertyKeys() => OwnKeys().Cast<object>().Concat(SymbolProperties.Keys);
+    /// <summary>[[OwnPropertyKeys]]; ordinary: integer indices ascending, strings in creation order, then symbols in creation order.</summary>
+    public virtual List<object> OwnPropertyKeys() => [.. OwnKeys(), .. SymbolProperties.Keys];
+
+    // ----- The internal methods (ECMA-262 10.1): ordinary here, a proxy (JsProxy.cs) overrides them. Built-ins call these, never
+    // the fields, where a proxy could be the object; the property access of compiled code keeps its fast path for ordinary objects
+    // in Operations and hands over to these at the first proxy on the prototype chain. -----
+
+    /// <summary>True for a proxy: the fast paths of Operations hand over to the internal methods at such an object.</summary>
+    public bool IsProxy { get; protected init; }
+
+    /// <summary>An immutable prototype exotic object (Object.prototype): [[SetPrototypeOf]] fails for any other prototype.</summary>
+    public bool ImmutablePrototype;
+
+    /// <summary>[[GetPrototypeOf]].</summary>
+    public virtual JsObject? GetPrototypeOf() => Prototype;
+
+    /// <summary>[[SetPrototypeOf]] (OrdinarySetPrototypeOf): false when not extensible or when it would make a cycle.</summary>
+    public virtual bool SetPrototypeOf(JsObject? prototype)
+    {
+        if (ReferenceEquals(prototype, Prototype))
+        {
+            return true;
+        }
+
+        if (!Extensible || ImmutablePrototype)
+        {
+            return false;
+        }
+
+        for (var p = prototype; p is not null && !p.IsProxy; p = p.Prototype)
+        {
+            if (ReferenceEquals(p, this))
+            {
+                return false;
+            }
+        }
+
+        Prototype = prototype;
+        return true;
+    }
+
+    /// <summary>[[IsExtensible]].</summary>
+    public virtual bool IsExtensible() => Extensible;
+
+    /// <summary>[[PreventExtensions]].</summary>
+    public virtual bool PreventExtensions()
+    {
+        Extensible = false;
+        return true;
+    }
+
+    /// <summary>[[GetOwnProperty]].</summary>
+    public PropertySlot? GetOwnProperty(object key) => GetOwnKey(key);
+
+    /// <summary>[[DefineOwnProperty]] (OrdinaryDefineOwnProperty: ValidateAndApplyPropertyDescriptor).</summary>
+    public virtual bool DefineOwnProperty(object key, PropertyDescriptor descriptor) =>
+        PropertyDescriptor.ValidateAndApply(this, key, Extensible, descriptor, GetOwnKey(key));
+
+    /// <summary>[[HasProperty]].</summary>
+    public virtual bool HasProperty(object key) => Operations.HasProperty(this, key);
+
+    /// <summary>[[Get]] with a receiver.</summary>
+    public virtual object Get(object key, object receiver) => Operations.GetFrom(this, key, receiver);
+
+    /// <summary>[[Set]] with a receiver (OrdinarySet).</summary>
+    public virtual bool Set(object key, object value, object receiver)
+    {
+        if (ReferenceEquals(receiver, this))
+        {
+            return Operations.TrySet(this, key, value);
+        }
+
+        var own = GetOwnKey(key);
+        if (own is null)
+        {
+            if (Prototype is { } parent)
+            {
+                return parent.Set(key, value, receiver);
+            }
+
+            own = new PropertySlot(Undefined.Value, PropertyFlags.All);
+        }
+
+        return Operations.SetWithOwnDescriptor(own, key, value, receiver);
+    }
+
+    /// <summary>[[Delete]].</summary>
+    public virtual bool Delete(object key) => DeleteOwnKey(key);
 
     public void SetHidden(string key, object value) => DefineOwn(key, new PropertySlot(value, PropertyFlags.Writable | PropertyFlags.Configurable));
 }
@@ -383,6 +587,7 @@ internal abstract class JsFunction(JsObject? prototype) : JsObject(prototype)
 
     public virtual bool IsConstructor => true;
 
+    /// <summary>[[Call]].</summary>
     public abstract object Call(object thisValue, object[] arguments);
 
     /// <summary>[[Construct]]: <paramref name="newTarget"/> gives the prototype of the new object.</summary>

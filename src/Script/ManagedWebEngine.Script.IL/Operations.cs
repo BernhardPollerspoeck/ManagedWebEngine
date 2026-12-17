@@ -259,9 +259,10 @@ internal static class Operations
         _ => null,
     };
 
+    /// <summary>The first own slot of the key along the prototype chain ([[GetOwnProperty]] and [[GetPrototypeOf]] at a proxy).</summary>
     public static PropertySlot? Find(JsObject? obj, object key)
     {
-        for (var o = obj; o is not null; o = o.Prototype)
+        for (var o = obj; o is not null; o = o.IsProxy ? o.GetPrototypeOf() : o.Prototype)
         {
             if (o.GetOwnKey(key) is { } slot)
             {
@@ -270,6 +271,25 @@ internal static class Operations
         }
 
         return null;
+    }
+
+    /// <summary>OrdinaryGet along the chain from <paramref name="start"/>; the first proxy on it answers with its own [[Get]].</summary>
+    public static object GetFrom(JsObject? start, object key, object receiver)
+    {
+        for (var o = start; o is not null; o = o.Prototype)
+        {
+            if (o.IsProxy)
+            {
+                return o.Get(key, receiver);
+            }
+
+            if (o.GetOwnKey(key) is { } slot)
+            {
+                return slot.IsAccessor ? slot.Getter is JsFunction getter ? getter.Call(receiver, []) : Undefined.Value : slot.Value;
+            }
+        }
+
+        return Undefined.Value;
     }
 
     public static object Get(object target, object key)
@@ -302,12 +322,7 @@ internal static class Operations
             start = PrototypeOfPrimitive(target);
         }
 
-        if (Find(start, key) is not { } slot)
-        {
-            return Undefined.Value;
-        }
-
-        return slot.IsAccessor ? slot.Getter is JsFunction getter ? getter.Call(target, []) : Undefined.Value : slot.Value;
+        return GetFrom(start, key, target);
     }
 
     public static object GetIndexed(object target, object key)
@@ -352,12 +367,7 @@ internal static class Operations
                 throw TypeError($"Cannot set properties of {ToString(target)} (setting '{ToDisplay(key)}')");
             }
 
-            var protoSlot = Find(PrototypeOfPrimitive(target), key);
-            if (protoSlot is { IsAccessor: true, Setter: JsFunction primitiveSetter })
-            {
-                primitiveSetter.Call(target, [value]);
-            }
-            else if (strict)
+            if (!PrototypeOfPrimitive(target)!.Set(key, value, target) && strict)
             {
                 throw TypeError($"Cannot create property '{ToDisplay(key)}' on {ToDisplay(target)}");
             }
@@ -376,6 +386,11 @@ internal static class Operations
     /// <summary>OrdinarySet with the receiver equal to the object.</summary>
     public static bool TrySet(JsObject o, object key, object value)
     {
+        if (o.IsProxy)
+        {
+            return o.Set(key, value, o);
+        }
+
         var own = o.GetOwnKey(key);
         if (own is not null && !own.IsAccessor)
         {
@@ -396,7 +411,20 @@ internal static class Operations
             return true;
         }
 
-        var slot = own ?? Find(o.Prototype, key);
+        var slot = own;
+        for (var p = slot is null ? o.Prototype : null; p is not null; p = p.Prototype)
+        {
+            if (p.IsProxy)
+            {
+                return p.Set(key, value, o);
+            }
+
+            if ((slot = p.GetOwnKey(key)) is not null)
+            {
+                break;
+            }
+        }
+
         if (slot is not null)
         {
             if (slot.IsAccessor)
@@ -425,11 +453,39 @@ internal static class Operations
         return true;
     }
 
+    /// <summary>OrdinarySetWithOwnDescriptor from its step 2, for a receiver other than the object.</summary>
+    public static bool SetWithOwnDescriptor(PropertySlot own, object key, object value, object receiver)
+    {
+        if (own.IsAccessor)
+        {
+            if (own.Setter is not JsFunction setter)
+            {
+                return false;
+            }
+
+            setter.Call(receiver, [value]);
+            return true;
+        }
+
+        if ((own.Flags & PropertyFlags.Writable) == 0 || receiver is not JsObject r)
+        {
+            return false;
+        }
+
+        if (r.GetOwnProperty(key) is { } existing)
+        {
+            return !existing.IsAccessor && (existing.Flags & PropertyFlags.Writable) != 0
+                && r.DefineOwnProperty(key, new PropertyDescriptor { Value = value, HasValue = true });
+        }
+
+        return r.DefineOwnProperty(key, PropertyDescriptor.Data(value, PropertyFlags.All));
+    }
+
     public static bool Delete(object target, object key, bool strict)
     {
         var obj = ToObject(target);
         var name = ToPropertyKey(key);
-        if (obj.DeleteOwnKey(name))
+        if (obj.Delete(name))
         {
             return true;
         }
@@ -437,7 +493,32 @@ internal static class Operations
         return strict ? throw TypeError($"Cannot delete property '{ToDisplay(name)}' of object") : false;
     }
 
-    public static bool HasProperty(JsObject o, object key) => Find(o, key) is not null;
+    /// <summary>[[HasProperty]] along the chain; the first proxy on it answers with its own [[HasProperty]].</summary>
+    /// <summary>IsArray (7.2.2): an array, or a proxy whose target is one.</summary>
+    public static bool IsArray(object value) => value switch
+    {
+        JsArray => true,
+        JsProxy proxy => IsArray(proxy.Core.Target ?? throw TypeError("Cannot perform 'IsArray' on a proxy that has been revoked")),
+        _ => false,
+    };
+
+    public static bool HasProperty(JsObject o, object key)
+    {
+        for (JsObject? p = o; p is not null; p = p.Prototype)
+        {
+            if (p.IsProxy)
+            {
+                return p.HasProperty(key);
+            }
+
+            if (p.GetOwnKey(key) is not null)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     // ----- Operators -----
 
@@ -643,7 +724,7 @@ internal static class Operations
             throw TypeError("Function has non-object prototype in instanceof check");
         }
 
-        for (var p = o.Prototype; p is not null; p = p.Prototype)
+        for (var p = o.GetPrototypeOf(); p is not null; p = p.GetPrototypeOf())
         {
             if (ReferenceEquals(p, prototype))
             {
@@ -689,6 +770,125 @@ internal static class Operations
         }
 
         return function.Construct(arguments, function);
+    }
+
+    // ----- Property descriptors -----
+
+    /// <summary>ToPropertyDescriptor (6.2.6.5): reads the fields in the spec's order through [[HasProperty]] and [[Get]].</summary>
+    public static PropertyDescriptor ToPropertyDescriptor(object value)
+    {
+        if (value is not JsObject d)
+        {
+            throw TypeError("Property description must be an object: " + ToDisplay(value));
+        }
+
+        var result = new PropertyDescriptor();
+        if (HasProperty(d, "enumerable"))
+        {
+            result.Enumerable = ToBoolean(Get(d, "enumerable"));
+        }
+
+        if (HasProperty(d, "configurable"))
+        {
+            result.Configurable = ToBoolean(Get(d, "configurable"));
+        }
+
+        if (HasProperty(d, "value"))
+        {
+            result.Value = Get(d, "value");
+            result.HasValue = true;
+        }
+
+        if (HasProperty(d, "writable"))
+        {
+            result.Writable = ToBoolean(Get(d, "writable"));
+        }
+
+        if (HasProperty(d, "get"))
+        {
+            result.Getter = Get(d, "get");
+            result.HasGet = true;
+            if (result.Getter is not (JsFunction or Undefined))
+            {
+                throw TypeError("Getter must be a function: " + ToDisplay(result.Getter));
+            }
+        }
+
+        if (HasProperty(d, "set"))
+        {
+            result.Setter = Get(d, "set");
+            result.HasSet = true;
+            if (result.Setter is not (JsFunction or Undefined))
+            {
+                throw TypeError("Setter must be a function: " + ToDisplay(result.Setter));
+            }
+        }
+
+        if (result.IsAccessor && result.IsData)
+        {
+            throw TypeError("Invalid property descriptor. Cannot both specify accessors and a value or writable attribute");
+        }
+
+        return result;
+    }
+
+    /// <summary>FromPropertyDescriptor (6.2.6.4): only the fields the descriptor has.</summary>
+    public static JsObject FromPropertyDescriptor(PropertyDescriptor d)
+    {
+        var o = new JsObject(R.ObjectPrototype);
+        if (d.HasValue)
+        {
+            Runtime.DefineData(o, "value", d.Value);
+        }
+
+        if (d.Writable is { } writable)
+        {
+            Runtime.DefineData(o, "writable", writable);
+        }
+
+        if (d.HasGet)
+        {
+            Runtime.DefineData(o, "get", d.Getter);
+        }
+
+        if (d.HasSet)
+        {
+            Runtime.DefineData(o, "set", d.Setter);
+        }
+
+        if (d.Enumerable is { } enumerable)
+        {
+            Runtime.DefineData(o, "enumerable", enumerable);
+        }
+
+        if (d.Configurable is { } configurable)
+        {
+            Runtime.DefineData(o, "configurable", configurable);
+        }
+
+        return o;
+    }
+
+    /// <summary>CreateListFromArrayLike (7.3.18), optionally only property keys (strings and symbols).</summary>
+    public static object[] ListFromArrayLike(object value, bool keysOnly = false)
+    {
+        if (value is not JsObject o)
+        {
+            throw TypeError("CreateListFromArrayLike called on non-object");
+        }
+
+        var length = Math.Min(ToIntegerOrInfinity(Get(o, "length")), 10_000_000);
+        var list = new object[(int)Math.Max(length, 0)];
+        for (var i = 0; i < list.Length; i++)
+        {
+            list[i] = Get(o, i.ToString(CultureInfo.InvariantCulture));
+            if (keysOnly && list[i] is not (string or JsSymbol))
+            {
+                throw TypeError($"{ToDisplay(list[i])} is not a valid property name");
+            }
+        }
+
+        return list;
     }
 
     public static object Arg(object[] arguments, int index) => index < arguments.Length ? arguments[index] : Undefined.Value;

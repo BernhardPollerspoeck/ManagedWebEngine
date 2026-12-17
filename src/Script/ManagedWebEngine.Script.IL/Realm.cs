@@ -19,7 +19,7 @@ internal sealed partial class Realm : IScriptRealm
     {
         _engine = engine;
         _options = options;
-        ObjectPrototype = new JsObject(null);
+        ObjectPrototype = new JsObject(null) { ImmutablePrototype = true };
         FunctionPrototype = new NativePrototypeFunction(ObjectPrototype);
         var previous = Operations.CurrentRealm;
         Operations.CurrentRealm = this;
