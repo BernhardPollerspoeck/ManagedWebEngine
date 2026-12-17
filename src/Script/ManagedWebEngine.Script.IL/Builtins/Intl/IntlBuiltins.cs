@@ -140,6 +140,22 @@ internal sealed partial class Realm
         var intl = new JsObject(ObjectPrototype);
         GlobalObject.DefineOwn("Intl", new PropertySlot(intl, PropertyFlags.Writable | PropertyFlags.Configurable));
         Method(intl, "getCanonicalLocales", 1, (_, a) => MakeArray(CanonicalizeList(A(a, 0)).Cast<object>()));
+        Method(intl, "supportedValuesOf", 1, (_, a) =>
+        {
+            var key = Operations.ToString(A(a, 0));
+            IEnumerable<string> values = key switch
+            {
+                "calendar" => ["buddhist", "chinese", "coptic", "dangi", "ethioaa", "ethiopic", "gregory", "hebrew", "indian", "islamic-civil",
+                    "islamic-tbla", "islamic-umalqura", "iso8601", "japanese", "persian", "roc"],
+                "collation" => ["compat", "emoji", "eor", "phonebk", "pinyin", "searchjl", "stroke", "trad", "unihan", "zhuyin"],
+                "currency" => SupportedCurrencies.Value,
+                "numberingSystem" => ["latn"],
+                "timeZone" => SupportedTimeZones.Value,
+                "unit" => NumberFormatter.SanctionedUnits,
+                _ => throw new JsThrow(MakeError("RangeError", "Invalid key : " + key)),
+            };
+            return MakeArray(values.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Cast<object>());
+        });
         SetUpCollator(intl);
         SetUpNumberFormat(intl);
         SetUpDateTimeFormat(intl);
@@ -180,6 +196,48 @@ internal sealed partial class Realm
             return string.Join(",", parts);
         });
     }
+
+    /// <summary>The ISO 4217 codes of the regions .NET knows, and those of the formats' own table without ICU.</summary>
+    private static readonly Lazy<string[]> SupportedCurrencies = new(() =>
+    {
+        var codes = new HashSet<string>(StringComparer.Ordinal) { "EUR", "USD", "JPY", "GBP", "CHF", "CNY" };
+        if (!Invariant)
+        {
+            foreach (var culture in CultureInfo.GetCultures(CultureTypes.SpecificCultures))
+            {
+                try
+                {
+                    var code = new RegionInfo(culture.Name).ISOCurrencySymbol;
+                    if (code.Length == 3 && code.All(char.IsAsciiLetterUpper))
+                    {
+                        codes.Add(code);
+                    }
+                }
+                catch (ArgumentException)
+                {
+                }
+            }
+        }
+
+        return [.. codes];
+    });
+
+    /// <summary>The canonical IANA ids of the system's time zones that DateTimeFormat accepts, and UTC.</summary>
+    private static readonly Lazy<string[]> SupportedTimeZones = new(() =>
+    {
+        var ids = new HashSet<string>(StringComparer.Ordinal) { "UTC" };
+        foreach (var zone in TimeZoneInfo.GetSystemTimeZones())
+        {
+            var id = TimeZoneInfo.TryConvertWindowsIdToIanaId(zone.Id, out var iana) ? iana : zone.Id;
+            if (id.Contains('/', StringComparison.Ordinal) && !id.StartsWith("Etc/", StringComparison.Ordinal)
+                && DateTimeFormatter.FindZone(id) is { } found && found.Id == id)
+            {
+                ids.Add(id);
+            }
+        }
+
+        return [.. ids];
+    });
 
     // ----- Collator -----
 
