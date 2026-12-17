@@ -324,6 +324,8 @@ internal sealed partial class DomBindings
         Accessor(input, "data", t => Str(ThisEvent<InputEvent>(t).Data));
         Accessor(input, "inputType", t => ThisEvent<InputEvent>(t).InputType);
         Accessor(input, "isComposing", t => ThisEvent<InputEvent>(t).IsComposing);
+        Method(input, "getTargetRanges", 0, (t, _) =>
+            new JsArray(Engine, ThisEvent<InputEvent>(t).TargetRanges.Select(range => (JsValue)WrapRange(range)).ToArray()));
 
         var composition = Interface("CompositionEvent", "UIEvent", (prototype, args) => NewEvent(prototype, new CompositionEvent(Text(args, 0, "CompositionEvent"))
         {

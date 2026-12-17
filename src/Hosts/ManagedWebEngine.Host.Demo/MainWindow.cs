@@ -75,6 +75,7 @@ internal sealed class MainWindow : Window
     private WebView? _testView;
     private readonly ScriptDialog _scriptDialog = new();
     private readonly AuthDialog _authDialog = new();
+    private readonly SecurityKeyDialog _securityKeyDialog = new();
 
     /// <summary>The toolbar's height above the page, added to a popup's requested height.</summary>
     private const double ToolbarHeight = 48;
@@ -237,7 +238,7 @@ internal sealed class MainWindow : Window
         content.Children.AddRange([toolbar, _findBar, _loading, _errorBar, _noticeBar, _loginBar, _splitBar, _downloadBar, _pageArea]);
         // The script dialogs (#1271) lie over the whole window, so nothing else can be used while the page waits.
         var layers = new Grid();
-        layers.Children.AddRange([content, _scriptDialog, _authDialog]);
+        layers.Children.AddRange([content, _scriptDialog, _authDialog, _securityKeyDialog]);
         Content = layers;
 
         // The tab and the split view's test side are pages of one engine, so they share its cookies.
@@ -265,6 +266,7 @@ internal sealed class MainWindow : Window
         _view.WindowCloseRequested += (_, _) => Close();
         _view.JavaScriptDialogRequested += (_, e) => _scriptDialog.Show(e);
         _view.AuthenticationRequested += (_, e) => _authDialog.Show(e);
+        _view.AuthenticatorPromptRequested += (_, e) => _securityKeyDialog.Show(e);
         _view.ConsoleMessageReceived += (_, e) => DemoLog.Console(new ConsoleMessage(_view.Page, e.Level, e.Text, e.Source, e.Line));
         _view.DownloadRequested += (_, e) => _ = SaveDownloadAsync(e.Download);
         _view.PrintRequested += (_, _) => _ = PrintAsync();
@@ -647,6 +649,8 @@ internal sealed class MainWindow : Window
     internal ScriptDialog ScriptDialog => _scriptDialog;
 
     internal AuthDialog AuthDialog => _authDialog;
+
+    internal SecurityKeyDialog SecurityKeyDialog => _securityKeyDialog;
 
     /// <summary>F12: docks the inspector below the page (a third of the window, resizable) or closes it.</summary>
     /// <summary>The find bar (#1297) is open.</summary>

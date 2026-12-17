@@ -86,6 +86,8 @@ public sealed class WebAuthnProcessTests
                     Assert.Equal("localhost", get.RpId);
                     var clientData = $"{{\"type\":\"webauthn.get\",\"challenge\":\"AQID\",\"origin\":\"{server.Origin}\",\"crossOrigin\":false}}";
                     Assert.Equal(SHA256.HashData(Encoding.UTF8.GetBytes(clientData)), get.ClientDataHash);
+                    // The clientDataJSON itself crosses the process boundary too (#1387: webauthn.dll hashes it itself).
+                    Assert.Equal(Encoding.UTF8.GetBytes(clientData), get.ClientDataJson);
                     return;
             }
         }

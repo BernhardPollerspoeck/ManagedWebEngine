@@ -434,6 +434,73 @@ public sealed class FrameTests : IAsyncDisposable
         await ReadUntilAsync(m => Record(m) || removed.Any(r => r.Frame == second.Frame));
     }
 
+    [Fact]
+    public async Task An_inserted_iframe_has_its_initial_about_blank_document_at_once_which_a_script_fills_and_its_src_replaces()
+    {
+        // #1381: a parsed iframe's document is there for the script after it; an appended iframe without src is written at once,
+        // keeps what was written and fires load once; one with a src shows the initial document first, then the loaded one;
+        // a sandboxed one without allow-same-origin has no document for the page.
+        _site["index.html"] = Html("<body style=\"margin:0\"><iframe id=\"parsed\" style=\"display:block;border:0;width:300px;height:150px\"></iframe><script>"
+            + "const parsed = document.getElementById('parsed');"
+            + "console.log('parsed', parsed.contentDocument !== null, parsed.contentDocument.readyState);"
+            + "parsed.contentDocument.body.innerHTML = '<div style=\"height:150px;background:rgb(0,128,0)\"></div>';"
+            + "const f = document.createElement('iframe'); let loads = 0;"
+            + "f.onload = () => console.log('load', ++loads, f.contentDocument.body.textContent);"
+            + "document.body.append(f);"
+            + "f.contentDocument.body.innerHTML = '<p>Hi</p>';"
+            + "console.log('sync', f.contentWindow !== null, f.contentWindow.document === f.contentDocument, f.contentDocument.URL, f.contentDocument.body.textContent);"
+            + "const loaded = document.createElement('iframe'); loaded.src = 'child.html'; let srcLoads = 0;"
+            + "loaded.onload = () => console.log('src load', ++srcLoads, loaded.contentDocument.URL, loaded.contentDocument.body.textContent);"
+            + "document.body.appendChild(loaded);"
+            + "console.log('initial', loaded.contentDocument.URL, loaded.contentDocument.body.childNodes.length);"
+            + "const sandboxed = document.createElement('iframe'); sandboxed.setAttribute('sandbox', 'allow-scripts'); document.body.appendChild(sandboxed);"
+            + "console.log('sandboxed', sandboxed.contentDocument, sandboxed.contentWindow !== null);"
+            + "addEventListener('load', () => console.log('window load', f.contentDocument.body.textContent));"
+            + "</script></body>");
+        _site["child.html"] = Html("<p>child</p>", delayMs: 100);
+
+        var messages = await OpenAsync(until: m => m is LoadStateChanged { State: LoadState.Complete });
+
+        var console = messages.OfType<ConsoleMessage>().Select(m => m.Text).ToList();
+        Assert.Contains("parsed true complete", console);
+        Assert.Contains("sync true true about:blank Hi", console);
+        Assert.Contains("initial about:blank 0", console);
+        Assert.Contains("sandboxed null true", console);
+        Assert.Equal(["load 1 Hi"], console.Where(line => line.StartsWith("load ", StringComparison.Ordinal)));
+        Assert.Equal(["src load 1 https://frames.test/child.html child"], console.Where(line => line.StartsWith("src load", StringComparison.Ordinal)));
+        Assert.True(console.IndexOf("load 1 Hi") < console.IndexOf("window load Hi"));
+        // What the page's script wrote into the parsed iframe's initial document is rendered inside the frame.
+        Assert.Equal((0, 128, 0), await NextFrameAsync());
+    }
+
+    [Fact]
+    public async Task With_site_isolation_a_cross_site_iframe_shows_its_initial_document_until_the_remote_document_loaded()
+    {
+        // #1381: until the remote frame's document is there, the page reaches the initial about:blank document; after that the
+        // iframe's contentDocument is null and its contentWindow is the cross-origin window.
+        _site["index.html"] = Html("<script>"
+            + "const frame = document.createElement('iframe'); frame.src = 'https://other.test/a.html'; document.body.appendChild(frame);"
+            + "console.log('before', frame.contentDocument.URL, frame.contentWindow.document === frame.contentDocument);"
+            + "frame.onload = () => { let denied; try { frame.contentWindow.document; } catch (error) { denied = error.name; }"
+            + "  console.log('after', frame.contentDocument, frame.contentWindow !== null, typeof frame.contentWindow.postMessage, denied); };"
+            + "</script>");
+        RemoteFrameChanged? remote = null;
+        var before = false;
+
+        bool Record(EngineMessage m)
+        {
+            remote ??= m as RemoteFrameChanged;
+            before |= m is ConsoleMessage { Text: "before about:blank true" };
+            return remote is not null && before;
+        }
+
+        await OpenAsync(until: Record, siteIsolation: true);
+        Assert.Equal("https://other.test/a.html", remote!.Url);
+        await _connection!.SendAsync(new RemoteFrameStateChanged(Page, remote.Frame, RemoteFrameState.Loaded), TestContext.Current.CancellationToken);
+
+        await ReadUntilAsync(m => m is ConsoleMessage { Text: "after null true function SecurityError" });
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (_messages is not null)

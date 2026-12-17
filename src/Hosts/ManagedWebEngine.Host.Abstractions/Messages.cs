@@ -635,12 +635,13 @@ public sealed record AuthenticationRequested(PageId Page, long RequestId, string
 /// UserVerification. ResidentKey and UserVerification are "discouraged", "preferred" or "required", Attachment "platform"
 /// or "cross-platform", Attestation "none", "indirect", "direct" or "enterprise". One request per page at a time; the
 /// engine sends <see cref="WebAuthnCancelled"/> when the page aborts, times out (TimeoutMs), navigates or closes.
+/// ClientDataJson is the clientDataJSON itself (#1387): a system authenticator that hashes it itself (webauthn.dll) needs it.
 /// </summary>
 public sealed record WebAuthnRequested(PageId Page, long RequestId, WebAuthnOperation Operation, string Origin, string RpId,
     byte[] ClientDataHash, string RpName = "", byte[]? UserId = null, string UserName = "", string UserDisplayName = "",
     int[]? Algorithms = null, WebAuthnCredentialDescriptor[]? Credentials = null, string ResidentKey = "discouraged",
     string UserVerification = "preferred", string? Attachment = null, string Attestation = "none", int TimeoutMs = 0,
-    bool CredProps = false) : EngineMessage(Page)
+    bool CredProps = false, byte[]? ClientDataJson = null) : EngineMessage(Page)
 {
     public bool Equals(WebAuthnRequested? other) =>
         other is not null && base.Equals(other) && RequestId == other.RequestId && Operation == other.Operation && Origin == other.Origin
@@ -648,7 +649,8 @@ public sealed record WebAuthnRequested(PageId Page, long RequestId, WebAuthnOper
         && WebAuthnCredentialDescriptor.Same(UserId, other.UserId) && UserName == other.UserName && UserDisplayName == other.UserDisplayName
         && WebAuthnCredentialDescriptor.Same(Algorithms, other.Algorithms) && WebAuthnCredentialDescriptor.Same(Credentials, other.Credentials)
         && ResidentKey == other.ResidentKey && UserVerification == other.UserVerification && Attachment == other.Attachment
-        && Attestation == other.Attestation && TimeoutMs == other.TimeoutMs && CredProps == other.CredProps;
+        && Attestation == other.Attestation && TimeoutMs == other.TimeoutMs && CredProps == other.CredProps
+        && WebAuthnCredentialDescriptor.Same(ClientDataJson, other.ClientDataJson);
 
     public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Operation, RpId);
 }
@@ -809,7 +811,7 @@ public sealed record TextInputCaret(PageId Page, bool Editable, float X, float Y
 /// for the keyboard the focused element's top-left corner). LinkUrl and LinkText are the nearest <c>&lt;a href&gt;</c> or
 /// <c>&lt;area href&gt;</c> around the node, MediaUrl the image, video or audio under it (its current source); null without.
 /// SelectionText is the selected text (in a focused text field its selection), null without. IsEditable: the node is a text
-/// field (input or textarea) that can be changed. PageUrl is the top-level document's URL, FrameUrl the URL of the document
+/// field (input or textarea) that can be changed, or inside an editing host (contenteditable). PageUrl is the top-level document's URL, FrameUrl the URL of the document
 /// the node is in. NodeId is the node of the top-level document for <see cref="InspectNode"/> (over an iframe the iframe
 /// element), null if there is none (a cross-site frame in its own renderer).
 /// </summary>
@@ -985,6 +987,12 @@ public enum AccessibilityStates : ushort
     Disabled = 1 << 7,
     Required = 1 << 8,
     Invalid = 1 << 9,
+
+    /// <summary>The user can edit the node's text: a text field that is not read-only, or an editing host (contenteditable).</summary>
+    Editable = 1 << 10,
+
+    /// <summary>The text box takes more than one line: a textarea, an editing host (unless aria-multiline is false).</summary>
+    Multiline = 1 << 11,
 }
 
 /// <summary>

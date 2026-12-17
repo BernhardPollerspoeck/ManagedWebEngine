@@ -86,6 +86,36 @@ public sealed class TreeTests
     }
 
     [Fact]
+    public void An_editing_host_is_an_editable_multiline_textbox_whose_content_stays_visible()
+    {
+        var document = Fixture.Parse("""
+            <div id="e" contenteditable><p id="p">Hello <b>bold</b></p></div>
+            <div id="o" contenteditable="plaintext-only" aria-multiline="false">one line</div>
+            <div id="r" role="note" contenteditable>own role</div>
+            <input id="t"><input id="ro" readonly><textarea id="a"></textarea>
+            """);
+        var snapshot = Fixture.Builder().Build(document, null);
+
+        AccessibilityNode NodeOf(string id) => snapshot.Nodes.Single(n => snapshot.Targets[n.Id] == document.GetElementById(id));
+
+        var host = NodeOf("e");
+        Assert.Equal("textbox", host.Role);
+        Assert.True(host.States.HasFlag(AccessibilityStates.Editable));
+        Assert.True(host.States.HasFlag(AccessibilityStates.Multiline));
+        Assert.Equal("Hello bold", host.Value);
+        // Its content is not hidden inside the text box, as the content of a text field is.
+        Assert.Equal(host.Id, NodeOf("p").Parent);
+        Assert.Equal("textbox", NodeOf("o").Role);
+        Assert.Equal(AccessibilityStates.Editable, NodeOf("o").States & (AccessibilityStates.Editable | AccessibilityStates.Multiline));
+        Assert.Equal("note", NodeOf("r").Role);
+        Assert.True(NodeOf("r").States.HasFlag(AccessibilityStates.Editable));
+        Assert.True(NodeOf("t").States.HasFlag(AccessibilityStates.Editable));
+        Assert.False(NodeOf("t").States.HasFlag(AccessibilityStates.Multiline));
+        Assert.False(NodeOf("ro").States.HasFlag(AccessibilityStates.Editable));
+        Assert.True(NodeOf("a").States.HasFlag(AccessibilityStates.Multiline));
+    }
+
+    [Fact]
     public void A_custom_element_gets_its_role_and_states_from_its_internals_and_its_own_attributes_override_them()
     {
         // The script bindings set these through attachInternals (internals.role, internals.ariaChecked, ...); here directly.

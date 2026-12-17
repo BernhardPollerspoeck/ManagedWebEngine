@@ -59,7 +59,22 @@ internal sealed class ChromiumRunner : IAsyncDisposable
             ViewportSize = new ViewportSize { Width = RunOptions.Width, Height = RunOptions.Height },
             DeviceScaleFactor = 1,
         });
+        // The long tasks of the top-level document, for the evidence (#1389): Chromium keeps no buffer of them.
+        await context.AddInitScriptAsync(
+            "try { window.__realSitesLongTasks = []; new PerformanceObserver(list => { for (const entry of list.getEntries()) " +
+            "window.__realSitesLongTasks.push(entry.duration); }).observe({ type: 'longtask', buffered: true }); } catch (e) {}");
         var page = await context.NewPageAsync();
+        // Chromium counts script and task time only while its Performance domain is on: on before the navigation.
+        var performance = await context.NewCDPSessionAsync(page);
+        await performance.SendAsync("Performance.enable");
+        var documents = 0;
+        page.FrameNavigated += (_, frame) =>
+        {
+            if (frame == page.MainFrame)
+            {
+                Interlocked.Increment(ref documents);
+            }
+        };
         var capture = new PageCapture();
         page.Console += (_, message) =>
         {
@@ -107,6 +122,7 @@ internal sealed class ChromiumRunner : IAsyncDisposable
             return capture.ToResult(IsUnreachable(message) ? PageStatus.NotReachable : PageStatus.Failed, message, null, null, null, null);
         }
 
+        var evidence = await EvidenceAsync(page, performance, documents);
         var screenshotTimeout = (float)TimeSpan.FromSeconds(30).TotalMilliseconds;
         string? viewportShot = null, fullPageShot = null;
         try
@@ -131,7 +147,30 @@ internal sealed class ChromiumRunner : IAsyncDisposable
             reason = (reason is null ? "" : reason + "; ") + "screenshot failed: " + exception.Message.Split('\n')[0].Trim();
         }
 
-        return capture.ToResult(status, reason, loadSeconds, httpStatus, viewportShot, fullPageShot);
+        return capture.ToResult(status, reason, loadSeconds, httpStatus, viewportShot, fullPageShot, evidence);
+    }
+
+    /// <summary>
+    /// The page's evidence: URL, title, text and iframes by the same script as in the engine, script and task time from the
+    /// DevTools protocol's Performance.getMetrics, the long tasks from the observer of the init script.
+    /// </summary>
+    private static async Task<PageEvidence?> EvidenceAsync(IPage page, ICDPSession performance, int documents)
+    {
+        try
+        {
+            var (url, title, text, iframes) = PageEvidence.ParsePage(await page.EvaluateAsync<string>(PageEvidence.Script));
+            var answer = await performance.SendAsync("Performance.getMetrics");
+            double? Metric(string name) => answer?.GetProperty("metrics").EnumerateArray()
+                .Where(metric => metric.GetProperty("name").GetString() == name)
+                .Select(metric => (double?)metric.GetProperty("value").GetDouble() * 1000).FirstOrDefault();
+            var longTasks = await page.EvaluateAsync<double[]>("window.__realSitesLongTasks || []");
+            return new PageEvidence(url, title, text, iframes, documents, Metric("ScriptDuration"), Metric("TaskDuration"), longTasks.Length,
+                longTasks.Sum(), [.. longTasks.OrderDescending().Take(5).Select(ms => $"{ms.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)} ms")]);
+        }
+        catch (Exception exception) when (exception is PlaywrightException or TimeoutException)
+        {
+            return new PageEvidence(null, null, null, null, documents, null, null, null, null, []);
+        }
     }
 
     public async ValueTask DisposeAsync()

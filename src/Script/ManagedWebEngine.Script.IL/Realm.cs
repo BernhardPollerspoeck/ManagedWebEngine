@@ -1,0 +1,313 @@
+using System.Diagnostics;
+using System.Globalization;
+using ManagedWebEngine.Dom;
+using ManagedWebEngine.Script.Parser;
+
+namespace ManagedWebEngine.Script.IL;
+
+/// <summary>A realm of the own engine: the global object, the intrinsics and the limits of the running script.</summary>
+internal sealed partial class Realm : IScriptRealm
+{
+    private readonly ILScriptEngine _engine;
+    private readonly ScriptRealmOptions _options;
+    private long _deadline;
+    private long _statements;
+    private int _depth;
+    private bool _disposed;
+
+    public Realm(ILScriptEngine engine, ScriptRealmOptions options)
+    {
+        _engine = engine;
+        _options = options;
+        ObjectPrototype = new JsObject(null);
+        FunctionPrototype = new NativePrototypeFunction(ObjectPrototype);
+        var previous = Operations.CurrentRealm;
+        Operations.CurrentRealm = this;
+        try
+        {
+            ArrayPrototype = new JsArray(ObjectPrototype);
+            StringPrototype = new JsObject(ObjectPrototype) { Internal = string.Empty };
+            NumberPrototype = new JsObject(ObjectPrototype) { Internal = 0.0 };
+            BooleanPrototype = new JsObject(ObjectPrototype) { Internal = false };
+            ErrorPrototype = new JsObject(ObjectPrototype);
+            GlobalObject = new JsObject(ObjectPrototype);
+            ThrowTypeError = new NativeFunction(this, string.Empty, 0, (_, _) => throw Operations.TypeError("'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them"));
+            ThrowTypeError.Extensible = false;
+            SetUpGlobals();
+        }
+        finally
+        {
+            Operations.CurrentRealm = previous;
+        }
+    }
+
+    public JsObject ObjectPrototype { get; }
+
+    public JsObject FunctionPrototype { get; }
+
+    public JsObject ArrayPrototype { get; }
+
+    public JsObject StringPrototype { get; }
+
+    public JsObject NumberPrototype { get; }
+
+    public JsObject BooleanPrototype { get; }
+
+    public JsObject ErrorPrototype { get; }
+
+    public JsObject GlobalObject { get; }
+
+    public JsFunction ThrowTypeError { get; }
+
+    public Dictionary<string, GlobalBinding> GlobalLexicals { get; } = new(StringComparer.Ordinal);
+
+    public Dictionary<string, JsObject> ErrorPrototypes { get; } = new(StringComparer.Ordinal);
+
+    public IScriptHost Host => _options.Host;
+
+    public JsObject MakeError(string name, string message)
+    {
+        var error = new JsObject(ErrorPrototypes.GetValueOrDefault(name) ?? ErrorPrototype) { Internal = "Error" };
+        error.SetHidden("message", message);
+        return error;
+    }
+
+    // ----- Limits -----
+
+    public void EnterCall()
+    {
+        _depth++;
+        if (_options.Limits.MaxRecursionDepth is { } max && _depth > max)
+        {
+            _depth--;
+            throw new JsThrow(MakeError("RangeError", "Maximum call stack size exceeded"));
+        }
+
+        if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
+            _depth--;
+            throw new JsThrow(MakeError("RangeError", "Maximum call stack size exceeded"));
+        }
+
+        Tick();
+    }
+
+    public void ExitCall() => _depth--;
+
+    public void Tick()
+    {
+        _statements++;
+        if (_options.Limits.MaxStatements is { } maxStatements && _statements > maxStatements)
+        {
+            throw new ScriptLimitException($"The script ran more than {maxStatements} statements and was stopped.");
+        }
+
+        if ((_statements & 255) == 0 && Stopwatch.GetTimestamp() > _deadline)
+        {
+            throw new ScriptLimitException($"The script ran longer than {_options.Limits.Timeout!.Value.TotalSeconds:0.###} s and was stopped.");
+        }
+
+        if ((_statements & 255) == 0 && _options.Cancellation.IsCancellationRequested)
+        {
+            throw new ScriptLimitException("The script was cancelled.");
+        }
+    }
+
+    // ----- The contract -----
+
+    public ScriptResult Evaluate(ScriptSource source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var parsed = _engine.Parse(source.Text);
+        if (parsed.Error is { } syntax)
+        {
+            return new ScriptResult(new ScriptError(ScriptErrorKind.Syntax, "SyntaxError: " + syntax.Message, null, source.Url,
+                syntax.Position.Line + source.LineOffset, syntax.Position.Column + 1) { Name = "SyntaxError" });
+        }
+
+        FunctionCode code;
+        try
+        {
+            code = _engine.Compile(parsed.Program!);
+        }
+        catch (NotSupportedSyntaxException notSupported)
+        {
+            return new ScriptResult(new ScriptError(ScriptErrorKind.Syntax, "SyntaxError: " + notSupported.Message, null, source.Url, 0, 0) { Name = "SyntaxError" });
+        }
+        catch (InvalidOperationException compileError)
+        {
+            return new ScriptResult(new ScriptError(ScriptErrorKind.Syntax, "SyntaxError: This control flow is not supported yet (" + compileError.Message + ")", null, source.Url, 0, 0) { Name = "SyntaxError" });
+        }
+
+        return Run(source.Url, () => code(null, GlobalObject, []));
+    }
+
+    public ScriptResult EvaluateModule(ScriptSource source, bool inline = false) =>
+        new(new ScriptError(ScriptErrorKind.Syntax, "SyntaxError: Modules are not supported yet by the own engine (Script.IL)", null,
+            source.Url, 0, 0) { Name = "SyntaxError" });
+
+    public ScriptResult Invoke(ScriptCallback callback, IReadOnlyList<object?>? arguments = null)
+    {
+        if (callback is not Callback { Function: var function })
+        {
+            return new ScriptResult(new ScriptError(ScriptErrorKind.Runtime, "TypeError: The callback is not a function of this realm", null, _options.DocumentUrl, 0, 0) { Name = "TypeError" });
+        }
+
+        var args = arguments?.Select(FromHost).ToArray() ?? [];
+        return Run(_options.DocumentUrl, () => function.Call(Undefined.Value, args));
+    }
+
+    public void DefineGlobal(string name, object? value)
+    {
+        var previous = Operations.CurrentRealm;
+        Operations.CurrentRealm = this;
+        try
+        {
+            GlobalObject.DefineOwn(name, new PropertySlot(FromHost(value), PropertyFlags.Writable | PropertyFlags.Configurable));
+        }
+        finally
+        {
+            Operations.CurrentRealm = previous;
+        }
+    }
+
+    public Task<ScriptEvaluation> EvaluateValue(string expression, ScriptValueOptions options) =>
+        Task.FromResult(new ScriptEvaluation(null, NotSupported("Evaluating values for tools")));
+
+    public Task<ScriptEvaluation> CallFunction(string functionDeclaration, ScriptArgument thisValue, IReadOnlyList<ScriptArgument> arguments,
+        ScriptValueOptions options) =>
+        Task.FromResult(new ScriptEvaluation(null, NotSupported("Calling functions for tools")));
+
+    public IReadOnlyList<ScriptProperty>? GetProperties(string objectId, bool ownProperties, string? objectGroup) => null;
+
+    public void ReleaseObject(string objectId)
+    {
+    }
+
+    public void ReleaseObjectGroup(string objectGroup)
+    {
+    }
+
+    public StructuredData Serialize(ScriptArgument value, IReadOnlyList<ScriptArgument>? transfer = null) =>
+        throw new DomException("DataCloneError", "Structured clone is not supported yet by the own engine (Script.IL).");
+
+    public ScriptValue Deserialize(StructuredData data, ScriptValueOptions options) =>
+        throw new DomException("DataCloneError", "Structured clone is not supported yet by the own engine (Script.IL).");
+
+    public void Dispose()
+    {
+        _disposed = true;
+        GlobalLexicals.Clear();
+    }
+
+    private ScriptError NotSupported(string what) =>
+        new(ScriptErrorKind.Runtime, $"Error: {what} is not supported yet by the own engine (Script.IL)", null, _options.DocumentUrl, 0, 0) { Name = "Error" };
+
+    private ScriptResult Run(string url, Func<object> body)
+    {
+        var previous = Operations.CurrentRealm;
+        var outermost = !ReferenceEquals(previous, this);
+        Operations.CurrentRealm = this;
+        var depth = _depth;
+        if (outermost)
+        {
+            _deadline = _options.Limits.Timeout is { } timeout ? Stopwatch.GetTimestamp() + (long)(timeout.TotalSeconds * Stopwatch.Frequency) : long.MaxValue;
+            _statements = 0;
+        }
+
+        try
+        {
+            body();
+            return ScriptResult.Success;
+        }
+        catch (JsThrow thrown)
+        {
+            return new ScriptResult(ErrorOf(thrown.Value, url));
+        }
+        catch (NotSupportedSyntaxException notSupported)
+        {
+            return new ScriptResult(new ScriptError(ScriptErrorKind.Syntax, "SyntaxError: " + notSupported.Message, null, url, 0, 0) { Name = "SyntaxError" });
+        }
+        catch (ScriptLimitException limit)
+        {
+            return new ScriptResult(new ScriptError(ScriptErrorKind.Limit, limit.Message, null, url, 0, 0));
+        }
+        catch (InsufficientExecutionStackException)
+        {
+            return new ScriptResult(new ScriptError(ScriptErrorKind.Runtime, "RangeError: Maximum call stack size exceeded", null, url, 0, 0) { Name = "RangeError" });
+        }
+        catch (Exception internalError) when (internalError is not OutOfMemoryException)
+        {
+            // A defect of the skeleton (a construct it compiles wrongly, e.g. a jump out of a finally block in a function
+            // compiled on its first call) ends the script with an error naming it; the host and the realm go on.
+            return new ScriptResult(new ScriptError(ScriptErrorKind.Runtime,
+                $"Error: internal error of the own engine (Script.IL): {internalError.GetType().Name}: {internalError.Message}", null, url, 0, 0) { Name = "Error" });
+        }
+        finally
+        {
+            _depth = depth;
+            Operations.CurrentRealm = previous;
+        }
+    }
+
+    private ScriptError ErrorOf(object value, string url)
+    {
+        if (value is JsObject { Internal: "Error" } error)
+        {
+            var name = SafeString(Operations.Get(error, "name"));
+            var message = SafeString(Operations.Get(error, "message"));
+            return new ScriptError(ScriptErrorKind.Runtime, message.Length > 0 ? $"{name}: {message}" : name, null, url, 0, 0) { Name = name };
+        }
+
+        return new ScriptError(ScriptErrorKind.Runtime, "Uncaught " + SafeString(value), null, url, 0, 0);
+    }
+
+    private static string SafeString(object value)
+    {
+        try
+        {
+            return Operations.ToString(value);
+        }
+        catch (JsThrow)
+        {
+            return "[object]";
+        }
+    }
+
+    // ----- Host values -----
+
+    /// <summary>A script function the host keeps.</summary>
+    private sealed class Callback(JsFunction function) : ScriptCallback
+    {
+        public JsFunction Function { get; } = function;
+    }
+
+    private object FromHost(object? value) => value switch
+    {
+        null => Undefined.Value,
+        bool b => b,
+        int i => (double)i,
+        double d => d,
+        string s => s,
+        ScriptFunction function => new NativeFunction(this, string.Empty, 0, (_, args) => FromHost(function(args.Select(ToHost).ToArray()))),
+        Callback callback => callback.Function,
+        _ => Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty,
+    };
+
+    private object? ToHost(object value) => value switch
+    {
+        Undefined or null => null,
+        bool or double or string => value,
+        JsFunction function => new Callback(function),
+        _ => Operations.ToString(value),
+    };
+
+    /// <summary>Function.prototype: a function that returns undefined.</summary>
+    private sealed class NativePrototypeFunction(JsObject prototype) : JsFunction(prototype)
+    {
+        public override bool IsConstructor => false;
+
+        public override object Call(object thisValue, object[] arguments) => Undefined.Value;
+    }
+}

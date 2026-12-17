@@ -594,8 +594,60 @@ internal sealed partial class BrowsingContext : IDisposable
         _ = NavigateAsync(navigation, url, null, loading.Token, request, skipUrlCheck);
     }
 
-    /// <summary>Loads the document of a nested context's iframe: its srcdoc, else its src, else about:blank.</summary>
-    private void NavigateToContainer(Url parentBase)
+    /// <summary>
+    /// The initial about:blank document of a nested context, made synchronously when the context is created (#1381; HTML, "create
+    /// a new child navigable"): of the origin of the document around it (opaque in a sandbox without allow-same-origin), with its
+    /// policies and its base URL, complete at once, its realm made on demand. A script reaches it through the iframe's
+    /// contentDocument and contentWindow right after inserting the iframe; the document the iframe then loads replaces it.
+    /// </summary>
+    private void ShowInitialDocument(Url parentBase)
+    {
+        Url.TryParse("about:blank", null, out var blank);
+        var (parsed, parseTime) = TimedParse([], new HtmlParseOptions(blank!) { TransportEncoding = "utf-8" });
+        _page.AddParseTime(parseTime);
+        var document = parsed.Document;
+        var loading = new CancellationTokenSource();
+        _loading = loading;
+        _currentUrl = "about:blank";
+        _responseReferrerPolicy = null;
+        _responseCsp = [];
+        _responseRefresh = null;
+        _responseOpenerPolicy = CrossOriginOpenerPolicy.UnsafeNone;
+        _responseEmbedderPolicy = Parent?.EmbedderPolicy ?? CrossOriginEmbedderPolicy.UnsafeNone;
+        var baseUrl = AdoptPolicies(document, parentBase, enginePage: false);
+        if (SandboxedOrigin)
+        {
+            document.Origin = Origin.CreateOpaque();
+        }
+
+        _styleEngine.SetStyleSheets(document, []);
+        _ = InstallDocument(document, baseUrl, [], loading.Token);
+        document.ReadyState = DocumentReadyState.Complete;
+        _scriptsReady = true;
+    }
+
+    /// <summary>
+    /// An iframe inserted without a URL to load (no src, about:blank, or one refused) keeps its initial document (HTML, "process
+    /// the iframe attributes" on the initial insertion): its load is done, and load fires once at the iframe, as a task of its own.
+    /// </summary>
+    private async Task KeepInitialDocumentAsync(Document document, CancellationToken cancellationToken)
+    {
+        await Task.Yield();
+        if (cancellationToken.IsCancellationRequested || Document != document)
+        {
+            return;
+        }
+
+        LoadsDone = true;
+        Parent?.FrameLoaded(this);
+        _page.RequestFrame();
+    }
+
+    /// <summary>
+    /// Loads the document of a nested context's iframe: its srcdoc, else its src, else about:blank. On the iframe's
+    /// <paramref name="initialInsertion"/> an about:blank URL keeps the initial document instead (#1381).
+    /// </summary>
+    private void NavigateToContainer(Url parentBase, bool initialInsertion = false)
     {
         if (Container is not { } iframe)
         {
@@ -637,19 +689,20 @@ internal sealed partial class BrowsingContext : IDisposable
             url = "about:blank";
         }
 
+        if (initialInsertion && url == "about:blank" && Document is { } initial && _loading is { } initialLoading)
+        {
+            _ = KeepInitialDocumentAsync(initial, initialLoading.Token);
+            return;
+        }
+
         // An iframe that mixed content blocks never goes to a process of its own: it navigates here, where the loader blocks
         // it with the document around it as the client (an http iframe of an https page is always cross-site).
         if (IsCrossSite(url) && !IsBlockedMixedContent(url))
         {
-            // Site isolation: the document of another site runs in its own process; this context only keeps its place, so a
-            // document it showed here so far goes away with its scripts and frames.
+            // Site isolation: the document of another site runs in its own process; this context only keeps its place. The
+            // document it showed here so far (at first the initial about:blank one, #1381) stays until the remote frame's
+            // document loaded (RemoteFrameStateChanged).
             Stop();
-            DisposeChildren();
-            _scripts?.Dispose();
-            _scripts = null;
-            _createScripts = null;
-            Document = null;
-            Fragments = null;
             _currentUrl = url;
             LoadsDone = false;
             RemoteFrame = _page.AttachRemoteFrame(this);
@@ -696,6 +749,19 @@ internal sealed partial class BrowsingContext : IDisposable
 
         if (state == RemoteFrameState.Loaded)
         {
+            // The document of the other site is there: the one shown here so far goes away with its scripts and frames, and
+            // the iframe's contentDocument is null from now on.
+            DisposeChildren();
+            _scripts?.Dispose();
+            _scripts = null;
+            _createScripts = null;
+            if (Document is { } shown)
+            {
+                _page.Images.RemoveBaseUrl(shown);
+            }
+
+            Document = null;
+            Fragments = null;
             LoadsDone = true;
             Parent?.FrameLoaded(this);
             return;
@@ -1167,6 +1233,67 @@ internal sealed partial class BrowsingContext : IDisposable
     /// </remarks>
     private async Task ShowDocumentAsync(Document document, Url? fallbackBase, CancellationToken cancellationToken, bool enginePage = false)
     {
+        var baseUrl = AdoptPolicies(document, fallbackBase, enginePage);
+        var sheets = await LoadStyleSheetsAsync(document, baseUrl, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        _styleEngine.SetStyleSheets(document, sheets);
+        var images = InstallDocument(document, baseUrl, sheets, cancellationToken);
+
+        // Whole-document parsing (Q13): the parser-blocking scripts run now in document order, then the deferred ones;
+        // async scripts run as they arrive. Complete waits for the async scripts, the images and the web fonts.
+        document.ReadyState = DocumentReadyState.Loading;
+        DeclareRefreshesOf(document, enginePage);
+        var asyncScripts = await RunScriptsAsync(document, baseUrl, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        _scriptsReady = true;
+
+        // The media elements of the parsed document start their resource selection, so the listeners its scripts added hear
+        // every event; their loads do not delay the load event (#1202).
+        _page.Media.Discover(this, document);
+        SetReadyState(document, DocumentReadyState.Interactive);
+        FireLoadEvent(document, new Event("DOMContentLoaded") { Bubbles = true, IsTrusted = true });
+        // HTML: once the parser stopped, the viewport scrolls to the fragment of the document's URL (#1332).
+        ScrollToFragment(document);
+        _page.RequestFrame();
+
+        // The page's icon (#1298): chosen once the parser-blocking scripts ran, again when a link changes; never delays load.
+        // The engine's own pages have none; the URL warning page keeps the flagged URL, which must not be asked for an icon.
+        _favicon = null;
+        if (IsTop && !enginePage && _urlWarning?.Document != document)
+        {
+            _ = LoadFaviconAsync(document, baseUrl, cancellationToken);
+            document.LinkChanged = link => { _ = LoadFaviconAsync(document, baseUrl, cancellationToken); };
+        }
+
+        await Task.WhenAll(images, asyncScripts);
+        cancellationToken.ThrowIfCancellationRequested();
+        await FramesLoadedAsync(cancellationToken);
+
+        LoadsDone = true;
+        SetReadyState(document, DocumentReadyState.Complete);
+        if (document.DefaultView is { } window)
+        {
+            FireLoadEvent(window, new Event("load") { IsTrusted = true });
+        }
+
+        // After the frame's own load, load fires at its iframe in the document around it (#1380).
+        Parent?.FrameLoaded(this);
+
+        // The document has completely loaded: a declared refresh starts its timer now.
+        if (_refreshWaiting is { } waiting && Document == document)
+        {
+            _refreshWaiting = null;
+            ScheduleRefresh(document, waiting.Delay, waiting.Target);
+        }
+
+        _page.RequestFrame();
+    }
+
+    /// <summary>
+    /// The origin, the Content Security Policy and the referrer policy of a document about to be shown; returns its base URL.
+    /// </summary>
+    private Url AdoptPolicies(Document document, Url? fallbackBase, bool enginePage)
+    {
         // HTML: an about:blank or about:srcdoc document of a nested context inherits the origin and the referrer policy of
         // the document around it; a top-level about:blank and every other document get the origin of their URL.
         var parentDocument = document.Url.Scheme == "about" && !enginePage ? Parent?.Document : null;
@@ -1196,11 +1323,15 @@ internal sealed partial class BrowsingContext : IDisposable
             ?? (parentDocument is not null ? Parent!._referrerPolicy : ReferrerPolicy.StrictOriginWhenCrossOrigin);
         var baseUrl = BaseUrlOf(document, fallbackBase);
         Publish(new TitleChanged(_page.Id, document.Title));
+        return baseUrl;
+    }
 
-        var sheets = await LoadStyleSheetsAsync(document, baseUrl, cancellationToken);
-        cancellationToken.ThrowIfCancellationRequested();
-        _styleEngine.SetStyleSheets(document, sheets);
-
+    /// <summary>
+    /// Makes <paramref name="document"/>, whose style sheets are set, the context's document: its state, its realm on demand,
+    /// its first style update and its nested contexts; returns the loads of its images and web fonts.
+    /// </summary>
+    private Task InstallDocument(Document document, Url baseUrl, IReadOnlyList<StyleSheet> sheets, CancellationToken cancellationToken)
+    {
         if (Document is { } previous)
         {
             _page.Images.RemoveBaseUrl(previous);
@@ -1305,55 +1436,7 @@ internal sealed partial class BrowsingContext : IDisposable
         // From now on, setting a media element's src runs its load algorithm (HTML §4.8.11.2; #1205: a MediaSource attached
         // through its object URL by a script, during the load or later).
         document.MediaSrcChanged = element => _page.Media.Get(element, this).Load();
-
-        // Whole-document parsing (Q13): the parser-blocking scripts run now in document order, then the deferred ones;
-        // async scripts run as they arrive. Complete waits for the async scripts, the images and the web fonts.
-        document.ReadyState = DocumentReadyState.Loading;
-        DeclareRefreshesOf(document, enginePage);
-        var asyncScripts = await RunScriptsAsync(document, baseUrl, cancellationToken);
-        cancellationToken.ThrowIfCancellationRequested();
-        _scriptsReady = true;
-
-        // The media elements of the parsed document start their resource selection, so the listeners its scripts added hear
-        // every event; their loads do not delay the load event (#1202).
-        _page.Media.Discover(this, document);
-        SetReadyState(document, DocumentReadyState.Interactive);
-        FireLoadEvent(document, new Event("DOMContentLoaded") { Bubbles = true, IsTrusted = true });
-        // HTML: once the parser stopped, the viewport scrolls to the fragment of the document's URL (#1332).
-        ScrollToFragment(document);
-        _page.RequestFrame();
-
-        // The page's icon (#1298): chosen once the parser-blocking scripts ran, again when a link changes; never delays load.
-        // The engine's own pages have none; the URL warning page keeps the flagged URL, which must not be asked for an icon.
-        _favicon = null;
-        if (IsTop && !enginePage && _urlWarning?.Document != document)
-        {
-            _ = LoadFaviconAsync(document, baseUrl, cancellationToken);
-            document.LinkChanged = link => { _ = LoadFaviconAsync(document, baseUrl, cancellationToken); };
-        }
-
-        await Task.WhenAll(images, asyncScripts);
-        cancellationToken.ThrowIfCancellationRequested();
-        await FramesLoadedAsync(cancellationToken);
-
-        LoadsDone = true;
-        SetReadyState(document, DocumentReadyState.Complete);
-        if (document.DefaultView is { } window)
-        {
-            FireLoadEvent(window, new Event("load") { IsTrusted = true });
-        }
-
-        // After the frame's own load, load fires at its iframe in the document around it (#1380).
-        Parent?.FrameLoaded(this);
-
-        // The document has completely loaded: a declared refresh starts its timer now.
-        if (_refreshWaiting is { } waiting && Document == document)
-        {
-            _refreshWaiting = null;
-            ScheduleRefresh(document, waiting.Delay, waiting.Target);
-        }
-
-        _page.RequestFrame();
+        return images;
     }
 
     /// <summary>
@@ -1658,7 +1741,8 @@ internal sealed partial class BrowsingContext : IDisposable
             var child = new BrowsingContext(_page, this, element);
             _children.Add(child);
             _page.Register(element, child);
-            child.NavigateToContainer(baseUrl);
+            child.ShowInitialDocument(baseUrl);
+            child.NavigateToContainer(baseUrl, initialInsertion: true);
         }
     }
 

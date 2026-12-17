@@ -57,7 +57,9 @@ internal sealed partial class Page
 
         var (mediaUrl, mediaKind) = MediaOf(context, target, baseUrl);
 
-        var editable = target is { IsHtml: true } field && TextFields.IsTextControl(field) && TextFields.IsMutable(field);
+        // A mutable text field, or anything inside an editing host (contenteditable, #1385).
+        var editable = target is { IsHtml: true } field && TextFields.IsTextControl(field) && TextFields.IsMutable(field)
+            || target is not null && ContentEditable.EditingHostOf(target) is { } host && !Document.IsInert(host);
         string? selection = null;
         if (target is { IsHtml: true } control && TextFields.IsTextControl(control) && context.Input.Focused == control)
         {

@@ -569,7 +569,7 @@ public sealed class WindowApiTests
             <script>
               const a = document.getElementById('a'), b = document.getElementById('b'), w = a.contentWindow;
               console.log('identity', w === a.contentWindow, w === frames[0], w === window[0], b.contentWindow === window[1],
-                b.contentWindow !== w, window[2], 0 in window, 2 in window, a.contentDocument);
+                b.contentWindow !== w, window[2], 0 in window, 2 in window, a.contentDocument.URL);
               console.log('proxy', typeof w.postMessage, w.parent === window, w.top === window, w.closed, w.window === w,
                 w.self === w, w.frames === w, w.length, typeof w.location.assign);
               console.log('detached', document.createElement('iframe').contentWindow);
@@ -583,7 +583,8 @@ public sealed class WindowApiTests
         await session.SyncAsync();
 
         var console = session.Console();
-        Assert.Contains("identity true true true true true undefined true false null", console);
+        // Before its srcdoc loaded, the frame shows its initial about:blank document (#1381).
+        Assert.Contains("identity true true true true true undefined true false about:blank", console);
         Assert.Contains("proxy function true true false true true true 0 function", console);
         Assert.Contains("detached null", console);
         Assert.Contains("removed null true 1 undefined", console);

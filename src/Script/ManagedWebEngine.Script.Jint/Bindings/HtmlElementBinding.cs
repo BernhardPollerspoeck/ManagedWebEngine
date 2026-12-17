@@ -38,6 +38,17 @@ internal sealed partial class DomBindings
         DefineStyleAndDataset(html);
         DefinePopover(html);
         DefineFocus(html);
+        // contentEditable and isContentEditable (HTML 6.8.1, #1385).
+        Accessor(html, "contentEditable", t => ContentEditable.Get(This<Element>(t)), (t, value) =>
+        {
+            if (!ContentEditable.TrySet(This<Element>(t), TypeConverter.ToString(value)))
+            {
+                throw DomError("SyntaxError",
+                    "Failed to set the 'contentEditable' property on 'HTMLElement': The value provided ('" + TypeConverter.ToString(value)
+                    + "') is not one of 'true', 'false', 'plaintext-only', or 'inherit'.");
+            }
+        });
+        Accessor(html, "isContentEditable", t => ContentEditable.IsContentEditable(This<Element>(t)));
 
         // HTMLUnknownElement (no constructor): here only the result of a custom element constructor that threw in createElement.
         Interface("HTMLUnknownElement", "HTMLElement");

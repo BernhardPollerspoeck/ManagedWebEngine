@@ -42,6 +42,7 @@ internal static class ContractAssemblies
         typeof(ManagedWebEngine.Wasm.Compiler.WasmCompilerEngine).Assembly,
         typeof(ManagedWebEngine.Drm.ClearKey.ClearKeySystem).Assembly,
         typeof(ManagedWebEngine.Host.WebViewCore).Assembly,
+        typeof(ManagedWebEngine.Auth.Windows.WindowsAuthenticator).Assembly,
         typeof(ManagedWebEngine.Host.Skia.WebViewSkiaPainter).Assembly,
         typeof(ManagedWebEngine.Host.DevTools.DevToolsInspector).Assembly,
     ];

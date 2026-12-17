@@ -454,7 +454,8 @@ internal sealed class BrowserSession : IAsyncDisposable
             bool isTextField;
             lock (_lock)
             {
-                isTextField = field.Role is "textbox" or "searchbox" or "spinbutton"
+                // An editing host (contenteditable, #1385) is a textbox with the Editable state.
+                isTextField = field.Role is "textbox" or "searchbox" or "spinbutton" || field.States.HasFlag(AccessibilityStates.Editable)
                     || (field.Role == "combobox" && !_tree!.Values.Any(n => n.Parent == field.Id && n.Role == "option"));
             }
 

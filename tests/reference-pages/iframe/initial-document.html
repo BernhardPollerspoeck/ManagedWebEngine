@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>The initial about:blank document of an iframe</title>
+<style>
+  body { font-family: sans-serif; margin: 16px; }
+  h1 { font-size: 22px; }
+  iframe { display: block; margin-bottom: 8px; }
+</style>
+</head>
+<body>
+  <h1>The initial document of an iframe (#1381)</h1>
+  <iframe id="parsed" width="480" height="60"></iframe>
+  <p id="status">The script has not run.</p>
+  <div id="frames"></div>
+  <script>
+    // A parsed iframe without src and one a script appends: the script writes into their documents right away, before
+    // anything loads; both keep what was written. The status line says what the script saw synchronously.
+    const parsed = document.getElementById('parsed');
+    parsed.contentDocument.body.innerHTML = '<p style="margin:8px;font-family:sans-serif">Written into the parsed iframe by the script after it.</p>';
+    parsed.contentDocument.body.style.background = '#e6f0ff';
+    const appended = document.createElement('iframe');
+    appended.width = 480;
+    appended.height = 60;
+    document.getElementById('frames').append(appended);
+    const doc = appended.contentDocument;
+    doc.body.style.cssText = 'margin:8px;background:#e6ffe6;font-family:sans-serif';
+    doc.body.innerHTML = '<p>Written into the appended iframe right after <code>append</code>.</p>';
+    document.getElementById('status').textContent = 'contentDocument at once: ' + (doc !== null) + ', contentWindow.document === contentDocument: '
+      + (appended.contentWindow.document === doc) + ', URL ' + doc.URL + '.';
+  </script>
+</body>
+</html>

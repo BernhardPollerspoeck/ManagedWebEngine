@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Script.IL</RootNamespace>
+    <Description>The own JavaScript engine of ManagedWebEngine (walking skeleton): the own parser's AST compiled to IL in collectible dynamic methods that RyuJIT turns into machine code, a first core of the language and a minimal standard library, for realms without a document. No host uses it yet.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Script.IL.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Script.Abstractions\ManagedWebEngine.Script.Abstractions.csproj" />
+    <ProjectReference Include="..\ManagedWebEngine.Script.Parser\ManagedWebEngine.Script.Parser.csproj" />
+  </ItemGroup>
+</Project>

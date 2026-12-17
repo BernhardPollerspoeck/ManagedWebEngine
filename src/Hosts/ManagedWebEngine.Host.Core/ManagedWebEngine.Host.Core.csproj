@@ -27,6 +27,10 @@
     <ProjectReference Include="..\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
     <!-- The authenticator contract (#1386): WebViewCore.Authenticator answers the page's WebAuthn requests. -->
     <ProjectReference Include="..\..\Security\ManagedWebEngine.Auth.Abstractions\ManagedWebEngine.Auth.Abstractions.csproj" />
+    <!-- The Windows authenticator (#1387): WebViewCore.Authenticator's default on Windows (webauthn.dll). -->
+    <ProjectReference Include="..\..\Security\ManagedWebEngine.Auth.Windows\ManagedWebEngine.Auth.Windows.csproj" />
+    <!-- The default authenticator on Linux (#1388): USB security keys on the system's libfido2, when it loads. -->
+    <ProjectReference Include="..\..\Security\ManagedWebEngine.Auth.Fido2\ManagedWebEngine.Auth.Fido2.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- The Linux print dialog (#1304): xdg-desktop-portal's Print interface over D-Bus (MIT; the version Avalonia brings). -->

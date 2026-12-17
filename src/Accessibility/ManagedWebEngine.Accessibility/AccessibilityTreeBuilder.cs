@@ -93,8 +93,9 @@ public sealed class AccessibilityTreeBuilder(Func<Element, bool> isFocusable)
                     var description = AccessibleNames.Description(element, name);
                     var id = Add(element, parentId, index++, role, name, description, AccessibleNames.Value(element, role),
                         States(element, role), AccessibleRoles.Level(element, role), nodes, targets, bounds);
+                    // The children of an editable text box (an editing host) stay visible: its content is the document's.
                     if (role is not ("textbox" or "searchbox" or "img" or "slider" or "spinbutton" or "progressbar" or "meter"
-                        or "separator"))
+                        or "separator") || ContentEditable.IsEditingHost(element))
                     {
                         var childIndex = 0;
                         AddChildren(element, id, ref childIndex, nodes, targets, bounds);
@@ -179,6 +180,20 @@ public sealed class AccessibilityTreeBuilder(Func<Element, bool> isFocusable)
         if (Attribute(element, "aria-invalid") is { Length: > 0 } invalid && invalid != "false")
         {
             states |= AccessibilityStates.Invalid;
+        }
+
+        // Editable and multiline (#1385): an editing host, and a text field that is neither read-only nor disabled.
+        var editingHost = isHtml && ContentEditable.IsEditingHost(element) && !Document.IsInert(element);
+        if (editingHost || role is "textbox" or "searchbox" && isHtml && FormValidation.IsTextControl(element)
+            && !element.HasAttribute("readonly") && !states.HasFlag(AccessibilityStates.Disabled))
+        {
+            states |= AccessibilityStates.Editable;
+        }
+
+        if (Attribute(element, "aria-multiline") is { } multiline ? multiline == "true"
+            : editingHost || isHtml && element.LocalName == "textarea")
+        {
+            states |= AccessibilityStates.Multiline;
         }
 
         return states;

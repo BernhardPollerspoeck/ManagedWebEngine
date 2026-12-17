@@ -30,6 +30,13 @@ internal static class RealSiteRun
             {
                 var engine = await EngineRunner.RunAsync(site, resultsFolder, options);
                 Console.WriteLine($"ManagedWebEngine {site.Name}: {Describe(engine)}");
+                BrowserResult? masked = null;
+                if (options.FirefoxMask)
+                {
+                    masked = await EngineRunner.RunAsync(site, resultsFolder, options, masked: true);
+                    Console.WriteLine($"ManagedWebEngine (Firefox mask) {site.Name}: {Describe(masked)}");
+                }
+
                 var other = chromium is null
                     ? BrowserResult.NotRun($"Chromium not available: {chromiumError}")
                     : await chromium.RunAsync(site, resultsFolder, options);
@@ -41,7 +48,7 @@ internal static class RealSiteRun
                 var similarity = engine.Screenshot is { } ours && other.Screenshot is { } theirs
                     ? Similarity.ComparePngFiles(Path.Combine(resultsFolder, ours), Path.Combine(resultsFolder, theirs))
                     : null;
-                results.Add(new SiteResult(site, engine, other, similarity));
+                results.Add(new SiteResult(site, engine, other, similarity, masked));
             }
         }
         finally
@@ -60,6 +67,7 @@ internal static class RealSiteRun
             Height = RunOptions.Height,
             SiteTimeoutSeconds = options.SiteTimeout.TotalSeconds,
             SettleSeconds = options.Settle.TotalSeconds,
+            options.FirefoxMask,
             DurationSeconds = Math.Round(total.Elapsed.TotalSeconds, 1),
             Chromium = new { Version = chromiumVersion, NotAvailable = chromiumError },
             Sites = results.Select(result => new
@@ -69,6 +77,7 @@ internal static class RealSiteRun
                 NotReachable = Summary.NotReachable(result),
                 result.Similarity,
                 ManagedWebEngine = result.Engine,
+                ManagedWebEngineFirefoxMask = result.EngineMasked,
                 result.Chromium,
             }),
         };

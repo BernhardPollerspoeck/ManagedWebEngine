@@ -44,7 +44,11 @@ Printing (#1304): `PrintAsync()` opens the operating system's print dialog owned
 - Raises `AuthenticationRequested` when a navigation needs an HTTP login (Basic or Digest): set `UserName` and `Password`
   or `Cancel`, also later after `GetDeferral()` with `Complete()`; without a handler the server's 401 page is shown.
 - Forwards `Authenticator` (#1386) to the core: an `IAuthenticator` of `ManagedWebEngine.Auth.Abstractions` that answers
-  the page's WebAuthn calls (passkeys, security keys); null by default, and every call fails with NotAllowedError.
+  the page's WebAuthn calls (passkeys, security keys). On Windows it is the Windows authenticator by default (#1387:
+  webauthn.dll; Windows' own dialog, owned by this view's form); set null or your own to replace it. Without one every
+  call fails with NotAllowedError.
+- Forwards `AuthenticatorPromptRequested` (#1388: insert or touch the security key, its PIN, choose an account, an error;
+  answered with PIN, account or cancel) from the core; on Windows the Windows authenticator draws its own UI, so it is not raised there.
 - Exposes the page's accessibility tree to screen readers as accessible objects (MSAA, and UI Automation through
   WinForms' providers): roles, names, descriptions, values, states, bounds, the focused node and the default actions.
   The page's focus and change events name the node itself (its id as an application-defined object id, which the control

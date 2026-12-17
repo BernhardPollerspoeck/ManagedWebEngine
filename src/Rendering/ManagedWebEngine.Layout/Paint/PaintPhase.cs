@@ -933,6 +933,14 @@ public sealed class PaintPhase : IPaintPhase
                     Items.Add(new FillRect(caret, field.CaretColor));
                 }
             }
+
+            // The caret of a focused editing host in an element without text (an empty block, #1385): at its content start.
+            if (box.Node is Dom.Element caretElement && caretElement.OwnerDocument?.Editing is { CaretVisible: true } marks
+                && marks.CaretNode == caretElement)
+            {
+                Items.Add(new FillRect(new Rect(borderBox.X + box.Border.Left + box.Padding.Left, borderBox.Y + box.Border.Top + box.Padding.Top,
+                    BoxTreeBuilder.CaretWidth, box.Style.FontSize * 1.2f), box.Style.Color));
+            }
             AddOutline(box.Style, borderBox, radii);
         }
 
@@ -1448,6 +1456,30 @@ public sealed class PaintPhase : IPaintPhase
                 }
             }
 
+            // The IME composition and the caret of a focused editing host (#1385), as in a text control.
+            if (text.Node is { } editedNode && editedNode.OwnerDocument?.Editing is { } editing)
+            {
+                if (editing.CompositionNode == editedNode && editing.CompositionEnd > editing.CompositionStart
+                    && EditingIndex(text, editing.CompositionStart) is { } composedStart && EditingIndex(text, editing.CompositionEnd) is { } composedEnd
+                    && composedEnd > composedStart)
+                {
+                    var (left, right) = SelectionGeometry.SpanX(text, composedStart, composedEnd);
+                    Items.Add(new DrawLine(new Point(position.X + left, underlineY), new Point(position.X + right, underlineY), thickness,
+                        style.Color, LineStyle.Solid));
+                }
+
+                if (editing.CaretVisible && editing.CaretNode == editedNode && EditingIndex(text, editing.CaretOffset) is { } caretIndex)
+                {
+                    var caretPen = 0f;
+                    for (var g = 0; g < run.GlyphIds.Length && run.Clusters[g] < caretIndex; g++)
+                    {
+                        caretPen += run.Advances[g];
+                    }
+
+                    Items.Add(new FillRect(new Rect(position.X + caretPen, position.Y, BoxTreeBuilder.CaretWidth, size.Height), style.Color));
+                }
+            }
+
             // The caret of a focused text control, on top of its glyphs.
             if (field is { ShowCaret: true, CaretText: { } caretText } && caretText == text)
             {
@@ -1462,6 +1494,32 @@ public sealed class PaintPhase : IPaintPhase
                     AddLine(position.X, size.Width, lineThroughY, thickness, decoration);
                 }
             }
+        }
+
+        // The character index of a DOM offset in a text fragment's text; null if the fragment does not show it. An offset at the
+        // end of a fragment that wrapped at a space belongs to the next line.
+        private static int? EditingIndex(TextFragment text, int offset)
+        {
+            if (text.SourceOffsets.Count != text.Text.Length + 1)
+            {
+                return null;
+            }
+
+            var first = Math.Clamp(text.Glyphs.TextStart, 0, text.Text.Length);
+            var last = Math.Clamp(text.Glyphs.TextStart + text.Glyphs.TextLength, first, text.Text.Length);
+            if (offset < text.SourceOffsets[first] || offset > text.SourceOffsets[last]
+                || offset == text.SourceOffsets[last] && last > first && last < text.Text.Length && text.Text[last - 1] == ' ')
+            {
+                return null;
+            }
+
+            var index = first;
+            while (index < last && text.SourceOffsets[index] < offset)
+            {
+                index++;
+            }
+
+            return index;
         }
 
         /// <summary>

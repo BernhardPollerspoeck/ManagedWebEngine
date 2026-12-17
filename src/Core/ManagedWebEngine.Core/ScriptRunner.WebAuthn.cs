@@ -110,7 +110,7 @@ internal sealed partial class ScriptRunner
             answer = await context.Page.RequestWebAuthnAsync(id => new WebAuthnRequested(context.Page.Id, id, WebAuthnOperation.Create,
                 serializedOrigin, rpId, clientDataHash, String(rp, "name") ?? "", userId, String(user, "name") ?? "",
                 String(user, "displayName") ?? "", algorithms, Descriptors(options, "excludeCredentials"), residentKey,
-                Verification(String(selection, "userVerification")), attachment, attestation, (int)timeout.TotalMilliseconds, credProps),
+                Verification(String(selection, "userVerification")), attachment, attestation, (int)timeout.TotalMilliseconds, credProps, clientData),
                 timeout, linked.Token);
         }
         else
@@ -118,7 +118,8 @@ internal sealed partial class ScriptRunner
             var rpId = RpId(String(options, "rpId"), host);
             answer = await context.Page.RequestWebAuthnAsync(id => new WebAuthnRequested(context.Page.Id, id, WebAuthnOperation.Get,
                 serializedOrigin, rpId, clientDataHash, Credentials: Descriptors(options, "allowCredentials"),
-                UserVerification: Verification(String(options, "userVerification")), TimeoutMs: (int)timeout.TotalMilliseconds),
+                UserVerification: Verification(String(options, "userVerification")), TimeoutMs: (int)timeout.TotalMilliseconds,
+                ClientDataJson: clientData),
                 timeout, linked.Token);
         }
 

@@ -120,6 +120,10 @@ GObject (LGPL-2.1-or-later, https://gstreamer.freedesktop.org) through its own P
 dynamically from the operating system at run time, never shipped in a package, and no LGPL binding package is used; the
 codec plugins are whatever the distribution installed.
 
+`ManagedWebEngine.Auth.Fido2` (#1388) calls the system's libfido2 (`libfido2.so.1`, the distribution's libfido2-1;
+BSD-2-Clause, https://github.com/Yubico/libfido2) through its own P/Invoke declarations, for USB FIDO2 security keys on
+Linux. It is loaded dynamically at run time where the machine has it, never shipped in a package and not in the repository.
+
 ### Native libraries inside the SkiaSharp and HarfBuzzSharp native assets
 
 `SkiaSharp.NativeAssets.*` and `HarfBuzzSharp.NativeAssets.*` are MIT (Microsoft), but their native binaries

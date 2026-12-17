@@ -28,17 +28,28 @@ internal static class Summary
                 ? $"Chromium {chromiumVersion} loaded **{chromiumLoaded}**. "
                 : $"Chromium: not run ({chromiumError}). ")
             .Append(unreachable > 0 ? $"Not reachable from either browser: {unreachable}." : "")
-            .Append("\n\n")
-            .Append("| Site | ManagedWebEngine | s | Errors | Failed requests | Chromium | s | Errors | Failed requests | Similarity |\n")
-            .Append("|---|---|---:|---:|---:|---|---:|---:|---:|---:|\n");
+            .Append("\n\n");
+        var masked = results.Any(r => r.EngineMasked is not null);
+        if (masked)
+        {
+            text.Append("| Site | ManagedWebEngine | s | Errors | Failed requests | Firefox mask | s | Errors | Failed requests | Chromium | s | Errors | Failed requests | Similarity |\n")
+                .Append("|---|---|---:|---:|---:|---|---:|---:|---:|---|---:|---:|---:|---:|\n");
+        }
+        else
+        {
+            text.Append("| Site | ManagedWebEngine | s | Errors | Failed requests | Chromium | s | Errors | Failed requests | Similarity |\n")
+                .Append("|---|---|---:|---:|---:|---|---:|---:|---:|---:|\n");
+        }
+
         foreach (var result in results)
         {
-            text.Append(CultureInfo.InvariantCulture,
-                $"| [{result.Site.Name}]({result.Site.Url}) | {Row(result.Engine)} | {Row(result.Chromium)} | {Percent(result.Similarity)} |\n");
+            text.Append(CultureInfo.InvariantCulture, $"| [{result.Site.Name}]({result.Site.Url}) | {Row(result.Engine)} | ")
+                .Append(masked ? Row(result.EngineMasked ?? BrowserResult.NotRun("")) + " | " : "")
+                .Append(CultureInfo.InvariantCulture, $"{Row(result.Chromium)} | {Percent(result.Similarity)} |\n");
         }
 
         text.Append('\n')
-            .Append(CultureInfo.InvariantCulture, $"Each site in a fresh headless ManagedWebEngine (its own identity, no mask) and a fresh Chromium page at {RunOptions.Width}×{RunOptions.Height}, scale 1, no cookies kept between sites, no cookie banner clicked. ")
+            .Append(CultureInfo.InvariantCulture, $"Each site in a fresh headless ManagedWebEngine (its own identity{(masked ? "; Firefox mask: once more with the Firefox identity for the site" : ", no mask")}) and a fresh Chromium page at {RunOptions.Width}×{RunOptions.Height}, scale 1, no cookies kept between sites, no cookie banner clicked. ")
             .Append(CultureInfo.InvariantCulture, $"s: seconds to the load event (timeout {options.SiteTimeout.TotalSeconds:0} s), then {options.Settle.TotalSeconds:0.#} s to settle before the screenshots. ")
             .Append("Errors: console messages at error level and uncaught script errors. Failed requests: failed, blocked or cancelled requests and HTTP status 400 and up. ")
             .Append(CultureInfo.InvariantCulture, $"Similarity: a rough indicator, not a pass or fail: the share of {Similarity.BlockSize}×{Similarity.BlockSize} px blocks of both first screens whose mean colours differ by at most {Similarity.Tolerance} of 255. ")
@@ -53,10 +64,25 @@ internal static class Summary
                 continue;
             }
 
-            text.Append("| ManagedWebEngine | Chromium |\n|---|---|\n")
-                .Append(CultureInfo.InvariantCulture, $"| {Image(result.Site, "ManagedWebEngine", result.Engine.Screenshot, imagePrefix)} | {Image(result.Site, "Chromium", result.Chromium.Screenshot, imagePrefix)} |\n")
-                .Append(CultureInfo.InvariantCulture, $"| {FullPage(result.Engine.FullPageScreenshot, imagePrefix)} | {FullPage(result.Chromium.FullPageScreenshot, imagePrefix)} |\n\n");
+            if (result.EngineMasked is { } firefox)
+            {
+                text.Append("| ManagedWebEngine | Firefox mask | Chromium |\n|---|---|---|\n")
+                    .Append(CultureInfo.InvariantCulture, $"| {Image(result.Site, "ManagedWebEngine", result.Engine.Screenshot, imagePrefix)} | {Image(result.Site, "ManagedWebEngine with the Firefox mask", firefox.Screenshot, imagePrefix)} | {Image(result.Site, "Chromium", result.Chromium.Screenshot, imagePrefix)} |\n")
+                    .Append(CultureInfo.InvariantCulture, $"| {FullPage(result.Engine.FullPageScreenshot, imagePrefix)} | {FullPage(firefox.FullPageScreenshot, imagePrefix)} | {FullPage(result.Chromium.FullPageScreenshot, imagePrefix)} |\n\n");
+            }
+            else
+            {
+                text.Append("| ManagedWebEngine | Chromium |\n|---|---|\n")
+                    .Append(CultureInfo.InvariantCulture, $"| {Image(result.Site, "ManagedWebEngine", result.Engine.Screenshot, imagePrefix)} | {Image(result.Site, "Chromium", result.Chromium.Screenshot, imagePrefix)} |\n")
+                    .Append(CultureInfo.InvariantCulture, $"| {FullPage(result.Engine.FullPageScreenshot, imagePrefix)} | {FullPage(result.Chromium.FullPageScreenshot, imagePrefix)} |\n\n");
+            }
+
             Findings(text, "ManagedWebEngine", result.Engine);
+            if (result.EngineMasked is { } firefoxResult)
+            {
+                Findings(text, "ManagedWebEngine (Firefox mask)", firefoxResult);
+            }
+
             Findings(text, "Chromium", result.Chromium);
         }
 
@@ -106,6 +132,18 @@ internal static class Summary
     {
         text.Append(CultureInfo.InvariantCulture,
             $"**{browser}**: {Status(result)}{(result.Reason is null ? "" : " (" + Cell(result.Reason) + ")")}, {result.ConsoleErrors.Count} console errors, {result.ScriptErrors.Count} uncaught script errors, {result.FailedRequests.Count} failed requests, {result.FailedFonts.Count} web fonts failed.\n");
+        if (result.Evidence is { } evidence)
+        {
+            text.Append(CultureInfo.InvariantCulture, $"- page: {Cell(evidence.FinalUrl ?? "unknown URL")}, title \"{Cell(evidence.Title ?? "")}\", {(evidence.Iframes is { } iframes ? iframes.ToString(CultureInfo.InvariantCulture) : "?")} iframes, {evidence.Documents} documents committed\n")
+                .Append(CultureInfo.InvariantCulture, $"- script {Ms(evidence.ScriptMs)}, tasks {Ms(evidence.TaskMs)}, long tasks {(evidence.LongTasks is { } count ? count.ToString(CultureInfo.InvariantCulture) : "?")} ({Ms(evidence.LongTaskMs)})")
+                .Append(evidence.LongestTasks.Count > 0 ? ", longest: " + Cell(string.Join("; ", evidence.LongestTasks)) : "")
+                .Append('\n');
+            if (!string.IsNullOrEmpty(evidence.Text))
+            {
+                text.Append("- text: `").Append(Code(evidence.Text)).Append("`\n");
+            }
+        }
+
         foreach (var error in result.ScriptErrors.Take(FirstFew))
         {
             text.Append("- script: `").Append(Code(error)).Append("`\n");
@@ -128,6 +166,8 @@ internal static class Summary
 
         text.Append('\n');
     }
+
+    private static string Ms(double? ms) => ms is { } value ? value.ToString("0", CultureInfo.InvariantCulture) + " ms" : "? ms";
 
     private static string Code(string text) => Cell(text).Replace('`', '\'');
 }

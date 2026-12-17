@@ -24,6 +24,7 @@ public sealed class BrowserToolsTests : IAsyncLifetime
     private static readonly string DialogPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "dialog.html")).AbsoluteUri;
     private static readonly string UploadPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "upload.html")).AbsoluteUri;
     private static readonly string FormPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "form.html")).AbsoluteUri;
+    private static readonly string EditorPage = new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "editor.html")).AbsoluteUri;
 
     private readonly CancellationTokenSource _stop = new();
     private BrowserSession _session = null!;
@@ -244,6 +245,20 @@ public sealed class BrowserToolsTests : IAsyncLifetime
         var notFocusable = await CallAsync("focus", new() { ["ref"] = heading });
         Assert.True(notFocusable.IsError);
         Assert.Contains("cannot take the focus", TextOf(notFocusable));
+    }
+
+    [Fact]
+    public async Task Type_by_ref_edits_a_contenteditable_editing_host()
+    {
+        await CallTextAsync("navigate", new() { ["url"] = EditorPage });
+        var notes = RefOf(await CallTextAsync("read_tree"), "textbox \"Notes\"");
+
+        var typed = await CallTextAsync("type", new() { ["ref"] = notes, ["text"] = "Hello" });
+        Assert.Contains($"[{notes}] textbox \"Notes\" value=\"Hello\" focusable focused", typed);
+        Assert.Contains("editable", typed);
+
+        var more = await CallTextAsync("type", new() { ["text"] = " world" });
+        Assert.Contains("value=\"Hello world\"", more);
     }
 
     [Fact]

@@ -51,6 +51,12 @@ public static class AccessibleRoles
             }
         }
 
+        // An editing host without a role is a text box (HTML-AAM, contenteditable; #1385).
+        if (element.IsHtml && ContentEditable.IsEditingHost(element))
+        {
+            return "textbox";
+        }
+
         return element.IsHtml ? Implicit(element) : element.IsOuterSvg ? "img" : "generic";
     }
 
