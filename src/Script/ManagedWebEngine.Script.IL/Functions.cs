@@ -28,13 +28,15 @@ internal enum FunctionKind
 internal sealed class FunctionTemplate
 {
     private readonly Lazy<FunctionCode> _code;
+    private readonly int? _sourceStart;
 
-    public FunctionTemplate(IFunction node, CompileScope? outer, FunctionKind kind, string name, string? source = null)
+    public FunctionTemplate(IFunction node, CompileScope? outer, FunctionKind kind, string name, string? source = null, int? sourceStart = null)
     {
+        Source = source;
+        _sourceStart = sourceStart;
         Node = node;
         Kind = kind;
         Name = name;
-        Source = source;
         Strict = node.Strict;
         Length = node.Params.TakeWhile(p => p is not (AssignmentPattern or RestElement)).Count();
         _code = new Lazy<FunctionCode>(() => Compiler.CompileFunction(this, outer), LazyThreadSafetyMode.ExecutionAndPublication);
@@ -56,6 +58,14 @@ internal sealed class FunctionTemplate
     /// <summary>The whole text of the script the function was written in (for Function.prototype.toString).</summary>
     public string? Source { get; }
 
+    /// <summary>
+    /// The function's own source text, for Function.prototype.toString (for a method or accessor of an object literal from
+    /// its property on); null without the script's text.
+    /// </summary>
+    public string? SourceText => Source is { } source && Node is Node node && node.End.Offset <= source.Length
+        ? source[(_sourceStart ?? node.Start.Offset)..node.End.Offset]
+        : null;
+
     public bool Strict { get; }
 
     public FunctionKind Kind { get; }
@@ -76,6 +86,14 @@ internal sealed class ScriptFunctionObject : JsFunction
         Closure = closure;
         DefineOwn("length", new PropertySlot((double)template.Length, PropertyFlags.Configurable));
         DefineOwn("name", new PropertySlot(template.Name, PropertyFlags.Configurable));
+        if (template.Kind == FunctionKind.Normal && !template.Strict)
+        {
+            // As V8: a sloppy function has own caller and arguments (null), so Function.prototype's throwing accessors
+            // apply only to strict functions.
+            DefineOwn("caller", new PropertySlot(null!, PropertyFlags.None));
+            DefineOwn("arguments", new PropertySlot(null!, PropertyFlags.None));
+        }
+
         if (template.Kind == FunctionKind.Normal && !template.Node.Generator)
         {
             var prototype = new JsObject(realm.ObjectPrototype);
@@ -117,12 +135,7 @@ internal sealed class ScriptFunctionObject : JsFunction
                 return SourceOverride;
             }
 
-            if (Template.Source is not { } source || Template.Node is not Node node || node.End.Offset > source.Length)
-            {
-                return null;
-            }
-
-            return source[node.Start.Offset..node.End.Offset];
+            return Template.SourceText;
         }
     }
 

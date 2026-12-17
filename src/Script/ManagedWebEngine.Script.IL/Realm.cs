@@ -26,7 +26,7 @@ internal sealed partial class Realm : IScriptRealm
         try
         {
             ArrayPrototype = new JsArray(ObjectPrototype);
-            StringPrototype = new JsObject(ObjectPrototype) { Internal = string.Empty };
+            StringPrototype = new JsStringObject(ObjectPrototype, string.Empty);
             NumberPrototype = new JsObject(ObjectPrototype) { Internal = 0.0 };
             BooleanPrototype = new JsObject(ObjectPrototype) { Internal = false };
             ErrorPrototype = new JsObject(ObjectPrototype);
@@ -72,6 +72,7 @@ internal sealed partial class Realm : IScriptRealm
     {
         var error = new JsError(ErrorPrototypes.GetValueOrDefault(name) ?? ErrorPrototype);
         error.SetHidden("message", message);
+        error.SetHidden("stack", StackOf(name, message));
         return error;
     }
 
@@ -96,6 +97,18 @@ internal sealed partial class Realm : IScriptRealm
     }
 
     public void ExitCall() => _depth--;
+
+    /// <summary>
+    /// The stack check of a recursive built-in (JSON, Array.prototype.flat): a RangeError as for script calls, never a
+    /// StackOverflowException, which would end the process.
+    /// </summary>
+    public void EnsureStack()
+    {
+        if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
+            throw new JsThrow(MakeError("RangeError", "Maximum call stack size exceeded"));
+        }
+    }
 
     public void Tick()
     {
@@ -256,7 +269,7 @@ internal sealed partial class Realm : IScriptRealm
 
     private ScriptError ErrorOf(object value, string url)
     {
-        if (value is JsObject { Internal: "Error" } error)
+        if (value is JsObject { Internal: "Error" } error and not JsStringObject)
         {
             var name = SafeString(Operations.Get(error, "name"));
             var message = SafeString(Operations.Get(error, "message"));

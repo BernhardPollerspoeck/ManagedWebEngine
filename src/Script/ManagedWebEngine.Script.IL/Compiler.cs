@@ -463,14 +463,15 @@ internal sealed partial class Compiler
         return MakeFunction(node, name, kind);
     }
 
-    private E MakeFunction(IFunction node, string name, FunctionKind kind)
+    /// <summary><paramref name="sourceStart"/>: where a method's or accessor's source text starts (its property, not the parameters).</summary>
+    private E MakeFunction(IFunction node, string name, FunctionKind kind, int? sourceStart = null)
     {
         if (node.Generator || node.Async)
         {
             throw new NotSupportedSyntaxException(node.Generator ? "A generator function" : "An async function");
         }
 
-        var template = new FunctionTemplate(node, _scope, kind, node.Id?.Name ?? name, _source);
+        var template = new FunctionTemplate(node, _scope, kind, node.Id?.Name ?? name, _source, sourceStart);
         return E.Call(Rt(nameof(Runtime.MakeFunction)), E.Constant(template), CurrentEnv());
     }
 

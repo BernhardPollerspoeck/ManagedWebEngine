@@ -15,6 +15,11 @@ internal sealed partial class Realm
         var parameters = arguments.Length > 1 ? string.Join(",", arguments[..^1].Select(a => Operations.ToString(a))) : string.Empty;
         var body = arguments.Length > 0 ? Operations.ToString(arguments[^1]) : string.Empty;
         EnsureCanCompileStrings();
+
+        // As the spec does, the parameters are checked on their own as formal parameters and the body on its own as a
+        // function body, so a comment or a brace cannot reach from one into the other (#1409).
+        ParseSingleFunction($"function anonymous({parameters}\n) {{\n}}");
+        ParseSingleFunction($"function anonymous(\n) {{\n{body}\n}}");
         var text = $"(function anonymous({parameters}\n) {{\n{body}\n}})";
         var parsed = JavaScriptParser.ParseScript(text);
         if (parsed.Error is { } error)

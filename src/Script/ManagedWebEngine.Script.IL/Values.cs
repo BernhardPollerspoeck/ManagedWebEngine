@@ -296,6 +296,8 @@ internal sealed class JsStringObject : JsObject
 
     public string Value { get; }
 
+    public override string ClassName => "String";
+
     private bool IsOwnIndex(string key, out int index)
     {
         index = 0;

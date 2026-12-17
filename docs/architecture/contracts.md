@@ -3355,8 +3355,10 @@ tickets bring (classes, async functions, for-of, spread, `Reflect`, the Function
 
 test262: `tests/ManagedWebEngine.Conformance.Test262 --engine il` runs the same runner against the own engine with its own
 skip list (`FeatureSkipList.OwnEngine`: the contract's own limits as for Jint, and the features the skeleton does not have) and
-its own baseline `baseline-il.txt`: **12276 of 20094** passed (61.1 %, 27482 skipped by feature, 121 Atomics/agent, 2.4 min on
-2 cores, measured by #1407 alone with classes, the Function constructor and indirect eval; #1406 alone: 12251 of 21180, 57.8 %,
+its own baseline `baseline-il.txt`: **12664 of 17641** passed (71.8 %, 29935 skipped by feature, 1.6 min on 2 cores, measured
+by #1409 alone with the standard library part 1, section 9.106; the tickets of the epic were measured each on its own and the
+package's run gives the count of all together); #1407 alone: 12276 of 20094, 61.1 %, 27482 skipped by feature, 121
+Atomics/agent, 2.4 min on 2 cores, with classes, the Function constructor and indirect eval; #1406 alone: 12251 of 21180, 57.8 %,
 26396 skipped by feature, 1.9 min; #1408 alone: 9512 of 17596, 54.1 %, 29980 skipped by feature, 1.8 min;
 the skeleton alone: 9410 of 17556). #1406 took Symbol, Symbol.iterator, Symbol.toPrimitive, Symbol.toStringTag,
 Symbol.hasInstance, destructuring-binding, destructuring-assignment, object-spread, object-rest, rest-parameters, for-of and
@@ -3448,3 +3450,36 @@ hidden classes and inline caches.
 | Script.Jint | — | `HTMLElement.innerText` and `outerText`: the getters through the host, the setters by the "set the inner text" and "set the outer text" steps (text nodes and a `<br>` per LF, CR or CR LF; outerText replaces the element, merges the neighbouring text nodes, `NoModificationAllowedError` without a parent; null as the empty string) | the ticket |
 | tests | — | `ScriptEngineContract` (the getters through the host, the setters), Core `WindowApiTests` (script and style, display none, visibility, nested blocks, a table, `<br>`, text-transform, pre, a closed details element, a display none subtree, the setters); WPT `html/dom/elements/the-innertext-and-outertext-properties`: 264 of 272 subtests (was 10) | the ticket |
 | — | — | not in #1403: `content-visibility` (the engine has no such property), `::first-line` and `::first-letter` styles, `Selection.toString()` | the ticket |
+
+### 9.106 Script.IL: the standard library part 1 (#1409)
+
+The own engine's core built-ins per ECMAScript 2025, as far as they need neither Symbol/iterators nor RegExp. Each built-in
+lives in its own file under `src/Script/ManagedWebEngine.Script.IL/Builtins/` (a part of the partial `Realm`), and
+`Realm.Globals.cs` only registers them and keeps the shared helpers, so the parallel tickets of the epic touch different files.
+
+| Built-in | What it has |
+|---|---|
+| Object (`ObjectBuiltins.cs`) | assign, entries, values, hasOwn, getOwnPropertyDescriptors, seal/isSealed/freeze/isFrozen/preventExtensions/isExtensible beside the skeleton's members; Annex B `__proto__`, `__defineGetter__`/`__defineSetter__`/`__lookupGetter__`/`__lookupSetter__`. Not here: fromEntries and groupBy (iterators), getOwnPropertySymbols (Symbol ticket). |
+| Function (`FunctionBuiltins.cs`) | The Function constructor: as the spec does, the parameters are checked on their own and the body on its own (each in a function declaration of its own that must parse and end where the text ends, so a comment or brace cannot reach from one into the other, e.g. `Function('/*', '*/){')` is a SyntaxError); then the source text the spec assembles (`function anonymous(params\n) {\nbody\n}`) goes through the own parser like any script (same engine, so the same cache and the realm's limits when it runs). `Function.prototype.toString` returns the source text of script functions (each function template keeps the text of its script; for methods, getters and setters of object literals the whole method definition, `foo() {}`, `get x() {}`) and `function name() { [native code] }` for native ones. Function.prototype has the throwing `caller`/`arguments` accessors; sloppy functions have own `caller`/`arguments` null, as in V8. |
+| Array (`ArrayBuiltins.cs`) | Every member except the iterator-based ones (keys, values, entries, `@@iterator`) and Array.from over iterables (it takes array-likes and strings): splice, sort (a stable merge sort, comparator NaN counts as equal, undefined last, holes removed), reverse, shift/unshift, lastIndexOf, includes (SameValueZero), find/findIndex/findLast/findLastIndex, filter, reduce/reduceRight, some/every, fill, copyWithin, flat/flatMap, at, toReversed/toSorted/toSpliced/with, Array.of, generic over array-likes with the length semantics of the spec (2^53-1 checks). Species is not consulted (no Symbol): results are plain arrays. |
+| String (`StringBuiltins.cs`) | padStart/padEnd, trim/trimStart/trimEnd (and trimLeft/trimRight), repeat, startsWith/endsWith/includes, at, codePointAt, fromCodePoint, raw, normalize, isWellFormed/toWellFormed, concat, lastIndexOf, substr, replace/replaceAll/split with string patterns (`$$`, `$&`, `` $` ``, `$'`), localeCompare and the toLocale*Case members as the ordinal fallback. String objects are their own type (`JsStringObject`: read-only length and index properties). match, matchAll, search and the RegExp forms of replace/split come with the RegExp ticket. |
+| Number and Boolean (`NumberBuiltins.cs`) | toFixed, toExponential and toPrecision exact (the double as a fraction of BigIntegers, ties to the larger n as the spec says); toString(radix) with V8's digits (DoubleToRadixCString); the shortest round-trip digits for toString(); the constants, isFinite, isInteger, isSafeInteger, Number.parseFloat/parseInt (the global functions). |
+| Math (`MathBuiltins.cs`) | All functions and constants of ES2025 (f16round and sumPrecise are separate features, still skipped); log1p and expm1 with Kahan's correction, exact to about an ulp near 0. |
+| JSON (`JsonBuiltins.cs`) | An own strict JSON reader (SyntaxError with V8-like messages), parse with reviver (InternalizeJSONProperty), stringify with a replacer function or property list, indent (number or string, at most 10), toJSON, boxed primitives, TypeError "Converting circular structure to JSON", lone surrogates escaped (well-formed stringify). |
+| Error (`ErrorBuiltins.cs`) | The cause option (InstallErrorCause); `stack` as an own non-enumerable data property as Chrome has it (an error object is a `JsError` of #1407, which makes the text when it is first read), `Name: message` followed by one frame line `    at <anonymous>`: the engine keeps no call frames yet, so it cannot list the real ones. |
+| recursion | The recursive built-ins (JSON.parse, JSON.stringify, the reviver, Array.prototype.flat/flatMap) check the stack on every level (`Realm.EnsureStack`, `RuntimeHelpers.TryEnsureSufficientExecutionStack`) and throw the RangeError "Maximum call stack size exceeded" as script calls do, so deep or cyclic input never ends the process with a StackOverflowException. |
+| global (`GlobalBuiltins.cs`) | encodeURI/encodeURIComponent/decodeURI/decodeURIComponent (UTF-8, URIError on lone surrogates and bad sequences, the reserved set kept by decodeURI), escape/unescape (Annex B), parseInt, parseFloat, isNaN, isFinite, globalThis. |
+
+test262 (`--engine il`, baseline-il.txt): **12664 of 17641** passed (71.8 %, was 9410 of 17556), 29935 skipped by feature, 1.6
+min on 2 cores; `change-array-by-copy` is off the own engine's skip list. Per folder of the ticket (passed of run): Array 2529
+of 2664 (94.9 %), Boolean 42 of 46 (91.3 %), Error 38 of 40 (95.0 %), Function 392 of 434 (90.3 %), JSON 110 of 111 (99.1 %),
+Math 268 of 268, NativeErrors 81 of 81, Number 310 of 313 (99.0 %), Object 2929 of 3204 (91.4 %), String 854 of 1022 (83.6 %;
+132 of its 168 failures are in match, search, split and replace with a RegExp, without them 854 of 890, 96.0 %),
+encodeURI/encodeURIComponent/decodeURI/decodeURIComponent 169 of 169, parseInt/parseFloat/isNaN/isFinite 121 of 121, global
+16 of 29 (55.2 %, below the ticket's 85 %). The 13 failing tests of built-ins/global, each with what it needs: eval, which the
+compiler does not have (the global `eval` function and direct eval): `S10.2.3_A1.1_T2`, `S10.2.3_A1.2_T2` (the global object
+has an `eval` property), `S10.2.3_A1.3_T1` to `_T4` and `S10.2.3_A2.3_T1` to `_T4` (call `eval`); Date, out of scope of this
+ticket (the Date/Intl ticket): `S10.2.3_A1.1_T3`, `S10.2.3_A1.2_T3`, `global-object.js` (the global object has `Date`). The failures left need what other tickets bring: Date (112 Object tests), RegExp, eval, `with`, classes,
+generators, Proxy, BigInt and the iterator-based members (Object.fromEntries, Array.from over iterables). Unit tests:
+`StandardLibraryTests` (sort stability, JSON round trips and errors, number formatting, the string, URI and error edge cases,
+the Function constructor's early-close check).
