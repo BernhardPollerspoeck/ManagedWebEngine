@@ -219,6 +219,27 @@ internal static partial class Runtime
         }
     }
 
+    /// <summary>The globals of a sloppy script's block-level functions (B.3.2.2): undefined until their declaration is reached.</summary>
+    public static void DeclareAnnexBGlobals(string[] names)
+    {
+        var realm = R;
+        foreach (var name in names)
+        {
+            if (!realm.GlobalLexicals.ContainsKey(name) && realm.GlobalObject.GetOwn(name) is null && realm.GlobalObject.Extensible)
+            {
+                realm.GlobalObject.DefineOwn(name, new PropertySlot(Undefined.Value, PropertyFlags.Writable | PropertyFlags.Enumerable));
+            }
+        }
+    }
+
+    public static void AnnexBSetGlobal(string name, object value)
+    {
+        if (!R.GlobalLexicals.ContainsKey(name))
+        {
+            Operations.Set(R.GlobalObject, name, value, false);
+        }
+    }
+
     /// <summary><c>eval(...)</c> in code: a direct eval when the callee is the realm's eval function, else an ordinary call.</summary>
     public static object CallEval(object callee, object thisValue, object[] arguments, Env? env, bool strict, bool inParameters)
     {

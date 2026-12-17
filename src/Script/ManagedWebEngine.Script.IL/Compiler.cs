@@ -119,6 +119,10 @@ internal sealed partial class Compiler
         var constants = program.Scope.Declarations.Where(d => d.Lexical && d.Kind == DeclarationKind.Const).Select(d => d.Name).ToArray();
         var vars = program.Scope.VarNames.ToArray();
         body.Add(E.Call(Rt(nameof(Runtime.DeclareGlobals)), E.Constant(lexical), E.Constant(constants), E.Constant(vars)));
+        if (!program.Strict)
+        {
+            body.Add(compiler.DeclareAnnexBGlobals(scope, program));
+        }
         foreach (var function in program.Body.OfType<FunctionDeclaration>())
         {
             body.Add(E.Call(Rt(nameof(Runtime.DeclareGlobalFunction)), E.Constant(function.Id!.Name), compiler.MakeFunction(function, function.Id.Name)));
@@ -186,6 +190,11 @@ internal sealed partial class Compiler
             scope.Add(declaration.Name, true, declaration.Kind == DeclarationKind.Const);
         }
 
+        if (!node.Strict && node.Body is FunctionBody functionBody)
+        {
+            compiler.DeclareAnnexBFunctions(scope, functionBody.Body, parameters.Select(p => p.Name));
+        }
+
         if (node.Id is { } ownName && node is FunctionExpression && !scope.Names.ContainsKey(ownName.Name))
         {
             scope.Add(ownName.Name, false, true);
@@ -249,7 +258,9 @@ internal sealed partial class Compiler
         if (usesArguments)
         {
             body.Add(E.Assign(E.ArrayAccess(slots, E.Constant(scope.Names["arguments"].Index)),
-                E.Call(Rt(nameof(Runtime.CreateArguments)), fn.Callee, fn.Arguments)));
+                node.Strict || !node.Scope.HasSimpleParameters
+                    ? E.Call(Rt(nameof(Runtime.CreateArguments)), fn.Callee, fn.Arguments)
+                    : E.Call(Rt(nameof(Runtime.CreateMappedArguments)), fn.Callee, fn.Arguments, env, E.Constant(ParameterSlots(scope, parameters)))));
         }
 
         body.AddRange(bodyStatements);

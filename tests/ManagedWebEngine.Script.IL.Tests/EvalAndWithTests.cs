@@ -115,6 +115,20 @@ public sealed class EvalAndWithTests
     }
 
     [Fact]
+    public void SloppyModeAnnexBRules()
+    {
+        var output = Run("""
+            function mapped(a, b) { arguments[0] = 'changed'; b = 'param'; return [a, arguments[1], arguments.length].join(' '); }
+            function unmapped(a) { 'use strict'; arguments[0] = 'changed'; return a; }
+            function deleted(a) { delete arguments[0]; arguments[0] = 'new'; return a; }
+            function inBlock() { var before = typeof helper; if (true) { function helper() { return 'block'; } } return before + ' ' + helper(); }
+            { function globalFromBlock() { return 'global'; } }
+            console.log(mapped('a', 'b'), unmapped('a'), deleted('a'), inBlock(), globalFromBlock());
+            """);
+        Assert.Equal("changed param 2 a a undefined block global", output);
+    }
+
+    [Fact]
     public void FunctionsWithoutEvalOrWithKeepTheirFastCode()
     {
         Run("""

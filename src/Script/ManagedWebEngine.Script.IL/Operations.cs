@@ -339,7 +339,7 @@ internal static class Operations
                 return false;
             }
 
-            if (o is JsArray)
+            if (o is JsArray or MappedArguments)
             {
                 o.DefineOwn(key, new PropertySlot(value, own.Flags));
             }

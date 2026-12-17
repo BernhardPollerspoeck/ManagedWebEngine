@@ -201,10 +201,19 @@ internal static partial class Runtime
 
     public static object Concat(object[] parts) => string.Concat(parts.Select(p => (string)p));
 
-    public static object CreateArguments(ScriptFunctionObject callee, object[] arguments)
+    public static object CreateArguments(ScriptFunctionObject callee, object[] arguments) =>
+        FillArguments(new JsObject(R.ObjectPrototype) { Internal = "Arguments" }, callee, arguments);
+
+    /// <summary>The arguments object of a sloppy function with simple parameters: index i aliases the slot parameterSlots[i].</summary>
+    public static object CreateMappedArguments(ScriptFunctionObject callee, object[] arguments, Env env, int[] parameterSlots)
+    {
+        var mapped = parameterSlots.Take(arguments.Length).ToArray();
+        return FillArguments(new MappedArguments(R.ObjectPrototype, env, mapped) { Internal = "Arguments" }, callee, arguments);
+    }
+
+    private static JsObject FillArguments(JsObject result, ScriptFunctionObject callee, object[] arguments)
     {
         var realm = R;
-        var result = new JsObject(realm.ObjectPrototype) { Internal = "Arguments" };
         for (var i = 0; i < arguments.Length; i++)
         {
             result.DefineOwn(i.ToString(System.Globalization.CultureInfo.InvariantCulture), new PropertySlot(arguments[i], PropertyFlags.All));

@@ -108,6 +108,11 @@ internal sealed partial class Compiler
 
     private E Statement(Statement statement)
     {
+        if (AnnexBAssignment(statement) is { } annexB)
+        {
+            return annexB;
+        }
+
         var compiled = StatementCore(statement);
         // eval's completion value: a statement with a value of its own starts as undefined (UpdateEmpty(..., undefined)).
         return _completion is not null && statement is IfStatement or WhileStatement or DoWhileStatement or ForStatement
