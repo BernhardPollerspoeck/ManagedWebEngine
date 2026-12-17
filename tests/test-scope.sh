@@ -21,13 +21,15 @@
 #   projects (built here, run in the Windows CI job) build only when their own folders change (#1282, also narrow).
 # - With HUAIBRIDGE_TEST_NARROW=1 as well (the rerun after a ticket run timed out) only what the changed paths reach
 #   directly runs: the test projects whose own folder holds a changed path or that reference a changed project
-#   themselves, the render step only for changed reference pages, the conformance suites only when their own runner or
-#   data change (the WPT runs for the changed directories, as above); build-wide files map to nothing.
+#   themselves, the render step only for changed reference pages, html5lib only when its own runner or data change, no
+#   WPT run and no Acid2 (#1433: numbers that never fail the run; the review package's full run takes them for the
+#   changed WPT directories); build-wide files map to nothing.
 # Sets: scope_mode (full, ticket or narrow), scope_reason, changed_source, selected_tests (the test projects' .csproj
 # paths), run_html5lib, run_wpt (WPT reftests and testharness.js pages), run_acid2, run_render (0 or 1), wpt_prefixes
 # (the WPT directories the WPT runs take, e.g. css/css-masking/; empty with run_wpt=1 only after --wpt-all: every
 # reftest and the default testharness pages), render_features (empty: every feature folder) and build_headless (0 or 1:
-# whether the headless host is built and the WebGPU probe runs, at the end of this file).
+# whether the headless host is built and the WebGPU probe runs, at the end of this file) and wpt_narrow_left_out (the WPT
+# directories and Acid2 a narrow run leaves out).
 
 scope_mode=full
 scope_reason="full run"
@@ -214,8 +216,8 @@ else
 fi
 
 # The WPT runs are numbers that never fail the run, all WPT reftests alone take longer than a ticket run may (and
-# about half of a review package's full run), and the WPT runner reaches almost all of src: in every run (full, ticket
-# and narrow alike, #1282) they run only for the WPT directories that hold a changed path (cut before a support, reference or resources folder, as the runner never
+# about half of a review package's full run), and the WPT runner reaches almost all of src: in full and ticket runs
+# (#1282) they run only for the WPT directories that hold a changed path (cut before a support, reference or resources folder, as the runner never
 # runs those), and for the default subset dom/events/ when the runner's code or a shared WPT folder (resources,
 # common, fonts, images, media) changes. A changed baseline file or a file directly in tests/data/wpt (README,
 # needs-javascript.txt) runs nothing. On a ticket branch Acid2 runs when the runner's code or the Acid data
@@ -252,6 +254,19 @@ for prefix in "${wpt_prefixes[@]}"; do
 done
 wpt_prefixes=("${kept[@]}")
 if [ ${#wpt_prefixes[@]} -gt 0 ]; then run_wpt=1; else run_wpt=0; fi
+# The narrow rerun (HUAIBRIDGE_TEST_NARROW=1, after a ticket run timed out) leaves the WPT runs and Acid2 out (#1433): they
+# are numbers that never fail the run, and a changed WPT directory with pages that stall in the runner, or a change to the
+# runner's code (which adds the dom/events/ pages), alone takes longer than the rerun may (#1421). The review package's
+# full run runs them for the changed WPT directories, and tests/run-autotest.sh --wpt-all runs every one.
+# wpt_narrow_left_out names the WPT directories and Acid2 left out that way, for report.md.
+wpt_narrow_left_out=()
+if [ "$scope_mode" = "narrow" ]; then
+  wpt_narrow_left_out=("${wpt_prefixes[@]}")
+  [ "$run_acid2" -eq 1 ] && wpt_narrow_left_out+=(Acid2)
+  run_wpt=0
+  run_acid2=0
+  wpt_prefixes=()
+fi
 
 # The Windows-only test projects (the WPF and WinForms web views and their sample windows) only build on Linux, their
 # tests run in the Windows CI job. On a ticket branch (ticket and narrow alike, #1282) they build only when a changed

@@ -444,6 +444,13 @@ if [ "$scope_mode" != "full" ]; then
   cut -f1 "$results/test-times.tsv" | sort -u > "$results/partial-run.txt"
 fi
 
+# Why the WPT runs were left out, for both WPT sections of report.md.
+wpt_narrow_dirs=("${wpt_narrow_left_out[@]/Acid2/}")
+if [ -n "${wpt_narrow_dirs[*]// /}" ]; then
+  wpt_left_out_note="Left out in this narrow run (\`HUAIBRIDGE_TEST_NARROW=1\`, #1433), although the changed paths touch \`$(echo ${wpt_narrow_dirs[*]})\`: the WPT runs are numbers that never fail the run, and they run for these directories in the review package's full run. Every WPT test runs in the nightly workflow and with \`tests/run-autotest.sh --wpt-all\`."
+else
+  wpt_left_out_note="Left out in this run: no changed path touches the WPT data or the WPT runner (see \"Scope\"). Every WPT test runs in the nightly workflow and with \`tests/run-autotest.sh --wpt-all\`."
+fi
 report="$results/report.md"
 {
   echo "# Automated tests"
@@ -570,7 +577,11 @@ report="$results/report.md"
   elif [ "$html5lib_status" = skipped ]; then
     echo "## html5lib"
     echo
-    echo "Left out in this partial run: the changed paths do not reach it (see \"Scope\")."
+    if [[ " ${wpt_narrow_left_out[*]} " == *" Acid2 "* ]]; then
+      echo "Left out in this narrow run (#1433), although the changed paths reach it: it runs in the review package's full run."
+    else
+      echo "Left out in this partial run: the changed paths do not reach it (see \"Scope\")."
+    fi
   else
     echo "## html5lib"
     echo
@@ -582,7 +593,7 @@ report="$results/report.md"
   elif [ "$wpt_status" = skipped ]; then
     echo "## WPT reftests"
     echo
-    echo "Left out in this run: no changed path touches the WPT data or the WPT runner (see \"Scope\"). Every WPT test runs in the nightly workflow and with \`tests/run-autotest.sh --wpt-all\`."
+    echo "$wpt_left_out_note"
   else
     echo "## WPT reftests"
     echo
@@ -594,7 +605,7 @@ report="$results/report.md"
   elif [ "$testharness_status" = skipped ]; then
     echo "## WPT testharness"
     echo
-    echo "Left out in this run: no changed path touches the WPT data or the WPT runner (see \"Scope\"). Every WPT test runs in the nightly workflow and with \`tests/run-autotest.sh --wpt-all\`."
+    echo "$wpt_left_out_note"
   else
     echo "## WPT testharness"
     echo
