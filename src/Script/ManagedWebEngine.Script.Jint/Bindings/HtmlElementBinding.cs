@@ -363,8 +363,6 @@ internal sealed partial class DomBindings
             _ => throw TypeError("Illegal invocation"),
         };
 
-    // The listed elements of the form's tree whose form owner is the form, in tree order, without image buttons (as form.elements);
-    // form-associated custom elements included (#1307).
     /// <summary>
     /// The rendered text fragment (HTML): the text between line breaks as text nodes and a <c>&lt;br&gt;</c> for every
     /// line break (LF, CR, or CR LF as one).
@@ -411,6 +409,8 @@ internal sealed partial class DomBindings
         }
     }
 
+    // The listed elements of the form's tree whose form owner is the form, in tree order, without image buttons (as form.elements);
+    // form-associated custom elements included (#1307).
     private static IEnumerable<Element> FormControls(Element form) =>
         FormValidation.Descendants(form.GetRootNode()).Where(e => IsListedElement(e) && FormValidation.FormOwner(e) == form
             && !(e.LocalName == "input" && FormValidation.InputType(e) == "image"));

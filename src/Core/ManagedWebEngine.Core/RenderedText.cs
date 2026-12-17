@@ -12,7 +12,7 @@ namespace ManagedWebEngine.Core;
 /// boxes and <c>&lt;option&gt;</c>/<c>&lt;optgroup&gt;</c> start and end a line, <c>&lt;p&gt;</c> with a blank line,
 /// <c>&lt;br&gt;</c> is a line feed, table cells are separated by tabs and rows by line feeds; text gets the white-space
 /// processing of CSS Text 3 (collapsible spaces collapsed and removed at line starts and ends) and its text-transform.
-/// An element that is not being rendered returns its text content.
+/// The content of a closed details element other than its summary is not rendered, as in the box tree. An element that is not being rendered returns its text content.
 /// </summary>
 internal sealed class RenderedText
 {
@@ -46,7 +46,8 @@ internal sealed class RenderedText
 
     /// <summary>
     /// Being rendered: connected, with a computed style that is not display none on the element and every flat tree
-    /// ancestor, and not inside a replaced element (fallback content of a canvas, a video or an iframe).
+    /// ancestor, not inside a replaced element (fallback content of a canvas, a video or an iframe) and not in the hidden
+    /// part of a closed details element.
     /// </summary>
     private static bool IsBeingRendered(Element element)
     {
@@ -57,6 +58,11 @@ internal sealed class RenderedText
 
         for (Node? node = element; node is not null; node = node.FlatTreeParent)
         {
+            if (InClosedDetails(node))
+            {
+                return false;
+            }
+
             if (node is not Element ancestor)
             {
                 continue;
@@ -72,8 +78,35 @@ internal sealed class RenderedText
         return true;
     }
 
+    /// <summary>
+    /// Whether <paramref name="node"/> is a child of a closed details element other than its first summary: the box tree
+    /// leaves it out (HTML 15.5.1, as BoxTreeBuilder.BuildDetailsChildren) although its computed style has a display.
+    /// </summary>
+    private static bool InClosedDetails(Node node)
+    {
+        if (node.ParentNode is not Element { IsHtml: true, LocalName: "details" } details || details.HasAttribute("open"))
+        {
+            return false;
+        }
+
+        for (var child = details.FirstElementChild; child is not null; child = child.NextElementSibling)
+        {
+            if (child.IsHtml && child.LocalName == "summary")
+            {
+                return child != node;
+            }
+        }
+
+        return true;
+    }
+
     private void Collect(Node node)
     {
+        if (InClosedDetails(node))
+        {
+            return;
+        }
+
         switch (node)
         {
             case Dom.Text text:

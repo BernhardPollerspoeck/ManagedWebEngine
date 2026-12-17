@@ -3336,3 +3336,13 @@ Benchmark (`JavaScriptBenchmarks` in `tests/ManagedWebEngine.Benchmarks`, `tests
 
 The planned next steps follow from it: a `JsValue` struct to stop boxing numbers, strings that concatenate lazily, then
 hidden classes and inline caches.
+
+### 9.103 innerText and outerText (#1403)
+
+| Where | Was | Now | Why |
+|---|---|---|---|
+| Script contract | — | `IScriptHost.GetInnerText(Element)` (default: the element's `TextContent`, as for an element that is not being rendered): the element's text as rendered | the getters of `innerText` and `outerText` |
+| 4.8 Core | — | `RenderedText`: HTML's rendered text collection steps over the flat tree with the computed style the layout uses, after the layout is brought up to date (as `getComputedStyle`): display none, script and style, the contents of replaced elements, text that is not visible and the hidden part of a closed details element left out; a line break around block-level boxes, `<option>` and `<optgroup>`, a blank line around `<p>`, `<br>` and table rows as line feeds, tabs between table cells; CSS Text 3 white-space processing and text-transform as the inline layout applies them; an element that is not being rendered gives its text content | the ticket |
+| Script.Jint | — | `HTMLElement.innerText` and `outerText`: the getters through the host, the setters by the "set the inner text" and "set the outer text" steps (text nodes and a `<br>` per LF, CR or CR LF; outerText replaces the element, merges the neighbouring text nodes, `NoModificationAllowedError` without a parent; null as the empty string) | the ticket |
+| tests | — | `ScriptEngineContract` (the getters through the host, the setters), Core `WindowApiTests` (script and style, display none, visibility, nested blocks, a table, `<br>`, text-transform, pre, a closed details element, a display none subtree, the setters); WPT `html/dom/elements/the-innertext-and-outertext-properties`: 264 of 272 subtests (was 10) | the ticket |
+| — | — | not in #1403: `content-visibility` (the engine has no such property), `::first-line` and `::first-letter` styles, `Selection.toString()` | the ticket |

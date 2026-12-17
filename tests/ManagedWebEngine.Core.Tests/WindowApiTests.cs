@@ -200,6 +200,7 @@ public sealed class WindowApiTests
             <div id="upper" style="text-transform:uppercase">mixed Case</div>
             <div id="pre" style="white-space:pre">  keep   this  </div>
             <div style="display:none"><p id="hidden">  not <b>rendered</b>  </p></div>
+            <div id="details"><details><summary>Question</summary><p id="answer">Answer</p></details><details open><summary>Open</summary>Shown</details></div>
             <div id="set"></div>
             <div id="outer">x<span id="inner">old</span>y</div>
             <script>
@@ -212,6 +213,7 @@ public sealed class WindowApiTests
               console.log('upper', text('upper'), JSON.stringify(document.getElementById('upper').outerText));
               console.log('pre', text('pre'));
               console.log('hidden', text('hidden'));
+              console.log('details', text('details'), text('answer'));
               const set = document.getElementById('set');
               set.innerText = 'a\nb\r\nc';
               console.log('set', set.innerHTML, set.childNodes.length);
@@ -234,6 +236,8 @@ public sealed class WindowApiTests
         Assert.Contains("upper \"MIXED CASE\" \"MIXED CASE\"", console);
         Assert.Contains("pre \"  keep   this  \"", console);
         Assert.Contains("hidden \"  not rendered  \"", console);
+        // A closed details element renders only its summary; an element in its hidden part returns its text content.
+        Assert.Contains("details \"Question\\nOpen\\nShown\" \"Answer\"", console);
         Assert.Contains("set a<br>b<br>c 5", console);
         Assert.Contains("null \"\"", console);
         Assert.Contains("outer xnewy 1", console);
