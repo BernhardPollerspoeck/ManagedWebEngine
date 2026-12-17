@@ -38,14 +38,16 @@ internal sealed partial class Page
         get
         {
             var context = _focusedContext ?? _top;
-            if (context.Input.Focused is { } focused)
+            var focused = context.Input.Focused;
+            if (focused is not null && ContentEditable.IsEditingHost(focused))
             {
-                return ContentEditable.IsEditingHost(focused) && !Document.IsInert(focused) ? focused : null;
+                return Document.IsInert(focused) ? null : focused;
             }
 
-            // designMode (#1421): without a focused element the body of a document in design mode edits.
+            // designMode (#1421): the body of a document in design mode edits, also while an element inside it (a link, an
+            // element with tabindex) has the focus; a text control there keeps its own editing.
             return context.Document is { DesignMode: true } document && (document.Body ?? document.DocumentElement) is { } root
-                && !Document.IsInert(root) ? root : null;
+                && (focused is null || ContentEditable.EditingHostOf(focused) == root) && !Document.IsInert(root) ? root : null;
         }
     }
 

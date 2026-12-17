@@ -38,13 +38,7 @@ internal sealed partial class Page
         }
 
         var range = document.SelectionIfCreated?.Range;
-        var host = range is null ? null : ContentEditable.EditingHostOf(range.StartContainer);
-        if (host is not null && (Document.IsInert(host) || ContentEditable.EditingHostOf(range!.EndContainer) != host
-            || ContentEditable.IsPlaintextOnly(host) && !EditingCommands.IsPlainText(name)))
-        {
-            host = null;
-        }
-
+        var host = SelectionHost(range, name);
         if (name == "selectAll")
         {
             // The host's content, or the whole document outside one.
@@ -130,11 +124,10 @@ internal sealed partial class Page
         }
 
         var range = document.SelectionIfCreated?.Range;
-        var host = range is null ? null : ContentEditable.EditingHostOf(range.StartContainer);
+        var host = SelectionHost(range, name);
         if (query == EditingQuery.Enabled)
         {
-            return name == "selectAll" || host is not null && !Document.IsInert(host)
-                && (!ContentEditable.IsPlaintextOnly(host) || EditingCommands.IsPlainText(name)) ? "true" : "false";
+            return name == "selectAll" || host is not null ? "true" : "false";
         }
 
         if (host is null || range is null)
@@ -147,6 +140,20 @@ internal sealed partial class Page
         return query == EditingQuery.State
             ? EditingCommands.State(host, name, start, end) ? "true" : "false"
             : EditingCommands.Value(host, name, start, end);
+    }
+
+    // The editing host a command runs in: the one both ends of the selection lie in, not inert, and for a plaintext-only host
+    // only for its plain text commands; null otherwise (execCommand and queryCommandEnabled use the same check).
+    private static Element? SelectionHost(Dom.Range? range, string command)
+    {
+        if (range is null || ContentEditable.EditingHostOf(range.StartContainer) is not { } host || Document.IsInert(host)
+            || ContentEditable.EditingHostOf(range.EndContainer) != host
+            || ContentEditable.IsPlaintextOnly(host) && !EditingCommands.IsPlainText(command))
+        {
+            return null;
+        }
+
+        return host;
     }
 
     // Ctrl+B, Ctrl+I and Ctrl+U in the focused editing host: the formatting commands, with their beforeinput and input.

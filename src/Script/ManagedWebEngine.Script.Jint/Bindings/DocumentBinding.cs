@@ -84,6 +84,16 @@ internal sealed partial class DomBindings
                 }
             }
         });
+        // document.location (HTML 7.2.3): the window's Location for this realm's document, null for one without a browsing
+        // context; assigning it navigates as location.href does. TinyMCE reads the page's base URL from it (#1421).
+        Accessor(document, "location", t => This<Document>(t) == Document ? Engine.Global.Get("location") : JsValue.Null,
+            (t, value) =>
+            {
+                if (This<Document>(t) == Document && Engine.Global.Get("location") is ObjectInstance location)
+                {
+                    location.Set("href", value);
+                }
+            });
         // A frame's document (#1325) answers with its own realm's window, as this realm sees it.
         Accessor(document, "defaultView", t => This<Document>(t) is var own && own == Document ? Engine.Global
             : Realm is { } realm && JintRealm.RealmOf(own) is { } owner ? realm.WindowOf(owner) : JsValue.Null);
