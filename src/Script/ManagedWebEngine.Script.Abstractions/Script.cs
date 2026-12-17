@@ -723,6 +723,29 @@ public interface IScriptHost
     {
     }
 
+    /// <summary>
+    /// <c>new KeyframeEffect(target, keyframes, options)</c> of the Web Animations API (#1429): a keyframe effect on the
+    /// document's animation engine. The keyframes' property names are CSS names (<c>background-color</c>), their values CSS
+    /// text. Throws <see cref="ArgumentException"/> for an easing that does not parse (the realm's TypeError). Null without
+    /// an animation engine (bindings without a browsing context).
+    /// </summary>
+    IScriptAnimationEffect? CreateKeyframeEffect(Element? target, IReadOnlyList<ScriptKeyframe> keyframes, ScriptEffectTiming timing) => null;
+
+    /// <summary>
+    /// <c>new Animation(effect)</c> (#1429): an idle animation on the document's timeline. Null without an animation engine.
+    /// </summary>
+    IScriptAnimation? CreateAnimation(IScriptAnimationEffect? effect) => null;
+
+    /// <summary>
+    /// <c>document.getAnimations()</c> and <c>element.getAnimations({subtree})</c> (#1429): the relevant animations whose
+    /// effect targets <paramref name="root"/> (or, with <paramref name="subtree"/>, an element under it), the running CSS
+    /// transitions and animations included, in composite order.
+    /// </summary>
+    IReadOnlyList<IScriptAnimation> GetAnimations(Node root, bool subtree) => [];
+
+    /// <summary><c>document.timeline.currentTime</c> in ms (#1429); null when the document has no active timeline.</summary>
+    double? AnimationTimelineTime => null;
+
     /// <summary><c>history.length</c>: the number of entries in the host's session history (1 until the host tells otherwise).</summary>
     int HistoryLength { get; }
 
