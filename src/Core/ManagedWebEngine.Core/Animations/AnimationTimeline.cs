@@ -213,6 +213,7 @@ internal sealed class AnimationTimeline
             }
         }
 
+        RemoveReplacedAnimations();
         var scripted = new Dictionary<Element, List<WebAnimation>>(ReferenceEqualityComparer.Instance);
         foreach (var animation in _scriptAnimations.OrderBy(a => a.Sequence))
         {
@@ -332,7 +333,6 @@ internal sealed class AnimationTimeline
             _states.Remove(element);
         }
 
-        RemoveReplacedAnimations();
         needsFrames |= _scriptAnimations.Any(a => a.Running);
         NeedsFrames = (needsFrames && _fixedTime is null) || _scriptAnimations.Any(a => a.HasNotices)
             || _orphans.Any(a => a.HasNotices) || _states.Values.Any(s => s.Animations.Any(a => a.HasNotices) || s.Transitions.Values.Any(t => t.HasNotices));
@@ -415,6 +415,7 @@ internal sealed class AnimationTimeline
             {
                 state.Transitions.Remove(property);
                 Events.Add(new AnimationEvent(element, AnimationEventKind.TransitionCancel, running.Name, ElapsedOf(running)));
+                var progress = running.Effect?.Sample().Progress ?? 0;
                 running.Cancel();
                 _orphans.Add(running);
                 if (combined <= 0 || duration <= 0)
@@ -422,7 +423,6 @@ internal sealed class AnimationTimeline
                     continue;
                 }
 
-                var progress = running.Effect?.Sample().Progress ?? 0;
                 var current = Interpolation.Blend(property, running.From, running.To, progress, after);
                 CssTransition next;
                 if (Interpolation.Equal(property, running.ReversingAdjustedStart, after))

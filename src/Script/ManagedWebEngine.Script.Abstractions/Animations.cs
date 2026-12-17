@@ -5,11 +5,12 @@ namespace ManagedWebEngine.Script;
 /// <summary>
 /// One keyframe of the Web Animations API (#1429): its offset (null: spaced), its easing and composite ("auto": the
 /// effect's) as CSS text, and the property values as CSS names and CSS text. <see cref="ComputedOffset"/> is filled in by
-/// <see cref="IScriptAnimationEffect.GetKeyframes"/> and ignored on input.
+/// <see cref="IScriptAnimationEffect.GetKeyframes"/>; on input it is the offset of a keyframe without one that the
+/// property-indexed form spaced already, NaN (the default) to space it evenly.
 /// </summary>
 public sealed record ScriptKeyframe(double? Offset, string Easing, string Composite, IReadOnlyList<KeyValuePair<string, string>> Values)
 {
-    public double ComputedOffset { get; init; }
+    public double ComputedOffset { get; init; } = double.NaN;
 }
 
 /// <summary>

@@ -121,6 +121,7 @@ internal sealed partial class JintRealm : IScriptRealm
             _ = new StorageBindings(_engine, _host);
             _ = new IndexedDbBindings(_engine, _host, this);
             _ = new MediaBindings(_engine, _host);
+            _ = new AnimationBindings(_engine, _host, _bindings);
             // WebAuthn (#1386): [SecureContext], so an http page has no navigator.credentials and no PublicKeyCredential.
             if (options.SecureContext)
             {
@@ -576,7 +577,7 @@ internal sealed partial class JintRealm : IScriptRealm
             var match = FramePosition().Match(frame.Trim());
             if (match.Success && match.Groups["url"].Value is not (DomBindings.SourceUrl or NetworkBindings.SourceUrl or MessagingBindings.SourceUrl
                 or CanvasBindings.SourceUrl or GpuBindings.SourceUrl or WebGlBindings.SourceUrl or StorageBindings.SourceUrl
-                or MediaBindings.SourceUrl or CryptoBindings.SourceUrl or WasmBindings.SourceUrl or PerformanceBindings.SourceUrl))
+                or MediaBindings.SourceUrl or AnimationBindings.SourceUrl or CryptoBindings.SourceUrl or WasmBindings.SourceUrl or PerformanceBindings.SourceUrl))
             {
                 return (DisplayUrl(match.Groups["url"].Value), int.Parse(match.Groups["line"].Value, CultureInfo.InvariantCulture));
             }

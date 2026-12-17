@@ -281,7 +281,7 @@ internal sealed class KeyframeEffect(AnimationTimeline timeline) : IScriptAnimat
     /// <summary>The computed keyframe offsets: missing first and last are 0 and 1, missing ones between spaced evenly.</summary>
     private static double[] ComputedOffsets(IReadOnlyList<ScriptKeyframe> keyframes)
     {
-        var offsets = keyframes.Select(k => k.Offset ?? double.NaN).ToArray();
+        var offsets = keyframes.Select(k => k.Offset ?? k.ComputedOffset).ToArray();
         if (offsets.Length == 0)
         {
             return offsets;
@@ -387,7 +387,7 @@ internal sealed class KeyframeEffect(AnimationTimeline timeline) : IScriptAnimat
         }
 
         // A CSS animation's keyframes: the declared properties with their computed values.
-        return [.. _keyframes.Select(k => new ScriptKeyframe(k.Offset, k.Easing is null ? "ease" : "", "auto",
+        return [.. _keyframes.Select(k => new ScriptKeyframe(k.Offset, "linear", "auto",
             [.. k.Properties.Where(Interpolation.IsAnimatable).Select(p => new KeyValuePair<string, string>(Interpolation.NameOf(p), CssText(p, k.Style)))])
             { ComputedOffset = k.Offset })];
     }
@@ -426,8 +426,36 @@ internal sealed class KeyframeEffect(AnimationTimeline timeline) : IScriptAnimat
     {
         var name = Interpolation.NameOf(property);
         var info = Array.Find(InspectorData.ComputedProperties, p => InspectorData.Kebab(p.Name) == name);
-        return info is null ? string.Empty : InspectorData.ComputedText(info.GetValue(style));
+        return info?.GetValue(style) switch
+        {
+            null when info is null => string.Empty,
+            float number when property is PropertyId.Opacity or PropertyId.FlexGrow or PropertyId.FlexShrink => Number(number),
+            IReadOnlyList<TransformFunction> { Count: 0 } => "none",
+            IReadOnlyList<TransformFunction> functions => string.Join(' ', functions.Select(Function)),
+            TranslateTransform t => $"{Length(t.X)} {Length(t.Y)}" + (t.Z != 0 ? $" {Number(t.Z)}px" : string.Empty),
+            ScaleTransform t => $"{Number(t.X)} {Number(t.Y)}" + (t.Z != 1 ? $" {Number(t.Z)}" : string.Empty),
+            RotateTransform t => t is { AxisX: 0, AxisY: 0, AxisZ: 1 } ? $"{Number(t.Degrees)}deg" : $"{Number(t.AxisX)} {Number(t.AxisY)} {Number(t.AxisZ)} {Number(t.Degrees)}deg",
+            var value => InspectorData.ComputedText(value),
+        };
     }
+
+    // A transform function as CSS text (CSS Transforms 1 and 2).
+    private static string Function(TransformFunction function) => function switch
+    {
+        TranslateTransform t => t.Z != 0 ? $"translate3d({Length(t.X)}, {Length(t.Y)}, {Number(t.Z)}px)" : $"translate({Length(t.X)}, {Length(t.Y)})",
+        ScaleTransform t => t.Z != 1 ? $"scale3d({Number(t.X)}, {Number(t.Y)}, {Number(t.Z)})" : $"scale({Number(t.X)}, {Number(t.Y)})",
+        RotateTransform t => t is { AxisX: 0, AxisY: 0, AxisZ: 1 } ? $"rotate({Number(t.Degrees)}deg)"
+            : $"rotate3d({Number(t.AxisX)}, {Number(t.AxisY)}, {Number(t.AxisZ)}, {Number(t.Degrees)}deg)",
+        SkewTransform t => $"skew({Number(t.XDegrees)}deg, {Number(t.YDegrees)}deg)",
+        MatrixTransform t => $"matrix({Number(t.A)}, {Number(t.B)}, {Number(t.C)}, {Number(t.D)}, {Number(t.E)}, {Number(t.F)})",
+        Matrix3DTransform t => $"matrix3d({string.Join(", ", t.Values.Select(Number))})",
+        PerspectiveTransform t => t.Distance is { } d ? $"perspective({Number(d)}px)" : "perspective(none)",
+        _ => string.Empty,
+    };
+
+    private static string Length(LengthPercentage length) => InspectorData.ComputedText(length);
+
+    private static string Number(float value) => value.ToString("0.######", CultureInfo.InvariantCulture);
 }
 
 /// <summary>

@@ -73,6 +73,8 @@ internal sealed partial class ScriptRunner
             _reportedElementScroll.Remove(node);
         }
 
+        // Update animations and send events (#1429): the notices of the animations go to the realm's listeners.
+        SendAnimationNotices();
         if (_animationFrames.Count > 0)
         {
             var frames = _animationFrames.ToList();
