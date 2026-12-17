@@ -640,12 +640,17 @@ public sealed record AuthenticationRequested(PageId Page, long RequestId, string
 /// or "cross-platform", Attestation "none", "indirect", "direct" or "enterprise". One request per page at a time; the
 /// engine sends <see cref="WebAuthnCancelled"/> when the page aborts, times out (TimeoutMs), navigates or closes.
 /// ClientDataJson is the clientDataJSON itself (#1387): a system authenticator that hashes it itself (webauthn.dll) needs it.
+/// Conditional (#1427): a Get with <c>mediation: 'conditional'</c>; the host shows no UI and asks no authenticator yet, it waits
+/// for <see cref="WebAuthnFieldFocused"/> and offers the RP's passkeys there; the one the person chooses answers it. It has no
+/// timeout and waits beside the availability requests; a modal Create or Get of the page cancels it (<see cref="WebAuthnCancelled"/>).
+/// IsConditionalMediationAvailable (#1427): <c>PublicKeyCredential.isConditionalMediationAvailable()</c>, answered with
+/// Available: the authenticator can list an RP's passkeys without asking the person.
 /// </summary>
 public sealed record WebAuthnRequested(PageId Page, long RequestId, WebAuthnOperation Operation, string Origin, string RpId,
     byte[] ClientDataHash, string RpName = "", byte[]? UserId = null, string UserName = "", string UserDisplayName = "",
     int[]? Algorithms = null, WebAuthnCredentialDescriptor[]? Credentials = null, string ResidentKey = "discouraged",
     string UserVerification = "preferred", string? Attachment = null, string Attestation = "none", int TimeoutMs = 0,
-    bool CredProps = false, byte[]? ClientDataJson = null) : EngineMessage(Page)
+    bool CredProps = false, byte[]? ClientDataJson = null, bool Conditional = false) : EngineMessage(Page)
 {
     public bool Equals(WebAuthnRequested? other) =>
         other is not null && base.Equals(other) && RequestId == other.RequestId && Operation == other.Operation && Origin == other.Origin
@@ -654,10 +659,17 @@ public sealed record WebAuthnRequested(PageId Page, long RequestId, WebAuthnOper
         && WebAuthnCredentialDescriptor.Same(Algorithms, other.Algorithms) && WebAuthnCredentialDescriptor.Same(Credentials, other.Credentials)
         && ResidentKey == other.ResidentKey && UserVerification == other.UserVerification && Attachment == other.Attachment
         && Attestation == other.Attestation && TimeoutMs == other.TimeoutMs && CredProps == other.CredProps
-        && WebAuthnCredentialDescriptor.Same(ClientDataJson, other.ClientDataJson);
+        && WebAuthnCredentialDescriptor.Same(ClientDataJson, other.ClientDataJson) && Conditional == other.Conditional;
 
     public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Operation, RpId);
 }
+
+/// <summary>
+/// A field with the <c>autocomplete</c> token <c>webauthn</c> got the focus while the conditional <see cref="WebAuthnRequested"/>
+/// RequestId of its document waits (#1427), or the request began while it had the focus: the host offers the passkeys of RpId
+/// at Field.Bounds (next to its saved passwords) and answers the request with the assertion of the one the person chooses.
+/// </summary>
+public sealed record WebAuthnFieldFocused(PageId Page, long RequestId, string RpId, LoginField Field) : EngineMessage(Page);
 
 /// <summary>
 /// The page no longer waits for the <see cref="WebAuthnRequested"/> with this RequestId (#1386: aborted, timed out,
@@ -666,7 +678,7 @@ public sealed record WebAuthnRequested(PageId Page, long RequestId, WebAuthnOper
 public sealed record WebAuthnCancelled(PageId Page, long RequestId) : EngineMessage(Page);
 
 /// <summary>The operation of a <see cref="WebAuthnRequested"/>.</summary>
-public enum WebAuthnOperation : byte { Create, Get, IsUserVerifyingPlatformAuthenticatorAvailable }
+public enum WebAuthnOperation : byte { Create, Get, IsUserVerifyingPlatformAuthenticatorAvailable, IsConditionalMediationAvailable }
 
 /// <summary>A credential of excludeCredentials or allowCredentials: its ID and its transports.</summary>
 public readonly record struct WebAuthnCredentialDescriptor(byte[] Id, WebAuthnTransports Transports)

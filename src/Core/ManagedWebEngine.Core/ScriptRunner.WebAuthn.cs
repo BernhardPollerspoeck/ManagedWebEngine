@@ -101,9 +101,17 @@ internal sealed partial class ScriptRunner
             return new ScriptCredential([], [], null, [], null, null, [], null, null, 0, null, availability.Error is null && availability.Available);
         }
 
+        if (request.Operation == ScriptCredentialOperation.IsConditionalMediationAvailable)
+        {
+            var availability = await context.Page.RequestWebAuthnAsync(id => new WebAuthnRequested(context.Page.Id, id,
+                WebAuthnOperation.IsConditionalMediationAvailable, serializedOrigin, host, []), DefaultWebAuthnTimeout, linked.Token);
+            return new ScriptCredential([], [], null, [], null, null, [], null, null, 0, null, availability.Error is null && availability.Available);
+        }
+
         using var json = JsonDocument.Parse(request.OptionsJson);
         var options = json.RootElement;
         var create = request.Operation == ScriptCredentialOperation.Create;
+        var conditional = request.Operation == ScriptCredentialOperation.ConditionalGet;
         var timeout = WebAuthnTimeout(options);
         var challenge = FromBase64Url(options.GetProperty("challenge").GetString()!);
         var clientData = ClientDataJson(create ? "webauthn.create" : "webauthn.get", challenge, serializedOrigin);
@@ -145,7 +153,7 @@ internal sealed partial class ScriptRunner
                 serializedOrigin, rpId, clientDataHash, String(rp, "name") ?? "", userId, String(user, "name") ?? "",
                 String(user, "displayName") ?? "", algorithms, Descriptors(options, "excludeCredentials"), residentKey,
                 Verification(String(selection, "userVerification")), attachment, attestation, (int)timeout.TotalMilliseconds, credProps, clientData),
-                timeout, linked.Token);
+                timeout, linked.Token, modal: true);
         }
         else
         {
@@ -153,8 +161,8 @@ internal sealed partial class ScriptRunner
             answer = await context.Page.RequestWebAuthnAsync(id => new WebAuthnRequested(context.Page.Id, id, WebAuthnOperation.Get,
                 serializedOrigin, rpId, clientDataHash, Credentials: Descriptors(options, "allowCredentials"),
                 UserVerification: Verification(String(options, "userVerification")), TimeoutMs: (int)timeout.TotalMilliseconds,
-                ClientDataJson: clientData),
-                timeout, linked.Token);
+                ClientDataJson: clientData, Conditional: conditional),
+                timeout, linked.Token, modal: !conditional, conditional: conditional ? _document : null, conditionalRpId: rpId);
         }
 
         if (answer.Error is { } error)

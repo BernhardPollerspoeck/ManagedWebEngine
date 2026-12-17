@@ -171,6 +171,67 @@ public sealed class WebAuthnTests
         Assert.Equal("{}"u8.ToArray(), Assert.IsType<MakeCredentialRequest>(authenticator.Requests.Single()).ClientDataJson);
     }
 
+    [Fact]
+    public async Task A_conditional_get_offers_the_passkeys_at_the_focused_webauthn_field_and_the_chosen_one_answers_it()
+    {
+        // #1427: the request waits without asking the authenticator; the field's focus lists the passkeys, the choice signs.
+        await using var harness = CoreHarness.Start();
+        var authenticator = new SoftwareAuthenticator { ListsCredentials = true };
+        harness.Core.Authenticator = authenticator;
+        var offered = new List<WebViewPasskeysOfferedEventArgs>();
+        harness.Core.PasskeysOffered += (_, e) => offered.Add(e);
+        harness.Deliver(Create(1));
+        harness.Deliver(new WebAuthnRequested(Page, 2, WebAuthnOperation.IsConditionalMediationAvailable, "https://login.example.com", "login.example.com", []));
+        harness.Pump(() => harness.Engine.Sent.OfType<WebAuthnAnswered>().Count() == 2);
+        var made = harness.Engine.Sent.OfType<WebAuthnAnswered>().First(a => a.RequestId == 1);
+        Assert.True(harness.Engine.Sent.OfType<WebAuthnAnswered>().Single(a => a.RequestId == 2).Available);
+
+        var hash = SHA256.HashData("{\"type\":\"webauthn.get\"}"u8);
+        harness.Deliver(new WebAuthnRequested(Page, 3, WebAuthnOperation.Get, "https://login.example.com", "example.com", hash, Conditional: true));
+        harness.Deliver(new WebAuthnFieldFocused(Page, 3, "example.com", new LoginField("7", LoginFieldKind.Username, "username webauthn",
+            new BoxRect(10, 20, 200, 30))));
+        harness.Pump(() => offered.Count == 1);
+        Assert.Single(authenticator.Requests);
+        Assert.Equal("example.com", offered[0].RpId);
+        Assert.Equal(20, offered[0].FieldBounds.Y);
+        var passkey = Assert.Single(offered[0].Passkeys);
+        Assert.Equal(made.CredentialId, passkey.CredentialId);
+        Assert.Equal("anna", passkey.UserName);
+        Assert.Equal("Anna", passkey.DisplayName);
+
+        Assert.True(await harness.Core.ChoosePasskeyAsync(passkey));
+        harness.Pump(() => harness.Engine.Sent.OfType<WebAuthnAnswered>().Any(a => a.RequestId == 3));
+        var signed = harness.Engine.Sent.OfType<WebAuthnAnswered>().Single(a => a.RequestId == 3);
+        Assert.Null(signed.Error);
+        Assert.Equal(made.CredentialId, signed.CredentialId);
+        var get = Assert.IsType<GetAssertionRequest>(authenticator.Requests[1]);
+        Assert.Equal(made.CredentialId, Assert.Single(get.AllowCredentials).Id);
+        Assert.False(await harness.Core.ChoosePasskeyAsync(passkey));
+
+        // A cancelled conditional request offers nothing and cannot be chosen any more.
+        harness.Deliver(new WebAuthnRequested(Page, 4, WebAuthnOperation.Get, "https://login.example.com", "example.com", hash, Conditional: true));
+        harness.Deliver(new WebAuthnCancelled(Page, 4));
+        harness.Deliver(new WebAuthnFieldFocused(Page, 4, "example.com", default));
+        harness.Pump(() => harness.Engine.Sent.Count > 0);
+        Assert.False(await harness.Core.ChoosePasskeyAsync(new WebViewPasskey(4, made.CredentialId!, "anna", "Anna")));
+        Assert.Single(offered);
+        Assert.Equal(2, authenticator.Requests.Count);
+    }
+
+    [Fact]
+    public async Task On_linux_conditional_mediation_is_not_available()
+    {
+        // #1427: libfido2 cannot list a key's passkeys without its PIN; without libfido2 there is no authenticator at all.
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Only on Linux.");
+        await using var harness = CoreHarness.Start();
+
+        harness.Deliver(new WebAuthnRequested(Page, 1, WebAuthnOperation.IsConditionalMediationAvailable, "https://login.example.com", "login.example.com", []));
+        harness.Pump(() => harness.Engine.Sent.OfType<WebAuthnAnswered>().Any());
+
+        Assert.Equal(new WebAuthnAnswered(Page, 1), harness.Engine.Sent.OfType<WebAuthnAnswered>().Single());
+        Assert.False(harness.Core.Authenticator?.CanListDiscoverableCredentials ?? false);
+    }
+
     private static WebAuthnRequested Create(long id) => new(Page, id, WebAuthnOperation.Create, "https://login.example.com", "example.com",
         SHA256.HashData("{}"u8), "Example", [1, 2, 3], "anna", "Anna", [-7], [], "required", CredProps: true);
 }

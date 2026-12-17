@@ -25,6 +25,11 @@ internal unsafe interface IWebAuthnApi
 
     void FreeAssertion(WEBAUTHN_ASSERTION* assertion);
 
+    /// <summary>WebAuthNGetPlatformCredentialList (API version 4): the platform's passkeys of an RP, without asking the person.</summary>
+    int GetPlatformCredentialList(WEBAUTHN_GET_CREDENTIALS_OPTIONS* options, WEBAUTHN_CREDENTIAL_DETAILS_LIST** list);
+
+    void FreePlatformCredentialList(WEBAUTHN_CREDENTIAL_DETAILS_LIST* list);
+
     int GetCancellationId(out Guid id);
 
     int CancelCurrentOperation(Guid id);
@@ -61,6 +66,11 @@ internal sealed unsafe partial class WebAuthnDll : IWebAuthnApi
 
     public void FreeAssertion(WEBAUTHN_ASSERTION* assertion) => WebAuthNFreeAssertion(assertion);
 
+    public int GetPlatformCredentialList(WEBAUTHN_GET_CREDENTIALS_OPTIONS* options, WEBAUTHN_CREDENTIAL_DETAILS_LIST** list) =>
+        WebAuthNGetPlatformCredentialList(options, list);
+
+    public void FreePlatformCredentialList(WEBAUTHN_CREDENTIAL_DETAILS_LIST* list) => WebAuthNFreePlatformCredentialList(list);
+
     public int GetCancellationId(out Guid id) => WebAuthNGetCancellationId(out id);
 
     public int CancelCurrentOperation(Guid id) => WebAuthNCancelCurrentOperation(in id);
@@ -89,6 +99,13 @@ internal sealed unsafe partial class WebAuthnDll : IWebAuthnApi
 
     [LibraryImport("webauthn.dll")]
     private static partial void WebAuthNFreeAssertion(WEBAUTHN_ASSERTION* assertion);
+
+    [LibraryImport("webauthn.dll")]
+    private static partial int WebAuthNGetPlatformCredentialList(WEBAUTHN_GET_CREDENTIALS_OPTIONS* options,
+        WEBAUTHN_CREDENTIAL_DETAILS_LIST** list);
+
+    [LibraryImport("webauthn.dll")]
+    private static partial void WebAuthNFreePlatformCredentialList(WEBAUTHN_CREDENTIAL_DETAILS_LIST* list);
 
     [LibraryImport("webauthn.dll")]
     private static partial int WebAuthNGetCancellationId(out Guid id);
@@ -124,6 +141,33 @@ internal unsafe struct WEBAUTHN_USER_ENTITY_INFORMATION
     public char* pwszName;
     public char* pwszIcon;
     public char* pwszDisplayName;
+}
+
+// WebAuthNGetPlatformCredentialList's options (version 1) and result (#1427).
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct WEBAUTHN_GET_CREDENTIALS_OPTIONS
+{
+    public uint dwVersion;
+    public char* pwszRpId;
+    public int bBrowserInPrivateMode;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct WEBAUTHN_CREDENTIAL_DETAILS
+{
+    public uint dwVersion;
+    public uint cbCredentialID;
+    public byte* pbCredentialID;
+    public WEBAUTHN_RP_ENTITY_INFORMATION* pRpInformation;
+    public WEBAUTHN_USER_ENTITY_INFORMATION* pUserInformation;
+    public int bRemovable;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct WEBAUTHN_CREDENTIAL_DETAILS_LIST
+{
+    public uint cCredentialDetails;
+    public WEBAUTHN_CREDENTIAL_DETAILS** ppCredentialDetails;
 }
 
 [StructLayout(LayoutKind.Sequential)]

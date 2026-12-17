@@ -581,6 +581,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         var (context, target) = path.Count > 0 ? (path[^1].Context, path[^1].Node) : (_top, null);
         if (pointer.Action == PointerAction.Down)
         {
+            WebAuthnFieldPressed(target);
             // A press is an activation-triggering input event (HTML, user activation): window.open may open a popup now.
             Activate();
         }

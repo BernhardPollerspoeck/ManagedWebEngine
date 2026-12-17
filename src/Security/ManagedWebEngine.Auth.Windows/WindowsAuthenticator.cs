@@ -93,6 +93,65 @@ public sealed unsafe class WindowsAuthenticator : IAuthenticator
         return RunAsync(cancellation => GetAssertion(window, request, clientData, cancellation), cancellationToken);
     }
 
+    /// <summary>WebAuthNGetPlatformCredentialList came with API version 4 (#1427).</summary>
+    public bool CanListDiscoverableCredentials => ApiVersion >= 4;
+
+    public Task<IReadOnlyList<DiscoverableCredential>> GetDiscoverableCredentialsAsync(string rpId, CancellationToken cancellationToken)
+    {
+        if (!CanListDiscoverableCredentials)
+        {
+            return Task.FromResult<IReadOnlyList<DiscoverableCredential>>([]);
+        }
+
+        return Task.Run(() => ListCredentials(rpId), cancellationToken);
+    }
+
+    // NTE_NOT_FOUND: the platform holds no passkey of the RP.
+    private const int NotFound = unchecked((int)0x80090011);
+
+    private unsafe IReadOnlyList<DiscoverableCredential> ListCredentials(string rpId)
+    {
+        WEBAUTHN_CREDENTIAL_DETAILS_LIST* list = null;
+        fixed (char* id = rpId)
+        {
+            var options = new WEBAUTHN_GET_CREDENTIALS_OPTIONS { dwVersion = 1, pwszRpId = id };
+            var result = _api.GetPlatformCredentialList(&options, &list);
+            if (result == NotFound)
+            {
+                return [];
+            }
+
+            if (result != 0)
+            {
+                throw new AuthenticatorException(AuthenticatorErrorKind.NotAllowed, _api.GetErrorName(result));
+            }
+
+            if (list is null)
+            {
+                return [];
+            }
+        }
+
+        try
+        {
+            var credentials = new List<DiscoverableCredential>();
+            for (var i = 0; i < list->cCredentialDetails; i++)
+            {
+                var details = list->ppCredentialDetails[i];
+                var user = details->pUserInformation;
+                credentials.Add(new DiscoverableCredential(new ReadOnlySpan<byte>(details->pbCredentialID, (int)details->cbCredentialID).ToArray(),
+                    new UserEntity(user is null ? [] : new ReadOnlySpan<byte>(user->pbId, (int)user->cbId).ToArray(),
+                        user is null ? "" : new string(user->pwszName), user is null ? "" : new string(user->pwszDisplayName))));
+            }
+
+            return credentials;
+        }
+        finally
+        {
+            _api.FreePlatformCredentialList(list);
+        }
+    }
+
     private uint ReadApiVersion()
     {
         try
