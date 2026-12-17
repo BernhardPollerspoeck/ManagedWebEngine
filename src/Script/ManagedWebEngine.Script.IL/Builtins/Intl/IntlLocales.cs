@@ -388,7 +388,7 @@ internal static partial class IntlLocales
     {
         if (Invariant)
         {
-            return CultureInfo.InvariantCulture;
+            return EnUsWithoutIcu.Value;
         }
 
         try
@@ -400,6 +400,24 @@ internal static partial class IntlLocales
             return CultureInfo.GetCultureInfo("en-US");
         }
     }
+
+    /// <summary>en-US without ICU: the invariant culture with en-US's patterns (12-hour clock, M/d/yyyy, "12%", "$1.00").</summary>
+    private static readonly Lazy<CultureInfo> EnUsWithoutIcu = new(() =>
+    {
+        var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        var dates = culture.DateTimeFormat;
+        dates.ShortDatePattern = "M/d/yyyy";
+        dates.LongDatePattern = "dddd, MMMM d, yyyy";
+        dates.ShortTimePattern = "h:mm tt";
+        dates.LongTimePattern = "h:mm:ss tt";
+        var numbers = culture.NumberFormat;
+        numbers.PercentPositivePattern = 1;
+        numbers.PercentNegativePattern = 1;
+        numbers.CurrencyPositivePattern = 0;
+        numbers.CurrencyNegativePattern = 1;
+        numbers.CurrencySymbol = "$";
+        return culture;
+    });
 
     public static string Language(string locale) => locale.Split('-')[0];
 
