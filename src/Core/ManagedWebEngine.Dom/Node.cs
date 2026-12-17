@@ -735,7 +735,8 @@ public abstract partial class Node : EventTarget
                 metaChanged(node);
             }
 
-            if (_document.FrameInserted is { } frameInserted && InDocumentTree)
+            // Connected (shadow-including): an iframe in a shadow tree whose host is in the document gets its context too (#1401).
+            if (_document.FrameInserted is { } frameInserted && IsConnected)
             {
                 frameInserted(node);
             }
@@ -766,6 +767,7 @@ public abstract partial class Node : EventTarget
         }
 
         var wasConnected = InDocumentTree;
+        var frameWasConnected = _document.FrameRemoved is not null && IsConnected;
         var oldShadowRoot = _document.HasShadowRoots ? GetRoot() as ShadowRoot : null;
         var previous = child._previousSibling;
         var next = child._nextSibling;
@@ -810,7 +812,7 @@ public abstract partial class Node : EventTarget
             _document.LinkChanged?.Invoke(removedLink);
         }
 
-        if (wasConnected && child is Element && _document.FrameRemoved is { } frameRemoved)
+        if (frameWasConnected && child is Element && _document.FrameRemoved is { } frameRemoved)
         {
             frameRemoved(child);
         }

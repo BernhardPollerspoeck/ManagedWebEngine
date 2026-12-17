@@ -1721,7 +1721,8 @@ internal sealed partial class BrowsingContext : IDisposable
 
     /// <summary>
     /// Creates the nested context of every HTML iframe in <paramref name="root"/> (the parsed document, or a node a script
-    /// inserted into it) that has none yet, and loads its document; none beyond <see cref="MaxDepth"/>.
+    /// inserted into it), also in its shadow trees, open or closed (#1401: "connected" is shadow-including), that has none yet,
+    /// and loads its document; none beyond <see cref="MaxDepth"/>.
     /// </summary>
     private void CreateFrames(Node root, Url baseUrl)
     {
@@ -1730,7 +1731,9 @@ internal sealed partial class BrowsingContext : IDisposable
             return;
         }
 
-        var elements = root is Element { IsHtml: true } inserted ? Elements(root).Prepend(inserted) : Elements(root);
+        var elements = root is Element { IsHtml: true } inserted
+            ? ShadowIncludingElements(root).Prepend(inserted)
+            : ShadowIncludingElements(root);
         foreach (var element in elements.ToList())
         {
             if (element.LocalName != HtmlNames.Iframe || _children.Any(child => child.Container == element))
@@ -2974,6 +2977,37 @@ internal sealed partial class BrowsingContext : IDisposable
                 }
 
                 foreach (var descendant in Elements(element))
+                {
+                    yield return descendant;
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The HTML elements below <paramref name="root"/> in shadow-including tree order: a shadow host's shadow tree (open or
+    /// closed) before its children.
+    /// </summary>
+    private static IEnumerable<Element> ShadowIncludingElements(Node root)
+    {
+        if (root is Element { ShadowRoot: { } shadow })
+        {
+            foreach (var element in ShadowIncludingElements(shadow))
+            {
+                yield return element;
+            }
+        }
+
+        for (var child = root.FirstChild; child is not null; child = child.NextSibling)
+        {
+            if (child is Element element)
+            {
+                if (element.IsHtml)
+                {
+                    yield return element;
+                }
+
+                foreach (var descendant in ShadowIncludingElements(element))
                 {
                     yield return descendant;
                 }
