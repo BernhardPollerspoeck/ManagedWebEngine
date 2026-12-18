@@ -63,6 +63,7 @@ internal sealed partial class Realm
         SetUpIterators();
         SetUpAggregateError();
         SetUpPromise();
+        SetUpGenerators();
         SetUpBigInt();
         SetUpMapAndSet();
         SetUpWeakCollections();

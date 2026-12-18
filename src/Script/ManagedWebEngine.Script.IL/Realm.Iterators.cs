@@ -233,7 +233,7 @@ internal sealed partial class Realm
         });
     }
 
-    private JsObject IterResult(object value, bool done)
+    internal JsObject IterResult(object value, bool done)
     {
         var result = new JsObject(ObjectPrototype);
         result.DefineOwn("value", new PropertySlot(value, PropertyFlags.All));
