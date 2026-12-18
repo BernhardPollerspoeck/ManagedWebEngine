@@ -14,9 +14,10 @@ namespace ManagedWebEngine.Core;
 /// WebAuthn (#1386): the engine's half of <c>navigator.credentials.create</c> and <c>get</c>. It guarantees that a
 /// credential is only used for the page's own domain: the RP ID is the document's host or a registrable suffix of it (never
 /// a public suffix, never for an IP address), the origin is https or localhost, and the clientDataJSON with the page's
-/// challenge and origin is built here, so the host's authenticator only ever signs its SHA-256. A same-origin frame asks
-/// through its page; a cross-origin frame may not (NotAllowedError), and create and get need the Permissions Policy features
-/// publickey-credentials-create and -get in the document (#1425).
+/// challenge and origin is built here, so the host's authenticator only ever signs its SHA-256. A frame asks through its page;
+/// create and get need the Permissions Policy features publickey-credentials-create and -get in the document (#1425), so a
+/// cross-origin frame needs its iframe's allow attribute (#1426). There the RP ID stays the frame's own, the clientDataJSON
+/// says crossOrigin true with the topOrigin, and create needs transient user activation, as in Chrome.
 /// </summary>
 internal sealed partial class ScriptRunner
 {
@@ -72,10 +73,11 @@ internal sealed partial class ScriptRunner
                 + "to delegate Web Authentication capabilities to cross-origin child frames.");
         }
 
-        var top = context.Page.Top.Document;
-        if (!context.IsTop && (top is null || !top.Origin.IsSameOrigin(_document.Origin)))
+        // sameOriginWithAncestors (WebAuthn 5.1.3, 5.1.4) false: the top-level origin goes into the client data (#1426).
+        var topOrigin = TopOriginIfCrossOrigin(context);
+        if (topOrigin is not null && request.Operation == ScriptCredentialOperation.Create && !context.Page.ConsumeActivation(context))
         {
-            throw Failure("NotAllowedError", "WebAuthn is not allowed in a cross-origin frame.");
+            throw Failure("NotAllowedError", "A user activation is required to create a credential in a cross-origin iframe.");
         }
 
         var origin = _document.Origin;
@@ -114,7 +116,7 @@ internal sealed partial class ScriptRunner
         var conditional = request.Operation == ScriptCredentialOperation.ConditionalGet;
         var timeout = WebAuthnTimeout(options);
         var challenge = FromBase64Url(options.GetProperty("challenge").GetString()!);
-        var clientData = ClientDataJson(create ? "webauthn.create" : "webauthn.get", challenge, serializedOrigin);
+        var clientData = ClientDataJson(create ? "webauthn.create" : "webauthn.get", challenge, serializedOrigin, topOrigin);
         var clientDataHash = SHA256.HashData(clientData);
         WebAuthnAnswered answer;
         if (create)
@@ -221,10 +223,39 @@ internal sealed partial class ScriptRunner
         throw Failure("SecurityError", $"The relying party ID '{requested}' is not a registrable domain suffix of, nor equal to, the current domain.");
     }
 
-    /// <summary>The clientDataJSON (WebAuthn 5.8.1.1): type, challenge, origin and crossOrigin in this order.</summary>
-    internal static byte[] ClientDataJson(string type, byte[] challenge, string origin) => Encoding.UTF8.GetBytes(
+    /// <summary>
+    /// The clientDataJSON (WebAuthn 5.8.1.1): type, challenge, origin and crossOrigin in this order, and with a
+    /// <paramref name="topOrigin"/> (a cross-origin frame, #1426) crossOrigin true and the topOrigin after it.
+    /// </summary>
+    internal static byte[] ClientDataJson(string type, byte[] challenge, string origin, string? topOrigin = null) => Encoding.UTF8.GetBytes(
         $"{{\"type\":{JsonSerializer.Serialize(type)},\"challenge\":{JsonSerializer.Serialize(ToBase64Url(challenge))},"
-        + $"\"origin\":{JsonSerializer.Serialize(origin)},\"crossOrigin\":false}}");
+        + $"\"origin\":{JsonSerializer.Serialize(origin)},"
+        + (topOrigin is null ? "\"crossOrigin\":false}" : $"\"crossOrigin\":true,\"topOrigin\":{JsonSerializer.Serialize(topOrigin)}}}"));
+
+    /// <summary>
+    /// The serialized top-level origin when the document is not same-origin with all its ancestors (#1426), null when it is: a
+    /// remote frame's page (a cross-site iframe in a renderer of its own) always is, with the top-level origin the process
+    /// manager named (<see cref="Page.EmbedderTopOrigin"/>); in the page's own process every ancestor's document is compared.
+    /// </summary>
+    private string? TopOriginIfCrossOrigin(BrowsingContext context)
+    {
+        if (context.Page.EmbedderTopOrigin is { } embedder)
+        {
+            return embedder;
+        }
+
+        for (var ancestor = context.Parent; ancestor is not null; ancestor = ancestor.Parent)
+        {
+            if (ancestor.Document is not { } document || !document.Origin.IsSameOrigin(_document.Origin))
+            {
+                return context.Page.Top.Document is { } top
+                    ? top.Origin.Serialize()
+                    : throw Failure("NotAllowedError", "The top-level document is gone.");
+            }
+        }
+
+        return null;
+    }
 
     private static TimeSpan WebAuthnTimeout(JsonElement options)
     {

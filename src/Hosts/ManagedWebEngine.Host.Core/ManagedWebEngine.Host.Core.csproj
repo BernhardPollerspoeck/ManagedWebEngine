@@ -10,6 +10,8 @@
     <InternalsVisibleTo Include="ManagedWebEngine.Host.Core.Tests" />
     <!-- The WebAuthn tests of Core answer the engine's requests with WebViewCore.WebAuthnAnswer (#1386). -->
     <InternalsVisibleTo Include="ManagedWebEngine.Core.Tests" />
+    <!-- So do the out-of-process tests of WebAuthn in a cross-site frame (#1426). -->
+    <InternalsVisibleTo Include="ManagedWebEngine.Host.Headless.Tests" />
     <InternalsVisibleTo Include="ManagedWebEngine.Host.Avalonia" />
     <InternalsVisibleTo Include="ManagedWebEngine.Host.Avalonia.Tests" />
     <InternalsVisibleTo Include="ManagedWebEngine.Host.Demo.Tests" />
