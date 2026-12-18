@@ -24,6 +24,17 @@ internal sealed class ResumableLowering
     private static readonly MethodInfo AwaitMarker = typeof(Coroutine).GetMethod(nameof(Coroutine.AwaitMarker))!;
     private static readonly MethodInfo SuspendMethod = typeof(Coroutine).GetMethod(nameof(Coroutine.Suspend))!;
     private static readonly MethodInfo ResumedMethod = typeof(Coroutine).GetMethod(nameof(Coroutine.Resumed))!;
+    private static readonly MethodInfo ResumedRawMethod = typeof(Coroutine).GetMethod(nameof(Coroutine.ResumedRaw))!;
+    private static readonly MethodInfo YieldMarker = typeof(Coroutine).GetMethod(nameof(Coroutine.YieldMarker))!;
+    private static readonly MethodInfo YieldDelegateMarker = typeof(Coroutine).GetMethod(nameof(Coroutine.YieldDelegateMarker))!;
+    private static readonly MethodInfo StartMarker = typeof(Coroutine).GetMethod(nameof(Coroutine.StartMarker))!;
+
+    private static int MarkerKind(MethodInfo method) =>
+        method == AwaitMarker ? Coroutine.KindAwait
+        : method == YieldMarker ? Coroutine.KindYield
+        : method == YieldDelegateMarker ? Coroutine.KindDelegate
+        : method == StartMarker ? Coroutine.KindStart
+        : -1;
     private static readonly FieldInfo StateField = typeof(Coroutine).GetField(nameof(Coroutine.State))!;
     private static readonly FieldInfo SuspendingField = typeof(Coroutine).GetField(nameof(Coroutine.Suspending))!;
     private static readonly FieldInfo LocalsField = typeof(Coroutine).GetField(nameof(Coroutine.Locals))!;
@@ -169,16 +180,16 @@ internal sealed class ResumableLowering
 
         switch (node)
         {
-            case MethodCallExpression call when call.Method == AwaitMarker:
+            case MethodCallExpression call when MarkerKind(call.Method) is var kind && kind >= 0:
             {
                 var operand = LowerValue(call.Arguments[0], pre);
                 var state = _next++;
                 var label = E.Label("resume" + state);
                 _regions.Peek().Add((state, label));
-                pre.Add(E.Return(_return, E.Call(_coroutine, SuspendMethod, operand, E.Constant(state))));
+                pre.Add(E.Return(_return, E.Call(_coroutine, SuspendMethod, operand, E.Constant(state), E.Constant(kind))));
                 pre.Add(E.Label(label));
                 var result = Temp(typeof(object));
-                pre.Add(E.Assign(result, E.Call(_coroutine, ResumedMethod)));
+                pre.Add(E.Assign(result, E.Call(_coroutine, kind == Coroutine.KindDelegate ? ResumedRawMethod : ResumedMethod)));
                 return result;
             }
 
@@ -444,7 +455,7 @@ internal sealed class ResumableLowering
             var outer = _found;
             _found = false;
             base.Visit(node);
-            if (node is MethodCallExpression call && call.Method == AwaitMarker)
+            if (node is MethodCallExpression call && MarkerKind(call.Method) >= 0)
             {
                 _found = true;
             }

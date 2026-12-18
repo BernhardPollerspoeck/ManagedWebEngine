@@ -152,9 +152,12 @@ public sealed class Test262RunnerTests : IDisposable
         Assert.Equal(TestResult.Fail, outcomes[1].Result);
         Assert.Contains("one is not two", outcomes[1].Note, StringComparison.Ordinal);
         Assert.Equal(TestResult.SkipFeature, outcomes[2].Result);
-        // Jint's list is unchanged: it runs generator and class tests; the own engine runs class tests since #1407.
+        // Jint's list is unchanged: it runs generator and class tests; the own engine runs class tests since #1407 and
+        // generator and async iteration tests since #1414.
         Assert.DoesNotContain("generators", FeatureSkipList.For("jint").Keys);
         Assert.DoesNotContain("class", FeatureSkipList.For("il").Keys);
+        Assert.DoesNotContain("generators", FeatureSkipList.For("il").Keys);
+        Assert.DoesNotContain("async-iteration", FeatureSkipList.For("il").Keys);
     }
 
     private TestOutcome Run(string source)

@@ -65,6 +65,9 @@ internal sealed class FunctionContext(bool strict)
 
     public LabelTarget Return { get; } = E.Label(typeof(object), "return");
 
+    /// <summary>The function is an async generator: its yields await their operand (#1414).</summary>
+    public bool AsyncGenerator { get; init; }
+
     public List<JumpEntry> Jumps { get; } = [];
 
     public List<ParameterExpression> Locals { get; } = [];
@@ -178,7 +181,7 @@ internal sealed partial class Compiler
     private static (E Block, FunctionContext Fn) FunctionBody(FunctionTemplate template, CompileScope? outer)
     {
         var node = template.Node;
-        var fn = new FunctionContext(node.Strict);
+        var fn = new FunctionContext(node.Strict) { AsyncGenerator = template.IsAsyncGenerator };
         // A sloppy function with a direct eval: the eval may declare vars in it, so names not found are resolved at run time.
         var scope = new CompileScope(outer, fn) { VarScope = true, Dynamic = !node.Strict && node.Scope.HasDirectEval };
         var compiler = new Compiler(fn, scope, template.Source);
@@ -289,6 +292,12 @@ internal sealed partial class Compiler
         }
 
         compiler._inParameters = false;
+
+        if (template.IsGenerator)
+        {
+            // A generator call runs up to here: its parameters bind (and throw) at the call, its body on the first next().
+            body.Add(E.Call(typeof(Coroutine).GetMethod(nameof(Coroutine.StartMarker))!, UndefinedConstant));
+        }
 
         body.AddRange(bodyStatements);
         body.Add(E.Label(fn.Return, UndefinedConstant));
@@ -473,11 +482,6 @@ internal sealed partial class Compiler
 
     private E MakeFunction(IFunction node, string name)
     {
-        if (node.Generator)
-        {
-            throw new NotSupportedSyntaxException("A generator function");
-        }
-
         var kind = node is ArrowFunctionExpression ? FunctionKind.Arrow : FunctionKind.Normal;
         return MakeFunction(node, name, kind);
     }
@@ -485,11 +489,6 @@ internal sealed partial class Compiler
     /// <summary><paramref name="sourceStart"/>: where a method's or accessor's source text starts (its property, not the parameters).</summary>
     private E MakeFunction(IFunction node, string name, FunctionKind kind, int? sourceStart = null)
     {
-        if (node.Generator)
-        {
-            throw new NotSupportedSyntaxException(node.Async ? "An async generator function" : "A generator function");
-        }
-
         var template = new FunctionTemplate(node, _scope, kind, node.Id?.Name ?? name, _source, sourceStart);
         return E.Call(Rt(nameof(Runtime.MakeFunction)), E.Constant(template), CurrentEnv());
     }
@@ -983,8 +982,8 @@ internal sealed partial class Compiler
                 return Chain(chain.Expression, value => value, UndefinedConstant);
             case TaggedTemplateExpression tagged:
                 return TaggedTemplate(tagged);
-            case YieldExpression:
-                throw new NotSupportedSyntaxException("yield");
+            case YieldExpression yield:
+                return Yield(yield);
             case AwaitExpression awaitExpression:
                 // A suspension point: the state machine's lowering turns it into suspend and resume (Compiler.Async.cs).
                 return E.Call(typeof(Coroutine).GetMethod(nameof(Coroutine.AwaitMarker))!, Expr(awaitExpression.Argument));

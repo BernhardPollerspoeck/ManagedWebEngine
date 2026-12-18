@@ -51,6 +51,11 @@ public class JavaScriptBenchmarks
               return count;
             });
             """,
+        // Iterating a generator of 100 000 values (#1414): each next() resumes the generator's state machine.
+        ["generator 100000"] = """
+            function* values(n) { for (let i = 0; i < n; i++) yield i; }
+            keep(function () { var sum = 0; for (const v of values(100000)) { sum += v; } return sum; });
+            """,
     };
 
     private IScriptRealm _jint = null!;
@@ -60,7 +65,7 @@ public class JavaScriptBenchmarks
     private RunnerHost _jintHost = null!;
     private RunnerHost _ownHost = null!;
 
-    [Params("fib(20)", "property loop", "array sum", "string concat", "10000 awaits", "regex tokenizer")]
+    [Params("fib(20)", "property loop", "array sum", "string concat", "10000 awaits", "regex tokenizer", "generator 100000")]
     public string Workload { get; set; } = string.Empty;
 
     [GlobalSetup]

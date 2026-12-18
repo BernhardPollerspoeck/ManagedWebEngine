@@ -237,10 +237,13 @@ internal static partial class Runtime
     /// <summary>Throws the exception again with its original stack trace: a throw that waited for a finally block.</summary>
     public static void Rethrow(Exception exception) => ExceptionDispatchInfo.Throw(exception);
 
-    /// <summary>A jump out of a finally block drops a pending JavaScript exception, but a limit or an engine error still unwinds.</summary>
+    /// <summary>
+    /// A jump out of a finally block drops a pending JavaScript exception or a generator's return() (#1414: a JavaScript
+    /// completion, overridden as a return statement would be), but a limit or an engine error still unwinds.
+    /// </summary>
     public static void RethrowIfNotScript(Exception? pending)
     {
-        if (pending is not null and not JsThrow)
+        if (pending is not null and not JsThrow and not GeneratorReturn)
         {
             ExceptionDispatchInfo.Throw(pending);
         }

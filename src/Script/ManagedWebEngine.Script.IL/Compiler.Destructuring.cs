@@ -143,6 +143,8 @@ internal sealed partial class Compiler
         var other = E.Variable(typeof(Exception), "other");
         return E.TryCatch(body,
             E.Catch(thrown, E.Block(typeof(void), E.Call(It(nameof(Iteration.CloseOnThrow)), record), E.Rethrow())),
+            // A generator's return() unwinds as a return: the iterator closes as on a return statement (#1414).
+            E.Catch(typeof(GeneratorReturn), E.Block(typeof(void), E.Call(It(nameof(Iteration.Close)), record), E.Rethrow())),
             E.Catch(other, E.Block(typeof(void), E.Call(It(nameof(Iteration.Abandon)), record), E.Rethrow())));
     }
 

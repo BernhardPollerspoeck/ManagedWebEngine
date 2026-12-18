@@ -16,7 +16,7 @@ internal sealed partial class Compiler
     {
         if (loop.Await)
         {
-            throw new NotSupportedSyntaxException("for await");
+            return ForAwait(loop, labels);
         }
 
         var record = E.Variable(typeof(IteratorRecord), "iterator");
