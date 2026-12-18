@@ -15,10 +15,19 @@ internal sealed partial class Realm : IScriptRealm
     private int _depth;
     private bool _disposed;
 
+    // The memory budget (contracts.md 9.102 "limits"): the realm's estimated memory of the running evaluation.
+    private readonly long _maxMemory;
+    private long _heapBaseline;
+    private long _allocatedAtRecount;
+    private long _retained;
+    private int _collections;
+    private long _nextForcedCollection;
+
     public Realm(ILScriptEngine engine, ScriptRealmOptions options)
     {
         _engine = engine;
         _options = options;
+        _maxMemory = options.Limits.MaxMemoryBytes ?? long.MaxValue;
         ObjectPrototype = new JsObject(null) { ImmutablePrototype = true };
         FunctionPrototype = new NativePrototypeFunction(ObjectPrototype);
         var previous = Operations.CurrentRealm;
@@ -127,6 +136,98 @@ internal sealed partial class Realm : IScriptRealm
         {
             throw new ScriptLimitException("The script was cancelled.");
         }
+
+        if ((_statements & 255) == 0 && _maxMemory != long.MaxValue)
+        {
+            CheckMemory(0);
+        }
+    }
+
+    /// <summary>
+    /// The direct check before a large allocation (an ArrayBuffer, a long string, a long array): the limit error when the
+    /// realm's memory and <paramref name="bytes"/> together exceed the budget, before the memory is taken.
+    /// </summary>
+    public void ChargeAllocation(long bytes)
+    {
+        if (bytes >= LargeAllocation && _maxMemory != long.MaxValue)
+        {
+            CheckMemory(bytes);
+        }
+    }
+
+    /// <summary>Smaller allocations are left to the check in <see cref="Tick"/>.</summary>
+    private const long LargeAllocation = 1 << 20;
+
+    /// <summary>
+    /// The realm's memory as estimated (contracts.md 9.102 "limits"): what was left after the last garbage collection plus
+    /// everything the script's thread allocated since; over the budget, a full collection confirms it before the script stops.
+    /// </summary>
+    private void CheckMemory(long bytes)
+    {
+        var allocated = GC.GetAllocatedBytesForCurrentThread();
+        if (GC.CollectionCount(0) != _collections)
+        {
+            Recount(allocated);
+        }
+
+        if (_retained + (allocated - _allocatedAtRecount) + bytes <= _maxMemory)
+        {
+            return;
+        }
+
+        // Over the budget: dead objects of the older generations may still be counted. A full collection settles it, at most
+        // once per eighth of the budget the script allocates (a large allocation always asks), so a realm near its budget
+        // does not collect at every check; the realm may so exceed its budget by up to an eighth before it stops.
+        if (bytes == 0 && allocated < _nextForcedCollection)
+        {
+            return;
+        }
+
+        if (bytes <= _maxMemory)
+        {
+            GC.Collect();
+            allocated = GC.GetAllocatedBytesForCurrentThread();
+            Recount(allocated);
+            _nextForcedCollection = allocated + _maxMemory / 8;
+        }
+
+        if (_retained + bytes > _maxMemory)
+        {
+            throw new ScriptLimitException("The script used more memory than allowed and was stopped.");
+        }
+    }
+
+    /// <summary>
+    /// After a garbage collection: the realm keeps at most what the heap grew by since the evaluation began, and never more
+    /// than it allocated itself (another thread's growth is not the realm's). A heap below the baseline means memory from
+    /// before the evaluation was freed: the baseline goes down by it and the realm keeps what it held at the last recount.
+    /// </summary>
+    private void Recount(long allocated)
+    {
+        _collections = GC.CollectionCount(0);
+        var heap = HeapSize();
+        if (heap < _heapBaseline)
+        {
+            _heapBaseline = heap - Math.Min(_retained, heap);
+        }
+
+        _retained = Math.Min(_retained + (allocated - _allocatedAtRecount), heap - _heapBaseline);
+        _allocatedAtRecount = allocated;
+    }
+
+    private static long HeapSize()
+    {
+        var info = GC.GetGCMemoryInfo(GCKind.Any);
+        return info.HeapSizeBytes - info.FragmentedBytes;
+    }
+
+    private void ResetMemory()
+    {
+        _heapBaseline = HeapSize();
+        _collections = GC.CollectionCount(0);
+        _allocatedAtRecount = GC.GetAllocatedBytesForCurrentThread();
+        _nextForcedCollection = _allocatedAtRecount;
+        _retained = 0;
     }
 
     // ----- The contract -----
@@ -238,6 +339,10 @@ internal sealed partial class Realm : IScriptRealm
         {
             _deadline = _options.Limits.Timeout is { } timeout ? Stopwatch.GetTimestamp() + (long)(timeout.TotalSeconds * Stopwatch.Frequency) : long.MaxValue;
             _statements = 0;
+            if (_maxMemory != long.MaxValue)
+            {
+                ResetMemory();
+            }
         }
 
         try
