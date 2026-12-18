@@ -356,59 +356,25 @@ internal static class ClassRuntime
 
     private static JsObject? HomeOf(object callee) => (callee as ScriptFunctionObject)?.HomeObject;
 
-    /// <summary><c>super[key]</c> with <paramref name="thisValue"/> as the receiver.</summary>
+    /// <summary><c>super[key]</c>: [[Get]] on the home object's [[GetPrototypeOf]] with <paramref name="thisValue"/> as the receiver.</summary>
     public static object SuperGet(object callee, object thisValue, object key)
     {
         var home = HomeOf(callee) ?? throw Operations.SyntaxError("'super' keyword unexpected here");
         var name = Operations.ToPropertyKey(key);
-        var slot = Operations.Find(home.Prototype ?? throw Operations.TypeError($"Cannot read properties of null (reading '{name}')"), name);
-        if (slot is null)
-        {
-            return Undefined.Value;
-        }
-
-        return slot.IsAccessor ? slot.Getter is JsFunction getter ? getter.Call(thisValue, []) : Undefined.Value : slot.Value;
+        var parent = home.GetPrototypeOf() ?? throw Operations.TypeError($"Cannot read properties of null (reading '{Operations.ToDisplay(name)}')");
+        return parent.Get(name, thisValue);
     }
 
-    /// <summary><c>super[key] = value</c>: OrdinarySet on the home object's prototype with this as the receiver.</summary>
+    /// <summary><c>super[key] = value</c>: [[Set]] on the home object's [[GetPrototypeOf]] with this as the receiver.</summary>
     public static object SuperSet(object callee, object thisValue, object key, object value, bool strict)
     {
         var home = HomeOf(callee) ?? throw Operations.SyntaxError("'super' keyword unexpected here");
         var name = Operations.ToPropertyKey(key);
-        var slot = Operations.Find(home.Prototype ?? throw Operations.TypeError($"Cannot set properties of null (setting '{name}')"), name);
-        bool done;
-        if (slot is { IsAccessor: true })
-        {
-            done = slot.Setter is JsFunction setter && setter.Call(thisValue, [value]) is var _;
-        }
-        else if (slot is not null && (slot.Flags & PropertyFlags.Writable) == 0)
-        {
-            done = false;
-        }
-        else if (thisValue is not JsObject receiver)
-        {
-            done = false;
-        }
-        else if (receiver.GetOwnKey(name) is { } own)
-        {
-            done = !own.IsAccessor && (own.Flags & PropertyFlags.Writable) != 0;
-            if (done)
-            {
-                receiver.DefineOwnKey(name, new PropertySlot(value, own.Flags));
-            }
-        }
-        else
-        {
-            done = receiver.Extensible;
-            if (done)
-            {
-                receiver.DefineOwnKey(name, new PropertySlot(value, PropertyFlags.All));
-            }
-        }
-
+        var parent = home.GetPrototypeOf() ?? throw Operations.TypeError($"Cannot set properties of null (setting '{Operations.ToDisplay(name)}')");
+        var done = parent.Set(name, value, thisValue);
         if (!done && strict)
         {
-            throw Operations.TypeError($"Cannot assign to read only property '{name}' of object");
+            throw Operations.TypeError($"Cannot assign to read only property '{Operations.ToDisplay(name)}' of object");
         }
 
         return value;

@@ -46,7 +46,7 @@ internal sealed partial class Page
                 break;
 
             case AccessibilityAction.Click when element is not null:
-                Activate();
+                Activate(_top);
                 FocusTopElement(element, visible: false);
                 if (_top.BaseUrl is { } baseUrl && ResolveLink(element, baseUrl) is { } link)
                 {

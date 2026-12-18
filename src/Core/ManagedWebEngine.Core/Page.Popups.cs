@@ -15,6 +15,7 @@ internal sealed partial class Page
     internal static readonly TimeSpan ActivationDuration = TimeSpan.FromSeconds(5);
 
     private long _activation = long.MinValue;
+    private BrowsingContext? _activatedContext;
 
     /// <summary>The page's top-level window (set by the engine when it creates the page).</summary>
     internal WindowHandle Window { get; set; } = new();
@@ -23,7 +24,13 @@ internal sealed partial class Page
     internal Windows Windows { get; set; } = new(true);
 
     /// <summary>A trusted mouse press, key press or accessibility click: the page has transient activation for a while.</summary>
-    internal void Activate() => _activation = Stopwatch.GetTimestamp();
+    /// <param name="context">The context the input went to: only it, its ancestors and its same-origin descendants count as
+    /// activated for <see cref="ConsumeActivation(BrowsingContext)"/> (HTML, "activation notification").</param>
+    internal void Activate(BrowsingContext context)
+    {
+        _activation = Stopwatch.GetTimestamp();
+        _activatedContext = context;
+    }
 
     /// <summary>Whether the page has transient activation now, without taking it (navigator.clipboard, #1423).</summary>
     internal bool HasTransientActivation =>
@@ -35,6 +42,39 @@ internal sealed partial class Page
         var active = _activation != long.MinValue && Stopwatch.GetElapsedTime(_activation) < ActivationDuration;
         _activation = long.MinValue;
         return active;
+    }
+
+    /// <summary>
+    /// Takes the transient activation of <paramref name="context"/> (#1426: WebAuthn create in a cross-origin iframe): true only
+    /// when the last activating input went to the context itself or into one of its descendants, or to an ancestor of the same
+    /// origin, within <see cref="ActivationDuration"/>, so a click in the embedding page does not activate a cross-origin frame,
+    /// as in Chrome. Consuming ends the activation for the whole page (HTML, "consume user activation"); without one nothing is
+    /// taken.
+    /// </summary>
+    internal bool ConsumeActivation(BrowsingContext context)
+    {
+        if (_activation == long.MinValue || Stopwatch.GetElapsedTime(_activation) >= ActivationDuration || _activatedContext is not { } activated
+            || !(IsSelfOrAncestor(context, activated) || (IsSelfOrAncestor(activated, context) && context.Document is { } document
+                && activated.Document is { } activatedDocument && document.Origin.IsSameOrigin(activatedDocument.Origin))))
+        {
+            return false;
+        }
+
+        _activation = long.MinValue;
+        return true;
+    }
+
+    private static bool IsSelfOrAncestor(BrowsingContext ancestor, BrowsingContext context)
+    {
+        for (BrowsingContext? each = context; each is not null; each = each.Parent)
+        {
+            if (each == ancestor)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>

@@ -6,11 +6,13 @@ using ManagedWebEngine.Conformance.Wpt;
 
 // Runs every vendored WPT reftest (with or without scripts) through the headless host and writes the results; never
 // fails on a failing test.
-// Usage: ManagedWebEngine.Conformance.Wpt <wpt folder> <results folder> <baseline file> [directory prefix...]
-//    or: ManagedWebEngine.Conformance.Wpt --testharness <wpt folder> <results folder> <baseline file> [directory prefix...]
+// Usage: ManagedWebEngine.Conformance.Wpt [--budget <seconds>] <wpt folder> <results folder> <baseline file> [directory prefix...]
+//    or: ManagedWebEngine.Conformance.Wpt [--budget <seconds>] --testharness <wpt folder> <results folder> <baseline file> [directory prefix...]
 //    or: ManagedWebEngine.Conformance.Wpt --acid2 <acid2 folder> <results folder> <screenshots folder>
 // Directory prefixes (e.g. css/css-masking/) run only the tests below them; the baseline file "-" compares with none.
+// --budget: once the step has run that many seconds it starts no further page (WptBudget, #1433).
 const int Width = 800, Height = 600;
+(var budget, args) = WptBudget.Take(args);
 if (args is ["--worker", var workerFolder])
 {
     return await RenderWorker.RunAsync(workerFolder, Width, Height);
@@ -23,7 +25,7 @@ if (args is ["--testharness-worker"])
 
 if (args is ["--testharness", var harnessFolder, var harnessResults, var harnessBaseline, .. var directories])
 {
-    return await Testharness.RunAsync(harnessFolder, harnessResults, harnessBaseline, directories, Width, Height, TimeSpan.FromSeconds(10));
+    return await Testharness.RunAsync(harnessFolder, harnessResults, harnessBaseline, directories, Width, Height, TimeSpan.FromSeconds(10), budget);
 }
 
 if (args is ["--acid2", var acid2Folder, var acid2Results, var acid2Screenshots])
@@ -79,8 +81,15 @@ var leftOutJavaScript = File.Exists(Path.Combine(wptFolder, "needs-javascript.tx
 
 var done = 0;
 var outcomes = new ConcurrentDictionary<string, (string Result, string Note)>(StringComparer.Ordinal);
+var notReached = new ConcurrentBag<string>();
 await Parallel.ForEachAsync(tests, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, async (test, _) =>
 {
+    if (budget is { } limit && stopwatch.Elapsed >= limit)
+    {
+        notReached.Add(test);
+        return;
+    }
+
     var url = server.BaseUrl + test;
     var needed = Closure(url);
     var failed = new List<(string Url, Rendering Rendering)>();
@@ -123,11 +132,12 @@ while (workers.Reader.TryRead(out var worker))
 }
 
 Directory.Delete(renderFolder, recursive: true);
+var reached = tests.Where(outcomes.ContainsKey).ToList();
 
 var results = new StringBuilder("test\tresult\tnote\n");
 var perDirectory = new SortedDictionary<string, (int Passed, int Failed)>(StringComparer.Ordinal);
 int passed = 0, timedOut = 0;
-foreach (var test in tests)
+foreach (var test in reached)
 {
     var (result, note) = outcomes[test];
     results.Append(test).Append('\t').Append(result).Append('\t').Append(note.ReplaceLineEndings(" ").Replace('\t', ' ')).Append('\n');
@@ -145,11 +155,12 @@ foreach (var test in tests)
     }
 }
 
-var run = tests.Count;
+var run = reached.Count;
 var percent = run == 0 ? 0 : 100.0 * passed / run;
 var baseline = File.Exists(baselineFile) && int.TryParse(File.ReadAllText(baselineFile).Trim().Split(" of ")[0], CultureInfo.InvariantCulture, out var b) ? b : (int?)null;
 var change = baseline switch
 {
+    _ when !notReached.IsEmpty => WptBudget.NotComparedNote(notReached.Count),
     null when baselineFile == "-" => "not compared with a baseline (only some directories ran)",
     null => "no baseline",
     var value when passed == value => $"no change against the baseline ({value} passed)",
@@ -177,12 +188,13 @@ var section = new StringBuilder()
     .Append(CultureInfo.InvariantCulture, $"Rendered at {Width}x{Height}, scale 1, embedded fonts, in {seconds} s. ")
     .Append(CultureInfo.InvariantCulture, $"Timed out (more than {renderTimeout.TotalSeconds:0} s per page, counted as failed): {timedOut}. ")
     .Append(CultureInfo.InvariantCulture, $"JavaScript tests still left out (`needs-javascript.txt`, not counted here or in the testharness numbers): {leftOutJavaScript}. ")
-    .Append("Failing conformance tests do not fail the run. Per test: `wpt/results.tsv`, per directory: `wpt/per-dir.md`.\n");
+    .Append("Failing conformance tests do not fail the run. Per test: `wpt/results.tsv`, per directory: `wpt/per-dir.md`.\n")
+    .Append(budget is { } given ? WptBudget.NotReachedSection(notReached.ToList(), given) : string.Empty);
 
 File.WriteAllText(Path.Combine(resultsFolder, "results.tsv"), results.ToString());
 File.WriteAllText(Path.Combine(resultsFolder, "per-dir.md"), table.ToString());
 File.WriteAllText(Path.Combine(resultsFolder, "report-section.md"), section.ToString());
-Console.WriteLine($"WPT reftests: {passed} of {run} passed, {timedOut} timed out, {leftOutJavaScript} JavaScript tests left out, {seconds} s");
+Console.WriteLine($"WPT reftests: {passed} of {run} passed, {timedOut} timed out, {notReached.Count} not reached within the budget, {leftOutJavaScript} JavaScript tests left out, {seconds} s");
 return 0;
 
 ReftestPage Load(string url) => pages.GetOrAdd(url, key =>

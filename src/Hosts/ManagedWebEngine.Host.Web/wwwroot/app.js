@@ -388,6 +388,8 @@
     if (e.isComposing) return;
     key('down', e);
     if (['Tab', 'Backspace', 'Enter', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key)) e.preventDefault();
+    // Undo and redo (#1422) are the page's: the textarea's own history would replay earlier typed text into the page.
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && ['z', 'Z', 'y', 'Y'].includes(e.key)) e.preventDefault();
   });
   input.addEventListener('keyup', e => { if (!e.isComposing) key('up', e); });
   // An IME composition (#1384) goes to the page, which shows it inline: its text and caret on every update, then commit, or
@@ -398,6 +400,8 @@
       send({ type: 'composition', side: state.inputSide, text: input.value, start: input.selectionStart, end: input.selectionEnd });
       return;
     }
+    // The textarea's own undo or redo (an Edit menu) is no typed text.
+    if (e.inputType === 'historyUndo' || e.inputType === 'historyRedo') { input.value = ''; return; }
     if (input.value) send({ type: 'text', side: state.inputSide, text: input.value });
     input.value = '';
   });

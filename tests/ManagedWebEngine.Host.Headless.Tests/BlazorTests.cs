@@ -123,7 +123,9 @@ public class BlazorTests
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
-        foreach (var argument in new[] { "publish", project, "-c", "Release", "-o", output, "--nologo" })
+        // Without the Brotli and gzip copies of every asset (#1433): the test's server serves the plain files only, and
+        // compressing them took about a fifth of the publish.
+        foreach (var argument in new[] { "publish", project, "-c", "Release", "-o", output, "--nologo", "-p:CompressionEnabled=false" })
         {
             start.ArgumentList.Add(argument);
         }
