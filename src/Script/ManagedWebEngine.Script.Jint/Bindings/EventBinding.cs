@@ -22,10 +22,10 @@ internal sealed partial class DomBindings
     /// <summary>The event handlers of the engine's events and the common ones of GlobalEventHandlers.</summary>
     private static readonly string[] HandlerEvents =
     [
-        "abort", "auxclick", "beforeinput", "beforetoggle", "beforeunload", "blur", "cancel", "change", "click", "close", "contextmenu", "dblclick",
+        "abort", "auxclick", "beforeinput", "beforetoggle", "beforeunload", "blur", "cancel", "change", "click", "close", "contextmenu", "copy", "cut", "dblclick",
         "error", "focus", "input", "invalid",
         "keydown", "keypress", "keyup", "load", "mousedown", "mouseenter", "mouseleave", "mousemove", "mouseout", "mouseover",
-        "mouseup", "pointercancel", "pointerdown", "pointerenter", "pointerleave", "pointermove", "pointerout", "pointerover",
+        "mouseup", "paste", "pointercancel", "pointerdown", "pointerenter", "pointerleave", "pointermove", "pointerout", "pointerover",
         "pointerup", "reset", "resize", "scroll", "scrollend", "selectionchange", "selectstart", "submit", "wheel",
     ];
 
@@ -79,6 +79,7 @@ internal sealed partial class DomBindings
             HashChangeEvent => "HashChangeEvent",
             BeforeUnloadEvent => "BeforeUnloadEvent",
             ToggleEvent => "ToggleEvent",
+            ClipboardEvent => "ClipboardEvent",
             MediaEncryptedEvent => "MediaEncryptedEvent",
             _ => "Event",
         };
@@ -241,6 +242,14 @@ internal sealed partial class DomBindings
         }
 
         // toggle of details elements (#1235), beforetoggle and toggle of popovers (#1236).
+        // ClipboardEvent (#1423): clipboardData is the network bindings' DataTransfer over the event's data.
+        var clipboard = Interface("ClipboardEvent", "Event", (prototype, args) => NewEvent(prototype, new ClipboardEvent(Text(args, 0, "ClipboardEvent"))
+        {
+            Bubbles = Flag(args, "bubbles"), Cancelable = Flag(args, "cancelable"), Composed = Flag(args, "composed"),
+            ClipboardData = Member(args, "clipboardData") is { } data ? DataTransfers?.UnwrapDataTransfer(data) : null,
+        }));
+        Accessor(clipboard, "clipboardData", t => DataTransfers?.WrapDataTransfer(ThisEvent<ClipboardEvent>(t).ClipboardData) ?? JsValue.Null);
+
         var toggle = Interface("ToggleEvent", "Event", (prototype, args) => NewEvent(prototype, new ToggleEvent(Text(args, 0, "ToggleEvent"))
         {
             Bubbles = Flag(args, "bubbles"), Cancelable = Flag(args, "cancelable"), Composed = Flag(args, "composed"),

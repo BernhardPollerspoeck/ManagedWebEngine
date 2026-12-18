@@ -782,6 +782,41 @@ public sealed class WindowScreenshotTests
     }
 
     [Fact]
+    public async Task A_page_that_reads_the_clipboard_asks_the_person_first()
+    {
+        // #1423: navigator.clipboard.readText of a page; the window asks "<Site> möchte die Zwischenablage lesen" every time.
+        await using var server = LocalHttpServer.Respond(_ => LocalHttpServer.Response("HTTP/1.1 200 OK",
+            "<!DOCTYPE html><title>Notizen</title><h1>Notizen</h1><p>Einfügen aus der Zwischenablage</p>",
+            ("Content-Type", "text/html; charset=utf-8")));
+
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, server.Url("/")) { Width = 900, Height = 600 };
+            var view = window.WebView;
+            window.Show();
+            RunUntil(window, () => view.Title == "Notizen" && !view.IsLoading);
+
+            // The request the engine sends for the page's readText.
+            var origin = server.Url(string.Empty);
+            _ = view.Core.HandleAsync(new ClipboardReadRequested(view.Page, 1, origin));
+            RunUntil(window, () => window.ClipboardDialog.Open is not null);
+            var question = window.ClipboardDialog.Question;
+            var file = Save(window, "clipboard-read.png");
+            window.ClipboardDialog.Close(allow: false);
+            var open = window.ClipboardDialog.Open;
+            window.Close();
+            return (File: file, Question: question, Origin: origin, Open: open, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.True(new FileInfo(result.File).Length > 0);
+        Assert.Equal($"{result.Origin} möchte die Zwischenablage lesen", result.Question);
+        Assert.Null(result.Open);
+    }
+
+    [Fact]
     public async Task A_security_key_prompt_shows_the_pin_dialog_with_the_tries_left_and_answers_with_the_pin()
     {
         // #1388: the libfido2 authenticator asks for the key's PIN through the web view's prompt event.

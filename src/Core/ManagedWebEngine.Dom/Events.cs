@@ -591,6 +591,15 @@ public class InputEvent(string type) : UIEvent(type)
     public IReadOnlyList<StaticRange> TargetRanges { get; init; } = [];
 }
 
+/// <summary>
+/// A clipboard event (Clipboard API 5, #1423): copy, cut and paste, with the data in <see cref="ClipboardData"/> (null for a
+/// script's event without one).
+/// </summary>
+public class ClipboardEvent(string type) : Event(type)
+{
+    public DataTransfer? ClipboardData { get; init; }
+}
+
 /// <summary>A composition event (UI Events 5.7, #1384): compositionstart, compositionupdate and compositionend of an IME.</summary>
 public class CompositionEvent(string type) : UIEvent(type)
 {
