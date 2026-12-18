@@ -18,7 +18,7 @@ internal static partial class Runtime
         {
             if (e.With is { } target)
             {
-                if (Operations.Find(target, name) is not null)
+                if (Operations.HasProperty(target, name))
                 {
                     index = OnWithObject;
                     return e;

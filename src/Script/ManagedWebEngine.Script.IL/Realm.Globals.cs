@@ -67,6 +67,8 @@ internal sealed partial class Realm
         SetUpMapAndSet();
         SetUpWeakCollections();
         SetUpBinaryData();
+        SetUpProxy();
+        SetUpReflect();
         SetUpHost();
     }
 
