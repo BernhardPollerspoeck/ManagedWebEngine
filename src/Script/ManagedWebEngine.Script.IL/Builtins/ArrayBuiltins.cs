@@ -113,7 +113,7 @@ internal sealed partial class Realm
             if (o is JsArray array && array.LengthWritable && array.Extensible && array.NamedCount == 0)
             {
                 array.Items.AddRange(a);
-                return (double)array.Items.Count;
+                return Num(array.Items.Count);
             }
 
             var length = LengthOf(o);
@@ -892,8 +892,14 @@ internal sealed partial class Realm
                     builder.Append(separator);
                 }
 
-                var item = Get(o, Index(i));
-                if (item is not (null or Undefined))
+                // A dense element of an array without named properties is read in place (#1419); a hole looks up the chain.
+                var item = o is JsArray array && array.NamedCount == 0 && i < array.Items.Count && array.Items[(int)i] is var element
+                    && element is not Hole ? element : Get(o, Index(i));
+                if (item is string text)
+                {
+                    builder.Append(text);
+                }
+                else if (item is not (null or Undefined))
                 {
                     builder.Append(Operations.ToString(item));
                 }

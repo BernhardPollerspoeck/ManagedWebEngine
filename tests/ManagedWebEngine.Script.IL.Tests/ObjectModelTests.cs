@@ -1,0 +1,214 @@
+namespace ManagedWebEngine.Script.IL.Tests;
+
+/// <summary>
+/// The object model and value representation (#1419): shapes, inline caches and their invalidation, dictionary mode, the
+/// unboxed arithmetic and the lazily concatenated strings.
+/// </summary>
+public sealed class ObjectModelTests
+{
+    private readonly TestHost _host = new();
+    private readonly IScriptRealm _realm;
+
+    public ObjectModelTests() => _realm = new ILScriptEngine().CreateRealm(new ScriptRealmOptions("about:blank", _host));
+
+    private string Run(string script)
+    {
+        var result = _realm.Evaluate(new ScriptSource(script, "test.js"));
+        Assert.True(result.Succeeded, result.Error?.Message);
+        return string.Join("\n", _host.Lines);
+    }
+
+    [Fact]
+    public void ObjectsCreatedAlikeShareTheirShapes()
+    {
+        var a = new JsObject(null);
+        var b = new JsObject(null);
+        foreach (var o in new[] { a, b })
+        {
+            o.DefineOwn("x", new PropertySlot(1.0, PropertyFlags.All));
+            o.DefineOwn("y", new PropertySlot(2.0, PropertyFlags.All));
+        }
+
+        Assert.Same(a.Shape, b.Shape);
+        Assert.Equal(["x", "y"], a.Shape!.Keys);
+        Assert.Same(a.Shape!.Parent, Shape.Root.Add("x"));
+
+        // Another order is another shape; changing a value keeps the shape.
+        var c = new JsObject(null);
+        c.DefineOwn("y", new PropertySlot(2.0, PropertyFlags.All));
+        c.DefineOwn("x", new PropertySlot(1.0, PropertyFlags.All));
+        Assert.NotSame(a.Shape, c.Shape);
+        var shape = a.Shape;
+        a.DefineOwn("x", new PropertySlot(5.0, PropertyFlags.All));
+        Assert.Same(shape, a.Shape);
+    }
+
+    [Fact]
+    public void TheShapesOfObjectLiteralsAreSharedAcrossObjects()
+    {
+        Run("""
+            var points = [];
+            for (var i = 0; i < 3; i++) { points.push({ x: i, y: i }); }
+            globalThis.points = points;
+            """);
+        var realm = (Realm)_realm;
+        var points = (JsArray)Operations.Get(realm.GlobalObject, "points");
+        var shapes = points.Items.Cast<JsObject>().Select(p => p.Shape).Distinct().ToList();
+        Assert.Single(shapes);
+        Assert.NotNull(shapes[0]);
+    }
+
+    [Fact]
+    public void InlineCachesFollowPrototypeChangesAndDeletes()
+    {
+        var output = Run("""
+            function read(o) { return o.m; }
+            function write(o, v) { o.m = v; }
+            var A = { m: 'A' }, B = { m: 'B' };
+            var o = Object.create(A);
+            var r = [];
+            for (var i = 0; i < 3; i++) { r.push(read(o)); }
+            Object.setPrototypeOf(o, B);
+            r.push(read(o));
+            var C = Object.create(A), d = Object.create(C);
+            r.push(read(d));
+            C.m = 'C';
+            r.push(read(d));
+            delete C.m;
+            r.push(read(d));
+            var own = Object.create(A);
+            write(own, 'own');
+            r.push(read(own));
+            delete own.m;
+            r.push(read(own));
+            delete A.m;
+            r.push(read(own));
+            console.log(r.join());
+
+            // A write site that added the property stops adding once the prototype gets a setter or a read-only property.
+            function init(x) { x.v = 1; return x; }
+            init({}); init({});
+            var seen = [];
+            Object.defineProperty(Object.prototype, 'v', { set: function (value) { seen.push(value); }, configurable: true });
+            var plain = init({});
+            console.log(seen.join() + ' ' + Object.keys(plain).length);
+            delete Object.prototype.v;
+            init({});
+            Object.defineProperty(Object.prototype, 'v', { value: 0, writable: false, configurable: true });
+            var frozen = init({});
+            console.log(Object.keys(frozen).length + ' ' + frozen.v);
+            delete Object.prototype.v;
+
+            // An own-property site stops writing once the property became read-only or an accessor.
+            var target = { w: 1 };
+            for (var j = 0; j < 3; j++) { target.w = j; }
+            Object.defineProperty(target, 'w', { writable: false });
+            target.w = 99;
+            Object.defineProperty(target, 'w', { get: function () { return 'getter'; } });
+            console.log(target.w);
+
+            // Polymorphic and megamorphic sites read the right property.
+            var many = [];
+            for (var k = 0; k < 12; k++) { var p = {}; p['k' + k] = k; p.v = k; many.push(p); }
+            var sum = 0;
+            for (var n = 0; n < many.length; n++) { sum += many[n].v; }
+            console.log(sum);
+            """);
+        Assert.Equal("A,A,A,B,A,C,A,own,A,\n1 0\n0 0\ngetter\n66", output);
+    }
+
+    [Fact]
+    public void AnObjectGoesToDictionaryModeAfterManyPropertiesOrADelete()
+    {
+        var big = new JsObject(null);
+        for (var i = 0; i < Shape.MaxProperties; i++)
+        {
+            big.DefineOwn("p" + i, new PropertySlot((double)i, PropertyFlags.All));
+        }
+
+        Assert.NotNull(big.Shape);
+        big.DefineOwn("last", new PropertySlot(0.0, PropertyFlags.All));
+        Assert.Null(big.Shape);
+        Assert.Equal(Shape.MaxProperties + 1, big.NamedCount);
+        Assert.Equal(7.0, big.GetOwn("p7")!.Value);
+        Assert.Equal("p0", big.OwnKeys().First());
+        Assert.Equal("last", big.OwnKeys().Last());
+
+        // Deleting the last key goes back to the parent shape; any other key means dictionary mode.
+        var small = new JsObject(null);
+        small.DefineOwn("a", new PropertySlot(1.0, PropertyFlags.All));
+        small.DefineOwn("b", new PropertySlot(2.0, PropertyFlags.All));
+        Assert.True(small.DeleteOwn("b"));
+        Assert.Same(Shape.Root.Add("a"), small.Shape);
+        small.DefineOwn("b", new PropertySlot(2.0, PropertyFlags.All));
+        small.DefineOwn("c", new PropertySlot(3.0, PropertyFlags.All));
+        Assert.True(small.DeleteOwn("a"));
+        Assert.Null(small.Shape);
+        Assert.Equal(["b", "c"], small.OwnKeys());
+
+        var output = Run("""
+            var map = {};
+            for (var i = 0; i < 200; i++) { map['key' + i] = i; }
+            delete map.key5;
+            var total = 0;
+            for (var k in map) { total += map[k]; }
+            console.log(Object.keys(map).length + ' ' + total + ' ' + map.key199 + ' ' + Object.keys(map)[5]);
+            """);
+        Assert.Equal("199 19895 199 key6", output);
+    }
+
+    [Fact]
+    public void ArithmeticTreesKeepTheOperatorsSemantics()
+    {
+        var output = Run("""
+            var log = [];
+            function v(name, value) { return { valueOf: function () { log.push(name); return value; } }; }
+            var r = [];
+            r.push(1 / (0 * -1));
+            r.push(1 + 2 + '3');
+            r.push('1' + 2 + 3);
+            r.push((5 % 3) * 2 - 1 / 4);
+            r.push(v('a', 1) + v('b', 2) * v('c', 3));
+            r.push(log.join(''));
+            r.push(0.1 + 0.2);
+            r.push(10n + 5n * 2n);
+            try { r.push(1n + 2 * 3); } catch (e) { r.push(e.constructor.name); }
+            var big = 32767; big = big + 1;
+            r.push(big, -1 + 1, 1 / (-1 * 0 + -0));
+            console.log(r.join());
+            """);
+        Assert.Equal("-Infinity,33,123,3.75,7,bca,0.30000000000000004,20,TypeError,32768,0,-Infinity", output);
+    }
+
+    [Fact]
+    public void RopesAreFlattenedForEveryRead()
+    {
+        var output = Run("""
+            function build(n) {
+              var s = '';
+              for (var i = 0; i < n; i++) { s += 'ab'; }
+              return s;
+            }
+            function check() {
+              var s = 'x';
+              for (var i = 0; i < 500; i++) { s += i % 10; }
+              var copy = s;
+              s += 'tail';
+              let t = '';
+              for (let j = 0; j < 300; j++) { t += 'cd'; }
+              var read = function () { return s.length; };
+              return [
+                s.length, copy.length, s.charAt(0), s.charAt(10), s.charCodeAt(1), s.slice(-4), read(),
+                s === copy + 'tail', copy < s, s > copy, typeof s, t.length, t.indexOf('dc'), t === 'cd'.repeat(300),
+                build(1000) === 'ab'.repeat(1000), JSON.stringify(build(200)).length, [s].join().length,
+              ].join();
+            }
+            console.log(check());
+            function args(a) { a += 'z'.repeat(300); a += '!'; return arguments[0].length; }
+            console.log(args('y'));
+            function viaObject() { var s = ''; for (var i = 0; i < 300; i++) { s += { toString: function () { return 'o'; } }; } return s.length; }
+            console.log(viaObject());
+            """);
+        Assert.Equal("505,501,x,9,48,tail,505,true,true,true,string,600,1,true,true,402,505\n302\n300", output);
+    }
+}
