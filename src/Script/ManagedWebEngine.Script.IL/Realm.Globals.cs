@@ -61,6 +61,7 @@ internal sealed partial class Realm
         SetUpErrors();
         SetUpSymbol();
         SetUpIterators();
+        SetUpRegExp();
         SetUpAggregateError();
         SetUpPromise();
         SetUpBigInt();

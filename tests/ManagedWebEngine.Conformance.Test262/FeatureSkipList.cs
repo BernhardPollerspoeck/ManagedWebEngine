@@ -40,18 +40,18 @@ internal static class FeatureSkipList
     /// The own engine's list (Script.IL, #1391): what no runner of the contract can give, as for Jint, and the language
     /// and library the walking skeleton does not have yet; later tickets of the epic take entries off (#1406: Symbol, the
     /// well-known symbols the language core uses, destructuring, spread, rest, for-of and Object.groupBy; #1411: Promise and
-    /// async functions; #1413: the keyed collections, ArrayBuffer, typed arrays, DataView and BigInt; #1415: Proxy and Reflect).
+    /// async functions; #1413: the keyed collections, ArrayBuffer, typed arrays, DataView and BigInt; #1415: Proxy and Reflect; #1412: the regexp-*
+    /// features, String.prototype.matchAll and the well-known symbols of the RegExp protocol).
     /// </summary>
     public static IReadOnlyDictionary<string, string> OwnEngine { get; } = new Dictionary<string, string>(
         Features.Where(feature => !feature.Value.StartsWith("Jint", StringComparison.Ordinal))
             .Concat(new[]
             {
                 "generators", "async-iteration", "Symbol.asyncIterator", "Symbol.species", "Symbol.unscopables",
-                "Symbol.isConcatSpreadable", "Symbol.match", "Symbol.matchAll", "Symbol.replace", "Symbol.search", "Symbol.split",
+                "Symbol.isConcatSpreadable",
                 "SharedArrayBuffer", "Atomics",
                 "tail-call-optimization",
-                "regexp-dotall", "regexp-lookbehind", "regexp-named-groups", "regexp-unicode-property-escapes", "regexp-match-indices",
-                "regexp-modifiers", "regexp-duplicate-named-groups", "regexp-v-flag", "RegExp.escape", "String.prototype.matchAll",
+                "RegExp.escape",
                 "json-superset", "json-parse-with-source", "Temporal", "dynamic-import", "import.meta", "top-level-await",
                 "iterator-helpers", "Math.sumPrecise", "uint8array-base64", "Array.fromAsync",
                 "explicit-resource-management", "decorators", "iterator-sequencing",

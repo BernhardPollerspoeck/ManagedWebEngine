@@ -910,7 +910,7 @@ internal sealed partial class Compiler
                     LiteralKind.String => E.Constant(literal.Value, typeof(object)),
                     LiteralKind.Boolean => E.Constant(literal.Value, typeof(object)),
                     LiteralKind.Null => E.Constant(null, typeof(object)),
-                    LiteralKind.RegExp => throw new NotSupportedSyntaxException("A regular expression"),
+                    LiteralKind.RegExp => E.Call(Op(nameof(Operations.RegExpLiteral)), E.Constant(literal.Regex!.Pattern), E.Constant(literal.Regex.Flags)),
                     _ => BigIntLiteral(literal),
                 };
             case Identifier { Name: "undefined" } when !NeedsDynamic("undefined") && Resolve("undefined") is null:

@@ -169,7 +169,8 @@ var section = parserMode ? ParserSection() : intl402 ? Intl402Section() : ownEng
     .Append("Per test: `test262/results.tsv`, per directory: `test262/per-dir.md`.\n\n")
     .Append(table);
 
-File.WriteAllText(Path.Combine(resultsFolder, "results.tsv"), results.ToString());
+// A note may quote a pattern with a lone surrogate (RegExp, #1412): written as U+FFFD, the file stays UTF-8.
+File.WriteAllText(Path.Combine(resultsFolder, "results.tsv"), WellFormed(results.ToString()));
 File.WriteAllText(Path.Combine(resultsFolder, "per-dir.md"), table.ToString());
 File.WriteAllText(Path.Combine(resultsFolder, "report-section.md"), section.ToString());
 Console.WriteLine($"test262{(parserMode ? " syntax (own parser)" : intl402 ? " intl402" + (ownEngine ? " (own engine)" : string.Empty) : ownEngine ? " (own engine)" : string.Empty)}: {passed} of {run} passed, skipped {skipFeature} feature, {skipAgent} Atomics/agent, {minutes} min");
@@ -211,3 +212,21 @@ StringBuilder Intl402Section() => new StringBuilder()
     .Append(CultureInfo.InvariantCulture, $"Run time: {minutes} min on {Environment.ProcessorCount} threads. ")
     .Append("Per test: `test262-intl402/results.tsv`, per directory: `test262-intl402/per-dir.md`.\n\n")
     .Append(table);
+
+static string WellFormed(string text)
+{
+    var chars = text.ToCharArray();
+    for (var i = 0; i < chars.Length; i++)
+    {
+        if (char.IsHighSurrogate(chars[i]) && i + 1 < chars.Length && char.IsLowSurrogate(chars[i + 1]))
+        {
+            i++;
+        }
+        else if (char.IsSurrogate(chars[i]))
+        {
+            chars[i] = '\uFFFD';
+        }
+    }
+
+    return new string(chars);
+}
