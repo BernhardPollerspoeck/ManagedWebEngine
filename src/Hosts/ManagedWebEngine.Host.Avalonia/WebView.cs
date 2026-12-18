@@ -7,6 +7,7 @@ using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using ManagedWebEngine.UrlCheck;
 
 namespace ManagedWebEngine.Host.Avalonia;
@@ -104,6 +105,12 @@ public sealed class WebView : Control
         LogicalChildren.Add(root);
 
         _surface.SizeChanged += (_, _) => ReportViewport();
+        // Files and text dragged from the operating system onto the page (#1424).
+        DragDrop.SetAllowDrop(_surface, true);
+        _surface.AddHandler(DragDrop.DragEnterEvent, (_, e) => OnSystemDrag(ExternalDragAction.Enter, e));
+        _surface.AddHandler(DragDrop.DragOverEvent, (_, e) => OnSystemDrag(ExternalDragAction.Over, e));
+        _surface.AddHandler(DragDrop.DragLeaveEvent, (_, e) => OnSystemDrag(ExternalDragAction.Leave, e));
+        _surface.AddHandler(DragDrop.DropEvent, (_, e) => OnSystemDrag(ExternalDragAction.Drop, e));
         _scrollBar.Scroll += (_, e) => Core.ScrollTo(e.NewValue);
 
         // The core's events, forwarded with the view as sender; its state goes into the view's properties and controls.
@@ -623,6 +630,26 @@ public sealed class WebView : Control
     /// The engine owns no clipboard: the copied selection goes on the clipboard of the view's window, as text and, when there
     /// is some, as HTML in the platform's format (#1423).
     /// </summary>
+    // A drag from the operating system: its local files and text go to the page, the effect the page answered last goes back.
+    private void OnSystemDrag(ExternalDragAction action, DragEventArgs e)
+    {
+        var paths = e.DataTransfer.TryGetFiles()?.Select(item => item.TryGetLocalPath()).OfType<string>().ToList() ?? [];
+        var text = e.DataTransfer.TryGetText();
+        var point = e.GetPosition(_surface);
+        e.DragEffects = (DragDropEffects)DragFromSystem(action, point, paths, (DragEffects)e.DragEffects, text, e.KeyModifiers);
+        e.Handled = true;
+    }
+
+    /// <summary>A drag from the operating system at <paramref name="point"/> of the page surface (#1424): the effect to show.</summary>
+    internal DragEffects DragFromSystem(ExternalDragAction action, Point point, IReadOnlyList<string> paths, DragEffects allowed, string? text,
+        KeyModifiers keys = KeyModifiers.None)
+    {
+        var modifiers = (keys.HasFlag(KeyModifiers.Shift) ? Modifiers.Shift : Modifiers.None)
+            | (keys.HasFlag(KeyModifiers.Control) ? Modifiers.Control : Modifiers.None)
+            | (keys.HasFlag(KeyModifiers.Alt) ? Modifiers.Alt : Modifiers.None);
+        return Core.DragFromSystem(action, point.X, point.Y, paths, allowed, text, modifiers);
+    }
+
     private async Task CopyToClipboardAsync(string text, string html)
     {
         try

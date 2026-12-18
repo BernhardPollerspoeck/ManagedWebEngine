@@ -540,7 +540,8 @@ internal sealed partial class Page
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         foreach (var file in drag.Files ?? [])
         {
-            data.AddFile(new SelectedFile(file.Name, file.Type, now, file.Data));
+            // The host passes no type for files from disk: the type a file input would give them.
+            data.AddFile(new SelectedFile(file.Name, file.Type.Length > 0 ? file.Type : FileMimeType(file.Name), now, file.Data));
         }
 
         data.EffectAllowed = drag.Allowed switch
