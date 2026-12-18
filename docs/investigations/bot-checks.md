@@ -5,6 +5,15 @@ run ends with its prioritised follow-ups.
 
 The newest run is the re-run of 2026-12-17 (#1405) directly below; the first run of 2026-12-16 (#1389) follows it as "before".
 
+**Why Chromium appears in this report.** Chromium is not part of ManagedWebEngine, and the engine does not use it. It is only
+the yardstick of the measurement: the real-site tool (`tests/ManagedWebEngine.RealSites`) loads every page a second time in
+Playwright's Chromium, a common browser, on the same machine, in the same network and at the same time. That separates the two
+possible answers to "why does this check fail in ManagedWebEngine?": if a site also refuses Chromium, the site or the
+environment is the reason (for example a headless browser in a data centre); if it lets Chromium through and not the engine,
+the reason is in the engine, and the side-by-side screenshots and errors show where. The "Chromium" columns are therefore the
+expected result, not a second product under test. Chromium is used only by this test tool, which runs locally and in the
+nightly workflow; it is in no package and no host of the engine.
+
 ## Re-run of 2026-12-17 after `<noscript>` and iframes in shadow trees (#1405)
 
 Follow-ups 4 and 5 of the first run below: the same list after #1400 (`<noscript>` is raw text with scripting on) and #1401
