@@ -211,4 +211,19 @@ public sealed class ObjectModelTests
             """);
         Assert.Equal("505,501,x,9,48,tail,505,true,true,true,string,600,1,true,true,402,505\n302\n300", output);
     }
+
+    [Fact]
+    public void ArithmeticTreesAndAppendsResumeAcrossAwaitAndYield()
+    {
+        Run("""
+            async function f(x) { var s = ''; for (var i = 0; i < 300; i++) { s += await ('a' + i % 10); } return (await x) * 2 + (await 3) - 1 + s.length; }
+            f(5).then(function (v) { console.log('async ' + v); });
+            function* g() { var t = ''; for (let i = 0; i < 300; i++) { t += yield i; } return 1 + (yield 'x') * (yield 'y') + t.length; }
+            var it = g(), n = it.next();
+            while (!n.done) { n = it.next(typeof n.value === 'number' ? 'b' : 4); }
+            console.log('generator ' + n.value);
+            """);
+        _host.RunEventLoop(_realm);
+        Assert.Equal("generator 317\nasync 612", string.Join("\n", _host.Lines));
+    }
 }
