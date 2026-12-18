@@ -400,7 +400,16 @@ internal static class Operations
             throw TypeError($"Cannot set properties of {ToString(target)} (setting '{ToDisplay(key)}')");
         }
 
-        return Set(target, ToPropertyKey(key), value, strict);
+        var propertyKey = ToPropertyKey(key);
+
+        // A new property by a computed key (o[k] = v): the object is used as a hash map, so it goes to dictionary mode
+        // instead of making a shape per key (#1419).
+        if (target is JsObject { Shape.Cacheable: true } map && propertyKey is string name && map.GetOwn(name) is null)
+        {
+            map.ToDictionary();
+        }
+
+        return Set(target, propertyKey, value, strict);
     }
 
     public static object Set(object target, object key, object value, bool strict)

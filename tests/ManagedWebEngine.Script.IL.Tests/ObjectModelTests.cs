@@ -230,31 +230,44 @@ public sealed class ObjectModelTests
     [Fact]
     public void ObjectsUsedAsHashMapsKeepTheShapeTreeBounded()
     {
-        // A parent shape of this test's own, so other tests' shapes do not count.
-        var parentKey = "hash-map-parent-" + Guid.NewGuid();
-        var objects = new List<JsObject>();
-        for (var i = 0; i < Shape.MaxTransitions + 50; i++)
-        {
-            var o = new JsObject(null);
-            o.DefineOwn(parentKey, new PropertySlot(0.0, PropertyFlags.All));
-            o.DefineOwn("k" + i, new PropertySlot((double)i, PropertyFlags.All));
-            objects.Add(o);
-        }
-
-        var parent = Shape.Root.Add(parentKey)!;
-        Assert.Equal(Shape.MaxTransitions, parent.TransitionCount);
-        Assert.All(objects.Take(Shape.MaxTransitions), o => Assert.NotNull(o.Shape));
-        Assert.All(objects.Skip(Shape.MaxTransitions), o => Assert.Null(o.Shape));
-        Assert.Equal(300.0, objects[300].GetOwn("k300")!.Value);
-
-        // Many small maps with ever new keys: the root's transitions stay bounded, dead ones are pruned.
+        // A new property by a computed key means dictionary mode: no shape per key.
         var output = Run("""
             var last;
             for (var i = 0; i < 20000; i++) { var m = {}; m['id' + i] = i; last = m; }
-            console.log(last.id19999);
+            var fixed = {}; fixed['name'] = 1; fixed.other = 2;
+            var updated = { a: 1 }; var key = 'a'; updated[key] = 2;
+            globalThis.maps = [last, fixed, updated];
+            console.log(last.id19999 + ' ' + fixed.name + ' ' + updated.a);
             """);
-        Assert.Equal("19999", output);
-        Assert.True(Shape.Root.TransitionCount <= Shape.MaxTransitions, $"{Shape.Root.TransitionCount} root transitions");
+        Assert.Equal("19999 1 2", output);
+        var maps = (JsArray)Operations.Get(((Realm)_realm).GlobalObject, "maps");
+        Assert.Null(((JsObject)maps.Items[0]).Shape);
+        Assert.NotNull(((JsObject)maps.Items[1]).Shape);
+        Assert.NotNull(((JsObject)maps.Items[2]).Shape);
+
+        // Shapes made through ever new keys and no longer used are collected, and their transitions pruned.
+        var parentKey = "hash-map-parent-" + Guid.NewGuid();
+        var parent = Shape.Root.Add(parentKey);
+        for (var batch = 0; batch < 20; batch++)
+        {
+            MakeDeadObjects(parentKey, batch);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+
+        Assert.Same(parent, Shape.Root.Add(parentKey));
+        Assert.True(parent.TransitionCount < 3000, $"{parent.TransitionCount} transitions after 20000 keys");
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static void MakeDeadObjects(string parentKey, int batch)
+    {
+        for (var i = 0; i < 1000; i++)
+        {
+            var o = new JsObject(null);
+            o.DefineOwn(parentKey, new PropertySlot(0.0, PropertyFlags.All));
+            o.DefineOwn("k" + batch + "-" + i, new PropertySlot((double)i, PropertyFlags.All));
+        }
     }
 
     [Fact]
