@@ -112,6 +112,10 @@ internal sealed partial class Compiler
     private static readonly FieldInfo SlotsField = typeof(Env).GetField(nameof(Env.Slots))!;
     private static readonly FieldInfo ParentField = typeof(Env).GetField(nameof(Env.Parent))!;
 
+    private static readonly MethodInfo CacheGet = typeof(PropertyCache).GetMethod(nameof(PropertyCache.Get))!;
+    private static readonly MethodInfo CacheSet = typeof(PropertyCache).GetMethod(nameof(PropertyCache.Set))!;
+    private static readonly MethodInfo CacheCall = typeof(PropertyCache).GetMethod(nameof(PropertyCache.Call))!;
+
     private static E Box(E value) => value.Type == typeof(object) ? value : E.Convert(value, typeof(object));
 
     // ----- Entry points -----
@@ -1042,7 +1046,7 @@ internal sealed partial class Compiler
     private E GetMember(E target, MemberExpression member) => member.Property is PrivateIdentifier name
         ? E.Call(Cr(nameof(ClassRuntime.PrivateGet)), target, PrivateRef(name))
         : !member.Computed && member.Property is Identifier id
-            ? E.Call(Op(nameof(Operations.Get)), target, E.Constant(id.Name))
+            ? E.Call(E.Constant(new PropertyCache(id.Name)), CacheGet, target)
             : E.Call(Op(nameof(Operations.GetIndexed)), target, Key(member));
 
     private E Call(CallExpression call)
@@ -1070,7 +1074,9 @@ internal sealed partial class Compiler
                         E.Constant(Describe(member))));
             }
 
-            return E.Call(Op(nameof(Operations.CallMember)), Expr(member.Object), Key(member), Arguments(call.Arguments), E.Constant(Describe(member)));
+            return !member.Computed && member.Property is Identifier method
+                ? E.Call(E.Constant(new PropertyCache(method.Name)), CacheCall, Expr(member.Object), Arguments(call.Arguments), E.Constant(Describe(member)))
+                : E.Call(Op(nameof(Operations.CallMember)), Expr(member.Object), Key(member), Arguments(call.Arguments), E.Constant(Describe(member)));
         }
 
         if (call.Callee is Identifier { Name: "eval" })

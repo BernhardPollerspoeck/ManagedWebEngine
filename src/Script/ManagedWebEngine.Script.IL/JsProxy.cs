@@ -398,6 +398,8 @@ internal sealed class ProxyCore(JsObject target, JsObject handler)
 /// <summary>A proxy whose target is not callable.</summary>
 internal sealed class JsProxy : JsObject
 {
+    protected override bool IsExoticStorage => true;
+
     public JsProxy(ProxyCore core) : base(null)
     {
         Core = core;
@@ -444,6 +446,8 @@ internal sealed class JsProxy : JsObject
 /// <summary>A proxy whose target is callable: it has [[Call]], and [[Construct]] when the target has it.</summary>
 internal sealed class JsCallableProxy : JsFunction
 {
+    protected override bool IsExoticStorage => true;
+
     private readonly bool _isConstructor;
 
     public JsCallableProxy(ProxyCore core, JsFunction target) : base(null)

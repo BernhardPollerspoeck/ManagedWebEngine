@@ -110,7 +110,7 @@ internal sealed partial class Realm
         Method(p, "push", 1, (t, a) =>
         {
             var o = ToObject(t);
-            if (o is JsArray array && array.LengthWritable && array.Extensible && array.Properties.Count == 0)
+            if (o is JsArray array && array.LengthWritable && array.Extensible && array.NamedCount == 0)
             {
                 array.Items.AddRange(a);
                 return (double)array.Items.Count;
@@ -157,7 +157,7 @@ internal sealed partial class Realm
             }
 
             var first = Get(o, "0");
-            if (o is JsArray array && array.LengthWritable && array.Properties.Count == 0 && array.Items.All(i => i is not Hole) && ArrayChainPlain(array))
+            if (o is JsArray array && array.LengthWritable && array.NamedCount == 0 && array.Items.All(i => i is not Hole) && ArrayChainPlain(array))
             {
                 array.Items.RemoveAt(0);
                 return first;
@@ -184,7 +184,7 @@ internal sealed partial class Realm
                     throw TypeError("Unshift would exceed the maximum array length");
                 }
 
-                if (o is JsArray array && array.LengthWritable && array.Extensible && array.Properties.Count == 0 && array.Items.All(i => i is not Hole) && ArrayChainPlain(array))
+                if (o is JsArray array && array.LengthWritable && array.Extensible && array.NamedCount == 0 && array.Items.All(i => i is not Hole) && ArrayChainPlain(array))
                 {
                     array.Items.InsertRange(0, a);
                     return (double)array.Items.Count;

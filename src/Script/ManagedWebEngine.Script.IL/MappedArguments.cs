@@ -9,6 +9,8 @@ namespace ManagedWebEngine.Script.IL;
 /// </summary>
 internal sealed class MappedArguments(JsObject prototype, Env env, int[] slots) : JsObject(prototype)
 {
+    protected override bool IsExoticStorage => true;
+
     private bool Mapped(string key, out int slot)
     {
         slot = -1;

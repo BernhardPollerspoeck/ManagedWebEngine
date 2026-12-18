@@ -210,6 +210,8 @@ internal sealed class ModuleRecord(Realm realm, string url)
 /// <summary>A module namespace exotic object (10.4.6): the module's exports, sorted, read live; null prototype, not extensible.</summary>
 internal sealed class ModuleNamespace : JsObject
 {
+    protected override bool IsExoticStorage => true;
+
     private readonly ModuleRecord _module;
     private readonly List<string> _exports;
     private readonly HashSet<string> _set;

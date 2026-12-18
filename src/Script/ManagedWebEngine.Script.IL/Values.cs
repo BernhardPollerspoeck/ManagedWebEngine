@@ -189,16 +189,179 @@ internal sealed class PropertyDescriptor
 }
 
 /// <summary>
-/// An object in dictionary mode: own properties in insertion order (integer keys are not reordered in the skeleton),
-/// the prototype and the extensible flag. Shapes and inline caches replace the dictionary in a later ticket.
+/// A hidden class (#1419): the string keys of an object's named properties in creation order, each with its index in the
+/// object's slot array. Objects that get the same keys in the same order share their shapes: adding a key follows a
+/// transition cached on the parent shape. A shape holds no attributes (they stay in the <see cref="PropertySlot"/>) and no
+/// prototype (the inline caches check it apart). Shapes are shared by every realm and thread, so transitions are locked.
 /// </summary>
-internal class JsObject(JsObject? prototype)
+internal sealed class Shape
 {
-    public readonly OrderedDictionary<string, PropertySlot> Properties = new(StringComparer.Ordinal);
+    /// <summary>More named properties than this and an object goes to dictionary mode.</summary>
+    public const int MaxProperties = 64;
+
+    /// <summary>The empty shape of ordinary objects: its descendants are cacheable by the inline caches.</summary>
+    public static readonly Shape Root = new(null, null, true);
+
+    /// <summary>The empty shape of exotic objects (own properties besides the slots): never cached by an inline cache.</summary>
+    public static readonly Shape ExoticRoot = new(null, null, false);
+
+    /// <summary>
+    /// Raised on every structural change of an object that is some object's prototype (a key added or deleted, its
+    /// prototype changed, dictionary mode): the inline cache entries of prototype hits hold the epoch they were made in.
+    /// </summary>
+    public static int Epoch;
+
+    private Dictionary<string, Shape>? _transitions;
+    private string[]? _keys;
+    private Dictionary<string, int>? _table;
+
+    private Shape(Shape? parent, string? key, bool cacheable)
+    {
+        Parent = parent;
+        Key = key;
+        Count = parent is null ? 0 : parent.Count + 1;
+        Cacheable = cacheable;
+    }
+
+    public Shape? Parent { get; }
+
+    /// <summary>The key this shape added to its parent (its index is <see cref="Count"/> - 1).</summary>
+    public string? Key { get; }
+
+    public int Count { get; }
+
+    public bool Cacheable { get; }
+
+    /// <summary>The keys in creation order.</summary>
+    public string[] Keys
+    {
+        get
+        {
+            if (_keys is { } keys)
+            {
+                return keys;
+            }
+
+            keys = new string[Count];
+            for (var s = this; s.Key is not null; s = s.Parent!)
+            {
+                keys[s.Count - 1] = s.Key;
+            }
+
+            return _keys = keys;
+        }
+    }
+
+    /// <summary>The slot index of a key, or -1.</summary>
+    public int IndexOf(string key)
+    {
+        if (Count <= 8)
+        {
+            for (var s = this; s.Key is not null; s = s.Parent!)
+            {
+                if (ReferenceEquals(s.Key, key) || string.Equals(s.Key, key, StringComparison.Ordinal))
+                {
+                    return s.Count - 1;
+                }
+            }
+
+            return -1;
+        }
+
+        var table = _table;
+        if (table is null)
+        {
+            var keys = Keys;
+            table = new Dictionary<string, int>(keys.Length, StringComparer.Ordinal);
+            for (var i = 0; i < keys.Length; i++)
+            {
+                table[keys[i]] = i;
+            }
+
+            _table = table;
+        }
+
+        return table.TryGetValue(key, out var index) ? index : -1;
+    }
+
+    /// <summary>The shape with one more key: the cached transition, made on first use.</summary>
+    public Shape Add(string key)
+    {
+        lock (this)
+        {
+            _transitions ??= new Dictionary<string, Shape>(StringComparer.Ordinal);
+            if (!_transitions.TryGetValue(key, out var next))
+            {
+                next = new Shape(this, key, Cacheable);
+                _transitions[key] = next;
+            }
+
+            return next;
+        }
+    }
+
+    /// <summary>Invalidates the inline cache entries of prototype hits.</summary>
+    public static void Invalidate() => Interlocked.Increment(ref Epoch);
+}
+
+/// <summary>
+/// An ordinary object: its named properties in a slot array described by a <see cref="Shape"/> (#1419), or in a dictionary
+/// once it has more than <see cref="Shape.MaxProperties"/> of them or lost one that was not its last (dictionary mode, which
+/// no inline cache hits); the symbol-keyed properties in a dictionary made on first use, the prototype and the extensible flag.
+/// </summary>
+internal class JsObject
+{
+    private Shape? _shape;
+    private PropertySlot[] _slots;
+    private OrderedDictionary<string, PropertySlot>? _dictionary;
+    private OrderedDictionary<JsSymbol, PropertySlot>? _symbols;
+    private JsObject? _prototype;
+
+    public JsObject(JsObject? prototype)
+    {
+        _shape = IsExoticStorage ? Shape.ExoticRoot : Shape.Root;
+        _slots = [];
+        Prototype = prototype;
+    }
+
+    /// <summary>The object's own properties are not only its slots (an override of GetOwn): its shapes are never cached.</summary>
+    protected virtual bool IsExoticStorage => false;
+
+    /// <summary>The shape, or null in dictionary mode.</summary>
+    public Shape? Shape => _shape;
+
+    /// <summary>The slot at an index of the shape (the inline caches' read).</summary>
+    public PropertySlot SlotAt(int index) => _slots[index];
+
+    /// <summary>The number of named (string-keyed) own properties in the storage.</summary>
+    public int NamedCount => _shape?.Count ?? _dictionary!.Count;
 
     /// <summary>The symbol-keyed own properties: after every string key in OrdinaryOwnPropertyKeys, in insertion order.</summary>
-    public readonly OrderedDictionary<JsSymbol, PropertySlot> SymbolProperties = new();
-    public JsObject? Prototype = prototype;
+    public OrderedDictionary<JsSymbol, PropertySlot> SymbolProperties => _symbols ??= new();
+
+    /// <summary>[[Prototype]]: setting it on an object that is itself a prototype invalidates the prototype hits of the inline caches.</summary>
+    public JsObject? Prototype
+    {
+        get => _prototype;
+        set
+        {
+            if (IsPrototype)
+            {
+                Shape.Invalidate();
+            }
+
+            if (value is not null)
+            {
+                value.IsPrototype = true;
+            }
+
+            _prototype = value;
+        }
+    }
+
+    /// <summary>The object is (or was) the prototype of some object: its structural changes raise <see cref="Shape.Epoch"/>.</summary>
+    public bool IsPrototype;
+
     public bool Extensible = true;
 
     public virtual string ClassName => "Object";
@@ -209,11 +372,132 @@ internal class JsObject(JsObject? prototype)
     /// <summary>[[PrivateElements]]: the private fields, methods and accessors of the classes that initialized this object.</summary>
     public Dictionary<PrivateName, PrivateElement>? PrivateElements;
 
-    public virtual PropertySlot? GetOwn(string key) => Properties.TryGetValue(key, out var slot) ? slot : null;
+    public virtual PropertySlot? GetOwn(string key) => GetStored(key);
+
+    /// <summary>The own property in the storage (slots or dictionary), without the exotic overrides.</summary>
+    protected PropertySlot? GetStored(string key)
+    {
+        if (_shape is { } shape)
+        {
+            var index = shape.IndexOf(key);
+            return index >= 0 ? _slots[index] : null;
+        }
+
+        return _dictionary!.TryGetValue(key, out var slot) ? slot : null;
+    }
+
+    /// <summary>The string keys of the storage in creation order.</summary>
+    protected IEnumerable<string> StoredKeys => _shape is { } shape ? shape.Keys : _dictionary!.Keys;
+
+    /// <summary>Puts a slot into the storage: in place for an existing key, else a shape transition (or the dictionary).</summary>
+    protected void Store(string key, PropertySlot slot)
+    {
+        if (_shape is not { } shape)
+        {
+            if (IsPrototype && (!_dictionary!.TryGetValue(key, out var old) || old.Flags != slot.Flags))
+            {
+                Shape.Invalidate();
+            }
+
+            _dictionary![key] = slot;
+            return;
+        }
+
+        var index = shape.IndexOf(key);
+        if (index >= 0)
+        {
+            // A prototype's property that changes its kind or attributes can change what a set through it does.
+            if (IsPrototype && _slots[index].Flags != slot.Flags)
+            {
+                Shape.Invalidate();
+            }
+
+            _slots[index] = slot;
+            return;
+        }
+
+        if (shape.Count >= Shape.MaxProperties)
+        {
+            ToDictionary();
+            _dictionary![key] = slot;
+            return;
+        }
+
+        AddSlot(shape.Add(key), slot);
+    }
+
+    /// <summary>Adds a slot for the key the transition to <paramref name="next"/> adds (the store of an inline cache's add entry).</summary>
+    public void AddSlot(Shape next, PropertySlot slot)
+    {
+        var count = next.Count;
+        if (_slots.Length < count)
+        {
+            Array.Resize(ref _slots, Math.Max(4, _slots.Length * 2));
+        }
+
+        _slots[count - 1] = slot;
+        _shape = next;
+        if (IsPrototype)
+        {
+            Shape.Invalidate();
+        }
+    }
+
+    /// <summary>Removes a key from the storage: the last key goes back to the parent shape, any other means dictionary mode.</summary>
+    protected void Unstore(string key)
+    {
+        if (IsPrototype)
+        {
+            Shape.Invalidate();
+        }
+
+        if (_shape is { } shape)
+        {
+            if (shape.Key is { } last && string.Equals(last, key, StringComparison.Ordinal))
+            {
+                _slots[shape.Count - 1] = null!;
+                _shape = shape.Parent;
+                return;
+            }
+
+            if (shape.IndexOf(key) < 0)
+            {
+                return;
+            }
+
+            ToDictionary();
+        }
+
+        _dictionary!.Remove(key);
+    }
+
+    /// <summary>Dictionary mode: the named properties move from the slots into a dictionary, for good.</summary>
+    public void ToDictionary()
+    {
+        if (_shape is not { } shape)
+        {
+            return;
+        }
+
+        var keys = shape.Keys;
+        var dictionary = new OrderedDictionary<string, PropertySlot>(Math.Max(keys.Length, 8), StringComparer.Ordinal);
+        for (var i = 0; i < keys.Length; i++)
+        {
+            dictionary.Add(keys[i], _slots[i]);
+        }
+
+        _dictionary = dictionary;
+        _slots = [];
+        _shape = null;
+        if (IsPrototype)
+        {
+            Shape.Invalidate();
+        }
+    }
 
     public virtual IEnumerable<string> OwnKeys()
     {
-        var keys = Properties.Keys.ToList();
+        var keys = StoredKeys.ToList();
         var indices = keys.Where(IsIndex).OrderBy(k => uint.Parse(k, System.Globalization.CultureInfo.InvariantCulture)).ToList();
         return indices.Concat(keys.Where(k => !IsIndex(k)));
     }
@@ -223,7 +507,7 @@ internal class JsObject(JsObject? prototype)
         && uint.TryParse(key, System.Globalization.CultureInfo.InvariantCulture, out var index) && index != uint.MaxValue;
 
     /// <summary>[[DefineOwnProperty]] of an ordinary object, without the validation (callers check).</summary>
-    public virtual void DefineOwn(string key, PropertySlot slot) => Properties[key] = slot;
+    public virtual void DefineOwn(string key, PropertySlot slot) => Store(key, slot);
 
     public virtual bool DeleteOwn(string key)
     {
@@ -237,7 +521,7 @@ internal class JsObject(JsObject? prototype)
             return false;
         }
 
-        Properties.Remove(key);
+        Unstore(key);
         return true;
     }
 
@@ -246,7 +530,7 @@ internal class JsObject(JsObject? prototype)
 
     /// <summary>The ordinary [[GetOwnProperty]], not virtual: the fast paths of Operations call it once they know the object is no proxy.</summary>
     public PropertySlot? OrdinaryGetOwnKey(object key) =>
-        key is JsSymbol symbol ? SymbolProperties.TryGetValue(symbol, out var slot) ? slot : null : GetOwn((string)key);
+        key is JsSymbol symbol ? _symbols is not null && _symbols.TryGetValue(symbol, out var slot) ? slot : null : GetOwn((string)key);
 
     /// <summary>Puts a slot in place without validation (callers check); a proxy turns it into [[DefineOwnProperty]].</summary>
     public virtual void DefineOwnKey(object key, PropertySlot slot)
@@ -268,7 +552,7 @@ internal class JsObject(JsObject? prototype)
             return DeleteOwn((string)key);
         }
 
-        if (!SymbolProperties.TryGetValue(symbol, out var slot))
+        if (_symbols is null || !_symbols.TryGetValue(symbol, out var slot))
         {
             return true;
         }
@@ -283,7 +567,7 @@ internal class JsObject(JsObject? prototype)
     }
 
     /// <summary>[[OwnPropertyKeys]]; ordinary: integer indices ascending, strings in creation order, then symbols in creation order.</summary>
-    public virtual List<object> OwnPropertyKeys() => [.. OwnKeys(), .. SymbolProperties.Keys];
+    public virtual List<object> OwnPropertyKeys() => _symbols is null ? [.. OwnKeys()] : [.. OwnKeys(), .. _symbols.Keys];
 
     // ----- The internal methods (ECMA-262 10.1): ordinary here, a proxy (JsProxy.cs) overrides them. Built-ins call these, never
     // the fields, where a proxy could be the object; the property access of compiled code keeps its fast path for ordinary objects
@@ -377,6 +661,8 @@ internal class JsObject(JsObject? prototype)
 /// <summary>An array: dense elements in a list; holes are <c>null</c> entries of <see cref="Hole"/>.</summary>
 internal sealed class JsArray(JsObject? prototype) : JsObject(prototype)
 {
+    protected override bool IsExoticStorage => true;
+
     public readonly List<object> Items = [];
     public bool LengthWritable = true;
 
@@ -389,7 +675,7 @@ internal sealed class JsArray(JsObject? prototype) : JsObject(prototype)
             return new PropertySlot((double)Items.Count, LengthWritable ? PropertyFlags.Writable : PropertyFlags.None);
         }
 
-        if (IsIndex(key) && !Properties.ContainsKey(key))
+        if (IsIndex(key) && GetStored(key) is null)
         {
             var index = uint.Parse(key, System.Globalization.CultureInfo.InvariantCulture);
             return index < Items.Count && Items[(int)index] is not Hole ? new PropertySlot(Items[(int)index], PropertyFlags.All) : null;
@@ -424,7 +710,7 @@ internal sealed class JsArray(JsObject? prototype) : JsObject(prototype)
         if (IsIndex(key))
         {
             var index = uint.Parse(key, System.Globalization.CultureInfo.InvariantCulture);
-            if (slot.Flags == PropertyFlags.All && index < Items.Count + 100_000 && !Properties.ContainsKey(key))
+            if (slot.Flags == PropertyFlags.All && index < Items.Count + 100_000 && GetStored(key) is null)
             {
                 while (Items.Count <= index)
                 {
@@ -456,7 +742,7 @@ internal sealed class JsArray(JsObject? prototype) : JsObject(prototype)
             return false;
         }
 
-        if (IsIndex(key) && !Properties.ContainsKey(key))
+        if (IsIndex(key) && GetStored(key) is null)
         {
             var index = uint.Parse(key, System.Globalization.CultureInfo.InvariantCulture);
             if (index < Items.Count)
@@ -495,6 +781,8 @@ internal sealed class JsArray(JsObject? prototype) : JsObject(prototype)
 /// </summary>
 internal sealed class JsStringObject : JsObject
 {
+    protected override bool IsExoticStorage => true;
+
     public JsStringObject(JsObject? prototype, string value) : base(prototype)
     {
         Internal = value;
@@ -548,6 +836,8 @@ internal sealed class JsStringObject : JsObject
 /// </summary>
 internal sealed class JsError : JsObject
 {
+    protected override bool IsExoticStorage => true;
+
     private static readonly object Pending = new();
 
     public JsError(JsObject? prototype) : base(prototype)
