@@ -318,6 +318,8 @@ internal sealed partial class Realm
                 throw new JsThrow(MakeError("RangeError", "Invalid string length"));
             }
 
+            // The builder and the string: two copies of the characters.
+            ChargeAllocation(4L * s.Length * (long)count);
             return new StringBuilder(s.Length * (int)count).Insert(0, s, (int)count).ToString();
         });
         Method(p, "normalize", 0, (t, a) =>
@@ -466,6 +468,7 @@ internal sealed partial class Realm
             throw new JsThrow(MakeError("RangeError", "Invalid string length"));
         }
 
+        ChargeAllocation(4L * (long)maxLength);
         var fillLength = (int)maxLength - s.Length;
         var builder = new StringBuilder(fillLength + filler.Length);
         while (builder.Length < fillLength)

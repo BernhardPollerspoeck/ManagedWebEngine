@@ -26,6 +26,7 @@ internal sealed partial class Realm
             throw RangeError("Array buffer allocation failed");
         }
 
+        ChargeAllocation((long)byteLength);
         return new JsArrayBuffer(prototype, (int)byteLength, maxByteLength);
     }
 
@@ -146,6 +147,7 @@ internal sealed partial class Realm
                 throw RangeError("Array buffer allocation failed");
             }
 
+            ChargeAllocation((long)newLength - buffer.Data.Length);
             buffer.Resize((int)newLength);
             return Undefined.Value;
         });
