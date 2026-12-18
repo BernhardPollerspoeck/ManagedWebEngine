@@ -120,9 +120,10 @@ internal sealed class Engine : IAsyncDisposable
                 _debugHosts[create.Page] = created.Debugging;
                 created.Windows = _windows;
                 // A frame page out of process (#1431): its requests are cached in the partition of the page that embeds it.
-                created.EmbedderTopLevelSite = create.TopLevelUrl is { } topLevelUrl && Url.TryParse(topLevelUrl, null, out var embedder) && embedder is not null
-                    ? PublicSuffixes.Site(embedder)
-                    : null;
+                // Its WebAuthn client data names the top-level origin (#1426).
+                var embedder = create.TopLevelUrl is { } topLevelUrl && Url.TryParse(topLevelUrl, null, out var parsed) ? parsed : null;
+                created.EmbedderTopLevelSite = embedder is not null ? PublicSuffixes.Site(embedder) : null;
+                created.EmbedderTopOrigin = embedder?.Origin.Serialize();
                 created.Window = _windows.Attach(created, create.Opener, create.OpenerRequest);
                 _dialogHosts[create.Page] = created.ScriptDialogs;
                 _networkLogs[create.Page] = created.Network;

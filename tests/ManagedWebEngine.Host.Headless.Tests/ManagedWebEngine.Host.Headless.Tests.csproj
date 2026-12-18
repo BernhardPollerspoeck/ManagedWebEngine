@@ -5,6 +5,9 @@
     <ProjectReference Include="..\..\src\Process\ManagedWebEngine.Sandbox.Windows\ManagedWebEngine.Sandbox.Windows.csproj" />
     <!-- The WebAssembly text format: the modules of the WebAssembly tests (WasmTests) are written as text. -->
     <ProjectReference Include="..\ManagedWebEngine.Wasm.Text\ManagedWebEngine.Wasm.Text.csproj" />
+    <!-- WebAuthn in a cross-site frame (#1426): the web view core's answer with the software authenticator. -->
+    <ProjectReference Include="..\..\src\Hosts\ManagedWebEngine.Host.Core\ManagedWebEngine.Host.Core.csproj" />
+    <ProjectReference Include="..\ManagedWebEngine.TestDoubles\ManagedWebEngine.TestDoubles.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- Kestrel: the Blazor tests serve the published template app (BlazorTests.cs). -->

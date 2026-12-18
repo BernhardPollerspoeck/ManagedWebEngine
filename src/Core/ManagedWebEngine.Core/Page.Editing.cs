@@ -91,14 +91,17 @@ internal sealed partial class Page
             return false;
         }
 
-        // A command that found nothing to change (Delete at the end of the last block) fires no input.
-        if (change() is not { } caret)
+        // A command that found nothing to change (Delete at the end of the last block) fires no input. Its DOM changes are
+        // one step of the document's undo history (#1422).
+        var step = new DomUndoStep(host, inputType, data);
+        if (step.Record(change) is not { } caret)
         {
             CaretMoved();
             return false;
         }
 
         CollapseIn(host, caret);
+        step.Commit();
         host.DispatchEvent(new InputEvent("input")
         {
             Bubbles = true, Composed = true, IsTrusted = true, View = view, Data = data, InputType = inputType, IsComposing = composing,
@@ -185,6 +188,11 @@ internal sealed partial class Page
         if (key.Modifiers.HasFlag(Modifiers.Alt) || key.Modifiers.HasFlag(Modifiers.Meta) || key.Key == "Tab")
         {
             return false;
+        }
+
+        if (control && HistoryKey(key, UndoStack.IfCreated(host.OwnerDocument!)))
+        {
+            return true;
         }
 
         var plain = ContentEditable.IsPlaintextOnly(host);
@@ -548,7 +556,10 @@ internal sealed partial class Page
 
             if (start != end)
             {
-                CollapseIn(host, DeleteSelection(host));
+                // The replaced selection belongs to the composition's undo step.
+                var step = new DomUndoStep(host, "insertCompositionText", null);
+                CollapseIn(host, step.Record(() => DeleteSelection(host)));
+                step.Commit();
             }
         }
 
@@ -631,6 +642,12 @@ internal sealed partial class Page
         }
 
         _editingComposition = null;
+        // The composition is one undo step; what is typed next starts a new one.
+        if (composition.Host.OwnerDocument is { } document)
+        {
+            UndoStack.IfCreated(document)?.Close();
+        }
+
         FireComposition(composition.Host, "compositionend", data);
         RefreshEditing(restartBlink: true);
     }
