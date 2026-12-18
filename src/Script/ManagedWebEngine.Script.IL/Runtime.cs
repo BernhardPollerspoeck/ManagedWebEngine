@@ -76,10 +76,40 @@ internal static partial class Runtime
     /// <summary>import(specifier, options) of a module (<paramref name="referrer"/>) or a script (null).</summary>
     public static object DynamicImport(object specifier, object options, ModuleRecord? referrer) => R.DynamicImport(specifier, options, referrer);
 
+    /// <summary>A variable's value as code reads it: a lazily concatenated string (#1419) flattened.</summary>
+    public static object Flat(object value) => value is JsRope rope ? rope.ToString() : value;
+
+    /// <summary>
+    /// <c>name += right</c> on a local variable whose value is not read (an expression statement): a long string result is a
+    /// <see cref="JsRope"/> that the next append extends in place; any other operands take the <c>+</c> operator.
+    /// </summary>
+    public static object Append(object old, object right)
+    {
+        if (old is JsRope rope)
+        {
+            return rope.Append(AppendText(right));
+        }
+
+        if (old is string text)
+        {
+            var tail = AppendText(right);
+            return text.Length + tail.Length >= JsRope.MinLength ? new JsRope(text, tail) : string.Concat(text, tail);
+        }
+
+        return Operations.Add(old, right);
+    }
+
+    private static string AppendText(object right) => right switch
+    {
+        string s => s,
+        double d => Operations.NumberToString(d),
+        _ => Operations.ToString(Operations.ToPrimitive(right)),
+    };
+
     public static object CheckInitialized(object value, string name) => value switch
     {
         Hole => throw Operations.ReferenceError($"Cannot access '{name}' before initialization"),
-        ImportBinding import => CheckInitialized(import.Env.Slots[import.Index], name),
+        ImportBinding import => Flat(CheckInitialized(import.Env.Slots[import.Index], name)),
         _ => value,
     };
 

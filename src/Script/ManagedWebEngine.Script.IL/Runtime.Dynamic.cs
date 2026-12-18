@@ -50,7 +50,7 @@ internal static partial class Runtime
         return e is null ? GetGlobal(name)
             : index == OnWithObject ? Operations.Get(e.With!, name)
             : index == InExtra ? e.Extra![name]
-            : CheckInitialized(e.Slots[index], name);
+            : Flat(CheckInitialized(e.Slots[index], name));
     }
 
     public static object LookupSet(Env? env, string name, object value, bool strict)

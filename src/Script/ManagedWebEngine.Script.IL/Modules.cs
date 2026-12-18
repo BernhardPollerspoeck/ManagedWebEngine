@@ -203,13 +203,15 @@ internal sealed class ModuleRecord(Realm realm, string url)
         }
 
         var module = binding.Module;
-        return Runtime.CheckInitialized(module.Env.Slots[module.Scope.Names[binding.BindingName].Index], name);
+        return Runtime.Flat(Runtime.CheckInitialized(module.Env.Slots[module.Scope.Names[binding.BindingName].Index], name));
     }
 }
 
 /// <summary>A module namespace exotic object (10.4.6): the module's exports, sorted, read live; null prototype, not extensible.</summary>
 internal sealed class ModuleNamespace : JsObject
 {
+    protected override bool IsExoticStorage => true;
+
     private readonly ModuleRecord _module;
     private readonly List<string> _exports;
     private readonly HashSet<string> _set;
