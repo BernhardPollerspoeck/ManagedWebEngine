@@ -7,7 +7,8 @@
 # Usage: tests/run-autotest.sh [--test262] [--wpt-all] [--wpt-testharness-all] [--speedometer] [--real-sites] [results-folder]
 #        (default results folder: artifacts/autotest)
 #   --test262              also runs the test262 suite against the script engine (long; the nightly workflow uses it), against
-#                          the own engine Script.IL (test262 (own engine), #1391), and its parse-only mode against the own
+#                          the own engine Script.IL (test262 (own engine), #1391) and its test/intl402 (test262 intl402 (own
+#                          engine), #1410), and its parse-only mode against the own
 #                          parser (test262 syntax, #1390).
 #   --wpt-all              runs every WPT reftest, the dom/events testharness.js pages (both against their baselines) and
 #                          Acid2, whatever changed (about 13 minutes on two cores; nightly, and a ticket that moves a WPT
@@ -285,6 +286,7 @@ phase_end
 test262_status=0
 test262_parser_status=0
 test262_il_status=0
+test262_intl402_status=0
 if [ "$run_test262" -eq 1 ]; then
   phase_begin "test262"
   dotnet run --project tests/ManagedWebEngine.Conformance.Test262 -c Release --no-build -- \
@@ -305,6 +307,13 @@ if [ "$run_test262" -eq 1 ]; then
     tests/data/test262 "$results/test262-il" tests/ManagedWebEngine.Conformance.Test262/baseline-il.txt \
     2>&1 | tee "$results/test262-il.log"
   test262_il_status=${PIPESTATUS[0]}
+  phase_end
+  # test/intl402 against the own engine's Intl on .NET globalization (#1410), an extra row with its own baseline.
+  phase_begin "test262 intl402 (own engine)"
+  dotnet run --project tests/ManagedWebEngine.Conformance.Test262 -c Release --no-build -- --engine il --intl402 \
+    tests/data/test262 "$results/test262-intl402" tests/ManagedWebEngine.Conformance.Test262/baseline-intl402.txt \
+    2>&1 | tee "$results/test262-intl402.log"
+  test262_intl402_status=${PIPESTATUS[0]}
   phase_end
 fi
 
@@ -667,6 +676,14 @@ report="$results/report.md"
       echo "## test262 (own engine)"
       echo
       echo "The test262 run against the own engine did not run (exit code $test262_il_status). See \`test262-il.log\`."
+    fi
+    echo
+    if [ "$test262_intl402_status" -eq 0 ] && [ -f "$results/test262-intl402/report-section.md" ]; then
+      cat "$results/test262-intl402/report-section.md"
+    else
+      echo "## test262 intl402 (own engine)"
+      echo
+      echo "The intl402 run against the own engine did not run (exit code $test262_intl402_status). See \`test262-intl402.log\`."
     fi
     echo
   fi

@@ -18,6 +18,9 @@ public sealed class SoftwareAuthenticator : IAuthenticator
     /// <summary>What <see cref="IsUserVerifyingPlatformAuthenticatorAvailableAsync"/> answers.</summary>
     public bool UserVerifyingPlatform { get; init; } = true;
 
+    /// <summary>Whether it lists its passkeys without asking (#1427, as the Windows platform does); off, as a security key.</summary>
+    public bool ListsCredentials { get; init; }
+
     /// <summary>Set: every operation waits for it (or its cancellation) before it answers.</summary>
     public TaskCompletionSource? Hold { get; set; }
 
@@ -50,7 +53,10 @@ public sealed class SoftwareAuthenticator : IAuthenticator
         var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var id = RandomNumberGenerator.GetBytes(16);
         var resident = request.Selection.ResidentKey != ResidentKeyRequirement.Discouraged;
-        var credential = new Credential(id, request.Rp.Id, request.User.Id, key, resident);
+        var credential = new Credential(id, request.Rp.Id, request.User.Id, key, resident)
+        {
+            UserName = request.User.Name, UserDisplayName = request.User.DisplayName,
+        };
         _credentials.Add(credential);
         var point = key.ExportParameters(false).Q;
         var cose = Cbor.Encode(new CborMap { { 1, 2 }, { 3, -7 }, { -1, 1 }, { -2, point.X! }, { -3, point.Y! } });
@@ -91,6 +97,14 @@ public sealed class SoftwareAuthenticator : IAuthenticator
             AuthenticatorAttachment.Platform);
     }
 
+    public bool CanListDiscoverableCredentials => ListsCredentials;
+
+    public Task<IReadOnlyList<DiscoverableCredential>> GetDiscoverableCredentialsAsync(string rpId, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<DiscoverableCredential>>(ListsCredentials
+            ? [.. _credentials.Where(c => c.Resident && c.RpId == rpId)
+                .Select(c => new DiscoverableCredential(c.Id, new UserEntity(c.UserId, c.UserName, c.UserDisplayName)))]
+            : []);
+
     private async Task Wait(CancellationToken cancellationToken)
     {
         if (Hold is not { } hold)
@@ -124,5 +138,9 @@ public sealed class SoftwareAuthenticator : IAuthenticator
         public bool Resident { get; } = resident;
 
         public uint SignCount { get; set; }
+
+        public string UserName { get; init; } = "";
+
+        public string UserDisplayName { get; init; } = "";
     }
 }

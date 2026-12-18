@@ -130,6 +130,24 @@ public sealed partial class MediaTests
     }
 
     [Fact]
+    public async Task A_permissions_policy_without_fullscreen_and_autoplay_stops_the_fullscreen_button_and_the_autoplay()
+    {
+        // #1425: the page's Permissions-Policy header disables both features in it; play() and the play button still work.
+        await using var session = await Session.OpenAsync("""
+            <video id="v" src="/clip.test" controls autoplay muted style="display:block;width:320px;height:180px"></video>
+            """, headers: [("Permissions-Policy", "fullscreen=(), autoplay=()")]);
+        await session.WaitForAsync("log.join()", "v:canplaythrough", contains: true);
+        Assert.Equal("[true,false,false]", await session.EvaluateAsync(
+            "[document.getElementById('v').paused, document.featurePolicy.allowsFeature('fullscreen'), document.featurePolicy.allowsFeature('autoplay')]"));
+        var parts = MediaControlsLayout.Parts(new Primitives.Size(320, 180), video: true).ToDictionary(p => p.Part, p => p.Rect);
+
+        await session.ClickAsync(Center(parts[MediaControlPart.Fullscreen]));
+        await session.ClickAsync(Center(parts[MediaControlPart.PlayPause]));
+        await session.WaitForAsync("document.getElementById('v').paused", "false");
+        Assert.DoesNotContain(session.Seen, m => m is MediaFullscreenRequested);
+    }
+
+    [Fact]
     public async Task Play_without_a_supported_source_rejects_and_changes_nothing_by_script_or_by_the_controls()
     {
         await using var session = await Session.OpenAsync("""
@@ -328,11 +346,11 @@ public sealed partial class MediaTests
     private static partial Regex RangePattern();
 
     // The page, and the clip with Range support (206 with Content-Range); a request without Range gets the whole clip.
-    private static byte[] Serve(ReceivedRequest request, string body)
+    private static byte[] Serve(ReceivedRequest request, string body, (string Name, string Value)[]? headers = null)
     {
         if (request.Target == "/")
         {
-            return LocalHttpServer.Response("HTTP/1.1 200 OK", body, ("Content-Type", "text/html"));
+            return LocalHttpServer.Response("HTTP/1.1 200 OK", body, [("Content-Type", "text/html"), .. headers ?? []]);
         }
 
         if (request.Target != "/clip.test")
@@ -373,10 +391,14 @@ public sealed partial class MediaTests
 
         public TestMediaBackend Backend { get; }
 
-        public static async Task<Session> OpenAsync(string body, Media.MediaMissingPlugin? missingPlugin = null)
+        /// <summary>The messages read while waiting for others and not taken yet.</summary>
+        public IReadOnlyList<EngineMessage> Seen => _seen;
+
+        public static async Task<Session> OpenAsync(string body, Media.MediaMissingPlugin? missingPlugin = null,
+            (string Name, string Value)[]? headers = null)
         {
             var html = "<!DOCTYPE html><style>body{margin:0}</style>" + body + Logger;
-            var server = LocalHttpServer.Respond(request => Serve(request, html));
+            var server = LocalHttpServer.Respond(request => Serve(request, html, headers));
             var backend = new TestMediaBackend { MissingPlugin = missingPlugin };
             var session = new Session(InProcessEngine.Start(Services(backend)), server, backend);
             await session.SendAsync(new CreatePage(Page, Width, Height, 1));

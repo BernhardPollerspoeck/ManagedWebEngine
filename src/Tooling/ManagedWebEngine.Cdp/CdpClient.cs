@@ -26,6 +26,9 @@ internal sealed class CdpSession(string? id, CdpTarget target)
 
     /// <summary>Performance.enable: Performance.getMetrics answers with the page's metrics, before it with none.</summary>
     public bool PerformanceEnabled { get; set; }
+
+    /// <summary>WebAuthn.enable: the session gets WebAuthn.credentialAdded and credentialAsserted (#1428).</summary>
+    public bool WebAuthnEnabled { get; set; }
 }
 
 /// <summary>
@@ -129,6 +132,7 @@ internal sealed class CdpClient
             "Runtime" => s.RuntimeEnabled,
             "Network" => s.NetworkEnabled,
             "Fetch" => s.FetchEnabled,
+            "WebAuthn" => s.WebAuthnEnabled,
             _ => s.PageEnabled,
         }))
         {
@@ -532,6 +536,19 @@ internal sealed class CdpClient
 
             case "Memory.getDOMCounters":
                 return await target.Performance.GetDomCountersAsync().ConfigureAwait(false);
+
+            // The WebAuthn domain (#1428): virtual authenticators of the target, which then answer the page's WebAuthn requests.
+            case "WebAuthn.enable" or "WebAuthn.disable":
+                var webAuthnResult = target.WebAuthn.Dispatch(method, parameters);
+                lock (_browser.Gate)
+                {
+                    session.WebAuthnEnabled = method == "WebAuthn.enable";
+                }
+
+                return webAuthnResult;
+
+            case not null when method.StartsWith("WebAuthn.", StringComparison.Ordinal):
+                return target.WebAuthn.Dispatch(method, parameters);
 
             case "Page.setLifecycleEventsEnabled":
                 lock (_browser.Gate)

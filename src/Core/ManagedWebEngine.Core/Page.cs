@@ -147,6 +147,12 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     /// <summary>The proxy of the next navigation of any of the page's contexts.</summary>
     public ProxyRoute? Proxy { get; private set; }
 
+    /// <summary>
+    /// For a frame page (a cross-site iframe in a renderer of its own): the site of the top-level page that embeds it, the top
+    /// half of the HTTP cache's partition for all its requests (#1431); null for a top-level page.
+    /// </summary>
+    public string? EmbedderTopLevelSite { get; set; }
+
     public int Width { get; private set; }
 
     public int Height { get; private set; }
@@ -581,6 +587,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         var (context, target) = path.Count > 0 ? (path[^1].Context, path[^1].Node) : (_top, null);
         if (pointer.Action == PointerAction.Down)
         {
+            WebAuthnFieldPressed(target);
             // A press is an activation-triggering input event (HTML, user activation): window.open may open a popup now.
             Activate();
         }
@@ -764,7 +771,8 @@ internal sealed partial class Page : IFrameLookup, IDisposable
                 media.SetVolume(MediaControlsLayout.Fraction(partRect, local));
                 media.SetMuted(false);
                 break;
-            case MediaControlPart.Fullscreen:
+            // Permissions Policy (#1425): entering fullscreen needs "fullscreen" in the media element's document; leaving never does.
+            case MediaControlPart.Fullscreen when media.Fullscreen || BrowsingContext.FeatureEnabled(element.NodeDocument, "fullscreen"):
                 media.Fullscreen = !media.Fullscreen;
                 Publish(new MediaFullscreenRequested(_id, media.Fullscreen));
                 break;

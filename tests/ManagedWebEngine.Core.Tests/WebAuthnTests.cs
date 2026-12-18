@@ -111,6 +111,20 @@ public sealed class WebAuthnTests
     }
 
     [Fact]
+    public async Task A_permissions_policy_without_the_publickey_credentials_features_rejects_create_and_get_before_the_authenticator()
+    {
+        // #1425: the Permissions-Policy header disables both features in the page; the host is never asked.
+        var (log, requests) = await Run("""
+            log(document.featurePolicy.allowsFeature('publickey-credentials-create'), document.featurePolicy.allowsFeature('publickey-credentials-get'));
+            log('create', await name(navigator.credentials.create({ publicKey: { rp: { name: 'X' }, user, challenge: new Uint8Array(1), pubKeyCredParams: es256 } })));
+            log('get', await name(navigator.credentials.get({ publicKey: { challenge: new Uint8Array(1) } })));
+            """, new SoftwareAuthenticator(), permissionsPolicy: "publickey-credentials-create=(), publickey-credentials-get=()");
+
+        Assert.Equal(["false false", "create NotAllowedError", "get NotAllowedError"], log);
+        Assert.DoesNotContain(requests, r => r is WebAuthnRequested);
+    }
+
+    [Fact]
     public async Task Exclusion_abort_timeout_a_second_request_and_a_missing_authenticator_reject_with_their_dom_exceptions()
     {
         var authenticator = new SoftwareAuthenticator();
@@ -187,19 +201,96 @@ public sealed class WebAuthnTests
         ], log);
     }
 
+    [Fact]
+    public async Task A_conditional_get_waits_until_a_passkey_is_chosen_in_the_focused_webauthn_field_and_abort_or_a_modal_get_cancel_it()
+    {
+        // #1427: the host lists the passkeys when the webauthn field gets the focus and completes the get with the first one.
+        var authenticator = new SoftwareAuthenticator { ListsCredentials = true };
+        var (log, requests) = await Run("""
+            const field = document.createElement('input');
+            field.setAttribute('autocomplete', 'username webauthn');
+            document.body.append(field);
+            const cred = await navigator.credentials.create({ publicKey: { rp: { id: 'example.com', name: 'Example' }, user,
+              challenge: new Uint8Array(1), pubKeyCredParams: es256, authenticatorSelection: { residentKey: 'required' } } });
+            log('cma', await PublicKeyCredential.isConditionalMediationAvailable());
+            let settled = false;
+            const pending = navigator.credentials.get({ mediation: 'conditional', publicKey: { challenge: new Uint8Array([4, 2]), rpId: 'example.com' } });
+            pending.then(() => settled = true, () => settled = true);
+            // A round trip to the host after the request: it still waits.
+            const uvpaa = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+            log('pending', settled, uvpaa);
+            field.focus();
+            const a = await pending;
+            log('assert', a.id === cred.id, b64u(a.response.authenticatorData), b64u(a.response.signature), b64u(a.response.clientDataJSON),
+              b64u(a.response.userHandle), b64u(cred.response.getPublicKey()));
+            field.blur();
+            const controller = new AbortController();
+            const aborted = name(navigator.credentials.get({ mediation: 'conditional', publicKey: { challenge: new Uint8Array(1) }, signal: controller.signal }));
+            controller.abort();
+            log('abort', await aborted);
+            const replaced = name(navigator.credentials.get({ mediation: 'conditional', publicKey: { challenge: new Uint8Array(1) } }));
+            const modal = await name(navigator.credentials.get({ publicKey: { challenge: new Uint8Array(1), rpId: 'example.com' } }));
+            log('modal', await replaced, modal);
+            log('create', await name(navigator.credentials.create({ mediation: 'conditional', publicKey: {} })));
+            // A request no passkey matches: each new focus of the field reports it again, the host offers nothing.
+            const later = new AbortController();
+            const unmatched = name(navigator.credentials.get({ mediation: 'conditional', signal: later.signal,
+              publicKey: { challenge: new Uint8Array(1), rpId: 'example.com', allowCredentials: [{ type: 'public-key', id: new Uint8Array([9]) }] } }));
+            // Two animation frames: the frame after the focus change has run, so its field report has been sent.
+            const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+            field.focus();
+            await frames();
+            field.blur();
+            await frames();
+            field.focus();
+            await frames();
+            later.abort();
+            log('refocus', await unmatched);
+            """, authenticator);
+
+        Assert.Equal("cma true", log[0]);
+        Assert.Equal("pending false true", log[1]);
+        Assert.Equal("offered anna Anna", log[2]);
+        var parts = log[3].Split(' ');
+        Assert.Equal("true", parts[1]);
+        var data = FromBase64Url(parts[2]);
+        var clientData = FromBase64Url(parts[4]);
+        Assert.Equal("""{"type":"webauthn.get","challenge":"BAI","origin":"https://login.example.com","crossOrigin":false}""",
+            Encoding.UTF8.GetString(clientData));
+        using var key = ECDsa.Create();
+        key.ImportSubjectPublicKeyInfo(FromBase64Url(parts[6]), out _);
+        Assert.True(key.VerifyData((byte[])[.. data, .. SHA256.HashData(clientData)], FromBase64Url(parts[3]), HashAlgorithmName.SHA256,
+            DSASignatureFormat.Rfc3279DerSequence));
+        Assert.Equal("AQIDBA", parts[5]);
+        Assert.Equal(["abort AbortError", "modal AbortError resolved", "create NotSupportedError", "offered ", "offered ", "refocus AbortError"], log[4..]);
+
+        // The conditional gets went to the host as such, the field with the RP ID once per focus (the unmatched one's twice); the
+        // aborted, the replaced and the unmatched one were cancelled.
+        var conditional = requests.OfType<WebAuthnRequested>().Where(r => r.Conditional).ToList();
+        Assert.Equal(4, conditional.Count);
+        Assert.All(conditional, r => Assert.Equal(WebAuthnOperation.Get, r.Operation));
+        var reports = requests.OfType<WebAuthnFieldFocused>().ToList();
+        Assert.Equal([conditional[0].RequestId, conditional[3].RequestId, conditional[3].RequestId], reports.Select(r => r.RequestId));
+        var focused = reports[0];
+        Assert.Equal("example.com", focused.RpId);
+        Assert.Equal("username webauthn", focused.Field.Autocomplete);
+        Assert.Equal([conditional[1].RequestId, conditional[2].RequestId, conditional[3].RequestId],
+            requests.OfType<WebAuthnCancelled>().Select(c => c.RequestId));
+    }
+
     /// <summary>
     /// Opens <paramref name="url"/> with <paramref name="script"/> in an async function and answers its WebAuthn requests with
     /// <paramref name="authenticator"/> as the web view core does, until the page logs "end" and <paramref name="until"/> holds.
     /// <c>hold()</c> makes the authenticator wait from then on (for abort and timeout).
     /// </summary>
     private static async Task<(List<string> Log, List<EngineMessage> Requests)> Run(string script, SoftwareAuthenticator? authenticator,
-        string url = "https://login.example.com/", Func<bool>? until = null)
+        string url = "https://login.example.com/", Func<bool>? until = null, string? permissionsPolicy = null)
     {
         var html = "<!DOCTYPE html><script>" + Helpers + "\n(async () => { try {\n" + script
             + "\n} catch (e) { log('failed', e && e.name, e && e.message); } log('end'); })();</script>";
         await using var connection = InProcessEngine.Start(Fakes.Services() with
         {
-            Http = new OnePage(html),
+            Http = new OnePage(html, permissionsPolicy),
             Html = new AngleSharpHtmlParser(),
             Script = new JintScriptEngine(),
         });
@@ -210,6 +301,7 @@ public sealed class WebAuthnTests
         var log = new List<string>();
         var requests = new List<EngineMessage>();
         var operations = new ConcurrentDictionary<long, CancellationTokenSource>();
+        var waiting = new ConcurrentDictionary<long, WebAuthnRequested>();
         var ended = false;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(60));
@@ -252,6 +344,28 @@ public sealed class WebAuthnTests
                 case ConsoleMessage console:
                     log.Add(console.Text);
                     break;
+                case WebAuthnRequested { Conditional: true } conditional:
+                    // #1427: waits, as in the web view core, for the webauthn field.
+                    requests.Add(conditional);
+                    waiting[conditional.RequestId] = conditional;
+                    break;
+                case WebAuthnFieldFocused focused:
+                    requests.Add(focused);
+                    if (waiting.TryGetValue(focused.RequestId, out var pending))
+                    {
+                        var passkeys = await WebViewCore.ListPasskeys(authenticator, pending, token);
+                        log.Add("offered " + string.Join(",", passkeys.Select(p => p.UserName + " " + p.DisplayName)));
+                        if (passkeys.Count > 0)
+                        {
+                            waiting.TryRemove(focused.RequestId, out _);
+                            await connection.SendAsync(await WebViewCore.WebAuthnAnswer(authenticator, pending with
+                            {
+                                Credentials = [new WebAuthnCredentialDescriptor(passkeys[0].CredentialId, WebAuthnTransports.Internal)],
+                            }, token), token);
+                        }
+                    }
+
+                    break;
                 case WebAuthnRequested request:
                     requests.Add(request);
                     var cancel = new CancellationTokenSource();
@@ -267,6 +381,7 @@ public sealed class WebAuthnTests
                     break;
                 case WebAuthnCancelled cancelled:
                     requests.Add(cancelled);
+                    waiting.TryRemove(cancelled.RequestId, out _);
                     if (operations.TryRemove(cancelled.RequestId, out var operation))
                     {
                         await operation.CancelAsync();
@@ -286,12 +401,17 @@ public sealed class WebAuthnTests
         return Convert.FromBase64String(base64.PadRight(base64.Length + (4 - base64.Length % 4) % 4, '='));
     }
 
-    private sealed class OnePage(string html) : Net.IHttpTransport
+    private sealed class OnePage(string html, string? permissionsPolicy = null) : Net.IHttpTransport
     {
         public Task<Net.HttpResponse> SendAsync(Net.HttpRequest request, CancellationToken cancellationToken)
         {
             var headers = new Net.HeaderList();
             headers.Add("Content-Type", "text/html; charset=utf-8");
+            if (permissionsPolicy is not null)
+            {
+                headers.Add("Permissions-Policy", permissionsPolicy);
+            }
+
             return Task.FromResult(new Net.HttpResponse
             {
                 Url = request.Url,

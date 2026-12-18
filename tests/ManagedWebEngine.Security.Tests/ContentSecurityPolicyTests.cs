@@ -100,6 +100,42 @@ public sealed class ContentSecurityPolicyTests
         Assert.Equal(!matches, csp.CheckFetch(CspFetch.Image, Url(url), Self).Blocked);
     }
 
+    // #1404: the policy of Cloudflare's challenge page (https://www.scrapingcourse.com/cloudflare-challenge), header and meta alike.
+    private const string CloudflareChallengePolicy = "default-src 'none'; script-src 'nonce-d2uDlSdFYV7onO73bmsBEi' 'unsafe-eval' https://challenges.cloudflare.com; "
+        + "script-src-attr 'none'; style-src 'unsafe-inline'; img-src 'self' https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com; "
+        + "frame-src 'self' https://challenges.cloudflare.com blob:; child-src 'self' https://challenges.cloudflare.com blob:; worker-src blob:; "
+        + "form-action http: https:; base-uri 'self'";
+
+    [Theory]
+    [InlineData("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPjwvc3ZnPg==", true)]
+    [InlineData("https://challenges.cloudflare.com/cdn-cgi/images/x.png", false)]
+    [InlineData("https://www.scrapingcourse.com/x.png", false)]
+    [InlineData("https://other.test/x.png", true)]
+    public void The_cloudflare_challenge_policy_refuses_a_data_image_as_Chromium_does(string url, bool blocked)
+    {
+        // Chromium (Playwright's, a local page with this img-src and an element whose CSS background is a data: SVG) logs "Loading the
+        // image 'data:image/svg+xml;base64,…' violates the following Content Security Policy directive: \"img-src 'self'
+        // https://challenges.cloudflare.com\"" too: neither 'self' nor a host source matches data:.
+        var self = Url("https://www.scrapingcourse.com/cloudflare-challenge").Origin;
+        var header = Header(CloudflareChallengePolicy);
+        var meta = new CspList([CspPolicy.ParseMeta(CloudflareChallengePolicy)!]);
+
+        Assert.Equal(blocked, header.CheckFetch(CspFetch.Image, Url(url), self).Blocked);
+        Assert.Equal(blocked, meta.CheckFetch(CspFetch.Image, Url(url), self).Blocked);
+    }
+
+    [Fact]
+    public void A_data_image_is_allowed_only_by_a_data_scheme_source_never_by_self_or_a_wildcard()
+    {
+        var self = Url("https://www.scrapingcourse.com/cloudflare-challenge").Origin;
+        var dataImage = Url("data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=");
+
+        Assert.False(Header("img-src 'self' data:").CheckFetch(CspFetch.Image, dataImage, self).Blocked);
+        Assert.False(Header("default-src data:").CheckFetch(CspFetch.Image, dataImage, self).Blocked);
+        Assert.True(Header("default-src 'none'; img-src * https://challenges.cloudflare.com").CheckFetch(CspFetch.Image, dataImage, self).Blocked);
+        Assert.True(Header("default-src 'none'").CheckFetch(CspFetch.Image, dataImage, self).Blocked);
+    }
+
     [Fact]
     public void Self_also_matches_a_secure_upgrade_of_the_documents_host()
     {

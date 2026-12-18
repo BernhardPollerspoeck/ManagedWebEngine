@@ -236,6 +236,39 @@ public abstract class HttpCacheContract
         Assert.NotNull(cache.Lookup(Request(PageUrl + "#two")));
     }
 
+    [Fact]
+    public void A_response_cached_under_one_top_level_site_is_not_served_to_another()
+    {
+        var cache = CreateCache();
+        var forA = Request() with { TopLevelSite = "https://a.test", FrameSite = "https://a.test" };
+        var forB = Request() with { TopLevelSite = "https://b.test", FrameSite = "https://b.test" };
+        Store(cache, forA, Response(200, "body", ("Cache-Control", "max-age=60")));
+
+        Assert.Null(cache.Lookup(forB));
+        Assert.Null(cache.Lookup(forA with { FrameSite = "https://b.test" }));
+        Assert.NotNull(cache.Lookup(Request() with { TopLevelSite = "https://a.test", FrameSite = "https://a.test" }));
+    }
+
+    [Fact]
+    public void Clear_removes_one_sites_responses_or_all()
+    {
+        var cache = CreateCache();
+        Store(cache, Request(), Response(200, "css", ("Cache-Control", "max-age=60")));
+        Store(cache, Request("https://other.test/a.js"), Response(200, "js", ("Cache-Control", "max-age=60")));
+        Store(cache, Request("https://cdn.test/b.js") with { TopLevelSite = "https://example.test" }, Response(200, "js", ("Cache-Control", "max-age=60")));
+        Store(cache, Request("http://example.test/plain.css"), Response(200, "css", ("Cache-Control", "max-age=60")));
+
+        // One site over both schemes.
+        cache.Clear("https://example.test");
+        Assert.Null(cache.Lookup(Request("http://example.test/plain.css")));
+
+        Assert.Null(cache.Lookup(Request()));
+        Assert.Null(cache.Lookup(Request("https://cdn.test/b.js") with { TopLevelSite = "https://example.test" }));
+        Assert.NotNull(cache.Lookup(Request("https://other.test/a.js")));
+        cache.Clear();
+        Assert.Null(cache.Lookup(Request("https://other.test/a.js")));
+    }
+
     private static bool Store(IHttpCache cache, HttpRequest request, (HttpResponse Response, byte[] Body) response) =>
         cache.Store(request, response.Response, response.Body);
 
@@ -290,4 +323,27 @@ public sealed class MemoryHttpCacheContract : HttpCacheContract
 {
     protected override IHttpCache CreateCache(TimeProvider clock, long maxBytes) =>
         new ManagedWebEngine.Net.Cache.MemoryHttpCache(maxBytes, clock);
+}
+
+public sealed class FileHttpCacheContract : HttpCacheContract, IDisposable
+{
+    private readonly List<ManagedWebEngine.Net.Cache.FileHttpCache> _caches = [];
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "mwe-cache-contract-" + Guid.NewGuid().ToString("N"));
+
+    protected override IHttpCache CreateCache(TimeProvider clock, long maxBytes)
+    {
+        var cache = new ManagedWebEngine.Net.Cache.FileHttpCache(Path.Combine(_root, _caches.Count.ToString(CultureInfo.InvariantCulture)), maxBytes, clock);
+        _caches.Add(cache);
+        return cache;
+    }
+
+    public void Dispose()
+    {
+        foreach (var cache in _caches)
+        {
+            cache.Dispose();
+        }
+
+        Directory.Delete(_root, recursive: true);
+    }
 }

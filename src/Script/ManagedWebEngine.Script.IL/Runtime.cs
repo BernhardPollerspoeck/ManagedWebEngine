@@ -1,13 +1,30 @@
+using System.Runtime.ExceptionServices;
+using ManagedWebEngine.Script.Parser;
+
 namespace ManagedWebEngine.Script.IL;
 
 /// <summary>The helpers of the compiled code that need the realm: globals, function objects, literals, limits.</summary>
-internal static class Runtime
+internal static partial class Runtime
 {
     private static Realm R => Operations.CurrentRealm!;
 
-    public static void DeclareGlobals(string[] lexical, string[] constants, string[] vars)
+    /// <summary>
+    /// Declares a script's (or indirect eval code's) global names; <paramref name="functions"/> are the function declarations
+    /// of eval code, checked before anything is declared; eval's var and function bindings are deletable.
+    /// </summary>
+    public static void DeclareGlobals(string[] lexical, string[] constants, string[] vars, string[] functions, bool deletable)
     {
         var realm = R;
+        foreach (var name in functions)
+        {
+            // CanDeclareGlobalFunction: a non-configurable global may only be replaced when it is a writable, enumerable data property.
+            if (realm.GlobalObject.GetOwn(name) is { } existing && (existing.Flags & PropertyFlags.Configurable) == 0
+                && (existing.IsAccessor || (existing.Flags & (PropertyFlags.Writable | PropertyFlags.Enumerable)) != (PropertyFlags.Writable | PropertyFlags.Enumerable)))
+            {
+                throw Operations.TypeError($"Cannot redefine property: {name}");
+            }
+        }
+
         foreach (var name in lexical)
         {
             if (realm.GlobalLexicals.ContainsKey(name) || realm.GlobalObject.GetOwn(name) is { } slot && (slot.Flags & PropertyFlags.Configurable) == 0)
@@ -33,18 +50,20 @@ internal static class Runtime
         {
             if (realm.GlobalObject.GetOwn(name) is null)
             {
-                realm.GlobalObject.DefineOwn(name, new PropertySlot(Undefined.Value, PropertyFlags.Writable | PropertyFlags.Enumerable));
+                realm.GlobalObject.DefineOwn(name, new PropertySlot(Undefined.Value,
+                    PropertyFlags.Writable | PropertyFlags.Enumerable | (deletable ? PropertyFlags.Configurable : PropertyFlags.None)));
             }
         }
     }
 
-    public static void DeclareGlobalFunction(string name, object function)
+    public static void DeclareGlobalFunction(string name, object function, bool deletable)
     {
         var global = R.GlobalObject;
         var existing = global.GetOwn(name);
         if (existing is null || (existing.Flags & PropertyFlags.Configurable) != 0)
         {
-            global.DefineOwn(name, new PropertySlot(function, PropertyFlags.Writable | PropertyFlags.Enumerable));
+            global.DefineOwn(name, new PropertySlot(function,
+                PropertyFlags.Writable | PropertyFlags.Enumerable | (deletable ? PropertyFlags.Configurable : PropertyFlags.None)));
         }
         else
         {
@@ -116,7 +135,7 @@ internal static class Runtime
 
     public static Env CopyEnv(Env env)
     {
-        var copy = new Env(env.Parent, env.Slots.Length);
+        var copy = new Env(env.Parent, env.Slots.Length, env.Scope);
         Array.Copy(env.Slots, copy.Slots, env.Slots.Length);
         return copy;
     }
@@ -170,15 +189,72 @@ internal static class Runtime
 
     public static JsObject CreateObject() => new(R.ObjectPrototype);
 
-    public static void DefineData(JsObject target, string key, object value) => target.DefineOwn(key, new PropertySlot(value, PropertyFlags.All));
-
-    public static void DefineAccessor(JsObject target, string key, object function, bool getter)
+    /// <summary>Makes every own property non-configurable (data properties also non-writable) and the object non-extensible.</summary>
+    public static void Freeze(JsObject target)
     {
-        var slot = target.GetOwn(key);
+        foreach (var key in target.OwnPropertyKeys().ToList())
+        {
+            var slot = target.GetOwnKey(key)!;
+            var flags = slot.Flags & ~PropertyFlags.Configurable;
+            if (!slot.IsAccessor)
+            {
+                flags &= ~PropertyFlags.Writable;
+            }
+
+            target.DefineOwnKey(key, new PropertySlot(slot.Value, flags) { Getter = slot.Getter, Setter = slot.Setter });
+        }
+
+        target.Extensible = false;
+    }
+
+    /// <summary>
+    /// The template object of a tagged template's site (ECMA-262 13.2.8.4 GetTemplateObject): the cooked strings (undefined
+    /// for an invalid escape) and, as its non-enumerable raw property, the raw strings, both frozen; one per realm and site.
+    /// </summary>
+    public static object GetTemplateObject(TemplateLiteral site)
+    {
+        var realm = R;
+        if (realm.TemplateObjects.TryGetValue(site, out var cached))
+        {
+            return cached;
+        }
+
+        var cooked = new JsArray(realm.ArrayPrototype);
+        var raw = new JsArray(realm.ArrayPrototype);
+        foreach (var quasi in site.Quasis)
+        {
+            cooked.Items.Add(quasi.Cooked is { } text ? text : Undefined.Value);
+            raw.Items.Add(quasi.Raw);
+        }
+
+        Freeze(raw);
+        cooked.DefineOwn("raw", new PropertySlot(raw, PropertyFlags.None));
+        Freeze(cooked);
+        realm.TemplateObjects[site] = cooked;
+        return cooked;
+    }
+
+    /// <summary>Throws the exception again with its original stack trace: a throw that waited for a finally block.</summary>
+    public static void Rethrow(Exception exception) => ExceptionDispatchInfo.Throw(exception);
+
+    /// <summary>A jump out of a finally block drops a pending JavaScript exception, but a limit or an engine error still unwinds.</summary>
+    public static void RethrowIfNotScript(Exception? pending)
+    {
+        if (pending is not null and not JsThrow)
+        {
+            ExceptionDispatchInfo.Throw(pending);
+        }
+    }
+
+    public static void DefineData(JsObject target, object key, object value) => target.DefineOwnKey(key, new PropertySlot(value, PropertyFlags.All));
+
+    public static void DefineAccessor(JsObject target, object key, object function, bool getter)
+    {
+        var slot = target.GetOwnKey(key);
         if (slot is null || !slot.IsAccessor)
         {
             slot = new PropertySlot(Undefined.Value, PropertyFlags.Enumerable | PropertyFlags.Configurable | PropertyFlags.Accessor);
-            target.DefineOwn(key, slot);
+            target.DefineOwnKey(key, slot);
         }
 
         if (getter)
@@ -191,6 +267,14 @@ internal static class Runtime
         }
     }
 
+    /// <summary>SetFunctionName for a computed key: a symbol gives "[description]", a prefix "get" or "set" goes in front.</summary>
+    public static object SetFunctionName(object function, object key, string prefix)
+    {
+        var name = key is JsSymbol symbol ? symbol.Description is string description ? "[" + description + "]" : string.Empty : (string)key;
+        ((JsObject)function).DefineOwn("name", new PropertySlot(prefix.Length > 0 ? prefix + " " + name : name, PropertyFlags.Configurable));
+        return function;
+    }
+
     public static void SetLiteralPrototype(JsObject target, object prototype)
     {
         if (prototype is JsObject or null)
@@ -201,17 +285,27 @@ internal static class Runtime
 
     public static object Concat(object[] parts) => string.Concat(parts.Select(p => (string)p));
 
-    public static object CreateArguments(ScriptFunctionObject callee, object[] arguments)
+    public static object CreateArguments(ScriptFunctionObject callee, object[] arguments) =>
+        FillArguments(new JsObject(R.ObjectPrototype) { Internal = "Arguments" }, callee, arguments);
+
+    /// <summary>The arguments object of a sloppy function with simple parameters: index i aliases the slot parameterSlots[i].</summary>
+    public static object CreateMappedArguments(ScriptFunctionObject callee, object[] arguments, Env env, int[] parameterSlots)
+    {
+        var mapped = parameterSlots.Take(arguments.Length).ToArray();
+        return FillArguments(new MappedArguments(R.ObjectPrototype, env, mapped) { Internal = "Arguments" }, callee, arguments);
+    }
+
+    private static JsObject FillArguments(JsObject result, ScriptFunctionObject callee, object[] arguments)
     {
         var realm = R;
-        var result = new JsObject(realm.ObjectPrototype) { Internal = "Arguments" };
         for (var i = 0; i < arguments.Length; i++)
         {
             result.DefineOwn(i.ToString(System.Globalization.CultureInfo.InvariantCulture), new PropertySlot(arguments[i], PropertyFlags.All));
         }
 
         result.DefineOwn("length", new PropertySlot((double)arguments.Length, PropertyFlags.Writable | PropertyFlags.Configurable));
-        if (callee.Template.Node.Strict)
+        result.DefineOwnKey(JsSymbol.Iterator, new PropertySlot(realm.ArrayValues, PropertyFlags.Writable | PropertyFlags.Configurable));
+        if (callee.Template.Strict)
         {
             var thrower = realm.ThrowTypeError;
             result.DefineOwn("callee", new PropertySlot(Undefined.Value, PropertyFlags.Accessor) { Getter = thrower, Setter = thrower });

@@ -41,7 +41,7 @@ as in a real browser), **blocked** (the site refuses the browser), **error page*
 | [hCaptcha demo](https://accounts.hcaptcha.com/demo) | broken: "Your browser plugins or privacy policies are blocking the hCaptcha service" | same | passed (checkbox shown) | unknown (script time high) |
 | [Google sign-in](https://accounts.google.com/ServiceLogin) | error page: "Couldn't sign you in … doesn't support JavaScript" | same, after the script ran out of memory | passed (identifier form) | missing feature (`<noscript>`); script memory limit; user agent decides the flow |
 | [Microsoft sign-in](https://login.microsoftonline.com/) | error page: `/jsdisabled`, "JavaScript is required to sign in" | same | passed (identifier form) | missing feature (`<noscript>`) |
-| [GitHub sign-in](https://github.com/login) | broken: form styled but script errors | same | passed (form) | missing web API (`reportError`), script error (`super class is not a constructor`), script time |
+| [GitHub sign-in](https://github.com/login) | broken: form styled but script errors (after #1402: other errors, see below) | same | passed (form) | ~~missing web API (`reportError`), script error (`super class is not a constructor`)~~ fixed in #1402; now missing CSSOM (`insertRule`), unknown script errors; script time |
 
 TLS fingerprint: no site in this list blocked the engine before its first document; every page answered the engine with
 the same HTTP status as Chromium (the managed challenge answers 403 to both). So no failure here is attributed to TLS; the
@@ -71,6 +71,13 @@ adds its hidden `cf-turnstile-response` input, then appends its iframe
 event either. #1380 gives iframes in the document a browsing context, not iframes in a shadow tree. The Firefox mask changes
 nothing. (`iframes: 0` in Chromium too: the shadow root is closed, so the document's query cannot see it.)
 
+After #1401 (2026-12-17, headless engine in process, 18 s after load): the challenge iframe in the closed shadow root gets its
+browsing context, loads `challenges.cloudflare.com` and runs its script, which now stops with the uncaught
+`TypeError: Cannot convert a BigInt value to a number` in the frame's document (line 1 of the challenge page's script). The
+widget still does not show: its box stays 0 px high, the `cf-turnstile-response` input stays empty. Next cause: the
+BigInt-to-number conversion in the script engine, not frames. Out of process (site isolation) the challenge frame is
+cross-site and its `postMessage` to the page is not relayed between renderers (contracts.md 9.81, 9.104).
+
 ### Cloudflare managed challenge (scrapingcourse.com)
 
 | | Engine (own) | Engine (Firefox mask) | Chromium |
@@ -88,7 +95,7 @@ Causes: **missing feature** (`<noscript>`): the engine shows the page's `<noscri
 never shows (see Google below for the proof). **Iframe problem**: the challenge's widget is Turnstile, which needs the shadow
 root iframe above. **Unknown**: only 34 ms of script ran and no request of the challenge platform left the engine (Chromium
 made several), with no script error; why the orchestration script stops is not visible from the errors. The CSP refusals of
-`data:` SVG images do not show in Chromium; whether the engine's CSP check is wrong there is unknown. TLS fingerprint and
+`data:` SVG images are no CSP bug: see follow-up 7 (the engine's check is right; its cause is the `<noscript>` parse). TLS fingerprint and
 user agent cannot be judged while the challenge does not run.
 
 ### reCAPTCHA v2 demo
@@ -176,14 +183,30 @@ constructor`: a class of GitHub's bundle extends a constructor the engine does n
 error names no class). **Script time**: 11 s to the load event, 4.7 s of script. Not a bot check: GitHub does not refuse
 the engine.
 
+**After #1402** (re-run of 2026-12-17, GitHub only, same command with `--settle-seconds 8`, Chromium 156.0.8078.4): `reportError`
+is there, and the class was found with a temporary diagnostic (each `class … extends X` of the page's scripts wrapped in a
+check of `X`, not committed): GitHub's bundle extends `(globalThis.DocumentFragment || EventTarget)`, and the engine's
+`DocumentFragment` was no constructor. It is one now (`new DocumentFragment()`, DOM 4.7). Neither error is left; the
+scripts now get further and stop on other errors, the same with the Firefox mask (7 each, Chromium 0):
+
+| | Engine (own) | Engine (Firefox mask) | Chromium |
+|---|---|---|---|
+| HTTP, load | 200, 10.6 s | 200, 11.0 s | 200, 0.5 s |
+| Script errors | 3 × `Uncaught TypeError: Cannot read property 'indexOf' of undefined`; `Uncaught TypeError: Property 'insertRule' of object is not a function`; `Uncaught TypeError: Property 'i' of object is not a function`; `Uncaught TypeError: Property 'n' of object is not a function`; `Uncaught Error: Unable to get document domain` | same | 0 |
+| Script, long tasks | 5420 ms; 10 (8730 ms), 3355 ms in `settings-….js` | 5684 ms; 10 (9328 ms), 3845 ms in `core-….js` | 278 ms; 2 (213 ms) |
+
+Next causes: **missing feature** (CSSOM: `CSSStyleSheet.insertRule` is not a function on the sheet GitHub writes to);
+**unknown**: the `indexOf` of `undefined` errors and "Unable to get document domain" are GitHub's own errors, several now
+reported through `reportError`; the `'i'`/`'n'` errors are most likely follow-ups of modules that failed before them.
+
 ## Classified causes
 
 | Cause class | Sites | Evidence |
 |---|---|---|
 | Missing feature: `<noscript>` parsed and shown with scripts on | Microsoft, Google, reCAPTCHA (fallback shown), Cloudflare challenge (text shown) | diagnostic `noscript.children.length === 1`; `/jsdisabled` and `rejected?…rhlk=js` as second documents; noscript texts in the screenshots |
 | Iframe problem: no browsing context for an iframe in a shadow root | Turnstile, Cloudflare challenge | diagnostic: Turnstile's iframe in a closed shadow root, 0×0, `contentWindow === null`; a plain iframe there gets no document |
-| Missing web API | GitHub | `reportError is not defined` |
-| Script error | GitHub | `super class is not a constructor` (class unknown) |
+| Missing web API | GitHub | ~~`reportError is not defined`~~ (fixed in #1402); `insertRule` not a function (after #1402) |
+| Script error | GitHub | ~~`super class is not a constructor`~~ (`DocumentFragment`, fixed in #1402); `indexOf` of undefined, "Unable to get document domain" (after #1402, unknown) |
 | Script time and limits | Google (Firefox mask), hCaptcha, GitHub | memory limit hit; long tasks of 1–7.5 s where Chromium's are under 0.4 s |
 | User agent | reCAPTCHA, Google | different fallback text and sign-in flow per identity |
 | TLS fingerprint | none observed | every site answered the engine as it answered Chromium |
@@ -210,9 +233,19 @@ the engine.
 6. **Script memory and long tasks on Google's full sign-in flow** (P3, Script.Jint and Layout): the memory limit stops
    `boq-identity` under the Firefox identity, and one style and layout task takes 7.5 s. Expected effect: Google's full flow
    loads with the Firefox mask.
-7. **CSP check of `data:` images on the Cloudflare challenge page** (P3, Security): the engine refuses `data:image/svg+xml`
-   images that Chromium loads on the same page; check the engine's `img-src` matching against Cloudflare's policy. Expected
-   effect: no wrong CSP errors on challenge pages.
+7. **CSP check of `data:` images on the Cloudflare challenge page** (P3, Security; #1404, **done: the engine is right**):
+   the page's policy (header and `<meta>` alike) is `default-src 'none'; … style-src 'unsafe-inline'; img-src 'self'
+   https://challenges.cloudflare.com; …`: it allows no `data:` image (CSP 3, "does url match source list": `'self'` and host
+   sources never match `data:`, only a `data:` scheme source or `*`-free `default-src data:` would). The only `data:` image of
+   the page is the CSS `background-image: url("data:image/svg+xml;base64,…")` of `#challenge-error-text`, an element that
+   exists only inside `<noscript>`. Playwright's Chromium on a local page with the same policy and style refuses the image too
+   when the element is in the DOM (console: "Loading the image 'data:image/svg+xml;base64,…' violates the following Content
+   Security Policy directive: \"img-src 'self' https://challenges.cloudflare.com\""), and does not load or log anything when
+   the element sits inside `<noscript>`, because with scripting on `<noscript>` is raw text and no element matches the rule. So
+   the difference is follow-up 1 (the engine builds the `<noscript>` content as elements), not the CSP check; with follow-up 1
+   the engine's refusals disappear. A unit test (`The_cloudflare_challenge_policy_refuses_a_data_image_as_Chromium_does`)
+   pins the matching. (Only the console wording differs: Chromium says "Loading the image … violates", the engine "Refused
+   to load the image …"; out of scope.)
 8. **`innerText`** (P3, Script.Jint bindings): the page texts the tool reads in the engine include the contents of
    `<script>` elements, so `innerText` behaves like `textContent`. Expected effect: scripts and tools that read visible text
    (and this report's evidence) see what Chromium sees.

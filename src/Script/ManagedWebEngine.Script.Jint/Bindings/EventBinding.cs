@@ -752,6 +752,25 @@ internal sealed partial class DomBindings
 
         public string? Body { get; set; }
 
+        /// <summary>Whether an event's script object is an ErrorEvent of the realm (ErrorEvent.prototype on its chain).</summary>
+        private bool IsErrorEvent(JsValue wrapped)
+        {
+            if (bindings.Engine.Global.Get("ErrorEvent") is not ObjectInstance constructor || constructor.Get("prototype") is not ObjectInstance prototype)
+            {
+                return false;
+            }
+
+            for (var current = (wrapped as ObjectInstance)?.Prototype; current is not null; current = current.Prototype)
+            {
+                if (current == prototype)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         public Element? Owner { get; set; }
 
         public void HandleEvent(Event @event)
@@ -761,7 +780,23 @@ internal sealed partial class DomBindings
                 return;
             }
 
-            var result = bindings._callListener(function, bindings.WrapTarget(@event.CurrentTarget), [bindings.WrapEvent(@event)]);
+            var wrapped = bindings.WrapEvent(@event);
+            if (@event.Type == "error" && @event.CurrentTarget == bindings.Window && IsErrorEvent(wrapped))
+            {
+                // The window's onerror is an OnErrorEventHandler (HTML 8.1.8.1): called with message, filename, lineno, colno and
+                // error of an ErrorEvent, and true cancels the event (#1402).
+                var error = (ObjectInstance)wrapped;
+                var handled = bindings._callListener(function, bindings.WrapTarget(@event.CurrentTarget),
+                    [error.Get("message"), error.Get("filename"), error.Get("lineno"), error.Get("colno"), error.Get("error")]);
+                if (handled is JsBoolean { } cancel && cancel.AsBoolean())
+                {
+                    @event.PreventDefault();
+                }
+
+                return;
+            }
+
+            var result = bindings._callListener(function, bindings.WrapTarget(@event.CurrentTarget), [wrapped]);
             if (@event is BeforeUnloadEvent beforeUnload)
             {
                 // HTML "OnBeforeUnloadEventHandler": a returned value other than null and undefined cancels the event.

@@ -126,6 +126,7 @@ public sealed class WebView : Control
         Core.LoginFormsFound += (_, e) => LoginFormsFound?.Invoke(this, e);
         Core.LoginFieldFocused += (_, e) => LoginFieldFocused?.Invoke(this, e);
         Core.LoginSubmitted += (_, e) => LoginSubmitted?.Invoke(this, e);
+        Core.PasskeysOffered += (_, e) => PasskeysOffered?.Invoke(this, e);
         Core.NewWindowRequested += (_, e) => NewWindowRequested?.Invoke(this, e);
         Core.WindowCloseRequested += (_, e) => WindowCloseRequested?.Invoke(this, e);
         Core.UnsafeUrlContinueRequested += (_, e) => UnsafeUrlContinueRequested?.Invoke(this, e);
@@ -226,6 +227,12 @@ public sealed class WebView : Control
     /// <summary>Fills a login into a login form of <see cref="LoginFormsFound"/> (#1392) as if the person typed it.</summary>
     public void FillLogin(string formId, string frameOrigin, string? username, string password) =>
         Core.FillLogin(formId, frameOrigin, username, password);
+
+    /// <summary>The page waits for a passkey and its webauthn field got the focus (#1427), see <see cref="WebViewCore.PasskeysOffered"/>.</summary>
+    public event EventHandler<WebViewPasskeysOfferedEventArgs>? PasskeysOffered;
+
+    /// <summary>Signs in with the passkey the person chose of <see cref="PasskeysOffered"/> (#1427), see <see cref="WebViewCore.ChoosePasskeyAsync"/>.</summary>
+    public Task<bool> ChoosePasskeyAsync(WebViewPasskey passkey) => Core.ChoosePasskeyAsync(passkey);
 
     /// <summary>
     /// The page asks for a new window (#1270), see <see cref="WebViewCore.NewWindowRequested"/>: set
@@ -492,6 +499,9 @@ public sealed class WebView : Control
 
     /// <summary>Cancels the running navigation and outstanding loads.</summary>
     public void Stop() => Core.Stop();
+
+    /// <summary>Clears the engine's HTTP cache: all of it, or one site's responses (see <see cref="WebViewCore.ClearHttpCache"/>).</summary>
+    public void ClearHttpCache(string? url = null) => Core.ClearHttpCache(url);
 
     /// <summary>Searches the page's visible text; see <see cref="WebViewCore.Find"/> (#1297).</summary>
     public void Find(string text, FindOptions? options = null) => Core.Find(text, options);

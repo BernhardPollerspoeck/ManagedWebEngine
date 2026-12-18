@@ -164,6 +164,18 @@ internal sealed class RenderWorker(string folder, TimeSpan timeout, bool testhar
                     }
 
                     break;
+                // A script the engine stopped at its time limit (a harness that runs every case in one script, as the
+                // editing/run pages do): the harness cannot finish either, so it is a harness error with the subtests that
+                // finished before it.
+                case ConsoleMessage { Level: ConsoleLevel.Error } console
+                    when console.Text.StartsWith("The script ran longer than the time limit", StringComparison.Ordinal):
+                    harnessCrash ??= "The page's script ran into the engine's script time limit and was stopped.";
+                    if (complete)
+                    {
+                        return "ok\t" + TestharnessResult.HarnessCrashLine(harnessCrash, subtests);
+                    }
+
+                    break;
                 case LoadStateChanged { State: LoadState.Complete } state when state.Navigation == navigation:
                     complete = true;
                     if (harnessCrash is not null)

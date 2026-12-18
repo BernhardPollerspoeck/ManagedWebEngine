@@ -39,6 +39,14 @@ public sealed class RunTests : IDisposable
             "/second.html" => LocalHttpServer.Response("HTTP/1.1 200 OK",
                 "<!doctype html><title>Second</title><body style=\"margin:0;background:#fff\"><p>Second page</p></body>",
                 ("Content-Type", "text/html; charset=utf-8")),
+            "/cached.html" => LocalHttpServer.Response("HTTP/1.1 200 OK",
+                "<!doctype html><title>Cached</title><link rel=\"stylesheet\" href=\"/cached.css\"><body><p>Cached</p>"
+                + "<script src=\"/cached.js\"></script></body>",
+                ("Content-Type", "text/html; charset=utf-8")),
+            "/cached.css" => LocalHttpServer.Response("HTTP/1.1 200 OK", "body { background: #2a6 }",
+                ("Content-Type", "text/css"), ("Cache-Control", "max-age=600")),
+            "/cached.js" => LocalHttpServer.Response("HTTP/1.1 200 OK", "document.title = 'Cached and run';",
+                ("Content-Type", "text/javascript"), ("Cache-Control", "max-age=600")),
             "/hanging.html" => LocalHttpServer.Response("HTTP/1.1 200 OK",
                 "<!doctype html><title>Hanging</title><body><p>Waiting for an image</p><img src=\"/never.png\"></body>",
                 ("Content-Type", "text/html; charset=utf-8")),
@@ -125,6 +133,33 @@ public sealed class RunTests : IDisposable
             Assert.Equal(PageStatus.NotRun, results[0].Chromium.Status);
             Assert.Contains("Chromium: not run (", summary, StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public async Task With_a_cache_folder_a_second_run_sends_fewer_requests_to_the_network()
+    {
+        // #1431: the engine keeps its HTTP cache on disk across runs, as the demo window does; the style sheet and the script
+        // (fresh for ten minutes) come from the cache the second time, the page itself (no freshness) from the server.
+        await using var server = Pages();
+        var sites = new[] { new Site("cached", server.Url("/cached.html")) };
+        var options = Loading with { CacheFolder = Path.Combine(_folder, "cache") };
+
+        var first = (await RealSiteRun.RunAsync(sites, Path.Combine(_folder, "first"), options))[0].Engine;
+        var second = (await RealSiteRun.RunAsync(sites, Path.Combine(_folder, "second"), options))[0].Engine;
+
+        Assert.Equal((PageStatus.Loaded, PageStatus.Loaded), (first.Status, second.Status));
+        Assert.Equal(0, first.CacheHits);
+        Assert.True(first.NetworkRequests >= 3, $"first run: {first.NetworkRequests} requests to the network");
+        Assert.Equal(2, second.CacheHits);
+        Assert.Equal(first.NetworkRequests - 2, second.NetworkRequests);
+        // The server saw the engine's style sheet request once (Chromium, where installed, sends its own).
+        lock (server.Received)
+        {
+            Assert.Equal(1, server.Received.Count(r => r.Target == "/cached.css" && r.Header("User-Agent")?.Contains("Chrome", StringComparison.Ordinal) != true));
+        }
+
+        Assert.Contains("were served from the cache", await File.ReadAllTextAsync(Path.Combine(_folder, "second", "summary.md"),
+            TestContext.Current.CancellationToken), StringComparison.Ordinal);
     }
 
     [Fact]

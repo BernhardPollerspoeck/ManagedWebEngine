@@ -40,6 +40,9 @@ internal sealed partial class BrowsingContext : IDisposable
     // The wait of the document's load event for its nested contexts (FramesLoadedAsync), set while it waits.
     private TaskCompletionSource? _framesLoaded;
 
+    /// <summary>The loads of scripts and style sheets a script inserted before the document's load; they delay it (#1432).</summary>
+    private readonly List<Task> _insertedLoads = [];
+
     private CancellationTokenSource? _loading;
     private NavigationId _navigation;
     private string? _currentUrl;
@@ -67,6 +70,12 @@ internal sealed partial class BrowsingContext : IDisposable
 
     // The Content-Security-Policy(-Report-Only) header policies of the response being shown next.
     private IReadOnlyList<CspPolicy> _responseCsp = [];
+
+    // The Permissions-Policy header of the response being shown next (#1425).
+    private string? _responsePermissionsPolicy;
+
+    // The Permissions Policy of every shown document (#1425).
+    private static readonly ConditionalWeakTable<Document, PermissionsPolicy> PermissionsPolicies = new();
 
     // The declarative refresh of the shown document (#1293): the Refresh header of the response being shown, whether the shared
     // refresh steps ran for the document ("will declaratively refresh"), a refresh declared before the document completely
@@ -272,7 +281,8 @@ internal sealed partial class BrowsingContext : IDisposable
     {
         if (IsTop)
         {
-            return CrossOriginIsolation.IsIsolated(true, _responseOpenerPolicy, _responseEmbedderPolicy);
+            return CrossOriginIsolation.IsIsolated(true, _responseOpenerPolicy, _responseEmbedderPolicy)
+                && FeatureEnabled(document, "cross-origin-isolated");
         }
 
         if (Parent!.Document is not { } parentDocument || !Parent.CrossOriginIsolatedByHeaders(parentDocument)
@@ -281,13 +291,62 @@ internal sealed partial class BrowsingContext : IDisposable
             return false;
         }
 
-        return parentDocument.Origin.IsSameOrigin(document.Origin) || AllowsCrossOriginIsolated(Container);
+        return FeatureEnabled(document, "cross-origin-isolated");
     }
 
-    /// <summary>Whether an iframe's allow attribute enables "cross-origin-isolated" (a directive without the allowlist 'none').</summary>
-    private static bool AllowsCrossOriginIsolated(Element? iframe) =>
-        (iframe?.GetAttribute("allow") ?? string.Empty).Split(';').Select(d => d.Split((char[])[' ', '\t', '\n', '\r', '\f'],
-            StringSplitOptions.RemoveEmptyEntries)).Any(tokens => tokens is ["cross-origin-isolated", ..] && !tokens.Contains("'none'"));
+    /// <summary>
+    /// Whether the policy-controlled <paramref name="feature"/> is enabled in <paramref name="document"/> for its own origin
+    /// (Permissions Policy, #1425); a document no context showed (DOMParser, createHTMLDocument) has no policy of its own and
+    /// is not restricted here.
+    /// </summary>
+    internal static bool FeatureEnabled(Document document, string feature) =>
+        !PermissionsPolicies.TryGetValue(document, out var policy) || policy.IsEnabled(feature);
+
+    /// <summary>The Permissions Policy of a shown document (#1425); null for a document no context showed.</summary>
+    internal static PermissionsPolicy? PermissionsPolicyOf(Document document) =>
+        PermissionsPolicies.TryGetValue(document, out var policy) ? policy : null;
+
+    /// <summary>
+    /// The Permissions Policy of a document this context shows (#1425): inherited from the remote frame's iframe in another
+    /// process (the page's <see cref="Page.FramePolicy"/>) for a top-level document, from the document around the iframe and
+    /// the iframe's allow and allowfullscreen attributes for a nested one; declared by its response's Permissions-Policy
+    /// header (an about:blank or about:srcdoc document and the engine's own pages declare none).
+    /// </summary>
+    private void AdoptPermissionsPolicy(Document document, string? header)
+    {
+        var inherited = IsTop ? _page.FramePolicy
+            : Parent!.Document is { } parentDocument && PermissionsPolicyOf(parentDocument) is { } parentPolicy
+                ? parentPolicy.ForFrame(ContainerPolicy(parentDocument))
+                : null;
+        PermissionsPolicies.AddOrUpdate(document, PermissionsPolicy.Create(document.Origin, inherited, header));
+    }
+
+    /// <summary>
+    /// The container policy of this nested context's iframe (HTML, "process permissions policy attributes"): 'self' is the
+    /// origin of the document around it, 'src' the origin its srcdoc (the document around it) or its src URL declares.
+    /// </summary>
+    private IReadOnlyDictionary<string, PermissionsAllowlist> ContainerPolicy(Document parentDocument)
+    {
+        var iframe = Container!;
+        var src = parentDocument.Origin;
+        if (!iframe.HasAttribute("srcdoc") && iframe.GetAttribute("src")?.Trim() is { Length: > 0 } text
+            && Url.TryParse(text, Parent!.BaseUrl ?? parentDocument.Url, out var url) && url!.Scheme != "about" && !url.Origin.IsOpaque)
+        {
+            src = url.Origin;
+        }
+
+        return PermissionsPolicy.ParseContainerPolicy(iframe.GetAttribute("allow"), iframe.HasAttribute("allowfullscreen"),
+            parentDocument.Origin, src);
+    }
+
+    /// <summary>
+    /// The Permissions Policy the document of this context's remote frame inherits (#1425), as header text for the process
+    /// manager (<see cref="RemoteFrameChanged.FramePolicy"/>); null without a document around the iframe.
+    /// </summary>
+    internal string? RemoteFramePolicy() =>
+        Parent?.Document is { } parentDocument && PermissionsPolicyOf(parentDocument) is { } parentPolicy
+            ? PermissionsPolicy.Serialize(parentPolicy.ForFrame(ContainerPolicy(parentDocument)))
+            : null;
 
     /// <summary>The nested contexts of the iframes of the current document, in tree order.</summary>
     public IReadOnlyList<BrowsingContext> Children => _children;
@@ -378,11 +437,13 @@ internal sealed partial class BrowsingContext : IDisposable
 
     /// <summary>
     /// The scripts of the current document, created now if it has no realm yet (a tool evaluates in a page without
-    /// scripts, or the page has init scripts); null without a document, without a script engine or with scripts off.
+    /// scripts, or the page has init scripts); null without a document, without a script engine or with scripts off (a
+    /// sandbox without allow-scripts, or a document parsed with scripting disabled).
     /// </summary>
     internal ScriptRunner? EnsureScripts()
     {
-        if (_scripts is null && _createScripts is { } create && _page.Services.Script is not null && !ScriptsDisabled)
+        if (_scripts is null && _createScripts is { } create && _page.Services.Script is not null && !ScriptsDisabled
+            && Document?.ScriptingEnabled != false)
         {
             create();
         }
@@ -447,6 +508,19 @@ internal sealed partial class BrowsingContext : IDisposable
         || (Container?.GetAttribute("sandbox") is { } sandbox
             && !sandbox.Split((char[])[' ', '\t', '\n', '\f', '\r'], StringSplitOptions.RemoveEmptyEntries)
                 .Any(token => token.Equals("allow-scripts", StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>
+    /// HTML "scripting is enabled" for a document this context is about to parse: the page has a script engine, the context
+    /// is not sandboxed without allow-scripts (<see cref="ScriptsDisabled"/>), no enforced sandbox directive of the response's
+    /// <paramref name="responseCsp"/> leaves allow-scripts out, and the document around a nested context has scripting (the
+    /// sandboxing flags of its CSP carry over to its frames). The parser parses noscript as raw text with it (#1400).
+    /// </summary>
+    private bool ScriptingEnabledFor(IReadOnlyList<CspPolicy> responseCsp) =>
+        _page.Services.Script is not null
+        && !ScriptsDisabled
+        && Parent?.Document?.ScriptingEnabled != false
+        && !responseCsp.Any(policy => !policy.ReportOnly && policy.Directives.TryGetValue("sandbox", out var sandbox)
+            && !sandbox.Values.Any(token => token.Equals("allow-scripts", StringComparison.OrdinalIgnoreCase)));
 
     /// <summary>
     /// The document of an iframe with a sandbox attribute without the allow-same-origin token, and of everything nested in it,
@@ -564,7 +638,7 @@ internal sealed partial class BrowsingContext : IDisposable
             var ownName = string.IsNullOrWhiteSpace(options.HostProduct) ? "ManagedWebEngine" : options.HostProduct.Trim();
             var bytes = UserAgentMaskWarningPage.Build(System.Globalization.CultureInfo.CurrentUICulture, site, ownName,
                 _page.OwnIdentity.UserAgent, _page.MaskedIdentity.UserAgent);
-            var (parsed, parseTime) = await Task.Run(() => TimedParse(bytes, new HtmlParseOptions(url)), cancellationToken);
+            var (parsed, parseTime) = await Task.Run(() => TimedParse(bytes, new HtmlParseOptions(url) { ScriptingEnabled = ScriptingEnabledFor([]) }), cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             _page.AddParseTime(parseTime);
             _maskWarning = (url.Href, site, parsed.Document);
@@ -587,6 +661,7 @@ internal sealed partial class BrowsingContext : IDisposable
         _loader.Revalidate = revalidate;
         // Every request of this navigation (document, style sheets, images) goes through the page's proxy of now.
         _loader.Proxy = _page.Proxy;
+        _loader.EmbedderTopLevelSite = _page.EmbedderTopLevelSite;
         var loading = new CancellationTokenSource();
         _loading = loading;
         _navigation = navigation;
@@ -603,7 +678,7 @@ internal sealed partial class BrowsingContext : IDisposable
     private void ShowInitialDocument(Url parentBase)
     {
         Url.TryParse("about:blank", null, out var blank);
-        var (parsed, parseTime) = TimedParse([], new HtmlParseOptions(blank!) { TransportEncoding = "utf-8" });
+        var (parsed, parseTime) = TimedParse([], new HtmlParseOptions(blank!) { TransportEncoding = "utf-8", ScriptingEnabled = ScriptingEnabledFor([]) });
         _page.AddParseTime(parseTime);
         var document = parsed.Document;
         var loading = new CancellationTokenSource();
@@ -614,10 +689,12 @@ internal sealed partial class BrowsingContext : IDisposable
         _responseRefresh = null;
         _responseOpenerPolicy = CrossOriginOpenerPolicy.UnsafeNone;
         _responseEmbedderPolicy = Parent?.EmbedderPolicy ?? CrossOriginEmbedderPolicy.UnsafeNone;
+        _responsePermissionsPolicy = null;
         var baseUrl = AdoptPolicies(document, parentBase, enginePage: false);
         if (SandboxedOrigin)
         {
             document.Origin = Origin.CreateOpaque();
+            AdoptPermissionsPolicy(document, null);
         }
 
         _styleEngine.SetStyleSheets(document, []);
@@ -783,7 +860,7 @@ internal sealed partial class BrowsingContext : IDisposable
         {
             Url.TryParse("about:blank", null, out var blank);
             var bytes = ErrorPage.Build(urlText, "This frame crashed", "The process of this frame ended. The page around it keeps running.");
-            var (parsed, parseTime) = await Task.Run(() => TimedParse(bytes, new HtmlParseOptions(blank!)), cancellationToken);
+            var (parsed, parseTime) = await Task.Run(() => TimedParse(bytes, new HtmlParseOptions(blank!) { ScriptingEnabled = ScriptingEnabledFor([]) }), cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             _page.AddParseTime(parseTime);
             await ShowDocumentAsync(parsed.Document, null, cancellationToken, enginePage: true);
@@ -952,7 +1029,7 @@ internal sealed partial class BrowsingContext : IDisposable
                 Url.TryParse("about:srcdoc", null, out var srcdocUrl);
                 var bytes = Encoding.UTF8.GetBytes(inline.Html);
                 var (inlineParsed, inlineTime) = await Task.Run(() => TimedParse(bytes,
-                    new HtmlParseOptions(srcdocUrl!) { TransportEncoding = "utf-8" }), cancellationToken);
+                    new HtmlParseOptions(srcdocUrl!) { TransportEncoding = "utf-8", ScriptingEnabled = ScriptingEnabledFor([]) }), cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
                 _page.AddParseTime(inlineTime);
                 _responseReferrerPolicy = null;
@@ -961,6 +1038,7 @@ internal sealed partial class BrowsingContext : IDisposable
                 // An about:srcdoc document has the embedder policy of the document around it.
                 _responseOpenerPolicy = CrossOriginOpenerPolicy.UnsafeNone;
                 _responseEmbedderPolicy = Parent?.EmbedderPolicy ?? CrossOriginEmbedderPolicy.UnsafeNone;
+                _responsePermissionsPolicy = null;
                 await ShowDocumentAsync(inlineParsed.Document, inline.Base, cancellationToken);
                 return;
             }
@@ -1034,7 +1112,13 @@ internal sealed partial class BrowsingContext : IDisposable
                 return;
             }
 
-            var options = new HtmlParseOptions(resource.Url) { TransportEncoding = resource.Charset };
+            // The response's CSP comes first: its sandbox directive decides whether scripting is enabled for the parse.
+            var responseCsp = ParseCspHeaders(resource);
+            var options = new HtmlParseOptions(resource.Url)
+            {
+                TransportEncoding = resource.Charset,
+                ScriptingEnabled = ScriptingEnabledFor(responseCsp),
+            };
             var (parsed, parseTime) = await Task.Run(() => TimedParse(resource.Body, options), cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             _page.AddParseTime(parseTime);
@@ -1045,7 +1129,6 @@ internal sealed partial class BrowsingContext : IDisposable
                 _currentUrl = resource.Url.Href;
             }
 
-            var responseCsp = ParseCspHeaders(resource);
             if (!IsTop && FrameAncestorsRefuse(new CspList(responseCsp), resource.Url))
             {
                 await ShowErrorAsync(navigation, urlText, resource.Url, NavigationError.Other,
@@ -1086,6 +1169,7 @@ internal sealed partial class BrowsingContext : IDisposable
             _responseRefresh = resource.Headers.Get("Refresh");
             _responseOpenerPolicy = CrossOriginIsolation.ParseOpenerPolicy(resource.Headers.Get("Cross-Origin-Opener-Policy"));
             _responseEmbedderPolicy = CrossOriginIsolation.ParseEmbedderPolicy(resource.Headers.Get("Cross-Origin-Embedder-Policy"));
+            _responsePermissionsPolicy = resource.Headers.Get("Permissions-Policy");
             // :lang() falls back to the Content-Language header when it names exactly one language (#1234).
             parsed.Document.ContentLanguage = resource.Headers.Get("Content-Language")?.Split(',') is [var language]
                 && language.Trim().Length > 0 ? language.Trim() : null;
@@ -1171,7 +1255,7 @@ internal sealed partial class BrowsingContext : IDisposable
         var (title, message) = UrlWarningPage.TextOf(threat);
         Publish(new NavigationFailed(_page.Id, navigation, urlText, NavigationError.UnsafeUrl, message));
         var bytes = UrlWarningPage.Build(url.Href, title, message);
-        var (parsed, parseTime) = await Task.Run(() => TimedParse(bytes, new HtmlParseOptions(url)), cancellationToken);
+        var (parsed, parseTime) = await Task.Run(() => TimedParse(bytes, new HtmlParseOptions(url) { ScriptingEnabled = ScriptingEnabledFor([]) }), cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         _page.AddParseTime(parseTime);
         _urlWarning = (url.Href, threat, parsed.Document);
@@ -1191,7 +1275,7 @@ internal sealed partial class BrowsingContext : IDisposable
         Publish(new NavigationFailed(_page.Id, navigation, url.Href, NavigationError.Certificate,
             $"{CertificateWarningPage.Title}: {CertificateWarningPage.ReasonText(certificate.Reason)}"));
         var bytes = CertificateWarningPage.Build(certificate, canContinue);
-        var (parsed, parseTime) = await Task.Run(() => TimedParse(bytes, new HtmlParseOptions(url)), cancellationToken);
+        var (parsed, parseTime) = await Task.Run(() => TimedParse(bytes, new HtmlParseOptions(url) { ScriptingEnabled = ScriptingEnabledFor([]) }), cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         _page.AddParseTime(parseTime);
         _certificateWarning = (url.Href, certificate, canContinue, parsed.Document);
@@ -1203,6 +1287,9 @@ internal sealed partial class BrowsingContext : IDisposable
     {
         var start = Stopwatch.GetTimestamp();
         var result = _page.Services.Html.ParseDocument(bytes, options);
+        // The document keeps the parse's scripting state whatever parser built it: the scripts, layout (noscript) and the
+        // serializer follow it.
+        result.Document.ScriptingEnabled = options.ScriptingEnabled;
         return (result, Stopwatch.GetElapsedTime(start));
     }
 
@@ -1215,7 +1302,7 @@ internal sealed partial class BrowsingContext : IDisposable
         Publish(new NavigationFailed(_page.Id, navigation, urlText, error, message));
         Url.TryParse("about:blank", null, out var blank);
         var bytes = ErrorPage.Build(urlText, "This page cannot be shown", message);
-        var (parsed, parseTime) = await Task.Run(() => TimedParse(bytes, new HtmlParseOptions(url ?? blank!)), cancellationToken);
+        var (parsed, parseTime) = await Task.Run(() => TimedParse(bytes, new HtmlParseOptions(url ?? blank!) { ScriptingEnabled = ScriptingEnabledFor([]) }), cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         _page.AddParseTime(parseTime);
         await ShowDocumentAsync(parsed.Document, null, cancellationToken, enginePage: true);
@@ -1243,6 +1330,15 @@ internal sealed partial class BrowsingContext : IDisposable
         // async scripts run as they arrive. Complete waits for the async scripts, the images and the web fonts.
         document.ReadyState = DocumentReadyState.Loading;
         DeclareRefreshesOf(document, enginePage);
+
+        // A style sheet link a script inserts (or re-points) from now on loads too, applies after the parsed sheets and fires
+        // load or error at the link (#1432); the parsed links keep their sheets.
+        var linkedSheets = Elements(document).Where(element => element.LocalName == HtmlNames.Link)
+            .ToDictionary(link => link, link => (Href: link.GetAttribute("href"), Sheets: new List<StyleSheet>()));
+        _insertedLoads.Clear();
+        Action<Element> styleSheetLinkChanged = link =>
+            DelayLoad(document, LoadInsertedStyleSheetAsync(document, link, baseUrl, sheets, linkedSheets, cancellationToken));
+        document.LinkChanged = styleSheetLinkChanged;
         var asyncScripts = await RunScriptsAsync(document, baseUrl, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         _scriptsReady = true;
@@ -1262,11 +1358,16 @@ internal sealed partial class BrowsingContext : IDisposable
         if (IsTop && !enginePage && _urlWarning?.Document != document)
         {
             _ = LoadFaviconAsync(document, baseUrl, cancellationToken);
-            document.LinkChanged = link => { _ = LoadFaviconAsync(document, baseUrl, cancellationToken); };
+            document.LinkChanged = link =>
+            {
+                styleSheetLinkChanged(link);
+                _ = LoadFaviconAsync(document, baseUrl, cancellationToken);
+            };
         }
 
         await Task.WhenAll(images, asyncScripts);
         cancellationToken.ThrowIfCancellationRequested();
+        await InsertedLoadsAsync(cancellationToken);
         await FramesLoadedAsync(cancellationToken);
 
         LoadsDone = true;
@@ -1316,6 +1417,8 @@ internal sealed partial class BrowsingContext : IDisposable
         DocumentPolicies.AddOrUpdate(document, enginePage ? CspList.Empty
             : (parentDocument is not null ? CspOf(parentDocument) : new CspList(headerCsp)).With(MetaPolicies(document)));
         var documentCsp = CspOf(document);
+        AdoptPermissionsPolicy(document, enginePage || parentDocument is not null ? null : _responsePermissionsPolicy);
+        _responsePermissionsPolicy = null;
         _styleEngine.SetStyleAttributeFilter(document, documentCsp.Policies.Count == 0 ? null : StyleAttributeFilter(document, documentCsp));
         TargetElement.Update(document);
 
@@ -1348,6 +1451,7 @@ internal sealed partial class BrowsingContext : IDisposable
         var started = IsTop ? _page.NavigationStarted : Stopwatch.GetTimestamp();
         Animations = new AnimationTimeline(_styleEngine, () => Stopwatch.GetElapsedTime(started).TotalMilliseconds,
             _page.Services.AnimationTime?.TotalMilliseconds);
+        Animations.FrameRequested = _page.RequestFrame;
         DocumentSize = default;
         BaseUrl = baseUrl;
         Fragments = null;
@@ -1721,7 +1825,8 @@ internal sealed partial class BrowsingContext : IDisposable
 
     /// <summary>
     /// Creates the nested context of every HTML iframe in <paramref name="root"/> (the parsed document, or a node a script
-    /// inserted into it) that has none yet, and loads its document; none beyond <see cref="MaxDepth"/>.
+    /// inserted into it), also in its shadow trees, open or closed (#1401: "connected" is shadow-including), that has none yet,
+    /// and loads its document; none beyond <see cref="MaxDepth"/>.
     /// </summary>
     private void CreateFrames(Node root, Url baseUrl)
     {
@@ -1730,7 +1835,9 @@ internal sealed partial class BrowsingContext : IDisposable
             return;
         }
 
-        var elements = root is Element { IsHtml: true } inserted ? Elements(root).Prepend(inserted) : Elements(root);
+        var elements = root is Element { IsHtml: true } inserted
+            ? ShadowIncludingElements(root).Prepend(inserted)
+            : ShadowIncludingElements(root);
         foreach (var element in elements.ToList())
         {
             if (element.LocalName != HtmlNames.Iframe || _children.Any(child => child.Container == element))
@@ -1833,10 +1940,20 @@ internal sealed partial class BrowsingContext : IDisposable
     /// </summary>
     private async Task<Task> RunScriptsAsync(Document document, Url baseUrl, CancellationToken cancellationToken)
     {
-        if (_page.Services.Script is not { } engine || ScriptsDisabled)
+        // A document parsed with scripting disabled (a CSP sandbox without allow-scripts) runs none either.
+        if (_page.Services.Script is not { } engine || ScriptsDisabled || !document.ScriptingEnabled)
         {
             return Task.CompletedTask;
         }
+
+        // A script element a script inserts from now on runs too (HTML "prepare the script element", #1432).
+        document.ScriptInserted = node =>
+        {
+            if (Document == document && !ScriptsDisabled)
+            {
+                RunInsertedScripts(node, document, baseUrl, cancellationToken);
+            }
+        };
 
         var importMap = _importMap;
         var blocking = new List<(Task<ScriptSource?> Fetch, Element Element)>();
@@ -1852,11 +1969,12 @@ internal sealed partial class BrowsingContext : IDisposable
                 Runner();
             }
 
-            if (element.LocalName != HtmlNames.Script)
+            if (element.LocalName != HtmlNames.Script || element.ScriptStarted)
             {
                 continue;
             }
 
+            element.ScriptStarted = true;
             var scripts = Runner();
             var kind = ScriptKindOf(element);
             if (kind == ScriptKind.ImportMap)
@@ -1940,6 +2058,137 @@ internal sealed partial class BrowsingContext : IDisposable
         }
 
         return Task.WhenAll(asynchronous);
+    }
+
+    /// <summary>
+    /// Prepares the script elements a script inserted into the document (<paramref name="root"/> and the elements in it) that
+    /// have not started yet (HTML "prepare the script element"; #1432). An external classic script is fetched and runs when
+    /// it arrives, in no particular order (a script-inserted script is async unless <c>async</c> was set to false, which the
+    /// engine does not keep apart), then <c>load</c> fires at the element, or <c>error</c> when it did not load. An inline
+    /// one runs as a task of its own right after the inserting script (a browser runs it during the insertion). Import maps
+    /// and data blocks never run; an inline script without text starts once it gets its text. Inserted before the document's
+    /// load, they delay it.
+    /// </summary>
+    private void RunInsertedScripts(Node root, Document document, Url baseUrl, CancellationToken cancellationToken)
+    {
+        var elements = root is Element { IsHtml: true } inserted ? Elements(root).Prepend(inserted) : Elements(root);
+        foreach (var element in elements.ToList())
+        {
+            if (element.LocalName != HtmlNames.Script || element.ScriptStarted)
+            {
+                continue;
+            }
+
+            var src = element.GetAttribute("src");
+            if (src is null && string.IsNullOrEmpty(element.TextContent))
+            {
+                continue;
+            }
+
+            element.ScriptStarted = true;
+            var kind = ScriptKindOf(element);
+            if (kind is ScriptKind.ImportMap or ScriptKind.Data || (kind == ScriptKind.Classic && element.HasAttribute("nomodule")))
+            {
+                continue;
+            }
+
+            var scripts = EnsureScripts();
+            if (scripts is null)
+            {
+                return;
+            }
+
+            var module = kind == ScriptKind.Module;
+            if (src is null)
+            {
+                var text = element.TextContent ?? string.Empty;
+                if (!Refused(CspOf(document).CheckInline(CspInline.Script, text, element.GetAttribute("nonce")), document))
+                {
+                    DelayLoad(document, RunWhenFetchedAsync(scripts, Task.FromResult<ScriptSource?>(new ScriptSource(text, document.Url.Href)),
+                        element, module, inline: true, document, cancellationToken));
+                }
+
+                continue;
+            }
+
+            if (src.Trim().Length == 0 || !Url.TryParse(src.Trim(), baseUrl, out var url))
+            {
+                scripts.Log(ConsoleLevel.Error, $"The script source \"{src}\" is not a valid URL.", document.Url.Href);
+                DelayLoad(document, FireScriptEventAsync(element, "error", document, cancellationToken));
+                continue;
+            }
+
+            var csp = CspOf(document);
+            url = csp.Upgrade(url!);
+            if (Refused(csp.CheckFetch(CspFetch.Script, url, document.Origin, element.GetAttribute("nonce"), parserInserted: false), document))
+            {
+                DelayLoad(document, FireScriptEventAsync(element, "error", document, cancellationToken));
+                continue;
+            }
+
+            DelayLoad(document, RunInsertedExternalScriptAsync(scripts, FetchScriptAsync(scripts, url, element, document, module, cancellationToken),
+                element, module, document, cancellationToken));
+        }
+    }
+
+    /// <summary>
+    /// Keeps the load of a script or style sheet a script inserted while the document has not loaded yet: the document's load
+    /// waits for it (HTML "delay the load event"). Later ones run on their own.
+    /// </summary>
+    private void DelayLoad(Document document, Task load)
+    {
+        if (document.ReadyState != DocumentReadyState.Complete && !load.IsCompleted)
+        {
+            _insertedLoads.Add(load);
+        }
+    }
+
+    /// <summary>Waits for the inserted scripts and style sheets that delay the load, also those they inserted meanwhile.</summary>
+    private async Task InsertedLoadsAsync(CancellationToken cancellationToken)
+    {
+        while (_insertedLoads.Count > 0)
+        {
+            var pending = _insertedLoads.ToArray();
+            _insertedLoads.Clear();
+            try
+            {
+                await Task.WhenAll(pending).WaitAsync(cancellationToken);
+            }
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                // A failed load was reported where it failed (console, error event); it does not hold the document's load.
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+    }
+
+    private async Task RunInsertedExternalScriptAsync(ScriptRunner scripts, Task<ScriptSource?> fetch, Element element, bool module,
+        Document document, CancellationToken cancellationToken)
+    {
+        await Task.Yield();
+        var source = await fetch;
+        if (cancellationToken.IsCancellationRequested || Document != document)
+        {
+            return;
+        }
+
+        if (source is not null)
+        {
+            RunScript(scripts, source, element, module, inline: false);
+        }
+
+        FireLoadEvent(element, new Event(source is null ? "error" : "load") { IsTrusted = true });
+    }
+
+    /// <summary>An error event at a script element that could not be fetched, as a task of its own.</summary>
+    private async Task FireScriptEventAsync(Element element, string type, Document document, CancellationToken cancellationToken)
+    {
+        await Task.Yield();
+        if (!cancellationToken.IsCancellationRequested && Document == document)
+        {
+            FireLoadEvent(element, new Event(type) { IsTrusted = true });
+        }
     }
 
     private static bool HasEventHandlerAttribute(Element element)
@@ -2433,6 +2682,34 @@ internal sealed partial class BrowsingContext : IDisposable
         }
 
         return sheets;
+    }
+
+    /// <summary>
+    /// Loads the sheet of a style sheet link a script inserted or whose <c>href</c> it changed (#1432), then applies the
+    /// document's sheets again (the parsed ones, then those of the inserted links in the order they arrived) and fires
+    /// <c>load</c> at the link, or <c>error</c> when its sheet did not load.
+    /// </summary>
+    private async Task LoadInsertedStyleSheetAsync(Document document, Element link, Url baseUrl, IReadOnlyList<StyleSheet> parsed,
+        Dictionary<Element, (string? Href, List<StyleSheet> Sheets)> linked, CancellationToken cancellationToken)
+    {
+        if (!link.IsConnected || !IsStyleSheetLink(link) || IsPrintOnly(link) || link.GetAttribute("href") is not { Length: > 0 } href
+            || (linked.TryGetValue(link, out var known) && known.Href == href) || !Url.TryParse(href, baseUrl, out var url))
+        {
+            return;
+        }
+
+        linked[link] = (href, []);
+        await Task.Yield();
+        var loaded = await LoadSheetAsync(url!, document, link, 0, cancellationToken);
+        if (cancellationToken.IsCancellationRequested || Document != document || !linked.TryGetValue(link, out var entry) || entry.Href != href)
+        {
+            return;
+        }
+
+        linked[link] = (href, loaded);
+        _styleEngine.SetStyleSheets(document, [.. parsed, .. linked.Values.SelectMany(value => value.Sheets)]);
+        _page.RequestFrame();
+        FireLoadEvent(link, new Event(loaded.Count > 0 ? "load" : "error") { IsTrusted = true });
     }
 
     /// <summary>A linked (<paramref name="link"/>) or imported (null: no-cors) sheet with its imports before it; empty if it cannot be loaded.</summary>
@@ -2974,6 +3251,37 @@ internal sealed partial class BrowsingContext : IDisposable
                 }
 
                 foreach (var descendant in Elements(element))
+                {
+                    yield return descendant;
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The HTML elements below <paramref name="root"/> in shadow-including tree order: a shadow host's shadow tree (open or
+    /// closed) before its children.
+    /// </summary>
+    private static IEnumerable<Element> ShadowIncludingElements(Node root)
+    {
+        if (root is Element { ShadowRoot: { } shadow })
+        {
+            foreach (var element in ShadowIncludingElements(shadow))
+            {
+                yield return element;
+            }
+        }
+
+        for (var child = root.FirstChild; child is not null; child = child.NextSibling)
+        {
+            if (child is Element element)
+            {
+                if (element.IsHtml)
+                {
+                    yield return element;
+                }
+
+                foreach (var descendant in ShadowIncludingElements(element))
                 {
                     yield return descendant;
                 }

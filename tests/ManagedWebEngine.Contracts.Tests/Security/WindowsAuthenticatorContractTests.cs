@@ -106,6 +106,17 @@ public sealed class WindowsAuthenticatorContractTests : AuthenticatorContract
             NativeMemory.Free(assertion);
         }
 
+        // The contract does not list passkeys (#1427): the platform holds none here (NTE_NOT_FOUND).
+        public int GetPlatformCredentialList(WEBAUTHN_GET_CREDENTIALS_OPTIONS* options, WEBAUTHN_CREDENTIAL_DETAILS_LIST** list)
+        {
+            *list = null;
+            return unchecked((int)0x80090011);
+        }
+
+        public void FreePlatformCredentialList(WEBAUTHN_CREDENTIAL_DETAILS_LIST* list)
+        {
+        }
+
         public int GetCancellationId(out Guid id)
         {
             id = _cancellationId;

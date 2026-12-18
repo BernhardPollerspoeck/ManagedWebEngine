@@ -266,7 +266,65 @@ public sealed class DeclarativeRefreshTests
         Assert.Empty(session.Requested);
     }
 
-    private sealed record Resource(string Html, string? Refresh = null, string ContentType = "text/html; charset=utf-8", Task? Gate = null);
+    [Fact]
+    public async Task A_refresh_inside_noscript_is_not_followed_in_a_document_with_scripts()
+    {
+        // #1400: with scripting enabled noscript content is raw text, so its meta is no element (Microsoft's and Google's sign-in).
+        await using var session = await Session.OpenAsync(new Dictionary<string, Resource>
+        {
+            ["/dir/page.html"] = new("""<noscript><p>JS off</p><meta http-equiv="refresh" content="0;url=/off"></noscript><p>on</p>"""),
+        });
+        await session.SettleAsync();
+
+        Assert.Empty(session.Requested);
+    }
+
+    [Fact]
+    public async Task A_refresh_inside_noscript_is_followed_when_scripts_are_switched_off()
+    {
+        await using var session = await Session.OpenAsync(new Dictionary<string, Resource>
+        {
+            ["/dir/page.html"] = new("""<noscript><meta http-equiv="refresh" content="0;url=/off"></noscript>"""),
+        }, scripts: false);
+        await session.SettleAsync();
+
+        Assert.Equal([new NavigationRequested(Page, "https://refresh.test/off", true)], session.Requested);
+    }
+
+    [Fact]
+    public async Task A_refresh_inside_noscript_is_followed_in_an_iframe_sandboxed_without_allow_scripts()
+    {
+        await using var session = await Session.OpenAsync(new Dictionary<string, Resource>
+        {
+            ["/dir/page.html"] = new("""<iframe sandbox src="frame1.html"></iframe><iframe sandbox="allow-scripts" src="frame3.html"></iframe>"""),
+            ["/dir/frame1.html"] = new("""<noscript><meta http-equiv="refresh" content="0; url=frame2.html"></noscript>"""),
+            ["/dir/frame2.html"] = new("<p>second</p>"),
+            ["/dir/frame3.html"] = new("""<noscript><meta http-equiv="refresh" content="0; url=frame4.html"></noscript>"""),
+            ["/dir/frame4.html"] = new("<p>never</p>"),
+        });
+
+        await session.WaitUntilAsync(() => session.Served.Contains("/dir/frame2.html"));
+        await session.SettleAsync();
+
+        Assert.DoesNotContain("/dir/frame4.html", session.Served);
+    }
+
+    [Fact]
+    public async Task A_refresh_inside_noscript_is_followed_under_a_csp_sandbox_without_allow_scripts()
+    {
+        await using var session = await Session.OpenAsync(new Dictionary<string, Resource>
+        {
+            ["/dir/page.html"] = new("""<noscript><meta http-equiv="refresh" content="0;url=/off"></noscript><script>console.log('ran')</script>""",
+                Csp: "sandbox allow-forms"),
+        });
+        await session.SettleAsync();
+
+        Assert.Equal([new NavigationRequested(Page, "https://refresh.test/off", true)], session.Requested);
+        Assert.DoesNotContain(session.All, message => message is ConsoleMessage);
+    }
+
+    private sealed record Resource(string Html, string? Refresh = null, string ContentType = "text/html; charset=utf-8", Task? Gate = null,
+        string? Csp = null);
 
     private sealed class Session : IAsyncDisposable
     {
@@ -290,7 +348,7 @@ public sealed class DeclarativeRefreshTests
         public IReadOnlyCollection<string> Served => _pages.Served.ToArray();
 
         public static async Task<Session> OpenAsync(Dictionary<string, Resource> resources, bool waitForComplete = true,
-            IUrlCheck? urlCheck = null)
+            IUrlCheck? urlCheck = null, bool scripts = true)
         {
             var pages = new Pages(resources);
             var services = Fakes.Services() with
@@ -309,7 +367,7 @@ public sealed class DeclarativeRefreshTests
                 PaintPhase = new PaintPhase(),
                 Paint = new SkiaPaintBackend(),
                 Compositor = new LayerCompositor(new SkiaPaintBackend()),
-                Script = new JintScriptEngine(),
+                Script = scripts ? new JintScriptEngine() : null,
                 UrlCheck = urlCheck,
             };
             var session = new Session(InProcessEngine.Start(services), pages);
@@ -422,6 +480,11 @@ public sealed class DeclarativeRefreshTests
             if (resource.Refresh is { } refresh)
             {
                 headers.Add("Refresh", refresh);
+            }
+
+            if (resource.Csp is { } csp)
+            {
+                headers.Add("Content-Security-Policy", csp);
             }
 
             return new HttpResponse

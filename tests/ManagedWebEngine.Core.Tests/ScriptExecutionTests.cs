@@ -1,4 +1,5 @@
 using System.Text;
+using ManagedWebEngine.Css.AngleSharp;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Html.AngleSharp;
 using ManagedWebEngine.Net;
@@ -229,6 +230,120 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
         var messages = await LoadAsync(site, until: m => m is ConsoleMessage { Text: "done" });
 
         Assert.Equal(["chunk1,chunk2 true function", "error broken", "true false true", "{\"a\":1} true", "TypeError", "null x", "done"],
+            Texts(messages));
+    }
+
+    [Fact]
+    public async Task A_fetched_response_piped_through_a_text_decoder_and_a_line_splitter_gives_its_lines()
+    {
+        // Streaming responses (NDJSON, AI chat UIs) through TextDecoderStream and a TransformStream (#1430).
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <script>
+                (async () => {
+                  const response = await fetch('lines.ndjson');
+                  let rest = '';
+                  const splitter = new TransformStream({
+                    transform(chunk, controller) {
+                      const parts = (rest + chunk).split('\n');
+                      rest = parts.pop();
+                      for (const line of parts) if (line) controller.enqueue(JSON.parse(line).n);
+                    },
+                    flush(controller) { if (rest) controller.enqueue(JSON.parse(rest).n); },
+                  });
+                  const numbers = [];
+                  for await (const n of response.body.pipeThrough(new TextDecoderStream()).pipeThrough(splitter)) numbers.push(n);
+                  console.log(numbers.join(',') + ' ' + response.bodyUsed);
+                  const byob = (await fetch('lines.ndjson')).body.getReader({ mode: 'byob' });
+                  const first = await byob.read(new Uint8Array(4));
+                  console.log(first.value.length + ' ' + new TextDecoder().decode(first.value));
+                  console.log('done');
+                })().catch((e) => { console.log('failed ' + e + ' ' + e.stack); console.log('done'); });
+                </script>
+                """),
+            ["lines.ndjson"] = new Resource("{\"n\":1}\n{\"n\":2}\n{\"n\":\"ä\"}"u8.ToArray(), "application/x-ndjson"),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is ConsoleMessage { Text: "done" });
+
+        Assert.Equal(["1,2,ä true", "4 {\"n\"", "done"], Texts(messages));
+    }
+
+    [Fact]
+    public async Task Gzip_round_trip_tee_at_two_speeds_and_a_writable_stream_with_backpressure()
+    {
+        // CompressionStream and DecompressionStream on System.IO.Compression, tee and WritableStream (#1430).
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <script>
+                (async () => {
+                  const text = 'streams '.repeat(1000);
+                  const compressed = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
+                  const back = await new Response(new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+                  console.log((compressed.byteLength < 200) + ' ' + (back === text) + ' ' + new Uint8Array(compressed)[0]);
+                  const roundTrip = async (format) => {
+                    const c = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream(format))).arrayBuffer();
+                    return await new Response(new Blob([c]).stream().pipeThrough(new DecompressionStream(format))).text() === text;
+                  };
+                  console.log('deflate ' + await roundTrip('deflate'));
+                  console.log('deflate-raw ' + await roundTrip('deflate-raw'));
+                  try { await new Response(new Blob([new Uint8Array([1, 2, 3])]).stream().pipeThrough(new DecompressionStream('gzip'))).text(); }
+                  catch (e) { console.log('damaged ' + e.name); }
+                  const deflated = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer();
+                  try { await new Response(new Blob([deflated.slice(0, deflated.byteLength - 2)]).stream().pipeThrough(new DecompressionStream('deflate'))).text(); }
+                  catch (e) { console.log('cut off ' + e.name); }
+                  const corrupt = new Uint8Array(deflated).slice();
+                  for (let k = 10; k < corrupt.length - 6; k++) corrupt[k] ^= 0x5a;
+                  try { await new Response(new Blob([corrupt]).stream().pipeThrough(new DecompressionStream('deflate'))).text(); }
+                  catch (e) { console.log('corrupt ' + e.name); }
+                  const gzipped = new Uint8Array(compressed).slice();
+                  gzipped[20] ^= 0xff;
+                  try { await new Response(new Blob([gzipped]).stream().pipeThrough(new DecompressionStream('gzip'))).text(); }
+                  catch (e) { console.log('corrupt gzip ' + e.name); }
+                  const extra = new DecompressionStream('deflate');
+                  const extraReader = extra.readable.getReader();
+                  extra.writable.getWriter().write(new Uint8Array([...new Uint8Array(deflated), 0])).catch(() => {});
+                  const first = await extraReader.read();
+                  try { await extraReader.read(); } catch (e) { console.log('extra ' + (new TextDecoder().decode(first.value) === text) + ' ' + e.name); }
+                  const controller = new AbortController();
+                  const upload = fetch('/upload', { method: 'POST', body: new ReadableStream({ cancel(r) { console.log('body cancelled ' + r.name); } }), duplex: 'half', signal: controller.signal });
+                  controller.abort();
+                  try { await upload; } catch (e) { console.log('upload ' + e.name); }
+
+                  let i = 0;
+                  const source = new ReadableStream({ pull(c) { if (i < 5) c.enqueue(++i); else c.close(); } });
+                  const [fast, slow] = source.tee();
+                  const fastSeen = [];
+                  for await (const v of fast) fastSeen.push(v);
+                  const slowReader = slow.getReader();
+                  const slowSeen = [];
+                  for (;;) { await new Promise((r) => setTimeout(r, 1)); const r = await slowReader.read(); if (r.done) break; slowSeen.push(r.value); }
+                  console.log(fastSeen.join(',') + ' ' + slowSeen.join(','));
+
+                  const written = [];
+                  const writable = new WritableStream({ write(chunk) { return new Promise((r) => setTimeout(() => { written.push(chunk); r(); }, 1)); } },
+                    new CountQueuingStrategy({ highWaterMark: 2 }));
+                  const writer = writable.getWriter();
+                  const sizes = [writer.desiredSize];
+                  writer.write('a'); sizes.push(writer.desiredSize);
+                  writer.write('b'); sizes.push(writer.desiredSize);
+                  await writer.ready;
+                  await writer.close();
+                  console.log(sizes.join(',') + ' ' + written.join(''));
+                  const piped = [];
+                  await ReadableStream.from(['x', 'y', 'z']).pipeTo(new WritableStream({ write(c) { piped.push(c); } }));
+                  console.log(piped.join(''));
+                  console.log('done');
+                })().catch((e) => { console.log('failed ' + e + ' ' + e.stack); console.log('done'); });
+                </script>
+                """),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is ConsoleMessage { Text: "done" });
+
+        Assert.Equal(["true true 31", "deflate true", "deflate-raw true", "damaged TypeError", "cut off TypeError", "corrupt TypeError", "corrupt gzip TypeError", "extra true TypeError", "body cancelled AbortError", "upload AbortError", "1,2,3,4,5 1,2,3,4,5", "2,1,0 ab", "xyz", "done"],
             Texts(messages));
     }
 
@@ -562,6 +677,123 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
         }
     }
 
+    [Fact]
+    public async Task Scripts_a_script_inserts_run_fire_load_or_error_and_delay_the_load()
+    {
+        // HTML "prepare the script element" for script-inserted scripts (#1432): TinyMCE loads its theme and plugins this way.
+        var site = new Site
+        {
+            ["index.html"] = new(Encoding.UTF8.GetBytes("""
+                <!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline'"></head>
+                <body><script>
+                const add = (attributes, text) => {
+                  const script = document.createElement('script');
+                  for (const [name, value] of Object.entries(attributes)) script.setAttribute(name, value);
+                  if (text) script.textContent = text;
+                  const what = attributes.src || attributes.type || (text ? 'inline' : 'empty');
+                  script.onload = () => console.log('load ' + what);
+                  script.onerror = () => console.log('error ' + what);
+                  document.head.appendChild(script);
+                  return script;
+                };
+                add({ src: 'slow.js' });
+                add({ src: 'missing.js' });
+                add({ src: 'https://elsewhere.test/refused.js' });
+                add({ src: 'https://[' });
+                add({}, "console.log('inline inserted ran')");
+                add({ type: 'importmap' }, '{"imports":{}}');
+                add({ type: 'text/plain' }, "console.log('data block ran')");
+                add({ nomodule: '' }, "console.log('nomodule ran')");
+                add({}).textContent = "console.log('text given later ran')";
+                window.addEventListener('load', () => console.log('window load'));
+                console.log('inserter done');
+                </script></body></html>
+                """), "text/html; charset=utf-8"),
+            ["slow.js"] = Js("console.log('slow ran')", delayMs: 300),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is LoadStateChanged { State: LoadState.Complete });
+
+        var logs = messages.OfType<ConsoleMessage>().Where(m => m.Level == ConsoleLevel.Log).Select(m => m.Text).ToList();
+        Assert.Equal(
+            ["error https://[", "error https://elsewhere.test/refused.js", "error missing.js", "inline inserted ran", "inserter done",
+                "load slow.js", "slow ran", "text given later ran", "window load"],
+            logs.Order(StringComparer.Ordinal));
+        Assert.Equal("inserter done", logs[0]);
+        Assert.True(logs.IndexOf("slow ran") < logs.IndexOf("load slow.js"));
+        // The window's load waits for the inserted scripts, the slow one included.
+        Assert.Equal("window load", logs[^1]);
+        Assert.Contains(messages, m => m is ConsoleMessage { Level: ConsoleLevel.Error } error && error.Text.Contains("missing.js", StringComparison.Ordinal));
+        Assert.DoesNotContain("refused.js", site.Requests);
+    }
+
+    [Fact]
+    public async Task Scripts_that_started_or_came_from_parsed_markup_never_run_when_inserted()
+    {
+        // The "already started" flag (#1432): parsed scripts, their clones, and scripts of markup a script parsed.
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <script id="parsed">console.log('parsed ran')</script>
+                <script>
+                const parsedScript = document.getElementById('parsed');
+                document.body.appendChild(parsedScript.cloneNode(true));
+                document.body.appendChild(parsedScript);
+                const fresh = document.createElement('script');
+                fresh.textContent = "console.log('clone of a fresh script ran')";
+                document.body.appendChild(fresh.cloneNode(true));
+                const fromParser = new DOMParser().parseFromString("<script>console.log('DOMParser script ran')<\/script>", 'text/html');
+                document.body.appendChild(fromParser.querySelector('script'));
+                const created = document.implementation.createHTMLDocument();
+                created.body.innerHTML = "<script>console.log('createHTMLDocument script ran')<\/script>";
+                document.body.appendChild(created.body.firstChild);
+                document.body.insertAdjacentHTML('beforeend', "<script>console.log('markup script ran')<\/script>");
+                console.log('done');
+                </script>
+                """),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is LoadStateChanged { State: LoadState.Complete }, realCss: true);
+
+        Assert.Equal(["parsed ran", "done", "clone of a fresh script ran"], Texts(messages));
+    }
+
+    [Fact]
+    public async Task Style_sheet_links_a_script_inserts_apply_fire_load_or_error_and_load_again_on_an_href_change()
+    {
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <div id="t">text</div>
+                <script>
+                const color = () => getComputedStyle(document.getElementById('t')).color;
+                const link = (href) => {
+                  const element = document.createElement('link');
+                  element.setAttribute('rel', 'stylesheet');
+                  element.setAttribute('href', href);
+                  element.onload = () => console.log('load ' + element.getAttribute('href') + ' ' + color());
+                  element.onerror = () => console.log('error ' + element.getAttribute('href'));
+                  document.head.appendChild(element);
+                  return element;
+                };
+                const first = link('a.css');
+                first.addEventListener('load', () => first.setAttribute('href', 'b.css'), { once: true });
+                link('missing.css');
+                window.addEventListener('load', () => console.log('window load ' + color()));
+                console.log('before ' + color());
+                </script>
+                """),
+            ["a.css"] = new(Encoding.UTF8.GetBytes("#t { color: rgb(1, 2, 3) }"), "text/css", DelayMs: 100),
+            ["b.css"] = new(Encoding.UTF8.GetBytes("#t { color: rgb(4, 5, 6) }"), "text/css", DelayMs: 100),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is LoadStateChanged { State: LoadState.Complete }, realCss: true);
+
+        var logs = Texts(messages);
+        Assert.Equal(["before rgb(0, 0, 0)", "error missing.css", "load a.css rgb(1, 2, 3)", "load b.css rgb(4, 5, 6)", "window load rgb(4, 5, 6)"],
+            logs.Where(text => !text.StartsWith("Failed", StringComparison.Ordinal)));
+    }
+
     private static Resource Html(string body) => new(Encoding.UTF8.GetBytes($"<!DOCTYPE html><html><body>{body}</body></html>"), "text/html; charset=utf-8");
 
     private static Resource Js(string body, int delayMs = 0) => new(Encoding.UTF8.GetBytes(body), "text/javascript", delayMs);
@@ -571,7 +803,7 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
 
     /// <summary>Navigates to index.html of the site and collects the messages (acknowledging frames) until one matches.</summary>
     private async Task<List<EngineMessage>> LoadAsync(Site site, Func<EngineMessage, bool> until, ScriptLimits? limits = null,
-        string? url = null)
+        string? url = null, bool realCss = false)
     {
         var services = Fakes.Services() with
         {
@@ -580,6 +812,12 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
             Script = new JintScriptEngine(),
             ScriptLimits = limits ?? ScriptLimits.Default,
         };
+        if (realCss)
+        {
+            // Selector queries and computed styles need the real CSS parser and style engine.
+            services = services with { CssParser = new AngleSharpCssParser(), StyleEngine = parser => new AngleSharpStyleEngine(parser) };
+        }
+
         _connection = InProcessEngine.Start(services);
         await _connection.SendAsync(new CreatePage(Page, 400, 300, 1), TestContext.Current.CancellationToken);
         await _connection.SendAsync(new Navigate(Page, new NavigationId(1), url ?? Origin + "index.html"), TestContext.Current.CancellationToken);

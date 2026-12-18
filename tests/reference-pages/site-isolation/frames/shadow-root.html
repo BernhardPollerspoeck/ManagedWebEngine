@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Site isolation: a cross-site frame in a closed shadow root</title>
+<!--
+  The page testers open for #1401 in the demo started with out-of-process rendering: Cloudflare Turnstile's pattern, a
+  cross-site iframe (example.com, needs the internet) appended by script into a closed shadow root. It runs in a renderer
+  process of its own and shows at its place, and load fires at the iframe. It lies in frames/, so the autotest render step
+  does not render it. Messages between the frame and this page are not passed between renderers (contracts.md 9.81).
+-->
+<style>
+  body { font-family: sans-serif; margin: 16px; }
+  h1 { font-size: 22px; }
+</style>
+</head>
+<body>
+  <h1>Cross-site frame in a closed shadow root</h1>
+  <p id="status">The frame has not loaded.</p>
+  <div id="widget"></div>
+  <p>Text after the frame.</p>
+  <script>
+    const root = document.getElementById('widget').attachShadow({ mode: 'closed' });
+    const frame = document.createElement('iframe');
+    frame.style.cssText = 'display:block;width:480px;height:200px;border:1px solid #888';
+    frame.addEventListener('load', () => {
+      document.getElementById('status').textContent = 'load fired at the iframe; contentWindow '
+        + (frame.contentWindow !== null ? 'present' : 'missing') + '; window.length ' + window.length
+        + ' (an iframe in a shadow root is not counted).';
+    });
+    frame.src = 'https://example.com/';
+    root.appendChild(frame);
+  </script>
+</body>
+</html>

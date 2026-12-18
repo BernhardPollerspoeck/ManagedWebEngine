@@ -25,6 +25,8 @@
     <ProjectReference Include="..\..\src\Security\ManagedWebEngine.Auth.Abstractions\ManagedWebEngine.Auth.Abstractions.csproj" />
     <!-- The Windows authenticator over a faked webauthn.dll runs the authenticator contract (#1387). -->
     <ProjectReference Include="..\..\src\Security\ManagedWebEngine.Auth.Windows\ManagedWebEngine.Auth.Windows.csproj" />
+    <!-- The virtual authenticator of the CDP WebAuthn domain runs the authenticator contract (#1428). -->
+    <ProjectReference Include="..\..\src\Security\ManagedWebEngine.Auth.Virtual\ManagedWebEngine.Auth.Virtual.csproj" />
     <ProjectReference Include="..\..\src\Gpu\ManagedWebEngine.Gpu.Abstractions\ManagedWebEngine.Gpu.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\WebApi\ManagedWebEngine.WebApi.Abstractions\ManagedWebEngine.WebApi.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\Wasm\ManagedWebEngine.Wasm.Abstractions\ManagedWebEngine.Wasm.Abstractions.csproj" />

@@ -676,6 +676,8 @@ public sealed class NetworkClient : IAsyncDisposable
 
     private sealed class HttpCache(NetworkClient client) : IHttpCache
     {
+        public void Clear(string? site = null) => client.Call(NetworkMessageKind.CacheClear, w => w.WriteNullableString(site)).Dispose();
+
         public CachedResponse? Lookup(HttpRequest request)
         {
             ArgumentNullException.ThrowIfNull(request);

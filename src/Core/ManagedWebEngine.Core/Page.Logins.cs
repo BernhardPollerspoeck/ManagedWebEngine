@@ -82,6 +82,7 @@ internal sealed partial class Page
         }
 
         ReportFocusedLoginField();
+        ReportFocusedWebAuthnField();
         ReportVanishedPasswords();
     }
 

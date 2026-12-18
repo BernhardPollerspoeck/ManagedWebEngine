@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Jint;
 using Jint.Native;
 using Jint.Native.Object;
@@ -6,7 +7,19 @@ using ManagedWebEngine.Dom;
 
 namespace ManagedWebEngine.Script.Jint.Bindings;
 
-/// <summary>Document, HTMLDocument, DocumentType and DocumentFragment.</summary>
+/// <summary>The FeaturePolicy object of a document (#1425).</summary>
+internal sealed class FeaturePolicyWrapper : ObjectInstance
+{
+    public FeaturePolicyWrapper(DomBindings bindings, Document target, ObjectInstance prototype) : base(bindings.Engine)
+    {
+        Target = target;
+        Prototype = prototype;
+    }
+
+    public Document Target { get; }
+}
+
+/// <summary>Document, HTMLDocument, DocumentType and DocumentFragment, and FeaturePolicy.</summary>
 internal sealed partial class DomBindings
 {
     /// <summary>
@@ -59,12 +72,58 @@ internal sealed partial class DomBindings
         // document.hasFocus() (HTML 6.6.4): the engine has no window that loses the system focus, so the document of a browsing
         // context (this realm's) has it; a document without one (createHTMLDocument, DOMParser) does not. Playwright's press needs it.
         Method(document, "hasFocus", 0, (t, _) => This<Document>(t) == Document ? JsBoolean.True : JsBoolean.False);
-        // execCommand formatting and designMode are not supported (#1385): every command does nothing and is unsupported.
-        Method(document, "execCommand", 1, (_, _) => JsBoolean.False);
-        Method(document, "queryCommandSupported", 1, (_, _) => JsBoolean.False);
+        // execCommand and the queryCommand* methods (#1421) go to the engine's editing commands for this realm's document; a
+        // document without a browsing context (createHTMLDocument, DOMParser) edits nothing.
+        Method(document, "execCommand", 1, (t, args) =>
+            This<Document>(t) == Document && Host.ExecCommand(Text(args, 0, "execCommand"),
+                args.Length > 2 && !args[2].IsUndefined() ? TypeConverter.ToString(args[2]) : string.Empty)
+                ? JsBoolean.True : JsBoolean.False);
+        Method(document, "queryCommandSupported", 1, (t, args) => QueryCommand(t, args, EditingQuery.Supported, "queryCommandSupported"));
+        Method(document, "queryCommandEnabled", 1, (t, args) => QueryCommand(t, args, EditingQuery.Enabled, "queryCommandEnabled"));
+        Method(document, "queryCommandState", 1, (t, args) => QueryCommand(t, args, EditingQuery.State, "queryCommandState"));
+        Method(document, "queryCommandIndeterm", 1, (_, _) => JsBoolean.False);
+        Method(document, "queryCommandValue", 1, (t, args) => QueryCommand(t, args, EditingQuery.Value, "queryCommandValue"));
+        // designMode (#1421): "on" makes the body the editing host and puts the caret at its start; any other value but "off" is ignored.
+        Accessor(document, "designMode", t => This<Document>(t).DesignMode ? "on" : "off", (t, value) =>
+        {
+            var own = This<Document>(t);
+            var text = TypeConverter.ToString(value).ToLowerInvariant();
+            if (text is "on" or "off" && own.DesignMode != (text == "on"))
+            {
+                own.DesignMode = text == "on";
+                if (own.DesignMode && (own.Body ?? own.DocumentElement) is { } root)
+                {
+                    own.Selection.Collapse(root, 0);
+                }
+            }
+        });
+        // document.location (HTML 7.2.3): the window's Location for this realm's document, null for one without a browsing
+        // context; assigning it navigates as location.href does. TinyMCE reads the page's base URL from it (#1421).
+        Accessor(document, "location", t => This<Document>(t) == Document ? Engine.Global.Get("location") : JsValue.Null,
+            (t, value) =>
+            {
+                if (This<Document>(t) == Document && Engine.Global.Get("location") is ObjectInstance location)
+                {
+                    location.Set("href", value);
+                }
+            });
         // A frame's document (#1325) answers with its own realm's window, as this realm sees it.
         Accessor(document, "defaultView", t => This<Document>(t) is var own && own == Document ? Engine.Global
             : Realm is { } realm && JintRealm.RealmOf(own) is { } owner ? realm.WindowOf(owner) : JsValue.Null);
+
+        // document.featurePolicy (#1425, Chrome's FeaturePolicy): the Permissions Policy of the document's own realm.
+        var featurePolicy = Interface("FeaturePolicy", null);
+        Method(featurePolicy, "allowsFeature", 1, (t, args) => FeaturePolicyHost(t).AllowsFeature(Text(args, 0, "allowsFeature"),
+            args.Length > 1 && !args[1].IsUndefined() ? TypeConverter.ToString(args[1]) : null));
+        Method(featurePolicy, "features", 0, (t, _) => StringArray(FeaturePolicyHost(t).PolicyFeatures ?? []));
+        Method(featurePolicy, "allowedFeatures", 0, (t, _) =>
+        {
+            var host = FeaturePolicyHost(t);
+            return StringArray([.. (host.PolicyFeatures ?? []).Where(feature => host.AllowsFeature(feature, null))]);
+        });
+        Accessor(document, "featurePolicy", t => This<Document>(t) is var own && HostOf(own).PolicyFeatures is not null
+            ? _featurePolicies.GetValue(own, owner => new FeaturePolicyWrapper(this, owner, featurePolicy))
+            : JsValue.Null);
 
         Method(document, "createElement", 1, (t, args) =>
             CreateElement(This<Document>(t).CreateElement(Text(args, 0, "createElement")), IsOption(args, 1)));
@@ -102,7 +161,14 @@ internal sealed partial class DomBindings
         Accessor(doctype, "systemId", t => This<DocumentType>(t).SystemId);
         DefineChildNode(doctype);
 
-        var fragment = Interface("DocumentFragment", "Node");
+        // new DocumentFragment() (DOM 4.7): a fragment of the realm's document. GitHub's bundle extends it (#1402).
+        var fragment = Interface("DocumentFragment", "Node", (prototype, _) =>
+        {
+            var created = Document.CreateDocumentFragment();
+            var wrapper = new NodeWrapper(this, created, prototype);
+            created.ScriptWrapper = wrapper;
+            return wrapper;
+        });
         Method(fragment, "getElementById", 1, (t, args) =>
         {
             var id = Text(args, 0, "getElementById");
@@ -111,6 +177,14 @@ internal sealed partial class DomBindings
         });
         DefineParentNode(fragment);
     }
+
+    private readonly ConditionalWeakTable<Document, FeaturePolicyWrapper> _featurePolicies = [];
+
+    /// <summary>The host of the realm whose document the FeaturePolicy object belongs to.</summary>
+    private IScriptHost FeaturePolicyHost(JsValue thisObject) =>
+        thisObject is FeaturePolicyWrapper wrapper ? HostOf(wrapper.Target) : throw TypeError("Illegal invocation");
+
+    private JsArray StringArray(IReadOnlyList<string> values) => new(Engine, [.. values.Select(value => (JsValue)new JsString(value))]);
 
     /// <summary>getElementsByTagName and getElementsByClassName (Document and Element): live HTMLCollections.</summary>
     private void DefineElementQueries(ObjectInstance prototype)
@@ -133,6 +207,18 @@ internal sealed partial class DomBindings
             return new HtmlCollectionWrapper(this, _prototypes["HTMLCollection"], This<Node>(t), childrenOnly: false,
                 element => classes.Length > 0 && classes.All(name => element.ClassList.Contains(name)));
         });
+    }
+
+    private JsValue QueryCommand(JsValue thisValue, JsValue[] args, EditingQuery query, string name)
+    {
+        var command = Text(args, 0, name);
+        if (This<Document>(thisValue) != Document)
+        {
+            return query == EditingQuery.Value ? JsValue.FromObject(Engine, string.Empty) : JsBoolean.False;
+        }
+
+        var answer = Host.QueryCommand(query, command);
+        return query == EditingQuery.Value ? JsValue.FromObject(Engine, answer) : answer == "true" ? JsBoolean.True : JsBoolean.False;
     }
 
     private static string QualifiedName(Element element) =>

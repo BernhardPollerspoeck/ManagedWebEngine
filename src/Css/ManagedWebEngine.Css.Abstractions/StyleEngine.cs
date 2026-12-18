@@ -51,6 +51,17 @@ public interface IStyleEngine
     IReadOnlyList<ComputedKeyframe> ResolveKeyframes(Element element, string name) => [];
 
     /// <summary>
+    /// The keyframes of a script animation (Web Animations, #1429) for an element, computed as <see cref="ResolveKeyframes"/>
+    /// computes a rule's: each entry's declarations (CSS text; an <c>animation-timing-function</c> among them is the
+    /// keyframe's easing) on top of the element's own style. One result per entry, in the given order, offsets kept; entries
+    /// of the same offset are not merged. Empty if the element's document has no styles yet.
+    /// </summary>
+    IReadOnlyList<ComputedKeyframe> ComputeKeyframes(Element element, IReadOnlyList<(float Offset, string Declarations)> keyframes) => [];
+
+    /// <summary>An easing function's CSS text (<c>ease-in</c>, <c>cubic-bezier(…)</c>, <c>steps(…)</c>) parsed; null if it does not parse.</summary>
+    EasingFunction? ParseEasing(string text) => null;
+
+    /// <summary>
     /// The query containers of the document (elements whose computed container-type is not normal) after the last
     /// <see cref="UpdateStyles"/> (#1242). Empty for a page without containers, so the pipeline pays nothing for it.
     /// </summary>

@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>noscript with scripting on and off</title>
+<style>
+  body { margin: 16px; font: 16px sans-serif; }
+  h1 { font-size: 22px; }
+  .fallback { background: rgb(255, 200, 200); padding: 4px 8px; }
+  iframe { display: block; width: 480px; height: 60px; margin: 8px 0; }
+</style>
+</head>
+<body>
+<!-- #1400: this document runs scripts, so its noscript content is raw text and shows nothing; the red fallback line and its
+     refresh must not appear. The frame sandboxed without allow-scripts has scripting disabled and shows its fallback. -->
+<h1>noscript (#1400)</h1>
+<noscript><p class="fallback">This page needs JavaScript (must not show).</p><meta http-equiv="refresh" content="0;url=about:blank"></noscript>
+<p id="status">The script has not run.</p>
+<iframe sandbox srcdoc="<body style='margin:8px;font:16px sans-serif;background:#e6f0ff'><noscript><p style='margin:0'>Fallback of the sandboxed frame (scripts off).</p></noscript></body>"></iframe>
+<script>
+  const noscript = document.querySelector('noscript');
+  document.getElementById('status').textContent = 'Scripts run: the noscript holds ' + noscript.childNodes.length
+    + ' text node, ' + noscript.getClientRects().length + ' boxes.';
+</script>
+</body>
+</html>

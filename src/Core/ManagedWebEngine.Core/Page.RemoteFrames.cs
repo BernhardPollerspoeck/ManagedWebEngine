@@ -1,6 +1,7 @@
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Security;
 
 namespace ManagedWebEngine.Core;
 
@@ -16,6 +17,15 @@ internal sealed partial class Page
     private readonly Dictionary<int, RemoteFrameChanged> _publishedRemoteFrames = [];
     private int _nextRemoteFrame;
     private int? _pointerRemoteFrame;
+
+    /// <summary>
+    /// The Permissions Policy this page's top-level documents inherit when the page is a remote frame's (#1425): per feature
+    /// the origins it is enabled for, from the iframe's document in the other process; null for a top-level page.
+    /// </summary>
+    internal IReadOnlyDictionary<string, PermissionsAllowlist>? FramePolicy { get; private set; }
+
+    /// <summary>Takes the inherited policy the process manager passes with the frame's navigation (<see cref="Navigate.FramePolicy"/>).</summary>
+    internal void SetFramePolicy(string policy) => FramePolicy = PermissionsPolicy.ParseHeader(policy, Primitives.Origin.CreateOpaque());
 
     /// <summary>Called by a nested context that stands for a cross-site iframe; returns the remote frame's id.</summary>
     internal int AttachRemoteFrame(BrowsingContext context)
@@ -64,7 +74,7 @@ internal sealed partial class Page
         {
             var (box, clip) = ViewportRect(context) ?? default;
             var message = new RemoteFrameChanged(_id, id, context.CurrentUrl ?? "about:blank", box.X, box.Y, box.Width, box.Height,
-                clip.X, clip.Y, clip.Width, clip.Height);
+                clip.X, clip.Y, clip.Width, clip.Height) { FramePolicy = context.RemoteFramePolicy() };
             if (!_publishedRemoteFrames.TryGetValue(id, out var last) || last != message)
             {
                 _publishedRemoteFrames[id] = message;

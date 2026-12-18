@@ -101,7 +101,7 @@ internal static class RichTextEditing
     /// insertParagraph (Enter): splits the caret's block in two, the second a copy of the first's element (a <c>div</c> when the
     /// host holds the text itself); an empty half keeps a <c>br</c>. Returns the caret at the start of the second.
     /// </summary>
-    public static DomPoint InsertParagraph(Element host, DomPoint caret)
+    public static DomPoint InsertParagraph(Element host, DomPoint caret, string separator = "div")
     {
         var block = BlockOf(caret.Node, host);
         var document = host.OwnerDocument!;
@@ -114,14 +114,14 @@ internal static class RichTextEditing
             var end = InlineEnd(host, caret);
             range.SetEnd(end.Node, end.Offset);
             var moved = range.ExtractContents();
-            second = document.CreateElement("div");
+            second = document.CreateElement(separator);
             second.AppendChild(moved);
             var reference = range.StartContainer == host ? ChildAt(host, range.StartOffset) : TopChild(host, range.StartContainer).NextSibling;
             host.InsertBefore(second, reference);
             if (!HasContentBefore(second))
             {
                 // Nothing before the caret: the first line is an empty div as well.
-                var first = document.CreateElement("div");
+                var first = document.CreateElement(separator);
                 host.InsertBefore(first, second);
                 EnsurePlaceholder(first);
             }

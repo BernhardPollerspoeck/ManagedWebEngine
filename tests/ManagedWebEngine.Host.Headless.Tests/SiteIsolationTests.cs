@@ -135,6 +135,68 @@ public sealed class SiteIsolationTests
         Assert.DoesNotContain(reader.Seen, m => m is PageCrashed);
     }
 
+    [Fact]
+    public async Task A_cross_site_iframe_in_a_closed_shadow_root_gets_its_own_process_is_painted_at_its_place_and_gets_clicks()
+    {
+        // #1401, Turnstile's pattern: the iframe is appended into a closed shadow root; it loads in its own renderer, fires load
+        // at the element, is composited at its box (green over the blue page) and a click reaches its document.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(90));
+        await using var server = new TwoSiteServer();
+        await using var manager = new RendererProcessManager(HeadlessEngine.RendererPath, ["--no-caret-blink"]);
+        await using var reader = new Reader(manager, timeout.Token);
+        await manager.SendAsync(new CreatePage(CrossSite, 400, 340, 1), timeout.Token);
+        await manager.SendAsync(new Navigate(CrossSite, new NavigationId(1), server.Url("127.0.0.1", "/shadow.html?frame=localhost")), timeout.Token);
+
+        await reader.UntilAsync(m => m is ConsoleMessage { Text: "frame load 0" });
+        var frameProcess = Assert.Single(manager.GetFrameProcessIds(CrossSite));
+        Assert.NotEqual(manager.GetProcessId(CrossSite), frameProcess);
+        // The frame's box starts at (20, 20) and is 300×100: green inside, the page's blue around it.
+        await reader.UntilAsync(_ => reader.Color(CrossSite, 25, 25) == Green && reader.Color(CrossSite, 315, 115) == Green
+            && reader.Color(CrossSite, 10, 10) == Blue && reader.Color(CrossSite, 325, 125) == Blue);
+        var folder = Path.Combine(ScreenshotFolder(), "site-isolation");
+        Directory.CreateDirectory(folder);
+        await File.WriteAllBytesAsync(Path.Combine(folder, "shadow-root-frame.png"), reader.Png(CrossSite), timeout.Token);
+
+        await manager.SendAsync(new PointerInput(CrossSite, PointerAction.Down, 30, 30, MouseButton.Left, MouseButtons.Left, Modifiers.None, 1), timeout.Token);
+        await manager.SendAsync(new PointerInput(CrossSite, PointerAction.Up, 30, 30, MouseButton.Left, MouseButtons.None, Modifiers.None, 2), timeout.Token);
+        await reader.UntilAsync(_ => reader.Color(CrossSite, 25, 25) == Red);
+        Assert.Equal(Blue, reader.Color(CrossSite, 10, 10));
+        Assert.DoesNotContain(reader.Seen, m => m is PageCrashed);
+    }
+
+    [Fact]
+    public async Task A_cross_site_iframes_cached_responses_stay_in_the_partition_of_the_page_that_embeds_it()
+    {
+        // #1431: the frame on localhost runs in a renderer of its own, which alone would take itself for the top-level page.
+        // Its style sheet (fresh for ten minutes) is cached in the network process under the embedding page's site, so the
+        // same frame embedded again in a 127.0.0.1 page loads it from the cache, but localhost as a top-level page does not.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(90));
+        await using var server = new TwoSiteServer();
+        await using var manager = new RendererProcessManager(HeadlessEngine.RendererPath, ["--no-caret-blink"]);
+        await using var reader = new Reader(manager, timeout.Token);
+
+        await manager.SendAsync(new CreatePage(CrossSite, 400, 340, 1), timeout.Token);
+        await manager.SendAsync(new Navigate(CrossSite, new NavigationId(1), server.Url("127.0.0.1", "/page.html?frame=localhost&path=/styled.html")), timeout.Token);
+        await reader.UntilAsync(_ => manager.GetFrameProcessIds(CrossSite).Length == 1 && reader.Color(CrossSite, 5, 5) == Green);
+        Assert.Equal(1, server.Count("localhost", "/style.css"));
+
+        // localhost as the top-level page: its own partition, so the style sheet comes from the server again.
+        await manager.SendAsync(new CreatePage(SameSite, 400, 340, 1), timeout.Token);
+        await manager.SendAsync(new Navigate(SameSite, new NavigationId(1), server.Url("localhost", "/styled.html")), timeout.Token);
+        await reader.UntilAsync(_ => reader.Completed.Contains(SameSite) && reader.Color(SameSite, 5, 5) == Green);
+        Assert.Equal(2, server.Count("localhost", "/style.css"));
+
+        // The frame embedded once more by a 127.0.0.1 page: the cached style sheet of the first embedding.
+        await manager.SendAsync(new CreatePage(CrossSiteZoomed, 400, 340, 1), timeout.Token);
+        await manager.SendAsync(new Navigate(CrossSiteZoomed, new NavigationId(1), server.Url("127.0.0.1", "/page.html?frame=localhost&path=/styled.html")), timeout.Token);
+        await reader.UntilAsync(_ => manager.GetFrameProcessIds(CrossSiteZoomed).Length == 1 && reader.Color(CrossSiteZoomed, 5, 5) == Green);
+        Assert.Equal(2, server.Count("localhost", "/style.css"));
+        // The frame document itself has no freshness: three loads, three requests.
+        Assert.Equal(3, server.Count("localhost", "/styled.html"));
+    }
+
     private static Process? TryGetProcess(int id)
     {
         try
@@ -153,6 +215,26 @@ public sealed class SiteIsolationTests
             : Path.Combine(AppContext.BaseDirectory, "screenshots");
 
     /// <summary>One HTTP server on 127.0.0.1 and localhost: the page with an iframe of the site named in its query, and the frame.</summary>
+    [Fact]
+    public async Task The_permissions_policy_reaches_a_cross_site_frame_and_its_own_cross_site_frames_in_their_processes()
+    {
+        // #1425: the page (127.0.0.1) delegates fullscreen to its localhost frame with allow; that frame, in its own process,
+        // delegates it on to one of its two 127.0.0.1 frames (in processes of their own), the other one does not get it.
+        // publickey-credentials-get ('self') reaches none of them.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(90));
+        await using var server = new TwoSiteServer();
+        await using var manager = new RendererProcessManager(HeadlessEngine.RendererPath, ["--no-caret-blink"]);
+        await using var reader = new Reader(manager, timeout.Token);
+        await manager.SendAsync(new CreatePage(CrossSite, 400, 340, 1), timeout.Token);
+        await manager.SendAsync(new Navigate(CrossSite, new NavigationId(1), server.Url("127.0.0.1", "/policy.html")), timeout.Token);
+
+        await reader.UntilAsync(_ => reader.Seen.OfType<ConsoleMessage>().Count(m => m.Text.StartsWith("policy ", StringComparison.Ordinal)) == 3);
+        Assert.Equal(["policy 127.0.0.1?allowed true false", "policy 127.0.0.1?plain false false", "policy localhost frame true false"],
+            reader.Seen.OfType<ConsoleMessage>().Select(m => m.Text).Where(t => t.StartsWith("policy ", StringComparison.Ordinal)).Order());
+        Assert.Single(manager.GetFrameProcessIds(CrossSite));
+    }
+
     [Fact]
     public async Task A_masked_page_masks_its_cross_site_frame_in_the_other_process_and_an_unlisted_page_stays_own()
     {
@@ -236,6 +318,9 @@ public sealed class SiteIsolationTests
 
         public void Clear() => _requests.Clear();
 
+        /// <summary>The number of requests for a path at a host.</summary>
+        public int Count(string host, string path) => _requests.Count(r => r.Host == host && r.Path == path);
+
         private readonly HttpListener _listener = new();
         private readonly Task _loop;
         private readonly int _port;
@@ -298,6 +383,39 @@ public sealed class SiteIsolationTests
                       </script>
                       </body></html>
                       """
+                    : context.Request.Url.AbsolutePath == "/shadow.html"
+                    ? $$"""
+                      <!DOCTYPE html><html><body style="margin:0;background:#0000ff">
+                      <div id="widget" style="padding:20px"></div>
+                      <script>
+                        const root = document.getElementById('widget').attachShadow({ mode: 'closed' });
+                        const frame = document.createElement('iframe');
+                        frame.style.cssText = 'display:block;border:0;width:300px;height:100px';
+                        frame.onload = () => console.log('frame load', frames.length);
+                        frame.src = '{{Url(context.Request.QueryString["frame"]!, "/frame.html")}}';
+                        root.appendChild(frame);
+                      </script>
+                      </body></html>
+                      """
+                    : context.Request.Url.AbsolutePath == "/policy.html"
+                    ? $"""
+                      <!DOCTYPE html><html><body style="margin:0">
+                      <iframe src="{Url("localhost", "/policy-frame.html")}" allow="fullscreen" style="display:block;border:0;width:360px;height:200px"></iframe>
+                      </body></html>
+                      """
+                    : context.Request.Url.AbsolutePath == "/policy-frame.html"
+                    ? $"""
+                      <!DOCTYPE html><html><body style="margin:0">{PolicyReport}
+                      <iframe src="{Url("127.0.0.1", "/policy-inner.html?allowed")}" allow="fullscreen" style="width:100px;height:50px"></iframe>
+                      <iframe src="{Url("127.0.0.1", "/policy-inner.html?plain")}" style="width:100px;height:50px"></iframe>
+                      </body></html>
+                      """
+                    : context.Request.Url.AbsolutePath == "/policy-inner.html"
+                    ? "<!DOCTYPE html><html><body>" + PolicyReport + "</body></html>"
+                    : context.Request.Url.AbsolutePath == "/styled.html"
+                    ? """
+                      <!DOCTYPE html><html><head><link rel="stylesheet" href="/style.css"></head><body style="margin:0;height:200px"></body></html>
+                      """
                     : context.Request.Url.AbsolutePath == "/login.html"
                     ? """
                       <!DOCTYPE html><html><body style="margin:0"><style>input,button{position:absolute;left:0;margin:0;box-sizing:border-box;width:150px;height:20px}</style>
@@ -307,8 +425,16 @@ public sealed class SiteIsolationTests
                     : """
                       <!DOCTYPE html><html><body style="margin:0;height:200px;background:#00ff00" onclick="document.body.style.background = '#ff0000'"></body></html>
                       """;
+                var css = context.Request.Url.AbsolutePath == "/style.css";
+                if (css)
+                {
+                    // Fresh for ten minutes: a second load takes it from the HTTP cache of its partition (#1431).
+                    html = "body { background: #00ff00 }";
+                    context.Response.Headers["Cache-Control"] = "max-age=600";
+                }
+
                 var body = Encoding.UTF8.GetBytes(html);
-                context.Response.ContentType = "text/html; charset=utf-8";
+                context.Response.ContentType = css ? "text/css" : "text/html; charset=utf-8";
                 context.Response.ContentLength64 = body.Length;
                 try
                 {
@@ -321,6 +447,12 @@ public sealed class SiteIsolationTests
             }
         }
     }
+
+    // The Permissions Policy test's frames log where they are and whether fullscreen and publickey-credentials-get are enabled.
+    private const string PolicyReport = """
+        <script>console.log('policy ' + location.host.split(':')[0] + (location.search || ' frame') + ' '
+          + document.featurePolicy.allowsFeature('fullscreen') + ' ' + document.featurePolicy.allowsFeature('publickey-credentials-get'));</script>
+        """;
 
     /// <summary>Reads the manager's messages, keeps every page's last frame and acknowledges it.</summary>
     private sealed class Reader(RendererProcessManager manager, CancellationToken cancellationToken) : IAsyncDisposable

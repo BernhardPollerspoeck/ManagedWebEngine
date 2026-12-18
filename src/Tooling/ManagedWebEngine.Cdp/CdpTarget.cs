@@ -63,6 +63,7 @@ internal sealed class CdpTarget
         _contexts[string.Empty] = (int)browser.NextId();
         Network = new CdpNetwork(browser, this);
         Performance = new CdpPerformance(browser, this);
+        WebAuthn = new CdpWebAuthn(browser, this);
     }
 
     public string Id { get; } = CdpBrowser.NewId();
@@ -72,6 +73,9 @@ internal sealed class CdpTarget
 
     /// <summary>The Performance and Memory domains of the page (#1330).</summary>
     public CdpPerformance Performance { get; }
+
+    /// <summary>The WebAuthn domain of the page: its virtual authenticators (#1428).</summary>
+    public CdpWebAuthn WebAuthn { get; }
 
     /// <summary>The loader id of the current document (Page.frameNavigated's, and the Network events').</summary>
     public string LoaderId
@@ -652,9 +656,13 @@ internal sealed class CdpTarget
                 break;
 
             case WebAuthnRequested webAuthn:
-                // No authenticator behind the CDP server (#1386; the CDP WebAuthn domain is not there): NotAllowedError.
-                await _browser.Engine.SendAsync(new WebAuthnAnswered(Page, webAuthn.RequestId, "NotAllowedError",
-                    "No authenticator is available.")).ConfigureAwait(false);
+                // The WebAuthn domain's virtual authenticators answer (#1428), NotAllowedError without one. Not awaited: an
+                // operation without presence simulation waits for its WebAuthnCancelled, which comes through this same pump.
+                _ = WebAuthn.AnswerAsync(webAuthn);
+                break;
+
+            case WebAuthnCancelled cancelled:
+                WebAuthn.Cancel(cancelled.RequestId);
                 break;
 
             case JavaScriptDialogRequested dialog:
@@ -806,6 +814,7 @@ internal sealed class CdpTarget
         FailRequests(new CdpException(-32000, "Target closed."));
         Network.Close();
         Performance.Close();
+        WebAuthn.Close();
     }
 
     private void FailRequests(Exception exception)
