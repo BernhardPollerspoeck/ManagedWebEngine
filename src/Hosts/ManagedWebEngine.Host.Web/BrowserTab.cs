@@ -428,6 +428,30 @@ internal sealed class BrowserTab
         }
     }
 
+    /// <summary>The files of a drop (#1424): each in a folder of its own below the tab's upload folder, by its path.</summary>
+    private async Task<ChosenFile[]> WriteDroppedFilesAsync(JsonObject[] files, CancellationToken cancellationToken)
+    {
+        string folder;
+        lock (_lock)
+        {
+            _uploadFolder ??= Directory.CreateTempSubdirectory("mwe-testbrowser-uploads-").FullName;
+            folder = Path.Combine(_uploadFolder, "drop-" + Guid.NewGuid().ToString("N"));
+        }
+
+        var chosen = new List<ChosenFile>();
+        for (var index = 0; index < files.Length; index++)
+        {
+            var name = Path.GetFileName(Text(files[index], "name") ?? string.Empty);
+            var target = Path.Combine(folder, index.ToString(System.Globalization.CultureInfo.InvariantCulture), name.Length > 0 ? name : "file");
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            await File.WriteAllBytesAsync(target, Convert.FromBase64String(Text(files[index], "data") ?? string.Empty), cancellationToken)
+                .ConfigureAwait(false);
+            chosen.Add(new ChosenFile(target));
+        }
+
+        return [.. chosen];
+    }
+
     /// <summary>
     /// The files the client uploaded for the open request with <paramref name="token"/> (#1273): written to a temporary folder
     /// of the tab (deleted with it) and passed to the engine as their paths. False when no request has that token.
@@ -577,19 +601,25 @@ internal sealed class BrowserTab
 
             // A drag from the person's computer onto the page (#1424): the files' names and types while it moves, their bytes
             // (base64) with the drop.
+            // A drag from the person's computer onto the page (#1424): while it moves one entry without a path per file (the
+            // browser names no files before the drop), with the drop the files' bytes (base64), written to the tab's upload
+            // folder and passed to the engine as their paths, as the file picker's uploads.
             case "drag" when IsCreated() && target is { } dragPage:
+                var dragAction = Text(command, "action") switch
+                {
+                    "enter" => ExternalDragAction.Enter,
+                    "leave" => ExternalDragAction.Leave,
+                    "drop" => ExternalDragAction.Drop,
+                    _ => ExternalDragAction.Over,
+                };
                 var dragFiles = command["files"] is JsonArray list
-                    ? list.OfType<JsonObject>().Select(file => new ClipboardFile(Text(file, "name") ?? string.Empty, Text(file, "mime") ?? string.Empty,
-                        Text(file, "data") is { Length: > 0 } data ? Convert.FromBase64String(data) : [])).ToArray()
+                    ? dragAction == ExternalDragAction.Drop
+                        ? await WriteDroppedFilesAsync([.. list.OfType<JsonObject>()], cancellationToken).ConfigureAwait(false)
+                        : [.. list.OfType<JsonObject>().Select(_ => new ChosenFile(string.Empty))]
                     : [];
-                await _engine.SendAsync(new ExternalDrag(dragPage, Text(command, "action") switch
-                    {
-                        "enter" => ExternalDragAction.Enter,
-                        "leave" => ExternalDragAction.Leave,
-                        "drop" => ExternalDragAction.Drop,
-                        _ => ExternalDragAction.Over,
-                    }, (float)Number(command, "x"), (float)Number(command, "y"), (DragEffects)((int)Number(command, "allowed") & 7), ModifiersOf(command),
-                    Text(command, "text") ?? string.Empty, dragFiles.Length > 0 ? dragFiles : null), cancellationToken).ConfigureAwait(false);
+                await _engine.SendAsync(new ExternalDrag(dragPage, dragAction, (float)Number(command, "x"), (float)Number(command, "y"),
+                    (DragEffects)((int)Number(command, "allowed") & 7), ModifiersOf(command), Text(command, "text") ?? string.Empty,
+                    dragFiles.Length > 0 ? dragFiles : null), cancellationToken).ConfigureAwait(false);
                 break;
 
             case "wheel" when IsCreated() && target is { } wheelPage:

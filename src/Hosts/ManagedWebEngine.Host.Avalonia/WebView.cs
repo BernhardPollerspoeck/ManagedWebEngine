@@ -626,10 +626,6 @@ public sealed class WebView : Control
     private static readonly DataFormat<byte[]> HtmlFormat =
         DataFormat.CreateBytesPlatformFormat(OperatingSystem.IsWindows() ? "HTML Format" : "text/html");
 
-    /// <summary>
-    /// The engine owns no clipboard: the copied selection goes on the clipboard of the view's window, as text and, when there
-    /// is some, as HTML in the platform's format (#1423).
-    /// </summary>
     // A drag from the operating system: its local files and text go to the page, the effect the page answered last goes back.
     private void OnSystemDrag(ExternalDragAction action, DragEventArgs e)
     {
@@ -650,6 +646,10 @@ public sealed class WebView : Control
         return Core.DragFromSystem(action, point.X, point.Y, paths, allowed, text, modifiers);
     }
 
+    /// <summary>
+    /// The engine owns no clipboard: the copied selection goes on the clipboard of the view's window, as text and, when there
+    /// is some, as HTML in the platform's format (#1423).
+    /// </summary>
     private async Task CopyToClipboardAsync(string text, string html)
     {
         try

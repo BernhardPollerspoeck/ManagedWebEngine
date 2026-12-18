@@ -29,6 +29,7 @@
     <None Include="..\ManagedWebEngine.Host.Demo\WebGpuSample.html" Link="WebGpuSample.html" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\ManagedWebEngine.Host.Demo\MediaSourceSample.html" Link="MediaSourceSample.html" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\ManagedWebEngine.Host.Demo\WebGl2Sample.html" Link="WebGl2Sample.html" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\ManagedWebEngine.Host.Demo\DragAndDropSample.html" Link="DragAndDropSample.html" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <!-- The implementations, the process programs and the sandbox: used only by the composition root (DemoEngine.cs), as in the Avalonia demo. -->

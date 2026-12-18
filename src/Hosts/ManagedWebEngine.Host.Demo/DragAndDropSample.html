@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Drag and drop sample</title>
+<style>
+  body { margin: 16px; font-family: sans-serif; color: #222; }
+  h2 { font-size: 18px; margin: 20px 0 8px; }
+  #drop { border: 2px dashed #889; border-radius: 6px; padding: 24px; text-align: center; color: #556; }
+  #drop.over { border-color: #2a6ad8; background: #eef4ff; }
+  #files { font: 13px monospace; white-space: pre-wrap; }
+  ul#list { list-style: none; padding: 0; width: 260px; }
+  #list li { padding: 8px 12px; margin: 4px 0; background: #f0f2f5; border: 1px solid #ccd; border-radius: 4px; cursor: grab; }
+  #list li.target { border-color: #2a6ad8; }
+  #editor, #field { width: 420px; padding: 6px; border: 1px solid #889; font-size: 16px; }
+</style>
+</head>
+<body>
+<h1>Drag and drop sample</h1>
+
+<h2>Upload by drop</h2>
+<div id="drop">Drag files from your computer here</div>
+<div id="files"></div>
+
+<h2>Sortable list</h2>
+<ul id="list">
+  <li draggable="true">Apples</li>
+  <li draggable="true">Bananas</li>
+  <li draggable="true">Cherries</li>
+  <li draggable="true">Dates</li>
+</ul>
+
+<h2>Move text</h2>
+<p>Select a word and drag it to another place in the box, or into the field below.</p>
+<div id="editor" contenteditable>The quick brown fox jumps over the lazy dog.</div>
+<p><input id="field" placeholder="Drop text here"></p>
+
+<script>
+  // Upload by drop: the files' names, types, sizes and first bytes.
+  const drop = document.getElementById('drop');
+  const files = document.getElementById('files');
+  drop.addEventListener('dragover', e => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', async e => {
+    e.preventDefault();
+    drop.classList.remove('over');
+    const lines = [];
+    for (const file of e.dataTransfer.files) {
+      const head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+      lines.push(`${file.name}  ${file.type || '(no type)'}  ${file.size} bytes  ${[...head].map(b => b.toString(16).padStart(2, '0')).join(' ')}`);
+    }
+    files.textContent = lines.length ? lines.join('\n') : 'No files in the drop.';
+  });
+
+  // A sortable list: the dragged item goes before the item it is dropped on.
+  const list = document.getElementById('list');
+  let dragged = null;
+  list.addEventListener('dragstart', e => { dragged = e.target; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', e.target.textContent); });
+  list.addEventListener('dragover', e => {
+    const item = e.target.closest('li');
+    if (!item || !dragged) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    for (const li of list.children) li.classList.toggle('target', li === item);
+  });
+  list.addEventListener('drop', e => {
+    e.preventDefault();
+    const item = e.target.closest('li');
+    if (item && item !== dragged) list.insertBefore(dragged, item);
+  });
+  list.addEventListener('dragend', () => { dragged = null; for (const li of list.children) li.classList.remove('target'); });
+</script>
+</body>
+</html>

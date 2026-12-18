@@ -480,11 +480,6 @@ public sealed class WebView : FrameworkElement
         _crashPage.Visibility = Core.IsCrashed ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    /// <summary>
-    /// The engine owns no clipboard: the copied selection goes on the system clipboard, as text and, when there is some, as
-    /// CF_HTML (#1423).
-    /// </summary>
-
     // A drag from the operating system: its files and text go to the page, the effect the page answered last goes back.
     private void OnSystemDrag(ExternalDragAction action, DragEventArgs e)
     {
@@ -494,7 +489,7 @@ public sealed class WebView : FrameworkElement
         var modifiers = (e.KeyStates.HasFlag(DragDropKeyStates.ShiftKey) ? Modifiers.Shift : Modifiers.None)
             | (e.KeyStates.HasFlag(DragDropKeyStates.ControlKey) ? Modifiers.Control : Modifiers.None)
             | (e.KeyStates.HasFlag(DragDropKeyStates.AltKey) ? Modifiers.Alt : Modifiers.None);
-        e.Effects = (DragDropEffects)DragFromSystem(action, point.X, point.Y, paths, (DragEffects)(e.AllowedEffects & DragDropEffects.All & ~DragDropEffects.Scroll),
+        e.Effects = (DragDropEffects)DragFromSystem(action, point.X, point.Y, paths, (DragEffects)(e.AllowedEffects & (DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link)),
             text, modifiers);
         e.Handled = true;
     }
@@ -504,6 +499,10 @@ public sealed class WebView : FrameworkElement
         string? text, Modifiers modifiers = Modifiers.None) =>
         Core.DragFromSystem(action, x, y, paths, allowed, text, modifiers);
 
+    /// <summary>
+    /// The engine owns no clipboard: the copied selection goes on the system clipboard, as text and, when there is some, as
+    /// CF_HTML (#1423).
+    /// </summary>
     private void CopyToClipboard(string text, string html)
     {
         try

@@ -17,7 +17,7 @@ namespace ManagedWebEngine.Core;
 /// resulting dropEffect. A drop not canceled into a text field inserts the text, into an editing host as well, and a
 /// selection moved inside an editing host is deleted at its old place first (deleteByDrag, then insertFromDrop). The cursor
 /// shows the effect, the source element's picture (or setDragImage's) follows the pointer. Files dragged from the operating
-/// system come as <see cref="ExternalDrag"/> messages: the same events without a source, and the host gets the effect back
+/// system come as <see cref="ExternalDrag"/> messages with their paths: the same events without a source, and the host gets the effect back
 /// (<see cref="DropEffectChanged"/>). Drags into frames of another renderer are not followed (no target there).
 /// </summary>
 internal sealed partial class Page
@@ -57,12 +57,11 @@ internal sealed partial class Page
         get
         {
             if (_dragSession is not { Image: { } image, Context: { } context } session || context.Fragments is not { } fragments
-                || BorderBox(fragments, image) is not { } box || ViewportOrigin(context) is not { } origin)
+                || BorderBox(fragments, image) is not { } box)
             {
                 return null;
             }
 
-            _ = origin;
             return (context, box, new Point(session.X / DeviceScale - session.ImageOffset.X, session.Y / DeviceScale - session.ImageOffset.Y));
         }
     }
@@ -104,7 +103,8 @@ internal sealed partial class Page
         {
             if (Math.Abs(pointer.X - press.X) < DragThreshold && Math.Abs(pointer.Y - press.Y) < DragThreshold)
             {
-                return true;
+                // Not a drag yet: the page gets the move as usual (the press kept the selection from starting).
+                return false;
             }
 
             _dragPress = null;
@@ -481,8 +481,11 @@ internal sealed partial class Page
 
     /// <summary>
     /// A drag from the operating system (files, text) over the view (#1424): enter and over fire the drag events at the
-    /// element under the point with the files' names and types only (their bytes come with the drop), leave fires dragleave,
-    /// drop fires drop with the files and ends the drag. The effect goes back to the host as <see cref="DropEffectChanged"/>.
+    /// element under the point with the files' names and types only, leave fires dragleave. Drop reads the files by their
+    /// paths as a file input does (<see cref="BrowsingContext.ReadChosenFileAsync"/>: in a sandboxed renderer through the
+    /// network process, which the host granted exactly these files), then fires drop with them as File objects and ends the
+    /// drag; a file that cannot be read is left out. The effect goes back to the host as <see cref="DropEffectChanged"/>. As
+    /// in Chrome, these drag events are no user activation.
     /// </summary>
     public void ExternalDrag(ExternalDrag drag)
     {
@@ -499,15 +502,23 @@ internal sealed partial class Page
                 return;
             }
 
-            _dragSession = new DragSession(ExternalData(drag), null, null) { HostAllowed = drag.Allowed };
-            _dragSession.Data.Mode = DataTransferMode.Protected;
+            var data = ExternalData(drag.Allowed, drag.Text);
+            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            foreach (var file in drag.Paths ?? [])
+            {
+                // Names and types only while the drag moves: the data is protected, the bytes come with the drop.
+                var name = Path.GetFileName(file.Path);
+                data.AddFile(new SelectedFile(name, FileMimeType(name), now, []));
+            }
+
+            data.Mode = DataTransferMode.Protected;
+            _dragSession = new DragSession(data, null, null) { HostAllowed = drag.Allowed };
         }
 
         var session = _dragSession;
         switch (drag.Action)
         {
             case ExternalDragAction.Enter or ExternalDragAction.Over:
-                NoteUserActivation();
                 DragMove(session, pointer);
                 break;
             case ExternalDragAction.Leave:
@@ -516,35 +527,48 @@ internal sealed partial class Page
                 break;
             case ExternalDragAction.Drop:
                 DragMove(session, pointer);
-                // The drop carries the files' bytes: a new data store with them (the events of the drag saw names and types).
-                var data = ExternalData(drag);
-                data.EffectAllowed = session.Data.EffectAllowed;
-                var dropping = new DragSession(data, null, null)
-                {
-                    HostAllowed = drag.Allowed, Target = session.Target, TargetContext = session.TargetContext, Effect = session.Effect,
-                };
-                EndDrag(dropping, pointer, drop: true);
                 _dragSession = null;
+                _ = DropExternalAsync(session, drag, pointer);
                 break;
         }
     }
 
-    private static DataTransfer ExternalData(ExternalDrag drag)
+    // The drop of a drag from the operating system once its files are read: a new data store with them, then drop and the end.
+    private async Task DropExternalAsync(DragSession session, ExternalDrag drag, PointerInput pointer)
+    {
+        var data = ExternalData(drag.Allowed, drag.Text);
+        if (session is { Effect: not "none", TargetContext: { } context })
+        {
+            foreach (var file in drag.Paths ?? [])
+            {
+                if (await context.ReadChosenFileAsync(file.Path) is not { } read)
+                {
+                    context.Scripts?.Log(ConsoleLevel.Error, $"The dropped file \"{file.Path}\" cannot be read.", context.Document?.Url.Href ?? string.Empty);
+                    continue;
+                }
+
+                var name = Path.GetFileName(file.Path);
+                data.AddFile(new SelectedFile(name, FileMimeType(name), read.LastModified, read.Body));
+            }
+        }
+
+        var dropping = new DragSession(data, null, null)
+        {
+            HostAllowed = drag.Allowed, Target = session.Target, TargetContext = session.TargetContext, Effect = session.Effect,
+        };
+        EndDrag(dropping, pointer, drop: true);
+        RunMicrotasks();
+    }
+
+    private static DataTransfer ExternalData(DragEffects allowed, string text)
     {
         var data = new DataTransfer();
-        if (drag.Text.Length > 0)
+        if (text.Length > 0)
         {
-            data.SetData("text/plain", drag.Text);
+            data.SetData("text/plain", text);
         }
 
-        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        foreach (var file in drag.Files ?? [])
-        {
-            // The host passes no type for files from disk: the type a file input would give them.
-            data.AddFile(new SelectedFile(file.Name, file.Type.Length > 0 ? file.Type : FileMimeType(file.Name), now, file.Data));
-        }
-
-        data.EffectAllowed = drag.Allowed switch
+        data.EffectAllowed = allowed switch
         {
             DragEffects.Copy => "copy",
             DragEffects.Move => "move",

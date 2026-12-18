@@ -198,19 +198,21 @@ public sealed record PasteText(PageId Page, string Text, string Html = "", Clipb
 }
 
 /// <summary>
-/// A drag from the operating system over the view (#1424): Enter, Over (every move) and Leave carry the files' names and types
-/// with empty bytes, Drop the files with their bytes (the host reads them, as for a file input) and the dragged text, if any.
-/// X and Y are the point in the view in device px (as <see cref="PointerInput"/>), Allowed the effects the source permits.
-/// The engine fires the drag events at the element under the point and answers with <see cref="DropEffectChanged"/>.
+/// A drag from the operating system over the view (#1424): Enter, Over (every move), Leave and Drop, each with the local
+/// paths of the dragged files (Paths; folders left out) and the dragged text, if any. X and Y are the point in the view in
+/// device px (as <see cref="PointerInput"/>), Allowed the effects the source permits. While the drag moves the page sees
+/// only the files' names and types; on Drop the engine reads them as for <see cref="FilesChosen"/> (a sandboxed renderer
+/// through the network process, which the host grants exactly these files) and fires the page's drop with them. The engine
+/// answers with <see cref="DropEffectChanged"/>.
 /// </summary>
 public sealed record ExternalDrag(PageId Page, ExternalDragAction Action, float X, float Y, DragEffects Allowed, Modifiers Modifiers = Modifiers.None,
-    string Text = "", ClipboardFile[]? Files = null) : HostMessage(Page)
+    string Text = "", ChosenFile[]? Paths = null) : HostMessage(Page)
 {
     public bool Equals(ExternalDrag? other) =>
         other is not null && base.Equals(other) && Action == other.Action && X == other.X && Y == other.Y && Allowed == other.Allowed
-        && Modifiers == other.Modifiers && Text == other.Text && WebAuthnCredentialDescriptor.Same(Files, other.Files);
+        && Modifiers == other.Modifiers && Text == other.Text && (Paths ?? []).AsSpan().SequenceEqual(other.Paths ?? []);
 
-    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Action, X, Y, Allowed, Text, Files?.Length);
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Action, X, Y, Allowed, Text, Paths?.Length);
 }
 
 /// <summary>A file on the clipboard (#1423): its name, MIME type (an image as "image/png") and bytes.</summary>
@@ -865,19 +867,19 @@ public readonly record struct RemoteProperty(string Name, RemoteValue Value, boo
 public readonly record struct RemoteException(string Text, string Url, int Line, int Column, RemoteValue? Exception);
 
 /// <summary>
-/// The user copied or cut the selection (Ctrl+C, Ctrl+X), or a page wrote with <c>navigator.clipboard</c>; the host puts Text
-/// and Html on the system clipboard (the engine owns no clipboard), replacing what was there. Text is the selected text as
-/// rendered: white space collapsed, block boundaries and forced line breaks as line feeds. Html (#1423) is the selection as
-/// an HTML fragment (empty for a text field's selection); the host writes it in its platform's HTML format (CF_HTML on
-/// Windows, text/html on Linux). A copy or cut listener that canceled the event decides both with clipboardData.setData.
-/// </summary>
-/// <summary>
 /// The effect a drop at the point of the last <see cref="ExternalDrag"/> would have (#1424): None while the page does not take
 /// the drop there; the host shows it as the cursor of the operating system's drag and returns it from its drag events.
 /// Sent when it changes and after a drop (the effect of the drop).
 /// </summary>
 public sealed record DropEffectChanged(PageId Page, DragEffects Effect) : EngineMessage(Page);
 
+/// <summary>
+/// The user copied or cut the selection (Ctrl+C, Ctrl+X), or a page wrote with <c>navigator.clipboard</c>; the host puts Text
+/// and Html on the system clipboard (the engine owns no clipboard), replacing what was there. Text is the selected text as
+/// rendered: white space collapsed, block boundaries and forced line breaks as line feeds. Html (#1423) is the selection as
+/// an HTML fragment (empty for a text field's selection); the host writes it in its platform's HTML format (CF_HTML on
+/// Windows, text/html on Linux). A copy or cut listener that canceled the event decides both with clipboardData.setData.
+/// </summary>
 public sealed record CopyToClipboard(PageId Page, string Text, string Html = "") : EngineMessage(Page);
 
 /// <summary>

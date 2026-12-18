@@ -181,7 +181,7 @@ public sealed class WebViewTests
     });
 
     [Fact]
-    public Task A_file_dropped_from_the_operating_system_reaches_the_engine_with_name_and_content_and_the_answered_effect_comes_back() =>
+    public Task A_file_dropped_from_the_operating_system_reaches_the_engine_by_its_path_and_the_answered_effect_comes_back() =>
         Run((view, engine) =>
         {
             var path = Path.Combine(Path.GetTempPath(), $"drop-{Guid.NewGuid():N}.txt");
@@ -191,14 +191,13 @@ public sealed class WebViewTests
                 var all = DragEffects.Copy | DragEffects.Move;
                 Assert.Equal(DragEffects.None, view.DragFromSystem(ExternalDragAction.Enter, new Point(10, 20), [path], all, null));
                 var enter = Assert.IsType<ExternalDrag>(engine.Sent[^1]);
-                Assert.Equal((Path.GetFileName(path), 0), (enter.Files![0].Name, enter.Files[0].Data.Length));
+                Assert.Equal((ExternalDragAction.Enter, new ChosenFile(path)), (enter.Action, Assert.Single(enter.Paths!)));
 
                 engine.Deliver(new DropEffectChanged(Page, DragEffects.Copy));
                 Pump(() => view.Core.DropEffect == DragEffects.Copy);
                 Assert.Equal(DragEffects.Copy, view.DragFromSystem(ExternalDragAction.Drop, new Point(10, 20), [path], all, null));
                 var drop = Assert.IsType<ExternalDrag>(engine.Sent[^1]);
-                Assert.Equal((ExternalDragAction.Drop, all, Path.GetFileName(path), "dropped"),
-                    (drop.Action, drop.Allowed, drop.Files![0].Name, System.Text.Encoding.UTF8.GetString(drop.Files[0].Data)));
+                Assert.Equal((ExternalDragAction.Drop, all, new ChosenFile(path)), (drop.Action, drop.Allowed, Assert.Single(drop.Paths!)));
             }
             finally
             {

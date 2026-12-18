@@ -326,13 +326,15 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
             {
                 // The drag image (#1424): the page's picture of the dragged element's box, translucent, where the pointer
                 // carries it, on top of the page.
+                // A picture of its own without compositor layers: each layer of the page's list is drawn once only.
                 var source = new Rect(drag.Box.X - scroll.X, drag.Box.Y - scroll.Y, drag.Box.Width, drag.Box.Height);
+                var picture = paintPhase.BuildDisplayList(fragments, new Rect(scroll.X, scroll.Y, viewport.Width, viewport.Height), null, scrollOffsets);
                 displayList = displayList with
                 {
                     Items =
                     [
                         .. displayList.Items, new PushTransform(Matrix2D.Translation(drag.At.X - source.X, drag.At.Y - source.Y)),
-                        new PushClip(source, default), new PushOpacity(0.6f), .. displayList.Items, new PopOpacity(), new PopClip(), new PopTransform(),
+                        new PushClip(source, default), new PushOpacity(0.6f), .. picture.Items, new PopOpacity(), new PopClip(), new PopTransform(),
                     ],
                 };
             }

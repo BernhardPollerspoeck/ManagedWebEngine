@@ -1,4 +1,5 @@
 using ManagedWebEngine.Host;
+using SkiaSharp;
 using static ManagedWebEngine.Core.Tests.TextSelectionTests;
 
 namespace ManagedWebEngine.Core.Tests;
@@ -105,20 +106,82 @@ public sealed class DragAndDropTests
     {
         await using var session = await Session.OpenAsync(Style + "<div id=z>drop here</div><script>const z=document.getElementById('z');"
             + "z.addEventListener('dragover',e=>{e.preventDefault();console.log(['over',e.dataTransfer.types.join(','),e.dataTransfer.files.length].join('|'));});"
-            + "z.addEventListener('drop',async e=>{e.preventDefault();console.log('dropped|'+e.dataTransfer.files.length);const f=e.dataTransfer.files[0];"
+            + "z.addEventListener('drop',async e=>{e.preventDefault();const f=e.dataTransfer.files[0];"
             + "console.log(['drop',f instanceof File,f.name,f.type,f.size,await f.text()].join('|'));});</script>", scripts: true);
 
-        var file = new ClipboardFile("notes.txt", "text/plain", "hello"u8.ToArray());
-        var allowed = DragEffects.Copy | DragEffects.Move | DragEffects.Link;
-        await session.SendAsync(new ExternalDrag(Id, ExternalDragAction.Enter, 10, 10, allowed, Files: [file with { Data = [] }]));
-        await session.SendAsync(new ExternalDrag(Id, ExternalDragAction.Over, 12, 12, allowed, Files: [file with { Data = [] }]));
-        var over = await session.SyncAsync();
-        Assert.Contains("over|Files|0", Lines(over));
-        Assert.Equal(DragEffects.Copy, over.OfType<DropEffectChanged>().Last().Effect);
+        var folder = Directory.CreateTempSubdirectory("mwe-drop-").FullName;
+        var path = Path.Combine(folder, "notes.txt");
+        await File.WriteAllTextAsync(path, "hello", TestContext.Current.CancellationToken);
+        try
+        {
+            var allowed = DragEffects.Copy | DragEffects.Move | DragEffects.Link;
+            await session.SendAsync(new ExternalDrag(Id, ExternalDragAction.Enter, 10, 10, allowed, Paths: [new ChosenFile(path)]));
+            await session.SendAsync(new ExternalDrag(Id, ExternalDragAction.Over, 12, 12, allowed, Paths: [new ChosenFile(path)]));
+            var over = await session.SyncAsync();
+            // While it moves the page sees that files come, not their content.
+            Assert.Contains("over|Files|0", Lines(over));
+            Assert.Equal(DragEffects.Copy, over.OfType<DropEffectChanged>().Last().Effect);
 
-        await session.SendAsync(new ExternalDrag(Id, ExternalDragAction.Drop, 12, 12, allowed, Files: [file]));
-        var dropped = Lines([.. await session.SyncAsync(), .. await session.SyncAsync()]);
-        Assert.Contains("drop|true|notes.txt|text/plain|5|hello", dropped);
+            // The drop reads the file by its path, as a file input does.
+            await session.SendAsync(new ExternalDrag(Id, ExternalDragAction.Drop, 12, 12, allowed, Paths: [new ChosenFile(path)]));
+            var dropped = new List<string>();
+            for (var i = 0; i < 50 && !dropped.Any(line => line.StartsWith("drop|", StringComparison.Ordinal)); i++)
+            {
+                dropped.AddRange(Lines(await session.SyncAsync()));
+            }
+
+            Assert.Contains("drop|true|notes.txt|text/plain|5|hello", dropped);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task The_drag_image_follows_the_pointer_translucent_and_moves_reach_the_page_before_the_drag_starts()
+    {
+        await using var session = await Session.OpenAsync("<style>html,body{margin:0;background:#fff}#s{width:100px;height:40px;background:#f00}</style>"
+            + "<div id=s draggable=true></div><script>document.addEventListener('mousemove',e=>console.log('move|'+e.clientX));"
+            + "document.addEventListener('dragstart',()=>console.log('start'));</script>", scripts: true);
+
+        // Below the threshold the press is no drag yet: the page sees the move.
+        await session.SendAsync(Pointer(PointerAction.Down, 20, 20, 0, MouseButton.Left, MouseButtons.Left));
+        await session.SendAsync(Pointer(PointerAction.Move, 22, 21, 10, MouseButton.None, MouseButtons.Left));
+        var early = Lines(await session.SyncAsync());
+        Assert.Contains("move|22", early);
+        Assert.DoesNotContain("start", early);
+
+        // Pressed 20 px into the box, the image's top left corner is 20 px left of and above the pointer.
+        await session.SendAsync(Pointer(PointerAction.Move, 220, 120, 20, MouseButton.None, MouseButtons.Left));
+        var frame = await session.FramePixelsAsync();
+        SaveScreenshot(frame, "drag-image.png");
+        Assert.Contains("start", Lines([.. session.Received]));
+        // The source stays where it is; the image is the source at 60 % opacity over white, clipped to the source's box.
+        Assert.Equal((255, 0, 0), Probe(frame, 50, 20));
+        var image = Probe(frame, 250, 130);
+        Assert.Equal(255, image.R);
+        Assert.InRange((int)image.G, 95, 110);
+        Assert.Equal((255, 255, 255), Probe(frame, 310, 130));
+        Assert.Equal((255, 255, 255), Probe(frame, 250, 150));
+
+        // After the drop the image is gone.
+        await session.SendAsync(Pointer(PointerAction.Up, 220, 120, 30, MouseButton.Left, MouseButtons.None));
+        Assert.Equal((255, 255, 255), Probe(await session.FramePixelsAsync(), 250, 130));
+    }
+
+    /// <summary>Writes the frame as PNG to <c>screenshots/drag-and-drop/</c> (MANAGEDWEBENGINE_SCREENSHOTS, else the output folder).</summary>
+    private static void SaveScreenshot(byte[] pixels, string name)
+    {
+        var root = Environment.GetEnvironmentVariable("MANAGEDWEBENGINE_SCREENSHOTS") is { Length: > 0 } folder
+            ? folder
+            : Path.Combine(AppContext.BaseDirectory, "screenshots");
+        var target = Path.Combine(root, "drag-and-drop");
+        Directory.CreateDirectory(target);
+        var info = new SKImageInfo(TextSelectionTests.Width, TextSelectionTests.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        using var image = SKImage.FromPixelCopy(info, pixels, TextSelectionTests.Width * 4);
+        using var png = image.Encode(SKEncodedImageFormat.Png, 100);
+        File.WriteAllBytes(Path.Combine(target, name), png.ToArray());
     }
 
     private static async Task DragAsync(Session session, (float X, float Y) from, (float X, float Y) to, long time = 0)
