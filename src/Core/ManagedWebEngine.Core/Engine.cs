@@ -258,6 +258,11 @@ internal sealed class Engine : IAsyncDisposable
                 page.RunMicrotasks();
                 break;
 
+            case ExternalDrag drag when _pages.TryGetValue(drag.Page, out var page):
+                page.ExternalDrag(drag);
+                page.RunMicrotasks();
+                break;
+
             case PasteText paste when _pages.TryGetValue(paste.Page, out var page):
                 page.Paste(paste.Text, paste.Html, paste.Files ?? []);
                 page.RunMicrotasks();
