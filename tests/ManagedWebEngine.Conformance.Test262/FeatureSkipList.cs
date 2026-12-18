@@ -46,14 +46,14 @@ internal static class FeatureSkipList
         Features.Where(feature => !feature.Value.StartsWith("Jint", StringComparison.Ordinal))
             .Concat(new[]
             {
-                "generators", "async-iteration", "Symbol.asyncIterator", "Symbol.species", "Symbol.unscopables",
+                "Symbol.species", "Symbol.unscopables",
                 "Symbol.isConcatSpreadable", "Symbol.match", "Symbol.matchAll", "Symbol.replace", "Symbol.search", "Symbol.split",
                 "SharedArrayBuffer", "Atomics",
                 "tail-call-optimization",
                 "regexp-dotall", "regexp-lookbehind", "regexp-named-groups", "regexp-unicode-property-escapes", "regexp-match-indices",
                 "regexp-modifiers", "regexp-duplicate-named-groups", "regexp-v-flag", "RegExp.escape", "String.prototype.matchAll",
                 "json-superset", "json-parse-with-source", "Temporal", "dynamic-import", "import.meta", "top-level-await",
-                "iterator-helpers", "Math.sumPrecise", "uint8array-base64", "Array.fromAsync",
+                "iterator-helpers", "Math.sumPrecise", "uint8array-base64",
                 "explicit-resource-management", "decorators", "iterator-sequencing",
                 "Error.isError", "upsert", "canonical-tz", "legacy-regexp", "error-stack-accessor", "Atomics.waitAsync",
                 "import-defer", "source-phase-imports", "source-phase-imports-module-source", "iterator-chunking",
