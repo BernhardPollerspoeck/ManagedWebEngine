@@ -123,7 +123,8 @@ public sealed class WebView : FrameworkElement
         Core.ScrollChanged += (_, _) => _scrollBar.Value = Core.Scrollbar.Value;
         Core.FrameReceived += (_, _) => _surface.ShowFrame(Core.Frame!);
         Core.CursorChanged += (_, _) => _surface.Cursor = PageSurface.CursorOf(Core.Cursor);
-        Core.CopyRequested += (_, e) => CopyToClipboard(e.Text);
+        Core.CopyRequested += (_, e) => CopyToClipboard(e.Text, e.Html);
+        Core.ClipboardReader = () => Task.FromResult(ReadClipboard());
         Core.PasteRequested += (_, _) => PasteFromClipboard();
         Core.NavigationStarted += (_, e) => NavigationStarted?.Invoke(this, e);
         Core.NavigationCommitted += (_, e) => NavigationCommitted?.Invoke(this, e);
@@ -473,12 +474,22 @@ public sealed class WebView : FrameworkElement
         _crashPage.Visibility = Core.IsCrashed ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    /// <summary>The engine owns no clipboard: the copied selection goes on the system clipboard.</summary>
-    private void CopyToClipboard(string text)
+    /// <summary>
+    /// The engine owns no clipboard: the copied selection goes on the system clipboard, as text and, when there is some, as
+    /// CF_HTML (#1423).
+    /// </summary>
+    private void CopyToClipboard(string text, string html)
     {
         try
         {
-            Clipboard.SetText(text);
+            var data = new DataObject();
+            data.SetText(text);
+            if (html.Length > 0)
+            {
+                data.SetData(DataFormats.Html, ClipboardHtml.ToCfHtml(html));
+            }
+
+            Clipboard.SetDataObject(data, copy: true);
         }
         catch (Exception exception)
         {
@@ -486,15 +497,32 @@ public sealed class WebView : FrameworkElement
         }
     }
 
-    /// <summary>Ctrl+V on the page: the text on the clipboard goes to the core, which inserts it into the focused text field.</summary>
+    /// <summary>The system clipboard (#1423): its text, its CF_HTML's fragment and an image on it as PNG.</summary>
+    private static WebViewClipboardContent ReadClipboard()
+    {
+        var text = Clipboard.ContainsText() ? Clipboard.GetText() : string.Empty;
+        var html = Clipboard.ContainsData(DataFormats.Html) && Clipboard.GetData(DataFormats.Html) is string cfHtml
+            ? ClipboardHtml.FromCfHtml(cfHtml)
+            : string.Empty;
+        var files = new List<ClipboardFile>();
+        if (Clipboard.ContainsImage() && Clipboard.GetImage() is { } image)
+        {
+            var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(image));
+            using var png = new System.IO.MemoryStream();
+            encoder.Save(png);
+            files.Add(new ClipboardFile("image.png", "image/png", png.ToArray()));
+        }
+
+        return new WebViewClipboardContent(text, html, files);
+    }
+
+    /// <summary>Ctrl+V on the page: the clipboard goes to the core, whose paste event and editing take it (#1423).</summary>
     private void PasteFromClipboard()
     {
         try
         {
-            if (Clipboard.ContainsText() && Clipboard.GetText() is { Length: > 0 } text)
-            {
-                Core.Paste(text);
-            }
+            Core.Paste(ReadClipboard());
         }
         catch (Exception exception)
         {

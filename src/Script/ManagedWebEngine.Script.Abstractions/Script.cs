@@ -802,6 +802,26 @@ public interface IScriptHost
     Task<ScriptCredential>? WebAuthn(ScriptCredentialRequest request, ScriptCallback completion, CancellationToken abort) => null;
 
     /// <summary>
+    /// <c>navigator.clipboard</c> (#1423, a secure context's): null when the realm's document may read
+    /// (<paramref name="read"/>) or write the clipboard now, else the NotAllowedError's message. Both need transient user
+    /// activation and a top-level document or a same-origin frame; a cross-origin frame never may. Activation is not used up.
+    /// </summary>
+    string? ClipboardDenied(bool read) => "The clipboard is not available.";
+
+    /// <summary><c>navigator.clipboard.write</c> and <c>writeText</c> after <see cref="ClipboardDenied"/>: the text and HTML go to the host's clipboard.</summary>
+    void ClipboardWrite(string text, string html)
+    {
+    }
+
+    /// <summary>
+    /// <c>navigator.clipboard.read</c> and <c>readText</c> after <see cref="ClipboardDenied"/>: asks the host, which asks the
+    /// person each time, and returns at once. The task holds the outcome (<see cref="ScriptClipboardData.Allowed"/> false: the
+    /// person refused); as with <see cref="Fetch"/> the host runs <paramref name="completion"/> on the engine thread once it is
+    /// complete. Null: no clipboard here.
+    /// </summary>
+    Task<ScriptClipboardData>? ClipboardRead(ScriptCallback completion) => null;
+
+    /// <summary>
     /// Permissions Policy (#1425): the policy-controlled features the host knows (<c>document.featurePolicy.features()</c>),
     /// null where the realm's document has no policy (a worker; then <c>document.featurePolicy</c> is missing).
     /// </summary>
@@ -1343,6 +1363,9 @@ public enum ScriptCredentialOperation
 /// A WebAuthn call of a page (#1386): the publicKey member of its options as JSON, with every BufferSource as a base64url
 /// string (challenge, user.id, the credential IDs); empty for the availability.
 /// </summary>
+/// <summary>The host's clipboard as <c>navigator.clipboard.read</c> got it (#1423): Allowed false when the person refused.</summary>
+public sealed record ScriptClipboardData(bool Allowed, string Text, string Html, IReadOnlyList<SelectedFile> Files);
+
 public sealed record ScriptCredentialRequest(ScriptCredentialOperation Operation, string OptionsJson);
 
 /// <summary>
