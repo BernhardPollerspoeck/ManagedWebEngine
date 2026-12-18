@@ -62,6 +62,7 @@ internal sealed partial class Realm
         SetUpSymbol();
         SetUpIterators();
         SetUpAggregateError();
+        SetUpPromise();
         SetUpHost();
     }
 

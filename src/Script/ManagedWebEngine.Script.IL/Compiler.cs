@@ -161,6 +161,22 @@ internal sealed partial class Compiler
     /// <summary>Compiles a function's body (lazily, on its first call).</summary>
     public static FunctionCode CompileFunction(FunctionTemplate template, CompileScope? outer)
     {
+        var (block, fn) = FunctionBody(template, outer);
+        return E.Lambda<FunctionCode>(block, template.Name.Length > 0 ? template.Name : "anonymous", [fn.Callee, fn.This, fn.Arguments, fn.NewTarget]).Compile();
+    }
+
+    /// <summary>Compiles an async function's body as a resumable state machine (Compiler.Async.cs), lazily on its first call.</summary>
+    public static ResumableCode CompileResumable(FunctionTemplate template, CompileScope? outer)
+    {
+        var (block, fn) = FunctionBody(template, outer);
+        var coroutine = E.Parameter(typeof(Coroutine), "coroutine");
+        var machine = ResumableLowering.Lower(block, coroutine, fn.Return, [fn.Callee, fn.This, fn.Arguments, fn.NewTarget]);
+        return E.Lambda<ResumableCode>(machine, template.Name.Length > 0 ? template.Name : "anonymous",
+            [fn.Callee, fn.This, fn.Arguments, fn.NewTarget, coroutine]).Compile();
+    }
+
+    private static (E Block, FunctionContext Fn) FunctionBody(FunctionTemplate template, CompileScope? outer)
+    {
         var node = template.Node;
         var fn = new FunctionContext(node.Strict);
         // A sloppy function with a direct eval: the eval may declare vars in it, so names not found are resolved at run time.
@@ -285,7 +301,7 @@ internal sealed partial class Compiler
                 E.Block(typeof(object), body), E.ArrayAccess(slots, E.Constant(thisSlot.Index))));
         }
 
-        return E.Lambda<FunctionCode>(block, template.Name.Length > 0 ? template.Name : "anonymous", [fn.Callee, fn.This, fn.Arguments, fn.NewTarget]).Compile();
+        return (block, fn);
     }
 
     // ----- Scopes and variables -----
@@ -462,11 +478,6 @@ internal sealed partial class Compiler
             throw new NotSupportedSyntaxException("A generator function");
         }
 
-        if (node.Async)
-        {
-            throw new NotSupportedSyntaxException("An async function");
-        }
-
         var kind = node is ArrowFunctionExpression ? FunctionKind.Arrow : FunctionKind.Normal;
         return MakeFunction(node, name, kind);
     }
@@ -474,9 +485,9 @@ internal sealed partial class Compiler
     /// <summary><paramref name="sourceStart"/>: where a method's or accessor's source text starts (its property, not the parameters).</summary>
     private E MakeFunction(IFunction node, string name, FunctionKind kind, int? sourceStart = null)
     {
-        if (node.Generator || node.Async)
+        if (node.Generator)
         {
-            throw new NotSupportedSyntaxException(node.Generator ? "A generator function" : "An async function");
+            throw new NotSupportedSyntaxException(node.Async ? "An async generator function" : "A generator function");
         }
 
         var template = new FunctionTemplate(node, _scope, kind, node.Id?.Name ?? name, _source, sourceStart);
@@ -974,8 +985,9 @@ internal sealed partial class Compiler
                 return TaggedTemplate(tagged);
             case YieldExpression:
                 throw new NotSupportedSyntaxException("yield");
-            case AwaitExpression:
-                throw new NotSupportedSyntaxException("await");
+            case AwaitExpression awaitExpression:
+                // A suspension point: the state machine's lowering turns it into suspend and resume (Compiler.Async.cs).
+                return E.Call(typeof(Coroutine).GetMethod(nameof(Coroutine.AwaitMarker))!, Expr(awaitExpression.Argument));
             case MetaProperty { Meta.Name: "new", Property.Name: "target" }:
                 return Resolve("%newtarget") is { } newTarget ? newTarget.Slot : UndefinedConstant;
             case MetaProperty meta:
