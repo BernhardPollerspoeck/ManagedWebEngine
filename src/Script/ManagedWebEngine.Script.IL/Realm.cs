@@ -156,12 +156,20 @@ internal sealed partial class Realm : IScriptRealm
             return new ScriptResult(new ScriptError(ScriptErrorKind.Syntax, "SyntaxError: This control flow is not supported yet (" + compileError.Message + ")", null, source.Url, 0, 0) { Name = "SyntaxError" });
         }
 
-        return Run(source.Url, () => code(null, GlobalObject, [], Undefined.Value));
+        return Run(source.Url, () =>
+        {
+            var previousUrl = _scriptUrl;
+            _scriptUrl = source.Url;
+            try
+            {
+                return code(null, GlobalObject, [], Undefined.Value);
+            }
+            finally
+            {
+                _scriptUrl = previousUrl;
+            }
+        });
     }
-
-    public ScriptResult EvaluateModule(ScriptSource source, bool inline = false) =>
-        new(new ScriptError(ScriptErrorKind.Syntax, "SyntaxError: Modules are not supported yet by the own engine (Script.IL)", null,
-            source.Url, 0, 0) { Name = "SyntaxError" });
 
     public ScriptResult Invoke(ScriptCallback callback, IReadOnlyList<object?>? arguments = null)
     {
