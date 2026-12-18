@@ -37,6 +37,9 @@ internal sealed class CompileScope(CompileScope? parent, FunctionContext? functi
     /// <summary>A function's (or strict eval code's) own variable environment, where a sloppy direct eval declares its vars.</summary>
     public bool VarScope { get; init; }
 
+    /// <summary>The module of a module's top-level scope (#1416): import.meta and the referrer of import().</summary>
+    public ModuleRecord? Module { get; init; }
+
     public int Add(string name, bool lexical, bool isConst)
     {
         if (Names.TryGetValue(name, out var existing))
@@ -989,10 +992,12 @@ internal sealed partial class Compiler
                 return E.Call(typeof(Coroutine).GetMethod(nameof(Coroutine.AwaitMarker))!, Expr(awaitExpression.Argument));
             case MetaProperty { Meta.Name: "new", Property.Name: "target" }:
                 return Resolve("%newtarget") is { } newTarget ? newTarget.Slot : UndefinedConstant;
+            case MetaProperty { Meta.Name: "import", Property.Name: "meta" }:
+                return ImportMeta();
             case MetaProperty meta:
                 throw new NotSupportedSyntaxException($"{meta.Meta.Name}.{meta.Property.Name}");
-            case ImportExpression:
-                throw new NotSupportedSyntaxException("import()");
+            case ImportExpression import:
+                return DynamicImport(import);
             case SpreadElement:
                 throw new NotSupportedSyntaxException("Spread");
             case Super:

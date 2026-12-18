@@ -41,10 +41,12 @@ internal static class FeatureSkipList
     /// and library the walking skeleton does not have yet; later tickets of the epic take entries off (#1406: Symbol, the
     /// well-known symbols the language core uses, destructuring, spread, rest, for-of and Object.groupBy; #1411: Promise and
     /// async functions; #1413: the keyed collections, ArrayBuffer, typed arrays, DataView and BigInt; #1415: Proxy and Reflect; #1412: the regexp-*
-    /// features, String.prototype.matchAll and the well-known symbols of the RegExp protocol).
+    /// features, String.prototype.matchAll and the well-known symbols of the RegExp protocol;
+    /// #1416: modules with dynamic import, import.meta, top-level await and JSON modules through import attributes).
     /// </summary>
     public static IReadOnlyDictionary<string, string> OwnEngine { get; } = new Dictionary<string, string>(
-        Features.Where(feature => !feature.Value.StartsWith("Jint", StringComparison.Ordinal))
+        Features.Where(feature => !feature.Value.StartsWith("Jint", StringComparison.Ordinal)
+                && feature.Key is not ("import-attributes" or "json-modules"))
             .Concat(new[]
             {
                 "Symbol.species", "Symbol.unscopables",
@@ -52,7 +54,7 @@ internal static class FeatureSkipList
                 "SharedArrayBuffer", "Atomics",
                 "tail-call-optimization",
                 "RegExp.escape",
-                "json-superset", "json-parse-with-source", "Temporal", "dynamic-import", "import.meta", "top-level-await",
+                "json-superset", "json-parse-with-source", "Temporal",
                 "iterator-helpers", "Math.sumPrecise", "uint8array-base64",
                 "explicit-resource-management", "decorators", "iterator-sequencing",
                 "Error.isError", "upsert", "canonical-tz", "legacy-regexp", "error-stack-accessor", "Atomics.waitAsync",

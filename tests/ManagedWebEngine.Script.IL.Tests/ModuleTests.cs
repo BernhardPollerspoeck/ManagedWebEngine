@@ -1,0 +1,120 @@
+namespace ManagedWebEngine.Script.IL.Tests;
+
+/// <summary>ES modules (#1416): live bindings, cycles, errors in the graph, top-level await and import().</summary>
+public sealed class ModuleTests
+{
+    private const string Base = "https://example.test/";
+    private readonly TestHost _host = new();
+    private readonly IScriptRealm _realm;
+
+    public ModuleTests() => _realm = new ILScriptEngine().CreateRealm(new ScriptRealmOptions(Base + "index.html", _host));
+
+    /// <summary>Evaluates the module at <paramref name="url"/>, then the host's event loop; the result and the console lines.</summary>
+    private (ScriptResult Result, string Output) Run(string url)
+    {
+        var result = _realm.EvaluateModule(new ScriptSource(_host.Modules[Base + url], Base + url));
+        _host.RunEventLoop(_realm);
+        return (result, string.Join("\n", _host.Lines));
+    }
+
+    [Fact]
+    public void CycleWithLiveBindings()
+    {
+        _host.Modules[Base + "main.js"] = """
+            import { count, increment, b } from './a.js';
+            console.log('main ' + count + ' ' + b);
+            increment();
+            console.log('main ' + count);
+            """;
+        _host.Modules[Base + "a.js"] = """
+            import { fromB, b } from './b.js';
+            export let count = 0;
+            export function increment() { count++; }
+            export { b };
+            console.log('a ' + fromB());
+            """;
+        _host.Modules[Base + "b.js"] = """
+            import { increment, count } from './a.js';
+            export const b = 'b';
+            export function fromB() { return 'count=' + count; }
+            console.log('b ' + typeof increment);
+            try { count; } catch (e) { console.log('b ' + e.constructor.name); }
+            """;
+
+        var (result, output) = Run("main.js");
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal("b function\nb ReferenceError\na count=0\nmain 0 b\nmain 1", output);
+    }
+
+    [Fact]
+    public void ImportErrorInADeepDependencyIsReportedOnce()
+    {
+        _host.Modules[Base + "main.js"] = "import './a.js'; console.log('main');";
+        _host.Modules[Base + "a.js"] = "import './b.js'; console.log('a');";
+        _host.Modules[Base + "b.js"] = "import './missing.js'; console.log('b');";
+        _host.Modules[Base + "other.js"] = "import './b.js'; console.log('other');";
+
+        var (result, output) = Run("main.js");
+        var again = _realm.EvaluateModule(new ScriptSource(_host.Modules[Base + "other.js"], Base + "other.js"));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("missing.js", result.Error!.Message, StringComparison.Ordinal);
+        Assert.Equal(string.Empty, output);
+        Assert.False(again.Succeeded);
+        Assert.Single(_host.LoadedModules, url => url == Base + "missing.js");
+        Assert.Equal(_host.LoadedModules.Distinct().Count(), _host.LoadedModules.Count);
+    }
+
+    [Fact]
+    public void TopLevelAwaitOrdersSiblingModules()
+    {
+        _host.Modules[Base + "main.js"] = """
+            import './slow.js';
+            import './sync.js';
+            import './fast.js';
+            console.log('main');
+            """;
+        _host.Modules[Base + "slow.js"] = "console.log('slow start'); await null; await null; console.log('slow end');";
+        _host.Modules[Base + "sync.js"] = "console.log('sync');";
+        _host.Modules[Base + "fast.js"] = "console.log('fast start'); await null; console.log('fast end');";
+
+        var (result, output) = Run("main.js");
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal("slow start\nsync\nfast start\nfast end\nslow end\nmain", output);
+    }
+
+    [Fact]
+    public void DynamicImportOfAnEvaluatedModuleGivesTheSameNamespace()
+    {
+        _host.Modules[Base + "main.js"] = """
+            import * as ns from './lib.js';
+            import data from './data.json' with { type: 'json' };
+            console.log('meta ' + import.meta.url + ' ' + import.meta.resolve('./x.js'));
+            console.log('json ' + data.answer);
+            const again = await import('./lib.js');
+            console.log('same ' + (again === ns) + ' ' + again.value + ' ' + Object.keys(again).join());
+            """;
+        _host.Modules[Base + "lib.js"] = "console.log('lib evaluated'); export const value = 42; export default 'd';";
+        _host.Modules[Base + "data.json"] = """{ "answer": 7 }""";
+
+        var (result, output) = Run("main.js");
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal($"lib evaluated\nmeta {Base}main.js {Base}x.js\njson 7\nsame true 42 default,value", output);
+        Assert.Single(_host.LoadedModules, url => url == Base + "lib.js");
+    }
+
+    [Fact]
+    public void DynamicImportFromAClassicScript()
+    {
+        _host.Modules[Base + "lib.js"] = "export const value = 'from lib';";
+
+        var result = _realm.Evaluate(new ScriptSource("import('./lib.js').then(ns => console.log(ns.value), e => console.log('error ' + e));", Base + "page.js"));
+        _host.RunEventLoop(_realm);
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal("from lib", string.Join("\n", _host.Lines));
+    }
+}

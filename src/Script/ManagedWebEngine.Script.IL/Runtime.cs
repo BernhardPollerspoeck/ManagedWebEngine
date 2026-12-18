@@ -73,8 +73,15 @@ internal static partial class Runtime
 
     public static object MakeFunction(FunctionTemplate template, Env? closure) => new ScriptFunctionObject(R, template, closure);
 
-    public static object CheckInitialized(object value, string name) =>
-        value is Hole ? throw Operations.ReferenceError($"Cannot access '{name}' before initialization") : value;
+    /// <summary>import(specifier, options) of a module (<paramref name="referrer"/>) or a script (null).</summary>
+    public static object DynamicImport(object specifier, object options, ModuleRecord? referrer) => R.DynamicImport(specifier, options, referrer);
+
+    public static object CheckInitialized(object value, string name) => value switch
+    {
+        Hole => throw Operations.ReferenceError($"Cannot access '{name}' before initialization"),
+        ImportBinding import => CheckInitialized(import.Env.Slots[import.Index], name),
+        _ => value,
+    };
 
     public static object ThrowConstAssignment(object current, string name)
     {

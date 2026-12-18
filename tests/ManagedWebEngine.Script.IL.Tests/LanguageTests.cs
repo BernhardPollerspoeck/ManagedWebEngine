@@ -157,7 +157,7 @@ public sealed class LanguageTests
         }
 
         Assert.Equal(ScriptErrorKind.Syntax, _realm.Evaluate(new ScriptSource("var = ;", "bad.js")).Error?.Kind);
-        Assert.Contains("not supported", _realm.EvaluateModule(new ScriptSource("export {};", "m.js")).Error!.Message);
+        Assert.Contains("not supported", _realm.EvaluateModule(new ScriptSource("export function* g() {}", "m.js")).Error!.Message);
         Assert.Equal("1", Run("console.log(1);"));
     }
 
