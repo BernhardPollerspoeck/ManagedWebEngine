@@ -140,7 +140,7 @@ public sealed class Test262RunnerTests : IDisposable
         [
             "/*---\ndescription: ok\n---*/\nassert.sameValue(1 + 1, 2); assert.throws(TypeError, function () { null.x; });",
             "/*---\ndescription: bad\n---*/\nassert.sameValue(1, 2, 'one is not two');",
-            "/*---\nfeatures: [generators]\n---*/\nfunction* g() {}",
+            "/*---\nfeatures: [Temporal]\n---*/\nTemporal.Now.instant();",
         ];
         var outcomes = sources.Select(source =>
         {

@@ -182,7 +182,8 @@ public sealed class ClassTests
             """);
         Assert.Equal("5 7 function anonymous(a,b ) { return a + b; } 42 true true fn anonymous", output);
         Assert.Equal("SyntaxError", Fail("Function('}, function () {');").Name);
-        Assert.Equal("SyntaxError", Fail("try { new Function('function* g() {}'); } catch (e) { throw e; }").Name);
+        // A syntax error in the body is a SyntaxError of the Function constructor that a catch sees.
+        Assert.Equal("SyntaxError", Fail("try { new Function('var = 1;'); } catch (e) { throw e; }").Name);
     }
 
     [Fact]
