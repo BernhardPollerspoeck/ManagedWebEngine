@@ -16,7 +16,7 @@ internal static partial class Testharness
     private static readonly string[] TestExtensions = [".html", ".htm", ".xht", ".xhtml"];
 
     public static async Task<int> RunAsync(string wptFolder, string resultsFolder, string baselineFile, IReadOnlyList<string> directories,
-        int width, int height, TimeSpan pageTimeout)
+        int width, int height, TimeSpan pageTimeout, TimeSpan? budget = null)
     {
         wptFolder = Path.GetFullPath(wptFolder);
         Directory.CreateDirectory(resultsFolder);
@@ -43,9 +43,17 @@ internal static partial class Testharness
         }
 
         var outcomes = new ConcurrentDictionary<string, TestharnessResult>(StringComparer.Ordinal);
+        var notReached = new ConcurrentBag<string>();
         var done = 0;
         await Parallel.ForEachAsync(tests, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, async (test, _) =>
         {
+            // The time budget (#1433): no page starts once it is used up.
+            if (budget is { } limit && stopwatch.Elapsed >= limit)
+            {
+                notReached.Add(test);
+                return;
+            }
+
             var worker = await workers.Reader.ReadAsync();
             try
             {
@@ -67,6 +75,7 @@ internal static partial class Testharness
             worker.Dispose();
         }
 
+        tests = tests.Where(outcomes.ContainsKey).ToList();
         var results = new StringBuilder("test\tharness\tpassed\ttotal\tnote\n");
         var perDirectory = new SortedDictionary<string, (int Pages, int Passed, int Total)>(StringComparer.Ordinal);
         int passed = 0, total = 0, timedOut = 0, errors = 0;
@@ -93,6 +102,7 @@ internal static partial class Testharness
         var baseline = File.Exists(baselineFile) && int.TryParse(File.ReadAllText(baselineFile).Trim().Split(" of ")[0], CultureInfo.InvariantCulture, out var b) ? b : (int?)null;
         var change = baseline switch
         {
+            _ when !notReached.IsEmpty => WptBudget.NotComparedNote(notReached.Count),
             null when baselineFile == "-" => "not compared with a baseline (only some directories ran)",
             null => "no baseline",
             var value when passed == value => $"no change against the baseline ({value} passed)",
@@ -120,12 +130,13 @@ internal static partial class Testharness
             .Append(CultureInfo.InvariantCulture, $"Ran {scope} ({tests.Count} pages) at {width}x{height} in {seconds} s. ")
             .Append(CultureInfo.InvariantCulture, $"Pages without a result within {pageTimeout.TotalSeconds:0} s or with a harness timeout: {timedOut}; with a harness error: {errors}. ")
             .Append("A page whose harness failed before it reported a subtest counts as one failed subtest. ")
-            .Append("Failing conformance tests do not fail the run. Per page: `wpt-testharness/results.tsv`, per directory: `wpt-testharness/per-dir.md`.\n");
+            .Append("Failing conformance tests do not fail the run. Per page: `wpt-testharness/results.tsv`, per directory: `wpt-testharness/per-dir.md`.\n")
+            .Append(budget is { } given ? WptBudget.NotReachedSection(notReached.ToList(), given) : string.Empty);
 
         File.WriteAllText(Path.Combine(resultsFolder, "results.tsv"), results.ToString());
         File.WriteAllText(Path.Combine(resultsFolder, "per-dir.md"), table.ToString());
         File.WriteAllText(Path.Combine(resultsFolder, "report-section.md"), section.ToString());
-        Console.WriteLine($"WPT testharness: {passed} of {total} subtests passed, {tests.Count} pages, {timedOut} timed out, {errors} harness errors, {seconds} s");
+        Console.WriteLine($"WPT testharness: {passed} of {total} subtests passed, {tests.Count} pages, {timedOut} timed out, {errors} harness errors, {notReached.Count} not reached within the budget, {seconds} s");
         return 0;
     }
 

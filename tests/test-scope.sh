@@ -3,13 +3,16 @@
 #   Acid2 and the render step with its comparison of every reference page run; the WPT runs (reftests and testharness.js
 #   pages) only for the WPT directories the changed paths touch (#1282, as on a ticket branch below; the changed paths
 #   come from HUAIBRIDGE_CHANGED_FILES when given, otherwise from git diff origin/main...HEAD). Every WPT test runs with
-#   tests/run-autotest.sh --wpt-all (the nightly workflow, and a ticket that moves a WPT pass count).
+#   tests/run-autotest.sh --wpt-all (the nightly workflow, and a ticket that moves a WPT pass count). Without --wpt-all
+#   both WPT steps share a time budget (tests/run-autotest.sh, #1433: 240 s in a full run, 60 s in a ticket run); report.md
+#   names the pages they did not reach.
 # - With HUAIBRIDGE_TEST_SCOPE=ticket and HUAIBRIDGE_CHANGED_FILES (a file with one changed path per line) only the parts
-#   the changed paths reach run: a test project runs when a changed path lies in its own folder, in the folder of a
-#   project it references (directly or through other projects) or is a file it links in from elsewhere
-#   (<Compile Include="..\...">), or is a file its tests read at run time (scope_data_rules below: the reference
-#   pages, the WebAssembly spec suite, the test262 harness, THIRD-PARTY-NOTICES.md, the src project files). The html5lib
-#   suite runs when its runner's projects or its data change, the WPT runs (reftests, testharness.js pages) only for the
+#   the changed paths reach directly run (#1433): a test project runs when a changed path lies in its own folder, in the
+#   folder of a project it references itself (not through other projects: those run in the review package's full run,
+#   so a ticket run stays within 10 minutes) or is a file they link in from elsewhere (<Compile Include="..\...">), or is
+#   a file its tests read at run time (scope_data_rules below: the reference pages, the WebAssembly spec suite, the
+#   test262 harness, THIRD-PARTY-NOTICES.md, the src project files). The html5lib suite runs when its runner, a project
+#   it references itself or its data change, the WPT runs (reftests, testharness.js pages) only for the
 #   WPT directories that hold a changed path, and for the default subset dom/events/ when the WPT runner's code or the
 #   shared WPT folders change; Acid2 only when the WPT runner's code or the Acid data change (they never fail the run,
 #   and all WPT reftests alone take longer than a ticket run may; a changed baseline file runs nothing), and the render
@@ -19,15 +22,16 @@
 #   WPT runs, which stay by directory; the solution file only lists the projects, whose own folders select them.
 #   Documentation, CI files and the test scripts map to no test project. The Windows-only WPF and WinForms test
 #   projects (built here, run in the Windows CI job) build only when their own folders change (#1282, also narrow).
-# - With HUAIBRIDGE_TEST_NARROW=1 as well (the rerun after a ticket run timed out) only what the changed paths reach
-#   directly runs: the test projects whose own folder holds a changed path or that reference a changed project
-#   themselves, the render step only for changed reference pages, the conformance suites only when their own runner or
-#   data change (the WPT runs for the changed directories, as above); build-wide files map to nothing.
+# - With HUAIBRIDGE_TEST_NARROW=1 as well (the rerun after a ticket run timed out) the same test projects run, the
+#   render step only for changed reference pages, html5lib only when its own runner or data change, no
+#   WPT run and no Acid2 (#1433: numbers that never fail the run; the review package's full run takes them for the
+#   changed WPT directories); build-wide files map to nothing.
 # Sets: scope_mode (full, ticket or narrow), scope_reason, changed_source, selected_tests (the test projects' .csproj
 # paths), run_html5lib, run_wpt (WPT reftests and testharness.js pages), run_acid2, run_render (0 or 1), wpt_prefixes
 # (the WPT directories the WPT runs take, e.g. css/css-masking/; empty with run_wpt=1 only after --wpt-all: every
 # reftest and the default testharness pages), render_features (empty: every feature folder) and build_headless (0 or 1:
-# whether the headless host is built and the WebGPU probe runs, at the end of this file).
+# whether the headless host is built and the WebGPU probe runs, at the end of this file) and wpt_narrow_left_out (the WPT
+# directories and Acid2 a narrow run leaves out).
 
 scope_mode=full
 scope_reason="full run"
@@ -171,7 +175,9 @@ else
     scope_reason="a build-wide file changed: full run"
     selected_tests=("${all_test_projects[@]}")
   else
-    if [ "$scope_mode" = "narrow" ]; then depth=direct; else depth=all; fi
+    # Ticket and narrow runs alike take only what the changed paths reach directly (#1433): a test project reached only
+    # through other projects runs in the review package's full run, so a ticket run stays within its 10 minutes.
+    depth=direct
     for csproj in "${all_test_projects[@]}"; do
       if scope_reaches "$csproj" "$depth"; then selected_tests+=("$csproj"); fi
     done
@@ -187,7 +193,7 @@ else
     if [ "$scope_mode" = "narrow" ]; then
       scope_touches "$(dirname "$html5lib_project")" tests/data/html5lib-tests && run_html5lib=1 || run_html5lib=0
     else
-      { scope_reaches "$html5lib_project" || scope_touches tests/data/html5lib-tests; } && run_html5lib=1 || run_html5lib=0
+      { scope_reaches "$html5lib_project" direct || scope_touches tests/data/html5lib-tests; } && run_html5lib=1 || run_html5lib=0
     fi
     # The render step on a ticket branch (ticket and narrow alike, #1282): only the feature folders of changed reference
     # pages, every page only when the comparison runner itself changes (its folder or the WPT runner's pixel comparison
@@ -216,8 +222,8 @@ else
 fi
 
 # The WPT runs are numbers that never fail the run, all WPT reftests alone take longer than a ticket run may (and
-# about half of a review package's full run), and the WPT runner reaches almost all of src: in every run (full, ticket
-# and narrow alike, #1282) they run only for the WPT directories that hold a changed path (cut before a support, reference or resources folder, as the runner never
+# about half of a review package's full run), and the WPT runner reaches almost all of src: in full and ticket runs
+# (#1282) they run only for the WPT directories that hold a changed path (cut before a support, reference or resources folder, as the runner never
 # runs those), and for the default subset dom/events/ when the runner's code or a shared WPT folder (resources,
 # common, fonts, images, media) changes. A changed baseline file or a file directly in tests/data/wpt (README,
 # needs-javascript.txt) runs nothing. On a ticket branch Acid2 runs when the runner's code or the Acid data
@@ -259,6 +265,19 @@ for prefix in "${wpt_prefixes[@]}"; do
 done
 wpt_prefixes=("${kept[@]}")
 if [ ${#wpt_prefixes[@]} -gt 0 ]; then run_wpt=1; else run_wpt=0; fi
+# The narrow rerun (HUAIBRIDGE_TEST_NARROW=1, after a ticket run timed out) leaves the WPT runs and Acid2 out (#1433): they
+# are numbers that never fail the run, and a changed WPT directory with pages that stall in the runner, or a change to the
+# runner's code (which adds the dom/events/ pages), alone takes longer than the rerun may (#1421). The review package's
+# full run runs them for the changed WPT directories, and tests/run-autotest.sh --wpt-all runs every one.
+# wpt_narrow_left_out names the WPT directories and Acid2 left out that way, for report.md.
+wpt_narrow_left_out=()
+if [ "$scope_mode" = "narrow" ]; then
+  wpt_narrow_left_out=("${wpt_prefixes[@]}")
+  [ "$run_acid2" -eq 1 ] && wpt_narrow_left_out+=(Acid2)
+  run_wpt=0
+  run_acid2=0
+  wpt_prefixes=()
+fi
 
 # The Windows-only test projects (the WPF and WinForms web views and their sample windows) only build on Linux, their
 # tests run in the Windows CI job. On a ticket branch (ticket and narrow alike, #1282) they build only when a changed
