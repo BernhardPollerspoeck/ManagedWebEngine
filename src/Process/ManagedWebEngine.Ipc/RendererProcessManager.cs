@@ -617,7 +617,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
             RemoteFramePointer p => new PointerInput(id, p.Action, p.X, p.Y, p.Button, p.Buttons, p.Modifiers, p.TimestampMs),
             RemoteFrameWheel w => new WheelInput(id, w.X, w.Y, w.DeltaX, w.DeltaY, w.Mode, w.Modifiers, w.TimestampMs),
             RemoteFrameKey k => new KeyInput(id, k.Action, k.Key, k.Code, k.Modifiers, k.Repeat, k.TimestampMs),
-            RemoteFrameText { Paste: true } t => new PasteText(id, t.Text),
+            RemoteFrameText { Paste: true } t => new PasteText(id, t.Text, t.Html, t.Files),
             RemoteFrameText t => new TextInput(id, t.Text),
             RemoteFrameComposition { Action: CompositionAction.Update } c => new CompositionUpdate(id, c.Text, c.SelectionStart, c.SelectionEnd),
             RemoteFrameComposition { Action: CompositionAction.Commit } c => new CompositionCommit(id, c.Text),

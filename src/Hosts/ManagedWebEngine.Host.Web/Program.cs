@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using ManagedWebEngine.Host.Headless;
 using ManagedWebEngine.Host.Web;
 
 // The test browser: ManagedWebEngine.Host.Web [--port 5080] [--bind 127.0.0.1] [--system-fonts]
@@ -11,6 +12,8 @@ if (options is null)
     return 2;
 }
 
+// A blocked SIGINT or SIGTERM inherited from the starting thread would never reach the handler below (#1440).
+SignalMask.UnblockInterruptAndTerminate();
 using var stop = new CancellationTokenSource();
 using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, Stop);
 using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, Stop);

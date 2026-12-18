@@ -118,9 +118,16 @@ public sealed class StandardLibraryTests
     [Fact]
     public void DeepRecursionInBuiltinsIsARangeError()
     {
+        // Building a million nested objects alone takes about 2 s; on a busy test machine the default 5 s time limit
+        // stopped the script before JSON.stringify reached the stack check. The time limit is not what this test checks.
+        var realm = new ILScriptEngine().CreateRealm(new ScriptRealmOptions("about:blank", _host)
+        {
+            Limits = ScriptLimits.Default with { Timeout = TimeSpan.FromSeconds(60) },
+        });
+
         // Without the stack check these end the process with a StackOverflowException.
-        Assert.Equal("RangeError", _realm.Evaluate(new ScriptSource("JSON.parse('['.repeat(1000000) + ']'.repeat(1000000));", "parse.js")).Error?.Name);
-        Assert.Equal("RangeError", _realm.Evaluate(new ScriptSource("var o = {}; for (var i = 0; i < 1000000; i++) o = {a: o}; JSON.stringify(o);", "stringify.js")).Error?.Name);
-        Assert.Equal("RangeError", _realm.Evaluate(new ScriptSource("var a = []; a.push(a); a.flat(Infinity);", "flat.js")).Error?.Name);
+        Assert.Equal("RangeError", realm.Evaluate(new ScriptSource("JSON.parse('['.repeat(1000000) + ']'.repeat(1000000));", "parse.js")).Error?.Name);
+        Assert.Equal("RangeError", realm.Evaluate(new ScriptSource("var o = {}; for (var i = 0; i < 1000000; i++) o = {a: o}; JSON.stringify(o);", "stringify.js")).Error?.Name);
+        Assert.Equal("RangeError", realm.Evaluate(new ScriptSource("var a = []; a.push(a); a.flat(Infinity);", "flat.js")).Error?.Name);
     }
 }
