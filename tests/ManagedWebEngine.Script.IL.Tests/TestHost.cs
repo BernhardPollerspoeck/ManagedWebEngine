@@ -73,9 +73,20 @@ internal sealed class TestHost : IScriptHost
 
     public IReadOnlyList<StyleDeclaration> ParseStyleDeclarations(string text) => throw new NotSupportedException();
 
-    public string? ResolveModule(string specifier, string referrerUrl) => null;
+    /// <summary>The module scripts the host serves, by URL (#1416).</summary>
+    public Dictionary<string, string> Modules { get; } = new(StringComparer.Ordinal);
 
-    public ScriptSource? LoadModule(string url) => null;
+    /// <summary>The URLs <see cref="LoadModule"/> was asked for, in order.</summary>
+    public List<string> LoadedModules { get; } = [];
+
+    public string? ResolveModule(string specifier, string referrerUrl) =>
+        Uri.TryCreate(new Uri(referrerUrl), specifier, out var url) ? url.AbsoluteUri : null;
+
+    public ScriptSource? LoadModule(string url)
+    {
+        LoadedModules.Add(url);
+        return Modules.TryGetValue(url, out var text) ? new ScriptSource(text, url) : null;
+    }
 
     public IReadOnlyDictionary<string, string> GetComputedStyle(Element element, string? pseudoElement) => throw new NotSupportedException();
 

@@ -3,7 +3,7 @@ using static ManagedWebEngine.Script.IL.Operations;
 
 namespace ManagedWebEngine.Script.IL;
 
-/// <summary>String and String.prototype (ECMAScript 2025, 22.1), without RegExp and the iterator-based members.</summary>
+/// <summary>String and String.prototype (ECMAScript 2025, 22.1), with the RegExp-based members dispatching through the Symbol protocol (#1412).</summary>
 internal sealed partial class Realm
 {
     private string ThisString(object thisValue, string method) => thisValue switch
@@ -107,8 +107,6 @@ internal sealed partial class Realm
 
         return builder.ToString();
     }
-
-    private static bool IsRegExp(object value) => value is JsObject { Internal: "RegExp" } and not JsStringObject;
 
     private void SetUpString()
     {
@@ -340,7 +338,13 @@ internal sealed partial class Realm
         Method(p, "toWellFormed", 0, (t, _) => ToWellFormed(ThisString(t, "toWellFormed")));
         Method(p, "split", 2, (t, a) =>
         {
-            var s = ThisString(t, "split");
+            var o = RequireThis(t, "split");
+            if (A(a, 0) is JsObject && GetMethod(A(a, 0), JsSymbol.Split) is { } splitter)
+            {
+                return splitter.Call(A(a, 0), [o, A(a, 1)]);
+            }
+
+            var s = Operations.ToString(o);
             var limit = A(a, 1) is Undefined ? uint.MaxValue : ToUint32(ToNumber(A(a, 1)));
             var separator = Operations.ToString(A(a, 0));
             if (limit == 0)
@@ -356,17 +360,90 @@ internal sealed partial class Realm
             IEnumerable<object> parts = separator.Length == 0 ? s.Select(c => (object)c.ToString()) : s.Split(separator);
             return MakeArray(parts.Take((int)Math.Min(limit, int.MaxValue)));
         });
-        Method(p, "replace", 2, (t, a) => Replace(ThisString(t, "replace"), A(a, 0), A(a, 1), all: false));
-        Method(p, "replaceAll", 2, (t, a) =>
+        Method(p, "replace", 2, (t, a) =>
         {
-            if (IsRegExp(A(a, 0)))
+            var o = RequireThis(t, "replace");
+            if (A(a, 0) is JsObject && GetMethod(A(a, 0), JsSymbol.Replace) is { } replacer)
             {
-                throw TypeError("replaceAll must be called with a global RegExp");
+                return replacer.Call(A(a, 0), [o, A(a, 1)]);
             }
 
-            return Replace(ThisString(t, "replaceAll"), A(a, 0), A(a, 1), all: true);
+            return Replace(Operations.ToString(o), A(a, 0), A(a, 1), all: false);
+        });
+        Method(p, "replaceAll", 2, (t, a) =>
+        {
+            var o = RequireThis(t, "replaceAll");
+            if (A(a, 0) is JsObject search)
+            {
+                if (IsRegExp(search))
+                {
+                    var flags = Get(search, "flags");
+                    if (flags is null or Undefined || !Operations.ToString(flags).Contains('g', StringComparison.Ordinal))
+                    {
+                        throw TypeError("replaceAll must be called with a global RegExp");
+                    }
+                }
+
+                if (GetMethod(search, JsSymbol.Replace) is { } replacer)
+                {
+                    return replacer.Call(search, [o, A(a, 1)]);
+                }
+            }
+
+            return Replace(Operations.ToString(o), A(a, 0), A(a, 1), all: true);
+        });
+        Method(p, "match", 1, (t, a) =>
+        {
+            var o = RequireThis(t, "match");
+            if (A(a, 0) is JsObject && GetMethod(A(a, 0), JsSymbol.Match) is { } matcher)
+            {
+                return matcher.Call(A(a, 0), [o]);
+            }
+
+            var s = Operations.ToString(o);
+            var rx = RegExpInitialize(new JsRegExp(RegExpPrototype), A(a, 0), Undefined.Value);
+            return CallMember(rx, JsSymbol.Match, [s], "RegExp.prototype[Symbol.match]");
+        });
+        Method(p, "matchAll", 1, (t, a) =>
+        {
+            var o = RequireThis(t, "matchAll");
+            if (A(a, 0) is JsObject regexp)
+            {
+                if (IsRegExp(regexp))
+                {
+                    var flags = Get(regexp, "flags");
+                    if (flags is null or Undefined || !Operations.ToString(flags).Contains('g', StringComparison.Ordinal))
+                    {
+                        throw TypeError("String.prototype.matchAll called with a non-global RegExp argument");
+                    }
+                }
+
+                if (GetMethod(regexp, JsSymbol.MatchAll) is { } matcher)
+                {
+                    return matcher.Call(regexp, [o]);
+                }
+            }
+
+            var s = Operations.ToString(o);
+            var rx = RegExpInitialize(new JsRegExp(RegExpPrototype), A(a, 0), "g");
+            return CallMember(rx, JsSymbol.MatchAll, [s], "RegExp.prototype[Symbol.matchAll]");
+        });
+        Method(p, "search", 1, (t, a) =>
+        {
+            var o = RequireThis(t, "search");
+            if (A(a, 0) is JsObject && GetMethod(A(a, 0), JsSymbol.Search) is { } searcher)
+            {
+                return searcher.Call(A(a, 0), [o]);
+            }
+
+            var s = Operations.ToString(o);
+            var rx = RegExpInitialize(new JsRegExp(RegExpPrototype), A(a, 0), Undefined.Value);
+            return CallMember(rx, JsSymbol.Search, [s], "RegExp.prototype[Symbol.search]");
         });
     }
+
+    private static object RequireThis(object thisValue, string method) =>
+        thisValue is null or Undefined ? throw TypeError($"String.prototype.{method} called on null or undefined") : thisValue;
 
     private static JsStringObject NewStringObject(JsObject prototype, string value) => new(prototype, value);
 

@@ -590,6 +590,61 @@ public sealed class WindowScreenshotTests
     }
 
     [Fact]
+    public async Task The_drag_and_drop_sample_of_the_start_page_lists_a_file_dropped_from_the_computer()
+    {
+        // The start page links the sample, which the demo's build puts next to it (#1424). A file dropped from the computer onto
+        // its upload area goes by its path through the view, the engine reads it, and the page lists its name, type, size and
+        // first bytes.
+        Assert.Contains("href=\"DragAndDropSample.html\"", File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "StartPage.html")));
+        var sampleUrl = new Uri(Path.Combine(AppContext.BaseDirectory, "DragAndDropSample.html")).AbsoluteUri;
+        var folder = Directory.CreateTempSubdirectory("mwe-demo-drop-").FullName;
+        var path = Path.Combine(folder, "notes.txt");
+        await File.WriteAllTextAsync(path, "Hello, drop!", TestContext.Current.CancellationToken);
+
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, sampleUrl) { Width = 1024, Height = 700 };
+            var view = window.WebView;
+            var lines = new List<string>();
+            // The frame shown when the page has listed the dropped file: only a later frame shows the list.
+            long? listedAfter = null;
+            view.ConsoleMessageReceived += (_, e) =>
+            {
+                lines.Add(e.Text);
+                if (e.Text.StartsWith("drag-and-drop-sample: dropped", StringComparison.Ordinal))
+                {
+                    listedAfter = view.LastFrame?.FrameId ?? 0;
+                }
+            };
+            window.Show();
+            RunUntil(window, () => IsDone(view, 1) && lines.Contains("drag-and-drop-sample: ready"));
+
+            // The upload area lies below the headings, about 110 to 180 px from the top of the page.
+            var allowed = DragEffects.Copy | DragEffects.Move | DragEffects.Link;
+            view.DragFromSystem(ExternalDragAction.Enter, new Point(200, 140), [path], allowed, null);
+            view.DragFromSystem(ExternalDragAction.Over, new Point(200, 140), [path], allowed, null);
+            view.DragFromSystem(ExternalDragAction.Drop, new Point(200, 140), [path], allowed, null);
+            RunUntil(window, () => listedAfter is { } shown && view.LastFrame!.FrameId > shown && IsDone(view, 1));
+            var file = Save(window, "drag-and-drop-sample.png");
+            // The screenshot shows the result: the file's line (dark text) under the upload area, whose border is grey again,
+            // not the blue of the dragover highlight. Window pixels: the page starts below the 46 px tool bar.
+            using var shot = new Bitmap(file);
+            var listed = Pixels(shot, new PixelRect(16, 226, 440, 14)).Any(pixel => pixel.R < 90 && pixel.G < 90 && pixel.B < 90);
+            var highlighted = Pixels(shot, new PixelRect(16, 150, 3, 80)).Any(pixel => pixel.B > pixel.R + 60);
+            window.Close();
+            return (Lines: lines, Listed: listed, Highlighted: highlighted, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+        Directory.Delete(folder, recursive: true);
+
+        Assert.Contains("drag-and-drop-sample: dropped 1", result.Lines);
+        Assert.True(result.Listed, "The screenshot shows no line of the dropped file under the upload area.");
+        Assert.False(result.Highlighted, "The screenshot shows the upload area still highlighted by the dragover.");
+    }
+
+    [Fact]
     public async Task A_confirm_of_the_page_shows_the_demos_dialog_and_its_answer_goes_back_to_the_script_and_print_opens_the_print_dialog()
     {
         // The page draws first and asks after its load, so the screenshot shows the page under the dialog (#1271).
@@ -1072,6 +1127,25 @@ public sealed class WindowScreenshotTests
             File.Delete(page);
             File.Delete(target);
         }
+    }
+
+    /// <summary>The pixels of <paramref name="area"/> of a saved screenshot (BGRA).</summary>
+    private static List<(byte R, byte G, byte B)> Pixels(Bitmap bitmap, PixelRect area)
+    {
+        var stride = area.Width * 4;
+        var bytes = new byte[stride * area.Height];
+        var buffer = System.Runtime.InteropServices.Marshal.AllocHGlobal(bytes.Length);
+        try
+        {
+            bitmap.CopyPixels(area, buffer, bytes.Length, stride);
+            System.Runtime.InteropServices.Marshal.Copy(buffer, bytes, 0, bytes.Length);
+        }
+        finally
+        {
+            System.Runtime.InteropServices.Marshal.FreeHGlobal(buffer);
+        }
+
+        return [.. Enumerable.Range(0, area.Width * area.Height).Select(i => (bytes[i * 4 + 2], bytes[i * 4 + 1], bytes[i * 4]))];
     }
 
     private static string Save(global::Avalonia.Controls.Window window, string name)

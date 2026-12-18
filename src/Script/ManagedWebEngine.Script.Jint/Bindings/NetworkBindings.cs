@@ -1839,7 +1839,7 @@ internal sealed partial class NetworkBindings
             });
             state.set(list, { handle });
             state.set(items, { handle });
-            state.set(transfer, { handle, items, dropEffect: 'none', effectAllowed: 'uninitialized' });
+            state.set(transfer, { handle, items });
             transfers.set(handle, transfer);
           }
           class DataTransferItemList {
@@ -1889,13 +1889,10 @@ internal sealed partial class NetworkBindings
           }
           class DataTransfer {
             constructor() { initTransfer(this, native.dtNew()); }
-            get dropEffect() { return S(this).dropEffect; }
-            set dropEffect(value) { value = String(value); if (['none', 'copy', 'link', 'move'].includes(value)) S(this).dropEffect = value; }
-            get effectAllowed() { return S(this).effectAllowed; }
-            set effectAllowed(value) {
-              value = String(value);
-              if (['none', 'copy', 'copyLink', 'copyMove', 'link', 'linkMove', 'move', 'all', 'uninitialized'].includes(value)) S(this).effectAllowed = value;
-            }
+            get dropEffect() { return native.dtEffect(S(this).handle, 'drop'); }
+            set dropEffect(value) { native.dtSetEffect(S(this).handle, 'drop', String(value)); }
+            get effectAllowed() { return native.dtEffect(S(this).handle, 'allowed'); }
+            set effectAllowed(value) { native.dtSetEffect(S(this).handle, 'allowed', String(value)); }
             get items() { return S(this).items; }
             get types() { return Object.freeze(native.dtTypes(S(this).handle)); }
             get files() { return fileList(native.dtFiles(S(this).handle).map(([item, entry]) => fileOfItem(item, entry))); }
@@ -1908,7 +1905,11 @@ internal sealed partial class NetworkBindings
               native.dtSetData(S(this).handle, String(format), String(data));
             }
             clearData(format = undefined) { native.dtClearData(S(this).handle, format === undefined ? null : String(format)); }
-            setDragImage(image, x, y) { }
+            setDragImage(image, x, y) {
+              if (arguments.length < 3) throw new TypeError(`Failed to execute 'setDragImage' on 'DataTransfer': 3 arguments required, but only ${arguments.length} present.`);
+              if (typeof g.Element !== 'function' || !(image instanceof g.Element)) throw new TypeError("Failed to execute 'setDragImage' on 'DataTransfer': parameter 1 is not of type 'Element'.");
+              native.dtSetDragImage(S(this).handle, image, Number(x), Number(y));
+            }
           }
           native.dtRegister((handle) => {
             if (!transfers.has(handle)) initTransfer(Object.create(DataTransfer.prototype), handle);

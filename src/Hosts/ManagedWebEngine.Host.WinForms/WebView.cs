@@ -83,6 +83,8 @@ public sealed class WebView : Control
         Core.ScrollChanged += (_, _) => Invalidate(ScrollbarPixels());
         Core.FrameReceived += (_, _) => ShowFrame(Core.Frame!);
         Core.CursorChanged += (_, _) => Cursor = CursorOf(Core.Cursor);
+        // Files and text dragged from the operating system onto the page (#1424).
+        AllowDrop = true;
         Core.CopyRequested += (_, e) => CopyToClipboard(e.Text, e.Html);
         Core.ClipboardReader = () => Task.FromResult(ReadClipboard());
         Core.PasteRequested += (_, _) => PasteFromClipboard();
@@ -506,6 +508,47 @@ public sealed class WebView : Control
 
         SendPointer(PointerAction.Down, x, y, ButtonOf(e.Button));
     }
+
+    protected override void OnDragEnter(DragEventArgs drgevent)
+    {
+        base.OnDragEnter(drgevent);
+        OnSystemDrag(ExternalDragAction.Enter, drgevent);
+    }
+
+    protected override void OnDragOver(DragEventArgs drgevent)
+    {
+        base.OnDragOver(drgevent);
+        OnSystemDrag(ExternalDragAction.Over, drgevent);
+    }
+
+    protected override void OnDragLeave(EventArgs e)
+    {
+        base.OnDragLeave(e);
+        Core.DragFromSystem(ExternalDragAction.Leave, 0, 0, [], DragEffects.None);
+    }
+
+    protected override void OnDragDrop(DragEventArgs drgevent)
+    {
+        base.OnDragDrop(drgevent);
+        OnSystemDrag(ExternalDragAction.Drop, drgevent);
+    }
+
+    // A drag from the operating system: its files and text go to the page, the effect the page answered last goes back.
+    private void OnSystemDrag(ExternalDragAction action, DragEventArgs e)
+    {
+        var paths = e.Data?.GetDataPresent(DataFormats.FileDrop) == true && e.Data.GetData(DataFormats.FileDrop) is string[] files ? files : [];
+        var text = e.Data?.GetDataPresent(DataFormats.UnicodeText) == true ? e.Data.GetData(DataFormats.UnicodeText) as string : null;
+        var (x, y) = ToDip(PointToClient(new Point(e.X, e.Y)));
+        var modifiers = ((e.KeyState & 4) != 0 ? Modifiers.Shift : Modifiers.None) | ((e.KeyState & 8) != 0 ? Modifiers.Control : Modifiers.None)
+            | ((e.KeyState & 32) != 0 ? Modifiers.Alt : Modifiers.None);
+        e.Effect = (DragDropEffects)DragFromSystem(action, x, y, paths,
+            (DragEffects)(e.AllowedEffect & (DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link)), text, modifiers);
+    }
+
+    /// <summary>A drag from the operating system at a point of the page in DIPs (#1424): the effect to show.</summary>
+    internal DragEffects DragFromSystem(ExternalDragAction action, double x, double y, IReadOnlyList<string> paths, DragEffects allowed,
+        string? text, Modifiers modifiers = Modifiers.None) =>
+        Core.DragFromSystem(action, x, y, paths, allowed, text, modifiers);
 
     protected override void OnMouseMove(MouseEventArgs e)
     {

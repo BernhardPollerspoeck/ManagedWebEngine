@@ -73,8 +73,15 @@ internal static partial class Runtime
 
     public static object MakeFunction(FunctionTemplate template, Env? closure) => new ScriptFunctionObject(R, template, closure);
 
-    public static object CheckInitialized(object value, string name) =>
-        value is Hole ? throw Operations.ReferenceError($"Cannot access '{name}' before initialization") : value;
+    /// <summary>import(specifier, options) of a module (<paramref name="referrer"/>) or a script (null).</summary>
+    public static object DynamicImport(object specifier, object options, ModuleRecord? referrer) => R.DynamicImport(specifier, options, referrer);
+
+    public static object CheckInitialized(object value, string name) => value switch
+    {
+        Hole => throw Operations.ReferenceError($"Cannot access '{name}' before initialization"),
+        ImportBinding import => CheckInitialized(import.Env.Slots[import.Index], name),
+        _ => value,
+    };
 
     public static object ThrowConstAssignment(object current, string name)
     {
@@ -237,10 +244,13 @@ internal static partial class Runtime
     /// <summary>Throws the exception again with its original stack trace: a throw that waited for a finally block.</summary>
     public static void Rethrow(Exception exception) => ExceptionDispatchInfo.Throw(exception);
 
-    /// <summary>A jump out of a finally block drops a pending JavaScript exception, but a limit or an engine error still unwinds.</summary>
+    /// <summary>
+    /// A jump out of a finally block drops a pending JavaScript exception or a generator's return() (#1414: a JavaScript
+    /// completion, overridden as a return statement would be), but a limit or an engine error still unwinds.
+    /// </summary>
     public static void RethrowIfNotScript(Exception? pending)
     {
-        if (pending is not null and not JsThrow)
+        if (pending is not null and not JsThrow and not GeneratorReturn)
         {
             ExceptionDispatchInfo.Throw(pending);
         }

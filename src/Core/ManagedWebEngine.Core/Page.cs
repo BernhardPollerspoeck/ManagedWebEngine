@@ -584,6 +584,12 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             }
         }
 
+        // Drag and drop (#1424): a running drag, or a press that becomes one, takes the pointer.
+        if (DragPointer(pointer))
+        {
+            return;
+        }
+
         var path = pointer.Action == PointerAction.Leave ? [] : Route(pointer.X, pointer.Y);
         if (PointerToRemoteFrame(pointer, path))
         {
@@ -632,6 +638,9 @@ internal sealed partial class Page : IFrameLookup, IDisposable
                 break;
             case PointerAction.Down:
                 downNotCanceled = FireDown(context, element, pointer);
+                _dragPress = downNotCanceled && pointer.Button == MouseButton.Left && pointer.Modifiers == Modifiers.None
+                    ? DragPressAt(context, target, pointer)
+                    : null;
                 break;
             case PointerAction.Up:
                 clickNotCanceled = FireUp(context, element, pointer);
@@ -692,7 +701,8 @@ internal sealed partial class Page : IFrameLookup, IDisposable
                 break;
         }
 
-        if (downNotCanceled)
+        // A press on a draggable element or inside the selection does not start a selection: it may start a drag (#1424).
+        if (downNotCanceled && !(pointer.Action == PointerAction.Down && _dragPress is not null))
         {
             SelectionPointer(pointer, context);
             FieldPointer(pointer, context);
@@ -1251,7 +1261,8 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         // The nested documents are painted into the page's display list, so only a page without them composites alone.
         var (paint, raster, composited, holes) = _top.Pipeline.PaintFrame(fragments, _surface, DeviceScale,
             _connection.FrameBuffers.GetBuffer(handle), stride, _top.Scroll, _top.Selection.Range, _top.ElementScroll, _highlight,
-            allowCompositing: _top.Children.Count == 0, surfaces: Media, findHighlights: _top.FindHighlights);
+            allowCompositing: _top.Children.Count == 0, surfaces: Media, findHighlights: _top.FindHighlights,
+            dragImage: DragImage is ({ } dragContext, var dragBox, var dragAt) && dragContext == _top ? (dragBox, dragAt) : null);
         AnimatesAfterLastFrame = false;
         foreach (var context in _top.Descendants())
         {

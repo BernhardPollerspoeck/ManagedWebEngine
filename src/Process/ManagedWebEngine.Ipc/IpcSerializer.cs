@@ -27,7 +27,7 @@ public static class IpcSerializer
         typeof(SetCacheDisabled), typeof(ResolvePausedRequest),
         typeof(SetDebuggerEnabled), typeof(SetBreakpoint), typeof(RemoveBreakpoint), typeof(SetPauseOnExceptions), typeof(PauseScript),
         typeof(ResumeScript), typeof(EvaluateOnCallFrame), typeof(JavaScriptDialogClosed), typeof(RequestClose),
-        typeof(AcceptDownload), typeof(CancelDownload), typeof(DownloadUrl), typeof(InspectNode), typeof(Find), typeof(StopFind), typeof(AuthenticationAnswered), typeof(WebAuthnAnswered), typeof(ClipboardReadAnswered),
+        typeof(AcceptDownload), typeof(CancelDownload), typeof(DownloadUrl), typeof(InspectNode), typeof(Find), typeof(StopFind), typeof(AuthenticationAnswered), typeof(WebAuthnAnswered), typeof(ClipboardReadAnswered), typeof(ExternalDrag),
         typeof(FillLogin),
     ];
 
@@ -47,7 +47,7 @@ public static class IpcSerializer
         typeof(ResponseBody), typeof(PerformanceMetricsReported), typeof(MediaFullscreenRequested),
         typeof(DebuggerScriptParsed), typeof(DebuggerPaused), typeof(DebuggerResumed), typeof(JavaScriptDialogRequested),
         typeof(CloseAllowed), typeof(CloseCancelled), typeof(FindResult),
-        typeof(DownloadStarted), typeof(DownloadData), typeof(DownloadFinished), typeof(ContextMenuRequested), typeof(AuthenticationRequested), typeof(ClipboardReadRequested),
+        typeof(DownloadStarted), typeof(DownloadData), typeof(DownloadFinished), typeof(ContextMenuRequested), typeof(AuthenticationRequested), typeof(ClipboardReadRequested), typeof(DropEffectChanged),
         typeof(WebAuthnRequested), typeof(WebAuthnCancelled), typeof(WebAuthnFieldFocused),
         typeof(PrintData), typeof(PrintBand), typeof(PrintFinished), typeof(PrintRequested),
         typeof(LoginFormsFound), typeof(LoginFieldFocused), typeof(LoginSubmitted),
@@ -197,6 +197,8 @@ public static class IpcSerializer
 [JsonSerializable(typeof(ClipboardReadRequested))]
 [JsonSerializable(typeof(ClipboardReadAnswered))]
 [JsonSerializable(typeof(ClipboardFile))]
+[JsonSerializable(typeof(ExternalDrag))]
+[JsonSerializable(typeof(DropEffectChanged))]
 [JsonSerializable(typeof(WebAuthnRequested))]
 [JsonSerializable(typeof(WebAuthnAnswered))]
 [JsonSerializable(typeof(WebAuthnCancelled))]

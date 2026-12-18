@@ -38,6 +38,24 @@ public class JavaScriptBenchmarks
             var total = 0;
             keep(function () { (async function () { for (let i = 0; i < 10000; i++) { total += await i; } })(); });
             """,
+        // A typical tokenizer regex (#1412): identifiers, numbers, strings, comments and punctuators over 100 KB of source.
+        ["regex tokenizer"] = """
+            var unit = "function add(a, b) { return a + b * 42.5; } // sum\nvar name = 'tokenizer', list = [1, 2, 3];\n";
+            var source = '';
+            while (source.length < 100000) { source += unit; }
+            var token = /\s+|\/\/[^\n]*|[A-Za-z_$][\w$]*|\d+(?:\.\d+)?|'(?:[^'\\]|\\.)*'|[{}()[\];,.=+*\/-]/g;
+            keep(function () {
+              var count = 0, m;
+              token.lastIndex = 0;
+              while ((m = token.exec(source)) !== null) { count++; }
+              return count;
+            });
+            """,
+        // Iterating a generator of 100 000 values (#1414): each next() resumes the generator's state machine.
+        ["generator 100000"] = """
+            function* values(n) { for (let i = 0; i < n; i++) yield i; }
+            keep(function () { var sum = 0; for (const v of values(100000)) { sum += v; } return sum; });
+            """,
     };
 
     private IScriptRealm _jint = null!;
@@ -47,7 +65,7 @@ public class JavaScriptBenchmarks
     private RunnerHost _jintHost = null!;
     private RunnerHost _ownHost = null!;
 
-    [Params("fib(20)", "property loop", "array sum", "string concat", "10000 awaits")]
+    [Params("fib(20)", "property loop", "array sum", "string concat", "10000 awaits", "regex tokenizer", "generator 100000")]
     public string Workload { get; set; } = string.Empty;
 
     [GlobalSetup]
@@ -84,7 +102,10 @@ public class JavaScriptBenchmarks
 
     private (IScriptRealm Realm, ScriptCallback Workload, RunnerHost Host) Prepare(IScriptEngine engine)
     {
-        var limits = new ScriptLimits { Timeout = null, MaxRecursionDepth = 1000 };
+        // The tokenizer without the memory limit: Jint counts the thread's allocations, which its 100 KB of matches exceed (#1412).
+        var limits = Workload == "regex tokenizer"
+            ? new ScriptLimits { Timeout = null, MaxRecursionDepth = 1000, MaxMemoryBytes = null }
+            : new ScriptLimits { Timeout = null, MaxRecursionDepth = 1000 };
         var host = new RunnerHost();
         var realm = engine.CreateRealm(new ScriptRealmOptions("about:blank", host) { Limits = limits });
         ScriptCallback? workload = null;

@@ -41,7 +41,10 @@ internal sealed class FunctionTemplate
         Strict = node.Strict;
         Length = node.Params.TakeWhile(p => p is not (AssignmentPattern or RestElement)).Count();
         _code = new Lazy<FunctionCode>(() => Compiler.CompileFunction(this, outer), LazyThreadSafetyMode.ExecutionAndPublication);
-        if (node.Async)
+        IsAsync = node.Async && !node.Generator;
+        IsGenerator = node.Generator;
+        IsAsyncGenerator = node.Async && node.Generator;
+        if (node.Async || node.Generator)
         {
             _resumable = new Lazy<ResumableCode>(() => Compiler.CompileResumable(this, outer), LazyThreadSafetyMode.ExecutionAndPublication);
         }
@@ -81,8 +84,13 @@ internal sealed class FunctionTemplate
 
     public FunctionCode Code => _code.Value;
 
-    /// <summary>An async function: its body as a resumable state machine.</summary>
-    public bool IsAsync => _resumable is not null;
+    /// <summary>An async function (not an async generator): its body is a resumable state machine.</summary>
+    public bool IsAsync { get; }
+
+    /// <summary>A generator or async generator function (#1414): its body is a resumable state machine too.</summary>
+    public bool IsGenerator { get; }
+
+    public bool IsAsyncGenerator { get; }
 
     public ResumableCode Resumable => _resumable!.Value;
 
@@ -94,13 +102,15 @@ internal sealed class FunctionTemplate
 internal sealed class ScriptFunctionObject : JsFunction
 {
     public ScriptFunctionObject(Realm realm, FunctionTemplate template, Env? closure)
-        : base(template.IsAsync ? realm.AsyncFunctionPrototype : realm.FunctionPrototype)
+        : base(template.IsAsyncGenerator ? realm.AsyncGeneratorFunctionPrototype
+            : template.IsGenerator ? realm.GeneratorFunctionPrototype
+            : template.IsAsync ? realm.AsyncFunctionPrototype : realm.FunctionPrototype)
     {
         Template = template;
         Closure = closure;
         DefineOwn("length", new PropertySlot((double)template.Length, PropertyFlags.Configurable));
         DefineOwn("name", new PropertySlot(template.Name, PropertyFlags.Configurable));
-        if (template.Kind == FunctionKind.Normal && !template.Strict && !template.IsAsync)
+        if (template.Kind == FunctionKind.Normal && !template.Strict && !template.IsAsync && !template.IsGenerator)
         {
             // As V8: a sloppy function has own caller and arguments (null), so Function.prototype's throwing accessors
             // apply only to strict functions.
@@ -112,6 +122,12 @@ internal sealed class ScriptFunctionObject : JsFunction
         {
             var prototype = new JsObject(realm.ObjectPrototype);
             prototype.DefineOwn("constructor", new PropertySlot(this, PropertyFlags.Writable | PropertyFlags.Configurable));
+            DefineOwn("prototype", new PropertySlot(prototype, PropertyFlags.Writable));
+        }
+        else if (template.IsGenerator)
+        {
+            // A generator function's prototype: the prototype of its generator objects, without a constructor.
+            var prototype = new JsObject(template.IsAsyncGenerator ? realm.AsyncGeneratorPrototype : realm.GeneratorPrototype);
             DefineOwn("prototype", new PropertySlot(prototype, PropertyFlags.Writable));
         }
     }
@@ -137,7 +153,7 @@ internal sealed class ScriptFunctionObject : JsFunction
 
     public bool IsClassConstructor => Template.Kind is FunctionKind.BaseConstructor or FunctionKind.DerivedConstructor;
 
-    public override bool IsConstructor => !Template.IsAsync && Template.Kind is FunctionKind.Normal or FunctionKind.BaseConstructor or FunctionKind.DerivedConstructor;
+    public override bool IsConstructor => !Template.IsAsync && !Template.IsGenerator && Template.Kind is FunctionKind.Normal or FunctionKind.BaseConstructor or FunctionKind.DerivedConstructor;
 
     /// <summary>The source text of the function (Function.prototype.toString), null for a function made from C# code.</summary>
     public string? SourceText
@@ -169,6 +185,11 @@ internal sealed class ScriptFunctionObject : JsFunction
         if (Template.IsAsync)
         {
             return AsyncFunctionRun.Start(realm, this, thisValue, arguments);
+        }
+
+        if (Template.IsGenerator)
+        {
+            return GeneratorRun.Start(realm, this, thisValue, arguments);
         }
 
         realm.EnterCall();

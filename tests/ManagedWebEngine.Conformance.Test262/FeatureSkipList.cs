@@ -40,27 +40,32 @@ internal static class FeatureSkipList
     /// The own engine's list (Script.IL, #1391): what no runner of the contract can give, as for Jint, and the language
     /// and library the walking skeleton does not have yet; later tickets of the epic take entries off (#1406: Symbol, the
     /// well-known symbols the language core uses, destructuring, spread, rest, for-of and Object.groupBy; #1411: Promise and
-    /// async functions; #1413: the keyed collections, ArrayBuffer, typed arrays, DataView and BigInt; #1415: Proxy and Reflect).
+    /// async functions; #1413: the keyed collections, ArrayBuffer, typed arrays, DataView and BigInt; #1415: Proxy and Reflect; #1412: the regexp-*
+    /// features, String.prototype.matchAll and the well-known symbols of the RegExp protocol;
+    /// #1416: modules with dynamic import, import.meta, top-level await and JSON modules through import attributes;
+    /// #1418: the iterator helpers).
     /// </summary>
     public static IReadOnlyDictionary<string, string> OwnEngine { get; } = new Dictionary<string, string>(
-        Features.Where(feature => !feature.Value.StartsWith("Jint", StringComparison.Ordinal))
+        Features.Where(feature => !feature.Value.StartsWith("Jint", StringComparison.Ordinal)
+                && feature.Key is not ("import-attributes" or "json-modules"))
             .Concat(new[]
             {
-                "generators", "async-iteration", "Symbol.asyncIterator", "Symbol.species", "Symbol.unscopables",
-                "Symbol.isConcatSpreadable", "Symbol.match", "Symbol.matchAll", "Symbol.replace", "Symbol.search", "Symbol.split",
+                "Symbol.species", "Symbol.unscopables",
+                "Symbol.isConcatSpreadable",
                 "SharedArrayBuffer", "Atomics",
                 "tail-call-optimization",
-                "regexp-dotall", "regexp-lookbehind", "regexp-named-groups", "regexp-unicode-property-escapes", "regexp-match-indices",
-                "regexp-modifiers", "regexp-duplicate-named-groups", "regexp-v-flag", "RegExp.escape", "String.prototype.matchAll",
-                "json-superset", "json-parse-with-source", "Temporal", "dynamic-import", "import.meta", "top-level-await",
-                "iterator-helpers", "Math.sumPrecise", "uint8array-base64", "Array.fromAsync",
+                "RegExp.escape",
+                "json-superset", "json-parse-with-source", "Temporal",
+                "Math.sumPrecise", "uint8array-base64",
                 "explicit-resource-management", "decorators", "iterator-sequencing",
                 "Error.isError", "upsert", "canonical-tz", "legacy-regexp", "error-stack-accessor", "Atomics.waitAsync",
                 "import-defer", "source-phase-imports", "source-phase-imports-module-source", "iterator-chunking",
                 "iterator-includes", "Iterator.prototype.join",
             }.Select(feature => new KeyValuePair<string, string>(feature, "not in the own engine's walking skeleton yet")))
-            // Intl (#1410): what the ticket leaves out (Segmenter and supportedValuesOf need iterators) or does not name.
-            .Concat(new[] { "Intl.Segmenter", "Intl-enumeration", "Intl.DurationFormat", "Intl.Locale-info" }
+            // Iterator.zip and zipKeyed (#1418): joint iteration is not in ECMAScript 2025, as Iterator.concat is not.
+            .Append(new KeyValuePair<string, string>("joint-iteration", "not in ECMAScript 2025"))
+            // Intl (#1410): what the ticket does not name (#1418 brought Segmenter and supportedValuesOf).
+            .Concat(new[] { "Intl.DurationFormat", "Intl.Locale-info" }
                 .Select(feature => new KeyValuePair<string, string>(feature, "not in the own engine's Intl yet"))),
         StringComparer.Ordinal);
 }

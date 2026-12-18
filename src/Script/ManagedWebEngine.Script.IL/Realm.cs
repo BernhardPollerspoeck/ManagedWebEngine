@@ -156,12 +156,20 @@ internal sealed partial class Realm : IScriptRealm
             return new ScriptResult(new ScriptError(ScriptErrorKind.Syntax, "SyntaxError: This control flow is not supported yet (" + compileError.Message + ")", null, source.Url, 0, 0) { Name = "SyntaxError" });
         }
 
-        return Run(source.Url, () => code(null, GlobalObject, [], Undefined.Value));
+        return Run(source.Url, () =>
+        {
+            var previousUrl = _scriptUrl;
+            _scriptUrl = source.Url;
+            try
+            {
+                return code(null, GlobalObject, [], Undefined.Value);
+            }
+            finally
+            {
+                _scriptUrl = previousUrl;
+            }
+        });
     }
-
-    public ScriptResult EvaluateModule(ScriptSource source, bool inline = false) =>
-        new(new ScriptError(ScriptErrorKind.Syntax, "SyntaxError: Modules are not supported yet by the own engine (Script.IL)", null,
-            source.Url, 0, 0) { Name = "SyntaxError" });
 
     public ScriptResult Invoke(ScriptCallback callback, IReadOnlyList<object?>? arguments = null)
     {
@@ -281,7 +289,22 @@ internal sealed partial class Realm : IScriptRealm
             return new ScriptError(ScriptErrorKind.Runtime, message.Length > 0 ? $"{name}: {message}" : name, null, url, 0, 0) { Name = name };
         }
 
-        return new ScriptError(ScriptErrorKind.Runtime, "Uncaught " + SafeString(value), null, url, 0, 0);
+        // A thrown object of another kind (test262's Test262Error): its constructor's name is the error's name.
+        var constructorName = value is JsObject thrown && SafeGet(thrown, "constructor") is JsObject constructor
+            && SafeGet(constructor, "name") is string { Length: > 0 } ctorName ? ctorName : null;
+        return new ScriptError(ScriptErrorKind.Runtime, "Uncaught " + SafeString(value), null, url, 0, 0) { Name = constructorName };
+    }
+
+    private static object? SafeGet(JsObject o, string key)
+    {
+        try
+        {
+            return Operations.Get(o, key);
+        }
+        catch (JsThrow)
+        {
+            return null;
+        }
     }
 
     private static string SafeString(object value)
