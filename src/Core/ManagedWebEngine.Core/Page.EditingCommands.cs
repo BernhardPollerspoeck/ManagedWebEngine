@@ -37,6 +37,11 @@ internal sealed partial class Page
                 return true;
         }
 
+        if (name is "undo" or "redo")
+        {
+            return History(document, redo: name == "redo");
+        }
+
         var range = document.SelectionIfCreated?.Range;
         var host = SelectionHost(range, name);
         if (name == "selectAll")
@@ -82,7 +87,8 @@ internal sealed partial class Page
         }
 
         var lineFeed = ContentEditable.IsPlaintextOnly(host) || PreservesLineFeeds(RichTextEditing.BlockOf(start.Node, host));
-        if (EditingCommands.Apply(host, name, value, start, end, lineFeed, parseFragment) is not var (newStart, newEnd))
+        var step = new DomUndoStep(host, inputType, data);
+        if (step.Record(() => EditingCommands.Apply(host, name, value, start, end, lineFeed, parseFragment)) is not var (newStart, newEnd))
         {
             return false;
         }
@@ -96,6 +102,7 @@ internal sealed partial class Page
             document.Selection.SetBaseAndExtent(newStart.Node, newStart.Offset, newEnd.Node, newEnd.Offset);
         }
 
+        step.Commit();
         host.DispatchEvent(new InputEvent("input")
         {
             Bubbles = true, Composed = true, IsTrusted = true, View = view, Data = data, InputType = inputType,
@@ -121,6 +128,13 @@ internal sealed partial class Page
                 return query == EditingQuery.Enabled || settings.StyleWithCss ? "true" : "false";
             case "defaultParagraphSeparator":
                 return query == EditingQuery.Value ? settings.ParagraphSeparator : query == EditingQuery.Enabled ? "true" : "false";
+        }
+
+        if (name is "undo" or "redo")
+        {
+            return query == EditingQuery.Enabled && HistoryStack(document) is { } stack
+                && (name == "redo" ? stack.NextRedo : stack.NextUndo) is not null ? "true"
+                : query == EditingQuery.Value ? string.Empty : "false";
         }
 
         var range = document.SelectionIfCreated?.Range;

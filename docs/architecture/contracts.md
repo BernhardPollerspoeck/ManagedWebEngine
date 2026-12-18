@@ -3660,3 +3660,15 @@ methods' set-likes), 17 Proxy or Reflect, 11 regular expression literals, 4 a se
 (a sort comparator that detaches the buffer on every call, a test that needs a missing global). Unit tests: `CollectionsBinaryBigIntTests` (Map
 iteration while mutating, WeakMap entries collected after a GC, the FinalizationRegistry callback through the host's task
 queue, typed array views over a resized buffer, BigInt arithmetic and comparisons with Numbers). Jint is unchanged.
+
+### 9.114 Undo and redo in editing hosts and text fields (#1422)
+
+| Where | Was | Now | Why |
+|---|---|---|---|
+| 4.8 Core (`Editing/UndoStack`) | no undo | one history per document (its editing hosts) and one per text control, at most 1000 steps. A step of an editing host is a transaction of the DOM changes of one edit, recorded from the document's `IDomMutationListener` while the edit runs (the inspector's listener still hears them), with the selection before and after; undo replays it backwards, redo forwards, on the same nodes. A text control's step is its value and selection before and after. Typing merges into the open step until a word ends (a non-space after a space), the caret moved, another kind of edit came or a pause of more than a second; consecutive Backspace or Delete merge alike; an IME composition is one step; paste, Enter, cut and every execCommand command are steps of their own; a new edit drops the redo steps | the ticket; Chrome's undo stack |
+| 4.8 Core (`Page.Undo.cs`, `FieldKey`, `EditingKey`) | — | Ctrl+Z undoes, Ctrl+Y and Ctrl+Shift+Z redo in the focused text control or editing host; a cancelable `beforeinput` (`historyUndo`/`historyRedo`, no data, no target ranges) at the step's host or control first, a canceled one changes nothing; then `input` | Input Events 2 |
+| 4.8 Core (`ExecCommand`, `QueryCommand`) | — | `undo` and `redo` run on the focused text control's history if the document's focus is in one, else on the document's; true when a step ran; `queryCommandEnabled` is true while there is a step | the ticket |
+| Script changes | — | a value a script sets in a text control makes its history stale: the next undo or redo that meets it clears the control's history; script changes of the DOM keep the document's history, and a step skips the changes a script made impossible (a node moved elsewhere); a step whose host left the document clears the history | as Chrome |
+| Context menu | — | unchanged: the hosts' menus list no Undo or Redo | the ticket: only if the menu lists them |
+| Web host client (`wwwroot/app.js`) | Ctrl+Z and Ctrl+Y also ran the hidden textarea's own history, whose `input` sent earlier typed text to the page again | the keydown of Ctrl+Z/Ctrl+Y (Ctrl+Shift+Z) still goes to the page, the textarea's default is prevented, and an `input` of the textarea's own `historyUndo`/`historyRedo` sends no text | the page's history is the only one |
+| tests | — | `UndoRedoTests` (Core.Tests), `ClientScreenshotTests.Ctrl_z_and_ctrl_y_undo_and_redo_in_the_page_not_in_the_hidden_textarea` (Host.Web.Tests, Playwright's Chromium) | the ticket |
