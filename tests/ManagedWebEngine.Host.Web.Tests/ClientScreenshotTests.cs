@@ -198,6 +198,55 @@ public sealed class ClientScreenshotTests
         }
     }
 
+    [Fact]
+    public async Task Ctrl_z_and_ctrl_y_undo_and_redo_in_the_page_not_in_the_hidden_textarea()
+    {
+        await using var server = await WebHostServer.StartAsync(new WebHostOptions { Port = 0 }, TestContext.Current.CancellationToken);
+        using var playwright = await Playwright.CreateAsync();
+        IBrowser browser;
+        try
+        {
+            browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = true });
+        }
+        catch (PlaywrightException exception)
+        {
+            Assert.Skip("Playwright's Chromium is not installed: " + exception.Message.Split('\n')[0].Trim());
+            return;
+        }
+
+        await using (browser)
+        {
+            var page = await browser.NewPageAsync(new BrowserNewPageOptions { ViewportSize = new ViewportSize { Width = 1024, Height = 640 } });
+            await page.GotoAsync(server.Url);
+            await page.WaitForFunctionAsync(StartPageCommitted);
+            await page.FillAsync("#address", new Uri(Path.Combine(AppContext.BaseDirectory, "Pages", "undo.html")).AbsoluteUri);
+            await page.PressAsync("#address", "Enter");
+            await page.WaitForFunctionAsync("() => document.getElementById('input').style.position === 'fixed'");
+            await page.FocusAsync("#input");
+
+            // Typed into the hidden textarea, as a person types (#1422): the page's history, not the textarea's, undoes it.
+            await page.Keyboard.TypeAsync("abcdef");
+            await page.WaitForFunctionAsync(Logged("input insertText abcdef"));
+            await page.Keyboard.PressAsync("Control+z");
+            await page.WaitForFunctionAsync(Logged("input historyUndo "));
+            await page.Keyboard.PressAsync("Control+y");
+            await page.WaitForFunctionAsync(Logged("input historyRedo abcdef"));
+            await page.Keyboard.PressAsync("Control+Shift+z");
+            await page.Keyboard.TypeAsync("g");
+            await page.WaitForFunctionAsync(Logged("input insertText abcdefg"));
+
+            var lines = await page.EvalOnSelectorAllAsync<string[]>("#console .text", "items => items.map(i => i.textContent)");
+            Assert.Equal(
+            [
+                "input insertText a", "input insertText ab", "input insertText abc", "input insertText abcd", "input insertText abcde",
+                "input insertText abcdef", "input historyUndo ", "input historyRedo abcdef", "input insertText abcdefg",
+            ], lines.Where(l => l.StartsWith("input ", StringComparison.Ordinal)));
+        }
+    }
+
+    private static string Logged(string line) =>
+        "() => [...document.querySelectorAll('#console .text')].some(t => t.textContent === " + System.Text.Json.JsonSerializer.Serialize(line) + ")";
+
     // Whether the canvas's top right column (where the page's big word is before scrolling) has "some" or "none" drawn pixels.
     private const string TopRightColumn = """
         wanted => {

@@ -148,8 +148,10 @@ public sealed class UndoRedoTests
 
         await session.ClickAsync(200, 8, 0);
         await session.KeyAsync("End", Modifiers.None);
+        // As the test browser's client sends typing: the key's keydown, then its text.
         foreach (var c in " ab cd")
         {
+            await session.KeyAsync(c.ToString(), Modifiers.None);
             await session.SendAsync(new TextInput(Id, c.ToString()));
         }
 
@@ -159,6 +161,10 @@ public sealed class UndoRedoTests
         await session.KeyAsync("z", Modifiers.Control);
         await session.KeyAsync("z", Modifiers.Control);
         await session.KeyAsync("z", Modifiers.Control);
+        await session.KeyAsync("y", Modifiers.Control);
+        await session.KeyAsync("y", Modifiers.Control);
+        await session.KeyAsync("y", Modifiers.Control);
+        // Nothing left to redo: no events, the value stays.
         await session.KeyAsync("y", Modifiers.Control);
         var lines = Lines(await session.SyncAsync()).Where(line => line.StartsWith("history", StringComparison.Ordinal)
             || line.StartsWith("before|", StringComparison.Ordinal)).ToArray();
@@ -170,6 +176,8 @@ public sealed class UndoRedoTests
             // The space typed first is a word of its own.
             "before|historyUndo", "historyUndo|start |6|6",
             "before|historyRedo", "historyRedo|start ab |9|9",
+            "before|historyRedo", "historyRedo|start ab cd|11|11",
+            "before|historyRedo", "historyRedo|tart ab cd|0|0",
         ], lines);
     }
 
