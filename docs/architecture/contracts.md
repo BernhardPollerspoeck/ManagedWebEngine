@@ -3501,7 +3501,8 @@ hidden classes and inline caches.
 **Object model and value representation (#1419).** The rows "value representation" and "object model" above are now built:
 shapes with cached transitions, slot arrays, dictionary mode, inline caches at the named property sites, shared boxes for
 small integers, unboxed arithmetic trees and lazily concatenated strings (`ObjectModelTests`). `JavaScriptBenchmarks` gained
-a polymorphic site (4 shapes), a megamorphic site (20 shapes), object creation in a loop (10 000 literals of 3 properties)
+a polymorphic site (4 shapes), a megamorphic site (20 shapes, made by named adds of a subset of five keys: a computed key
+would put the objects in dictionary mode), object creation in a loop (10 000 literals of 3 properties)
 and string building by `+=` (20 000 appends, `s += 'item ' + i + ', '`) and by `join` (20 000 parts). Agent container,
 2 cores, short job, quiet machine; mean time and allocated bytes per call, before (the engine of #1418) and after:
 
@@ -3514,7 +3515,7 @@ and string building by `+=` (20 000 appends, `s += 'item ' + i + ', '`) and by `
 | string `+=` (20 000 appends) | 6.16 ms, 2917 KB | 3955 ms, 4 359 715 KB | 3.41 ms, 4103 KB | about 1.8× faster (before: 570× slower) |
 | string `join` | 14.7 ms, 4401 KB | 20.8 ms, 7128 KB | 6.16 ms, 3517 KB | about 2.4× faster |
 | polymorphic site | 4.65 ms, 306 KB | 1.42 ms, 1657 KB | 1.04 ms, 219 KB | about 4.5× faster |
-| megamorphic site | 4.62 ms, 306 KB | 1.70 ms, 1657 KB | 1.49 ms, 219 KB | about 3× faster |
+| megamorphic site | 4.24 ms, 306 KB | 1.38 ms, 1657 KB | 1.13 ms, 219 KB | about 3.7× faster (after the second review: the workload rebuilt, all three runs anew) |
 | object creation | 4.46 ms, 3673 KB | 2.81 ms, 5938 KB | 2.22 ms, 2735 KB | about 2× faster |
 | 10000 awaits | 921 ms, 25 708 KB | 10.5 ms, 22 659 KB | 10.9 ms, 15 471 KB | about 85× faster |
 | regex tokenizer | 3310 ms | 42.9 ms, 57 594 KB | 35.5 ms, 42 569 KB | about 90× faster |

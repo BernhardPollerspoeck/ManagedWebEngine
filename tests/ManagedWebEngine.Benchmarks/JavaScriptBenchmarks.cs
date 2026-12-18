@@ -69,10 +69,17 @@ public class JavaScriptBenchmarks
               return sum;
             });
             """,
-        // A property site that sees twenty shapes (#1419): megamorphic, the lookup without a cache.
+        // A property site that sees twenty shapes (#1419): megamorphic, the lookup without a cache. The shapes come from named
+        // adds (a computed key would put the objects in dictionary mode): one subset of a to e per shape, then v.
         ["megamorphic site"] = """
+            function make(n, v) {
+              var o = {};
+              if (n & 1) { o.a = 0; } if (n & 2) { o.b = 0; } if (n & 4) { o.c = 0; } if (n & 8) { o.d = 0; } if (n & 16) { o.e = 0; }
+              o.v = v;
+              return o;
+            }
             var many = [];
-            for (var i = 0; i < 100; i++) { var o = {}; o['k' + (i % 20)] = 0; o.v = i; many.push(o); }
+            for (var i = 0; i < 100; i++) { many.push(make(i % 20, i)); }
             keep(function () {
               var sum = 0;
               for (var round = 0; round < 100; round++) { for (var j = 0; j < many.length; j++) { sum += many[j].v; } }

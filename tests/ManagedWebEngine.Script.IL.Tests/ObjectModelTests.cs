@@ -107,9 +107,15 @@ public sealed class ObjectModelTests
             Object.defineProperty(target, 'w', { get: function () { return 'getter'; } });
             console.log(target.w);
 
-            // Polymorphic and megamorphic sites read the right property.
+            // Polymorphic and megamorphic sites read the right property: 12 shapes from named adds.
+            function make(n, v) {
+              var o = {};
+              if (n & 1) { o.a = 0; } if (n & 2) { o.b = 0; } if (n & 4) { o.c = 0; } if (n & 8) { o.d = 0; }
+              o.v = v;
+              return o;
+            }
             var many = [];
-            for (var k = 0; k < 12; k++) { var p = {}; p['k' + k] = k; p.v = k; many.push(p); }
+            for (var k = 0; k < 12; k++) { many.push(make(k, k)); }
             var sum = 0;
             for (var n = 0; n < many.length; n++) { sum += many[n].v; }
             console.log(sum);
@@ -319,5 +325,52 @@ public sealed class ObjectModelTests
         receivers.ForEach(o => Assert.Equal("method", cache.Get(o)));
         Assert.False(cache.Megamorphic);
         Assert.Equal(PropertyCache.MaxEntries, cache.Entries.Length);
+    }
+
+    [Fact]
+    public void AFifthShapeMakesASiteMegamorphicAndItStillReadsTheRightValues()
+    {
+        var prototype = new JsObject(null);
+        prototype.DefineOwn("inherited", new PropertySlot("from prototype", PropertyFlags.All));
+        var receivers = Enumerable.Range(0, PropertyCache.MaxEntries + 2).Select(i =>
+        {
+            var o = new JsObject(prototype);
+            o.DefineOwn("shape" + i + "-" + Guid.NewGuid(), new PropertySlot(0.0, PropertyFlags.All));
+            o.DefineOwn("v", new PropertySlot((double)i, PropertyFlags.All));
+            return o;
+        }).ToList();
+        Assert.All(receivers, o => Assert.NotNull(o.Shape));
+        var own = new PropertyCache("v");
+        var inherited = new PropertyCache("inherited");
+        for (var i = 0; i < PropertyCache.MaxEntries; i++)
+        {
+            Assert.Equal((double)i, own.Get(receivers[i]));
+            Assert.Equal("from prototype", inherited.Get(receivers[i]));
+        }
+
+        Assert.False(own.Megamorphic);
+        Assert.Equal(PropertyCache.MaxEntries, own.Entries.Length);
+
+        // The fifth shape: megamorphic for good, no entries, the plain lookup gives the same values for every receiver.
+        Assert.Equal((double)PropertyCache.MaxEntries, own.Get(receivers[PropertyCache.MaxEntries]));
+        Assert.Equal("from prototype", inherited.Get(receivers[PropertyCache.MaxEntries]));
+        Assert.True(own.Megamorphic);
+        Assert.True(inherited.Megamorphic);
+        Assert.Empty(own.Entries);
+        for (var i = 0; i < receivers.Count; i++)
+        {
+            Assert.Equal((double)i, own.Get(receivers[i]));
+            Assert.Equal("from prototype", inherited.Get(receivers[i]));
+        }
+
+        // Writes at a megamorphic site still write.
+        var setter = new PropertyCache("v");
+        for (var i = 0; i < receivers.Count; i++)
+        {
+            setter.Set(receivers[i], (double)(i * 10), strict: true);
+        }
+
+        Assert.True(setter.Megamorphic);
+        Assert.Equal(50.0, receivers[5].GetOwn("v")!.Value);
     }
 }
