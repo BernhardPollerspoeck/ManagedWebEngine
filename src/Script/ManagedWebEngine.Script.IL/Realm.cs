@@ -22,6 +22,7 @@ internal sealed partial class Realm : IScriptRealm
     private long _retained;
     private int _collections;
     private long _nextForcedCollection;
+    private bool _measuring;
 
     public Realm(ILScriptEngine engine, ScriptRealmOptions options)
     {
@@ -145,11 +146,12 @@ internal sealed partial class Realm : IScriptRealm
 
     /// <summary>
     /// The direct check before a large allocation (an ArrayBuffer, a long string, a long array): the limit error when the
-    /// realm's memory and <paramref name="bytes"/> together exceed the budget, before the memory is taken.
+    /// realm's memory and <paramref name="bytes"/> together exceed the budget, before the memory is taken. Only while an
+    /// evaluation of the realm runs: the host's own work with the realm's values is not charged.
     /// </summary>
     public void ChargeAllocation(long bytes)
     {
-        if (bytes >= LargeAllocation && _maxMemory != long.MaxValue)
+        if (bytes >= LargeAllocation && _measuring)
         {
             CheckMemory(bytes);
         }
@@ -228,6 +230,7 @@ internal sealed partial class Realm : IScriptRealm
         _allocatedAtRecount = GC.GetAllocatedBytesForCurrentThread();
         _nextForcedCollection = _allocatedAtRecount;
         _retained = 0;
+        _measuring = true;
     }
 
     // ----- The contract -----
@@ -379,6 +382,11 @@ internal sealed partial class Realm : IScriptRealm
             if (outermost && !_disposed)
             {
                 EndOfJob();
+            }
+
+            if (outermost)
+            {
+                _measuring = false;
             }
 
             Operations.CurrentRealm = previous;
