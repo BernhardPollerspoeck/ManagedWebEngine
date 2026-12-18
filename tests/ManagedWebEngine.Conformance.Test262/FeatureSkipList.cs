@@ -39,24 +39,22 @@ internal static class FeatureSkipList
     /// <summary>
     /// The own engine's list (Script.IL, #1391): what no runner of the contract can give, as for Jint, and the language
     /// and library the walking skeleton does not have yet; later tickets of the epic take entries off (#1406: Symbol, the
-    /// well-known symbols the language core uses, destructuring, spread, rest, for-of and Object.groupBy; #1412: the regexp-* features, String.prototype.matchAll and
-    /// the well-known symbols of the RegExp protocol).
+    /// well-known symbols the language core uses, destructuring, spread, rest, for-of and Object.groupBy; #1411: Promise and
+    /// async functions; #1413: the keyed collections, ArrayBuffer, typed arrays, DataView and BigInt; #1415: Proxy and Reflect; #1412: the regexp-*
+    /// features, String.prototype.matchAll and the well-known symbols of the RegExp protocol).
     /// </summary>
     public static IReadOnlyDictionary<string, string> OwnEngine { get; } = new Dictionary<string, string>(
         Features.Where(feature => !feature.Value.StartsWith("Jint", StringComparison.Ordinal))
             .Concat(new[]
             {
-                "generators", "async-functions", "async-iteration", "Symbol.asyncIterator", "Symbol.species", "Symbol.unscopables",
+                "generators", "async-iteration", "Symbol.asyncIterator", "Symbol.species", "Symbol.unscopables",
                 "Symbol.isConcatSpreadable",
-                "Proxy", "Reflect", "Reflect.construct", "Reflect.set", "Reflect.setPrototypeOf", "TypedArray", "ArrayBuffer",
-                "DataView", "SharedArrayBuffer", "Atomics", "BigInt", "Promise", "Promise.allSettled", "Promise.any",
-                "Promise.prototype.finally", "Map", "Set", "WeakMap", "WeakSet", "WeakRef", "FinalizationRegistry",
+                "SharedArrayBuffer", "Atomics",
                 "tail-call-optimization",
                 "RegExp.escape",
                 "json-superset", "json-parse-with-source", "Temporal", "dynamic-import", "import.meta", "top-level-await",
-                "iterator-helpers", "set-methods", "resizable-arraybuffer",
-                "arraybuffer-transfer", "Float16Array", "Math.sumPrecise", "uint8array-base64", "Array.fromAsync",
-                "explicit-resource-management", "decorators", "promise-with-resolvers", "promise-try", "iterator-sequencing",
+                "iterator-helpers", "Math.sumPrecise", "uint8array-base64", "Array.fromAsync",
+                "explicit-resource-management", "decorators", "iterator-sequencing",
                 "Error.isError", "upsert", "canonical-tz", "legacy-regexp", "error-stack-accessor", "Atomics.waitAsync",
                 "import-defer", "source-phase-imports", "source-phase-imports-module-source", "iterator-chunking",
                 "iterator-includes", "Iterator.prototype.join",

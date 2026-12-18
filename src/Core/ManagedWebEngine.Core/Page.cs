@@ -153,6 +153,12 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     /// </summary>
     public string? EmbedderTopLevelSite { get; set; }
 
+    /// <summary>
+    /// For a frame page: the serialized origin of the top-level page that embeds it, the topOrigin of its WebAuthn client data
+    /// (#1426); null for a top-level page.
+    /// </summary>
+    public string? EmbedderTopOrigin { get; set; }
+
     public int Width { get; private set; }
 
     public int Height { get; private set; }
@@ -346,7 +352,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         var context = _focusedContext ?? _top;
         if (key.Action == KeyAction.Down && key.Key is not ("Escape" or "Shift" or "Control" or "Alt" or "Meta"))
         {
-            Activate();
+            Activate(context);
         }
 
         if (!FireKey(context, key) || ContextMenuKey(context, key) || EscapeKey(context, key) || FieldKey(key) || EditingKey(key) || FormKey(key)
@@ -589,7 +595,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         {
             WebAuthnFieldPressed(target);
             // A press is an activation-triggering input event (HTML, user activation): window.open may open a popup now.
-            Activate();
+            Activate(context);
         }
 
         if (pointer.Action == PointerAction.Down && pointer.Button == MouseButton.Left && ScrollbarPress(context, target, pointer.X, pointer.Y))

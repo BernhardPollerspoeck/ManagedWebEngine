@@ -1,3 +1,4 @@
+using ManagedWebEngine.Core.Editing;
 using ManagedWebEngine.Css;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Host;
@@ -54,7 +55,13 @@ internal sealed partial class Page
     {
         if (FocusedTextControl is { } field)
         {
-            if (FireBeforeInput(field, text, inputType) && TextFields.Insert(field, text) && UserChanged(field))
+            if (!FireBeforeInput(field, text, inputType))
+            {
+                return;
+            }
+
+            NoteFieldBefore(field);
+            if (TextFields.Insert(field, text) && UserChanged(field))
             {
                 Edited(field, inputType, text);
             }
@@ -87,6 +94,12 @@ internal sealed partial class Page
             return false;
         }
 
+        if (control && HistoryKey(key, TextFields.IsMutable(field) ? UndoStack.IfCreated(field) : null))
+        {
+            return true;
+        }
+
+        NoteFieldBefore(field);
         switch (key.Key)
         {
             case "a" or "A" when control:
@@ -171,6 +184,7 @@ internal sealed partial class Page
     /// </summary>
     private void Edited(Element field, string inputType, string? data)
     {
+        RecordFieldEdit(field, inputType, data);
         NoteLoginInput(field);
         (_focusedContext ?? _top).Input.EditedControl = field;
         field.DispatchEvent(new InputEvent("input")

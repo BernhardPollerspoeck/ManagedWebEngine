@@ -346,7 +346,9 @@ internal sealed partial class JintRealm : IScriptRealm
             }
 
             _engine.Constraints.Reset();
-            return _engine.Invoke(function, thisValue, arguments);
+            var result = _engine.Invoke(function, thisValue, arguments);
+            RunPromiseJobs(_engine);
+            return result;
         }
         catch (Exception exception) when ((outermost || exception is JavaScriptException) && ToError(exception, _documentUrl) is { } error)
         {

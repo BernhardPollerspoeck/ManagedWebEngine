@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 
 namespace ManagedWebEngine.Script.IL;
 
@@ -24,6 +25,7 @@ internal static class Operations
         bool b => b,
         double d => !(d == 0 || double.IsNaN(d)),
         string s => s.Length > 0,
+        BigInteger n => !n.IsZero,
         null => false,
         Undefined => false,
         _ => true,
@@ -38,8 +40,16 @@ internal static class Operations
         string s => StringToNumber(s),
         JsObject o => ToNumber(ToPrimitive(o, "number")),
         JsSymbol => throw TypeError("Cannot convert a Symbol value to a number"),
+        BigInteger => throw TypeError("Cannot convert a BigInt value to a number"),
         _ => double.NaN,
     };
+
+    /// <summary>ToNumeric: a Number (<see cref="double"/>) or a BigInt (<see cref="BigInteger"/>).</summary>
+    public static object ToNumeric(object value)
+    {
+        var primitive = ToPrimitive(value, "number");
+        return primitive is BigInteger ? primitive : ToNumber(primitive);
+    }
 
     private static readonly char[] WhiteSpace = "\t\n\v\f\r \u00A0\uFEFF\u2028\u2029\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u202F\u205F\u3000".ToCharArray();
 
@@ -96,6 +106,7 @@ internal static class Operations
         bool b => b ? "true" : "false",
         null => "null",
         Undefined => "undefined",
+        BigInteger n => n.ToString(CultureInfo.InvariantCulture),
         JsObject o => ToString(ToPrimitive(o, "string")),
         JsSymbol => throw TypeError("Cannot convert a Symbol value to a string"),
         _ => value.ToString() ?? string.Empty,
@@ -256,20 +267,47 @@ internal static class Operations
         double => R.NumberPrototype,
         bool => R.BooleanPrototype,
         JsSymbol => R.SymbolPrototype,
+        BigInteger => R.BigIntPrototype,
         _ => null,
     };
 
+    /// <summary>The first own slot of the key along the prototype chain ([[GetOwnProperty]] and [[GetPrototypeOf]] at a proxy).</summary>
     public static PropertySlot? Find(JsObject? obj, object key)
     {
-        for (var o = obj; o is not null; o = o.Prototype)
+        for (var o = obj; o is not null; o = o.IsProxy ? o.GetPrototypeOf() : o.Prototype)
         {
             if (o.GetOwnKey(key) is { } slot)
             {
                 return slot;
             }
+
+            // A typed array's numeric keys never reach its prototypes (ECMA-262 10.4.5.4).
+            if (o is JsTypedArray && key is string name && JsTypedArray.CanonicalNumeric(name) is not null)
+            {
+                return null;
+            }
         }
 
         return null;
+    }
+
+    /// <summary>OrdinaryGet along the chain from <paramref name="start"/>; the first proxy on it answers with its own [[Get]].</summary>
+    public static object GetFrom(JsObject? start, object key, object receiver)
+    {
+        for (var o = start; o is not null; o = o.Prototype)
+        {
+            if (o.IsProxy)
+            {
+                return o.Get(key, receiver);
+            }
+
+            if (o.OrdinaryGetOwnKey(key) is { } slot)
+            {
+                return slot.IsAccessor ? slot.Getter is JsFunction getter ? getter.Call(receiver, []) : Undefined.Value : slot.Value;
+            }
+        }
+
+        return Undefined.Value;
     }
 
     public static object Get(object target, object key)
@@ -302,16 +340,16 @@ internal static class Operations
             start = PrototypeOfPrimitive(target);
         }
 
-        if (Find(start, key) is not { } slot)
-        {
-            return Undefined.Value;
-        }
-
-        return slot.IsAccessor ? slot.Getter is JsFunction getter ? getter.Call(target, []) : Undefined.Value : slot.Value;
+        return GetFrom(start, key, target);
     }
 
     public static object GetIndexed(object target, object key)
     {
+        if (target is JsTypedArray typed && key is double index)
+        {
+            return typed.GetElement(index == 0 ? 0 : index);
+        }
+
         if (target is JsArray array && key is double d && d >= 0 && d < array.Items.Count && d == Math.Floor(d)
             && array.Items[(int)d] is var item && item is not Hole)
         {
@@ -328,6 +366,12 @@ internal static class Operations
 
     public static object SetIndexed(object target, object key, object value, bool strict)
     {
+        if (target is JsTypedArray typed && key is double index && index == Math.Truncate(index) && !double.IsNegative(index))
+        {
+            typed.SetElement(index, value);
+            return value;
+        }
+
         if (target is JsArray array && key is double d && d >= 0 && d < array.Items.Count && d == Math.Floor(d)
             && array.Items[(int)d] is not Hole)
         {
@@ -352,12 +396,7 @@ internal static class Operations
                 throw TypeError($"Cannot set properties of {ToString(target)} (setting '{ToDisplay(key)}')");
             }
 
-            var protoSlot = Find(PrototypeOfPrimitive(target), key);
-            if (protoSlot is { IsAccessor: true, Setter: JsFunction primitiveSetter })
-            {
-                primitiveSetter.Call(target, [value]);
-            }
-            else if (strict)
+            if (!PrototypeOfPrimitive(target)!.Set(key, value, target) && strict)
             {
                 throw TypeError($"Cannot create property '{ToDisplay(key)}' on {ToDisplay(target)}");
             }
@@ -376,7 +415,19 @@ internal static class Operations
     /// <summary>OrdinarySet with the receiver equal to the object.</summary>
     public static bool TrySet(JsObject o, object key, object value)
     {
-        var own = o.GetOwnKey(key);
+        if (o.IsProxy)
+        {
+            return o.Set(key, value, o);
+        }
+
+        if (o is JsTypedArray typed && key is string name && JsTypedArray.CanonicalNumeric(name) is { } index)
+        {
+            // The key "-0" is no valid index: the value is still converted, nothing is written.
+            typed.SetElement(index == 0 && double.IsNegative(index) ? double.NaN : index, value);
+            return true;
+        }
+
+        var own = o.OrdinaryGetOwnKey(key);
         if (own is not null && !own.IsAccessor)
         {
             if ((own.Flags & PropertyFlags.Writable) == 0)
@@ -396,7 +447,20 @@ internal static class Operations
             return true;
         }
 
-        var slot = own ?? Find(o.Prototype, key);
+        var slot = own;
+        for (var p = slot is null ? o.Prototype : null; p is not null; p = p.Prototype)
+        {
+            if (p.IsProxy)
+            {
+                return p.Set(key, value, o);
+            }
+
+            if ((slot = p.OrdinaryGetOwnKey(key)) is not null)
+            {
+                break;
+            }
+        }
+
         if (slot is not null)
         {
             if (slot.IsAccessor)
@@ -425,11 +489,39 @@ internal static class Operations
         return true;
     }
 
+    /// <summary>OrdinarySetWithOwnDescriptor from its step 2, for a receiver other than the object.</summary>
+    public static bool SetWithOwnDescriptor(PropertySlot own, object key, object value, object receiver)
+    {
+        if (own.IsAccessor)
+        {
+            if (own.Setter is not JsFunction setter)
+            {
+                return false;
+            }
+
+            setter.Call(receiver, [value]);
+            return true;
+        }
+
+        if ((own.Flags & PropertyFlags.Writable) == 0 || receiver is not JsObject r)
+        {
+            return false;
+        }
+
+        if (r.GetOwnProperty(key) is { } existing)
+        {
+            return !existing.IsAccessor && (existing.Flags & PropertyFlags.Writable) != 0
+                && r.DefineOwnProperty(key, new PropertyDescriptor { Value = value, HasValue = true });
+        }
+
+        return r.DefineOwnProperty(key, PropertyDescriptor.Data(value, PropertyFlags.All));
+    }
+
     public static bool Delete(object target, object key, bool strict)
     {
         var obj = ToObject(target);
         var name = ToPropertyKey(key);
-        if (obj.DeleteOwnKey(name))
+        if (obj.Delete(name))
         {
             return true;
         }
@@ -437,7 +529,32 @@ internal static class Operations
         return strict ? throw TypeError($"Cannot delete property '{ToDisplay(name)}' of object") : false;
     }
 
-    public static bool HasProperty(JsObject o, object key) => Find(o, key) is not null;
+    /// <summary>IsArray (7.2.2): an array, or a proxy whose target is one.</summary>
+    public static bool IsArray(object value) => value switch
+    {
+        JsArray => true,
+        JsProxy proxy => IsArray(proxy.Core.Target ?? throw TypeError("Cannot perform 'IsArray' on a proxy that has been revoked")),
+        _ => false,
+    };
+
+    /// <summary>[[HasProperty]] along the chain; the first proxy on it answers with its own [[HasProperty]].</summary>
+    public static bool HasProperty(JsObject o, object key)
+    {
+        for (JsObject? p = o; p is not null; p = p.Prototype)
+        {
+            if (p.IsProxy)
+            {
+                return p.HasProperty(key);
+            }
+
+            if (p.OrdinaryGetOwnKey(key) is not null)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     // ----- Operators -----
 
@@ -460,13 +577,33 @@ internal static class Operations
             return string.Concat(ToString(lp), ToString(rp));
         }
 
-        return ToNumber(lp) + ToNumber(rp);
+        var ln = lp is BigInteger ? lp : ToNumber(lp);
+        var rn = rp is BigInteger ? rp : ToNumber(rp);
+        return (ln, rn) switch
+        {
+            (BigInteger x, BigInteger y) => x + y,
+            (double x, double y) => x + y,
+            _ => throw MixError(),
+        };
     }
 
     public static object Arithmetic(string op, object left, object right)
     {
-        var a = ToNumber(left);
-        var b = ToNumber(right);
+        if (left is not double || right is not double)
+        {
+            var ln = ToNumeric(left);
+            var rn = ToNumeric(right);
+            if (ln is BigInteger || rn is BigInteger)
+            {
+                return ln is BigInteger x && rn is BigInteger y ? BigIntArithmetic(op, x, y) : throw MixError();
+            }
+
+            left = ln;
+            right = rn;
+        }
+
+        var a = (double)left;
+        var b = (double)right;
         return op switch
         {
             "-" => a - b,
@@ -509,6 +646,11 @@ internal static class Operations
             return string.CompareOrdinal(ls, rs) < 0;
         }
 
+        if (lp is BigInteger || rp is BigInteger)
+        {
+            return BigIntLessThan(lp, rp);
+        }
+
         var a = ToNumber(lp);
         var b = ToNumber(rp);
         return double.IsNaN(a) || double.IsNaN(b) ? null : a < b;
@@ -535,6 +677,7 @@ internal static class Operations
         (double x, double y) => x == y,
         (string x, string y) => x == y,
         (bool x, bool y) => x == y,
+        (BigInteger x, BigInteger y) => x == y,
         (null, null) => true,
         (Undefined, Undefined) => true,
         _ => a is JsObject or JsSymbol && ReferenceEquals(a, b),
@@ -568,6 +711,14 @@ internal static class Operations
                     return x == StringToNumber(y);
                 case (string x, double y):
                     return StringToNumber(x) == y;
+                case (BigInteger x, double y):
+                    return CompareBigIntNumber(x, y) == 0;
+                case (double x, BigInteger y):
+                    return CompareBigIntNumber(y, x) == 0;
+                case (BigInteger x, string y):
+                    return StringToBigInt(y) is { } yb && x == yb;
+                case (string x, BigInteger y):
+                    return StringToBigInt(x) is { } xb && xb == y;
                 case (bool x, _):
                     a = x ? 1.0 : 0.0;
                     continue;
@@ -595,6 +746,7 @@ internal static class Operations
         null => "object",
         JsFunction => "function",
         JsSymbol => "symbol",
+        BigInteger => "bigint",
         _ => "object",
     };
 
@@ -643,7 +795,7 @@ internal static class Operations
             throw TypeError("Function has non-object prototype in instanceof check");
         }
 
-        for (var p = o.Prototype; p is not null; p = p.Prototype)
+        for (var p = o.GetPrototypeOf(); p is not null; p = p.GetPrototypeOf())
         {
             if (ReferenceEquals(p, prototype))
             {
@@ -654,9 +806,236 @@ internal static class Operations
         return false;
     }
 
-    public static object Negate(object value) => -ToNumber(value);
+    public static object Negate(object value) => ToNumeric(value) switch
+    {
+        BigInteger n => -n,
+        var n => -(double)n,
+    };
 
-    public static object BitNot(object value) => (double)~ToInt32(value);
+    public static object BitNot(object value) => ToNumeric(value) switch
+    {
+        BigInteger n => -n - BigInteger.One,
+        var n => (double)~ToInt32((double)n),
+    };
+
+    /// <summary>The <c>++</c> and <c>--</c> step on a numeric (ToNumeric of the old value): Number or BigInt.</summary>
+    public static object Increment(object numeric, double delta) =>
+        numeric is BigInteger n ? n + new BigInteger(delta) : (double)numeric + delta;
+
+    // ----- BigInt -----
+
+    public static JsThrow MixError() => TypeError("Cannot mix BigInt and other types, use explicit conversions");
+
+    public static JsThrow RangeError(string message) => new(R.MakeError("RangeError", message));
+
+    /// <summary>The largest BigInt the engine makes, in bits (as V8's kMaxLengthBits, 2^30).</summary>
+    public const int MaxBigIntBits = 1 << 30;
+
+    private static object BigIntArithmetic(string op, BigInteger a, BigInteger b)
+    {
+        switch (op)
+        {
+            case "-":
+                return a - b;
+            case "*":
+                return a * b;
+            case "/":
+                return b.IsZero ? throw RangeError("Division by zero") : BigInteger.Divide(a, b);
+            case "%":
+                return b.IsZero ? throw RangeError("Division by zero") : BigInteger.Remainder(a, b);
+            case "**":
+                if (b.Sign < 0)
+                {
+                    throw RangeError("Exponent must be non-negative");
+                }
+
+                if (a.IsZero || a.IsOne || b.IsZero)
+                {
+                    return b.IsZero ? BigInteger.One : a;
+                }
+
+                if (a == BigInteger.MinusOne)
+                {
+                    return b.IsEven ? BigInteger.One : a;
+                }
+
+                if (b > MaxBigIntBits || (long)b * (long)a.GetBitLength() > MaxBigIntBits)
+                {
+                    throw RangeError("Maximum BigInt size exceeded");
+                }
+
+                return BigInteger.Pow(a, (int)b);
+            case "&":
+                return a & b;
+            case "|":
+                return a | b;
+            case "^":
+                return a ^ b;
+            case "<<":
+                return ShiftLeft(a, b);
+            case ">>":
+                return ShiftLeft(a, -b);
+            case ">>>":
+                throw TypeError("BigInts have no unsigned right shift, use >> instead");
+            default:
+                throw new InvalidOperationException(op);
+        }
+    }
+
+    private static BigInteger ShiftLeft(BigInteger a, BigInteger b)
+    {
+        if (a.IsZero || b.IsZero)
+        {
+            return a;
+        }
+
+        if (b.Sign > 0)
+        {
+            return b + a.GetBitLength() > MaxBigIntBits ? throw RangeError("Maximum BigInt size exceeded") : a << (int)b;
+        }
+
+        // A right shift rounds toward negative infinity; far enough it leaves 0 or -1.
+        return -b >= a.GetBitLength() ? (a.Sign < 0 ? BigInteger.MinusOne : BigInteger.Zero) : a >> (int)-b;
+    }
+
+    /// <summary>IsLessThan where one side is a BigInt (the other a primitive after ToPrimitive).</summary>
+    private static bool? BigIntLessThan(object lp, object rp)
+    {
+        if (lp is BigInteger a && rp is BigInteger b)
+        {
+            return a < b;
+        }
+
+        if (lp is BigInteger x && rp is string ys)
+        {
+            return StringToBigInt(ys) is { } y ? x < y : null;
+        }
+
+        if (lp is string xs && rp is BigInteger yb)
+        {
+            return StringToBigInt(xs) is { } xv ? xv < yb : null;
+        }
+
+        if (lp is BigInteger left)
+        {
+            return CompareBigIntNumber(left, ToNumber(rp)) is { } c ? c < 0 : null;
+        }
+
+        return CompareBigIntNumber((BigInteger)rp, ToNumber(lp)) is { } d ? d > 0 : null;
+    }
+
+    /// <summary>Compares a BigInt with a Number exactly: the sign of n - d, or null for NaN.</summary>
+    public static int? CompareBigIntNumber(BigInteger n, double d)
+    {
+        if (double.IsNaN(d))
+        {
+            return null;
+        }
+
+        if (double.IsInfinity(d))
+        {
+            return d > 0 ? -1 : 1;
+        }
+
+        var floor = Math.Floor(d);
+        var c = n.CompareTo(new BigInteger(floor));
+        return c != 0 ? c : floor == d ? 0 : -1;
+    }
+
+    /// <summary>StringToBigInt: null where the text is no StringIntegerLiteral.</summary>
+    public static BigInteger? StringToBigInt(string text)
+    {
+        var s = text.Trim(WhiteSpace);
+        if (s.Length == 0)
+        {
+            return BigInteger.Zero;
+        }
+
+        var radix = 10;
+        var negative = false;
+        if (s.Length > 2 && s[0] == '0' && (s[1] | 0x20) is 'x' or 'o' or 'b')
+        {
+            radix = (s[1] | 0x20) switch { 'x' => 16, 'o' => 8, _ => 2 };
+            s = s[2..];
+        }
+        else if (s[0] is '+' or '-')
+        {
+            negative = s[0] == '-';
+            s = s[1..];
+        }
+
+        if (s.Length == 0)
+        {
+            return null;
+        }
+
+        var result = BigInteger.Zero;
+        foreach (var c in s)
+        {
+            var digit = char.IsAsciiDigit(c) ? c - '0' : char.IsAsciiLetter(c) ? (c | 0x20) - 'a' + 10 : 99;
+            if (digit >= radix)
+            {
+                return null;
+            }
+
+            result = result * radix + digit;
+        }
+
+        return negative ? -result : result;
+    }
+
+    /// <summary>ToBigInt (ECMA-262 7.1.13).</summary>
+    public static BigInteger ToBigInt(object value) => ToPrimitive(value, "number") switch
+    {
+        BigInteger n => n,
+        bool b => b ? BigInteger.One : BigInteger.Zero,
+        string s => StringToBigInt(s) ?? throw SyntaxError($"Cannot convert {s} to a BigInt"),
+        double d => throw TypeError($"Cannot convert {NumberToString(d)} to a BigInt"),
+        JsSymbol => throw TypeError("Cannot convert a Symbol value to a BigInt"),
+        var other => throw TypeError($"Cannot convert {ToString(other)} to a BigInt"),
+    };
+
+    /// <summary>NumberToBigInt: a RangeError for a Number that is not an integer.</summary>
+    public static BigInteger NumberToBigInt(double d) =>
+        double.IsFinite(d) && Math.Truncate(d) == d ? new BigInteger(d)
+            : throw RangeError($"The number {NumberToString(d)} cannot be converted to a BigInt because it is not an integer");
+
+    /// <summary>The Number value of a BigInt, rounded to nearest, ties to even.</summary>
+    public static double BigIntToNumber(BigInteger value)
+    {
+        if (value.IsZero)
+        {
+            return 0;
+        }
+
+        var negative = value.Sign < 0;
+        var magnitude = BigInteger.Abs(value);
+        var bits = (long)magnitude.GetBitLength();
+        double result;
+        if (bits <= 53)
+        {
+            result = (double)(ulong)magnitude;
+        }
+        else if (bits > 1100)
+        {
+            result = double.PositiveInfinity;
+        }
+        else
+        {
+            var shift = (int)(bits - 54);
+            var top = (ulong)(magnitude >> shift);
+            var sticky = !(magnitude & ((BigInteger.One << shift) - 1)).IsZero;
+            var mantissa = top >> 1;
+            if ((top & 1) != 0 && (sticky || (mantissa & 1) != 0))
+            {
+                mantissa++;
+            }
+
+            result = Math.ScaleB(mantissa, shift + 1);
+        }
+
+        return negative ? -result : result;
+    }
 
     // ----- Calls -----
 
@@ -693,6 +1072,131 @@ internal static class Operations
 
     /// <summary>A regular expression literal's evaluation: a new RegExp object (#1412).</summary>
     public static object RegExpLiteral(string pattern, string flags) => R.RegExpLiteral(pattern, flags);
+
+    // ----- Property descriptors -----
+
+    /// <summary>ToPropertyDescriptor (6.2.6.5): reads the fields in the spec's order through [[HasProperty]] and [[Get]].</summary>
+    public static PropertyDescriptor ToPropertyDescriptor(object value)
+    {
+        if (value is not JsObject d)
+        {
+            throw TypeError("Property description must be an object: " + ToDisplay(value));
+        }
+
+        var result = new PropertyDescriptor();
+        if (HasProperty(d, "enumerable"))
+        {
+            result.Enumerable = ToBoolean(Get(d, "enumerable"));
+        }
+
+        if (HasProperty(d, "configurable"))
+        {
+            result.Configurable = ToBoolean(Get(d, "configurable"));
+        }
+
+        if (HasProperty(d, "value"))
+        {
+            result.Value = Get(d, "value");
+            result.HasValue = true;
+        }
+
+        if (HasProperty(d, "writable"))
+        {
+            result.Writable = ToBoolean(Get(d, "writable"));
+        }
+
+        if (HasProperty(d, "get"))
+        {
+            result.Getter = Get(d, "get");
+            result.HasGet = true;
+            if (result.Getter is not (JsFunction or Undefined))
+            {
+                throw TypeError("Getter must be a function: " + ToDisplay(result.Getter));
+            }
+        }
+
+        if (HasProperty(d, "set"))
+        {
+            result.Setter = Get(d, "set");
+            result.HasSet = true;
+            if (result.Setter is not (JsFunction or Undefined))
+            {
+                throw TypeError("Setter must be a function: " + ToDisplay(result.Setter));
+            }
+        }
+
+        if (result.IsAccessor && result.IsData)
+        {
+            throw TypeError("Invalid property descriptor. Cannot both specify accessors and a value or writable attribute");
+        }
+
+        return result;
+    }
+
+    /// <summary>FromPropertyDescriptor (6.2.6.4): only the fields the descriptor has.</summary>
+    public static JsObject FromPropertyDescriptor(PropertyDescriptor d)
+    {
+        var o = new JsObject(R.ObjectPrototype);
+        if (d.HasValue)
+        {
+            Runtime.DefineData(o, "value", d.Value);
+        }
+
+        if (d.Writable is { } writable)
+        {
+            Runtime.DefineData(o, "writable", writable);
+        }
+
+        if (d.HasGet)
+        {
+            Runtime.DefineData(o, "get", d.Getter);
+        }
+
+        if (d.HasSet)
+        {
+            Runtime.DefineData(o, "set", d.Setter);
+        }
+
+        if (d.Enumerable is { } enumerable)
+        {
+            Runtime.DefineData(o, "enumerable", enumerable);
+        }
+
+        if (d.Configurable is { } configurable)
+        {
+            Runtime.DefineData(o, "configurable", configurable);
+        }
+
+        return o;
+    }
+
+    /// <summary>CreateListFromArrayLike (7.3.18), optionally only property keys (strings and symbols).</summary>
+    public static object[] ListFromArrayLike(object value, bool keysOnly = false)
+    {
+        if (value is not JsObject o)
+        {
+            throw TypeError("CreateListFromArrayLike called on non-object");
+        }
+
+        // LengthOfArrayLike; a list longer than an array can be is a RangeError, as in V8.
+        var length = Math.Max(ToIntegerOrInfinity(Get(o, "length")), 0);
+        if (length > 10_000_000)
+        {
+            throw new JsThrow(R.MakeError("RangeError", "Invalid array length"));
+        }
+
+        var list = new object[(int)length];
+        for (var i = 0; i < list.Length; i++)
+        {
+            list[i] = Get(o, i.ToString(CultureInfo.InvariantCulture));
+            if (keysOnly && list[i] is not (string or JsSymbol))
+            {
+                throw TypeError($"{ToDisplay(list[i])} is not a valid property name");
+            }
+        }
+
+        return list;
+    }
 
     public static object Arg(object[] arguments, int index) => index < arguments.Length ? arguments[index] : Undefined.Value;
 }

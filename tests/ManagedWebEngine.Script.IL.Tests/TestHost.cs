@@ -2,7 +2,7 @@ using ManagedWebEngine.Dom;
 
 namespace ManagedWebEngine.Script.IL.Tests;
 
-/// <summary>A host without a document: keeps the console lines and the queued microtasks.</summary>
+/// <summary>A host without a document: keeps the console lines, the queued microtasks and the timers (in order, without delays).</summary>
 internal sealed class TestHost : IScriptHost
 {
     public List<string> Lines { get; } = [];
@@ -16,10 +16,39 @@ internal sealed class TestHost : IScriptHost
 
     public void Console(ScriptConsoleLevel level, string text, string url, int line) => Lines.Add(text);
 
+    public Queue<ScriptCallback> Timers { get; } = new();
+
     public int SetTimer(ScriptCallback callback, double delayMilliseconds, bool repeat)
     {
-        Microtasks.Enqueue(callback);
-        return Microtasks.Count;
+        Timers.Enqueue(callback);
+        return Timers.Count;
+    }
+
+    /// <summary>The event loop: every microtask, then one timer and its microtasks, until both are empty.</summary>
+    public void RunEventLoop(IScriptRealm realm)
+    {
+        while (true)
+        {
+            while (Microtasks.TryDequeue(out var microtask))
+            {
+                var result = realm.Invoke(microtask);
+                if (!result.Succeeded)
+                {
+                    Lines.Add("error: " + result.Error!.Message);
+                }
+            }
+
+            if (!Timers.TryDequeue(out var timer))
+            {
+                return;
+            }
+
+            var timerResult = realm.Invoke(timer);
+            if (!timerResult.Succeeded)
+            {
+                Lines.Add("error: " + timerResult.Error!.Message);
+            }
+        }
     }
 
     public void ClearTimer(int id)

@@ -33,24 +33,20 @@ internal sealed partial class Realm
         Tick();
         EnsureStack();
         var value = Get(holder, name);
-        if (value is JsArray or JsObject && value is not JsFunction)
+        if (value is JsObject o)
         {
-            var o = (JsObject)value;
-            var keys = o is JsArray ? Enumerable.Range(0, (int)LengthOf(o)).Select(i => Index(i)).ToList()
+            var keys = IsArray(o) ? Enumerable.Range(0, (int)LengthOf(o)).Select(i => Index(i)).ToList()
                 : o.OwnKeys().Where(k => o.GetOwn(k) is { } s && (s.Flags & PropertyFlags.Enumerable) != 0).ToList();
             foreach (var key in keys)
             {
                 var element = Revive(o, key, reviver);
                 if (element is Undefined)
                 {
-                    o.DeleteOwn(key);
+                    o.Delete(key);
                 }
-                else if (o.GetOwn(key) is not { } slot || (slot.Flags & PropertyFlags.Configurable) != 0)
+                else
                 {
-                    if (o.GetOwn(key) is not null || o.Extensible)
-                    {
-                        o.DefineOwn(key, new PropertySlot(element, PropertyFlags.All));
-                    }
+                    o.DefineOwnProperty(key, PropertyDescriptor.Data(element, PropertyFlags.All));
                 }
             }
         }
@@ -347,7 +343,7 @@ internal sealed partial class Realm
             {
                 _replacer = function;
             }
-            else if (replacer is JsArray list)
+            else if (replacer is JsObject list && IsArray(list))
             {
                 _propertyList = [];
                 var length = realm.LengthOf(list);
@@ -392,7 +388,7 @@ internal sealed partial class Realm
         {
             realm.Tick();
             realm.EnsureStack();
-            if (value is JsObject o && Get(o, "toJSON") is JsFunction toJson)
+            if (value is JsObject or System.Numerics.BigInteger && Get(value, "toJSON") is JsFunction toJson)
             {
                 value = toJson.Call(value, [key]);
             }
@@ -402,7 +398,7 @@ internal sealed partial class Realm
                 value = _replacer.Call(holder, [key, value]);
             }
 
-            if (value is JsObject boxed and not JsFunction and not JsArray)
+            if (value is JsObject boxed and not JsFunction and not JsArray and not JsProxy)
             {
                 switch (boxed.Internal)
                 {
@@ -411,6 +407,9 @@ internal sealed partial class Realm
                         break;
                     case bool b:
                         value = b;
+                        break;
+                    case System.Numerics.BigInteger n:
+                        value = n;
                         break;
                     case string when boxed is JsStringObject:
                         value = Operations.ToString(boxed);
@@ -425,7 +424,8 @@ internal sealed partial class Realm
                 string s => Quote(s),
                 double d => double.IsFinite(d) ? NumberToString(d) : "null",
                 JsFunction => null,
-                JsArray array => SerializeArray(array, indent),
+                System.Numerics.BigInteger => throw TypeError("Do not know how to serialize a BigInt"),
+                JsObject obj when IsArray(obj) => SerializeArray(obj, indent),
                 JsObject obj => SerializeObject(obj, indent),
                 _ => null,
             };
@@ -460,7 +460,7 @@ internal sealed partial class Realm
             return Join(parts, '{', '}', indent, stepback);
         }
 
-        private string SerializeArray(JsArray array, string indent)
+        private string SerializeArray(JsObject array, string indent)
         {
             Enter(array);
             var stepback = indent;

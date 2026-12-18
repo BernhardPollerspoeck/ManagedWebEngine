@@ -33,6 +33,11 @@ public class JavaScriptBenchmarks
             keep(function () { var sum = 0; for (var k = 0; k < numbers.length; k++) { sum += numbers[k]; } return sum; });
             """,
         ["string concat"] = "keep(function () { var s = ''; for (var i = 0; i < 2000; i++) { s += 'ab' + i; } return s.length; });",
+        // 10 000 sequential awaits (#1411): each resumes from a promise job; the run includes draining the host's jobs.
+        ["10000 awaits"] = """
+            var total = 0;
+            keep(function () { (async function () { for (let i = 0; i < 10000; i++) { total += await i; } })(); });
+            """,
         // A typical tokenizer regex (#1412): identifiers, numbers, strings, comments and punctuators over 100 KB of source.
         ["regex tokenizer"] = """
             var unit = "function add(a, b) { return a + b * 42.5; } // sum\nvar name = 'tokenizer', list = [1, 2, 3];\n";
@@ -52,15 +57,17 @@ public class JavaScriptBenchmarks
     private IScriptRealm _own = null!;
     private ScriptCallback _jintWorkload = null!;
     private ScriptCallback _ownWorkload = null!;
+    private RunnerHost _jintHost = null!;
+    private RunnerHost _ownHost = null!;
 
-    [Params("fib(20)", "property loop", "array sum", "string concat", "regex tokenizer")]
+    [Params("fib(20)", "property loop", "array sum", "string concat", "10000 awaits", "regex tokenizer")]
     public string Workload { get; set; } = string.Empty;
 
     [GlobalSetup]
     public void Setup()
     {
-        (_jint, _jintWorkload) = Prepare(new JintScriptEngine());
-        (_own, _ownWorkload) = Prepare(new ILScriptEngine());
+        (_jint, _jintWorkload, _jintHost) = Prepare(new JintScriptEngine());
+        (_own, _ownWorkload, _ownHost) = Prepare(new ILScriptEngine());
     }
 
     [GlobalCleanup]
@@ -71,18 +78,31 @@ public class JavaScriptBenchmarks
     }
 
     [Benchmark(Baseline = true, Description = "Jint")]
-    public ScriptResult Jint() => _jint.Invoke(_jintWorkload);
+    public ScriptResult Jint() => Run(_jint, _jintWorkload, _jintHost);
 
     [Benchmark(Description = "Own engine (Script.IL)")]
-    public ScriptResult Own() => _own.Invoke(_ownWorkload);
+    public ScriptResult Own() => Run(_own, _ownWorkload, _ownHost);
 
-    private (IScriptRealm Realm, ScriptCallback Workload) Prepare(IScriptEngine engine)
+    /// <summary>Calls the workload, then runs the jobs it queued on the host (the own engine's promise jobs; Jint runs its own).</summary>
+    private static ScriptResult Run(IScriptRealm realm, ScriptCallback workload, RunnerHost host)
+    {
+        var result = realm.Invoke(workload);
+        while (host.Next() is { } job)
+        {
+            realm.Invoke(job);
+        }
+
+        return result;
+    }
+
+    private (IScriptRealm Realm, ScriptCallback Workload, RunnerHost Host) Prepare(IScriptEngine engine)
     {
         // The tokenizer without the memory limit: Jint counts the thread's allocations, which its 100 KB of matches exceed (#1412).
         var limits = Workload == "regex tokenizer"
             ? new ScriptLimits { Timeout = null, MaxRecursionDepth = 1000, MaxMemoryBytes = null }
             : new ScriptLimits { Timeout = null, MaxRecursionDepth = 1000 };
-        var realm = engine.CreateRealm(new ScriptRealmOptions("about:blank", new RunnerHost()) { Limits = limits });
+        var host = new RunnerHost();
+        var realm = engine.CreateRealm(new ScriptRealmOptions("about:blank", host) { Limits = limits });
         ScriptCallback? workload = null;
         realm.DefineGlobal("keep", new ScriptFunction(arguments =>
         {
@@ -96,11 +116,11 @@ public class JavaScriptBenchmarks
         }
 
         // A first call checks the workload and lets each engine compile what it compiles lazily.
-        if (realm.Invoke(workload).Error is { } first)
+        if (Run(realm, workload, host).Error is { } first)
         {
             throw new InvalidOperationException($"The workload {Workload} fails: {first.Message}");
         }
 
-        return (realm, workload);
+        return (realm, workload, host);
     }
 }

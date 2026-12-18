@@ -32,7 +32,7 @@ internal static class EditingCommands
         "forwardDelete", "insertParagraph", "insertLineBreak", "createLink", "unlink", "insertOrderedList", "insertUnorderedList",
         "indent", "outdent", "formatBlock", "removeFormat", "selectAll", "justifyLeft", "justifyCenter", "justifyRight",
         "justifyFull", "foreColor", "backColor", "hiliteColor", "fontName", "fontSize", "insertImage", "insertHorizontalRule",
-        "styleWithCSS", "defaultParagraphSeparator",
+        "styleWithCSS", "defaultParagraphSeparator", "undo", "redo",
     ];
 
     private static readonly HashSet<string> FormatBlockNames = ["p", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "div", "address"];
@@ -64,6 +64,8 @@ internal static class EditingCommands
     public static string InputTypeOf(string command) => command switch
     {
         "bold" => "formatBold",
+        "undo" => "historyUndo",
+        "redo" => "historyRedo",
         "italic" => "formatItalic",
         "underline" => "formatUnderline",
         "strikeThrough" => "formatStrikeThrough",
