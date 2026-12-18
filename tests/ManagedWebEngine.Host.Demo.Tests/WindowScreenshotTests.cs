@@ -607,7 +607,16 @@ public sealed class WindowScreenshotTests
             var window = new MainWindow(connection, sampleUrl) { Width = 1024, Height = 700 };
             var view = window.WebView;
             var lines = new List<string>();
-            view.ConsoleMessageReceived += (_, e) => lines.Add(e.Text);
+            // The frame shown when the page has listed the dropped file: only a later frame shows the list.
+            long? listedAfter = null;
+            view.ConsoleMessageReceived += (_, e) =>
+            {
+                lines.Add(e.Text);
+                if (e.Text.StartsWith("drag-and-drop-sample: dropped", StringComparison.Ordinal))
+                {
+                    listedAfter = view.LastFrame?.FrameId ?? 0;
+                }
+            };
             window.Show();
             RunUntil(window, () => IsDone(view, 1) && lines.Contains("drag-and-drop-sample: ready"));
 
@@ -616,18 +625,23 @@ public sealed class WindowScreenshotTests
             view.DragFromSystem(ExternalDragAction.Enter, new Point(200, 140), [path], allowed, null);
             view.DragFromSystem(ExternalDragAction.Over, new Point(200, 140), [path], allowed, null);
             view.DragFromSystem(ExternalDragAction.Drop, new Point(200, 140), [path], allowed, null);
-            RunUntil(window, () => lines.Any(l => l.StartsWith("drag-and-drop-sample: dropped", StringComparison.Ordinal)));
-            RunUntil(window, () => view.LastFrame is not null && !view.IsLoading);
+            RunUntil(window, () => listedAfter is { } shown && view.LastFrame!.FrameId > shown && IsDone(view, 1));
             var file = Save(window, "drag-and-drop-sample.png");
+            // The screenshot shows the result: the file's line (dark text) under the upload area, whose border is grey again,
+            // not the blue of the dragover highlight. Window pixels: the page starts below the 46 px tool bar.
+            using var shot = new Bitmap(file);
+            var listed = Pixels(shot, new PixelRect(16, 226, 440, 14)).Any(pixel => pixel.R < 90 && pixel.G < 90 && pixel.B < 90);
+            var highlighted = Pixels(shot, new PixelRect(16, 150, 3, 80)).Any(pixel => pixel.B > pixel.R + 60);
             window.Close();
-            return (File: file, Lines: lines, Connection: connection);
+            return (Lines: lines, Listed: listed, Highlighted: highlighted, Connection: connection);
         }, TestContext.Current.CancellationToken);
 
         await result.Connection.DisposeAsync();
         Directory.Delete(folder, recursive: true);
 
-        Assert.True(new FileInfo(result.File).Length > 0);
         Assert.Contains("drag-and-drop-sample: dropped 1", result.Lines);
+        Assert.True(result.Listed, "The screenshot shows no line of the dropped file under the upload area.");
+        Assert.False(result.Highlighted, "The screenshot shows the upload area still highlighted by the dragover.");
     }
 
     [Fact]
@@ -1113,6 +1127,25 @@ public sealed class WindowScreenshotTests
             File.Delete(page);
             File.Delete(target);
         }
+    }
+
+    /// <summary>The pixels of <paramref name="area"/> of a saved screenshot (BGRA).</summary>
+    private static List<(byte R, byte G, byte B)> Pixels(Bitmap bitmap, PixelRect area)
+    {
+        var stride = area.Width * 4;
+        var bytes = new byte[stride * area.Height];
+        var buffer = System.Runtime.InteropServices.Marshal.AllocHGlobal(bytes.Length);
+        try
+        {
+            bitmap.CopyPixels(area, buffer, bytes.Length, stride);
+            System.Runtime.InteropServices.Marshal.Copy(buffer, bytes, 0, bytes.Length);
+        }
+        finally
+        {
+            System.Runtime.InteropServices.Marshal.FreeHGlobal(buffer);
+        }
+
+        return [.. Enumerable.Range(0, area.Width * area.Height).Select(i => (bytes[i * 4 + 2], bytes[i * 4 + 1], bytes[i * 4]))];
     }
 
     private static string Save(global::Avalonia.Controls.Window window, string name)
