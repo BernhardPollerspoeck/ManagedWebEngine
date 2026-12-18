@@ -42,7 +42,8 @@ internal static class FeatureSkipList
     /// well-known symbols the language core uses, destructuring, spread, rest, for-of and Object.groupBy; #1411: Promise and
     /// async functions; #1413: the keyed collections, ArrayBuffer, typed arrays, DataView and BigInt; #1415: Proxy and Reflect; #1412: the regexp-*
     /// features, String.prototype.matchAll and the well-known symbols of the RegExp protocol;
-    /// #1416: modules with dynamic import, import.meta, top-level await and JSON modules through import attributes).
+    /// #1416: modules with dynamic import, import.meta, top-level await and JSON modules through import attributes;
+    /// #1418: the iterator helpers).
     /// </summary>
     public static IReadOnlyDictionary<string, string> OwnEngine { get; } = new Dictionary<string, string>(
         Features.Where(feature => !feature.Value.StartsWith("Jint", StringComparison.Ordinal)
@@ -55,14 +56,16 @@ internal static class FeatureSkipList
                 "tail-call-optimization",
                 "RegExp.escape",
                 "json-superset", "json-parse-with-source", "Temporal",
-                "iterator-helpers", "Math.sumPrecise", "uint8array-base64",
+                "Math.sumPrecise", "uint8array-base64",
                 "explicit-resource-management", "decorators", "iterator-sequencing",
                 "Error.isError", "upsert", "canonical-tz", "legacy-regexp", "error-stack-accessor", "Atomics.waitAsync",
                 "import-defer", "source-phase-imports", "source-phase-imports-module-source", "iterator-chunking",
                 "iterator-includes", "Iterator.prototype.join",
             }.Select(feature => new KeyValuePair<string, string>(feature, "not in the own engine's walking skeleton yet")))
-            // Intl (#1410): what the ticket leaves out (Segmenter and supportedValuesOf need iterators) or does not name.
-            .Concat(new[] { "Intl.Segmenter", "Intl-enumeration", "Intl.DurationFormat", "Intl.Locale-info" }
+            // Iterator.zip and zipKeyed (#1418): joint iteration is not in ECMAScript 2025, as Iterator.concat is not.
+            .Append(new KeyValuePair<string, string>("joint-iteration", "not in ECMAScript 2025"))
+            // Intl (#1410): what the ticket does not name (#1418 brought Segmenter and supportedValuesOf).
+            .Concat(new[] { "Intl.DurationFormat", "Intl.Locale-info" }
                 .Select(feature => new KeyValuePair<string, string>(feature, "not in the own engine's Intl yet"))),
         StringComparer.Ordinal);
 }

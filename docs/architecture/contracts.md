@@ -3370,6 +3370,30 @@ their TDZ until each is initialized, in order (`function f(a = b, b) {}` throws 
 (`JsStringObject`, from ToObject or `new String`) has its characters as own enumerable read-only index properties and an own
 `length`, so object spread, `Object.keys` and `Object.getOwnPropertyNames` see them.
 
+The iterator helpers (#1418, `Builtins/IteratorBuiltins.cs`, `IteratorHelperTests`): `Iterator` is an abstract constructor
+(`new Iterator()` throws, a subclass constructs) whose prototype is %IteratorPrototype%, with `constructor` and
+`@@toStringTag` as accessors that ignore assignments to the prototype itself. `map`, `filter`, `take`, `drop` and `flatMap`
+return an Iterator Helper: without generators in the compiler it is a CLR object with a step function and a generator state
+(start, yielded, running, done; `next` while running is a TypeError), which pulls one value of the underlying iterator per
+`next`; its `return` closes flatMap's inner iterator, then the underlying one (in the start state only the underlying one).
+A throwing callback closes the underlying iterator, a throwing `next` of it does not; a non-callable argument or a bad limit
+closes the receiver before `next` is read (test262's current argument validation). `Iterator.from` returns an iterator that
+inherits from Iterator.prototype as is and wraps any other in %WrapForValidIteratorPrototype%. `Intl.Segmenter`
+(`Builtins/Intl/Segmenter.cs`) computes a string's boundaries once per Segments object: graphemes are .NET's text elements;
+words and sentences apply the UAX #29 rules to those clusters (so WB4/SB5 and the emoji and regional indicator rules hold),
+with the break classes from the Unicode categories and short code point lists; without ICU's dictionary, a run of Han, of
+Hiragana or of Katakana is one word. `isWordLike` is true when a segment holds a letter, digit, kana or ideograph (ICU's
+rule status); a cluster that starts with Extend, Format or ZWJ (a soft hyphen after a letter) joins the one before it, as
+WB4 and SB5 say. `Intl.supportedValuesOf` names only what the own constructors accept: the calendars gregory and iso8601,
+no collation, the numbering system latn. Most test262 tests of `built-ins/Iterator` build their iterators with generator functions, which the compiler
+does not have yet: they fail with "A generator function is not supported yet".
+
+The acceptance criterion of #1418, at least 90 % of `built-ins/Iterator` pass, is measured without the tests that need
+generator syntax, as the ticket owner decided (generators are another piece of the language core, as classes were for
+#1406): 270 of 273 pass (98.9 %); with them 270 of 411 (65.7 %). The 3 other failures need regular expression literals
+in the harness; Iterator.zip (`joint-iteration`, not in ECMAScript 2025) is skipped like
+Iterator.concat.
+
 Round 2, #1408: **optional chaining** (`a?.b`, `a?.[k]`, `f?.()`; `Compiler.Chains.cs`): a `ChainExpression` compiles its
 links innermost first, each passing its value on to the rest of the chain, so a `?.` whose left side is null or undefined
 skips the whole chain (a conditional, no jump out of an expression); a call keeps its member's object as `this`, also
