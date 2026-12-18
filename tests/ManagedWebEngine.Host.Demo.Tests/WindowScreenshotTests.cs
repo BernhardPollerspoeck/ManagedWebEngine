@@ -590,6 +590,47 @@ public sealed class WindowScreenshotTests
     }
 
     [Fact]
+    public async Task The_drag_and_drop_sample_of_the_start_page_lists_a_file_dropped_from_the_computer()
+    {
+        // The start page links the sample, which the demo's build puts next to it (#1424). A file dropped from the computer onto
+        // its upload area goes by its path through the view, the engine reads it, and the page lists its name, type, size and
+        // first bytes.
+        Assert.Contains("href=\"DragAndDropSample.html\"", File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "StartPage.html")));
+        var sampleUrl = new Uri(Path.Combine(AppContext.BaseDirectory, "DragAndDropSample.html")).AbsoluteUri;
+        var folder = Directory.CreateTempSubdirectory("mwe-demo-drop-").FullName;
+        var path = Path.Combine(folder, "notes.txt");
+        await File.WriteAllTextAsync(path, "Hello, drop!", TestContext.Current.CancellationToken);
+
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, sampleUrl) { Width = 1024, Height = 700 };
+            var view = window.WebView;
+            var lines = new List<string>();
+            view.ConsoleMessageReceived += (_, e) => lines.Add(e.Text);
+            window.Show();
+            RunUntil(window, () => IsDone(view, 1) && lines.Contains("drag-and-drop-sample: ready"));
+
+            // The upload area lies below the headings, about 110 to 180 px from the top of the page.
+            var allowed = DragEffects.Copy | DragEffects.Move | DragEffects.Link;
+            view.DragFromSystem(ExternalDragAction.Enter, new Point(200, 140), [path], allowed, null);
+            view.DragFromSystem(ExternalDragAction.Over, new Point(200, 140), [path], allowed, null);
+            view.DragFromSystem(ExternalDragAction.Drop, new Point(200, 140), [path], allowed, null);
+            RunUntil(window, () => lines.Any(l => l.StartsWith("drag-and-drop-sample: dropped", StringComparison.Ordinal)));
+            RunUntil(window, () => view.LastFrame is not null && !view.IsLoading);
+            var file = Save(window, "drag-and-drop-sample.png");
+            window.Close();
+            return (File: file, Lines: lines, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+        Directory.Delete(folder, recursive: true);
+
+        Assert.True(new FileInfo(result.File).Length > 0);
+        Assert.Contains("drag-and-drop-sample: dropped 1", result.Lines);
+    }
+
+    [Fact]
     public async Task A_confirm_of_the_page_shows_the_demos_dialog_and_its_answer_goes_back_to_the_script_and_print_opens_the_print_dialog()
     {
         // The page draws first and asks after its load, so the screenshot shows the page under the dialog (#1271).

@@ -8,7 +8,7 @@
   h2 { font-size: 18px; margin: 20px 0 8px; }
   #drop { border: 2px dashed #889; border-radius: 6px; padding: 24px; text-align: center; color: #556; }
   #drop.over { border-color: #2a6ad8; background: #eef4ff; }
-  #files { font: 13px monospace; white-space: pre-wrap; }
+  #files { font: 13px monospace; white-space: pre-wrap; margin-top: 8px; }
   ul#list { list-style: none; padding: 0; width: 260px; }
   #list li { padding: 8px 12px; margin: 4px 0; background: #f0f2f5; border: 1px solid #ccd; border-radius: 4px; cursor: grab; }
   #list li.target { border-color: #2a6ad8; }
@@ -50,6 +50,7 @@
       lines.push(`${file.name}  ${file.type || '(no type)'}  ${file.size} bytes  ${[...head].map(b => b.toString(16).padStart(2, '0')).join(' ')}`);
     }
     files.textContent = lines.length ? lines.join('\n') : 'No files in the drop.';
+    console.log('drag-and-drop-sample: dropped ' + lines.length);
   });
 
   // A sortable list: the dragged item goes before the item it is dropped on.
@@ -69,6 +70,7 @@
     if (item && item !== dragged) list.insertBefore(dragged, item);
   });
   list.addEventListener('dragend', () => { dragged = null; for (const li of list.children) li.classList.remove('target'); });
+  console.log('drag-and-drop-sample: ready');
 </script>
 </body>
 </html>
