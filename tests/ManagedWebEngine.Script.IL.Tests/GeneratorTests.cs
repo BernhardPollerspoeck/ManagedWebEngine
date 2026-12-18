@@ -32,7 +32,7 @@ public sealed class GeneratorTests
             try { t.throw(new Error('boom')); } catch (e) { console.log('thrown ' + e.message + ' ' + JSON.stringify(t.next())); }
             const early = g(9);
             console.log(JSON.stringify(early.return(4)) + ' ' + JSON.stringify(early.next()));
-            console.log(Object.getPrototypeOf(g) === Object.getPrototypeOf(function* () {}).constructor.prototype || Object.prototype.toString.call(g()));
+            console.log(Object.prototype.toString.call(g()));
             """);
         Assert.Equal("1:false 10:false 12:true undefined:true\n1,2,3,4,5\nthrown boom {\"done\":true}\n{\"value\":4,\"done\":true} {\"done\":true}\n[object Generator]",
             output);
@@ -56,6 +56,28 @@ public sealed class GeneratorTests
             console.log(log.join(' | '));
             """);
         Assert.Equal("finally | {\"value\":42,\"done\":true} | caught x | recovered | finally", output);
+    }
+
+    [Fact]
+    public void AJumpOutOfFinallyOverridesReturn()
+    {
+        var output = Run("""
+            const log = [];
+            function* r() { try { yield 1; } finally { return 'x'; } }
+            const a = r(); a.next();
+            log.push(JSON.stringify(a.return(42)));
+            function* b() { for (let i = 0; i < 2; i++) { try { yield i; } finally { break; } } yield 'after break'; }
+            const bi = b(); bi.next();
+            log.push(JSON.stringify(bi.return(1)), JSON.stringify(bi.next()));
+            function* c() { for (let i = 0; i < 2; i++) { try { yield i; } finally { continue; } } return 'loop done'; }
+            const ci = c(); ci.next();
+            log.push(JSON.stringify(ci.return(2)), JSON.stringify(ci.next()), JSON.stringify(ci.next()));
+            async function* ar() { try { yield 1; } finally { return 'async x'; } }
+            const ai = ar();
+            ai.next().then(() => ai.return(5)).then(v => { log.push(JSON.stringify(v)); console.log(log.join(' | ')); });
+            """);
+        Assert.Equal("""{"value":"x","done":true} | {"value":"after break","done":false} | {"done":true} | """
+            + """{"value":1,"done":false} | {"value":"loop done","done":true} | {"done":true} | {"value":"async x","done":true}""", output);
     }
 
     [Fact]
