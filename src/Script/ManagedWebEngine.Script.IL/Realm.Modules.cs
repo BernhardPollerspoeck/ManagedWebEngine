@@ -629,14 +629,14 @@ internal sealed partial class Realm
         module.EvaluationError = error;
         module.Status = ModuleStatus.Evaluated;
         module.AsyncEvaluation = false;
-        foreach (var m in module.AsyncParents)
-        {
-            AsyncModuleExecutionRejected(m, error);
-        }
-
         if (module.TopLevelPromise is { } top)
         {
             RejectPromise(top, error);
+        }
+
+        foreach (var m in module.AsyncParents)
+        {
+            AsyncModuleExecutionRejected(m, error);
         }
     }
 
