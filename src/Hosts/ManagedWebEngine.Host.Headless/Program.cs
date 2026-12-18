@@ -183,7 +183,9 @@ static async Task<int> ServeAsync(string[] args)
         return 2;
     }
 
-    // Ctrl+C (SIGINT) and SIGTERM end the wait below; the server itself does not touch the process's signals.
+    // Ctrl+C (SIGINT) and SIGTERM end the wait below; the server itself does not touch the process's signals. A blocked
+    // signal inherited from the starting thread would never reach the handler (#1440).
+    SignalMask.UnblockInterruptAndTerminate();
     using var stop = new CancellationTokenSource();
     using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, Stop);
     using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, Stop);
