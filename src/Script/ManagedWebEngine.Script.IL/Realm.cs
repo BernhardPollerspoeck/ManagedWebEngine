@@ -263,6 +263,11 @@ internal sealed partial class Realm : IScriptRealm
         finally
         {
             _depth = depth;
+            if (outermost && !_disposed)
+            {
+                EndOfJob();
+            }
+
             Operations.CurrentRealm = previous;
         }
     }

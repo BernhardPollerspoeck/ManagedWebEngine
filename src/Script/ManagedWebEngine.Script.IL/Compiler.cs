@@ -911,7 +911,7 @@ internal sealed partial class Compiler
                     LiteralKind.Boolean => E.Constant(literal.Value, typeof(object)),
                     LiteralKind.Null => E.Constant(null, typeof(object)),
                     LiteralKind.RegExp => throw new NotSupportedSyntaxException("A regular expression"),
-                    _ => throw new NotSupportedSyntaxException("BigInt"),
+                    _ => BigIntLiteral(literal),
                 };
             case Identifier { Name: "undefined" } when !NeedsDynamic("undefined") && Resolve("undefined") is null:
                 return E.Call(Rt(nameof(Runtime.GetGlobal)), E.Constant("undefined"));
@@ -1254,9 +1254,7 @@ internal sealed partial class Compiler
         var op = update.Operator == "++" ? "+" : "-";
         var number = E.Variable(typeof(object), "number");
         return E.Block(typeof(object), [number], ReadModifyWrite(update.Argument,
-            old => E.Block(typeof(object), E.Assign(number, Box(E.Call(Op(nameof(Operations.ToNumber)), old))),
-                op == "+" ? E.Call(Op(nameof(Operations.Add)), number, E.Constant(1.0, typeof(object)))
-                    : E.Call(Op(nameof(Operations.Arithmetic)), E.Constant("-"), number, E.Constant(1.0, typeof(object)))),
+            old => E.Block(typeof(object), E.Assign(number, E.Call(Op(nameof(Operations.ToNumeric)), old)), Step(number, op)),
             (_, updated) => update.Prefix ? updated : number));
     }
 

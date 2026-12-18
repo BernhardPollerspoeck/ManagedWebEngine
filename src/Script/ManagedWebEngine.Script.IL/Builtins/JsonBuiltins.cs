@@ -392,7 +392,7 @@ internal sealed partial class Realm
         {
             realm.Tick();
             realm.EnsureStack();
-            if (value is JsObject o && Get(o, "toJSON") is JsFunction toJson)
+            if (value is JsObject or System.Numerics.BigInteger && Get(value, "toJSON") is JsFunction toJson)
             {
                 value = toJson.Call(value, [key]);
             }
@@ -412,6 +412,9 @@ internal sealed partial class Realm
                     case bool b:
                         value = b;
                         break;
+                    case System.Numerics.BigInteger n:
+                        value = n;
+                        break;
                     case string when boxed is JsStringObject:
                         value = Operations.ToString(boxed);
                         break;
@@ -425,6 +428,7 @@ internal sealed partial class Realm
                 string s => Quote(s),
                 double d => double.IsFinite(d) ? NumberToString(d) : "null",
                 JsFunction => null,
+                System.Numerics.BigInteger => throw TypeError("Do not know how to serialize a BigInt"),
                 JsArray array => SerializeArray(array, indent),
                 JsObject obj => SerializeObject(obj, indent),
                 _ => null,

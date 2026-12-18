@@ -170,7 +170,9 @@ internal sealed partial class Realm
                 return IterResult(Undefined.Value, true);
             }
 
-            var length = LengthOf(target);
+            var length = target is JsTypedArray typed
+                ? typed.IsOutOfBounds ? throw TypeError("Cannot perform %ArrayIteratorPrototype%.next on a detached or out-of-bounds TypedArray") : typed.Length
+                : LengthOf(target);
             if (iterator.Index >= length)
             {
                 iterator.Target = null;

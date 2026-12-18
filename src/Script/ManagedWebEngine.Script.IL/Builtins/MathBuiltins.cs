@@ -45,6 +45,7 @@ internal sealed partial class Realm
         });
         Unary("floor", Math.Floor);
         Unary("fround", d => (double)(float)d);
+        Unary("f16round", d => (double)(Half)d);
         Unary("log", Math.Log);
         Unary("log1p", d =>
         {
