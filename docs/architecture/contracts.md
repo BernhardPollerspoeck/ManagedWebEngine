@@ -3378,6 +3378,12 @@ Hiragana or of Katakana is one word. `isWordLike` is true when a segment holds a
 rule status). Most test262 tests of `built-ins/Iterator` build their iterators with generator functions, which the compiler
 does not have yet: they fail with "A generator function is not supported yet".
 
+The acceptance criterion of #1418, at least 90 % of `built-ins/Iterator` pass, is measured without the tests that need
+generator syntax, as the ticket owner decided (generators are another piece of the language core, as classes were for
+#1406): 267 of 273 pass (97.8 %); with them 267 of 411 (65.0 %). The 6 other failures need BigInt literals (3) or regular
+expression literals in the harness (3); Iterator.zip (`joint-iteration`, not in ECMAScript 2025) is skipped like
+Iterator.concat.
+
 Round 2, #1408: **optional chaining** (`a?.b`, `a?.[k]`, `f?.()`; `Compiler.Chains.cs`): a `ChainExpression` compiles its
 links innermost first, each passing its value on to the rest of the chain, so a `?.` whose left side is null or undefined
 skips the whole chain (a conditional, no jump out of an expression); a call keeps its member's object as `this`, also
