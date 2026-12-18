@@ -128,17 +128,27 @@ internal sealed partial class Realm : IScriptRealm
             throw new ScriptLimitException($"The script ran more than {maxStatements} statements and was stopped.");
         }
 
-        if ((_statements & 255) == 0 && Stopwatch.GetTimestamp() > _deadline)
+        if ((_statements & 255) == 0)
+        {
+            TickChecks();
+        }
+    }
+
+    /// <summary>The checks of every 256th tick, out of <see cref="Tick"/> so its common path stays small.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private void TickChecks()
+    {
+        if (Stopwatch.GetTimestamp() > _deadline)
         {
             throw new ScriptLimitException($"The script ran longer than {_options.Limits.Timeout!.Value.TotalSeconds:0.###} s and was stopped.");
         }
 
-        if ((_statements & 255) == 0 && _options.Cancellation.IsCancellationRequested)
+        if (_options.Cancellation.IsCancellationRequested)
         {
             throw new ScriptLimitException("The script was cancelled.");
         }
 
-        if ((_statements & 255) == 0 && _maxMemory != long.MaxValue)
+        if (_maxMemory != long.MaxValue)
         {
             CheckMemory(0);
         }
