@@ -113,11 +113,13 @@ public sealed class CollectionsBinaryBigIntTests
             (function () { var token = {}; globalThis.token = token; registry.register({}, 'removed', token); })();
             registry.unregister(token);
             """);
-        _host.Microtasks.Clear();
+        _host.Timers.Clear();
         CollectGarbage();
-        // The dead target only queues the cleanup; the next script's end hands it to the host as a task.
+        // The dead target only queues the cleanup; the next script's end hands it to the host as a task (a timer, not a
+        // microtask).
         Assert.Equal(string.Empty, Run("0;"));
-        var task = Assert.Single(_host.Microtasks);
+        Assert.Empty(_host.Microtasks);
+        var task = Assert.Single(_host.Timers);
         Assert.DoesNotContain("cleaned", string.Join("\n", _host.Lines));
         Assert.True(_realm.Invoke(task).Succeeded);
         Assert.Equal("cleaned first", string.Join("\n", _host.Lines));

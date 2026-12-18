@@ -1,3 +1,4 @@
+using System.Text;
 using Avalonia;
 using Avalonia.Automation.Peers;
 using Avalonia.Controls;
@@ -110,7 +111,8 @@ public sealed class WebView : Control
         Core.ScrollChanged += (_, _) => _scrollBar.Value = Core.Scrollbar.Value;
         Core.FrameReceived += (_, _) => _surface.ShowFrame(Core.Frame!);
         Core.CursorChanged += (_, _) => _surface.SetCursor(Core.Cursor);
-        Core.CopyRequested += (_, e) => _ = CopyToClipboardAsync(e.Text);
+        Core.CopyRequested += (_, e) => _ = CopyToClipboardAsync(e.Text, e.Html);
+        Core.ClipboardReader = ReadClipboardAsync;
         Core.PasteRequested += (_, _) => _ = PasteFromClipboardAsync();
         Core.NavigationStarted += (_, e) => NavigationStarted?.Invoke(this, e);
         Core.NavigationCommitted += (_, e) => NavigationCommitted?.Invoke(this, e);
@@ -613,20 +615,63 @@ public sealed class WebView : Control
         _crashPage.IsVisible = Core.IsCrashed;
     }
 
-    /// <summary>The engine owns no clipboard: the copied selection goes on the clipboard of the view's window.</summary>
-    private async Task CopyToClipboardAsync(string text)
+    // The platform's HTML format (#1423): CF_HTML ("HTML Format") on Windows, text/html elsewhere; both as UTF-8 bytes.
+    private static readonly DataFormat<byte[]> HtmlFormat =
+        DataFormat.CreateBytesPlatformFormat(OperatingSystem.IsWindows() ? "HTML Format" : "text/html");
+
+    /// <summary>
+    /// The engine owns no clipboard: the copied selection goes on the clipboard of the view's window, as text and, when there
+    /// is some, as HTML in the platform's format (#1423).
+    /// </summary>
+    private async Task CopyToClipboardAsync(string text, string html)
     {
         try
         {
             if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
             {
-                await clipboard.SetTextAsync(text);
+                var item = new DataTransferItem();
+                item.SetText(text);
+                if (html.Length > 0)
+                {
+                    item.Set(HtmlFormat, Encoding.UTF8.GetBytes(OperatingSystem.IsWindows() ? ClipboardHtml.ToCfHtml(html) : html));
+                }
+
+                var data = new DataTransfer();
+                data.Add(item);
+                await clipboard.SetDataAsync(data);
             }
         }
         catch (Exception exception)
         {
             RaiseError($"Writing the clipboard failed: {exception.Message}", exception);
         }
+    }
+
+    /// <summary>
+    /// The window's clipboard (#1423): its text, its HTML fragment and an image on it as PNG; for pasting and for
+    /// navigator.clipboard.read.
+    /// </summary>
+    private async Task<WebViewClipboardContent> ReadClipboardAsync()
+    {
+        if (TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard)
+        {
+            return new WebViewClipboardContent(string.Empty, string.Empty, []);
+        }
+
+        var text = await clipboard.TryGetTextAsync() ?? string.Empty;
+        var html = await clipboard.TryGetValueAsync(HtmlFormat) is { } bytes ? ClipboardHtml.FromCfHtml(Encoding.UTF8.GetString(bytes).TrimEnd('\0')) : string.Empty;
+        var files = new List<ClipboardFile>();
+        if (await clipboard.TryGetBitmapAsync() is { } bitmap)
+        {
+            using (bitmap)
+            {
+                using var png = new MemoryStream();
+                bitmap.Save(png, global::Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+                files.Add(new ClipboardFile("image.png", "image/png", png.ToArray()));
+            }
+        }
+
+        return new WebViewClipboardContent(text, html, files);
     }
 
     /// <summary>
@@ -637,10 +682,7 @@ public sealed class WebView : Control
     {
         try
         {
-            if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard && await clipboard.TryGetTextAsync() is { Length: > 0 } text)
-            {
-                Core.Paste(text);
-            }
+            Core.Paste(await ReadClipboardAsync());
         }
         catch (Exception exception)
         {

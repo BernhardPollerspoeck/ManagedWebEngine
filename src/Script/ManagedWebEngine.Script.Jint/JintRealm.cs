@@ -112,7 +112,7 @@ internal sealed partial class JintRealm : IScriptRealm
         {
             _bindings = new DomBindings(_engine, _host, document, CallListener, ReportUncaught, QueueMicrotask);
             _streams = new StreamsBindings(_engine);
-            _ = new NetworkBindings(_engine, _host, _documentUrl, _streams.Internals);
+            _bindings.DataTransfers = new NetworkBindings(_engine, _host, _documentUrl, _streams.Internals);
             _crypto = new CryptoBindings(_engine, options.SecureContext);
             _messaging = new MessagingBindings(_engine, _host, this, _documentUrl, null);
             _streams.UseMessageChannel(_engine.Global.Get("MessageChannel"));
@@ -131,6 +131,8 @@ internal sealed partial class JintRealm : IScriptRealm
             if (options.SecureContext)
             {
                 _ = new CredentialBindings(_engine, _host);
+                // The async Clipboard API (#1423): [SecureContext] as well.
+                _ = new ClipboardBindings(_engine, _host);
             }
 
             DefineCrossOriginIsolation(options.CrossOriginIsolated, window: true);
