@@ -70,6 +70,8 @@ internal sealed class BrowserTab
 
     // The page's open request for files (#1273): its id and the secret of its upload URL; the uploads of the tab's choices.
     private (long Request, string Token)? _filePicker;
+    // A drop of files from the client's computer (#1424) whose upload to /upload/<Token> is awaited: the drop without its paths.
+    private (string Token, ExternalDrag Drop)? _pendingDrop;
     private string? _uploadFolder;
     // The split view's mask test page while it is open, with its viewport and its last navigation.
     private PageId? _testPage;
@@ -429,22 +431,32 @@ internal sealed class BrowserTab
     }
 
     /// <summary>
-    /// The files the client uploaded for the open request with <paramref name="token"/> (#1273): written to a temporary folder
-    /// of the tab (deleted with it) and passed to the engine as their paths. False when no request has that token.
+    /// The files the client uploaded for the open request with <paramref name="token"/> (#1273), or for its drop of files from
+    /// the computer (#1424): written to a temporary folder of the tab (deleted with it) and passed to the engine as their paths.
+    /// False when no request or drop has that token.
     /// </summary>
     public async Task<bool> UploadAsync(string token, Microsoft.AspNetCore.Http.IFormFileCollection files, CancellationToken cancellationToken)
     {
-        long request;
+        long request = 0;
+        ExternalDrag? drop = null;
         string folder;
         lock (_lock)
         {
-            if (_filePicker is not { } open || open.Token != token)
+            if (_pendingDrop is { } pending && pending.Token == token)
+            {
+                drop = pending.Drop;
+                _pendingDrop = null;
+            }
+            else if (_filePicker is { } open && open.Token == token)
+            {
+                request = open.Request;
+                _filePicker = null;
+            }
+            else
             {
                 return false;
             }
 
-            request = open.Request;
-            _filePicker = null;
             _uploadFolder ??= Directory.CreateTempSubdirectory("mwe-testbrowser-uploads-").FullName;
             folder = Path.Combine(_uploadFolder, token);
         }
@@ -465,7 +477,8 @@ internal sealed class BrowserTab
             chosen.Add(new ChosenFile(target, files[index].FileName.Contains('/') ? files[index].FileName : string.Empty));
         }
 
-        await _engine.SendAsync(new FilesChosen(_page, request, [.. chosen]), cancellationToken).ConfigureAwait(false);
+        await _engine.SendAsync(drop is not null ? drop with { Paths = chosen.Count > 0 ? [.. chosen] : null } : new FilesChosen(_page, request, [.. chosen]),
+            cancellationToken).ConfigureAwait(false);
         return true;
     }
 
@@ -573,6 +586,46 @@ internal sealed class BrowserTab
                     : MouseButton.None;
                 await _engine.SendAsync(new PointerInput(pointerPage, action, (float)Number(command, "x"), (float)Number(command, "y"), button,
                     (MouseButtons)((int)Number(command, "buttons") & 31), ModifiersOf(command), time), cancellationToken).ConfigureAwait(false);
+                break;
+
+            // A drag from the person's computer onto the page (#1424). While it moves one entry without a path per file (the
+            // browser names no files before the drop). A drop with files waits for their upload to /upload/<token> (multipart over
+            // HTTP, as the file picker's), then goes to the engine with their paths; "drop-failed" (the upload failed) ends the
+            // drag with a leave.
+            case "drag" when IsCreated() && target is { } dragPage:
+                var dragAction = Text(command, "action") switch
+                {
+                    "enter" => ExternalDragAction.Enter,
+                    "leave" or "drop-failed" => ExternalDragAction.Leave,
+                    "drop" => ExternalDragAction.Drop,
+                    _ => ExternalDragAction.Over,
+                };
+                var fileCount = command["files"] is JsonArray list ? list.Count : 0;
+                var drag = new ExternalDrag(dragPage, dragAction, (float)Number(command, "x"), (float)Number(command, "y"),
+                    (DragEffects)((int)Number(command, "allowed") & 7), ModifiersOf(command), Text(command, "text") ?? string.Empty,
+                    dragAction != ExternalDragAction.Drop && fileCount > 0 ? [.. Enumerable.Repeat(new ChosenFile(string.Empty), fileCount)] : null);
+                if (dragAction == ExternalDragAction.Drop && fileCount > 0)
+                {
+                    var dropToken = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+                    lock (_lock)
+                    {
+                        _pendingDrop = (dropToken, drag);
+                    }
+
+                    await SendAsync(new JsonObject { ["type"] = "drop-upload", ["upload"] = "/upload/" + dropToken }, cancellationToken)
+                        .ConfigureAwait(false);
+                    break;
+                }
+
+                if (Text(command, "action") == "drop-failed")
+                {
+                    lock (_lock)
+                    {
+                        _pendingDrop = null;
+                    }
+                }
+
+                await _engine.SendAsync(drag, cancellationToken).ConfigureAwait(false);
                 break;
 
             case "wheel" when IsCreated() && target is { } wheelPage:
@@ -1161,6 +1214,10 @@ internal sealed class BrowserTab
                 case CursorChanged cursor:
                     await SendAsync(new JsonObject { ["type"] = "cursor", ["cursor"] = CssCursor(cursor.Cursor) }, cancellationToken)
                         .ConfigureAwait(false);
+                    break;
+
+                case DropEffectChanged drop:
+                    await SendAsync(new JsonObject { ["type"] = "dropeffect", ["effect"] = (int)drop.Effect }, cancellationToken).ConfigureAwait(false);
                     break;
 
                 case LinkClicked clicked:

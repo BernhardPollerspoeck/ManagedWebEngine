@@ -760,6 +760,29 @@ public sealed class WebViewCore
         Send(new PointerInput(_page, input.Action, ToDevice(input.X), ToDevice(input.Y), input.Button, input.Buttons, input.Modifiers,
             input.TimestampMs));
 
+    /// <summary>
+    /// A drag from the operating system over the view (#1424): <paramref name="paths"/> are the dragged files' local paths
+    /// (folders are left out), X and Y the point in the view (as <see cref="SendPointer"/>), <paramref name="allowed"/> the
+    /// effects the source permits. The engine reads the files on Drop as it reads a file input's (nothing is read here, on
+    /// the UI thread), so the page's drop gets them as File objects. Returns the effect of the last answer of the engine
+    /// (<see cref="DropEffect"/>), which the wrapper gives back to the operating system; the answer to this call comes later.
+    /// </summary>
+    public DragEffects DragFromSystem(ExternalDragAction action, double x, double y, IReadOnlyList<string> paths, DragEffects allowed,
+        string? text = null, Modifiers modifiers = Modifiers.None)
+    {
+        ChosenFile[] files = [.. paths.Where(path => Path.IsPathFullyQualified(path) && !Directory.Exists(path)).Select(path => new ChosenFile(path))];
+        if (action is ExternalDragAction.Leave or ExternalDragAction.Enter)
+        {
+            DropEffect = DragEffects.None;
+        }
+
+        Send(new ExternalDrag(_page, action, ToDevice(x), ToDevice(y), allowed, modifiers, text ?? string.Empty, files.Length > 0 ? files : null));
+        return action == ExternalDragAction.Leave ? DragEffects.None : DropEffect;
+    }
+
+    /// <summary>The effect a drop from the operating system would have now (#1424), as the engine answered last.</summary>
+    public DragEffects DropEffect { get; private set; }
+
     /// <summary>A wheel or touchpad scroll of the view.</summary>
     public void SendWheel(WebViewWheelInput input) =>
         Send(new WheelInput(_page, ToDevice(input.X), ToDevice(input.Y), (float)input.DeltaX, (float)input.DeltaY, input.Mode,
@@ -1077,6 +1100,10 @@ public sealed class WebViewCore
 
             case FrameReady frame:
                 await ShowFrameAsync(frame);
+                break;
+
+            case DropEffectChanged drop:
+                DropEffect = drop.Effect;
                 break;
 
             case Host.CursorChanged cursor:

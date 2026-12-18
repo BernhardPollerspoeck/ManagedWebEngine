@@ -111,6 +111,38 @@ public sealed class WebHostTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Files_dragged_onto_the_page_are_uploaded_with_the_drop_and_a_failed_upload_ends_the_drag()
+    {
+        await using var client = await WebHostClient.ConnectAsync(_server.Port);
+        await client.NavigateAsync(Page("drop.html"));
+
+        // While the drag moves the page sees that one file comes; the engine answers with the effect (copy).
+        await client.SendAsync(Drag("enter", files: 1));
+        await client.SendAsync(Drag("over", files: 1));
+        await client.WaitAsync(m => m.Type == "console" && m.Message["text"]!.GetValue<string>() == "over Files 1", what: "the page's dragover");
+        await client.WaitAsync(m => m.Type == "dropeffect" && m.Message["effect"]!.GetValue<int>() == 1, what: "the drop effect");
+
+        // The drop asks for the files' upload, multipart over HTTP as the file picker's; the page then gets them as File objects.
+        await client.SendAsync(Drag("drop", files: 1));
+        var upload = (await client.WaitForTypeAsync("drop-upload")).Message["upload"]!.GetValue<string>();
+        using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{_server.Port}") };
+        using var form = new MultipartFormDataContent { { new ByteArrayContent("dropped text"u8.ToArray()), "files", "note.txt" } };
+        Assert.Equal(System.Net.HttpStatusCode.NoContent, (await http.PostAsync(upload, form, TestContext.Current.CancellationToken)).StatusCode);
+        await client.WaitAsync(m => m.Type == "console" && m.Message["text"]!.GetValue<string>() == "dropped note.txt text/plain dropped text",
+            what: "the page's line for the dropped file");
+
+        // A drop whose upload failed ends the drag with a leave, and its token is no longer taken.
+        var count = client.Count;
+        await client.SendAsync(Drag("enter", files: 1));
+        await client.SendAsync(Drag("drop", files: 1));
+        var failed = (await client.WaitForTypeAsync("drop-upload", count)).Message["upload"]!.GetValue<string>();
+        await client.SendAsync(Drag("drop-failed", files: 0));
+        await client.WaitAsync(m => m.Type == "console" && m.Message["text"]!.GetValue<string>() == "left", count, "the page's dragleave");
+        using var late = new MultipartFormDataContent { { new ByteArrayContent([1]), "files", "x.txt" } };
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, (await http.PostAsync(failed, late, TestContext.Current.CancellationToken)).StatusCode);
+    }
+
+    [Fact]
     public async Task A_page_scripts_console_log_arrives_as_a_console_line_with_source_and_line()
     {
         await using var client = await WebHostClient.ConnectAsync(_server.Port);
@@ -377,6 +409,12 @@ public sealed class WebHostTests : IAsyncLifetime
 
     private static JsonObject Viewport(int width, int height, double zoom) =>
         new() { ["type"] = "viewport", ["width"] = width, ["height"] = height, ["dpr"] = 1, ["zoom"] = zoom };
+
+    private static JsonObject Drag(string action, int files) => new()
+    {
+        ["type"] = "drag", ["action"] = action, ["x"] = 50, ["y"] = 50, ["allowed"] = 7, ["modifiers"] = 0, ["text"] = "",
+        ["files"] = new JsonArray([.. Enumerable.Range(0, files).Select(_ => (JsonNode)new JsonObject())]),
+    };
 
     private static JsonObject Pointer(string action, float x, float y) => new()
     {

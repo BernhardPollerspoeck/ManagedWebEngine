@@ -40,7 +40,7 @@ public sealed class DataTransferItem
 }
 
 /// <summary>
-/// The data of a clipboard event (#1423), and later of drag and drop (HTML 6.11.3 DataTransfer): an ordered list of string
+/// The data of a clipboard event (#1423) and of drag and drop (#1424) (HTML 6.11.3 DataTransfer): an ordered list of string
 /// items (one per type) and file items, in a <see cref="DataTransferMode"/>. getData and setData take "text" as
 /// "text/plain" and "url" as "text/uri-list"; in protected mode nothing is readable but the types, in read-only mode
 /// nothing changes.
@@ -50,6 +50,48 @@ public sealed class DataTransfer
     private readonly List<DataTransferItem> _items = [];
 
     public DataTransferMode Mode { get; set; } = DataTransferMode.ReadWrite;
+
+    /// <summary>dropEffect (#1424): "none", "copy", "link" or "move"; other values are ignored.</summary>
+    public string DropEffect
+    {
+        get;
+        set
+        {
+            if (value is "none" or "copy" or "link" or "move")
+            {
+                field = value;
+            }
+        }
+    } = "none";
+
+    /// <summary>
+    /// effectAllowed (#1424): one of none, copy, copyLink, copyMove, link, linkMove, move, all or uninitialized; it changes only
+    /// in read/write mode (dragstart), other values are ignored.
+    /// </summary>
+    public string EffectAllowed
+    {
+        get;
+        set
+        {
+            if (Mode == DataTransferMode.ReadWrite
+                && value is "none" or "copy" or "copyLink" or "copyMove" or "link" or "linkMove" or "move" or "all" or "uninitialized")
+            {
+                field = value;
+            }
+        }
+    } = "uninitialized";
+
+    /// <summary>setDragImage (#1424): the element whose picture follows the pointer, and the pointer's offset in it (CSS px).</summary>
+    public (Element Element, double X, double Y)? DragImage { get; private set; }
+
+    /// <summary>setDragImage: only in read/write mode (dragstart).</summary>
+    public void SetDragImage(Element element, double x, double y)
+    {
+        if (Mode == DataTransferMode.ReadWrite)
+        {
+            DragImage = (element, x, y);
+        }
+    }
 
     /// <summary>The items in order.</summary>
     public IReadOnlyList<DataTransferItem> Items => _items;
@@ -189,5 +231,25 @@ public sealed class DataTransfer
             "url" => ("text/uri-list", true),
             _ => (type, false),
         };
+    }
+}
+
+/// <summary>The draggable IDL attribute (HTML 6.11.6, #1424): "true" or "false" decide, else img elements and links with an href are.</summary>
+public static class Draggable
+{
+    public static bool Of(Element element)
+    {
+        var value = element.GetAttribute(AttributeNames.Draggable);
+        if (string.Equals(value, "true", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (string.Equals(value, "false", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return element.IsHtml && (element.LocalName == "img" || element.LocalName == "a" && element.HasAttribute("href"));
     }
 }

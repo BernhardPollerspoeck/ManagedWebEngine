@@ -66,5 +66,6 @@
     <None Include="EncryptedMediaSample.html" CopyToOutputDirectory="PreserveNewest" />
     <!-- The WebGL 2 sample (#1221), linked from the start page. -->
     <None Include="WebGl2Sample.html" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="DragAndDropSample.html" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

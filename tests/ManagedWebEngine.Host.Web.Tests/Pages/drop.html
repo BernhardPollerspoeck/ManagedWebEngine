@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html>
+<head><title>Drop</title></head>
+<body style="margin:0">
+<div id="zone" style="width:300px;height:200px;background:#eef">Drop files here</div>
+<script>
+  const zone = document.getElementById('zone');
+  zone.addEventListener('dragover', e => { e.preventDefault(); console.log(`over ${e.dataTransfer.types.join(',')} ${e.dataTransfer.items.length}`); });
+  zone.addEventListener('dragleave', () => console.log('left'));
+  zone.addEventListener('drop', async e => {
+    e.preventDefault();
+    const file = e.dataTransfer.files[0];
+    console.log(`dropped ${file.name} ${file.type} ${await file.text()}`);
+  });
+</script>
+</body>
+</html>

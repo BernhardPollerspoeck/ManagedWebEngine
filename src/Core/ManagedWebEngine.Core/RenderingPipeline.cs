@@ -283,7 +283,7 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
     public PaintedFrame PaintFrame(FragmentTree fragments, IRenderSurface surface, float devicePixelRatio,
         Span<byte> destination, int stride, Point scroll, TextRange? selection, IReadOnlyDictionary<Node, Point>? scrollOffsets,
         Node? highlight, bool allowCompositing = true, ISurfaceProvider? surfaces = null,
-        IReadOnlyDictionary<Node, IReadOnlyList<TextHighlight>>? findHighlights = null)
+        IReadOnlyDictionary<Node, IReadOnlyList<TextHighlight>>? findHighlights = null, (Rect Box, Point At)? dragImage = null)
     {
         var size = surface.Size;
         var viewport = new Size(size.Width / devicePixelRatio, size.Height / devicePixelRatio);
@@ -291,7 +291,7 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
         var inputs = new PaintInputs(viewport, devicePixelRatio, scroll, selection, highlight, Snapshot(scrollOffsets), findHighlights);
         // The inspector's overlay follows the highlighted box, so a frame with it always paints.
         DisplayList? displayList = null;
-        if (allowCompositing && highlight is null && !_paintNeeded && _lastList is { } last)
+        if (allowCompositing && highlight is null && dragImage is null && !_paintNeeded && _lastList is { } last)
         {
             if (inputs.SameFrameAs(_lastInputs))
             {
@@ -321,13 +321,31 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
                 // The inspector's overlay over the highlighted node, on top of the page.
                 displayList = displayList with { Items = [.. displayList.Items, .. InspectorData.Overlay(fragments, highlight, scroll)] };
             }
+
+            if (dragImage is { } drag)
+            {
+                // The drag image (#1424): the page's picture of the dragged element's box, translucent, where the pointer
+                // carries it, on top of the page.
+                // A picture of its own without compositor layers: each layer of the page's list is drawn once only.
+                var source = new Rect(drag.Box.X - scroll.X, drag.Box.Y - scroll.Y, drag.Box.Width, drag.Box.Height);
+                var picture = paintPhase.BuildDisplayList(fragments, new Rect(scroll.X, scroll.Y, viewport.Width, viewport.Height), null, scrollOffsets);
+                displayList = displayList with
+                {
+                    Items =
+                    [
+                        .. displayList.Items, new PushTransform(Matrix2D.Translation(drag.At.X - source.X, drag.At.Y - source.Y)),
+                        new PushClip(source, default), new PushOpacity(0.6f), .. picture.Items, new PopOpacity(), new PopClip(), new PopTransform(),
+                    ],
+                };
+            }
         }
 
         _lastList = displayList.Layers.Count > 0 ? displayList : null;
         _lastInputs = inputs;
         _wantedLayers.Clear();
         _layerStyles.Clear();
-        _paintNeeded = false;
+        // A frame with the drag image (#1424) is not the page's picture: the next frame paints anew.
+        _paintNeeded = dragImage is not null;
         var painted = Stopwatch.GetTimestamp();
         if (images is not null)
         {

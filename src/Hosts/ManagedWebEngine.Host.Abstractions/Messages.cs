@@ -197,6 +197,24 @@ public sealed record PasteText(PageId Page, string Text, string Html = "", Clipb
     public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Text, Html, Files?.Length);
 }
 
+/// <summary>
+/// A drag from the operating system over the view (#1424): Enter, Over (every move), Leave and Drop, each with the local
+/// paths of the dragged files (Paths; folders left out) and the dragged text, if any. X and Y are the point in the view in
+/// device px (as <see cref="PointerInput"/>), Allowed the effects the source permits. While the drag moves the page sees
+/// only the files' names and types; on Drop the engine reads them as for <see cref="FilesChosen"/> (a sandboxed renderer
+/// through the network process, which the host grants exactly these files) and fires the page's drop with them. The engine
+/// answers with <see cref="DropEffectChanged"/>.
+/// </summary>
+public sealed record ExternalDrag(PageId Page, ExternalDragAction Action, float X, float Y, DragEffects Allowed, Modifiers Modifiers = Modifiers.None,
+    string Text = "", ChosenFile[]? Paths = null) : HostMessage(Page)
+{
+    public bool Equals(ExternalDrag? other) =>
+        other is not null && base.Equals(other) && Action == other.Action && X == other.X && Y == other.Y && Allowed == other.Allowed
+        && Modifiers == other.Modifiers && Text == other.Text && (Paths ?? []).AsSpan().SequenceEqual(other.Paths ?? []);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Action, X, Y, Allowed, Text, Paths?.Length);
+}
+
 /// <summary>A file on the clipboard (#1423): its name, MIME type (an image as "image/png") and bytes.</summary>
 public readonly record struct ClipboardFile(string Name, string Type, byte[] Data)
 {
@@ -849,6 +867,13 @@ public readonly record struct RemoteProperty(string Name, RemoteValue Value, boo
 public readonly record struct RemoteException(string Text, string Url, int Line, int Column, RemoteValue? Exception);
 
 /// <summary>
+/// The effect a drop at the point of the last <see cref="ExternalDrag"/> would have (#1424): None while the page does not take
+/// the drop there; the host shows it as the cursor of the operating system's drag and returns it from its drag events.
+/// Sent when it changes and after a drop (the effect of the drop).
+/// </summary>
+public sealed record DropEffectChanged(PageId Page, DragEffects Effect) : EngineMessage(Page);
+
+/// <summary>
 /// The user copied or cut the selection (Ctrl+C, Ctrl+X), or a page wrote with <c>navigator.clipboard</c>; the host puts Text
 /// and Html on the system clipboard (the engine owns no clipboard), replacing what was there. Text is the selected text as
 /// rendered: white space collapsed, block boundaries and forced line breaks as line feeds. Html (#1423) is the selection as
@@ -1198,6 +1223,19 @@ public enum CursorKind : byte
     Default, Pointer, None, ContextMenu, Help, Progress, Wait, Cell, Crosshair, Text, VerticalText, Alias, Copy, Move, NoDrop,
     NotAllowed, Grab, Grabbing, AllScroll, ColResize, RowResize, NResize, EResize, SResize, WResize, NeResize, NwResize, SeResize,
     SwResize, EwResize, NsResize, NeswResize, NwseResize, ZoomIn, ZoomOut,
+}
+
+/// <summary>The phase of a drag from the operating system (<see cref="ExternalDrag"/>, #1424).</summary>
+public enum ExternalDragAction : byte { Enter, Over, Leave, Drop }
+
+/// <summary>Drop effects (#1424): what a drop does with the dragged data.</summary>
+[Flags]
+public enum DragEffects : byte
+{
+    None = 0,
+    Copy = 1,
+    Move = 2,
+    Link = 4,
 }
 
 public enum ConsoleLevel : byte { Log, Info, Warn, Error, Debug }
