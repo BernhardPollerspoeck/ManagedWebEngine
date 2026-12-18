@@ -9,7 +9,7 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 
 /// <summary>
 /// The native half of DataTransfer, DataTransferItemList and DataTransferItem (#1423): the script objects of the prelude work
-/// on the engine's <see cref="DataTransfer"/> (the clipboard events' data, later drag and drop's) through opaque handles,
+/// on the engine's <see cref="DataTransfer"/> (the clipboard events' data and drag and drop's, #1424) through opaque handles,
 /// one per data transfer and item in this realm. Files cross as [name, type, lastModified, bytes as a binary string].
 /// </summary>
 internal sealed partial class NetworkBindings
@@ -101,6 +101,35 @@ internal sealed partial class NetworkBindings
         native.Set("dtClear", Function("dtClear", (_, args) =>
         {
             Target<DataTransfer>(args, 0).Clear();
+            return JsValue.Undefined;
+        }));
+        native.Set("dtEffect", Function("dtEffect", (_, args) =>
+        {
+            var transfer = Target<DataTransfer>(args, 0);
+            return Arg(args, 1) == "drop" ? transfer.DropEffect : transfer.EffectAllowed;
+        }));
+        native.Set("dtSetEffect", Function("dtSetEffect", (_, args) =>
+        {
+            var transfer = Target<DataTransfer>(args, 0);
+            if (Arg(args, 1) == "drop")
+            {
+                transfer.DropEffect = Arg(args, 2);
+            }
+            else
+            {
+                transfer.EffectAllowed = Arg(args, 2);
+            }
+
+            return JsValue.Undefined;
+        }));
+        native.Set("dtSetDragImage", Function("dtSetDragImage", (_, args) =>
+        {
+            // setDragImage (#1424): an element (an img or any other) and the pointer's offset in it.
+            if (args.Length > 1 && args[1] is NodeWrapper { Node: Element element })
+            {
+                Target<DataTransfer>(args, 0).SetDragImage(element, TypeConverter.ToNumber(args.At(2)), TypeConverter.ToNumber(args.At(3)));
+            }
+
             return JsValue.Undefined;
         }));
         native.Set("dtWritable", Function("dtWritable", (_, args) => Target<DataTransfer>(args, 0).Mode == DataTransferMode.ReadWrite));

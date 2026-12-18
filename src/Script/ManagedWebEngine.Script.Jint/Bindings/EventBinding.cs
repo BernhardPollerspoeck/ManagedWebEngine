@@ -22,7 +22,7 @@ internal sealed partial class DomBindings
     /// <summary>The event handlers of the engine's events and the common ones of GlobalEventHandlers.</summary>
     private static readonly string[] HandlerEvents =
     [
-        "abort", "auxclick", "beforeinput", "beforetoggle", "beforeunload", "blur", "cancel", "change", "click", "close", "contextmenu", "copy", "cut", "dblclick",
+        "abort", "auxclick", "beforeinput", "beforetoggle", "beforeunload", "blur", "cancel", "change", "click", "close", "contextmenu", "copy", "cut", "dblclick", "drag", "dragend", "dragenter", "dragleave", "dragover", "dragstart", "drop",
         "error", "focus", "input", "invalid",
         "keydown", "keypress", "keyup", "load", "mousedown", "mouseenter", "mouseleave", "mousemove", "mouseout", "mouseover",
         "mouseup", "paste", "pointercancel", "pointerdown", "pointerenter", "pointerleave", "pointermove", "pointerout", "pointerover",
@@ -68,6 +68,7 @@ internal sealed partial class DomBindings
         {
             PointerEvent => "PointerEvent",
             WheelEvent => "WheelEvent",
+            DragEvent => "DragEvent",
             MouseEvent => "MouseEvent",
             KeyboardEvent => "KeyboardEvent",
             FocusEvent => "FocusEvent",
@@ -278,6 +279,10 @@ internal sealed partial class DomBindings
         Accessor(pointer, "pointerType", t => ThisEvent<PointerEvent>(t).PointerType);
         Accessor(pointer, "isPrimary", t => ThisEvent<PointerEvent>(t).IsPrimary);
 
+        // DragEvent (#1424): dataTransfer is the network bindings' DataTransfer over the drag data store.
+        var drag = Interface("DragEvent", "MouseEvent", (prototype, args) => NewEvent(prototype, NewMouse(args, "DragEvent")));
+        Accessor(drag, "dataTransfer", t => DataTransfers?.WrapDataTransfer(ThisEvent<DragEvent>(t).DataTransfer) ?? JsValue.Null);
+
         var wheel = Interface("WheelEvent", "MouseEvent", (prototype, args) => NewEvent(prototype, NewMouse(args, "WheelEvent")));
         foreach (var (name, value) in new[] { ("DOM_DELTA_PIXEL", 0), ("DOM_DELTA_LINE", 1), ("DOM_DELTA_PAGE", 2) })
         {
@@ -407,6 +412,16 @@ internal sealed partial class DomBindings
             {
                 PointerId = (int)Number(args, "pointerId"), Width = Number(args, "width", 1), Height = Number(args, "height", 1),
                 Pressure = Number(args, "pressure"), PointerType = String(args, "pointerType"), IsPrimary = Flag(args, "isPrimary"),
+                Bubbles = Flag(args, "bubbles"), Cancelable = Flag(args, "cancelable"), Composed = Flag(args, "composed"),
+                View = ViewOf(args), Detail = (int)Number(args, "detail"), ScreenX = Number(args, "screenX"),
+                ScreenY = Number(args, "screenY"), ClientX = Number(args, "clientX"), ClientY = Number(args, "clientY"),
+                PageX = Number(args, "clientX"), PageY = Number(args, "clientY"), Modifiers = ModifiersOf(args),
+                Button = (int)Number(args, "button"), Buttons = (int)Number(args, "buttons"),
+                RelatedTarget = TargetMember(args, "relatedTarget"),
+            },
+            "DragEvent" => new DragEvent(type)
+            {
+                DataTransfer = Member(args, "dataTransfer") is { } data ? DataTransfers?.UnwrapDataTransfer(data) : null,
                 Bubbles = Flag(args, "bubbles"), Cancelable = Flag(args, "cancelable"), Composed = Flag(args, "composed"),
                 View = ViewOf(args), Detail = (int)Number(args, "detail"), ScreenX = Number(args, "screenX"),
                 ScreenY = Number(args, "screenY"), ClientX = Number(args, "clientX"), ClientY = Number(args, "clientY"),

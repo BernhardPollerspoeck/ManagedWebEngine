@@ -49,6 +49,9 @@ internal sealed partial class DomBindings
             }
         });
         Accessor(html, "isContentEditable", t => ContentEditable.IsContentEditable(This<Element>(t)));
+        // draggable (HTML 6.11.6, #1424).
+        Accessor(html, "draggable", t => Draggable.Of(This<Element>(t)),
+            (t, value) => This<Element>(t).SetAttribute(AttributeNames.Draggable, TypeConverter.ToBoolean(value) ? "true" : "false"));
         // innerText and outerText (HTML 3.2.7, #1403): the getter is the rendered text the host computes from the layout,
         // the setters put text nodes and a <br> for every line break in place of the children or of the element itself.
         Accessor(html, "innerText", t => Host.GetInnerText(This<Element>(t)), (t, value) =>

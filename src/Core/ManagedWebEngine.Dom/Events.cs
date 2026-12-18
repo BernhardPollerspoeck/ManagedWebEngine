@@ -600,6 +600,15 @@ public class ClipboardEvent(string type) : Event(type)
     public DataTransfer? ClipboardData { get; init; }
 }
 
+/// <summary>
+/// A drag-and-drop event (HTML 6.11.5, #1424): dragstart, drag, dragenter, dragover, dragleave, drop and dragend, with the drag
+/// data store in <see cref="DataTransfer"/> (null for a script's event without one).
+/// </summary>
+public class DragEvent(string type) : MouseEvent(type)
+{
+    public DataTransfer? DataTransfer { get; init; }
+}
+
 /// <summary>A composition event (UI Events 5.7, #1384): compositionstart, compositionupdate and compositionend of an IME.</summary>
 public class CompositionEvent(string type) : UIEvent(type)
 {
