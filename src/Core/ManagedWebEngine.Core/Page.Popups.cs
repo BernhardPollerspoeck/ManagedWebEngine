@@ -32,6 +32,10 @@ internal sealed partial class Page
         _activatedContext = context;
     }
 
+    /// <summary>Whether the page has transient activation now, without taking it (navigator.clipboard, #1423).</summary>
+    internal bool HasTransientActivation =>
+        _activation != long.MinValue && Stopwatch.GetElapsedTime(_activation) < ActivationDuration;
+
     /// <summary>Takes the transient activation (a popup consumes it, as in Chrome); false when there was none.</summary>
     internal bool ConsumeActivation()
     {

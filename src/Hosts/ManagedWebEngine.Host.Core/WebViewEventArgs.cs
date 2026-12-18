@@ -311,9 +311,55 @@ public sealed class WebViewCrashedEventArgs(PageCrashReason reason, string messa
 }
 
 /// <summary>The engine copied text to the clipboard (a copy in the page): the wrapper puts it on its window's clipboard.</summary>
-public sealed class WebViewClipboardEventArgs(string text) : EventArgs
+public sealed class WebViewClipboardEventArgs(string text, string html = "") : EventArgs
 {
     public string Text { get; } = text;
+
+    /// <summary>The copied selection as an HTML fragment (#1423); empty for a text field's selection or plain text.</summary>
+    public string Html { get; } = html;
+}
+
+/// <summary>What is on the window's clipboard (#1423): text, HTML (the fragment only, without CF_HTML's header) and files.</summary>
+public sealed record WebViewClipboardContent(string Text, string Html, IReadOnlyList<ClipboardFile> Files);
+
+/// <summary>
+/// A page wants to read the clipboard (#1423): set <see cref="Allow"/> when the person agreed, in the handler or later through
+/// <see cref="GetDeferral"/> and <see cref="Complete"/>. Not allowed, the page's promise rejects NotAllowedError.
+/// </summary>
+public sealed class WebViewClipboardReadEventArgs(string origin, Action<bool> answer) : EventArgs
+{
+    private int _answered;
+    private bool _deferred;
+
+    /// <summary>The serialized origin of the site that asks (e.g. https://example.com), to name it in the question.</summary>
+    public string Origin { get; } = origin;
+
+    /// <summary>True: the person allowed the site to read the clipboard this once.</summary>
+    public bool Allow { get; set; }
+
+    /// <summary>True once the request was answered.</summary>
+    public bool IsAnswered => _answered != 0;
+
+    /// <summary>The handler answers later (e.g. when the person closed the host's question) by calling <see cref="Complete"/>.</summary>
+    public void GetDeferral() => _deferred = true;
+
+    /// <summary>Answers with <see cref="Allow"/>.</summary>
+    public void Complete()
+    {
+        if (Interlocked.Exchange(ref _answered, 1) == 0)
+        {
+            answer(Allow);
+        }
+    }
+
+    /// <summary>After the event: answers at once unless the handler deferred.</summary>
+    internal void CompleteUnlessDeferred()
+    {
+        if (!_deferred)
+        {
+            Complete();
+        }
+    }
 }
 
 /// <summary>

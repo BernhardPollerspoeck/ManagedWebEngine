@@ -208,7 +208,7 @@ internal sealed partial class Page
         WheelInput w => new RemoteFrameWheel(_id, frame, w.X, w.Y, w.DeltaX, w.DeltaY, w.Mode, w.Modifiers, w.TimestampMs),
         KeyInput k => new RemoteFrameKey(_id, frame, k.Action, k.Key, k.Code, k.Modifiers, k.Repeat, k.TimestampMs),
         TextInput t => new RemoteFrameText(_id, frame, t.Text, Paste: false),
-        PasteText t => new RemoteFrameText(_id, frame, t.Text, Paste: true),
+        PasteText t => new RemoteFrameText(_id, frame, t.Text, Paste: true, t.Html, t.Files),
         Host.CompositionUpdate c => new RemoteFrameComposition(_id, frame, CompositionAction.Update, c.Text, c.SelectionStart, c.SelectionEnd),
         Host.CompositionCommit c => new RemoteFrameComposition(_id, frame, CompositionAction.Commit, c.Text, 0, 0),
         Host.CompositionCancel => new RemoteFrameComposition(_id, frame, CompositionAction.Cancel, string.Empty, 0, 0),
