@@ -185,6 +185,8 @@ internal static class Elements
 /// </summary>
 internal sealed class JsTypedArray(JsObject? prototype, ElementKind kind, JsArrayBuffer buffer, int byteOffset, int? fixedLength) : JsObject(prototype)
 {
+    protected override bool IsExoticStorage => true;
+
     public ElementKind Kind { get; } = kind;
 
     public JsArrayBuffer Buffer { get; } = buffer;

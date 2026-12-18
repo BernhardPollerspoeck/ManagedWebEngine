@@ -9,6 +9,8 @@ namespace ManagedWebEngine.Script.IL;
 /// </summary>
 internal sealed class MappedArguments(JsObject prototype, Env env, int[] slots) : JsObject(prototype)
 {
+    protected override bool IsExoticStorage => true;
+
     private bool Mapped(string key, out int slot)
     {
         slot = -1;
@@ -32,7 +34,7 @@ internal sealed class MappedArguments(JsObject prototype, Env env, int[] slots) 
         var own = base.GetOwn(key);
         if (own is not null && Mapped(key, out var index))
         {
-            own.Value = env.Slots[slots[index]];
+            own.Value = Runtime.Flat(env.Slots[slots[index]]);
         }
 
         return own;

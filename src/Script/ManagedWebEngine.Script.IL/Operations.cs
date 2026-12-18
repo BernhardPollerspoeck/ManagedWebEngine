@@ -47,6 +47,12 @@ internal static class Operations
     /// <summary>ToNumeric: a Number (<see cref="double"/>) or a BigInt (<see cref="BigInteger"/>).</summary>
     public static object ToNumeric(object value)
     {
+        // A number is its own ToNumeric: no new box (#1419).
+        if (value is double)
+        {
+            return value;
+        }
+
         var primitive = ToPrimitive(value, "number");
         return primitive is BigInteger ? primitive : ToNumber(primitive);
     }
@@ -127,6 +133,12 @@ internal static class Operations
         if (double.IsInfinity(d))
         {
             return d > 0 ? "Infinity" : "-Infinity";
+        }
+
+        // An integer in int range is its decimal digits (#1419: the common case of a string built from numbers).
+        if (d >= int.MinValue && d <= int.MaxValue && d == (int)d)
+        {
+            return ((int)d).ToString(CultureInfo.InvariantCulture);
         }
 
         if (d < 0)
@@ -313,7 +325,11 @@ internal static class Operations
     public static object Get(object target, object key)
     {
         JsObject? start;
-        if (target is JsObject o)
+        if (target is JsArray array && key is "length")
+        {
+            return Num(array.Items.Count);
+        }
+        else if (target is JsObject o)
         {
             start = o;
         }
@@ -384,7 +400,16 @@ internal static class Operations
             throw TypeError($"Cannot set properties of {ToString(target)} (setting '{ToDisplay(key)}')");
         }
 
-        return Set(target, ToPropertyKey(key), value, strict);
+        var propertyKey = ToPropertyKey(key);
+
+        // A new property by a computed key (o[k] = v): the object is used as a hash map, so it goes to dictionary mode
+        // instead of making a shape per key (#1419).
+        if (target is JsObject { Shape.Cacheable: true } map && propertyKey is string name && map.GetOwn(name) is null)
+        {
+            map.ToDictionary();
+        }
+
+        return Set(target, propertyKey, value, strict);
     }
 
     public static object Set(object target, object key, object value, bool strict)
@@ -558,16 +583,48 @@ internal static class Operations
 
     // ----- Operators -----
 
+    private static readonly object?[] SmallIntegers = new object?[32768];
+
+    /// <summary>
+    /// A number as a value (#1419): the integers 0 to 32767 (not -0) share one box each, made on first use, so loop counters,
+    /// indices and lengths allocate nothing; any other number is boxed.
+    /// </summary>
+    public static object Num(double d)
+    {
+        var i = (int)d;
+        if ((uint)i < (uint)SmallIntegers.Length && i == d && (i != 0 || !double.IsNegative(d)))
+        {
+            return SmallIntegers[i] ??= d;
+        }
+
+        return d;
+    }
+
+    public static readonly object True = true;
+    public static readonly object False = false;
+
     public static object Add(object left, object right)
     {
         if (left is double a && right is double b)
         {
-            return a + b;
+            return Num(a + b);
         }
 
-        if (left is string ls && right is string rs)
+        if (left is string ls)
         {
-            return string.Concat(ls, rs);
+            if (right is string rs)
+            {
+                return string.Concat(ls, rs);
+            }
+
+            if (right is double rd)
+            {
+                return string.Concat(ls, NumberToString(rd));
+            }
+        }
+        else if (left is double ld && right is string rs)
+        {
+            return string.Concat(NumberToString(ld), rs);
         }
 
         var lp = ToPrimitive(left);
@@ -604,21 +661,21 @@ internal static class Operations
 
         var a = (double)left;
         var b = (double)right;
-        return op switch
+        return Num(op switch
         {
             "-" => a - b,
             "*" => a * b,
             "/" => a / b,
             "%" => Modulo(a, b),
             "**" => Power(a, b),
-            "&" => (double)(ToInt32(a) & ToInt32(b)),
-            "|" => (double)(ToInt32(a) | ToInt32(b)),
-            "^" => (double)(ToInt32(a) ^ ToInt32(b)),
-            "<<" => (double)(ToInt32(a) << (int)(ToUint32(b) & 31)),
-            ">>" => (double)(ToInt32(a) >> (int)(ToUint32(b) & 31)),
-            ">>>" => (double)(ToUint32(a) >> (int)(ToUint32(b) & 31)),
+            "&" => ToInt32(a) & ToInt32(b),
+            "|" => ToInt32(a) | ToInt32(b),
+            "^" => ToInt32(a) ^ ToInt32(b),
+            "<<" => ToInt32(a) << (int)(ToUint32(b) & 31),
+            ">>" => ToInt32(a) >> (int)(ToUint32(b) & 31),
+            ">>>" => ToUint32(a) >> (int)(ToUint32(b) & 31),
             _ => throw new InvalidOperationException(op),
-        };
+        });
     }
 
     public static double Modulo(double a, double b) => a % b;
@@ -820,7 +877,7 @@ internal static class Operations
 
     /// <summary>The <c>++</c> and <c>--</c> step on a numeric (ToNumeric of the old value): Number or BigInt.</summary>
     public static object Increment(object numeric, double delta) =>
-        numeric is BigInteger n ? n + new BigInteger(delta) : (double)numeric + delta;
+        numeric is BigInteger n ? n + new BigInteger(delta) : Num((double)numeric + delta);
 
     // ----- BigInt -----
 

@@ -65,6 +65,8 @@ internal sealed partial class Compiler
 
     private E GetAccess(AccessKind kind, E obj, E key) => kind switch
     {
+        AccessKind.Plain when key is ConstantExpression { Value: string name } && !JsObject.IsIndex(name) =>
+            E.Call(E.Constant(new PropertyCache(name)), CacheGet, obj),
         AccessKind.Plain => E.Call(Op(nameof(Operations.GetIndexed)), obj, key),
         AccessKind.Private => E.Call(Cr(nameof(ClassRuntime.PrivateGet)), obj, key),
         _ => E.Call(Cr(nameof(ClassRuntime.SuperGet)), CalleeRef(), obj, key),
@@ -72,6 +74,8 @@ internal sealed partial class Compiler
 
     private E SetAccess(AccessKind kind, E obj, E key, E value) => kind switch
     {
+        AccessKind.Plain when key is ConstantExpression { Value: string name } && !JsObject.IsIndex(name) =>
+            E.Call(E.Constant(new PropertyCache(name)), CacheSet, obj, value, E.Constant(_fn.Strict)),
         AccessKind.Plain => E.Call(Op(nameof(Operations.SetIndexed)), obj, key, value, E.Constant(_fn.Strict)),
         AccessKind.Private => E.Call(Cr(nameof(ClassRuntime.PrivateSet)), obj, key, value),
         _ => E.Call(Cr(nameof(ClassRuntime.SuperSet)), CalleeRef(), obj, key, value, E.Constant(_fn.Strict)),

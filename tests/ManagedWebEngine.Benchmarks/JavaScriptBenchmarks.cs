@@ -56,6 +56,47 @@ public class JavaScriptBenchmarks
             function* values(n) { for (let i = 0; i < n; i++) yield i; }
             keep(function () { var sum = 0; for (const v of values(100000)) { sum += v; } return sum; });
             """,
+        // A property site that sees four shapes (#1419): polymorphic inline caches.
+        ["polymorphic site"] = """
+            var shapes = [];
+            for (var i = 0; i < 100; i++) {
+              var r = i % 4;
+              shapes.push(r === 0 ? { v: i } : r === 1 ? { a: 0, v: i } : r === 2 ? { a: 0, b: 0, v: i } : { a: 0, b: 0, c: 0, v: i });
+            }
+            keep(function () {
+              var sum = 0;
+              for (var round = 0; round < 100; round++) { for (var j = 0; j < shapes.length; j++) { sum += shapes[j].v; } }
+              return sum;
+            });
+            """,
+        // A property site that sees twenty shapes (#1419): megamorphic, the lookup without a cache. The shapes come from named
+        // adds (a computed key would put the objects in dictionary mode): one subset of a to e per shape, then v.
+        ["megamorphic site"] = """
+            function make(n, v) {
+              var o = {};
+              if (n & 1) { o.a = 0; } if (n & 2) { o.b = 0; } if (n & 4) { o.c = 0; } if (n & 8) { o.d = 0; } if (n & 16) { o.e = 0; }
+              o.v = v;
+              return o;
+            }
+            var many = [];
+            for (var i = 0; i < 100; i++) { many.push(make(i % 20, i)); }
+            keep(function () {
+              var sum = 0;
+              for (var round = 0; round < 100; round++) { for (var j = 0; j < many.length; j++) { sum += many[j].v; } }
+              return sum;
+            });
+            """,
+        // Object creation in a loop (#1419): every object of one literal shares its shapes.
+        ["object creation"] = """
+            keep(function () {
+              var last;
+              for (var i = 0; i < 10000; i++) { last = { x: i, y: i + 1, z: i + 2 }; }
+              return last.x + last.y + last.z;
+            });
+            """,
+        // String building by += and by join (#1419).
+        ["string +="] = "keep(function () { var s = ''; for (var i = 0; i < 20000; i++) { s += 'item ' + i + ', '; } return s.length; });",
+        ["string join"] = "keep(function () { var parts = []; for (var i = 0; i < 20000; i++) { parts.push('item ' + i); } return parts.join(', ').length; });",
     };
 
     private IScriptRealm _jint = null!;
@@ -65,7 +106,8 @@ public class JavaScriptBenchmarks
     private RunnerHost _jintHost = null!;
     private RunnerHost _ownHost = null!;
 
-    [Params("fib(20)", "property loop", "array sum", "string concat", "10000 awaits", "regex tokenizer", "generator 100000")]
+    [Params("fib(20)", "property loop", "array sum", "string concat", "10000 awaits", "regex tokenizer", "generator 100000", "polymorphic site",
+        "megamorphic site", "object creation", "string +=", "string join")]
     public string Workload { get; set; } = string.Empty;
 
     [GlobalSetup]

@@ -112,7 +112,17 @@ internal sealed partial class Compiler
     private static readonly FieldInfo SlotsField = typeof(Env).GetField(nameof(Env.Slots))!;
     private static readonly FieldInfo ParentField = typeof(Env).GetField(nameof(Env.Parent))!;
 
-    private static E Box(E value) => value.Type == typeof(object) ? value : E.Convert(value, typeof(object));
+    private static readonly MethodInfo CacheGet = typeof(PropertyCache).GetMethod(nameof(PropertyCache.Get))!;
+    private static readonly MethodInfo CacheSet = typeof(PropertyCache).GetMethod(nameof(PropertyCache.Set))!;
+    private static readonly MethodInfo CacheCall = typeof(PropertyCache).GetMethod(nameof(PropertyCache.Call))!;
+
+    private static readonly E TrueValue = E.Field(null, typeof(Operations).GetField(nameof(Operations.True))!);
+    private static readonly E FalseValue = E.Field(null, typeof(Operations).GetField(nameof(Operations.False))!);
+
+    /// <summary>A CLR value as a JS value: booleans as the two shared boxes, so comparisons allocate nothing (#1419).</summary>
+    private static E Box(E value) => value.Type == typeof(object) ? value
+        : value.Type == typeof(bool) ? E.Condition(value, TrueValue, FalseValue, typeof(object))
+        : E.Convert(value, typeof(object));
 
     // ----- Entry points -----
 
@@ -390,10 +400,28 @@ internal sealed partial class Compiler
 
         if (Resolve(name) is { } local)
         {
-            return local.Lexical ? E.Call(Rt(nameof(Runtime.CheckInitialized)), local.Slot, E.Constant(name)) : local.Slot;
+            return E.Call(Rt(nameof(Runtime.Flat)), local.Lexical ? E.Call(Rt(nameof(Runtime.CheckInitialized)), local.Slot, E.Constant(name)) : local.Slot);
         }
 
         return E.Call(Rt(nameof(Runtime.GetGlobal)), E.Constant(name));
+    }
+
+    /// <summary>
+    /// <c>name += right</c> as a statement on a local, non-constant variable (#1419): the old value is read without flattening
+    /// and the result may be a <see cref="JsRope"/>, so a loop of appends is linear. Null when the statement is no such append.
+    /// </summary>
+    private E? AppendStatement(JsExpression expression)
+    {
+        if (_completion is not null || expression is not AssignmentExpression { Operator: "+=", Left: Identifier id } assignment
+            || NeedsDynamic(id.Name) || Resolve(id.Name) is not { Const: false } local)
+        {
+            return null;
+        }
+
+        var old = E.Variable(typeof(object), "old");
+        var read = local.Lexical ? E.Call(Rt(nameof(Runtime.CheckInitialized)), local.Slot, E.Constant(id.Name)) : local.Slot;
+        return E.Block(typeof(void), [old], E.Assign(old, read),
+            WriteName(id.Name, E.Call(Rt(nameof(Runtime.Append)), old, Expr(assignment.Right))));
     }
 
     private E Assign(CompileScope scope, string name, E value) =>
@@ -505,7 +533,7 @@ internal sealed partial class Compiler
         switch (statement)
         {
             case ExpressionStatement expression:
-                return E.Block(typeof(void), Completion(Expr(expression.Expression)));
+                return AppendStatement(expression.Expression) ?? E.Block(typeof(void), Completion(Expr(expression.Expression)));
             case BlockStatement block:
                 return Block(block.Body, block.Scope, labels);
             case EmptyStatement or DebuggerStatement:
@@ -933,6 +961,8 @@ internal sealed partial class Compiler
                 return Logical(logical.Operator, Expr(logical.Left), () => Expr(logical.Right));
             case BinaryExpression { Operator: "in", Left: PrivateIdentifier privateName } privateIn:
                 return E.Call(Cr(nameof(ClassRuntime.PrivateIn)), PrivateRef(privateName), Expr(privateIn.Right));
+            case BinaryExpression { Operator: "+" or "-" or "*" or "/" or "%" } arithmetic:
+                return Arithmetic(arithmetic);
             case BinaryExpression binary:
                 return Binary(binary.Operator, Expr(binary.Left), Expr(binary.Right));
             case UnaryExpression unary:
@@ -1042,7 +1072,7 @@ internal sealed partial class Compiler
     private E GetMember(E target, MemberExpression member) => member.Property is PrivateIdentifier name
         ? E.Call(Cr(nameof(ClassRuntime.PrivateGet)), target, PrivateRef(name))
         : !member.Computed && member.Property is Identifier id
-            ? E.Call(Op(nameof(Operations.Get)), target, E.Constant(id.Name))
+            ? E.Call(E.Constant(new PropertyCache(id.Name)), CacheGet, target)
             : E.Call(Op(nameof(Operations.GetIndexed)), target, Key(member));
 
     private E Call(CallExpression call)
@@ -1070,7 +1100,9 @@ internal sealed partial class Compiler
                         E.Constant(Describe(member))));
             }
 
-            return E.Call(Op(nameof(Operations.CallMember)), Expr(member.Object), Key(member), Arguments(call.Arguments), E.Constant(Describe(member)));
+            return !member.Computed && member.Property is Identifier method
+                ? E.Call(E.Constant(new PropertyCache(method.Name)), CacheCall, Expr(member.Object), Arguments(call.Arguments), E.Constant(Describe(member)))
+                : E.Call(Op(nameof(Operations.CallMember)), Expr(member.Object), Key(member), Arguments(call.Arguments), E.Constant(Describe(member)));
         }
 
         if (call.Callee is Identifier { Name: "eval" })
@@ -1166,6 +1198,57 @@ internal sealed partial class Compiler
         return E.Block(typeof(object), [temp], E.Assign(temp, left), E.Condition(test, temp, right(), typeof(object)));
     }
 
+    /// <summary>
+    /// A tree of <c>+ - * / %</c> (#1419): each operand is tested for a number once, the operations on two numbers run on
+    /// unboxed doubles and only the tree's result is boxed (<see cref="Operations.Num"/>); any other operand takes the
+    /// operator's full semantics at its node, in the same order of evaluation.
+    /// </summary>
+    private E Arithmetic(BinaryExpression tree)
+    {
+        var variables = new List<ParameterExpression>();
+        var body = new List<E>();
+        var (fast, number, value, leaf) = ArithmeticNode(tree, variables, body);
+        body.Add(leaf ? value : E.Condition(fast, E.Call(Op(nameof(Operations.Num)), number), value, typeof(object)));
+        return E.Block(typeof(object), variables, body);
+    }
+
+    private (ParameterExpression Fast, ParameterExpression Number, ParameterExpression Value, bool Leaf) ArithmeticNode(
+        JsExpression node, List<ParameterExpression> variables, List<E> body)
+    {
+        while (node is ParenthesizedExpression p)
+        {
+            node = p.Expression;
+        }
+
+        var fast = E.Variable(typeof(bool), "isNumber");
+        var number = E.Variable(typeof(double), "number");
+        var value = E.Variable(typeof(object), "value");
+        variables.AddRange([fast, number, value]);
+        if (node is BinaryExpression { Operator: "+" or "-" or "*" or "/" or "%" } binary)
+        {
+            var left = ArithmeticNode(binary.Left, variables, body);
+            var right = ArithmeticNode(binary.Right, variables, body);
+            E Boxed((ParameterExpression Fast, ParameterExpression Number, ParameterExpression Value, bool Leaf) n) =>
+                n.Leaf ? n.Value : E.Condition(n.Fast, E.Call(Op(nameof(Operations.Num)), n.Number), n.Value, typeof(object));
+            E onNumbers = binary.Operator switch
+            {
+                "+" => E.Add(left.Number, right.Number),
+                "-" => E.Subtract(left.Number, right.Number),
+                "*" => E.Multiply(left.Number, right.Number),
+                "/" => E.Divide(left.Number, right.Number),
+                _ => E.Modulo(left.Number, right.Number),
+            };
+            body.Add(E.Assign(fast, E.AndAlso(left.Fast, right.Fast)));
+            body.Add(E.IfThenElse(fast, E.Assign(number, onNumbers), E.Assign(value, Binary(binary.Operator, Boxed(left), Boxed(right)))));
+            return (fast, number, value, false);
+        }
+
+        body.Add(E.Assign(value, Expr(node)));
+        body.Add(E.Assign(fast, E.TypeIs(value, typeof(double))));
+        body.Add(E.IfThen(fast, E.Assign(number, E.Unbox(value, typeof(double)))));
+        return (fast, number, value, true);
+    }
+
     private static E Binary(string op, E left, E right) => op switch
     {
         "+" => E.Call(Op(nameof(Operations.Add)), left, right),
@@ -1239,12 +1322,14 @@ internal sealed partial class Compiler
                     var obj = E.Variable(typeof(object), "target");
                     var key = E.Variable(typeof(object), "key");
                     var (objValue, keyValue, kind) = Access(member);
+                    // A constant key stays a constant: the read and the write get inline caches (#1419).
+                    var keyRef = keyValue is ConstantExpression ? keyValue : key;
                     return E.Block(typeof(object), [obj, key, old, updated],
                         E.Assign(obj, objValue),
                         E.Assign(key, keyValue),
-                        E.Assign(old, GetAccess(kind, obj, key)),
+                        E.Assign(old, GetAccess(kind, obj, keyRef)),
                         E.Assign(updated, compute(old)),
-                        SetAccess(kind, obj, key, updated),
+                        SetAccess(kind, obj, keyRef, updated),
                         result(old, updated));
                 }
 
@@ -1268,7 +1353,7 @@ internal sealed partial class Compiler
         var key = E.Variable(typeof(object), "key");
         var (objValue, keyValue, kind) = Access(member);
         return E.Block(typeof(object), [obj, key], E.Assign(obj, objValue), E.Assign(key, keyValue),
-            SetAccess(kind, obj, key, value(obj)));
+            SetAccess(kind, obj, keyValue is ConstantExpression ? keyValue : key, value(obj)));
     }
 
     private E Assignment(AssignmentExpression assignment)
