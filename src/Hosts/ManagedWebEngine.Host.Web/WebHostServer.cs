@@ -22,6 +22,9 @@ namespace ManagedWebEngine.Host.Web;
 /// </summary>
 internal sealed class WebHostServer : IAsyncDisposable
 {
+    /// <summary>The largest upload of chosen or dropped files (#1424).</summary>
+    private const long MaxUploadBytes = 2L * 1024 * 1024 * 1024;
+
     private static readonly Dictionary<string, string> ClientFiles = new()
     {
         ["/"] = "index.html",
@@ -219,7 +222,15 @@ internal sealed class WebHostServer : IAsyncDisposable
                 return;
             }
 
-            var form = await context.Request.ReadFormAsync(context.RequestAborted).ConfigureAwait(false);
+            // Uploads up to 2 GB (#1424: a dropped video), about what the engine can hold of a file in memory; Kestrel's default
+            // of 30 MB and the form's 128 MB would refuse them.
+            if (context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } bodySize)
+            {
+                bodySize.MaxRequestBodySize = MaxUploadBytes;
+            }
+
+            var form = await context.Request.ReadFormAsync(
+                new Microsoft.AspNetCore.Http.Features.FormOptions { MultipartBodyLengthLimit = MaxUploadBytes }, context.RequestAborted).ConfigureAwait(false);
             var token = path["/upload/".Length..];
             foreach (var tab in _tabs.Values)
             {
