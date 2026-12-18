@@ -47,6 +47,12 @@ internal static class Operations
     /// <summary>ToNumeric: a Number (<see cref="double"/>) or a BigInt (<see cref="BigInteger"/>).</summary>
     public static object ToNumeric(object value)
     {
+        // A number is its own ToNumeric: no new box (#1419).
+        if (value is double)
+        {
+            return value;
+        }
+
         var primitive = ToPrimitive(value, "number");
         return primitive is BigInteger ? primitive : ToNumber(primitive);
     }
