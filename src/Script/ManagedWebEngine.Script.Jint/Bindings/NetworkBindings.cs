@@ -17,7 +17,7 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 /// <see cref="IScriptHost.Fetch"/>, opening a WebSocket through <see cref="IScriptHost.OpenWebSocket"/>, URL parsing with the engine's own <see cref="Url"/>, and text encoding. Bytes cross
 /// between the two sides as binary strings (one character per byte).
 /// </summary>
-internal sealed class NetworkBindings
+internal sealed partial class NetworkBindings
 {
     /// <summary>The script URL of the network interfaces' JavaScript; never a page position.</summary>
     public const string SourceUrl = "managedwebengine:network-bindings";
@@ -70,6 +70,7 @@ internal sealed class NetworkBindings
         native.Set("setFormValue", Function("setFormValue", SetFormValue));
         native.Set("formAssociatedEntries", Function("formAssociatedEntries", FormAssociatedEntries));
         native.Set("decoder", Function("decoder", Decoder));
+        DefineDataTransferNatives(native);
         var install = engine.Evaluate(Prepared);
         engine.Call(install, native, streams);
     }
@@ -1806,28 +1807,113 @@ internal sealed class NetworkBindings
               enumerable: true, configurable: true,
             });
           }
-          // DataTransfer as far as files go (#1273): items.add(file) and files, for scripts that assign files to an input.
+          // DataTransfer, DataTransferItemList and DataTransferItem (HTML 6.11.3; #1273, #1423): script objects over the engine's
+          // data transfer (native.dt*), the same object for the same data transfer and item; files keep their File object.
+          const transfers = new WeakMap();
+          const transferItems = new WeakMap();
+          const transferFiles = new WeakMap();
+          function fileOfItem(item, [name, type, lastModified, bin]) {
+            let file = transferFiles.get(item);
+            if (!file) { file = new File([binToBytes(bin)], name, { type, lastModified }); transferFiles.set(item, file); }
+            return file;
+          }
+          function transferItem(item, handle) {
+            let object = transferItems.get(item);
+            if (!object) { object = Object.create(DataTransferItem.prototype); state.set(object, { item, handle }); transferItems.set(item, object); }
+            return object;
+          }
+          function initTransfer(transfer, handle) {
+            const list = Object.create(DataTransferItemList.prototype);
+            const items = new Proxy(list, {
+              get(target, key) {
+                if (typeof key === 'string' && /^(0|[1-9][0-9]*)$/.test(key)) {
+                  const all = native.dtItems(handle);
+                  return Number(key) < all.length ? transferItem(all[Number(key)], handle) : undefined;
+                }
+                return Reflect.get(target, key, target);
+              },
+              has(target, key) {
+                if (typeof key === 'string' && /^(0|[1-9][0-9]*)$/.test(key)) return Number(key) < native.dtItems(handle).length;
+                return Reflect.has(target, key);
+              },
+            });
+            state.set(list, { handle });
+            state.set(items, { handle });
+            state.set(transfer, { handle, items, dropEffect: 'none', effectAllowed: 'uninitialized' });
+            transfers.set(handle, transfer);
+          }
           class DataTransferItemList {
             constructor() { throw new TypeError('Illegal constructor'); }
-            get length() { return S(this).files.length; }
+            get length() { return native.dtItems(S(this).handle).length; }
             add(data, type = undefined) {
-              if (!(data instanceof File)) throw new TypeError("Failed to execute 'add' on 'DataTransferItemList': only files are supported.");
-              S(this).files.push(data);
-              return null;
+              const handle = S(this).handle;
+              if (data instanceof File) {
+                const item = native.dtAddFile(handle, data.name, data.type, data.lastModified, bytesToBin(blobBytes.get(data)));
+                if (item === null) return null;
+                transferFiles.set(item, data);
+                return transferItem(item, handle);
+              }
+              if (arguments.length < 2) throw new TypeError("Failed to execute 'add' on 'DataTransferItemList': parameter 1 is not of type 'File'.");
+              const item = native.dtAddString(handle, String(data), String(type));
+              if (item === false) {
+                throw new DOMException(`Failed to execute 'add' on 'DataTransferItemList': An item already exists for type '${String(type).toLowerCase()}'.`, 'NotSupportedError');
+              }
+              return item === null ? null : transferItem(item, handle);
             }
-            clear() { S(this).files.length = 0; }
+            remove(index) {
+              const handle = S(this).handle;
+              if (!native.dtWritable(handle)) throw new DOMException("Failed to execute 'remove' on 'DataTransferItemList': The list is not writable.", 'InvalidStateError');
+              native.dtRemove(handle, Number(index) >>> 0);
+            }
+            clear() { native.dtClear(S(this).handle); }
+            [Symbol.iterator]() {
+              const handle = S(this).handle;
+              return native.dtItems(handle).map((item) => transferItem(item, handle))[Symbol.iterator]();
+            }
+          }
+          class DataTransferItem {
+            constructor() { throw new TypeError('Illegal constructor'); }
+            get kind() { const s = S(this); return native.dtItems(s.handle).includes(s.item) ? native.dtItem(s.item, s.handle)[0] : ''; }
+            get type() { const s = S(this); return native.dtItems(s.handle).includes(s.item) ? native.dtItem(s.item, s.handle)[1] : ''; }
+            getAsString(callback) {
+              const s = S(this);
+              const [kind, , data] = native.dtItem(s.item, s.handle);
+              if (typeof callback !== 'function' || kind !== 'string' || data === null) return;
+              g.setTimeout(() => callback(data), 0);
+            }
+            getAsFile() {
+              const s = S(this);
+              const [kind, , entry] = native.dtItem(s.item, s.handle);
+              return kind === 'file' && entry !== null ? fileOfItem(s.item, entry) : null;
+            }
           }
           class DataTransfer {
-            constructor() {
-              const files = [];
-              const items = Object.create(DataTransferItemList.prototype);
-              state.set(items, { files });
-              state.set(this, { files, items });
+            constructor() { initTransfer(this, native.dtNew()); }
+            get dropEffect() { return S(this).dropEffect; }
+            set dropEffect(value) { value = String(value); if (['none', 'copy', 'link', 'move'].includes(value)) S(this).dropEffect = value; }
+            get effectAllowed() { return S(this).effectAllowed; }
+            set effectAllowed(value) {
+              value = String(value);
+              if (['none', 'copy', 'copyLink', 'copyMove', 'link', 'linkMove', 'move', 'all', 'uninitialized'].includes(value)) S(this).effectAllowed = value;
             }
             get items() { return S(this).items; }
-            get files() { return fileList(S(this).files.slice()); }
-            get types() { return S(this).files.length ? ['Files'] : []; }
+            get types() { return Object.freeze(native.dtTypes(S(this).handle)); }
+            get files() { return fileList(native.dtFiles(S(this).handle).map(([item, entry]) => fileOfItem(item, entry))); }
+            getData(format) {
+              if (arguments.length < 1) throw new TypeError("Failed to execute 'getData' on 'DataTransfer': 1 argument required, but only 0 present.");
+              return native.dtGetData(S(this).handle, String(format));
+            }
+            setData(format, data) {
+              if (arguments.length < 2) throw new TypeError(`Failed to execute 'setData' on 'DataTransfer': 2 arguments required, but only ${arguments.length} present.`);
+              native.dtSetData(S(this).handle, String(format), String(data));
+            }
+            clearData(format = undefined) { native.dtClearData(S(this).handle, format === undefined ? null : String(format)); }
+            setDragImage(image, x, y) { }
           }
+          native.dtRegister((handle) => {
+            if (!transfers.has(handle)) initTransfer(Object.create(DataTransfer.prototype), handle);
+            return transfers.get(handle);
+          }, (value) => (value instanceof DataTransfer && state.has(value) ? S(value).handle : null));
           Object.defineProperty(File.prototype, 'webkitRelativePath', { get() { return S(this).relativePath || ''; }, enumerable: true, configurable: true });
 
           // FileReader (File API 6): reads a Blob in memory, the events in later tasks as the specification orders them.
@@ -1917,7 +2003,7 @@ internal sealed class NetworkBindings
 
           for (const [C, name] of [[EventSource, 'EventSource'], [TextEncoder, 'TextEncoder'], [TextDecoder, 'TextDecoder'], [Blob, 'Blob'], [File, 'File'],
             [URLSearchParams, 'URLSearchParams'], [URL, 'URL'], [FormData, 'FormData'], [Headers, 'Headers'], [Request, 'Request'],
-            [Response, 'Response'], [ProgressEvent, 'ProgressEvent'], [FileList, 'FileList'], [FileReader, 'FileReader'], [DataTransfer, 'DataTransfer'], [DataTransferItemList, 'DataTransferItemList'], [XMLHttpRequestEventTarget, 'XMLHttpRequestEventTarget'],
+            [Response, 'Response'], [ProgressEvent, 'ProgressEvent'], [FileList, 'FileList'], [FileReader, 'FileReader'], [DataTransfer, 'DataTransfer'], [DataTransferItemList, 'DataTransferItemList'], [DataTransferItem, 'DataTransferItem'], [XMLHttpRequestEventTarget, 'XMLHttpRequestEventTarget'],
             [XMLHttpRequestUpload, 'XMLHttpRequestUpload'], [XMLHttpRequest, 'XMLHttpRequest'], [MessageEvent, 'MessageEvent'],
             [CloseEvent, 'CloseEvent'], [WebSocket, 'WebSocket'], [TextEncoderStream, 'TextEncoderStream'], [TextDecoderStream, 'TextDecoderStream']]) {
             tag(C, name);

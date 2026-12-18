@@ -184,10 +184,41 @@ public sealed record KeyInput(PageId Page, KeyAction Action, string Key, string 
 public sealed record TextInput(PageId Page, string Text) : HostMessage(Page);
 
 /// <summary>
-/// The user pasted (Ctrl+V): Text is the text on the host's clipboard (the engine owns no clipboard). The engine inserts it
-/// into the focused text field and ignores it otherwise.
+/// The user pasted (Ctrl+V): Text is the text on the host's clipboard (the engine owns no clipboard), Html its HTML (#1423;
+/// empty when the clipboard holds none, the fragment only, without CF_HTML's header) and Files the files on it (images as
+/// image/png). The engine fires a cancelable <c>paste</c> event whose clipboardData holds them; unless a listener cancels it,
+/// a text field takes Text, an editing host the sanitized Html (Text without Html, and in a plaintext-only host).
 /// </summary>
-public sealed record PasteText(PageId Page, string Text) : HostMessage(Page);
+public sealed record PasteText(PageId Page, string Text, string Html = "", ClipboardFile[]? Files = null) : HostMessage(Page)
+{
+    public bool Equals(PasteText? other) =>
+        other is not null && base.Equals(other) && Text == other.Text && Html == other.Html && WebAuthnCredentialDescriptor.Same(Files, other.Files);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Text, Html, Files?.Length);
+}
+
+/// <summary>A file on the clipboard (#1423): its name, MIME type (an image as "image/png") and bytes.</summary>
+public readonly record struct ClipboardFile(string Name, string Type, byte[] Data)
+{
+    public bool Equals(ClipboardFile other) => Name == other.Name && Type == other.Type && WebAuthnCredentialDescriptor.Same(Data, other.Data);
+
+    public override int GetHashCode() => HashCode.Combine(Name, Type, Data?.Length);
+}
+
+/// <summary>
+/// The host's answer to <see cref="ClipboardReadRequested"/> with the same RequestId (#1423): Allowed false when the person
+/// refused (the page's promise rejects NotAllowedError); otherwise the clipboard's Text, Html (the fragment only) and Files.
+/// An unknown RequestId is ignored.
+/// </summary>
+public sealed record ClipboardReadAnswered(PageId Page, long RequestId, bool Allowed, string Text = "", string Html = "",
+    ClipboardFile[]? Files = null) : HostMessage(Page)
+{
+    public bool Equals(ClipboardReadAnswered? other) =>
+        other is not null && base.Equals(other) && RequestId == other.RequestId && Allowed == other.Allowed && Text == other.Text
+        && Html == other.Html && WebAuthnCredentialDescriptor.Same(Files, other.Files);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Allowed, Text, Html, Files?.Length);
+}
 
 /// <summary>
 /// An IME composition in progress (#1384): Text is the whole composition text as the IME shows it now (empty when the
@@ -818,10 +849,21 @@ public readonly record struct RemoteProperty(string Name, RemoteValue Value, boo
 public readonly record struct RemoteException(string Text, string Url, int Line, int Column, RemoteValue? Exception);
 
 /// <summary>
-/// The user copied the selection (Ctrl+C); the host puts Text on the system clipboard (the engine owns no clipboard). Text is
-/// the selected text as rendered: white space collapsed, block boundaries and forced line breaks as line feeds.
+/// The user copied or cut the selection (Ctrl+C, Ctrl+X), or a page wrote with <c>navigator.clipboard</c>; the host puts Text
+/// and Html on the system clipboard (the engine owns no clipboard), replacing what was there. Text is the selected text as
+/// rendered: white space collapsed, block boundaries and forced line breaks as line feeds. Html (#1423) is the selection as
+/// an HTML fragment (empty for a text field's selection); the host writes it in its platform's HTML format (CF_HTML on
+/// Windows, text/html on Linux). A copy or cut listener that canceled the event decides both with clipboardData.setData.
 /// </summary>
-public sealed record CopyToClipboard(PageId Page, string Text) : EngineMessage(Page);
+public sealed record CopyToClipboard(PageId Page, string Text, string Html = "") : EngineMessage(Page);
+
+/// <summary>
+/// A page called <c>navigator.clipboard.readText()</c> or <c>read()</c> with user activation (#1423): the host asks the person
+/// whether Origin (the calling document's serialized origin) may read the clipboard, every time (no stored permission), and
+/// answers with <see cref="ClipboardReadAnswered"/> and the same RequestId; the page's promise waits. A host that does not
+/// ask answers Allowed false.
+/// </summary>
+public sealed record ClipboardReadRequested(PageId Page, long RequestId, string Origin) : EngineMessage(Page);
 
 /// <summary>
 /// The caret of the focused text field (#1384), for the IME's candidate window: X and Y its top left corner in device px of
@@ -1073,7 +1115,15 @@ public sealed record RemoteFrameKey(PageId Page, int Frame, KeyAction Action, st
     long TimestampMs) : EngineMessage(Page);
 
 /// <summary>A <see cref="TextInput"/> (Paste false) or <see cref="PasteText"/> (Paste true) while the remote frame has the focus.</summary>
-public sealed record RemoteFrameText(PageId Page, int Frame, string Text, bool Paste) : EngineMessage(Page);
+public sealed record RemoteFrameText(PageId Page, int Frame, string Text, bool Paste, string Html = "", ClipboardFile[]? Files = null)
+    : EngineMessage(Page)
+{
+    public bool Equals(RemoteFrameText? other) =>
+        other is not null && base.Equals(other) && Frame == other.Frame && Text == other.Text && Paste == other.Paste && Html == other.Html
+        && WebAuthnCredentialDescriptor.Same(Files, other.Files);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Frame, Text, Paste, Html, Files?.Length);
+}
 
 /// <summary>
 /// A <see cref="CompositionUpdate"/>, <see cref="CompositionCommit"/> or <see cref="CompositionCancel"/> while the remote frame

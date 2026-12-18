@@ -78,6 +78,7 @@ internal sealed class MainWindow : Window
     private WebView? _testView;
     private readonly ScriptDialog _scriptDialog = new();
     private readonly AuthDialog _authDialog = new();
+    private readonly ClipboardDialog _clipboardDialog = new();
     private readonly SecurityKeyDialog _securityKeyDialog = new();
     private readonly PasskeyList _passkeys;
 
@@ -246,7 +247,7 @@ internal sealed class MainWindow : Window
         var layers = new Grid();
         // The passkey list (#1427) lies under the field of the page, over the page but below the dialogs.
         _passkeys = new PasskeyList(_view);
-        layers.Children.AddRange([content, _passkeys, _scriptDialog, _authDialog, _securityKeyDialog]);
+        layers.Children.AddRange([content, _passkeys, _scriptDialog, _authDialog, _clipboardDialog, _securityKeyDialog]);
         Content = layers;
 
         // The tab and the split view's test side are pages of one engine, so they share its cookies.
@@ -274,6 +275,8 @@ internal sealed class MainWindow : Window
         _view.WindowCloseRequested += (_, _) => Close();
         _view.JavaScriptDialogRequested += (_, e) => _scriptDialog.Show(e);
         _view.AuthenticationRequested += (_, e) => _authDialog.Show(e);
+        // navigator.clipboard.read (#1423): the person is asked every time.
+        _view.Core.ClipboardReadRequested += (_, e) => _clipboardDialog.Show(e);
         _view.AuthenticatorPromptRequested += (_, e) => _securityKeyDialog.Show(e);
         _view.ConsoleMessageReceived += (_, e) => DemoLog.Console(new ConsoleMessage(_view.Page, e.Level, e.Text, e.Source, e.Line));
         _view.DownloadRequested += (_, e) => _ = SaveDownloadAsync(e.Download);
@@ -657,6 +660,8 @@ internal sealed class MainWindow : Window
     internal ScriptDialog ScriptDialog => _scriptDialog;
 
     internal AuthDialog AuthDialog => _authDialog;
+
+    internal ClipboardDialog ClipboardDialog => _clipboardDialog;
 
     internal SecurityKeyDialog SecurityKeyDialog => _securityKeyDialog;
 

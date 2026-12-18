@@ -42,15 +42,6 @@ internal sealed partial class Page
         Insert(text, "insertText");
     }
 
-    /// <summary>Pasted text from the host's clipboard: like typed text (beforeinput's inputType is insertFromPaste).</summary>
-    public void Paste(string text)
-    {
-        if (!ToFocusedRemoteFrame(new PasteText(_id, text)))
-        {
-            Insert(text, "insertFromPaste");
-        }
-    }
-
     private void Insert(string text, string inputType)
     {
         if (FocusedTextControl is { } field)
@@ -108,23 +99,22 @@ internal sealed partial class Page
                 return true;
 
             case "c" or "C" when control:
-                if (TextFields.SelectedText(field) is { Length: > 0 } copied)
-                {
-                    Publish(new CopyToClipboard(_id, copied));
-                }
-
+                // The copy event (#1423) at the field; the selected text unless a listener canceled it.
+                CopyOrCut(field, isCut: false,
+                    () => TextFields.SelectedText(field) is { Length: > 0 } copied ? (copied, string.Empty) : null, null);
                 return true;
 
             case "x" or "X" when control:
-                if (TextFields.SelectedText(field) is { Length: > 0 } cut && TextFields.IsMutable(field))
-                {
-                    Publish(new CopyToClipboard(_id, cut));
-                    if (TextFields.DeleteBackward(field, word: false) && UserChanged(field))
+                // The cut event (#1423); a canceled one deletes nothing. A read-only field cuts nothing.
+                CopyOrCut(field, isCut: true,
+                    () => TextFields.SelectedText(field) is { Length: > 0 } cut && TextFields.IsMutable(field) ? (cut, string.Empty) : null,
+                    () =>
                     {
-                        Edited(field, "deleteByCut", null);
-                    }
-                }
-
+                        if (TextFields.DeleteBackward(field, word: false) && UserChanged(field))
+                        {
+                            Edited(field, "deleteByCut", null);
+                        }
+                    });
                 return true;
 
             case "v" or "V" when control:
