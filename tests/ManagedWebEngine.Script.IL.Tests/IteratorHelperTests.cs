@@ -123,11 +123,13 @@ public sealed class IteratorHelperTests
             console.log(words('de', 'Grüße aus Österreich, 3.14 km!'));
             console.log(words('ja', '日本語のテキストです。'));
             console.log(words('en', 'I ❤️ 👍🏽 and 👨‍👩‍👧 🇦🇹🇩🇪'));
+            console.log(words('de', 'Sil\u00ADben\u200Btren\u00ADnung'));
             """);
         Assert.Equal("""
             Grüße*| |aus*| |Österreich*|,| |3.14*| |km*|!
             日本語*|の*|テキスト*|です*|。
             I*| |❤️| |👍🏽| |and*| |👨‍👩‍👧| |🇦🇹|🇩🇪
+            Sil­ben*|​|tren­nung*
             """, output);
     }
 
@@ -144,6 +146,8 @@ public sealed class IteratorHelperTests
             console.log(hit.segment, hit.index, hit.isWordLike, segments.containing(99), JSON.stringify(new Intl.Segmenter('de-AT').resolvedOptions()));
             var units = Intl.supportedValuesOf('unit');
             console.log(units.includes('kilometer'), units.join() === units.slice().sort().join(), Intl.supportedValuesOf('timeZone').includes('UTC'));
+            console.log(Intl.supportedValuesOf('calendar').join(), Intl.supportedValuesOf('collation').length,
+              Intl.supportedValuesOf('calendar').every(c => new Intl.DateTimeFormat('en', { calendar: c }).resolvedOptions().calendar === c));
             try { Intl.supportedValuesOf('colour'); } catch (e) { console.log(e.name); }
             """);
         Assert.Equal("""
@@ -151,6 +155,7 @@ public sealed class IteratorHelperTests
             [Hello there. ][It is 3.5 m tall, e.g. here! ][Really?]
             Welt 6 true undefined {"locale":"de-AT","granularity":"grapheme"}
             true true true
+            gregory,iso8601 0 true
             RangeError
             """, output);
     }

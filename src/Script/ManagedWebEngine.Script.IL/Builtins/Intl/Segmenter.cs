@@ -116,12 +116,12 @@ internal static class Segmentation
     private enum Word
     {
         Other, Newline, ALetter, HebrewLetter, Numeric, Katakana, Hiragana, Ideographic, ExtendNumLet, MidLetter, MidNum, MidNumLet,
-        SingleQuote, DoubleQuote, WSegSpace, RegionalIndicator,
+        SingleQuote, DoubleQuote, WSegSpace, RegionalIndicator, Ignored,
     }
 
     private enum Sentence
     {
-        Other, Sep, Sp, Lower, Upper, OLetter, Numeric, ATerm, STerm, Close, SContinue,
+        Other, Sep, Sp, Lower, Upper, OLetter, Numeric, ATerm, STerm, Close, SContinue, Ignored,
     }
 
     /// <summary>The boundaries of <paramref name="text"/>: 0, every break in between and the length (0 alone for "").</summary>
@@ -139,37 +139,55 @@ internal static class Segmentation
             return clusters;
         }
 
-        var count = clusters.Count - 1;
+        // WB4 and SB5: a cluster that starts with Extend, Format or ZWJ (after a control, e.g. a soft hyphen) belongs to the
+        // cluster before it, except after a newline (WB3a, SB4); the rules then run over the remaining clusters.
         var breaks = new List<int> { 0 };
+        var starts = new List<int>();
         if (granularity == "word")
         {
-            var types = new Word[count];
-            for (var c = 0; c < count; c++)
+            var types = new List<Word>();
+            for (var c = 0; c < clusters.Count - 1; c++)
             {
-                types[c] = WordClass(text, clusters[c]);
+                var type = WordClass(text, clusters[c]);
+                if (type == Word.Ignored && types.Count > 0 && types[^1] != Word.Newline)
+                {
+                    continue;
+                }
+
+                starts.Add(clusters[c]);
+                types.Add(type);
             }
 
-            for (var c = 1; c < count; c++)
+            var array = types.ToArray();
+            for (var c = 1; c < array.Length; c++)
             {
-                if (WordBreakBetween(types, c))
+                if (WordBreakBetween(array, c))
                 {
-                    breaks.Add(clusters[c]);
+                    breaks.Add(starts[c]);
                 }
             }
         }
         else
         {
-            var types = new Sentence[count];
-            for (var c = 0; c < count; c++)
+            var types = new List<Sentence>();
+            for (var c = 0; c < clusters.Count - 1; c++)
             {
-                types[c] = SentenceClass(text, clusters[c]);
+                var type = SentenceClass(text, clusters[c]);
+                if (type == Sentence.Ignored && types.Count > 0 && types[^1] != Sentence.Sep)
+                {
+                    continue;
+                }
+
+                starts.Add(clusters[c]);
+                types.Add(type);
             }
 
-            for (var c = 1; c < count; c++)
+            var array = types.ToArray();
+            for (var c = 1; c < array.Length; c++)
             {
-                if (SentenceBreakBetween(types, c))
+                if (SentenceBreakBetween(array, c))
                 {
-                    breaks.Add(clusters[c]);
+                    breaks.Add(starts[c]);
                 }
             }
         }
@@ -318,6 +336,8 @@ internal static class Segmentation
             UnicodeCategory.DecimalDigitNumber => Word.Numeric,
             UnicodeCategory.ConnectorPunctuation => Word.ExtendNumLet,
             UnicodeCategory.SpaceSeparator when cp is not (0xA0 or 0x2007 or 0x202F) => Word.WSegSpace,
+            UnicodeCategory.Format or UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark
+                when cp != 0x200B => Word.Ignored,
             _ => Word.Other,
         };
     }
@@ -427,6 +447,8 @@ internal static class Segmentation
             UnicodeCategory.UppercaseLetter or UnicodeCategory.TitlecaseLetter => Sentence.Upper,
             UnicodeCategory.OtherLetter or UnicodeCategory.ModifierLetter or UnicodeCategory.LetterNumber => Sentence.OLetter,
             UnicodeCategory.DecimalDigitNumber => Sentence.Numeric,
+            UnicodeCategory.Format or UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark
+                when cp != 0x200B => Sentence.Ignored,
             UnicodeCategory.OpenPunctuation or UnicodeCategory.ClosePunctuation or UnicodeCategory.InitialQuotePunctuation
                 or UnicodeCategory.FinalQuotePunctuation => Sentence.Close,
             _ => Sentence.Other,

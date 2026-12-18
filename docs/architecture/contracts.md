@@ -3375,7 +3375,9 @@ inherits from Iterator.prototype as is and wraps any other in %WrapForValidItera
 words and sentences apply the UAX #29 rules to those clusters (so WB4/SB5 and the emoji and regional indicator rules hold),
 with the break classes from the Unicode categories and short code point lists; without ICU's dictionary, a run of Han, of
 Hiragana or of Katakana is one word. `isWordLike` is true when a segment holds a letter, digit, kana or ideograph (ICU's
-rule status). Most test262 tests of `built-ins/Iterator` build their iterators with generator functions, which the compiler
+rule status); a cluster that starts with Extend, Format or ZWJ (a soft hyphen after a letter) joins the one before it, as
+WB4 and SB5 say. `Intl.supportedValuesOf` names only what the own constructors accept: the calendars gregory and iso8601,
+no collation, the numbering system latn. Most test262 tests of `built-ins/Iterator` build their iterators with generator functions, which the compiler
 does not have yet: they fail with "A generator function is not supported yet".
 
 The acceptance criterion of #1418, at least 90 % of `built-ins/Iterator` pass, is measured without the tests that need

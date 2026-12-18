@@ -145,9 +145,9 @@ internal sealed partial class Realm
             var key = Operations.ToString(A(a, 0));
             IEnumerable<string> values = key switch
             {
-                "calendar" => ["buddhist", "chinese", "coptic", "dangi", "ethioaa", "ethiopic", "gregory", "hebrew", "indian", "islamic-civil",
-                    "islamic-tbla", "islamic-umalqura", "iso8601", "japanese", "persian", "roc"],
-                "collation" => ["compat", "emoji", "eor", "phonebk", "pinyin", "searchjl", "stroke", "trad", "unihan", "zhuyin"],
+                // Only what the own constructors accept: DateTimeFormat takes the ca values gregory and iso8601, the Collator no co value.
+                "calendar" => ["gregory", "iso8601"],
+                "collation" => [],
                 "currency" => SupportedCurrencies.Value,
                 "numberingSystem" => ["latn"],
                 "timeZone" => SupportedTimeZones.Value,
