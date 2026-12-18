@@ -3524,7 +3524,9 @@ The allocations left in the loops are the boxes of numbers above 32767 (the runn
 and slots stays with the tiering ticket. test262 `--engine il` (test/language and test/built-ins) before and after on the
 same machine: 39706 and 39710 of 40437 passed, no test that passed before fails; the four new passes are tests that hit the
 runner's time limit before (three generated property-escape tests, which build their strings with `+=`, and
-`decodeURI/S15.1.3.1_A2.5_T1`).
+`decodeURI/S15.1.3.1_A2.5_T1`). After the review (weak transitions with at most 256 per shape, weak cache entries, stale entries that no longer
+count toward the 4) the benchmark numbers stayed within the spread of the table, and test262 `built-ins/Object` and
+`language/expressions` (14 545 tests) again have no test that passed before the ticket and fails now.
 
 **Promise and async functions (#1411).** `Builtins/PromiseBuiltins.cs`: `Promise` complete as ECMAScript 2025 has it
 (the constructor, then/catch/finally with SpeciesConstructor, thenables through NewPromiseResolveThenableJob,
