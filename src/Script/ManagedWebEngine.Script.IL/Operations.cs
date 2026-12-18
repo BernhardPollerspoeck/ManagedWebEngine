@@ -135,6 +135,12 @@ internal static class Operations
             return d > 0 ? "Infinity" : "-Infinity";
         }
 
+        // An integer in int range is its decimal digits (#1419: the common case of a string built from numbers).
+        if (d >= int.MinValue && d <= int.MaxValue && d == (int)d)
+        {
+            return ((int)d).ToString(CultureInfo.InvariantCulture);
+        }
+
         if (d < 0)
         {
             return "-" + NumberToString(-d);
@@ -595,9 +601,21 @@ internal static class Operations
             return Num(a + b);
         }
 
-        if (left is string ls && right is string rs)
+        if (left is string ls)
         {
-            return string.Concat(ls, rs);
+            if (right is string rs)
+            {
+                return string.Concat(ls, rs);
+            }
+
+            if (right is double rd)
+            {
+                return string.Concat(ls, NumberToString(rd));
+            }
+        }
+        else if (left is double ld && right is string rs)
+        {
+            return string.Concat(NumberToString(ld), rs);
         }
 
         var lp = ToPrimitive(left);
