@@ -7,7 +7,7 @@
   const canvas = $('page'), context = canvas.getContext('2d'), input = $('input');
   const mainView = $('main-view'), testView = $('test-view'), testCanvas = $('test-page'), testContext = testCanvas.getContext('2d');
   const zoomSteps = [25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500];
-  const state = { zoom: 100, preset: 'window', lastFrame: null, pendingBinary: null, loading: false, errors: 0, timings: new Map(), navigation: 0, sentViewport: '', split: false, sentTestViewport: '', inputSide: 'main', maskSite: null };
+  const state = { zoom: 100, preset: 'window', lastFrame: null, pendingBinary: null, loading: false, errors: 0, timings: new Map(), navigation: 0, sentViewport: '', split: false, sentTestViewport: '', inputSide: 'main', maskSite: null, dropEffect: 0 };
 
   const socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
   socket.binaryType = 'blob';
@@ -75,6 +75,7 @@
       case 'load': setLoading(message.state !== 'complete'); break;
       case 'title': $('title').textContent = message.title; document.title = (message.title ? message.title + ' – ' : '') + 'Testbrowser'; break;
       case 'cursor': (message.side === 'test' ? testCanvas : canvas).style.cursor = message.cursor; break;
+      case 'dropeffect': state.dropEffect = message.effect; break;
       case 'mask-active': showMask(message.site); break;
       case 'mask-ended': if (state.maskSite === message.site) showMask(null); break;
       case 'copy': copyText(message.text); break;
@@ -378,6 +379,36 @@
     target.addEventListener('contextmenu', e => e.preventDefault());
     target.addEventListener('wheel', e => { e.preventDefault(); send({ type: 'wheel', side, ...point(target, e), dx: e.deltaX, dy: e.deltaY, mode: e.deltaMode, modifiers: modifiers(e) }); }, { passive: false });
     target.addEventListener('focus', () => { state.inputSide = side; input.focus({ preventScroll: true }); });
+    // Files dragged from the computer onto the page (#1424): names and types while it moves, the bytes with the drop. The
+    // browser needs the effect at once, so it shows the one the engine answered last.
+    const effects = { none: 0, copy: 1, move: 2, link: 4, copyMove: 3, copyLink: 5, linkMove: 6, all: 7, uninitialized: 7 };
+    const names = ['none', 'copy', 'move', 'copyMove', 'link', 'copyLink', 'linkMove', 'all'];
+    // Read at once: the event's dataTransfer is empty once its listeners have returned.
+    const drag = (action, e) => ({
+      type: 'drag', side, action, ...point(target, e), allowed: effects[e.dataTransfer.effectAllowed] ?? 7, modifiers: modifiers(e),
+      text: action === 'drop' ? e.dataTransfer.getData('text/plain') : '', files: [],
+    });
+    const shownFiles = e => [...e.dataTransfer.items].filter(item => item.kind === 'file').map(item => ({ name: '', mime: item.type }));
+    const over = action => e => {
+      e.preventDefault();
+      const effect = names[state.dropEffect || 0];
+      e.dataTransfer.dropEffect = effect === 'none' ? 'none' : effect.startsWith('copy') ? 'copy' : effect.startsWith('move') ? 'move' : 'link';
+      send({ ...drag(action, e), files: shownFiles(e) });
+    };
+    target.addEventListener('dragenter', over('enter'));
+    target.addEventListener('dragover', over('over'));
+    target.addEventListener('dragleave', e => { state.dropEffect = 0; send(drag('leave', e)); });
+    target.addEventListener('drop', async e => {
+      e.preventDefault();
+      const message = drag('drop', e);
+      const files = await Promise.all([...e.dataTransfer.files].map(async file => {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        let binary = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        return { name: file.name, mime: file.type, data: btoa(binary) };
+      }));
+      send({ ...message, files });
+    });
   }
   attachInput(canvas, 'main');
   attachInput(testCanvas, 'test');

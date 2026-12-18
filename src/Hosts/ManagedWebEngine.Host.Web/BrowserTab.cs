@@ -575,6 +575,23 @@ internal sealed class BrowserTab
                     (MouseButtons)((int)Number(command, "buttons") & 31), ModifiersOf(command), time), cancellationToken).ConfigureAwait(false);
                 break;
 
+            // A drag from the person's computer onto the page (#1424): the files' names and types while it moves, their bytes
+            // (base64) with the drop.
+            case "drag" when IsCreated() && target is { } dragPage:
+                var dragFiles = command["files"] is JsonArray list
+                    ? list.OfType<JsonObject>().Select(file => new ClipboardFile(Text(file, "name") ?? string.Empty, Text(file, "mime") ?? string.Empty,
+                        Text(file, "data") is { Length: > 0 } data ? Convert.FromBase64String(data) : [])).ToArray()
+                    : [];
+                await _engine.SendAsync(new ExternalDrag(dragPage, Text(command, "action") switch
+                    {
+                        "enter" => ExternalDragAction.Enter,
+                        "leave" => ExternalDragAction.Leave,
+                        "drop" => ExternalDragAction.Drop,
+                        _ => ExternalDragAction.Over,
+                    }, (float)Number(command, "x"), (float)Number(command, "y"), (DragEffects)((int)Number(command, "allowed") & 7), ModifiersOf(command),
+                    Text(command, "text") ?? string.Empty, dragFiles.Length > 0 ? dragFiles : null), cancellationToken).ConfigureAwait(false);
+                break;
+
             case "wheel" when IsCreated() && target is { } wheelPage:
                 await _engine.SendAsync(new WheelInput(wheelPage, (float)Number(command, "x"), (float)Number(command, "y"),
                     (float)Number(command, "dx"), (float)Number(command, "dy"), (WheelDeltaMode)Math.Clamp((int)Number(command, "mode"), 0, 2),
@@ -1161,6 +1178,10 @@ internal sealed class BrowserTab
                 case CursorChanged cursor:
                     await SendAsync(new JsonObject { ["type"] = "cursor", ["cursor"] = CssCursor(cursor.Cursor) }, cancellationToken)
                         .ConfigureAwait(false);
+                    break;
+
+                case DropEffectChanged drop:
+                    await SendAsync(new JsonObject { ["type"] = "dropeffect", ["effect"] = (int)drop.Effect }, cancellationToken).ConfigureAwait(false);
                     break;
 
                 case LinkClicked clicked:

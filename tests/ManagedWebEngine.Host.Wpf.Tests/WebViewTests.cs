@@ -376,6 +376,31 @@ public sealed class WebViewTests
         int level = 0, string value = "") =>
         new(id, parent, index, role, name, string.Empty, value, states, level, 10, 20 + index * 30, 80, 20);
 
+    [Fact]
+    public Task A_file_dropped_from_the_operating_system_reaches_the_engine_with_name_and_content_and_the_answered_effect_comes_back() => Run(async (view, engine) =>
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"drop-{Guid.NewGuid():N}.txt");
+        File.WriteAllText(path, "dropped");
+        try
+        {
+            var all = DragEffects.Copy | DragEffects.Move;
+            Assert.Equal(DragEffects.None, view.DragFromSystem(ExternalDragAction.Enter, 10, 20, [path], all, null));
+            var enter = Assert.IsType<ExternalDrag>(engine.Sent[^1]);
+            Assert.Equal((Path.GetFileName(path), 0), (enter.Files![0].Name, enter.Files[0].Data.Length));
+
+            engine.Deliver(new DropEffectChanged(Page, DragEffects.Copy));
+            await Sta.Until(() => view.Core.DropEffect == DragEffects.Copy);
+            Assert.Equal(DragEffects.Copy, view.DragFromSystem(ExternalDragAction.Drop, 10, 20, [path], all, null));
+            var drop = Assert.IsType<ExternalDrag>(engine.Sent[^1]);
+            Assert.Equal((ExternalDragAction.Drop, all, Path.GetFileName(path), "dropped"),
+                (drop.Action, drop.Allowed, drop.Files![0].Name, System.Text.Encoding.UTF8.GetString(drop.Files[0].Data)));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    });
+
     private static Navigate LastNavigate(ScriptedEngineConnection engine) => engine.Sent.OfType<Navigate>().Last();
 
     /// <summary>

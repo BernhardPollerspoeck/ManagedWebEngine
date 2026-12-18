@@ -123,6 +123,12 @@ public sealed class WebView : FrameworkElement
         Core.ScrollChanged += (_, _) => _scrollBar.Value = Core.Scrollbar.Value;
         Core.FrameReceived += (_, _) => _surface.ShowFrame(Core.Frame!);
         Core.CursorChanged += (_, _) => _surface.Cursor = PageSurface.CursorOf(Core.Cursor);
+        // Files and text dragged from the operating system onto the page (#1424).
+        _surface.AllowDrop = true;
+        _surface.DragEnter += (_, e) => OnSystemDrag(ExternalDragAction.Enter, e);
+        _surface.DragOver += (_, e) => OnSystemDrag(ExternalDragAction.Over, e);
+        _surface.DragLeave += (_, e) => OnSystemDrag(ExternalDragAction.Leave, e);
+        _surface.Drop += (_, e) => OnSystemDrag(ExternalDragAction.Drop, e);
         Core.CopyRequested += (_, e) => CopyToClipboard(e.Text, e.Html);
         Core.ClipboardReader = () => Task.FromResult(ReadClipboard());
         Core.PasteRequested += (_, _) => PasteFromClipboard();
@@ -478,6 +484,26 @@ public sealed class WebView : FrameworkElement
     /// The engine owns no clipboard: the copied selection goes on the system clipboard, as text and, when there is some, as
     /// CF_HTML (#1423).
     /// </summary>
+
+    // A drag from the operating system: its files and text go to the page, the effect the page answered last goes back.
+    private void OnSystemDrag(ExternalDragAction action, DragEventArgs e)
+    {
+        var paths = e.Data.GetDataPresent(DataFormats.FileDrop) && e.Data.GetData(DataFormats.FileDrop) is string[] files ? files : [];
+        var text = e.Data.GetDataPresent(DataFormats.UnicodeText) ? e.Data.GetData(DataFormats.UnicodeText) as string : null;
+        var point = e.GetPosition(_surface);
+        var modifiers = (e.KeyStates.HasFlag(DragDropKeyStates.ShiftKey) ? Modifiers.Shift : Modifiers.None)
+            | (e.KeyStates.HasFlag(DragDropKeyStates.ControlKey) ? Modifiers.Control : Modifiers.None)
+            | (e.KeyStates.HasFlag(DragDropKeyStates.AltKey) ? Modifiers.Alt : Modifiers.None);
+        e.Effects = (DragDropEffects)DragFromSystem(action, point.X, point.Y, paths, (DragEffects)(e.AllowedEffects & DragDropEffects.All & ~DragDropEffects.Scroll),
+            text, modifiers);
+        e.Handled = true;
+    }
+
+    /// <summary>A drag from the operating system at a point of the page surface in DIPs (#1424): the effect to show.</summary>
+    internal DragEffects DragFromSystem(ExternalDragAction action, double x, double y, IReadOnlyList<string> paths, DragEffects allowed,
+        string? text, Modifiers modifiers = Modifiers.None) =>
+        Core.DragFromSystem(action, x, y, paths, allowed, text, modifiers);
+
     private void CopyToClipboard(string text, string html)
     {
         try
