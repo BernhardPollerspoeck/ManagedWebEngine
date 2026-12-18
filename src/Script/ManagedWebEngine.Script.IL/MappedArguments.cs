@@ -34,7 +34,7 @@ internal sealed class MappedArguments(JsObject prototype, Env env, int[] slots) 
         var own = base.GetOwn(key);
         if (own is not null && Mapped(key, out var index))
         {
-            own.Value = env.Slots[slots[index]];
+            own.Value = Runtime.Flat(env.Slots[slots[index]]);
         }
 
         return own;

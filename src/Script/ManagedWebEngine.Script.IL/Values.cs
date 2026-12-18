@@ -968,3 +968,49 @@ internal sealed class JsThrow(object value) : Exception("Uncaught JavaScript exc
 
 /// <summary>A hit limit (time, statements): no script <c>catch</c> or <c>finally</c> can stop it from unwinding.</summary>
 internal sealed class ScriptLimitException(string message) : Exception(message);
+
+/// <summary>
+/// A string that concatenates lazily (#1419): the result of <c>s += x</c> on a local variable holds a builder that later
+/// appends extend in place while this rope is its newest one, and is flattened to a <see cref="string"/> on first read. A rope
+/// lives only in a variable's slot: every read of a variable flattens (<see cref="Runtime.Flat"/>), so no other code
+/// (operators, built-ins, the host) ever sees one.
+/// </summary>
+internal sealed class JsRope
+{
+    /// <summary>Shorter results stay plain strings.</summary>
+    public const int MinLength = 256;
+
+    private readonly System.Text.StringBuilder _builder;
+    private readonly int _length;
+    private string? _flat;
+
+    public JsRope(string left, string right)
+    {
+        _builder = new System.Text.StringBuilder(left, Math.Max(MinLength * 2, (left.Length + right.Length) * 2));
+        _builder.Append(right);
+        _length = _builder.Length;
+    }
+
+    private JsRope(System.Text.StringBuilder builder)
+    {
+        _builder = builder;
+        _length = builder.Length;
+    }
+
+    public int Length => _length;
+
+    /// <summary>This rope followed by <paramref name="right"/>: the builder grows in place unless a later rope already extended it.</summary>
+    public JsRope Append(string right)
+    {
+        if (_builder.Length == _length)
+        {
+            _builder.Append(right);
+            return new JsRope(_builder);
+        }
+
+        return new JsRope(ToString(), right);
+    }
+
+    /// <summary>The flat string, made once.</summary>
+    public override string ToString() => _flat ??= _builder.ToString(0, _length);
+}

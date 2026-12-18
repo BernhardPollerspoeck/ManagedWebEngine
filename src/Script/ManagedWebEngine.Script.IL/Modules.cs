@@ -203,7 +203,7 @@ internal sealed class ModuleRecord(Realm realm, string url)
         }
 
         var module = binding.Module;
-        return Runtime.CheckInitialized(module.Env.Slots[module.Scope.Names[binding.BindingName].Index], name);
+        return Runtime.Flat(Runtime.CheckInitialized(module.Env.Slots[module.Scope.Names[binding.BindingName].Index], name));
     }
 }
 
