@@ -220,6 +220,8 @@ internal sealed class ModuleNamespace : JsObject
         _exports = exports;
         _set = new HashSet<string>(exports, StringComparer.Ordinal);
         Extensible = false;
+        // An exotic object: Operations' fast paths hand over to the internal methods below, as at a proxy.
+        IsProxy = true;
         SymbolProperties[JsSymbol.ToStringTag] = new PropertySlot("Module", PropertyFlags.None);
     }
 

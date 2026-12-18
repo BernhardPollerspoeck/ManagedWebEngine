@@ -289,7 +289,22 @@ internal sealed partial class Realm : IScriptRealm
             return new ScriptError(ScriptErrorKind.Runtime, message.Length > 0 ? $"{name}: {message}" : name, null, url, 0, 0) { Name = name };
         }
 
-        return new ScriptError(ScriptErrorKind.Runtime, "Uncaught " + SafeString(value), null, url, 0, 0);
+        // A thrown object of another kind (test262's Test262Error): its constructor's name is the error's name.
+        var constructorName = value is JsObject thrown && SafeGet(thrown, "constructor") is JsObject constructor
+            && SafeGet(constructor, "name") is string { Length: > 0 } ctorName ? ctorName : null;
+        return new ScriptError(ScriptErrorKind.Runtime, "Uncaught " + SafeString(value), null, url, 0, 0) { Name = constructorName };
+    }
+
+    private static object? SafeGet(JsObject o, string key)
+    {
+        try
+        {
+            return Operations.Get(o, key);
+        }
+        catch (JsThrow)
+        {
+            return null;
+        }
     }
 
     private static string SafeString(object value)

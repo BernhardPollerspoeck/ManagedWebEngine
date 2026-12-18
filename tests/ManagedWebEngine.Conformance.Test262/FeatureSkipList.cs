@@ -40,10 +40,12 @@ internal static class FeatureSkipList
     /// The own engine's list (Script.IL, #1391): what no runner of the contract can give, as for Jint, and the language
     /// and library the walking skeleton does not have yet; later tickets of the epic take entries off (#1406: Symbol, the
     /// well-known symbols the language core uses, destructuring, spread, rest, for-of and Object.groupBy; #1411: Promise and
-    /// async functions; #1413: the keyed collections, ArrayBuffer, typed arrays, DataView and BigInt; #1415: Proxy and Reflect).
+    /// async functions; #1413: the keyed collections, ArrayBuffer, typed arrays, DataView and BigInt; #1415: Proxy and Reflect;
+    /// #1416: modules with dynamic import, import.meta, top-level await and JSON modules through import attributes).
     /// </summary>
     public static IReadOnlyDictionary<string, string> OwnEngine { get; } = new Dictionary<string, string>(
-        Features.Where(feature => !feature.Value.StartsWith("Jint", StringComparison.Ordinal))
+        Features.Where(feature => !feature.Value.StartsWith("Jint", StringComparison.Ordinal)
+                && feature.Key is not ("import-attributes" or "json-modules"))
             .Concat(new[]
             {
                 "generators", "async-iteration", "Symbol.asyncIterator", "Symbol.species", "Symbol.unscopables",
@@ -52,7 +54,7 @@ internal static class FeatureSkipList
                 "tail-call-optimization",
                 "regexp-dotall", "regexp-lookbehind", "regexp-named-groups", "regexp-unicode-property-escapes", "regexp-match-indices",
                 "regexp-modifiers", "regexp-duplicate-named-groups", "regexp-v-flag", "RegExp.escape", "String.prototype.matchAll",
-                "json-superset", "json-parse-with-source", "Temporal", "dynamic-import", "import.meta", "top-level-await",
+                "json-superset", "json-parse-with-source", "Temporal",
                 "iterator-helpers", "Math.sumPrecise", "uint8array-base64", "Array.fromAsync",
                 "explicit-resource-management", "decorators", "iterator-sequencing",
                 "Error.isError", "upsert", "canonical-tz", "legacy-regexp", "error-stack-accessor", "Atomics.waitAsync",

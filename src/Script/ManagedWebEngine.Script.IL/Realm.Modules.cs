@@ -167,9 +167,10 @@ internal sealed partial class Realm
             {
                 var local = NameOf(specifier.Local);
                 var exported = NameOf(specifier.Exported);
-                if (module.Imports.FirstOrDefault(i => i.LocalName == local) is { ImportName: { } importName } import)
+                if (module.Imports.FirstOrDefault(i => i.LocalName == local) is { } import)
                 {
-                    module.IndirectExports.Add(new IndirectExport(exported, import.Request, importName));
+                    // export { ns } of import * as ns re-exports the namespace itself, as export * as ns would.
+                    module.IndirectExports.Add(new IndirectExport(exported, import.Request, import.ImportName));
                 }
                 else
                 {
@@ -689,11 +690,23 @@ internal sealed partial class Realm
                 }
             }
 
-            var module = LoadRequest(text, type, referrer?.Url ?? _scriptUrl ?? _options.DocumentUrl);
-            LoadGraph(module);
-            Link(module);
-            var evaluation = EvaluateGraph(module);
-            PerformPromiseThen(evaluation, _ => ResolvePromise(promise, module.GetNamespace()), error => RejectPromise(promise, error));
+            // The host's loading completes in a later job (HostLoadImportedModule), never inside the evaluation that asked.
+            var referrerUrl = referrer?.Url ?? _scriptUrl ?? _options.DocumentUrl;
+            PerformPromiseThen(PromiseResolveIntrinsic(Undefined.Value), _ =>
+            {
+                try
+                {
+                    var module = LoadRequest(text, type, referrerUrl);
+                    LoadGraph(module);
+                    Link(module);
+                    var evaluation = EvaluateGraph(module);
+                    PerformPromiseThen(evaluation, _ => ResolvePromise(promise, module.GetNamespace()), error => RejectPromise(promise, error));
+                }
+                catch (JsThrow thrown)
+                {
+                    RejectPromise(promise, thrown.Value);
+                }
+            }, _ => { });
         }
         catch (JsThrow thrown)
         {
