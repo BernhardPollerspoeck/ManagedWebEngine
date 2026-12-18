@@ -162,7 +162,7 @@ internal static partial class Runtime
             return [.. keys];
         }
 
-        for (var o = Operations.ToObject(target); o is not null; o = o.Prototype)
+        for (var o = Operations.ToObject(target); o is not null; o = o.GetPrototypeOf())
         {
             foreach (var key in o.OwnKeys())
             {
@@ -176,9 +176,9 @@ internal static partial class Runtime
         return [.. keys];
     }
 
-    /// <summary>A key deleted during the for-in loop is not visited.</summary>
+    /// <summary>A key deleted during the for-in loop is not visited (a proxy is asked only once, as EnumerateObjectProperties does).</summary>
     public static bool ForInStillHas(object target, string key) =>
-        target is not JsObject o || Operations.Find(o, key) is not null;
+        target is not JsObject o || o.IsProxy || Operations.Find(o, key) is not null;
 
     public static object CreateArray(object[] items)
     {

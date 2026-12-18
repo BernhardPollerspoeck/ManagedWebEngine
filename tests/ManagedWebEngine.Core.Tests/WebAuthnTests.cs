@@ -2,10 +2,17 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using ManagedWebEngine.Auth;
+using ManagedWebEngine.Css.AngleSharp;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Html.AngleSharp;
+using ManagedWebEngine.Layout;
+using ManagedWebEngine.Layout.Block;
+using ManagedWebEngine.Layout.Inline;
+using ManagedWebEngine.Layout.Paint;
 using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.TestDoubles;
+using ManagedWebEngine.Text.HarfBuzz;
+using ManagedWebEngine.Text.Unicode;
 
 namespace ManagedWebEngine.Core.Tests;
 
@@ -122,6 +129,66 @@ public sealed class WebAuthnTests
 
         Assert.Equal(["false false", "create NotAllowedError", "get NotAllowedError"], log);
         Assert.DoesNotContain(requests, r => r is WebAuthnRequested);
+    }
+
+    [Fact]
+    public async Task A_cross_site_iframe_with_the_allow_attribute_registers_and_signs_in_with_cross_origin_client_data_and_without_it_is_refused()
+    {
+        // #1426: https://top.example.org embeds https://login.example.com; with allow the frame registers (after a click into
+        // it, the user activation create needs there; a click outside it does not count) and signs in for its own RP ID, the
+        // client data names the top origin.
+        const string frameScript = """
+            log('policy', document.featurePolicy.allowsFeature('publickey-credentials-create'), document.featurePolicy.allowsFeature('publickey-credentials-get'));
+            const options = { publicKey: { rp: { id: 'example.com', name: 'Example' }, user, challenge: new Uint8Array([9, 9, 9]), pubKeyCredParams: es256 } };
+            log('no activation', await name(navigator.credentials.create(options)));
+            log('top rp', await name(navigator.credentials.get({ publicKey: { challenge: new Uint8Array(1), rpId: 'top.example.org' } })));
+            // A click in the embedding page, outside the frame, does not activate the cross-origin frame (as in Chrome).
+            const pressed = new Promise((resolve) => addEventListener('message', (e) => { if (e.data === 'pressed') resolve(); }));
+            console.log('click outside');
+            await pressed;
+            log('outside click', await name(navigator.credentials.create(options)));
+            const clicked = new Promise((resolve) => { document.body.onclick = () => resolve(); });
+            document.body.style.height = '100px';
+            console.log('click');
+            await clicked;
+            const cred = await navigator.credentials.create(options);
+            log('created', b64u(cred.response.clientDataJSON), b64u(cred.response.getPublicKey()));
+            const a = await navigator.credentials.get({ publicKey: { challenge: new Uint8Array([7]), rpId: 'example.com', allowCredentials: [{ type: 'public-key', id: cred.rawId }] } });
+            log('assert', b64u(a.response.authenticatorData), b64u(a.response.signature), b64u(a.response.clientDataJSON));
+            """;
+        var authenticator = new SoftwareAuthenticator();
+        var (log, requests) = await Run(frameScript, authenticator,
+            embedder: """
+                <iframe src="https://login.example.com/" allow="publickey-credentials-create; publickey-credentials-get"></iframe>
+                <div style="height:100px"></div>
+                <script>addEventListener('mousedown', () => frames[0].postMessage('pressed', '*'));</script>
+                """);
+
+        Assert.Equal(["policy true true", "no activation NotAllowedError", "top rp SecurityError", "outside click NotAllowedError"], log[..4]);
+        var created = log[4].Split(' ');
+        Assert.Equal("""{"type":"webauthn.create","challenge":"CQkJ","origin":"https://login.example.com","crossOrigin":true,"topOrigin":"https://top.example.org"}""",
+            Encoding.UTF8.GetString(FromBase64Url(created[1])));
+        var assertion = log[5].Split(' ');
+        var clientData = FromBase64Url(assertion[3]);
+        Assert.Equal("""{"type":"webauthn.get","challenge":"Bw","origin":"https://login.example.com","crossOrigin":true,"topOrigin":"https://top.example.org"}""",
+            Encoding.UTF8.GetString(clientData));
+        var data = FromBase64Url(assertion[1]);
+        Assert.Equal(SHA256.HashData("example.com"u8), data[..32]);
+        using var key = ECDsa.Create();
+        key.ImportSubjectPublicKeyInfo(FromBase64Url(created[2]), out _);
+        Assert.True(key.VerifyData((byte[])[.. data, .. SHA256.HashData(clientData)], FromBase64Url(assertion[2]), HashAlgorithmName.SHA256,
+            DSASignatureFormat.Rfc3279DerSequence));
+        // The host is asked for the frame's origin and RP ID (the Windows dialog names them).
+        Assert.All(requests.OfType<WebAuthnRequested>(), r => Assert.Equal(("https://login.example.com", "example.com"), (r.Origin, r.RpId)));
+        Assert.Equal(2, requests.OfType<WebAuthnRequested>().Count());
+
+        // Without allow: NotAllowedError for both, and the host is never asked.
+        var (plain, plainRequests) = await Run("""
+            log('create', await name(navigator.credentials.create({ publicKey: { rp: { name: 'X' }, user, challenge: new Uint8Array(1), pubKeyCredParams: es256 } })));
+            log('get', await name(navigator.credentials.get({ publicKey: { challenge: new Uint8Array(1) } })));
+            """, new SoftwareAuthenticator(), embedder: """<iframe src="https://login.example.com/"></iframe>""");
+        Assert.Equal(["create NotAllowedError", "get NotAllowedError"], plain);
+        Assert.DoesNotContain(plainRequests, r => r is WebAuthnRequested);
     }
 
     [Fact]
@@ -281,19 +348,44 @@ public sealed class WebAuthnTests
     /// <summary>
     /// Opens <paramref name="url"/> with <paramref name="script"/> in an async function and answers its WebAuthn requests with
     /// <paramref name="authenticator"/> as the web view core does, until the page logs "end" and <paramref name="until"/> holds.
-    /// <c>hold()</c> makes the authenticator wait from then on (for abort and timeout).
+    /// <c>hold()</c> makes the authenticator wait from then on (for abort and timeout). With <paramref name="embedder"/> the page
+    /// opens https://top.example.org/ with that markup, which embeds the script's page (#1426); <c>console.log('click')</c>
+    /// clicks at (10, 10), into the frame, <c>console.log('click outside')</c> at (10, 200), below it.
     /// </summary>
     private static async Task<(List<string> Log, List<EngineMessage> Requests)> Run(string script, SoftwareAuthenticator? authenticator,
-        string url = "https://login.example.com/", Func<bool>? until = null, string? permissionsPolicy = null)
+        string url = "https://login.example.com/", Func<bool>? until = null, string? permissionsPolicy = null, string? embedder = null)
     {
+        if (embedder is not null)
+        {
+            url = "https://top.example.org/";
+        }
+
         var html = "<!DOCTYPE html><script>" + Helpers + "\n(async () => { try {\n" + script
             + "\n} catch (e) { log('failed', e && e.name, e && e.message); } log('end'); })();</script>";
-        await using var connection = InProcessEngine.Start(Fakes.Services() with
+        var services = Fakes.Services() with
         {
-            Http = new OnePage(html, permissionsPolicy),
+            Http = new OnePage(html, permissionsPolicy, embedder is null ? null : "<!DOCTYPE html><body style=\"margin:0\">" + embedder),
             Html = new AngleSharpHtmlParser(),
             Script = new JintScriptEngine(),
-        });
+        };
+        if (embedder is not null)
+        {
+            // The click into the cross-site iframe (#1426) needs its box: the real style, layout and paint phase.
+            services = services with
+            {
+                CssParser = new AngleSharpCssParser(),
+                StyleEngine = parser => new AngleSharpStyleEngine(parser),
+                Fonts = new HarfBuzzFontSystem(useSystemFonts: false),
+                Shaper = pageFonts => new HarfBuzzTextShaper(pageFonts),
+                LineBreaker = new UnicodeLineBreaker(),
+                Layout = layout => new LayoutEngine(layout),
+                FormattingContexts = new FormattingContextSet(new BlockFormattingContext(), new InlineFormattingContext(),
+                    new BlockFormattingContext(), new BlockFormattingContext(), new BlockFormattingContext()),
+                PaintPhase = new PaintPhase(),
+            };
+        }
+
+        await using var connection = InProcessEngine.Start(services);
         var token = TestContext.Current.CancellationToken;
         var page = new PageId(1);
         await connection.SendAsync(new CreatePage(page, 400, 300, 1), token);
@@ -303,6 +395,8 @@ public sealed class WebAuthnTests
         var operations = new ConcurrentDictionary<long, CancellationTokenSource>();
         var waiting = new ConcurrentDictionary<long, WebAuthnRequested>();
         var ended = false;
+        var (clickDue, loaded) = (false, false);
+        int? clickY = null;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(60));
         await using var messages = connection.ReadMessagesAsync(timeout.Token).GetAsyncEnumerator(timeout.Token);
@@ -337,6 +431,15 @@ public sealed class WebAuthnTests
                     break;
                 case ConsoleMessage { Text: "end" }:
                     ended = true;
+                    break;
+                case ConsoleMessage { Text: "click" }:
+                    (clickDue, clickY) = (true, 10);
+                    break;
+                case ConsoleMessage { Text: "click outside" }:
+                    (clickDue, clickY) = (true, 200);
+                    break;
+                case LoadStateChanged { State: LoadState.Complete }:
+                    loaded = true;
                     break;
                 case ConsoleMessage { Text: "hold" }:
                     authenticator!.Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -389,6 +492,14 @@ public sealed class WebAuthnTests
 
                     break;
             }
+
+            if (clickDue && loaded)
+            {
+                // The clicks of the cross-site frame test, once the page (and so the iframe) is laid out.
+                clickDue = false;
+                await connection.SendAsync(new PointerInput(page, PointerAction.Down, 10, clickY!.Value, MouseButton.Left, MouseButtons.Left, Modifiers.None, 1), token);
+                await connection.SendAsync(new PointerInput(page, PointerAction.Up, 10, clickY.Value, MouseButton.Left, MouseButtons.None, Modifiers.None, 2), token);
+            }
         }
 
         Assert.True(ended && (until?.Invoke() ?? true), $"The page did not finish ({ended}, {authenticator?.Cancelled}, {string.Join(",", requests.Select(r => r.GetType().Name))}): " + string.Join(" | ", log));
@@ -401,10 +512,12 @@ public sealed class WebAuthnTests
         return Convert.FromBase64String(base64.PadRight(base64.Length + (4 - base64.Length % 4) % 4, '='));
     }
 
-    private sealed class OnePage(string html, string? permissionsPolicy = null) : Net.IHttpTransport
+    /// <summary>The page for every URL; with <paramref name="embedder"/>, that one for https://top.example.org.</summary>
+    private sealed class OnePage(string html, string? permissionsPolicy = null, string? embedder = null) : Net.IHttpTransport
     {
         public Task<Net.HttpResponse> SendAsync(Net.HttpRequest request, CancellationToken cancellationToken)
         {
+            var body = embedder is not null && request.Url.Host == "top.example.org" ? embedder : html;
             var headers = new Net.HeaderList();
             headers.Add("Content-Type", "text/html; charset=utf-8");
             if (permissionsPolicy is not null)
@@ -419,7 +532,7 @@ public sealed class WebAuthnTests
                 StatusText = "OK",
                 Headers = headers,
                 Protocol = Net.HttpProtocol.Http11,
-                Body = new MemoryStream(Encoding.UTF8.GetBytes(html)),
+                Body = new MemoryStream(Encoding.UTF8.GetBytes(body)),
             });
         }
     }

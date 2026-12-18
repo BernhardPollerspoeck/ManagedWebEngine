@@ -1,3 +1,4 @@
+using ManagedWebEngine.Core.Editing;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Layout;
@@ -169,6 +170,9 @@ internal sealed partial class Page
 
         _composition = null;
         composition.Field.FormState?.ClearComposition();
+        var backward = composition.Direction == SelectionDirection.Backward;
+        RecordFieldComposition(composition.Field, new FieldUndoStep.Snapshot(composition.Value,
+            backward ? composition.SelectionEnd : composition.SelectionStart, backward ? composition.SelectionStart : composition.SelectionEnd), data);
         FireComposition(composition.Field, "compositionend", data);
     }
 

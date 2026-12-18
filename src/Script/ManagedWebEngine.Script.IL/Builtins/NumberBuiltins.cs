@@ -14,8 +14,10 @@ internal sealed partial class Realm
     {
         var n = NumberPrototype;
         var ctor = Constructor("Number", 1, n,
-            (_, a) => a.Length == 0 ? 0.0 : ToNumber(a[0]),
-            (a, nt) => new JsObject(PrototypeFrom(nt, NumberPrototype)) { Internal = a.Length == 0 ? 0.0 : ToNumber(a[0]) });
+            (_, a) => a.Length == 0 ? 0.0 : NumberOf(a[0]),
+            (a, nt) => new JsObject(PrototypeFrom(nt, NumberPrototype)) { Internal = a.Length == 0 ? 0.0 : NumberOf(a[0]) });
+        // Number(value): ToNumeric, a BigInt becomes its Number value (ECMA-262 21.1.1.1).
+        static double NumberOf(object value) => ToNumeric(value) is var numeric && numeric is System.Numerics.BigInteger n ? BigIntToNumber(n) : (double)numeric;
         double ThisNumber(object t, string method) => t switch
         {
             double d => d,

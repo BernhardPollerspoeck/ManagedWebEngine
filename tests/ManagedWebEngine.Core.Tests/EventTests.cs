@@ -285,6 +285,39 @@ public sealed class EventTests
         Assert.Equal(["box clicked", "icon clicked", "overlay clicked"], console);
     }
 
+    [Fact]
+    public async Task Microtasks_run_after_each_listener_of_an_input_event_and_after_the_script_of_a_dispatchEvent()
+    {
+        // #1426: the engine calls the listeners of an input event with an empty stack, so the microtask checkpoint follows each
+        // of them (HTML "clean up after running script"), and an await on a promise a listener resolved continues at once; a
+        // dispatchEvent from a script calls them inside that script, whose rest runs before the microtasks.
+        await using var session = await Session.OpenAsync(Style + """
+            <div id="box"></div>
+            <div id="other" style="position:absolute;left:150px;top:0;width:100px;height:100px"></div>
+            <script>
+              const box = document.getElementById('box');
+              const other = document.getElementById('other');
+              box.addEventListener('click', () => { console.log('listener 1'); Promise.resolve().then(() => console.log('microtask 1')); });
+              box.addEventListener('click', () => console.log('listener 2'));
+              (async () => {
+                await new Promise((resolve) => box.addEventListener('click', resolve, { once: true }));
+                console.log('awaited the click');
+              })();
+              other.addEventListener('ping', () => { console.log('ping'); Promise.resolve().then(() => console.log('ping microtask')); });
+              other.addEventListener('click', () => { other.dispatchEvent(new Event('ping')); console.log('after dispatchEvent'); });
+            </script>
+            """);
+        await session.SyncAsync();
+
+        await session.ClickAsync(20, 30, 1000);
+        var click = (await session.SyncAsync()).OfType<ConsoleMessage>().Select(m => m.Text).ToList();
+        await session.ClickAsync(170, 30, 3000);
+        var dispatched = (await session.SyncAsync()).OfType<ConsoleMessage>().Select(m => m.Text).ToList();
+
+        Assert.Equal(["listener 1", "microtask 1", "listener 2", "awaited the click"], click);
+        Assert.Equal(["ping", "after dispatchEvent", "ping microtask"], dispatched);
+    }
+
     private sealed class Session : IAsyncDisposable
     {
         private readonly IEngineConnection _connection;

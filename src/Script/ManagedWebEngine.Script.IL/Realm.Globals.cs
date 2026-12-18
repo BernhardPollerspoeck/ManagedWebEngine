@@ -62,6 +62,13 @@ internal sealed partial class Realm
         SetUpSymbol();
         SetUpIterators();
         SetUpAggregateError();
+        SetUpPromise();
+        SetUpBigInt();
+        SetUpMapAndSet();
+        SetUpWeakCollections();
+        SetUpBinaryData();
+        SetUpProxy();
+        SetUpReflect();
         SetUpHost();
     }
 
