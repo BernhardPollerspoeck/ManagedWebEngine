@@ -7,7 +7,7 @@ namespace ManagedWebEngine.Script.IL;
 /// and <see cref="Shape.Epoch"/> has not moved), or, for a write, the transition that adds it. One entry is monomorphic,
 /// up to <see cref="MaxEntries"/> polymorphic; a site that sees more shapes is megamorphic and does the plain lookup.
 /// Objects in dictionary mode and exotic objects never hit. The compiled code is shared by the realms of an engine,
-/// so the entries are replaced as a whole, never changed in place.
+/// so the entries are replaced as a whole, never changed in place, and hold a realm's objects only weakly.
 /// </summary>
 internal sealed class PropertyCache(string key)
 {
@@ -19,35 +19,53 @@ internal sealed class PropertyCache(string key)
 
     public bool Megamorphic;
 
+    /// <summary>
+    /// A cache entry. The objects it names (the receiver's prototype, the holder) are held weakly: the compiled code and so
+    /// its caches outlive the realm (the engine shares compiled scripts across its realms), and a cache must not keep a
+    /// closed realm's objects alive. An entry whose objects were collected simply never hits again.
+    /// </summary>
     internal sealed class Entry(Shape shape, int index, JsObject? prototype, JsObject? holder, int epoch, Shape? next)
     {
         public readonly Shape Shape = shape;
         public readonly int Index = index;
 
-        /// <summary>The receiver's prototype the entry was made with (prototype hits and adds).</summary>
-        public readonly JsObject? Prototype = prototype;
+        /// <summary>The receiver's prototype the entry was made with (prototype hits and adds); null for a null prototype.</summary>
+        private readonly WeakReference<JsObject>? _prototype = prototype is null ? null : new(prototype);
 
         /// <summary>The object on the prototype chain that holds the property; null for an own property or an add.</summary>
-        public readonly JsObject? Holder = holder;
+        private readonly WeakReference<JsObject>? _holder = holder is null ? null : new(holder);
 
         public readonly int Epoch = epoch;
 
         /// <summary>For a write that adds the property: the shape after the add.</summary>
         public readonly Shape? Next = next;
+
+        /// <summary>An own property (no holder on the chain).</summary>
+        public bool IsOwn => _holder is null;
+
+        /// <summary>The receiver's prototype is the one the entry was made with.</summary>
+        public bool HasPrototype(JsObject? prototype) => prototype is null
+            ? _prototype is null
+            : _prototype is not null && _prototype.TryGetTarget(out var p) && ReferenceEquals(p, prototype);
+
+        public bool TryGetHolder(out JsObject holder)
+        {
+            holder = null!;
+            return _holder is not null && _holder.TryGetTarget(out holder!);
+        }
     }
 
     private void Add(Entry entry)
     {
-        var entries = Entries;
-        if (entries.Length >= MaxEntries)
+        // A stale entry of the same shape (an older epoch, a collected prototype) is replaced, and does not count.
+        var kept = Entries.Where(e => !ReferenceEquals(e.Shape, entry.Shape)).ToList();
+        if (kept.Count >= MaxEntries)
         {
             Megamorphic = true;
             Entries = [];
             return;
         }
 
-        // A stale entry of the same shape (an older epoch) is replaced.
-        var kept = entries.Where(e => !ReferenceEquals(e.Shape, entry.Shape)).ToList();
         kept.Add(entry);
         Entries = [.. kept];
     }
@@ -64,14 +82,14 @@ internal sealed class PropertyCache(string key)
                     continue;
                 }
 
-                if (e.Holder is null)
+                if (e.IsOwn)
                 {
                     return Read(o.SlotAt(e.Index), target);
                 }
 
-                if (ReferenceEquals(o.Prototype, e.Prototype) && e.Epoch == Volatile.Read(ref Shape.Epoch))
+                if (e.Epoch == Volatile.Read(ref Shape.Epoch) && e.HasPrototype(o.Prototype) && e.TryGetHolder(out var holder))
                 {
-                    return Read(e.Holder.SlotAt(e.Index), target);
+                    return Read(holder.SlotAt(e.Index), target);
                 }
             }
 
@@ -139,7 +157,7 @@ internal sealed class PropertyCache(string key)
                     break;
                 }
 
-                if (o.Extensible && ReferenceEquals(o.Prototype, e.Prototype) && e.Epoch == Volatile.Read(ref Shape.Epoch))
+                if (o.Extensible && e.Epoch == Volatile.Read(ref Shape.Epoch) && e.HasPrototype(o.Prototype))
                 {
                     o.AddSlot(e.Next, new PropertySlot(value, PropertyFlags.All));
                     return value;

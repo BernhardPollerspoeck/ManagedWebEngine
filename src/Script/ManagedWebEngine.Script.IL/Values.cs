@@ -191,13 +191,17 @@ internal sealed class PropertyDescriptor
 /// <summary>
 /// A hidden class (#1419): the string keys of an object's named properties in creation order, each with its index in the
 /// object's slot array. Objects that get the same keys in the same order share their shapes: adding a key follows a
-/// transition cached on the parent shape. A shape holds no attributes (they stay in the <see cref="PropertySlot"/>) and no
-/// prototype (the inline caches check it apart). Shapes are shared by every realm and thread, so transitions are locked.
+/// transition cached on the parent shape (weakly, and at most <see cref="MaxTransitions"/> per shape). A shape holds no
+/// attributes (they stay in the <see cref="PropertySlot"/>) and no prototype (the inline caches check it apart). Shapes are
+/// shared by every realm and thread, so transitions are locked.
 /// </summary>
 internal sealed class Shape
 {
     /// <summary>More named properties than this and an object goes to dictionary mode.</summary>
     public const int MaxProperties = 64;
+
+    /// <summary>More different keys added to objects of one shape than this and the next new key means dictionary mode.</summary>
+    public const int MaxTransitions = 256;
 
     /// <summary>The empty shape of ordinary objects: its descendants are cacheable by the inline caches.</summary>
     public static readonly Shape Root = new(null, null, true);
@@ -211,7 +215,7 @@ internal sealed class Shape
     /// </summary>
     public static int Epoch;
 
-    private Dictionary<string, Shape>? _transitions;
+    private Dictionary<string, WeakReference<Shape>>? _transitions;
     private string[]? _keys;
     private Dictionary<string, int>? _table;
 
@@ -284,19 +288,59 @@ internal sealed class Shape
         return table.TryGetValue(key, out var index) ? index : -1;
     }
 
-    /// <summary>The shape with one more key: the cached transition, made on first use.</summary>
-    public Shape Add(string key)
+    /// <summary>
+    /// The shape with one more key: the cached transition, made on first use, or null when this shape already has
+    /// <see cref="MaxTransitions"/> live transitions (an object used as a hash map, with ever new keys): the object then goes
+    /// to dictionary mode. Transitions are held weakly: a shape that no object and no inline cache uses any more is
+    /// collected with its realm's objects, so the shape tree stays as large as what is alive.
+    /// </summary>
+    public Shape? Add(string key)
     {
         lock (this)
         {
-            _transitions ??= new Dictionary<string, Shape>(StringComparer.Ordinal);
-            if (!_transitions.TryGetValue(key, out var next))
+            _transitions ??= new Dictionary<string, WeakReference<Shape>>(StringComparer.Ordinal);
+            if (_transitions.TryGetValue(key, out var weak) && weak.TryGetTarget(out var next))
             {
-                next = new Shape(this, key, Cacheable);
-                _transitions[key] = next;
+                return next;
+            }
+
+            if (weak is null && _transitions.Count >= MaxTransitions)
+            {
+                // Drop the transitions whose shapes were collected; still full: no new shape from here.
+                foreach (var dead in _transitions.Where(t => !t.Value.TryGetTarget(out _)).Select(t => t.Key).ToList())
+                {
+                    _transitions.Remove(dead);
+                }
+
+                if (_transitions.Count >= MaxTransitions)
+                {
+                    return null;
+                }
+            }
+
+            next = new Shape(this, key, Cacheable);
+            if (weak is null)
+            {
+                _transitions[key] = new WeakReference<Shape>(next);
+            }
+            else
+            {
+                weak.SetTarget(next);
             }
 
             return next;
+        }
+    }
+
+    /// <summary>The number of transitions this shape holds (live or not yet pruned).</summary>
+    public int TransitionCount
+    {
+        get
+        {
+            lock (this)
+            {
+                return _transitions?.Count ?? 0;
+            }
         }
     }
 
@@ -416,14 +460,19 @@ internal class JsObject
             return;
         }
 
-        if (shape.Count >= Shape.MaxProperties)
+        if (shape.Count >= Shape.MaxProperties || shape.Add(key) is not { } next)
         {
             ToDictionary();
+            if (IsPrototype)
+            {
+                Shape.Invalidate();
+            }
+
             _dictionary![key] = slot;
             return;
         }
 
-        AddSlot(shape.Add(key), slot);
+        AddSlot(next, slot);
     }
 
     /// <summary>Adds a slot for the key the transition to <paramref name="next"/> adds (the store of an inline cache's add entry).</summary>

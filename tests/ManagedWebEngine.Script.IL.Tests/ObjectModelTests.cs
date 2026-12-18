@@ -226,4 +226,85 @@ public sealed class ObjectModelTests
         _host.RunEventLoop(_realm);
         Assert.Equal("generator 317\nasync 612", string.Join("\n", _host.Lines));
     }
+
+    [Fact]
+    public void ObjectsUsedAsHashMapsKeepTheShapeTreeBounded()
+    {
+        // A parent shape of this test's own, so other tests' shapes do not count.
+        var parentKey = "hash-map-parent-" + Guid.NewGuid();
+        var objects = new List<JsObject>();
+        for (var i = 0; i < Shape.MaxTransitions + 50; i++)
+        {
+            var o = new JsObject(null);
+            o.DefineOwn(parentKey, new PropertySlot(0.0, PropertyFlags.All));
+            o.DefineOwn("k" + i, new PropertySlot((double)i, PropertyFlags.All));
+            objects.Add(o);
+        }
+
+        var parent = Shape.Root.Add(parentKey)!;
+        Assert.Equal(Shape.MaxTransitions, parent.TransitionCount);
+        Assert.All(objects.Take(Shape.MaxTransitions), o => Assert.NotNull(o.Shape));
+        Assert.All(objects.Skip(Shape.MaxTransitions), o => Assert.Null(o.Shape));
+        Assert.Equal(300.0, objects[300].GetOwn("k300")!.Value);
+
+        // Many small maps with ever new keys: the root's transitions stay bounded, dead ones are pruned.
+        var output = Run("""
+            var last;
+            for (var i = 0; i < 20000; i++) { var m = {}; m['id' + i] = i; last = m; }
+            console.log(last.id19999);
+            """);
+        Assert.Equal("19999", output);
+        Assert.True(Shape.Root.TransitionCount <= Shape.MaxTransitions, $"{Shape.Root.TransitionCount} root transitions");
+    }
+
+    [Fact]
+    public void ShapesAndCacheEntriesDoNotKeepDeadObjectsAlive()
+    {
+        var (shape, prototype, cache) = MakeShapeAndCache();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Assert.False(shape.TryGetTarget(out _));
+        Assert.False(prototype.TryGetTarget(out _));
+
+        // The entry of the collected prototype never hits again: another prototype of the same shape reads its own value.
+        var other = new JsObject(null);
+        other.DefineOwn("m", new PropertySlot("other", PropertyFlags.All));
+        Assert.Equal("other", cache.Get(new JsObject(other)));
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static (WeakReference<Shape>, WeakReference<JsObject>, PropertyCache) MakeShapeAndCache()
+    {
+        var o = new JsObject(null);
+        o.DefineOwn("dead-" + Guid.NewGuid(), new PropertySlot(0.0, PropertyFlags.All));
+        var prototype = new JsObject(null);
+        prototype.DefineOwn("m", new PropertySlot("first", PropertyFlags.All));
+        var cache = new PropertyCache("m");
+        Assert.Equal("first", cache.Get(new JsObject(prototype)));
+        Assert.Single(cache.Entries);
+        return (new WeakReference<Shape>(o.Shape!), new WeakReference<JsObject>(prototype), cache);
+    }
+
+    [Fact]
+    public void APolymorphicSiteStaysPolymorphicAfterTheEpochMoves()
+    {
+        var prototype = new JsObject(null);
+        prototype.DefineOwn("m", new PropertySlot("method", PropertyFlags.All));
+        var receivers = Enumerable.Range(0, PropertyCache.MaxEntries).Select(i =>
+        {
+            var o = new JsObject(prototype);
+            o.DefineOwn("own" + i + "-" + Guid.NewGuid(), new PropertySlot(0.0, PropertyFlags.All));
+            return o;
+        }).ToList();
+        var cache = new PropertyCache("m");
+        receivers.ForEach(o => Assert.Equal("method", cache.Get(o)));
+        Assert.Equal(PropertyCache.MaxEntries, cache.Entries.Length);
+
+        // Another prototype changes somewhere (as defining a class does): the stale entries are replaced, not counted.
+        Shape.Invalidate();
+        receivers.ForEach(o => Assert.Equal("method", cache.Get(o)));
+        Assert.False(cache.Megamorphic);
+        Assert.Equal(PropertyCache.MaxEntries, cache.Entries.Length);
+    }
 }
