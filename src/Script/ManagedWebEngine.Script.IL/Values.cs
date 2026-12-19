@@ -805,6 +805,11 @@ internal sealed class JsArray(JsObject? prototype) : JsObject(prototype)
         {
             Items.RemoveRange((int)length, Items.Count - (int)length);
         }
+        else
+        {
+            // The elements' references (the list's growth is counted by the thread's allocations as well).
+            Operations.CurrentRealm?.ChargeAllocation(8L * (length - Items.Count));
+        }
 
         while (Items.Count < length)
         {
@@ -1049,6 +1054,15 @@ internal sealed class JsRope
         return new JsRope(ToString(), right);
     }
 
-    /// <summary>The flat string, made once.</summary>
-    public override string ToString() => _flat ??= _builder.ToString(0, _length);
+    /// <summary>The flat string, made once: a long one is charged to the realm's memory budget before it is made.</summary>
+    public override string ToString()
+    {
+        if (_flat is null)
+        {
+            Operations.CurrentRealm?.ChargeAllocation(2L * _length);
+            _flat = _builder.ToString(0, _length);
+        }
+
+        return _flat;
+    }
 }
