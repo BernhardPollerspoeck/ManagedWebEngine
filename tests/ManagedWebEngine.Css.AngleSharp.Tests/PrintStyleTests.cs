@@ -123,6 +123,7 @@ public sealed class PrintStyleTests
               @top-middle { content: "unknown box" }
             }
             @page :first { @top-left { content: "First" } }
+            html { text-align: center }
             """);
 
         var first = engine.GetPageStyle(document, Print, 0, A4);
@@ -135,6 +136,9 @@ public sealed class PrintStyleTests
         Assert.Equal(Green, topLeft.Color);
         Assert.Equal(10 * 96 / 72f, topLeft.FontSize, 0.1f);
         Assert.Equal(700, topLeft.FontWeight);
+        // The box's own default alignment (Paged Media 3, §5.3), not the root's text-align.
+        Assert.Equal(TextAlign.Left, topLeft.TextAlign);
+        Assert.Equal(VerticalAlignKind.Middle, topLeft.VerticalAlign.Kind);
         var bottomRight = second.MarginBoxes[1].Style;
         Assert.Equal(4, bottomRight.Content!.Count);
         Assert.Equal(new CounterContent("page", null, ListStyleType.Decimal), bottomRight.Content[1]);
