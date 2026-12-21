@@ -166,7 +166,7 @@ public sealed class GridFormattingContext : IFormattingContext
         }
 
         var boxFragment = new BoxFragment(default, new Size(borderWidth, borderHeight), box, style, edges.Border, edges.Padding,
-            children, LayoutHelpers.ClipsOverflow(style), box.Background)
+            LayoutHelpers.InPaintOrder(box, children), LayoutHelpers.ClipsOverflow(style), box.Background)
         {
             // The grid's tracks overflow a scroll container even where no item lies in them (CSS Grid 2 §5.3), with the end
             // padding after them (without the scrollbar gutter).

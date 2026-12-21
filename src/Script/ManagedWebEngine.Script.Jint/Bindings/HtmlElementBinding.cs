@@ -38,6 +38,7 @@ internal sealed partial class DomBindings
         DefineStyleAndDataset(html);
         DefinePopover(html);
         DefineFocus(html);
+        DefineNonce(html);
         // contentEditable and isContentEditable (HTML 6.8.1, #1385).
         Accessor(html, "contentEditable", t => ContentEditable.Get(This<Element>(t)), (t, value) =>
         {
@@ -96,10 +97,18 @@ internal sealed partial class DomBindings
         // HTMLUnknownElement (no constructor): here only the result of a custom element constructor that threw in createElement.
         Interface("HTMLUnknownElement", "HTMLElement");
 
-        // The SVG element interfaces, without own members yet: Blazor's link interception checks instanceof SVGAElement (#1258).
-        DefineFocus(Interface("SVGElement", "Element"));
+        // The SVG element interfaces: Blazor's link interception checks instanceof SVGAElement (#1258); style and dataset as on
+        // HTMLElement, and createSVGRect (a zero DOMRect, SVGRect being DOMRect's legacy alias), for hCaptcha (#1448).
+        var svgElement = Interface("SVGElement", "Element");
+        DefineFocus(svgElement);
+        DefineNonce(svgElement);
+        DefineInlineStyleAndDataset(svgElement);
         Interface("SVGGraphicsElement", "SVGElement");
-        Interface("SVGSVGElement", "SVGGraphicsElement");
+        Method(Interface("SVGSVGElement", "SVGGraphicsElement"), "createSVGRect", 0, (t, _) =>
+        {
+            This<Element>(t);
+            return Rect(new Rect(0, 0, 0, 0));
+        });
         Interface("SVGAElement", "SVGGraphicsElement");
 
         // Interfaces without own members here (their members come with later tickets).
@@ -179,7 +188,11 @@ internal sealed partial class DomBindings
         Reflected(HtmlInterface("HTMLLabelElement", "HTMLElement", "label"));
         Reflected(HtmlInterface("HTMLScriptElement", "HTMLElement", "script"), ("src", Reflect.Url), ("type", Reflect.Text));
         var iframe = HtmlInterface("HTMLIFrameElement", "HTMLElement", "iframe");
-        Reflected(iframe, ("src", Reflect.Url), ("srcdoc", Reflect.Text), ("name", Reflect.Text), ("width", Reflect.Text), ("height", Reflect.Text));
+        Reflected(iframe, ("src", Reflect.Url), ("srcdoc", Reflect.Text), ("name", Reflect.Text), ("width", Reflect.Text), ("height", Reflect.Text),
+            ("allow", Reflect.Text), ("scrolling", Reflect.Text));
+        // frameBorder reflects the frameborder content attribute (HTML 16.3.1, obsolete but still in browsers, #1448).
+        Accessor(iframe, "frameBorder", t => This<Element>(t).GetAttribute("frameborder") ?? string.Empty,
+            (t, value) => This<Element>(t).SetAttribute("frameborder", TypeConverter.ToString(value)));
         // The frame's window (#1324): the restricted WindowProxy for a cross-origin frame, full access for a same-origin one (#1325).
         Accessor(iframe, "contentWindow", t => WindowObject(Host.ContentWindow(This<Element>(t))));
         // The frame's document (#1325): only while it is of the same origin as this document, null otherwise.
@@ -671,6 +684,11 @@ internal sealed partial class DomBindings
             return JsValue.Undefined;
         });
     }
+
+    // nonce of HTMLOrSVGElement (HTML 3.2.6.6, #1447): the element's cryptographic nonce, not the content attribute, which nonce
+    // hiding empties.
+    private void DefineNonce(ObjectInstance prototype) =>
+        Accessor(prototype, "nonce", t => This<Element>(t).Nonce, (t, value) => This<Element>(t).Nonce = TypeConverter.ToString(value));
 
     /// <summary>The rules for parsing integers (HTML 2.3.4.1): leading whitespace, a sign, digits; null without digits.</summary>
     private static int? ParseHtmlInteger(string? value)

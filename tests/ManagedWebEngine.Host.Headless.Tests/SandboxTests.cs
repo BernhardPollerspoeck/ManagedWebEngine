@@ -62,6 +62,60 @@ public sealed class SandboxTests : IDisposable
     }
 
     [Fact]
+    public async Task Landlock_keeps_the_renderer_from_reading_home_and_writing_anywhere()
+    {
+        if (!SeccompFilter.IsSupported)
+        {
+            Assert.Skip("The renderer sandbox exists on Linux (x86-64, arm64) only.");
+        }
+
+        if (Landlock.Abi < 1)
+        {
+            const string Reason = "This kernel has no Landlock (Linux 5.13 or later with Landlock enabled), so the renderer runs without its file ruleset.";
+            // report.md lists the reports' left-out-*.md lines under "Left out" (tests/run-autotest.sh).
+            if (Environment.GetEnvironmentVariable("MANAGEDWEBENGINE_REPORTS") is { Length: > 0 } reports)
+            {
+                await File.WriteAllTextAsync(Path.Combine(reports, "left-out-landlock.md"),
+                    $"Left out by name: `SandboxTests.Landlock_keeps_the_renderer_from_reading_home_and_writing_anywhere` (skipped): {Reason}"
+                    + $" Renderers start as before, and the host warns once on standard error.{Environment.NewLine}",
+                    TestContext.Current.CancellationToken);
+            }
+
+            Assert.Skip(Reason);
+        }
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        // At either level (in the agent container the filter-only one, so Landlock alone keeps $HOME out), with the system fonts.
+        await using var connection = IpcEngineConnection.Start(HeadlessEngine.RendererPath, ["--no-caret-blink", "--system-fonts", "--test-hooks"]);
+        Assert.NotEqual(SandboxLevel.None, connection.Sandbox);
+        Assert.True(connection.Landlock);
+
+        // Rendering, fonts and frames still work: black text on green comes back through the frames' shared memory.
+        var path = Path.Combine(_folder, "text.html");
+        await File.WriteAllTextAsync(path, "<html><body style=\"margin:0;height:2000px;background:#00ff00;color:#000;font:40px sans-serif\">MWE</body></html>",
+            timeout.Token);
+        var (pixels, stride) = await RenderAsync(connection, new Uri(path).AbsoluteUri, timeout.Token);
+        Assert.Equal("00FF00FF", Convert.ToHexString(pixels.AsSpan((80 * stride) + (180 * 4), 4)));
+        var dark = 0;
+        for (var y = 0; y < 50; y++)
+        {
+            for (var x = 0; x < 120; x++)
+            {
+                dark += pixels[(y * stride) + (x * 4) + 1] < 64 ? 1 : 0;
+            }
+        }
+
+        Assert.True(dark > 50, $"The text was not drawn ({dark} dark pixels).");
+
+        var probe = await connection.ProbeSandboxForTestAsync(timeout.Token);
+        Assert.True(probe.HomeBlocked, "The renderer listed $HOME.");
+        Assert.True(probe.WriteBlocked, "The renderer wrote a file.");
+        Assert.True(probe.SocketBlocked);
+        Assert.True(probe.ExecveBlocked);
+    }
+
+    [Fact]
     public async Task Refusing_the_fallback_runs_only_fully_sandboxed_renderers()
     {
         if (!SeccompFilter.IsSupported)
@@ -230,7 +284,8 @@ public sealed class SeccompFilterTests
         }
 
         foreach (var name in (string[])["socket", "socketpair", "connect", "bind", "listen", "accept4", "execve", "execveat", "ptrace",
-            "mount", "umount2", "pivot_root", "chroot", "unshare", "setns", "kill", "bpf", "process_vm_readv", "wait4"])
+            "mount", "umount2", "pivot_root", "chroot", "unshare", "setns", "kill", "bpf", "process_vm_readv", "wait4",
+            "landlock_create_ruleset", "landlock_add_rule", "landlock_restrict_self"])
         {
             Assert.Equal(Eperm, Run(program, arch, numbers[name]));
         }

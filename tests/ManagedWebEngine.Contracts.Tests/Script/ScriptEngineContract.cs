@@ -184,6 +184,30 @@ public abstract class ScriptEngineContract
     }
 
     [Fact]
+    public void Compound_bitwise_and_shift_assignments_compute_bigints()
+    {
+        // Cloudflare's challenge script shifts BigInts with >>= (#1447); numbers keep working the same, a parenthesised value
+        // is rewritten too, a target with side effects of its own (r[f()]) is left alone and so evaluated once, and modules
+        // go through the same rewrite.
+        var (realm, host) = CreateRealm();
+        var result = realm.Evaluate(new ScriptSource("""
+            let a = 0x10n, b = 6n, c = 5n, d = 1n, e = -8n;
+            const o = { p: 3n }, q = [0n, 2n], k = 0;
+            a >>= 2n; b |= 1n; c &= 4n; d <<= 70n; e >>= 1n; o.p ^= 1n; q[k ^ 1] <<= (1n);
+            let n = 12; n >>= 1; n |= 1; n &= 6; n <<= 2; n ^= 3;
+            let calls = 0; const r = [8]; function f() { calls++; return 0; } r[f()] >>= 1;
+            console.log(a, b, c, d, e, o.p, q[1], n, typeof a, r[0], calls);
+            """, Url));
+        Assert.True(result.Succeeded, result.Error?.Message);
+        host.Modules["https://example.test/bits.js"] = "let m = 6n; m ^= 3n; export const bits = m;";
+        var module = realm.EvaluateModule(new ScriptSource(
+            "import { bits } from './bits.js'; let s = 1n; s <<= 3n; console.log('module', bits, s);", Url), inline: true);
+
+        Assert.True(module.Succeeded, module.Error?.Message);
+        Assert.Equal([$"Log 4 7 4 1180591620717411303424 -4 2 4 27 bigint 4 1 @{Url}:6", $"Log module 5 8 @{Url}:1"], host.Console);
+    }
+
+    [Fact]
     public void A_throwing_callback_is_reported_by_invoke()
     {
         var (realm, _) = CreateRealm();
@@ -315,28 +339,6 @@ public abstract class ScriptEngineContract
         Assert.Equal([$"Log true true {PageUrl} @{PageUrl}:4"], host.Console);
         var p = Assert.IsType<Element>(body.FirstChild);
         Assert.Equal(("p", "hi"), (p.LocalName, p.TextContent));
-    }
-
-    [Fact]
-    public void Document_domain_is_the_host_of_the_origin_and_setting_it_changes_nothing()
-    {
-        // #1450: Microsoft's sign-in writes its cookies for document.domain.split(".").
-        var document = new Document(Primitives.Url.TryParse(PageUrl, null, out var url) ? url! : throw new InvalidOperationException());
-        document.AppendChild(document.CreateElement("html"));
-        var (realm, host) = CreateRealm(document: document);
-
-        var result = realm.Evaluate(new ScriptSource("""
-            'use strict';
-            const before = document.domain;
-            document.domain = 'test';
-            console.log(before, document.domain.split('.').length);
-            """, PageUrl));
-        document.Origin = Primitives.Origin.CreateOpaque();
-        var opaque = realm.Evaluate(new ScriptSource("console.log(JSON.stringify(document.domain));", PageUrl));
-
-        Assert.True(result.Succeeded, result.Error?.Message);
-        Assert.True(opaque.Succeeded, opaque.Error?.Message);
-        Assert.Equal([$"Log example.test 2 @{PageUrl}:4", $"Log \"\" @{PageUrl}:1"], host.Console);
     }
 
     [Fact]

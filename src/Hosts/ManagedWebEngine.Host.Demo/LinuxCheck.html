@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Linux-Check</title>
+<style>
+  body { margin: 16px; font-family: sans-serif; color: #222; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  h2 { font-size: 18px; margin: 24px 0 6px; }
+  p { margin: 4px 0; line-height: 1.4; }
+  .hint { color: #556; font-size: 14px; }
+  table { border-collapse: collapse; }
+  td { padding: 3px 14px 3px 0; vertical-align: top; }
+  td:first-child { color: #556; }
+  #session { font-weight: bold; }
+  input[type=text], textarea, .box { width: 460px; padding: 6px; border: 1px solid #889; font-size: 16px; box-sizing: border-box; }
+  .box { min-height: 40px; }
+  button { font-size: 14px; padding: 4px 10px; margin-right: 6px; }
+  pre { font: 13px monospace; white-space: pre-wrap; margin: 6px 0 0; padding: 6px; background: #f4f5f7; min-height: 18px; max-width: 460px; }
+  #drop { border: 2px dashed #889; border-radius: 6px; padding: 24px; text-align: center; color: #556; width: 460px; box-sizing: border-box; }
+  #drop.over { border-color: #2a6ad8; background: #eef4ff; }
+  #pasted-image { max-width: 200px; max-height: 120px; display: none; border: 1px solid #ccd; margin-top: 6px; }
+  #long { width: 460px; height: 160px; overflow: auto; border: 1px solid #889; }
+  #long div { padding: 4px 8px; border-bottom: 1px solid #eee; }
+  #outer { width: 460px; height: 180px; overflow: auto; border: 2px solid #2a6ad8; }
+  #outer .filler { height: 120px; padding: 8px; background: #eef4ff; }
+  #inner { width: 380px; height: 100px; overflow: auto; border: 2px solid #d86a2a; margin: 8px; }
+  #inner div { padding: 4px 8px; border-bottom: 1px solid #eee; }
+</style>
+</head>
+<body>
+<h1>Linux-Check</h1>
+<p class="hint">Prüfseite für den Alltag auf dem Linux-Desktop: Sitzung, Skalierung, Eingabe (IME), Zwischenablage, Drag-and-drop und Scrollen. Alles läuft ohne Netz. Die Prüfliste dazu steht in docs/testing/linux-desktop.md.</p>
+
+<h2>Sitzung und Skalierung</h2>
+<table>
+  <tr><td>Sitzungstyp</td><td id="session">nicht übergeben</td></tr>
+  <tr><td>Variablen</td><td id="variables">-</td></tr>
+  <tr><td>Skalierung des Fensters (RenderScaling)</td><td id="scaling">-</td></tr>
+  <tr><td>devicePixelRatio</td><td id="dpr">-</td></tr>
+  <tr><td>Fenstergröße (innen)</td><td id="size">-</td></tr>
+</table>
+<p class="hint" id="session-hint"></p>
+
+<h2>Eingabe (IME)</h2>
+<p>Mit IBus oder Fcitx5 Text eintippen, der eine Komposition braucht (zum Beispiel Japanisch, Chinesisch, Koreanisch oder Akzente mit Tottasten).</p>
+<p><input type="text" id="ime-field" placeholder="Textfeld"></p>
+<div class="box" id="ime-editable" contenteditable>Bearbeitbarer Bereich (contenteditable)</div>
+<pre id="ime-log">Noch keine Komposition.</pre>
+
+<h2>Zwischenablage</h2>
+<p>Kopieren: Text im Feld markieren und Strg+C, oder die Schaltflächen benutzen. Einfügen: Strg+V in das Einfügefeld, auch Bilder aus einem anderen Programm.</p>
+<p><input type="text" id="copy-text" value="Text zum Kopieren: Grüße aus dem Linux-Check"></p>
+<div class="box" id="copy-html" contenteditable><b>Fett</b>, <i>kursiv</i> und <a href="https://example.com/">ein Link</a> als HTML</div>
+<p>
+  <button id="btn-copy-text">Text kopieren</button>
+  <button id="btn-copy-html">HTML kopieren</button>
+</p>
+<pre id="copy-result">Noch nichts kopiert.</pre>
+<div class="box" id="paste-target" contenteditable>Hier einfügen (Strg+V)</div>
+<pre id="paste-result">Noch nichts eingefügt.</pre>
+<img id="pasted-image" alt="Eingefügtes Bild">
+
+<h2>Drag-and-drop</h2>
+<div id="drop">Dateien oder Text aus einem anderen Programm hierher ziehen</div>
+<pre id="drop-result">Noch nichts abgelegt.</pre>
+
+<h2>Scrollen</h2>
+<p>Mit Mausrad, Touchpad und Scrollleiste. Die Bewegung soll flüssig sein, ohne Ruckeln oder Nachlaufen.</p>
+<p>Lange Liste: <span id="long-pos">0</span> px</p>
+<div id="long"></div>
+<p>Verschachtelte Scroller: außen <span id="outer-pos">0</span> px, innen <span id="inner-pos">0</span> px. Das Rad scrollt zuerst den inneren Bereich, am Ende den äußeren.</p>
+<div id="outer">
+  <div class="filler">Äußerer Bereich, oberer Teil</div>
+  <div id="inner"></div>
+  <div class="filler">Äußerer Bereich, unterer Teil</div>
+  <div class="filler">Ende des äußeren Bereichs</div>
+</div>
+<p class="hint">Ende der Seite.</p>
+<div style="height: 400px"></div>
+
+<script>
+  const $ = id => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
+
+  // Session: the demo puts it into the address, as a page cannot read the environment.
+  function showSize() {
+    $('dpr').textContent = String(window.devicePixelRatio);
+    $('size').textContent = window.innerWidth + ' x ' + window.innerHeight + ' px';
+  }
+  if (params.has('session')) {
+    $('session').textContent = params.get('session');
+    $('variables').textContent = 'XDG_SESSION_TYPE=' + params.get('xdg') + ', WAYLAND_DISPLAY=' + params.get('wayland') + ', DISPLAY=' + params.get('display');
+  } else {
+    $('session-hint').textContent = 'Der Sitzungstyp kommt von der Demo, wenn die Seite über die Startseite oder die Adressleiste geöffnet wird. Er steht auch in mwe-demo.log.';
+  }
+  $('scaling').textContent = params.get('scaling') ?? 'nicht übergeben (steht in mwe-demo.log)';
+  showSize();
+  window.addEventListener('resize', showSize);
+
+  // IME: the events of a composition.
+  const imeLog = $('ime-log');
+  const imeLines = [];
+  for (const [name, el] of [['Textfeld', $('ime-field')], ['Bereich', $('ime-editable')]]) {
+    for (const type of ['compositionstart', 'compositionupdate', 'compositionend']) {
+      el.addEventListener(type, e => {
+        imeLines.push(name + ': ' + type + ' "' + e.data + '"');
+        imeLog.textContent = imeLines.slice(-6).join('\n');
+      });
+    }
+  }
+
+  // Clipboard: copy.
+  async function copied(promise, what) {
+    try { await promise; $('copy-result').textContent = what + ' kopiert.'; }
+    catch (e) { $('copy-result').textContent = what + ' nicht kopiert: ' + e; }
+  }
+  $('btn-copy-text').addEventListener('click', () =>
+    copied(navigator.clipboard.writeText($('copy-text').value), 'Text'));
+  $('btn-copy-html').addEventListener('click', () => {
+    const html = $('copy-html').innerHTML;
+    const text = $('copy-html').textContent;
+    copied(navigator.clipboard.write([new ClipboardItem({
+      'text/html': new Blob([html], { type: 'text/html' }),
+      'text/plain': new Blob([text], { type: 'text/plain' }),
+    })]), 'HTML');
+  });
+  for (const type of ['copy', 'cut']) {
+    document.addEventListener(type, () => { $('copy-result').textContent = 'Ereignis ' + type + ' ausgelöst.'; });
+  }
+
+  // Clipboard: paste (text, HTML, image).
+  $('paste-target').addEventListener('paste', e => {
+    e.preventDefault();
+    const data = e.clipboardData;
+    const lines = ['Typen: ' + (data.types.length ? [...data.types].join(', ') : '(keine)')];
+    const text = data.getData('text/plain');
+    const html = data.getData('text/html');
+    if (text) lines.push('Text: ' + text.slice(0, 200));
+    if (html) lines.push('HTML: ' + html.slice(0, 200));
+    const image = $('pasted-image');
+    image.style.display = 'none';
+    for (const file of data.files) {
+      lines.push('Datei: ' + file.name + ', ' + (file.type || '(kein Typ)') + ', ' + file.size + ' Bytes');
+      if (file.type.startsWith('image/')) {
+        const reader = new FileReader();
+        reader.onload = () => { image.src = reader.result; image.style.display = 'block'; };
+        reader.readAsDataURL(file);
+      }
+    }
+    $('paste-result').textContent = lines.join('\n');
+  });
+
+  // Drag and drop from other programs: files and text.
+  const drop = $('drop');
+  drop.addEventListener('dragover', e => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', e => {
+    e.preventDefault();
+    drop.classList.remove('over');
+    const lines = [];
+    for (const file of e.dataTransfer.files) {
+      lines.push('Datei: ' + file.name + ', ' + (file.type || '(kein Typ)') + ', ' + file.size + ' Bytes');
+    }
+    const text = e.dataTransfer.getData('text/plain');
+    if (text) lines.push('Text: ' + text.slice(0, 200));
+    const uris = e.dataTransfer.getData('text/uri-list');
+    if (uris) lines.push('Adresse: ' + uris.slice(0, 200));
+    $('drop-result').textContent = lines.length ? lines.join('\n') : 'Nichts Verwertbares abgelegt.';
+    console.log('linux-check: dropped ' + lines.length);
+  });
+
+  // Scrolling: a long list and a scroller in a scroller.
+  const long = $('long');
+  for (let i = 1; i <= 400; i++) {
+    const row = document.createElement('div');
+    row.textContent = 'Zeile ' + i;
+    long.appendChild(row);
+  }
+  const inner = $('inner');
+  for (let i = 1; i <= 60; i++) {
+    const row = document.createElement('div');
+    row.textContent = 'Innere Zeile ' + i;
+    inner.appendChild(row);
+  }
+  long.addEventListener('scroll', () => { $('long-pos').textContent = String(Math.round(long.scrollTop)); });
+  $('outer').addEventListener('scroll', () => { $('outer-pos').textContent = String(Math.round($('outer').scrollTop)); });
+  inner.addEventListener('scroll', () => { $('inner-pos').textContent = String(Math.round(inner.scrollTop)); });
+
+  console.log('linux-check: session ' + $('session').textContent + ', scaling ' + $('scaling').textContent + ', devicePixelRatio ' + window.devicePixelRatio);
+  console.log('linux-check: ready');
+</script>
+</body>
+</html>

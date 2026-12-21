@@ -41,12 +41,13 @@ public sealed class WebViewCoreTests
         core.SendKey(new WebViewKeyInput(KeyAction.Down, "v", "v", Modifiers.Control));
         core.Paste("pasted");
 
+        // Every input is numbered (#1460), the empty text sends nothing.
         Assert.Equal<HostMessage>([
-            new PointerInput(Page, PointerAction.Down, 20, 41, MouseButton.Left, MouseButtons.Left, Modifiers.Shift, 7),
-            new WheelInput(Page, 10, 12, 0, 3, WheelDeltaMode.Line, Modifiers.None, 8),
-            new KeyInput(Page, KeyAction.Down, "Tab", "Tab", Modifiers.Shift, false, 0),
-            new TextInput(Page, "ab"),
-            new KeyInput(Page, KeyAction.Down, "v", "v", Modifiers.Control, false, 0),
+            new PointerInput(Page, PointerAction.Down, 20, 41, MouseButton.Left, MouseButtons.Left, Modifiers.Shift, 7) { Sequence = 1 },
+            new WheelInput(Page, 10, 12, 0, 3, WheelDeltaMode.Line, Modifiers.None, 8) { Sequence = 2 },
+            new KeyInput(Page, KeyAction.Down, "Tab", "Tab", Modifiers.Shift, false, 0) { Sequence = 3 },
+            new TextInput(Page, "ab") { Sequence = 4 },
+            new KeyInput(Page, KeyAction.Down, "v", "v", Modifiers.Control, false, 0) { Sequence = 5 },
             new PasteText(Page, "pasted"),
         ], harness.Engine.Sent.Skip(sent));
         Assert.Equal(1, pasteRequests);
@@ -568,6 +569,55 @@ public sealed class WebViewCoreTests
         harness.Deliver(ready with { Buffer = padded.Buffer });
         Assert.Equal([1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255], core.Frame.Pixels);
         Assert.Contains(new FrameAck(Page, 41), harness.Engine.Sent);
+    }
+
+    [Fact]
+    public async Task A_drawn_frame_with_new_input_reports_its_host_time_once()
+    {
+        await using var harness = CoreHarness.Start();
+        var core = harness.Core;
+        var frame = harness.Engine.DeliverFrame(Page, 1, 1, new byte[4]);
+        harness.Pump(() => harness.Engine.Sent.Contains(new FrameAck(Page, frame.FrameId)));
+
+        // A frame without new input: drawing it reports nothing.
+        core.FramePresented();
+        Assert.Empty(harness.Engine.Sent.OfType<FramePresented>());
+
+        // A frame that shows input 7: its first drawing reports the time since its arrival, later drawings nothing.
+        harness.Deliver(frame with { FrameId = 2, InputSequence = 7, InputReceivedUs = 1_000, ReadyUs = 3_000 });
+        core.FramePresented();
+        core.FramePresented();
+        var presented = Assert.Single(harness.Engine.Sent.OfType<FramePresented>());
+        Assert.Equal((2L, 7L), (presented.FrameId, presented.InputSequence));
+        Assert.InRange(presented.HostMs, 0, 60_000);
+
+        // The same input in a later frame is not new.
+        harness.Deliver(frame with { FrameId = 3, InputSequence = 7, InputReceivedUs = 0, ReadyUs = 4_000 });
+        core.FramePresented();
+        Assert.Single(harness.Engine.Sent.OfType<FramePresented>());
+    }
+
+    [Fact]
+    public async Task A_popups_frame_with_input_is_measured_by_the_popups_core_not_by_the_openers()
+    {
+        await using var harness = CoreHarness.Start();
+        var popup = new WebViewCore(harness.Context);
+        harness.Core.NewWindowRequested += (_, e) => e.NewWindow = popup;
+        harness.Deliver(new NewWindowRequested(Page, 3, "https://start.test/popup", "", default, false, true));
+        popup.StartReading();
+        popup.SetViewport(200, 100, 1);
+        harness.Pump(() => harness.Engine.Sent.OfType<Navigate>().Any(n => n.Page == popup.Page));
+
+        // The opener's core reads the connection and passes the popup's frame on: only the popup's drawing reports it.
+        var frame = harness.Engine.DeliverFrame(popup.Page, 1, 1, new byte[4]);
+        harness.Pump(() => harness.Engine.Sent.Contains(new FrameAck(popup.Page, frame.FrameId)));
+        harness.Engine.Deliver(frame with { FrameId = 2, InputSequence = 9, InputReceivedUs = 1_000, ReadyUs = 2_000 });
+        harness.Pump(() => popup.LastFrame?.FrameId == 2);
+        harness.Core.FramePresented();
+        Assert.Empty(harness.Engine.Sent.OfType<FramePresented>());
+        popup.FramePresented();
+        var presented = Assert.Single(harness.Engine.Sent.OfType<FramePresented>());
+        Assert.Equal((popup.Page, 2L, 9L), (presented.Page, presented.FrameId, presented.InputSequence));
     }
 
     [Fact]

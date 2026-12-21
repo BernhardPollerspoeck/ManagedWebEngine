@@ -318,7 +318,7 @@ public sealed class FlexFormattingContext : IFormattingContext
         }
 
         var fragment = new BoxFragment(default, new Size(borderWidth, borderHeight), box, style, edges.Border, edges.Padding,
-            children, LayoutHelpers.ClipsOverflow(style), box.Background);
+            LayoutHelpers.InPaintOrder(box, children), LayoutHelpers.ClipsOverflow(style), box.Background);
         return new LayoutResult(fragment) { FirstBaseline = firstBaseline, LastBaseline = lastBaseline };
     }
 

@@ -10,7 +10,8 @@ namespace ManagedWebEngine.Core;
 /// container (keyed by its element). A scroll is a time-based ease-in-out from where the scroller is to its target, its
 /// duration growing with the square root of the distance up to <see cref="MaxDuration"/>, close to Chrome's programmatic
 /// smooth scrolls. A new target while one runs retargets it: a new animation from the current position. Core asks for
-/// the positions once per frame (<see cref="Tick"/>); the clock is in milliseconds.
+/// the positions once per frame (<see cref="Tick"/>); the clock is in milliseconds. A wheel click (#1459) is a short ease-out
+/// of <see cref="WheelDuration"/> instead (<see cref="StartWheel"/>), as Chrome animates its wheel scrolls.
 /// </summary>
 internal sealed class ScrollAnimations(Func<double> now)
 {
@@ -19,6 +20,9 @@ internal sealed class ScrollAnimations(Func<double> now)
 
     // Milliseconds per square root of a CSS px: 100 px take 150 ms, 1000 px about 475 ms; from about 2200 px the cap.
     private const double DurationPerRootPixel = 15;
+
+    /// <summary>The duration of a wheel click's scroll, ms (#1459: about 100 to 150 ms, as in Chrome).</summary>
+    internal const double WheelDuration = 130;
 
     private readonly Dictionary<Node, ScrollAnimation> _running = [];
 
@@ -44,7 +48,23 @@ internal sealed class ScrollAnimations(Func<double> now)
             return;
         }
 
-        _running[scroller] = new ScrollAnimation(from, to, now(), DurationFor(distance));
+        _running[scroller] = new ScrollAnimation(from, to, now(), DurationFor(distance), EasingFunction.EaseInOut);
+    }
+
+    /// <summary>
+    /// Animates a wheel click of <paramref name="scroller"/> from <paramref name="from"/> (where it is now) to
+    /// <paramref name="to"/> with a short ease-out, replacing a running animation of it: the caller passes the running
+    /// animation's target plus the click as <paramref name="to"/>, so quick clicks extend the scroll instead of jumping.
+    /// </summary>
+    public void StartWheel(Node scroller, Point from, Point to)
+    {
+        if (Math.Abs(to.X - from.X) < 0.5 && Math.Abs(to.Y - from.Y) < 0.5)
+        {
+            _running.Remove(scroller);
+            return;
+        }
+
+        _running[scroller] = new ScrollAnimation(from, to, now(), WheelDuration, EasingFunction.EaseOut);
     }
 
     /// <summary>Stops the animation of <paramref name="scroller"/> where it is (an instant scroll takes over).</summary>
@@ -83,7 +103,7 @@ internal sealed class ScrollAnimations(Func<double> now)
         return result;
     }
 
-    private sealed record ScrollAnimation(Point From, Point To, double Start, double Duration)
+    private sealed record ScrollAnimation(Point From, Point To, double Start, double Duration, EasingFunction Easing)
     {
         public (Point Position, bool Ended) At(double time)
         {
@@ -93,7 +113,7 @@ internal sealed class ScrollAnimations(Func<double> now)
                 return (To, true);
             }
 
-            var eased = (float)Easing.Apply(EasingFunction.EaseInOut, progress);
+            var eased = (float)Animations.Easing.Apply(Easing, progress);
             return (new Point(From.X + (To.X - From.X) * eased, From.Y + (To.Y - From.Y) * eased), false);
         }
     }

@@ -56,10 +56,6 @@ internal sealed partial class DomBindings
         Accessor(document, "title", t => This<Document>(t).Title, (t, value) => This<Document>(t).Title = TypeConverter.ToString(value));
         Accessor(document, "URL", t => This<Document>(t).Url.Href);
         Accessor(document, "documentURI", t => This<Document>(t).Url.Href);
-        // document.domain (#1450): the host of the document's origin, "" for an opaque one. Setting it has no effect, as for a
-        // document in an origin-keyed agent cluster (Chrome's default): same-origin checks stay by origin. Microsoft's sign-in
-        // writes its cookies for document.domain.split(".") and shows its error page when that throws.
-        Accessor(document, "domain", t => This<Document>(t).Origin is { IsOpaque: false } origin ? origin.Host : string.Empty, (_, _) => { });
         Accessor(document, "characterSet", t => This<Document>(t).CharacterSet);
         Accessor(document, "charset", t => This<Document>(t).CharacterSet);
         Accessor(document, "inputEncoding", t => This<Document>(t).CharacterSet);
@@ -70,6 +66,14 @@ internal sealed partial class DomBindings
             DocumentReadyState.Loading => "loading",
             DocumentReadyState.Interactive => "interactive",
             _ => "complete",
+        });
+        // document.scripts (HTML 3.1.6): the document's script elements in tree order, live and the same object each time.
+        Accessor(document, "scripts", t =>
+        {
+            var wrapper = ThisWrapper(t);
+            _ = This<Document>(t);
+            return wrapper.Scripts ??= new HtmlCollectionWrapper(this, _prototypes["HTMLCollection"], wrapper.Node, childrenOnly: false,
+                static element => element.IsHtml && element.LocalName == "script");
         });
         Accessor(document, "currentScript", t => Wrap(This<Document>(t).CurrentScript));
         Accessor(document, "activeElement", t => Wrap(ActiveElement(This<Document>(t))));

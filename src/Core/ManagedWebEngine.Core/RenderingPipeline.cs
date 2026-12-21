@@ -169,15 +169,18 @@ internal sealed class RenderingPipeline(IStyleEngine styleEngine, ILayoutEngine 
     /// <summary>
     /// Paints the slice of the print layout from <paramref name="top"/> to <paramref name="bottom"/> onto a PDF page's surface:
     /// the viewport (<paramref name="content"/>, fixed boxes in it on every page) scrolled to the slice's top, clipped to the
-    /// slice (never beyond the page's content height) and mapped onto the page by <paramref name="toPage"/>.
+    /// slice (never beyond the page's content height) and mapped onto the page by <paramref name="toPage"/>. The
+    /// <paramref name="marginItems"/> (the margin boxes and the headers and footers, #1455) are drawn on top, in page
+    /// coordinates (CSS px).
     /// </summary>
     public void PaintPrintedPage(FragmentTree fragments, IRenderSurface surface, Size content, float top, float bottom, Matrix2D toPage,
-        bool backgrounds, float devicePixelRatio = 1)
+        bool backgrounds, float devicePixelRatio = 1, IReadOnlyList<DisplayItem>? marginItems = null)
     {
         var list = paintPhase.BuildPrintDisplayList(fragments, new Rect(0, top, content.Width, content.Height), backgrounds);
         list = list with
         {
-            Items = [new PushTransform(toPage), new PushClip(new Rect(0, 0, content.Width, Math.Min(bottom - top, content.Height)), default), .. list.Items, new PopClip(), new PopTransform()],
+            Items = [new PushTransform(toPage), new PushClip(new Rect(0, 0, content.Width, Math.Min(bottom - top, content.Height)), default), .. list.Items, new PopClip(), new PopTransform(),
+                .. marginItems ?? []],
         };
         if (images is not null)
         {

@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Globalization;
 using ManagedWebEngine.Auth;
 using ManagedWebEngine.Auth.Windows;
 using ManagedWebEngine.Auth.Fido2;
@@ -23,8 +25,9 @@ public sealed class WebViewCore
 
     private readonly NavigationHistory _history = new();
     private readonly Dictionary<DownloadId, WebViewDownload> _downloads = [];
-    // The running PrintToPdfAsync calls (#1301) and the system print dialog's raster prints (#1304) by request id.
-    private readonly Dictionary<long, (Stream? Output, Action<PrintBand>? Bands, TaskCompletionSource<int> Done)> _prints = [];
+    // The running PrintToPdfAsync calls (#1301), the system print dialog's raster prints (#1304) and the print previews (#1456)
+    // by request id.
+    private readonly Dictionary<long, (Stream? Output, Action<PrintBand>? Bands, TaskCompletionSource<PrintFinished> Done)> _prints = [];
     private long _lastPrintRequest;
     private (NavigationId Navigation, NavigationHistory.Snapshot History, string? Source)? _beforeNavigation;
     private SynchronizationContext? _context;
@@ -198,6 +201,9 @@ public sealed class WebViewCore
     /// wrappers set it, as they fill in <see cref="SystemPrintOptions.OwnerWindow"/>; without it the active window owns it.
     /// </summary>
     internal Func<nint>? OwnerWindow { get; set; }
+
+    /// <summary>The clock of the headers' date (#1455); tests set a fake one.</summary>
+    internal TimeProvider Clock { get; set; } = TimeProvider.System;
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<long, CancellationTokenSource> _webAuthnOperations = new();
 
@@ -494,6 +500,14 @@ public sealed class WebViewCore
     /// <summary>The last frame message shown.</summary>
     internal FrameReady? LastFrame { get; private set; }
 
+    // The input latency (#1460): the number of the last input sent, the input the last reported drawing showed, and the frame
+    // with newer input that waits for its drawing (its arrival at the host as Stopwatch ticks, 0 if none).
+    private long _inputSequence;
+    private long _presentedInputSequence;
+    private long _pendingInputSequence;
+    private long _pendingInputFrame;
+    private long _pendingInputArrival;
+
     /// <summary>
     /// Starts reading the connection's messages (the wrapper calls it when the view is shown). A popup's core does not read:
     /// the core that opened it passes it its page's messages.
@@ -682,7 +696,48 @@ public sealed class WebViewCore
     public Task<int> PrintToPdfAsync(Stream output, PdfPrintOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(output);
-        return StartPrint(output, null, options ?? new PdfPrintOptions(), 0);
+        return PageCountOf(StartPrint(output, null, options ?? new PdfPrintOptions(), 0, null));
+    }
+
+    /// <summary>
+    /// Renders the print preview (#1456): the pages of <paramref name="pages"/> (1-based page numbers of the document, e.g.
+    /// "2-4"; empty: all) among those <see cref="PdfPrintOptions.PageRanges"/> selects, as pixels at <paramref name="scale"/>
+    /// device pixels per CSS px (96 DPI: 1), painted by the same layout, pagination and painting as
+    /// <see cref="PrintToPdfAsync"/> and <see cref="PrintAsync"/>, so page N of the preview is page N of the printout. Returns
+    /// the document's page count in this layout and the pages asked for that exist. The first call opens a preview session:
+    /// the page gets beforeprint once, the next calls (other options, other pages) and printing during the session fire nothing
+    /// again, and afterprint follows <see cref="EndPrintPreview"/>, as in Chrome's print preview. Every call lays the document
+    /// out anew for its options. Fails with <see cref="InvalidOperationException"/> when the page cannot be printed (no page
+    /// yet, crashed, invalid page ranges).
+    /// </summary>
+    public async Task<PrintPreview> RenderPrintPreviewAsync(PdfPrintOptions? options = null, double scale = 1, string pages = "")
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(scale);
+        ArgumentNullException.ThrowIfNull(pages);
+        var rendered = new List<PrintPreviewPage>();
+        var finished = await StartPrint(null, band =>
+        {
+            if (band.Top == 0)
+            {
+                rendered.Add(new PrintPreviewPage(band.PageNumber, band.PageWidth / PxPerMm, band.PageHeight / PxPerMm, band.Width,
+                    band.Height, new byte[band.Width * band.Height * 4]));
+            }
+
+            band.Pixels.CopyTo(rendered[^1].Pixels, band.Top * band.Width * 4);
+        }, options ?? new PdfPrintOptions(), (float)scale, pages);
+        return new PrintPreview(finished.TotalPages, rendered);
+    }
+
+    /// <summary>
+    /// Ends the print preview session of <see cref="RenderPrintPreviewAsync"/> (#1456), e.g. when its dialog closes: the page
+    /// gets afterprint. Does nothing without a session.
+    /// </summary>
+    public void EndPrintPreview()
+    {
+        if (IsPageCreated && !IsCrashed && _connection is not null)
+        {
+            Send(new Host.EndPrintPreview(_page));
+        }
     }
 
     /// <summary>
@@ -718,24 +773,33 @@ public sealed class WebViewCore
     /// <paramref name="rasterScale"/> device pixels per CSS px, band by band on the core's context (#1304, GDI printing).
     /// </summary>
     internal Task<int> PrintToRasterAsync(PdfPrintOptions options, float rasterScale, Action<PrintBand> bands) =>
-        StartPrint(null, bands, options, rasterScale);
+        PageCountOf(StartPrint(null, bands, options, rasterScale, null));
 
-    private Task<int> StartPrint(Stream? output, Action<PrintBand>? bands, PdfPrintOptions options, float rasterScale)
+    private static async Task<int> PageCountOf(Task<PrintFinished> print) => (await print.ConfigureAwait(false)).PageCount;
+
+    private const double PxPerMm = 96 / 25.4;
+
+    private Task<PrintFinished> StartPrint(Stream? output, Action<PrintBand>? bands, PdfPrintOptions options, float rasterScale, string? previewPages)
     {
         if (!IsPageCreated || IsCrashed || _connection is null)
         {
-            return Task.FromException<int>(new InvalidOperationException("The page cannot be printed: it does not exist or crashed."));
+            return Task.FromException<PrintFinished>(new InvalidOperationException("The page cannot be printed: it does not exist or crashed."));
         }
 
-        const double PxPerMm = 96 / 25.4;
-        var done = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var done = new TaskCompletionSource<PrintFinished>(TaskCreationOptions.RunContinuationsAsynchronously);
         var id = ++_lastPrintRequest;
         _prints[id] = (output, bands, done);
         var margins = options.Margins;
         Send(new PrintToPdf(_page, id, (float)(options.PaperSize.WidthMm * PxPerMm), (float)(options.PaperSize.HeightMm * PxPerMm),
             options.Orientation == PdfOrientation.Landscape, (float?)(margins?.TopMm * PxPerMm), (float?)(margins?.RightMm * PxPerMm),
             (float?)(margins?.BottomMm * PxPerMm), (float?)(margins?.LeftMm * PxPerMm), (float)options.Scale, options.PrintBackground,
-            options.PageRanges) { RasterScale = rasterScale });
+            options.PageRanges)
+        {
+            RasterScale = rasterScale,
+            PreviewPages = previewPages,
+            HeadersAndFooters = options.HeadersAndFooters,
+            HeaderDate = options.HeadersAndFooters ? Clock.GetLocalNow().ToString("d", CultureInfo.CurrentCulture) : null,
+        });
         return done.Task;
     }
 
@@ -758,7 +822,7 @@ public sealed class WebViewCore
     /// <summary>A mouse or pen event of the view.</summary>
     public void SendPointer(WebViewPointerInput input) =>
         Send(new PointerInput(_page, input.Action, ToDevice(input.X), ToDevice(input.Y), input.Button, input.Buttons, input.Modifiers,
-            input.TimestampMs));
+            input.TimestampMs) { Sequence = ++_inputSequence });
 
     /// <summary>
     /// A drag from the operating system over the view (#1424): <paramref name="paths"/> are the dragged files' local paths
@@ -786,12 +850,12 @@ public sealed class WebViewCore
     /// <summary>A wheel or touchpad scroll of the view.</summary>
     public void SendWheel(WebViewWheelInput input) =>
         Send(new WheelInput(_page, ToDevice(input.X), ToDevice(input.Y), (float)input.DeltaX, (float)input.DeltaY, input.Mode,
-            input.Modifiers, input.TimestampMs));
+            input.Modifiers, input.TimestampMs, input.Smooth) { Sequence = ++_inputSequence });
 
     /// <summary>A key of the view; Ctrl+V also raises <see cref="PasteRequested"/>.</summary>
     public void SendKey(WebViewKeyInput input)
     {
-        Send(new KeyInput(_page, input.Action, input.Key, input.Code, input.Modifiers, input.Repeat, input.TimestampMs));
+        Send(new KeyInput(_page, input.Action, input.Key, input.Code, input.Modifiers, input.Repeat, input.TimestampMs) { Sequence = ++_inputSequence });
         if (input is { Action: KeyAction.Down, Key: "v" } && input.Modifiers.HasFlag(Modifiers.Control))
         {
             PasteRequested?.Invoke(this, EventArgs.Empty);
@@ -806,7 +870,7 @@ public sealed class WebViewCore
     {
         if (!string.IsNullOrEmpty(text))
         {
-            Send(new TextInput(_page, text));
+            Send(new TextInput(_page, text) { Sequence = ++_inputSequence });
         }
     }
 
@@ -953,14 +1017,18 @@ public sealed class WebViewCore
     }
 
     /// <summary>Handles one message of the engine (the read loop calls it on the core's synchronisation context).</summary>
-    internal async Task HandleAsync(EngineMessage message)
+    /// <summary>
+    /// Handles an engine message of this core's page or of one of its popups; <paramref name="arrived"/> is when the message
+    /// reached the host (Stopwatch ticks, 0: now), the start of the host part of a frame's input latency (#1460).
+    /// </summary>
+    internal async Task HandleAsync(EngineMessage message, long arrived = 0)
     {
         if (message.Page != _page)
         {
             // A popup's page (#1270): its core reads nothing itself.
             foreach (var popup in _popups.ToArray())
             {
-                await popup.HandleAsync(message);
+                await popup.HandleAsync(message, arrived);
             }
 
             return;
@@ -1042,7 +1110,7 @@ public sealed class WebViewCore
                 }
                 else
                 {
-                    printed.Done.TrySetResult(finished.PageCount);
+                    printed.Done.TrySetResult(finished);
                 }
 
                 break;
@@ -1099,6 +1167,7 @@ public sealed class WebViewCore
                 break;
 
             case FrameReady frame:
+                FrameArrived(frame, arrived == 0 ? Stopwatch.GetTimestamp() : arrived);
                 await ShowFrameAsync(frame);
                 break;
 
@@ -1500,11 +1569,14 @@ public sealed class WebViewCore
             await foreach (var message in connection.ReadMessagesAsync(cancellationToken))
             {
                 var root = reader.Root;
+                // The message's arrival at the host, before the UI thread's queue: for a frame, the start of the host part of
+                // the input latency (#1460).
+                var arrived = Stopwatch.GetTimestamp();
                 await root.OnContextAsync(async () =>
                 {
                     try
                     {
-                        await root.HandleAsync(message);
+                        await root.HandleAsync(message, arrived);
                     }
                     catch (Exception exception) when (exception is not OperationCanceledException)
                     {
@@ -2040,6 +2112,46 @@ public sealed class WebViewCore
     {
         Bounds = new BoxRect((float)(field.Bounds.X / _view.Scale), (float)(field.Bounds.Y / _view.Scale), (float)(field.Bounds.Width / _view.Scale), (float)(field.Bounds.Height / _view.Scale)),
     };
+
+    /// <summary>
+    /// A frame arrived (#1460): the first frame with input the host has not drawn yet starts the host part of its latency, which
+    /// ends with <see cref="FramePresented"/>; a later frame before that drawing shows the same and newer input.
+    /// </summary>
+    private void FrameArrived(FrameReady frame, long arrived)
+    {
+        if (frame.FrameId < _pendingInputFrame)
+        {
+            // A new engine process (the renderer was restarted): its frame ids start again, the waiting frame is gone.
+            _pendingInputArrival = _pendingInputFrame = 0;
+        }
+
+        if (frame.InputSequence <= _presentedInputSequence || frame.InputReceivedUs == 0 && _pendingInputArrival == 0)
+        {
+            return;
+        }
+
+        _pendingInputArrival = _pendingInputArrival == 0 ? arrived : _pendingInputArrival;
+        _pendingInputFrame = frame.FrameId;
+        _pendingInputSequence = frame.InputSequence;
+    }
+
+    /// <summary>
+    /// The wrapper drew the current <see cref="Frame"/> on screen (#1460): if it shows input not drawn before, the time from that
+    /// frame's arrival to now goes to the engine (<see cref="Host.FramePresented"/>), the host part of the input latency of the
+    /// performance metrics. Cheap when nothing is pending; wrappers call it after each drawing of the page.
+    /// </summary>
+    internal void FramePresented()
+    {
+        if (_pendingInputArrival == 0 || LastFrame is not { } shown || shown.FrameId < _pendingInputFrame)
+        {
+            return;
+        }
+
+        var hostMs = (float)Stopwatch.GetElapsedTime(_pendingInputArrival).TotalMilliseconds;
+        _presentedInputSequence = _pendingInputSequence;
+        _pendingInputArrival = 0;
+        Send(new Host.FramePresented(_page, shown.FrameId, _pendingInputSequence, hostMs));
+    }
 
     private void Send(HostMessage message)
     {

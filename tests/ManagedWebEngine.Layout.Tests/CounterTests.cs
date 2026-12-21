@@ -171,7 +171,7 @@ public sealed class CounterTests
     [InlineData(3, ListStyleType.None, "")]
     public void Counter_values_are_formatted_in_the_list_styles(int value, ListStyleType type, string expected)
     {
-        Assert.Equal(expected, BoxTreeBuilder.FormatCounter(value, type));
+        Assert.Equal(expected, CounterFormat.Format(value, type));
     }
 
     [Fact]

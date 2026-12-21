@@ -452,6 +452,9 @@ public interface IPaintBackend
     /// throws <see cref="NotSupportedException"/>: a backend without PDF output.
     /// </summary>
     IPdfDocument CreatePdf(Stream output) => throw new NotSupportedException("This paint backend writes no PDF.");
+
+    /// <summary>As <see cref="CreatePdf(Stream)"/>, with <paramref name="title"/> as the document's title in its metadata (#1455).</summary>
+    IPdfDocument CreatePdf(Stream output, string title) => CreatePdf(output);
 }
 
 /// <summary>

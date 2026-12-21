@@ -22,9 +22,9 @@ internal sealed partial class DomBindings
     {
         var style = Interface("CSSStyleDeclaration", null);
         Accessor(style, "cssText", t => StyleDeclarationWrapper.Serialize(ThisStyle(t).Declarations()),
-            (t, value) => ThisStyle(t).Write(Host.ParseStyleDeclarations(NullToEmpty(value))));
+            (t, value) => ThisStyle(t).Write(ThisStyle(t).Parse(NullToEmpty(value))));
         Accessor(style, "length", t => ThisStyle(t).Length);
-        Accessor(style, "parentRule", _ => JsValue.Null);
+        Accessor(style, "parentRule", t => ThisStyle(t).ParentRule ?? JsValue.Null);
         Accessor(style, "cssFloat", t => ThisStyle(t).GetPropertyValue("float"),
             (t, value) => ThisStyle(t).SetProperty("float", NullToEmpty(value), string.Empty));
         Method(style, "item", 1, (t, args) => ThisStyle(t).Item(Index(args)) ?? new JsString(string.Empty));
@@ -43,14 +43,23 @@ internal sealed partial class DomBindings
         CopyArrayIteration(style, withForEach: false);
 
         Interface("DOMStringMap", null);
+        DefineInlineStyleAndDataset(html);
+    }
 
-        Accessor(html, "style", t =>
+    /// <summary>
+    /// style (CSSOM ElementCSSInlineStyle) and dataset (HTML HTMLOrSVGElement) on HTMLElement and SVGElement (#1448): hCaptcha
+    /// sets svg.style.display.
+    /// </summary>
+    private void DefineInlineStyleAndDataset(ObjectInstance prototype)
+    {
+        Accessor(prototype, "style", t =>
         {
             var wrapper = ThisWrapper(t);
-            _ = This<Element>(t);
-            return wrapper.Style ??= new StyleDeclarationWrapper(this, _prototypes["CSSStyleDeclaration"], wrapper);
+            var element = This<Element>(t);
+            return wrapper.Style ??= new StyleDeclarationWrapper(this, _prototypes["CSSStyleDeclaration"],
+                () => element.GetAttribute("style") ?? string.Empty, text => element.SetAttribute("style", text));
         }, (t, value) => This<Element>(t).SetAttribute("style", TypeConverter.ToString(value)));
-        Accessor(html, "dataset", t =>
+        Accessor(prototype, "dataset", t =>
         {
             var wrapper = ThisWrapper(t);
             _ = This<Element>(t);
@@ -118,15 +127,28 @@ internal sealed partial class DomBindings
 }
 
 /// <summary>
-/// The CSSStyleDeclaration of an element's style attribute: the declarations by index, by name through the methods, and as
-/// properties with camelCase and dashed names. Unknown names stay ordinary properties of the object.
+/// The CSSStyleDeclaration of an element's style attribute or of a CSS rule's declarations (#1452): the declarations by
+/// index, by name through the methods, and as properties with camelCase and dashed names. Unknown names stay ordinary
+/// properties of the object. The text it reads and writes is the only state.
 /// </summary>
-internal sealed class StyleDeclarationWrapper(DomBindings bindings, ObjectInstance prototype, NodeWrapper element) : ListWrapper(bindings, prototype)
+internal sealed class StyleDeclarationWrapper(DomBindings bindings, ObjectInstance prototype, Func<string> read, Action<string> write)
+    : ListWrapper(bindings, prototype)
 {
     private string? _parsedText;
     private IReadOnlyList<StyleDeclaration> _parsed = [];
 
-    private Element Owner => (Element)element.Node;
+    /// <summary>The rule of a rule's declarations (CSSOM <c>parentRule</c>); null for a style attribute's.</summary>
+    public JsValue? ParentRule { get; init; }
+
+    /// <summary>
+    /// The declarations are descriptors (of @font-face and @page): read and written as written, not through the cascade's
+    /// parser, which does not know <c>src</c>, <c>unicode-range</c> or <c>font-display</c> and would drop them.
+    /// </summary>
+    public bool Descriptors { get; init; }
+
+    /// <summary>A declaration block's text as this declaration reads it: the cascade's parse, or the descriptors as written.</summary>
+    public IReadOnlyList<StyleDeclaration> Parse(string text) =>
+        text.Length == 0 ? [] : Descriptors ? ParseDescriptors(text) : Bindings.Host.ParseStyleDeclarations(text);
 
     public override int Length => Declarations().Count;
 
@@ -136,13 +158,13 @@ internal sealed class StyleDeclarationWrapper(DomBindings bindings, ObjectInstan
         return index >= 0 && index < declarations.Count ? new JsString(declarations[index].Property) : null;
     }
 
-    /// <summary>The declarations of the style attribute now; parsed again only when its text changed.</summary>
+    /// <summary>The declarations of the text now (the style attribute's or the rule's); parsed again only when it changed.</summary>
     public IReadOnlyList<StyleDeclaration> Declarations()
     {
-        var text = Owner.GetAttribute("style") ?? string.Empty;
+        var text = read();
         if (!string.Equals(text, _parsedText, StringComparison.Ordinal))
         {
-            _parsed = text.Length == 0 ? [] : Bindings.Host.ParseStyleDeclarations(text);
+            _parsed = Parse(text);
             _parsedText = text;
         }
 
@@ -164,6 +186,12 @@ internal sealed class StyleDeclarationWrapper(DomBindings bindings, ObjectInstan
     public void SetProperty(string name, string value, string priority)
     {
         name = Normalize(name);
+        if (Descriptors)
+        {
+            SetDescriptor(name, value.Trim(), priority);
+            return;
+        }
+
         if (!name.StartsWith("--", StringComparison.Ordinal) && !Bindings.IsKnownProperty(name))
         {
             return;
@@ -191,6 +219,76 @@ internal sealed class StyleDeclarationWrapper(DomBindings bindings, ObjectInstan
         Write(declarations);
     }
 
+    // A descriptor: an empty value removes it, a priority is not allowed, any other value is kept as written.
+    private void SetDescriptor(string name, string value, string priority)
+    {
+        if (value.Length == 0)
+        {
+            RemoveProperty(name);
+            return;
+        }
+
+        if (priority.Length > 0 || name.Length == 0 || name.Contains(':', StringComparison.Ordinal) || value.Contains(';', StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var declarations = Declarations().Where(declaration => declaration.Property != name).ToList();
+        declarations.Add(new StyleDeclaration(name, value, false));
+        Write(declarations);
+    }
+
+    // "name: value" pairs split at the semicolons outside strings and parentheses; a later one of a name replaces the earlier.
+    private static List<StyleDeclaration> ParseDescriptors(string text)
+    {
+        var parts = new List<string>();
+        var depth = 0;
+        var quote = '\0';
+        var start = 0;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (quote != '\0')
+            {
+                quote = c == quote ? '\0' : quote;
+            }
+            else if (c is '"' or '\'')
+            {
+                quote = c;
+            }
+            else if (c == '(')
+            {
+                depth++;
+            }
+            else if (c == ')')
+            {
+                depth = Math.Max(0, depth - 1);
+            }
+            else if (c == ';' && depth == 0)
+            {
+                parts.Add(text[start..i]);
+                start = i + 1;
+            }
+        }
+
+        parts.Add(text[start..]);
+        var result = new List<StyleDeclaration>();
+        foreach (var part in parts)
+        {
+            var colon = part.IndexOf(':', StringComparison.Ordinal);
+            if (colon <= 0 || part[(colon + 1)..].Trim() is not { Length: > 0 } value)
+            {
+                continue;
+            }
+
+            var name = part[..colon].Trim().ToLowerInvariant();
+            result.RemoveAll(declaration => declaration.Property == name);
+            result.Add(new StyleDeclaration(name, value, false));
+        }
+
+        return result;
+    }
+
     /// <summary>CSSOM removeProperty: the old value (empty if there was none).</summary>
     public string RemoveProperty(string name)
     {
@@ -206,8 +304,8 @@ internal sealed class StyleDeclarationWrapper(DomBindings bindings, ObjectInstan
         return old.Value;
     }
 
-    /// <summary>Writes the declarations to the style attribute (the one place the state lives).</summary>
-    public void Write(IReadOnlyList<StyleDeclaration> declarations) => Owner.SetAttribute("style", Serialize(declarations));
+    /// <summary>Writes the declarations back to the text (the style attribute or the rule: the one place the state lives).</summary>
+    public void Write(IReadOnlyList<StyleDeclaration> declarations) => write(Serialize(declarations));
 
     /// <summary>The CSSOM serialization of a declaration block: <c>name: value;</c> (with <c>!important</c>) joined by spaces.</summary>
     public static string Serialize(IReadOnlyList<StyleDeclaration> declarations) =>

@@ -3,8 +3,10 @@
 Which bot checks and sign-in pages of everyday use pass in ManagedWebEngine, and if not, why. No fix in these tickets; each
 run ends with its prioritised follow-ups.
 
-The newest run is the partial re-run of 2026-12-21 (#1450, Google and Microsoft only) directly below; the re-run of 2026-12-17
-(#1405) and the first run of 2026-12-16 (#1389) follow it.
+The newest runs are those of 2026-12-21: the partial re-run for Google and Microsoft after the script limits (#1450), the
+Cloudflare challenge after the `nonce` IDL attribute (#1447), the hCaptcha run (#1448), Google's lite sign-in form (#1451) and
+GitHub's sign-in after the CSSOM core (#1452) directly below, then the re-run of 2026-12-17 (#1405); the first run of
+2026-12-16 (#1389) follows them as "before".
 
 **Why Chromium appears in this report.** Chromium is not part of ManagedWebEngine, and the engine does not use it. It is only
 the yardstick of the measurement: the real-site tool (`tests/ManagedWebEngine.RealSites`) loads every page a second time in
@@ -19,7 +21,7 @@ nightly workflow; it is in no package and no host of the engine.
 
 Follow-ups 5 and 6 of the re-run of 2026-12-17 below: deep recursion is now a RangeError the page catches (Jint's stack guard
 and an own stack check before every statement, 16 MB engine thread stack, about 15,000 simple calls), and the memory limit
-counts the memory a script holds instead of every byte it allocated (contracts.md 9.118). **What Jint's memory limit measured**:
+counts the memory a script holds instead of every byte it allocated (contracts.md 9.123). **What Jint's memory limit measured**:
 Jint's `LimitMemory` compared `GC.GetAllocatedBytesForCurrentThread()` with its value at the constraint's reset (every
 evaluation and host call into script), so all allocations of one evaluation, garbage included, counted against the 256 MB; a big
 page that only churns (Google's identifier page) was stopped although it held far less. The new limit (`ScriptMemoryLimit`)
@@ -31,8 +33,8 @@ list of the two sign-in lines of `tests/bot-checks.txt`. Screenshots and the tab
 
 | Site | Screenshots | Engine (own) | Engine (Firefox mask) | Chromium |
 |---|---|---|---|---|
-| Google | [engine](bot-checks/2026-12-21/google-signin/engine.png), [firefox](bot-checks/2026-12-21/google-signin/engine-firefox.png), [chromium](bot-checks/2026-12-21/google-signin/chromium.png) | loaded in 7.3 s, 0 errors; `WebLiteSignIn`, text "Sign in Use your Google Account Email or phone …" (painting of the lite form: follow-up 4 below, not this ticket) | loaded in 20.6 s, `GlifWebSignIn`, the identifier form drawn completely; **no memory limit stop any more** (in all three runs); console: `Uncaught TypeError: Cannot read property 'length' of undefined` (1 error); longest task 8.3 s style and layout (epic "Inkrementelles Layout") | loaded in 0.3 s, 0 errors |
-| Microsoft | [engine](bot-checks/2026-12-21/microsoft-signin/engine.png), [firefox](bot-checks/2026-12-21/microsoft-signin/engine-firefox.png), [chromium](bot-checks/2026-12-21/microsoft-signin/chromium.png) | loaded in 7.0 s; the body is shown (it stayed hidden before) with the page's "Trying to sign you in" step; console: 2 × `SyntaxError: Failed to execute 'postMessage' on 'Window': Invalid target origin 'undefined//undefined'`, 1 × `Unable to process binding "withProperties" … "hasFocusEx" … Message: Browser doesn't support triggering events` | loaded in 6.8 s, "Trying to sign you in", 2 × `Unable to process binding "template" … "hasFocus" … Browser doesn't support triggering events` | loaded in 0.5 s, 0 errors, the identifier form ("No account? Create one!", sign-in options), 5 documents |
+| Google | [engine](bot-checks/2026-12-21-1450/google-signin/engine.png), [firefox](bot-checks/2026-12-21-1450/google-signin/engine-firefox.png), [chromium](bot-checks/2026-12-21-1450/google-signin/chromium.png) | loaded in 7.3 s, 0 errors; `WebLiteSignIn`, text "Sign in Use your Google Account Email or phone …" (painting of the lite form: follow-up 4 below, not this ticket) | loaded in 20.6 s, `GlifWebSignIn`, the identifier form drawn completely; **no memory limit stop any more** (in all three runs); console: `Uncaught TypeError: Cannot read property 'length' of undefined` (1 error); longest task 8.3 s style and layout (epic "Inkrementelles Layout") | loaded in 0.3 s, 0 errors |
+| Microsoft | [engine](bot-checks/2026-12-21-1450/microsoft-signin/engine.png), [firefox](bot-checks/2026-12-21-1450/microsoft-signin/engine-firefox.png), [chromium](bot-checks/2026-12-21-1450/microsoft-signin/chromium.png) | loaded in 7.0 s; the body is shown (it stayed hidden before) with the page's "Trying to sign you in" step; console: 2 × `SyntaxError: Failed to execute 'postMessage' on 'Window': Invalid target origin 'undefined//undefined'`, 1 × `Unable to process binding "withProperties" … "hasFocusEx" … Message: Browser doesn't support triggering events` | loaded in 6.8 s, "Trying to sign you in", 2 × `Unable to process binding "template" … "hasFocus" … Browser doesn't support triggering events` | loaded in 0.5 s, 0 errors, the identifier form ("No account? Create one!", sign-in options), 5 documents |
 
 **Microsoft, layer by layer.** (1) `getStackSize` now runs through: the page's recursion ends in a caught RangeError (a probe in
 the loaded page reaches 16,242 frames). (2) The next layer was `ReferenceError: … Image is not defined` (twice, in the
@@ -41,7 +43,7 @@ wrong and we can't sign you in right now. Please try again later." Both browsers
 50058, a silent sign-in found no signed-in user; the same for Chromium's user agent and the engine's, fetched with curl), so the
 server was not the reason: `ConvergedLogin_PCore` writes a test cookie for `document.domain.split(".")` inside a `try` whose
 `catch` sets `iLoginMode` to `GenericError` (the probe read 5 instead of the server's 121), and the engine had no
-`document.domain`: added (the origin's host; setting it has no effect, as in Chrome). (4) Now the page goes on to its
+`document.domain`: added here first, merged with the same getter of #1452 (the origin's host; its setter checks the value as Chrome does and changes nothing). (4) Now the page goes on to its
 "Trying to sign you in" step and stops at two more missing DOM APIs, **not done in #1450** (follow-up): `document.createEvent`
 with `Event.prototype.initEvent` (Knockout's `triggerEvent` throws "Browser doesn't support triggering events" without them; the
 DOM's `Event` has no way to change type, bubbles and cancelable after construction), and the URL parts of `<a>` elements
@@ -51,6 +53,107 @@ documents (most likely the hidden frames of the session and desktop SSO probes, 
 
 **Google, the remaining `TypeError`.** It is the same `length` of `undefined` in `AccountsSignInUi` as on 2026-12-17; there it
 was taken for a follow-up of the memory stop, which is gone now, so it has a cause of its own (follow-up 5 below, its error part).
+
+## Cloudflare managed challenge after the `nonce` IDL attribute (#1447), 2026-12-21
+
+Follow-up 1 of the re-run of 2026-12-17 below. The engine now has the element's cryptographic nonce (HTML
+`[[CryptographicNonce]]`): the `nonce` content attribute sets it, `HTMLElement.nonce` and `SVGElement.nonce` read and write
+it, a clone keeps it, nonce hiding empties the content attribute under a header policy, and every CSP check of Core (inline
+and external scripts, after redirects, inline and `<link>` style sheets, styles in shadow trees, module imports, which inherit
+the importing script's nonce) reads it instead of the content attribute.
+
+- Command: `dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- <list> <out> --settle-seconds 8` with a list
+  holding only the `cloudflare-challenge` line of `tests/bot-checks.txt` (Chromium 156.0.8078.4 headless). Screens and
+  `results.json` in [bot-checks/2026-12-21/](bot-checks/2026-12-21/).
+- **Past the CSP refusal.** No "Refused to load the script" any more: the orchestration script
+  `/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=…` loads and runs.
+- **Then a Jint bug, worked around.** The script next stopped with `Uncaught TypeError: Cannot convert a BigInt value to a
+  number` (page blank): Jint 4.6.2 throws on the compound assignments `|=`, `^=`, `&=`, `<<=` and `>>=` with BigInts
+  (`HU[346656225^_0x9cc057]>>=eL`, the obfuscated names change per request), while `x >> y` works. `BigIntAssignmentRewriter`
+  in Script.Jint rewrites them to `x=x>>(y)` in scripts that mention BigInt (same kind of workaround as `AsyncResumeRewriter`).
+  This is probably also the Turnstile frame's error (follow-up 3 of the re-run below); not re-run here.
+- **What happens next.** The engine shows "Performing security verification" with the Ray ID, as Chromium does. The challenge
+  then goes on: one `Uncaught TypeError:` without a message, and a worker of a `blob:` URL that is cancelled ("The script
+  execution was canceled"); no iframe and no request to `challenges.cloudflare.com` yet, where Chromium goes on to
+  `challenges.cloudflare.com` (HTTP 401 for its private access token). So Cloudflare has not decided about the engine yet; TLS
+  and fingerprint still cannot be judged. Next causes: the empty TypeError and the cancelled worker.
+
+| ManagedWebEngine | Chromium |
+|---|---|
+| ![cloudflare-challenge in ManagedWebEngine](bot-checks/2026-12-21/cloudflare-challenge/engine.png) | ![cloudflare-challenge in Chromium](bot-checks/2026-12-21/cloudflare-challenge/chromium.png) |
+
+## hCaptcha after `style` on SVG elements (#1448, 2026-12-21)
+
+Follow-ups 2 and 8 of the re-run below: `SVGElement.style` and `dataset`, `SVGSVGElement.createSVGRect()`, `document.scripts`
+and the iframe IDL attributes `allow`, `frameBorder` and `scrolling` (an `allow` set by script reaches the frame's Permissions
+Policy). Only hCaptcha was run again.
+
+- Command: the line `hcaptcha` of [tests/bot-checks.txt](../../tests/bot-checks.txt) in a list of its own,
+  `dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- <list> artifacts/bot-checks --firefox-mask --settle-seconds 8`,
+  in the agent container on the ticket branch, Chromium 156.0.8078.4 headless. Load event, 8 s to settle; nothing clicked or typed.
+- Screens: [engine](bot-checks/2026-12-21/hcaptcha/engine.png), [firefox](bot-checks/2026-12-21/hcaptcha/engine-firefox.png),
+  [chromium](bot-checks/2026-12-21/hcaptcha/chromium.png).
+
+| | ManagedWebEngine | Firefox mask | Chromium |
+|---|---|---|---|
+| Load | 200, 4.3 s | 200, 4.1 s | 200, 0.3 s |
+| What it shows | the form, an empty space where the widget goes | same | the "I am human" checkbox |
+| Console errors | none | none | none |
+| Uncaught script errors | `ReferenceError: Image is not defined` (twice) | same | none |
+| Failed requests | `favicon.ico` 404 | same | `logo.png` aborted |
+| Script, long tasks | 5933 ms; 6 (8130 ms), longest 1844 ms in `api.js` | 5965 ms; 6 (8326 ms) | 904 ms; 6 (990 ms) |
+
+What hCaptcha shows now: the message "Your browser plugins or privacy policies are blocking the hCaptcha service" is gone,
+so `hcaptcha.render` no longer throws in the widget's constructor. The widget is still not drawn: where Chromium shows the
+checkbox, the engine leaves the space empty, and the page's script throws `ReferenceError: Image is not defined` twice. The
+`Image` constructor (HTML's legacy factory `new Image()` for `HTMLImageElement`) is missing in the engine; it is the next layer
+to look at. The long script time is unchanged.
+
+## Google's lite sign-in form painted (#1451, 2026-12-21)
+
+Follow-up 4 of the re-run below. **Cause: paint order in flex and grid containers (Layout).** The identifier page
+(`WebLiteSignIn`) is a flex container (`.BDEI9`, `position: relative`) whose first child is an absolute white layer over the
+whole container (`.yamFqe { position: absolute; inset: 0; background: #fff }`), followed by the card (`.Ha17qf`,
+`position: relative`). Both paint in the z-index 0 layer in tree order, so the card belongs above the layer. The flex and
+grid layouts appended absolutely positioned children after all items, and the stacking walk takes the fragment order as tree
+order: the layer painted over the card, and only the two links (`position: relative; z-index: 1`) showed. Scripts play no
+part: the page with every script removed showed the same. Fixed generally: the children of a flex or grid container are
+kept in the order-modified document order, absolute children counted as `order: 0` (CSS Flexbox 1 §5.4). Reduced cases:
+`StackingContextTests` (flex and grid) and the reference page `tests/reference-pages/stacking/flex-absolute-layer.html`.
+
+| Before | Engine (own identity) | Chromium |
+| --- | --- | --- |
+| [engine-before](bot-checks/2026-12-21/google-signin/engine-before.png) | [engine](bot-checks/2026-12-21/google-signin/engine.png) | [chromium](bot-checks/2026-12-21/google-signin/chromium.png) |
+
+Regression check (local, before and after the fix on the same machine): WPT reftests of `css/css-flexbox/` and
+`css/css-grid/` 719 → 720 of 2642 (`css/css-flexbox/flexbox-paint-ordering-003.html` now passes, none fails that passed,
+the same 7 timeouts); the whole WPT reftest suite 4598 → 4599 of 11209 (`baseline.txt` updated from 4572, which was stale; the other flips between the two full runs were timing-dependent tests that pass again alone or fail the same way before); the render
+comparison of all 131 reference pages: none changed by the fix (`webgpu/cube` and `webgpu/triangle` differ from their
+references the same way before and after, there is no WebGPU adapter in the container). `css-position` is not vendored.
+
+Left over, small: the card sits at the top instead of centred (the container's growing `::before` and `::after` with
+`min-height: 100vh`), it is taller than in Chromium, and the field's label sits a few pixels off.
+
+## GitHub sign-in after the CSSOM core (#1452, 2026-12-21)
+
+Follow-up 9 below: `https://github.com/login` alone from `tests/bot-checks.txt`, with the CSSOM core of #1452
+(`document.styleSheets`, `CSSStyleSheet.insertRule` and the rule classes, `document.domain`), run as
+`dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- <github line> <folder> --settle-seconds 8` (engine
+identity only; Chromium 156.0.8078.4 for comparison). The first screens and `results.json` of this run are in
+[bot-checks/2026-12-21/](bot-checks/2026-12-21/): [engine](bot-checks/2026-12-21/github-signin/engine.png),
+[chromium](bot-checks/2026-12-21/github-signin/chromium.png).
+
+| | ManagedWebEngine | Chromium |
+|---|---|---|
+| Result | loaded in 14.3 s, form drawn (username, password, "Sign in", "Create an account", footer); no logo and no "Sign in to GitHub" heading, no "Continue with Google/Apple" and no passkey button; similarity 0.92 | loaded in 0.5 s, 0 errors |
+| Console (uncaught script errors, in this order) | `Uncaught TypeError: Property 'i' of object is not a function`; `Uncaught TypeError: Property 'n' of object is not a function`; 2 × `Uncaught TypeError: Cannot read property 'indexOf' of undefined`; no console errors, no failed requests | none |
+| Script time | 6.4 s of script, 11 long tasks (the longest 4.6 s in `core-*.js`) | 0.2 s |
+
+Before (2026-12-17): 7 errors. Gone: `insertRule` not a function (the CSSOM core), "Unable to get document domain" (the
+`document.domain` getter) and one of the three `indexOf` of undefined, which was a follow-up error of the failed
+`insertRule`. Re-assessed: the `'i'`/`'n'` not a function errors and the two other `indexOf` errors stay with the CSSOM in
+place, so they are not follow-up errors of the missing CSSOM; their cause is still unknown (the missing React parts, the
+passkey and the social sign-in buttons, are most likely where they break) and stays open as before.
 
 ## Re-run of 2026-12-17 after `<noscript>` and iframes in shadow trees (#1405)
 

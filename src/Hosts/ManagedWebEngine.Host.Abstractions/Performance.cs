@@ -18,9 +18,13 @@ public sealed record GetPerformanceMetrics(PageId Page, long RequestId) : HostMe
 public sealed record PerformanceMetricsReported(PageId Page, long RequestId, PerformanceCounters Counters, FramePhaseTimings LastFrame,
     LongTask[] LongTasks, PageContentCounts Content, EngineProcessMemory Process) : EngineMessage(Page)
 {
+    /// <summary>The input latency per kind of input (#1460), only the kinds with numbered inputs so far, in the order of the kinds.</summary>
+    public InputLatency[] InputLatencies { get; init; } = [];
+
     public bool Equals(PerformanceMetricsReported? other) =>
         other is not null && base.Equals(other) && RequestId == other.RequestId && Counters == other.Counters && LastFrame == other.LastFrame
-        && LongTasks.AsSpan().SequenceEqual(other.LongTasks) && Content == other.Content && Process == other.Process;
+        && LongTasks.AsSpan().SequenceEqual(other.LongTasks) && Content == other.Content && Process == other.Process
+        && InputLatencies.AsSpan().SequenceEqual(other.InputLatencies);
 
     public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Counters, LongTasks.Length);
 }
@@ -63,3 +67,17 @@ public readonly record struct PageContentCounts(int Documents, int DomNodes, int
 /// </summary>
 public readonly record struct EngineProcessMemory(long WorkingSetBytes, long PrivateBytes, long ManagedHeapBytes, long TotalAllocatedBytes,
     int Gen0Collections, int Gen1Collections, int Gen2Collections, float GcPauseTimePercent);
+
+/// <summary>
+/// The latency from an input to the frame that shows it (#1460), of the last <see cref="LatencyStats"/> window of one kind of
+/// input: Engine from the input's arrival at the engine to its frame's <see cref="FrameReady"/>, Host from that frame's arrival
+/// at the host to its drawing (<see cref="FramePresented"/>). An input that changes nothing on screen has no frame and no
+/// sample; of several inputs shown by the same frame the oldest counts.
+/// </summary>
+public readonly record struct InputLatency(InputKind Kind, LatencyStats Engine, LatencyStats Host);
+
+/// <summary>The kinds of input of <see cref="InputLatency"/>: keys and committed text, the mouse wheel, pointer moves and buttons.</summary>
+public enum InputKind : byte { Key, Wheel, Pointer }
+
+/// <summary>Samples of a latency in milliseconds: how many (of the last ones kept), median, 95th percentile and maximum.</summary>
+public readonly record struct LatencyStats(int Count, float P50Ms, float P95Ms, float MaxMs);
