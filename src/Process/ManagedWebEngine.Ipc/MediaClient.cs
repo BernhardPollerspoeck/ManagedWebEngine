@@ -252,6 +252,9 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
                     // Copied out (or the player is gone): the segment is free for the next frame.
                     Send(MediaWire.Message(MediaMessageKind.FrameDone, id));
                     break;
+                case MediaMessageKind.State:
+                    _players.GetValueOrDefault(id)?.Update(reader.ReadSnapshot());
+                    break;
                 case MediaMessageKind.Surface:
                     _players.GetValueOrDefault(id)?.OnSurface(reader);
                     break;
@@ -483,9 +486,25 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
             }
         }
 
-        public void SetDuration(double seconds) => Send(MediaMessageKind.SetDuration, w => w.Write(seconds));
+        public void SetDuration(double seconds) => CallWithSnapshot(MediaMessageKind.SetDuration, w =>
+        {
+            w.Write(id);
+            w.Write(seconds);
+        });
 
-        public void EndOfStream() => Send(MediaMessageKind.EndOfStream);
+        public void EndOfStream() => CallWithSnapshot(MediaMessageKind.EndOfStream, w => w.Write(id));
+
+        // A call whose answer is the player's properties after it (the new duration, which the page reads at once).
+        private void CallWithSnapshot(MediaMessageKind kind, Action<BinaryWriter> payload)
+        {
+            using var reply = channel?.Call(kind, payload);
+            if (reply is not null)
+            {
+                Update(reply.ReadSnapshot());
+            }
+        }
+
+        internal void Update(MediaSnapshot snapshot) => Volatile.Write(ref _snapshot, snapshot);
 
         public void Dispose()
         {
@@ -641,6 +660,7 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
             var status = (MediaTrackStatus)reply.ReadByte();
             var message = reply.ReadString();
             Volatile.Write(ref _buffered, reply.ReadRanges());
+            player.Update(reply.ReadSnapshot());
             switch (status)
             {
                 case MediaTrackStatus.InvalidData:

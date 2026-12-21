@@ -44,6 +44,9 @@ internal enum MediaMessageKind : byte
     NeedSegment = 43,
     Frame = 44,
     Surface = 45,
+
+    // The player's properties after a call that raises no event of its own (play, pause, seek, rate).
+    State = 46,
 }
 
 /// <summary>

@@ -36,6 +36,8 @@
     <Compile Include="..\..\src\Core\ManagedWebEngine.Core\Mp4Decryption.cs" Link="Media\Mp4Decryption.cs" />
     <!-- The wire format of the process boundary, for the message round trips. -->
     <ProjectReference Include="..\..\src\Process\ManagedWebEngine.Ipc\ManagedWebEngine.Ipc.csproj" />
+    <!-- The media program (#1486): the media contract runs against the backends behind it (Media/MediaProcessContractTests.cs). -->
+    <ProjectReference Include="..\..\src\Process\ManagedWebEngine.MediaProcess\ManagedWebEngine.MediaProcess.csproj" />
     <ProjectReference Include="..\..\src\Css\ManagedWebEngine.Css.AngleSharp\ManagedWebEngine.Css.AngleSharp.csproj" />
     <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Text.HarfBuzz\ManagedWebEngine.Text.HarfBuzz.csproj" />
     <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Text.Unicode\ManagedWebEngine.Text.Unicode.csproj" />

@@ -58,7 +58,7 @@ public static class MediaServer
     {
         private readonly Lock _write = new();
         private readonly ConcurrentDictionary<int, ServedPlayer> _players = new();
-        private readonly ConcurrentDictionary<int, IMediaTrackBuffer> _tracks = new();
+        private readonly ConcurrentDictionary<int, (IMediaTrackBuffer Track, ServedPlayer Owner)> _tracks = new();
         private readonly ConcurrentDictionary<int, TaskCompletionSource<(long? Length, byte[]? Bytes, string? Error)>> _reads = new();
         private readonly ConcurrentDictionary<int, CancellationTokenSource> _operations = new();
         private int _nextRead;
@@ -96,16 +96,20 @@ public static class MediaServer
                     break;
                 case MediaMessageKind.Play:
                     _players[id].Player?.Play();
+                    _players[id].SendState();
                     break;
                 case MediaMessageKind.Pause:
                     _players[id].Player?.Pause();
+                    _players[id].SendState();
                     break;
                 case MediaMessageKind.Seek:
                     _players[id].Player?.Seek(reader.ReadDouble());
+                    _players[id].SendState();
                     break;
                 case MediaMessageKind.SetRate:
                     var rate = reader.ReadDouble();
                     _players[id].Player?.Rate = rate;
+                    _players[id].SendState();
                     break;
                 case MediaMessageKind.SetVolume:
                     var volume = reader.ReadDouble();
@@ -129,25 +133,30 @@ public static class MediaServer
                     var owner = reader.ReadInt32();
                     if (_tracks.TryRemove(id, out var removed) && _players.TryGetValue(owner, out var ownerPlayer))
                     {
-                        (ownerPlayer.Player as IMediaSegmentPlayer)?.RemoveTrack(removed);
+                        (ownerPlayer.Player as IMediaSegmentPlayer)?.RemoveTrack(removed.Track);
                     }
 
                     break;
+                // Answered with the player's properties after the call: the page reads the new duration at once.
                 case MediaMessageKind.SetDuration:
-                    (_players[id].Player as IMediaSegmentPlayer)?.SetDuration(reader.ReadDouble());
+                    var timed = _players[reader.ReadInt32()];
+                    (timed.Player as IMediaSegmentPlayer)?.SetDuration(reader.ReadDouble());
+                    Send(MediaMessageKind.Reply, id, timed.WriteSnapshot);
                     break;
                 case MediaMessageKind.EndOfStream:
-                    (_players[id].Player as IMediaSegmentPlayer)?.EndOfStream();
+                    var ended = _players[reader.ReadInt32()];
+                    (ended.Player as IMediaSegmentPlayer)?.EndOfStream();
+                    Send(MediaMessageKind.Reply, id, ended.WriteSnapshot);
                     break;
                 case MediaMessageKind.Append:
                     var appendTrack = _tracks[reader.ReadInt32()];
                     var bytes = reader.ReadBytes(reader.ReadInt32());
-                    Run(id, appendTrack, token => appendTrack.AppendAsync(bytes, token));
+                    Run(id, appendTrack.Track, appendTrack.Owner, token => appendTrack.Track.AppendAsync(bytes, token));
                     break;
                 case MediaMessageKind.Remove:
                     var removeTrack = _tracks[reader.ReadInt32()];
                     var (start, end) = (reader.ReadDouble(), reader.ReadDouble());
-                    Run(id, removeTrack, token => removeTrack.RemoveAsync(start, end, token));
+                    Run(id, removeTrack.Track, removeTrack.Owner, token => removeTrack.Track.RemoveAsync(start, end, token));
                     break;
                 case MediaMessageKind.Cancel:
                     if (_operations.TryGetValue(id, out var operation))
@@ -157,10 +166,10 @@ public static class MediaServer
 
                     break;
                 case MediaMessageKind.ResetParser:
-                    _tracks[id].ResetParser();
+                    _tracks[id].Track.ResetParser();
                     break;
                 case MediaMessageKind.SetTimestampOffset:
-                    _tracks[id].TimestampOffset = reader.ReadDouble();
+                    _tracks[id].Track.TimestampOffset = reader.ReadDouble();
                     break;
                 case MediaMessageKind.ReadReply:
                     var known = reader.ReadInt64();
@@ -194,7 +203,7 @@ public static class MediaServer
             {
                 try
                 {
-                    _tracks[track] = segments.AddTrack(mimeType);
+                    _tracks[track] = (segments.AddTrack(mimeType), served);
                     added = true;
                 }
                 catch (NotSupportedException)
@@ -205,8 +214,8 @@ public static class MediaServer
             Send(MediaMessageKind.Reply, request, w => w.Write(added));
         }
 
-        // An append or a remove, answered with its outcome and the track's buffered ranges once it finished.
-        private void Run(int request, IMediaTrackBuffer track, Func<CancellationToken, Task> operation)
+        // An append or a remove, answered with its outcome, the track's buffered ranges and the player's properties once it finished.
+        private void Run(int request, IMediaTrackBuffer track, ServedPlayer owner, Func<CancellationToken, Task> operation)
         {
             var cancellation = new CancellationTokenSource();
             _operations[request] = cancellation;
@@ -241,6 +250,7 @@ public static class MediaServer
                     w.Write((byte)status);
                     w.Write(message);
                     w.WriteRanges(track.Buffered);
+                    owner.WriteSnapshot(w);
                 });
             });
         }
@@ -373,6 +383,22 @@ public static class MediaServer
 
         public IMediaPlayer? Player { get; private set; }
 
+        public void WriteSnapshot(BinaryWriter writer)
+        {
+            if (Player is { } player)
+            {
+                writer.WriteSnapshot(player);
+                return;
+            }
+
+            writer.Write((byte)MediaPlayerState.Failed);
+            writer.Write(double.NaN);
+            writer.Write(0.0);
+            writer.Write(0);
+            writer.Write(0);
+            writer.Write(0);
+        }
+
         public void Attach(IMediaPlayer? player)
         {
             Player = player;
@@ -392,17 +418,36 @@ public static class MediaServer
                     w.Write((byte)MediaErrorKind.SourceNotSupported);
                     w.WriteNullableString("The media process has no media backend on this system.");
                     w.Write(false);
-                    w.Write((byte)MediaPlayerState.Failed);
-                    w.Write(double.NaN);
-                    w.Write(0.0);
-                    w.Write(0);
-                    w.Write(0);
-                    w.Write(0);
+                    WriteSnapshot(w);
                 });
                 return;
             }
 
             Player.Load();
+        }
+
+        /// <summary>The player's properties now, in order with its events and frames.</summary>
+        public void SendState()
+        {
+            if (Player is not null)
+            {
+                Send(MediaWire.Message(MediaMessageKind.State, id, WriteSnapshot));
+            }
+        }
+
+        // An event or a state: sent at once, or after the frame that waits.
+        private void Send(byte[] message)
+        {
+            lock (_lock)
+            {
+                if (_waiting is not null)
+                {
+                    _held.Add(message);
+                    return;
+                }
+
+                connection.Send(message);
+            }
         }
 
         private void OnEvent(object? sender, MediaPlayerEvent e)
@@ -426,16 +471,7 @@ public static class MediaServer
 
                 w.WriteSnapshot(player);
             });
-            lock (_lock)
-            {
-                if (_waiting is not null)
-                {
-                    _held.Add(message);
-                    return;
-                }
-
-                connection.Send(message);
-            }
+            Send(message);
         }
 
         public void Present(VideoFrame frame)
