@@ -4,15 +4,15 @@ using ManagedWebEngine.Renderer;
 
 // ManagedWebEngine.Renderer (--endpoint <pipe-name-or-socket-path> | --endpoint-handle <handle>) --frames <directory>
 //   --network <pipe-name-or-socket-path> [--broker <socket-path> --frames-socket <socket-path> --sandbox full|filter]
-//   [--gpu-broker <socket-path-or-pipe-name> | --gpu-broker-handle <handle>] [--gpu-in-process] [--media-process] [--system-fonts] [--no-caret-blink] [--animation-time <ms>] [--site-isolation] [--test-hooks]
+//   [--process-broker <socket-path-or-pipe-name> | --process-broker-handle <handle>] [--gpu-in-process] [--media-process] [--system-fonts] [--no-caret-blink] [--animation-time <ms>] [--site-isolation] [--test-hooks]
 //   [--user-agent <json>]
 // Started by the host (IpcEngineConnection.Start), not by people: connects to the host's endpoint, serves one connection
 // and ends when the host closes it. It has no network of its own: requests, cookies and cache go to the engine's network
 // process at --network. In the Windows sandbox it may not open the host's pipe by name: it inherits the connected pipe and
 // gets its handle with --endpoint-handle instead. Sandboxed on Linux (--sandbox): it connects to the host and its broker first,
 // then installs its seccomp filter and creates no socket after that; each connection to the network process comes from the
-// host over the broker, and the frames' shared memory goes to the host as descriptors over the frames socket. With --gpu-broker
-// (or, in the Windows sandbox, the inherited pipe of --gpu-broker-handle) WebGPU and WebGL run in the engine's GPU process
+// host over the broker, and the frames' shared memory goes to the host as descriptors over the frames socket. With --process-broker
+// (or, in the Windows sandbox, the inherited pipe of --process-broker-handle) WebGPU and WebGL run in the engine's GPU process
 // (#1222), reached through the host; without it, or with --gpu-in-process, in this process. With --media-process the same broker
 // also reaches the engine's media process (#1486), where <video> and <audio> play; without it the media backend runs in this
 // process (none when sandboxed).
@@ -23,8 +23,8 @@ string? network = null;
 string? broker = null;
 string? framesSocket = null;
 string? sandbox = null;
-string? gpuBroker = null;
-long? gpuBrokerHandle = null;
+string? processBroker = null;
+long? processBrokerHandle = null;
 var gpuInProcess = false;
 var mediaProcess = false;
 var systemFonts = false;
@@ -60,11 +60,11 @@ for (var i = 0; i < args.Length; i++)
         case "--sandbox" when hasValue && args[i + 1] is "full" or "filter":
             sandbox = args[++i];
             break;
-        case "--gpu-broker" when hasValue:
-            gpuBroker = args[++i];
+        case "--process-broker" when hasValue:
+            processBroker = args[++i];
             break;
-        case "--gpu-broker-handle" when hasValue && OperatingSystem.IsWindows() && long.TryParse(args[i + 1], NumberStyles.None, CultureInfo.InvariantCulture, out var gpuHandle):
-            gpuBrokerHandle = gpuHandle;
+        case "--process-broker-handle" when hasValue && OperatingSystem.IsWindows() && long.TryParse(args[i + 1], NumberStyles.None, CultureInfo.InvariantCulture, out var brokerHandle):
+            processBrokerHandle = brokerHandle;
             i++;
             break;
         case "--gpu-in-process":
@@ -112,7 +112,7 @@ if ((endpoint is null && endpointHandle is null) || frames is null || network is
 Stream stream;
 Stream? brokerStream = null;
 Stream? framesStream = null;
-Stream? gpuStream = null;
+Stream? processBrokerStream = null;
 try
 {
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -125,13 +125,13 @@ try
         framesStream = await IpcTransport.ConnectAsync(framesSocket!, timeout.Token);
     }
 
-    if (gpuBrokerHandle is { } inheritedGpu && OperatingSystem.IsWindows())
+    if (processBrokerHandle is { } inheritedBroker && OperatingSystem.IsWindows())
     {
-        gpuStream = IpcTransport.FromInheritedHandle((nint)inheritedGpu);
+        processBrokerStream = IpcTransport.FromInheritedHandle((nint)inheritedBroker);
     }
-    else if (gpuBroker is not null)
+    else if (processBroker is not null)
     {
-        gpuStream = await IpcTransport.ConnectAsync(gpuBroker, timeout.Token);
+        processBrokerStream = await IpcTransport.ConnectAsync(processBroker, timeout.Token);
     }
 }
 catch (Exception exception) when (exception is IOException or OperationCanceledException or System.Net.Sockets.SocketException
@@ -144,10 +144,10 @@ catch (Exception exception) when (exception is IOException or OperationCanceledE
 await using (stream)
 await using (brokerStream)
 await using (framesStream)
-await using (gpuStream)
+await using (processBrokerStream)
 {
-    using var gpuClient = gpuStream is null || gpuInProcess ? null : new GpuClient(() => GpuBroker.Connect(gpuStream), frames);
-    using var mediaClient = gpuStream is null || !mediaProcess ? null : new MediaClient(() => GpuBroker.ConnectMedia(gpuStream), frames);
+    using var gpuClient = processBrokerStream is null || gpuInProcess ? null : new GpuClient(() => ProcessBroker.ConnectGpu(processBrokerStream), frames);
+    using var mediaClient = processBrokerStream is null || !mediaProcess ? null : new MediaClient(() => ProcessBroker.ConnectMedia(processBrokerStream), frames);
     await using var networkClient = brokerStream is not null
         ? new NetworkClient(cancellationToken => NetworkBroker.ConnectAsync(brokerStream, cancellationToken))
         : new NetworkClient(network);

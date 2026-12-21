@@ -13,7 +13,8 @@ namespace ManagedWebEngine.Contracts.Tests.Media;
 /// </summary>
 public sealed class TestMediaBackendThroughProcessContractTests : MediaBackendContract, IDisposable
 {
-    private readonly string _folder = Directory.CreateTempSubdirectory("mwe-media-").FullName;
+    // A session folder as the engine makes it: on Windows the media server takes frame segments only from such a folder.
+    private readonly string _folder = IpcEngineConnection.CreateSessionDirectory();
     private readonly CancellationTokenSource _stop = new();
     private readonly List<(TestMediaBackend Inner, MediaClient Client, Task Serving)> _backends = [];
 
@@ -31,7 +32,7 @@ public sealed class TestMediaBackendThroughProcessContractTests : MediaBackendCo
         }
 
         _stop.Dispose();
-        Directory.Delete(_folder, recursive: true);
+        IpcEngineConnection.TryDelete(_folder);
     }
 
     protected override IMediaBackend CreateBackend() => Serve(new TestMediaBackend());
@@ -72,15 +73,108 @@ public sealed class TestMediaBackendThroughProcessContractTests : MediaBackendCo
         }
     }
 
-    private MediaClient Serve(TestMediaBackend backend)
+    // GStreamer's Load reads the first bytes in the call when the length is unknown, as it is for the engine's byte source
+    // before its first read: the media server must answer that read while Load waits for it (#1486, found in review).
+    [Fact]
+    public async Task A_load_that_reads_the_resource_in_the_call_gets_its_bytes()
+    {
+        var (bytes, type, _, _) = Resource();
+        var inner = new TestMediaBackend();
+        var client = Serve(inner, new ReadingInLoad(inner));
+        using var player = client.CreatePlayer(new LengthUnknownUntilRead(new MemoryMediaByteSource(bytes, type)), new RecordingFrameSink());
+        var canPlay = new TaskCompletionSource();
+        player.EventRaised += (_, e) =>
+        {
+            if (e.Kind == MediaPlayerEventKind.CanPlay)
+            {
+                canPlay.TrySetResult();
+            }
+        };
+
+        player.Load();
+
+        await canPlay.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+    }
+
+    private MediaClient Serve(TestMediaBackend backend) => Serve(backend, backend);
+
+    private MediaClient Serve(TestMediaBackend inner, IMediaBackend backend)
     {
         var endpoint = IpcTransport.NewEndpoint(_folder, $"media-{_backends.Count}.sock");
         var listening = new TaskCompletionSource();
         var serving = MediaServer.ServeAsync(backend, endpoint, () => listening.TrySetResult(), _stop.Token);
         listening.Task.Wait(TimeSpan.FromSeconds(10));
         var client = new MediaClient(() => IpcTransport.ConnectAsync(endpoint).GetAwaiter().GetResult(), _folder);
-        _backends.Add((backend, client, serving));
+        _backends.Add((inner, client, serving));
         return client;
+    }
+
+    /// <summary>The test backend whose players read their resource's first bytes inside Load, blocking, as GStreamer does.</summary>
+    private sealed class ReadingInLoad(TestMediaBackend inner) : IMediaBackend
+    {
+        public MediaSupport CanPlayType(string mimeType) => inner.CanPlayType(mimeType);
+
+        public MediaSupport CanPlaySegments(string mimeType) => inner.CanPlaySegments(mimeType);
+
+        public IMediaPlayer CreatePlayer(IMediaByteSource source, IVideoFrameSink frames) => new Player(inner.CreatePlayer(source, frames), source);
+
+        public IMediaSegmentPlayer CreateSegmentPlayer(IVideoFrameSink frames) => inner.CreateSegmentPlayer(frames);
+
+        private sealed class Player(IMediaPlayer player, IMediaByteSource source) : IMediaPlayer
+        {
+            public void Load()
+            {
+                source.ReadAsync(0, new byte[16], CancellationToken.None).AsTask().GetAwaiter().GetResult();
+                player.Load();
+            }
+
+            public void Play() => player.Play();
+
+            public void Pause() => player.Pause();
+
+            public void Seek(double seconds) => player.Seek(seconds);
+
+            public double Rate { get => player.Rate; set => player.Rate = value; }
+
+            public double Volume { get => player.Volume; set => player.Volume = value; }
+
+            public bool Muted { get => player.Muted; set => player.Muted = value; }
+
+            public MediaPlayerState State => player.State;
+
+            public double Duration => player.Duration;
+
+            public double CurrentTime => player.CurrentTime;
+
+            public IReadOnlyList<MediaTimeRange> Buffered => player.Buffered;
+
+            public MediaSize VideoSize => player.VideoSize;
+
+            public event EventHandler<MediaPlayerEvent>? EventRaised
+            {
+                add => player.EventRaised += value;
+                remove => player.EventRaised -= value;
+            }
+
+            public void Dispose() => player.Dispose();
+        }
+    }
+
+    /// <summary>A byte source that knows its length only after its first read, as the engine's does.</summary>
+    private sealed class LengthUnknownUntilRead(IMediaByteSource inner) : IMediaByteSource
+    {
+        private volatile bool _read;
+
+        public string? MimeType => inner.MimeType;
+
+        public long? Length => _read ? inner.Length : null;
+
+        public async ValueTask<int> ReadAsync(long offset, Memory<byte> buffer, CancellationToken cancellationToken)
+        {
+            var count = await inner.ReadAsync(offset, buffer, cancellationToken);
+            _read = true;
+            return count;
+        }
     }
 }
 
@@ -90,7 +184,8 @@ public sealed class TestMediaBackendThroughProcessContractTests : MediaBackendCo
 /// </summary>
 public sealed class MediaProcessFixture : IAsyncDisposable
 {
-    private readonly string _folder = Directory.CreateTempSubdirectory("mwe-media-").FullName;
+    // A session folder as the engine makes it: on Windows the media program takes frame segments only from such a folder.
+    private readonly string _folder = IpcEngineConnection.CreateSessionDirectory();
     private readonly List<MediaClient> _clients = [];
 
     public MediaProcess Process { get; } = new(Path.Combine(AppContext.BaseDirectory, "ManagedWebEngine.MediaProcess.dll"));
@@ -115,14 +210,15 @@ public sealed class MediaProcessFixture : IAsyncDisposable
         }
 
         await Process.DisposeAsync();
-        Directory.Delete(_folder, recursive: true);
+        IpcEngineConnection.TryDelete(_folder);
     }
 }
 
 /// <summary>
 /// The contract against the system's GStreamer behind the media program (#1486): the same clips and checks as
-/// <see cref="GStreamerMediaBackendContractTests"/>, through the renderer's proxies. Skipped where GStreamer is missing (as in
-/// the agent container, where tests/run-autotest.sh leaves the in-process class out by name), and on Windows.
+/// <see cref="GStreamerMediaBackendContractTests"/>, through the renderer's proxies. Skipped where GStreamer or one of the
+/// elements the in-process class needs is missing (where tests/run-autotest.sh leaves that class out by name, as in the agent
+/// container), and on Windows.
 /// </summary>
 public sealed class GStreamerMediaBackendThroughProcessContractTests(MediaProcessFixture media) : GStreamerMediaBackendContractTests,
     IClassFixture<MediaProcessFixture>
@@ -151,9 +247,21 @@ public sealed class GStreamerMediaBackendThroughProcessContractTests(MediaProces
         return base.LackingPlugin();
     }
 
-    private static void SkipWithoutGStreamer() =>
+    // The elements tests/run-autotest.sh asks gst-inspect-1.0 for before it runs the in-process class.
+    private static readonly string[] Elements =
+        ["playbin", "appsrc", "appsink", "videotestsrc", "jpegenc", "avimux", "avidemux", "jpegdec", "qtmux", "qtdemux"];
+
+    private static void SkipWithoutGStreamer()
+    {
         Assert.SkipWhen(OperatingSystem.IsWindows() || GStreamerMediaBackend.TryCreate() is null,
             "GStreamer (libgstreamer-1.0, libgstapp-1.0, playbin) is not installed: the media program has no backend to test.");
+        foreach (var element in Elements)
+        {
+            var factory = Native.gst_element_factory_find(element);
+            Assert.SkipWhen(factory == 0, $"The GStreamer element {element} is missing.");
+            Native.gst_object_unref(factory);
+        }
+    }
 }
 
 /// <summary>

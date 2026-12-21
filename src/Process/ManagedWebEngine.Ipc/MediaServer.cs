@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net.Sockets;
+using System.Threading.Channels;
 using ManagedWebEngine.Media;
 using ManagedWebEngine.Sandbox.Linux;
 
@@ -17,41 +18,107 @@ public static class MediaServer
     public static Task ServeAsync(IMediaBackend? backend, string endpoint, Action listening, CancellationToken cancellationToken,
         string? allowedIdentity = null)
     {
-        var connections = new List<Task>();
-        return IpcTransport.AcceptManyAsync(endpoint, listening, stream =>
-        {
-            lock (connections)
-            {
-                connections.RemoveAll(t => t.IsCompleted);
-                connections.Add(Task.Run(() => ServeConnectionAsync(backend, stream, cancellationToken)));
-            }
-        }, cancellationToken, allowedIdentity).ContinueWith(_ => { }, TaskScheduler.Default);
+        return IpcTransport.AcceptManyAsync(endpoint, listening, stream => _ = Task.Run(() => ServeConnectionAsync(backend, stream, cancellationToken)),
+            cancellationToken, allowedIdentity).ContinueWith(_ => { }, TaskScheduler.Default);
     }
 
-    /// <summary>Serves one renderer's connection until it closes; its players are disposed then.</summary>
+    /// <summary>
+    /// Serves one renderer's connection until it closes; its players are disposed then. The read loop answers what the
+    /// backend's calls wait for itself (the bytes the renderer read, a freed frame, a new segment, a cancel); every call into
+    /// the backend runs in order on a worker of its own, so a call that reads the resource (GStreamer's Load reads its first
+    /// bytes in the call) never waits for the read loop it blocks.
+    /// </summary>
     public static async Task ServeConnectionAsync(IMediaBackend? backend, Stream stream, CancellationToken cancellationToken)
     {
         var connection = new Connection(backend, stream);
+        var calls = Channel.CreateUnbounded<(MediaMessageKind Kind, int Id, BinaryReader Payload)>(
+            new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
+        var worker = Task.Run(async () =>
+        {
+            try
+            {
+                await foreach (var (kind, id, payload) in calls.Reader.ReadAllAsync(CancellationToken.None).ConfigureAwait(false))
+                {
+                    using (payload)
+                    {
+                        connection.Handle(kind, id, payload);
+                    }
+                }
+            }
+            catch (Exception exception) when (IsConnectionEnd(exception))
+            {
+                // Nonsense from the renderer: its connection ends, which also ends the read loop.
+                await stream.DisposeAsync().ConfigureAwait(false);
+            }
+        }, CancellationToken.None);
         try
         {
             await using (stream)
             {
                 while (await MediaWire.ReadAsync(stream, cancellationToken).ConfigureAwait(false) is { } message)
                 {
-                    using var payload = message.Payload;
-                    connection.Handle(message.Kind, message.Id, payload);
+                    if (connection.HandleAtOnce(message.Kind, message.Id, message.Payload))
+                    {
+                        message.Payload.Dispose();
+                        continue;
+                    }
+
+                    calls.Writer.TryWrite(message);
                 }
             }
         }
-        catch (Exception exception) when (exception is IOException or SocketException or ObjectDisposedException or OperationCanceledException
-            or InvalidDataException or EndOfStreamException or KeyNotFoundException)
+        catch (Exception exception) when (IsConnectionEnd(exception))
         {
             // The renderer is gone, or it sent nonsense: its connection ends.
         }
         finally
         {
+            // Pending reads fail, so a call that waits for one returns; the worker skips the calls still queued.
+            connection.Close();
+            calls.Writer.TryComplete();
+            await worker.ConfigureAwait(false);
             connection.Dispose();
         }
+    }
+
+    private static bool IsConnectionEnd(Exception exception) =>
+        exception is IOException or SocketException or ObjectDisposedException or OperationCanceledException or InvalidDataException
+            or EndOfStreamException or KeyNotFoundException;
+
+    /// <summary>
+    /// The segment of a Segment message. On Linux only a memfd passed over the socket: a path from the renderer is refused.
+    /// On Windows a file the renderer made in its session folder: only a file named <c>media-…</c>, no link, directly in a
+    /// session folder of an engine (<c>managedwebengine-…</c> in the temporary folder). This process has no sandbox, so a
+    /// compromised renderer must not make it write frames into any other file of the user.
+    /// </summary>
+    private static MappedSegment OpenSegment(Stream stream, string path)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            if (path.Length > 0)
+            {
+                throw new InvalidDataException("A segment comes as a descriptor here, not as a path.");
+            }
+
+            var socket = (stream as NetworkStream)?.Socket ?? throw new InvalidDataException("A shared memory descriptor needs a Unix domain socket.");
+            var (descriptor, _) = DescriptorPassing.Receive(socket);
+            return descriptor < 0
+                ? throw new InvalidDataException("No shared memory descriptor.")
+                : MappedSegment.FromDescriptor(descriptor, writable: true);
+        }
+
+        var file = new FileInfo(Path.GetFullPath(path));
+        var folder = file.Directory;
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath()));
+        if (!file.Name.StartsWith("media-", StringComparison.Ordinal) || folder is null
+            || !folder.Name.StartsWith("managedwebengine-", StringComparison.Ordinal)
+            || !string.Equals(Path.TrimEndingDirectorySeparator(folder.Parent?.FullName ?? ""), root, StringComparison.OrdinalIgnoreCase)
+            || !file.Exists || file.Attributes.HasFlag(FileAttributes.ReparsePoint) || folder.Attributes.HasFlag(FileAttributes.ReparsePoint))
+        {
+            throw new InvalidDataException($"\"{path}\" is no media segment of a renderer's session folder.");
+        }
+
+        return MappedSegment.Open(file.FullName, writable: true);
     }
 
     private sealed class Connection(IMediaBackend? backend, Stream stream) : IDisposable
@@ -64,8 +131,71 @@ public static class MediaServer
         private int _nextRead;
         private volatile bool _closed;
 
+        /// <summary>
+        /// The messages a backend's call may wait for, handled on the read loop: true when <paramref name="kind"/> is one. A
+        /// segment's descriptor follows its message on the socket, so it is taken off right here.
+        /// </summary>
+        public bool HandleAtOnce(MediaMessageKind kind, int id, BinaryReader reader)
+        {
+            switch (kind)
+            {
+                case MediaMessageKind.ReadReply:
+                    var known = reader.ReadInt64();
+                    var answer = reader.ReadBoolean() ? (known < 0 ? (long?)null : known, reader.ReadBytes(reader.ReadInt32()), (string?)null)
+                        : (known < 0 ? null : known, null, reader.ReadString());
+                    if (_reads.TryRemove(id, out var read))
+                    {
+                        read.TrySetResult(answer);
+                    }
+
+                    return true;
+                case MediaMessageKind.Segment:
+                    var segment = OpenSegment(stream, reader.ReadString());
+                    if (_players.TryGetValue(id, out var framed))
+                    {
+                        framed.NewSegment(segment);
+                    }
+                    else
+                    {
+                        // A player disposed meanwhile.
+                        segment.Dispose();
+                    }
+
+                    return true;
+                case MediaMessageKind.FrameDone:
+                    if (_players.TryGetValue(id, out var shown))
+                    {
+                        shown.FrameDone();
+                    }
+
+                    return true;
+                case MediaMessageKind.Cancel:
+                    if (_operations.TryGetValue(id, out var operation))
+                    {
+                        try
+                        {
+                            operation.Cancel();
+                        }
+                        catch (ObjectDisposedException)
+                        {
+                            // The append or remove finished meanwhile.
+                        }
+                    }
+
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        /// <summary>A call into the backend, on the connection's worker, in the order the renderer sent them.</summary>
         public void Handle(MediaMessageKind kind, int id, BinaryReader reader)
         {
+            if (_closed)
+            {
+                return;
+            }
+
             switch (kind)
             {
                 case MediaMessageKind.CanPlayType:
@@ -139,14 +269,15 @@ public static class MediaServer
                     break;
                 // Answered with the player's properties after the call: the page reads the new duration at once.
                 case MediaMessageKind.SetDuration:
-                    var timed = _players.GetValueOrDefault(reader.ReadInt32()) ?? new ServedPlayer(this, 0);
-                    (timed.Player as IMediaSegmentPlayer)?.SetDuration(reader.ReadDouble());
-                    Send(MediaMessageKind.Reply, id, timed.WriteSnapshot);
+                    var timed = _players.GetValueOrDefault(reader.ReadInt32());
+                    var duration = reader.ReadDouble();
+                    (timed?.Player as IMediaSegmentPlayer)?.SetDuration(duration);
+                    Send(MediaMessageKind.Reply, id, w => ServedPlayer.WriteSnapshot(w, timed?.Player));
                     break;
                 case MediaMessageKind.EndOfStream:
-                    var ended = _players.GetValueOrDefault(reader.ReadInt32()) ?? new ServedPlayer(this, 0);
-                    (ended.Player as IMediaSegmentPlayer)?.EndOfStream();
-                    Send(MediaMessageKind.Reply, id, ended.WriteSnapshot);
+                    var ended = _players.GetValueOrDefault(reader.ReadInt32());
+                    (ended?.Player as IMediaSegmentPlayer)?.EndOfStream();
+                    Send(MediaMessageKind.Reply, id, w => ServedPlayer.WriteSnapshot(w, ended?.Player));
                     break;
                 case MediaMessageKind.Append:
                     var appendTrack = _tracks[reader.ReadInt32()];
@@ -158,48 +289,11 @@ public static class MediaServer
                     var (start, end) = (reader.ReadDouble(), reader.ReadDouble());
                     Run(id, removeTrack.Track, removeTrack.Owner, token => removeTrack.Track.RemoveAsync(start, end, token));
                     break;
-                case MediaMessageKind.Cancel:
-                    if (_operations.TryGetValue(id, out var operation))
-                    {
-                        operation.Cancel();
-                    }
-
-                    break;
                 case MediaMessageKind.ResetParser:
                     _tracks[id].Track.ResetParser();
                     break;
                 case MediaMessageKind.SetTimestampOffset:
                     _tracks[id].Track.TimestampOffset = reader.ReadDouble();
-                    break;
-                case MediaMessageKind.ReadReply:
-                    var known = reader.ReadInt64();
-                    var answer = reader.ReadBoolean() ? (known < 0 ? (long?)null : known, reader.ReadBytes(reader.ReadInt32()), (string?)null)
-                        : (known < 0 ? null : known, null, reader.ReadString());
-                    if (_reads.TryRemove(id, out var read))
-                    {
-                        read.TrySetResult(answer);
-                    }
-
-                    break;
-                case MediaMessageKind.Segment:
-                    if (_players.TryGetValue(id, out var framed))
-                    {
-                        framed.NewSegment(stream, reader);
-                    }
-                    else
-                    {
-                        // A player disposed meanwhile: its descriptor is taken off the socket all the same, and closed.
-                        using var gone = new ServedPlayer(this, id);
-                        gone.NewSegment(stream, reader);
-                    }
-
-                    break;
-                case MediaMessageKind.FrameDone:
-                    if (_players.TryGetValue(id, out var shown))
-                    {
-                        shown.FrameDone();
-                    }
-
                     break;
                 default:
                     throw new InvalidDataException($"Unknown media message {kind}.");
@@ -326,7 +420,8 @@ public static class MediaServer
             }
         }
 
-        public void Dispose()
+        /// <summary>The connection ended: no more messages go out, and the backend's pending reads and appends fail.</summary>
+        public void Close()
         {
             _closed = true;
             foreach (var read in _reads.Values)
@@ -344,7 +439,11 @@ public static class MediaServer
                 {
                 }
             }
+        }
 
+        /// <summary>After <see cref="Close"/> and the worker's end: the players go.</summary>
+        public void Dispose()
+        {
             foreach (var player in _players.Values)
             {
                 player.Dispose();
@@ -393,9 +492,12 @@ public static class MediaServer
 
         public IMediaPlayer? Player { get; private set; }
 
-        public void WriteSnapshot(BinaryWriter writer)
+        public void WriteSnapshot(BinaryWriter writer) => WriteSnapshot(writer, Player);
+
+        /// <summary>The properties of <paramref name="player"/>; without one (no backend, a player that is gone) a failed one's.</summary>
+        public static void WriteSnapshot(BinaryWriter writer, IMediaPlayer? player)
         {
-            if (Player is { } player)
+            if (player is not null)
             {
                 writer.WriteSnapshot(player);
                 return;
@@ -551,26 +653,8 @@ public static class MediaServer
             }
         }
 
-        public void NewSegment(Stream stream, BinaryReader reader)
+        public void NewSegment(MappedSegment segment)
         {
-            MappedSegment segment;
-            var path = reader.ReadString();
-            if (path.Length > 0)
-            {
-                segment = MappedSegment.Open(path, writable: true);
-            }
-            else
-            {
-                var socket = (stream as NetworkStream)?.Socket ?? throw new InvalidDataException("A shared memory descriptor needs a Unix domain socket.");
-                var (descriptor, _) = DescriptorPassing.Receive(socket);
-                if (descriptor < 0)
-                {
-                    throw new InvalidDataException("No shared memory descriptor.");
-                }
-
-                segment = MappedSegment.FromDescriptor(descriptor, writable: true);
-            }
-
             lock (_lock)
             {
                 if (_disposed)
