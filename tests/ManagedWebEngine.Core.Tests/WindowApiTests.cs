@@ -274,8 +274,6 @@ public sealed class WindowApiTests
     [Fact]
     public async Task Cssom_sheets_and_rules_change_style_and_layout_at_once()
     {
-        // The test server answers every URL with this page, so the linked sheets are its text read as CSS: they come first,
-        // so the style element's rules win the cascade.
         await using var session = await Session.OpenAsync("""
             <link rel="stylesheet" href="/same.css"><link rel="stylesheet" href="https://other.test/x.css">
             <style id="s" title="main">#a{width:100px} @media screen { #a { height: 10px } }</style>
@@ -312,8 +310,11 @@ public sealed class WindowApiTests
               added.remove();
               console.log('removed', document.styleSheets.length, getComputedStyle(a).color, added.sheet);
               const links = document.querySelectorAll('link');
-              console.log('same', links[0].sheet.href, links[0].sheet.cssRules.length >= 0);
+              console.log('same', links[0].sheet.href, links[0].sheet.cssRules.length, links[0].sheet.cssRules[0].selectorText);
               try { links[1].sheet.cssRules; } catch (e) { console.log('cross', e.name, links[1].sheet.href); }
+              // The attribute now does not make the sheet loaded without CORS readable: the response decides.
+              links[1].setAttribute('crossorigin', '');
+              try { links[1].sheet.cssRules; } catch (e) { console.log('cross late', e.name); }
               try { links[1].sheet.insertRule('#a {}'); } catch (e) { console.log('cross insert', e.name); }
               const c = new CSSStyleSheet({ media: 'print' });
               c.replaceSync('a { color: red } @keyframes k { from { opacity: 0 } to { opacity: 1 } }');
@@ -347,8 +348,9 @@ public sealed class WindowApiTests
         Assert.Contains("disabled auto", console);
         Assert.Contains("inserted 4 rgb(0, 0, 255)", console);
         Assert.Contains("removed 3 rgb(0, 0, 0) null", console);
-        Assert.Contains("same https://window.test/same.css true", console);
+        Assert.Contains("same https://window.test/same.css 2 #linked", console);
         Assert.Contains("cross SecurityError https://other.test/x.css", console);
+        Assert.Contains("cross late SecurityError", console);
         Assert.Contains("cross insert SecurityError", console);
         Assert.Contains("constructed 2 true k 100% print null null", console);
         Assert.Contains("constructed import SyntaxError", console);
@@ -356,6 +358,65 @@ public sealed class WindowApiTests
         Assert.Contains("domain window.test", console);
         Assert.Contains("domain throws other.test SecurityError", console);
         Assert.Contains("domain throws test SecurityError", console);
+    }
+
+    [Fact]
+    public async Task Cssom_rule_classes_shadow_sheets_and_a_changed_style_text()
+    {
+        await using var session = await Session.OpenAsync("""
+            <link rel="stylesheet" href="/linked.css" media="screen" title="alt">
+            <style id="s">@import url("imp.css") layer(base) screen; @font-face { font-family: X; src: url(x.woff2) }
+              @supports (display: grid) { #a { color: rgb(0, 128, 0) } } @layer base { #a { width: 10px } } @layer one, two;
+              @container card (width > 10px) { #a { color: red } } @page :first { margin: 1cm }
+              #a { color: rgb(1, 1, 1); & span { color: rgb(2, 2, 2) } }</style>
+            <style id="t">#c { width: 5px }</style>
+            <div id="a"><span id="b"></span></div><p id="c"></p><div id="host"></div>
+            <script>
+              const s = document.getElementById('s').sheet, r = s.cssRules;
+              console.log('import', r[0] instanceof CSSImportRule, r[0].href, r[0].media.mediaText, r[0].layerName, r[0].styleSheet);
+              console.log('font', r[1] instanceof CSSFontFaceRule, r[1].type, r[1].cssText);
+              console.log('supports', r[2] instanceof CSSSupportsRule, r[2] instanceof CSSConditionRule, r[2].conditionText, r[2].type);
+              console.log('layer', r[3] instanceof CSSLayerBlockRule, r[3].name, r[4] instanceof CSSLayerStatementRule, r[4].nameList.join());
+              console.log('container', r[5] instanceof CSSContainerRule, r[5].containerName, r[5].containerQuery, r[5].conditionText);
+              console.log('page', r[6] instanceof CSSPageRule, r[6].selectorText, r[6].style.length > 0, r[6].type);
+              try { r[6].insertRule('a {}'); } catch (e) { console.log('page insert', e.name); }
+              r[7].style.color = 'rgb(3, 3, 3)';
+              console.log('nested', r[7].cssText, getComputedStyle(document.getElementById('a')).color,
+                getComputedStyle(document.getElementById('b')).color);
+              try { s.insertRule('@foo bar;'); } catch (e) { console.log('unknown', e.name); }
+              console.log('property', s.insertRule('@property --x { syntax: "*"; inherits: false }', 1), r[1].type);
+              const link = document.querySelector('link').sheet;
+              console.log('link', link.media.mediaText, link.title, link.cssRules.length, link.cssRules[1].media.mediaText);
+              const t = document.getElementById('t'), c = document.getElementById('c'), old = t.sheet;
+              old.insertRule('#c { width: 6px }', 1);
+              console.log('cssom', getComputedStyle(c).width);
+              t.textContent = '#c { width: 7px }';
+              console.log('text', getComputedStyle(c).width, t.sheet !== old, t.sheet.cssRules.length, document.styleSheets.length);
+              const root = document.getElementById('host').attachShadow({ mode: 'open' });
+              root.innerHTML = '<style>p { width: 8px }</style><p>x</p>';
+              console.log('shadow', root.styleSheets.length, root.styleSheets[0].ownerNode === root.firstChild, document.styleSheets.length);
+              root.styleSheets[0].insertRule('p { width: 9px }', 1);
+              console.log('shadow rule', getComputedStyle(root.lastChild).width);
+            </script>
+            """);
+
+        var console = session.Console();
+
+        Assert.Contains("import true imp.css screen base null", console);
+        Assert.Contains("font true 5 @font-face { font-family: X; src: url(x.woff2) }", console);
+        Assert.Contains("supports true true (display: grid) 12", console);
+        Assert.Contains("layer true base true one,two", console);
+        Assert.Contains("container true card (width > 10px) card (width > 10px)", console);
+        Assert.Contains("page true :first true 6", console);
+        Assert.Contains("page insert HierarchyRequestError", console);
+        Assert.Contains("nested #a { color: rgb(3, 3, 3); & span { color: rgb(2, 2, 2) } } rgb(3, 3, 3) rgb(2, 2, 2)", console);
+        Assert.Contains("unknown SyntaxError", console);
+        Assert.Contains("property 1 0", console);
+        Assert.Contains("link screen alt 2 print", console);
+        Assert.Contains("cssom 6px", console);
+        Assert.Contains("text 7px true 1 3", console);
+        Assert.Contains("shadow 1 true 3", console);
+        Assert.Contains("shadow rule 9px", console);
     }
 
     [Fact]
@@ -1111,12 +1172,16 @@ public sealed class WindowApiTests
     }
 
     /// <summary>Serves the one page for every URL of https://window.test/.</summary>
+    // The page for every URL, except a style sheet for every URL ending in .css (the CSSOM tests' linked and imported sheets).
     private sealed class OnePage(string html) : IHttpTransport
     {
+        public const string LinkedSheet = "#linked { color: rgb(1, 2, 3) } @media print { #linked { color: red } }";
+
         public Task<HttpResponse> SendAsync(HttpRequest request, CancellationToken cancellationToken)
         {
+            var css = request.Url.Href.Split('?')[0].EndsWith(".css", StringComparison.Ordinal);
             var headers = new HeaderList();
-            headers.Add("Content-Type", "text/html; charset=utf-8");
+            headers.Add("Content-Type", css ? "text/css; charset=utf-8" : "text/html; charset=utf-8");
             return Task.FromResult(new HttpResponse
             {
                 Url = request.Url,
@@ -1124,7 +1189,7 @@ public sealed class WindowApiTests
                 StatusText = "OK",
                 Headers = headers,
                 Protocol = HttpProtocol.Http11,
-                Body = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(html)),
+                Body = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(css ? LinkedSheet : html)),
             });
         }
     }

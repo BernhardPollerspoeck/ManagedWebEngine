@@ -6,7 +6,7 @@ namespace ManagedWebEngine.Dom;
 /// A CSS style sheet as CSSOM shows it (#1452): the sheet of a <c>&lt;style&gt;</c> or <c>&lt;link rel=stylesheet&gt;</c>
 /// element, or a constructed one (<c>new CSSStyleSheet()</c>). It keeps a mutable rule model of the sheet's text
 /// (<see cref="CssRuleModel"/>); every change through CSSOM bumps <see cref="Version"/> and marks the sheet's scope dirty,
-/// and Core parses <see cref="Text"/>, the serialization of the rules, again for the style engine (contracts.md 9.112).
+/// and Core parses <see cref="Text"/>, the serialization of the rules, again for the style engine (contracts.md 9.118).
 /// </summary>
 public sealed class CssStyleSheet
 {
@@ -169,6 +169,16 @@ public sealed class CssRuleModel
     private string _body = string.Empty;
     private string _prelude = string.Empty;
 
+    // An unknown at-rule with a block (@foo { ... }) rather than a statement (@foo ...;).
+    private bool _unknownWithBlock;
+
+    // The at-rules Chrome's insertRule accepts besides those with an own kind; another at-keyword is a SyntaxError there.
+    private static readonly HashSet<string> KnownOtherAtRules = new(StringComparer.Ordinal)
+    {
+        "property", "counter-style", "font-feature-values", "font-palette-values", "scope", "starting-style",
+        "view-transition", "position-try",
+    };
+
     private CssRuleModel(CssRuleKind kind, CssStyleSheet sheet, CssRuleModel? parent)
     {
         Kind = kind;
@@ -214,13 +224,45 @@ public sealed class CssRuleModel
     public object? ScriptWrapper { get; set; }
 
     /// <summary>The rule's own serialization (CSSOM <c>cssText</c>, whitespace as Chrome writes it).</summary>
-    public string CssText => Serialize(this, string.Empty);
+    public string CssText => ToCssText(null);
+
+    /// <summary>
+    /// The rule's serialization with the declarations of its style and keyframe rules (its own and its children's) as
+    /// <paramref name="declarations"/> writes them (the script binding normalizes them as the cascade parses them); null
+    /// keeps them as written. Nested rules of a style rule follow its declarations.
+    /// </summary>
+    public string ToCssText(Func<string, string>? declarations) => Serialize(this, string.Empty, declarations);
+
+    /// <summary>The declarations of a style rule's body, without the nested rules (CSS Nesting) in it.</summary>
+    public string Declarations => SplitBody(_body).Declarations;
+
+    /// <summary>The nested rules of a style rule's body as written; empty when it has none.</summary>
+    public string NestedRules => SplitBody(_body).Nested;
+
+    /// <summary>Replaces the declarations of the body and keeps its nested rules (<c>CSSStyleRule.style</c>).</summary>
+    public void SetDeclarations(string declarations)
+    {
+        var nested = NestedRules;
+        Body = nested.Length == 0 ? declarations : declarations.Trim() + " " + nested;
+    }
 
     /// <summary>Inserts one rule into a grouping rule (<c>CSSGroupingRule.insertRule</c>).</summary>
     public int InsertRule(string rule, int index) =>
-        Insert(Children ?? throw new InvalidOperationException("Not a grouping rule."), rule, index, ParentStyleSheet, this, allowImports: false);
+        Insert(Children ?? throw NoChildren("insertRule"), rule, index, ParentStyleSheet, this, allowImports: false);
 
-    public void DeleteRule(int index) => Delete(Children ?? throw new InvalidOperationException("Not a grouping rule."), index, ParentStyleSheet);
+    public void DeleteRule(int index) => Delete(Children ?? throw NoChildren("deleteRule"), index, ParentStyleSheet);
+
+    private static DomException NoChildren(string method) =>
+        new("HierarchyRequestError", $"Failed to execute '{method}' on 'CSSGroupingRule': This rule cannot hold child rules.");
+
+    /// <summary>A keyframe selector as CSSOM shows it: from and to as 0% and 100%, the keys joined by ", ".</summary>
+    public static string KeyText(string selector) =>
+        string.Join(", ", Collapse(selector).Split(',', StringSplitOptions.TrimEntries).Select(key => key.ToLowerInvariant() switch
+        {
+            "from" => "0%",
+            "to" => "100%",
+            _ => key,
+        }));
 
     /// <summary>
     /// Parses exactly one rule for <paramref name="sheet"/> (no change to it), or null when the text is not one valid rule.
@@ -330,6 +372,11 @@ public sealed class CssRuleModel
             }
 
             var rule = keyframes ? Keyframe(prelude, body, sheet, parent) : Make(prelude, body, sheet, parent);
+            if (strict && rule is { Kind: CssRuleKind.Other } && !KnownOtherAtRules.Contains(rule.AtName))
+            {
+                return [];
+            }
+
             if (rule is null)
             {
                 if (strict)
@@ -366,14 +413,6 @@ public sealed class CssRuleModel
             ? null
             : new CssRuleModel(CssRuleKind.Keyframe, sheet, parent) { _prelude = KeyText(prelude), _body = body.Trim() };
 
-    // A keyframe selector as CSSOM shows it: from and to as 0% and 100%.
-    private static string KeyText(string prelude) =>
-        string.Join(", ", Collapse(prelude).Split(',', StringSplitOptions.TrimEntries).Select(key => key.ToLowerInvariant() switch
-        {
-            "from" => "0%",
-            "to" => "100%",
-            _ => key,
-        }));
 
     private static CssRuleModel? Make(string prelude, string? body, CssStyleSheet sheet, CssRuleModel? parent)
     {
@@ -430,15 +469,48 @@ public sealed class CssRuleModel
                 break;
             case CssRuleKind.Other:
                 rule._body = body?.Trim() ?? string.Empty;
-                rule.Children = null;
-                rule._other = body is not null;
+                rule._unknownWithBlock = body is not null;
                 break;
         }
 
         return rule;
     }
 
-    private bool _other;
+    // A style rule's body split into its declarations and its nested rules (blocks), each as written.
+    private static (string Declarations, string Nested) SplitBody(string body)
+    {
+        if (!body.Contains('{', StringComparison.Ordinal))
+        {
+            return (body, string.Empty);
+        }
+
+        var declarations = new StringBuilder();
+        var nested = new StringBuilder();
+        var position = 0;
+        while (true)
+        {
+            SkipWhitespaceAndComments(body, ref position, topLevel: false);
+            if (position >= body.Length)
+            {
+                break;
+            }
+
+            var start = position;
+            var end = ScanPrelude(body, ref position);
+            if (position < body.Length && body[position] == '{')
+            {
+                position++;
+                ScanBlock(body, ref position);
+                nested.Append(nested.Length > 0 ? " " : string.Empty).Append(body, start, position - start);
+                continue;
+            }
+
+            declarations.Append(declarations.Length > 0 ? " " : string.Empty).Append(body.AsSpan(start, end - start).Trim()).Append(';');
+            position = Math.Min(body.Length, position + 1);
+        }
+
+        return (declarations.ToString(), nested.ToString());
+    }
 
     // The end of a prelude: before the '{' or ';' at nesting depth 0 (or the text's end); strings and comments skipped.
     private static int ScanPrelude(string text, ref int position)
@@ -599,26 +671,37 @@ public sealed class CssRuleModel
 
     // ---- Serialization, as Chrome writes cssText: "sel { a: b; }", grouping rules with their children on own lines.
 
-    internal static string Serialize(IReadOnlyList<CssRuleModel> rules, string indent) =>
-        string.Join("\n", rules.Select(rule => Serialize(rule, indent)));
+    internal static string Serialize(IReadOnlyList<CssRuleModel> rules, string indent, Func<string, string>? declarations = null) =>
+        string.Join("\n", rules.Select(rule => indent + Serialize(rule, indent, declarations)));
 
-    private static string Serialize(CssRuleModel rule, string indent)
+    private static string Serialize(CssRuleModel rule, string indent, Func<string, string>? declarations)
     {
         string Block(string head, string body) => body.Length == 0 ? head + " { }" : head + " { " + body + " }";
         string Group(string head)
         {
-            var inner = Serialize(rule.Children!, indent + "  ");
+            var inner = Serialize(rule.Children!, indent + "  ", declarations);
             return rule.Children!.Count == 0 ? head + " {\n" + indent + "}" : head + " {\n" + inner + "\n" + indent + "}";
         }
 
-        var prefix = indent;
-        return prefix + rule.Kind switch
+        string Body()
         {
-            CssRuleKind.Style or CssRuleKind.Keyframe => Block(rule._prelude, rule._body),
+            if (declarations is null)
+            {
+                return rule._body;
+            }
+
+            var (own, nested) = SplitBody(rule._body);
+            var text = declarations(own);
+            return nested.Length == 0 ? text : (text + " " + nested).Trim();
+        }
+
+        return rule.Kind switch
+        {
+            CssRuleKind.Style or CssRuleKind.Keyframe => Block(rule._prelude, Body()),
             CssRuleKind.FontFace or CssRuleKind.Page => Block(("@" + rule.AtName + " " + rule._prelude).TrimEnd(), rule._body),
             CssRuleKind.Media or CssRuleKind.Supports or CssRuleKind.Container or CssRuleKind.LayerBlock or CssRuleKind.Keyframes =>
                 Group(("@" + rule.AtName + " " + rule._prelude).TrimEnd()),
-            CssRuleKind.Other when rule._other => Block(("@" + rule.AtName + " " + rule._prelude).TrimEnd(), rule._body),
+            CssRuleKind.Other when rule._unknownWithBlock => Block(("@" + rule.AtName + " " + rule._prelude).TrimEnd(), rule._body),
             _ => ("@" + rule.AtName + " " + rule._prelude).TrimEnd() + ";",
         };
     }

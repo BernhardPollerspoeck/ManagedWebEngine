@@ -80,4 +80,23 @@ public sealed class CssomTests
         Assert.Same(elementSheet, CssStyleSheet.OfStyleElement(style));
         Assert.Equal(3, elementSheet.Rules.Count);
     }
+
+    [Fact]
+    public void Style_declarations_change_without_losing_nested_rules_and_unknown_at_rules_do_not_insert()
+    {
+        var sheet = new CssStyleSheet { Text = ".a { color: red; & .b { color: blue } }" };
+        var rule = sheet.Rules[0];
+
+        Assert.Equal("color: red;", rule.Declarations);
+        rule.SetDeclarations("color: green;");
+        Assert.Equal(".a { color: green; & .b { color: blue } }", rule.CssText);
+        Assert.Equal(".a { COLOR: GREEN; & .b { color: blue } }", rule.ToCssText(text => text.ToUpperInvariant()));
+        var parsed = new AngleSharpCssParser().ParseStyleSheet(sheet.Text, new CssParseOptions(Url.TryParse("https://a.test/", null, out var url) ? url! : null!, CssOrigin.Author));
+        Assert.Equal(2, parsed.Rules.Count);
+
+        Assert.Equal("SyntaxError", Assert.Throws<DomException>(() => sheet.InsertRule("@foo bar;", 0)).Name);
+        Assert.Equal(0, sheet.InsertRule("@property --x { syntax: \"*\"; inherits: false }", 0));
+        Assert.Equal(CssRuleKind.Other, sheet.Rules[0].Kind);
+        Assert.Equal("HierarchyRequestError", Assert.Throws<DomException>(() => sheet.Rules[0].InsertRule("a {}", 0)).Name);
+    }
 }

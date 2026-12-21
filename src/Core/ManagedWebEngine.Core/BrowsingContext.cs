@@ -2757,9 +2757,10 @@ internal sealed partial class BrowsingContext : IDisposable
         var text = DecodeText(resource.Body, resource.Charset);
         if (link is not null)
         {
-            // The link's CSSOM sheet (#1452): a cross-origin sheet loaded without CORS is not origin-clean, its rules stay hidden.
-            var originClean = resource.Url.Origin.Equals(document.Origin) || link.HasAttribute("crossorigin");
-            link.CssSheet = new CssStyleSheet(link, text, resource.Url.Href, originClean);
+            // The link's CSSOM sheet (#1452): a response that is opaque to the document (cross-origin without CORS, at any hop
+            // of its redirects) gives a sheet that is not origin-clean, its rules stay hidden. The response's tainting, not
+            // the crossorigin attribute now: a script may change the attribute while the request runs.
+            link.CssSheet = new CssStyleSheet(link, text, resource.Url.Href, originClean: resource.Tainting != ResponseTainting.Opaque);
         }
 
         var sheet = ParseSheet(text, resource.Url, document.Mode);
@@ -2824,9 +2825,16 @@ internal sealed partial class BrowsingContext : IDisposable
         foreach (var element in Elements(document))
         {
             List<StyleSheet> own;
+            var cssom = element.CssSheet is { Version: > 0 } changed ? changed : null;
             if (element.LocalName == HtmlNames.Style && !IsPrintOnly(element))
             {
                 var text = element.TextContent ?? string.Empty;
+                if (cssom?.SourceText != text)
+                {
+                    // The element's text changed after the CSSOM change: its new text applies, as a new sheet does in Chrome.
+                    cssom = null;
+                }
+
                 if (!_elementSheets.TryGetValue(element, out var entry) || entry.Key != text)
                 {
                     entry = new ElementSheets(text,
@@ -2848,7 +2856,7 @@ internal sealed partial class BrowsingContext : IDisposable
                 continue;
             }
 
-            if (element.CssSheet is { Version: > 0 } cssom && own.Count > 0)
+            if (cssom is not null && own.Count > 0)
             {
                 if (!cssom.Disabled)
                 {

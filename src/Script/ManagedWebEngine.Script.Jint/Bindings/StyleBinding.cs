@@ -140,7 +140,7 @@ internal sealed class StyleDeclarationWrapper(DomBindings bindings, ObjectInstan
         return index >= 0 && index < declarations.Count ? new JsString(declarations[index].Property) : null;
     }
 
-    /// <summary>The declarations of the style attribute now; parsed again only when its text changed.</summary>
+    /// <summary>The declarations of the text now (the style attribute's or the rule's); parsed again only when it changed.</summary>
     public IReadOnlyList<StyleDeclaration> Declarations()
     {
         var text = read();
@@ -210,7 +210,7 @@ internal sealed class StyleDeclarationWrapper(DomBindings bindings, ObjectInstan
         return old.Value;
     }
 
-    /// <summary>Writes the declarations to the style attribute (the one place the state lives).</summary>
+    /// <summary>Writes the declarations back to the text (the style attribute or the rule: the one place the state lives).</summary>
     public void Write(IReadOnlyList<StyleDeclaration> declarations) => write(Serialize(declarations));
 
     /// <summary>The CSSOM serialization of a declaration block: <c>name: value;</c> (with <c>!important</c>) joined by spaces.</summary>

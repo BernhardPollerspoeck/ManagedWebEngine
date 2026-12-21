@@ -62,7 +62,6 @@ public abstract class CharacterData : Node
         {
             root.MarkStyleSheetsDirty();
         }
-
         else if (ParentNode is Element { IsHtml: true, LocalName: HtmlNames.Style } documentStyle && documentStyle.InDocumentTree)
         {
             NodeDocument.MarkDocumentStyleSheetsDirty();

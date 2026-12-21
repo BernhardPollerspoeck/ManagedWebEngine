@@ -1,4 +1,3 @@
-using System.Text;
 using Jint;
 using Jint.Native;
 using Jint.Native.Object;
@@ -25,9 +24,8 @@ internal sealed partial class DomBindings
         Accessor(styleSheetBase, "title", t => Str(ThisSheet(t).OwnerNode?.GetAttribute("title") is { Length: > 0 } title ? title : null));
         Accessor(styleSheetBase, "media", t =>
         {
+            var sheet = ThisSheet(t);
             var wrapper = (StyleSheetWrapper)t;
-            ThisSheet(t);
-            var sheet = wrapper.Sheet;
             return wrapper.Media ??= new MediaListWrapper(this, _prototypes["MediaList"],
                 () => sheet.OwnerNode is { } owner ? owner.GetAttribute("media") ?? string.Empty : sheet.ConstructedMedia,
                 text =>
@@ -164,9 +162,9 @@ internal sealed partial class DomBindings
         }
 
         Accessor(rule, "type", t => (int)ThisRule(t).Kind < 100 ? (int)ThisRule(t).Kind : 0);
-        Accessor(rule, "cssText", t => RuleText(ThisRule(t), string.Empty), (_, _) => { });
-        Accessor(rule, "parentRule", t => ThisRule(t).ParentRule is { } parent ? RuleWrapper(parent) : JsValue.Null);
-        Accessor(rule, "parentStyleSheet", t => SheetWrapper(ThisRule(t).ParentStyleSheet));
+        Accessor(rule, "cssText", t => RuleText(ThisRule(t)), (_, _) => { });
+        Accessor(rule, "parentRule", t => ThisRule(t).ParentRule is { } parent ? WrapRule(parent) : JsValue.Null);
+        Accessor(rule, "parentStyleSheet", t => WrapSheet(ThisRule(t).ParentStyleSheet));
 
         var grouping = Interface("CSSGroupingRule", "CSSRule");
         Accessor(grouping, "cssRules", t => RuleList(ThisRule(t)));
@@ -189,7 +187,7 @@ internal sealed partial class DomBindings
         Accessor(media, "media", t =>
         {
             var target = ThisRule(t);
-            var wrapper = (RuleWrapperObject)t;
+            var wrapper = (CssRuleWrapper)t;
             return wrapper.Media ??= new MediaListWrapper(this, _prototypes["MediaList"], () => target.Prelude, text => target.Prelude = text);
         });
         Interface("CSSSupportsRule", "CSSConditionRule");
@@ -212,7 +210,6 @@ internal sealed partial class DomBindings
             }
         });
         Accessor(style, "style", t => RuleStyle(t));
-        Accessor(style, "styleMap", _ => JsValue.Undefined);
 
         var page = Interface("CSSPageRule", "CSSGroupingRule");
         Accessor(page, "selectorText", t => ThisRule(t).Prelude, (t, value) => ThisRule(t).Prelude = TypeConverter.ToString(value));
@@ -226,7 +223,7 @@ internal sealed partial class DomBindings
         Accessor(import, "media", t =>
         {
             var target = ThisRule(t);
-            var wrapper = (RuleWrapperObject)t;
+            var wrapper = (CssRuleWrapper)t;
             return wrapper.Media ??= new MediaListWrapper(this, _prototypes["MediaList"], () => ImportParts(target.Prelude).Media, _ => { });
         });
         Accessor(import, "layerName", t => Str(ImportParts(ThisRule(t).Prelude).Layer));
@@ -261,18 +258,18 @@ internal sealed partial class DomBindings
         {
             var target = ThisRule(t);
             var index = FindKeyframe(target, Text(args, 0, "findRule"));
-            return index >= 0 ? RuleWrapper(target.Children![index]) : JsValue.Null;
+            return index >= 0 ? WrapRule(target.Children![index]) : JsValue.Null;
         });
         var keyframe = Interface("CSSKeyframeRule", "CSSRule");
         Accessor(keyframe, "keyText", t => ThisRule(t).Prelude, (t, value) => ThisRule(t).Prelude = TypeConverter.ToString(value));
         Accessor(keyframe, "style", t => RuleStyle(t));
 
         // The sheets of style and link elements, of the document and of shadow roots.
-        Accessor(_prototypes["HTMLStyleElement"], "sheet", t => SheetWrapper(CssStyleSheet.OfStyleElement(This<Element>(t))));
+        Accessor(_prototypes["HTMLStyleElement"], "sheet", t => WrapSheet(CssStyleSheet.OfStyleElement(This<Element>(t))));
         Accessor(_prototypes["HTMLLinkElement"], "sheet", t =>
         {
             var link = This<Element>(t);
-            return SheetWrapper(link.IsConnected ? link.CssSheet : null);
+            return WrapSheet(link.IsConnected ? link.CssSheet : null);
         });
         Accessor(_prototypes["Document"], "styleSheets", t => StyleSheets(ThisWrapper(t), This<Document>(t)));
         Accessor(_prototypes["ShadowRoot"], "styleSheets", t => StyleSheets(ThisWrapper(t), This<ShadowRoot>(t)));
@@ -313,17 +310,13 @@ internal sealed partial class DomBindings
         }
     }
 
-    /// <summary>The script object of a rule (for the rule lists).</summary>
-    public JsValue WrapRule(CssRuleModel rule) => RuleWrapper(rule);
-
-    /// <summary>The script object of a sheet (for the sheet lists).</summary>
-    public JsValue WrapSheet(CssStyleSheet sheet) => SheetWrapper(sheet);
-
-    private JsValue SheetWrapper(CssStyleSheet? sheet) =>
+    /// <summary>The script object of a sheet, made on first use; null for no sheet.</summary>
+    public JsValue WrapSheet(CssStyleSheet? sheet) =>
         sheet is null ? JsValue.Null : sheet.ScriptWrapper as StyleSheetWrapper ?? new StyleSheetWrapper(this, sheet, _prototypes["CSSStyleSheet"]);
 
-    private JsValue RuleWrapper(CssRuleModel rule) =>
-        rule.ScriptWrapper as RuleWrapperObject ?? new RuleWrapperObject(this, rule, _prototypes[rule.Kind switch
+    /// <summary>The script object of a rule, made on first use, with the prototype of its kind's interface.</summary>
+    public JsValue WrapRule(CssRuleModel rule) =>
+        rule.ScriptWrapper as CssRuleWrapper ?? new CssRuleWrapper(this, rule, _prototypes[rule.Kind switch
         {
             CssRuleKind.Style => "CSSStyleRule",
             CssRuleKind.Import => "CSSImportRule",
@@ -346,13 +339,13 @@ internal sealed partial class DomBindings
             : new RuleListWrapper(this, _prototypes["CSSRuleList"], () => sheet.Rules);
 
     private RuleListWrapper RuleList(CssRuleModel rule) =>
-        ((RuleWrapperObject)RuleWrapper(rule)).Rules ??= new RuleListWrapper(this, _prototypes["CSSRuleList"], () => rule.Children ?? []);
+        ((CssRuleWrapper)WrapRule(rule)).Rules ??= new RuleListWrapper(this, _prototypes["CSSRuleList"], () => rule.Children ?? []);
 
     private StyleDeclarationWrapper RuleStyle(JsValue thisObject)
     {
         var rule = ThisRule(thisObject);
-        var wrapper = (RuleWrapperObject)thisObject;
-        return wrapper.Style ??= new StyleDeclarationWrapper(this, _prototypes["CSSStyleDeclaration"], () => rule.Body, text => rule.Body = text)
+        var wrapper = (CssRuleWrapper)thisObject;
+        return wrapper.Style ??= new StyleDeclarationWrapper(this, _prototypes["CSSStyleDeclaration"], () => rule.Declarations, rule.SetDeclarations)
         {
             ParentRule = wrapper,
         };
@@ -372,31 +365,9 @@ internal sealed partial class DomBindings
         return text;
     }
 
-    /// <summary>A rule's cssText as Chrome writes it: declarations as the cascade parses them, children indented.</summary>
-    private string RuleText(CssRuleModel rule, string indent)
-    {
-        string Declarations(string body) => StyleDeclarationWrapper.Serialize(body.Length == 0 ? [] : Host.ParseStyleDeclarations(body));
-        string Block(string head, string body) => body.Length == 0 ? head + " { }" : head + " { " + body + " }";
-        switch (rule.Kind)
-        {
-            case CssRuleKind.Style or CssRuleKind.Keyframe:
-                return Block(rule.Prelude, Declarations(rule.Body));
-            case CssRuleKind.Media or CssRuleKind.Supports or CssRuleKind.Container or CssRuleKind.LayerBlock or CssRuleKind.Keyframes:
-            {
-                var head = ("@" + rule.AtName + " " + rule.Prelude).TrimEnd();
-                var builder = new StringBuilder(head).Append(" {");
-                foreach (var child in rule.Children!)
-                {
-                    builder.Append('\n').Append(indent).Append("  ").Append(RuleText(child, indent + "  "));
-                }
-
-                return builder.Append('\n').Append(indent).Append('}').ToString();
-            }
-
-            default:
-                return rule.CssText;
-        }
-    }
+    /// <summary>A rule's cssText as Chrome writes it: the declarations as the cascade parses them.</summary>
+    private string RuleText(CssRuleModel rule) =>
+        rule.ToCssText(declarations => StyleDeclarationWrapper.Serialize(declarations.Length == 0 ? [] : Host.ParseStyleDeclarations(declarations)));
 
     private CssStyleSheet ThisSheet(JsValue thisObject) =>
         thisObject is StyleSheetWrapper wrapper && wrapper.Bindings == this ? wrapper.Sheet : throw TypeError("Illegal invocation");
@@ -421,18 +392,15 @@ internal sealed partial class DomBindings
     }
 
     private CssRuleModel ThisRule(JsValue thisObject) =>
-        thisObject is RuleWrapperObject wrapper && wrapper.Bindings == this ? wrapper.Rule : throw TypeError("Illegal invocation");
+        thisObject is CssRuleWrapper wrapper && wrapper.Bindings == this ? wrapper.Rule : throw TypeError("Illegal invocation");
 
     private static int FindKeyframe(CssRuleModel keyframes, string key)
     {
-        static string Normalize(string text) => string.Join(",", text.Split(',', StringSplitOptions.TrimEntries)
-            .Select(part => part.ToLowerInvariant() switch { "from" => "0%", "to" => "100%", var other => other }));
-
-        var wanted = Normalize(key);
+        var wanted = CssRuleModel.KeyText(key);
         var children = keyframes.Children!;
         for (var i = children.Count - 1; i >= 0; i--)
         {
-            if (Normalize(children[i].Prelude) == wanted)
+            if (children[i].Prelude == wanted)
             {
                 return i;
             }
@@ -517,9 +485,9 @@ internal sealed class StyleSheetWrapper : ObjectInstance
 }
 
 /// <summary>The script object of a CSS rule; its prototype is the interface of the rule's kind.</summary>
-internal sealed class RuleWrapperObject : ObjectInstance
+internal sealed class CssRuleWrapper : ObjectInstance
 {
-    public RuleWrapperObject(DomBindings bindings, CssRuleModel rule, ObjectInstance prototype) : base(bindings.Engine)
+    public CssRuleWrapper(DomBindings bindings, CssRuleModel rule, ObjectInstance prototype) : base(bindings.Engine)
     {
         Bindings = bindings;
         Rule = rule;

@@ -19,12 +19,14 @@ nightly workflow; it is in no package and no host of the engine.
 Follow-up 9 below: `https://github.com/login` alone from `tests/bot-checks.txt`, with the CSSOM core of #1452
 (`document.styleSheets`, `CSSStyleSheet.insertRule` and the rule classes, `document.domain`), run as
 `dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- <github line> <folder> --settle-seconds 8` (engine
-identity only; Chromium 156.0.8078.4 for comparison). The screenshots stay in the run's folder, as for the runs below.
+identity only; Chromium 156.0.8078.4 for comparison). The first screens and `results.json` of this run are in
+[bot-checks/2026-12-21/](bot-checks/2026-12-21/): [engine](bot-checks/2026-12-21/github-signin/engine.png),
+[chromium](bot-checks/2026-12-21/github-signin/chromium.png).
 
 | | ManagedWebEngine | Chromium |
 |---|---|---|
 | Result | loaded in 14.3 s, form drawn (username, password, "Sign in", "Create an account", footer); no logo and no "Sign in to GitHub" heading, no "Continue with Google/Apple" and no passkey button; similarity 0.92 | loaded in 0.5 s, 0 errors |
-| Script errors | 4: `Property 'i' of object is not a function`, `Property 'n' of object is not a function`, 2 × `Cannot read property 'indexOf' of undefined` | 0 |
+| Console (uncaught script errors, in this order) | `Uncaught TypeError: Property 'i' of object is not a function`; `Uncaught TypeError: Property 'n' of object is not a function`; 2 × `Uncaught TypeError: Cannot read property 'indexOf' of undefined`; no console errors, no failed requests | none |
 | Script time | 6.4 s of script, 11 long tasks (the longest 4.6 s in `core-*.js`) | 0.2 s |
 
 Before (2026-12-17): 7 errors. Gone: `insertRule` not a function (the CSSOM core), "Unable to get document domain" (the
