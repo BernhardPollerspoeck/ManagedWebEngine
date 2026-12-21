@@ -17,7 +17,8 @@ namespace ManagedWebEngine.Sandbox.Linux;
 /// receive the network process's connection as a file descriptor). Denied, besides everything not listed: creating sockets
 /// (socket, socketpair), connect, bind, listen, accept; execve and execveat; ptrace and process_vm_readv/writev; mount,
 /// umount2, pivot_root, chroot, unshare, setns; new processes (clone without CLONE_THREAD, fork, vfork) and namespaces;
-/// kill and signals to other processes; bpf, perf_event_open, keyctl, userfaultfd, io_uring and the module and kexec calls.
+/// kill and signals to other processes; bpf, perf_event_open, keyctl, userfaultfd, io_uring and the module and kexec calls;
+/// the landlock calls, which the launcher needs only before the renderer runs (see <see cref="Landlock"/>).
 /// </remarks>
 public static class SeccompFilter
 {

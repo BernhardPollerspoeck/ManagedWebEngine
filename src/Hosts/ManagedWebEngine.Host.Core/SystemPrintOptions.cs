@@ -18,6 +18,9 @@ public sealed record SystemPrintOptions
 
     /// <summary>Background colours and images; off by default, as in Chrome and in <see cref="PdfPrintOptions"/>.</summary>
     public bool PrintBackground { get; init; }
+
+    /// <summary>Headers and footers (date, title, URL, page numbers) as <see cref="PdfPrintOptions.HeadersAndFooters"/>; off by default.</summary>
+    public bool HeadersAndFooters { get; init; }
 }
 
 /// <summary>How a <see cref="WebViewCore.PrintAsync"/> ended.</summary>

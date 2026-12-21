@@ -64,6 +64,96 @@ public sealed class CspTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_script_created_by_a_script_loads_with_its_nonce_idl_attribute_a_clone_keeps_it_and_imports_inherit_it()
+    {
+        // #1447: a script element a script creates gets its nonce through the IDL attribute (Cloudflare's challenge does so).
+        var site = new Site
+        {
+            [Origin + "index.html"] = Page("""
+                <script nonce="x">
+                const created = document.createElement('script');
+                created.nonce = 'x';
+                created.src = 'https://other.test/lib.js';
+                document.head.appendChild(created);
+                const wrong = document.createElement('script');
+                wrong.nonce = 'y';
+                wrong.src = 'https://other.test/wrong.js';
+                document.head.appendChild(wrong);
+                const original = document.createElement('script');
+                original.nonce = 'x';
+                original.src = 'https://other.test/clone.js';
+                document.head.appendChild(original.cloneNode());
+                const inline = document.createElement('script');
+                inline.nonce = 'x';
+                inline.textContent = "console.log('created inline ran')";
+                document.head.appendChild(inline);
+                </script>
+                <script type="module" nonce="x">import 'https://other.test/module.js';</script>
+                """, ("Content-Security-Policy", "script-src 'nonce-x'")),
+            [Other + "lib.js"] = Js("console.log('lib ran')"),
+            [Other + "wrong.js"] = Js("console.log('wrong ran')"),
+            [Other + "clone.js"] = Js("console.log('clone ran')"),
+            [Other + "module.js"] = Js("console.log('module ran')"),
+        };
+
+        var console = await LoadAsync(site);
+
+        var texts = console.Select(m => m.Text).ToList();
+        Assert.Contains("lib ran", texts);
+        Assert.Contains("clone ran", texts);
+        Assert.Contains("created inline ran", texts);
+        Assert.Contains("module ran", texts);
+        Assert.DoesNotContain("wrong ran", texts);
+        Assert.Contains(console, m => m.Level == ConsoleLevel.Error
+            && m.Text.StartsWith("Refused to load the script 'https://other.test/wrong.js' because", StringComparison.Ordinal));
+        Assert.DoesNotContain(site.Requests, url => url == Other + "wrong.js");
+    }
+
+    [Fact]
+    public async Task A_header_policy_hides_the_nonce_attribute_and_the_nonce_idl_attribute_keeps_it()
+    {
+        // HTML "nonce hiding", as Chrome: with a header policy the content attribute is emptied when the element is connected.
+        var site = new Site
+        {
+            [Origin + "index.html"] = Page("""
+                <div id="parsed" nonce="x"></div>
+                <script nonce="x">
+                const div = document.getElementById('parsed');
+                console.log('parsed', JSON.stringify(div.getAttribute('nonce')), div.nonce, document.currentScript.nonce);
+                const created = document.createElement('script');
+                created.setAttribute('nonce', 'z');
+                console.log('detached', created.getAttribute('nonce'), created.nonce);
+                document.head.appendChild(created);
+                console.log('inserted', JSON.stringify(created.getAttribute('nonce')), created.nonce);
+                </script>
+                """, ("Content-Security-Policy", "script-src 'nonce-x'")),
+        };
+
+        var console = await LoadAsync(site);
+
+        var texts = console.Select(m => m.Text).ToList();
+        Assert.Contains("parsed \"\" x x", texts);
+        Assert.Contains("detached z z", texts);
+        Assert.Contains("inserted \"\" z", texts);
+    }
+
+    [Fact]
+    public async Task A_meta_policy_does_not_hide_the_nonce_attribute()
+    {
+        var site = new Site
+        {
+            [Origin + "index.html"] = new(Encoding.UTF8.GetBytes("""
+                <!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="script-src 'nonce-x'"></head>
+                <body><script nonce="x">console.log('meta', document.currentScript.getAttribute('nonce'), document.currentScript.nonce)</script></body></html>
+                """), "text/html; charset=utf-8"),
+        };
+
+        var console = await LoadAsync(site);
+
+        Assert.Contains("meta x x", console.Select(m => m.Text));
+    }
+
+    [Fact]
     public async Task Eval_and_the_Function_constructor_are_blocked_without_unsafe_eval()
     {
         var site = new Site

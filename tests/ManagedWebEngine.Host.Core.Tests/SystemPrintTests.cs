@@ -14,13 +14,15 @@ public sealed class SystemPrintTests
     public void A_windows_dialog_result_maps_paper_orientation_ranges_and_copies_to_the_print_layout()
     {
         // A4 portrait at 600 DPI, pages 1-2 and 5, three collated copies.
-        var portrait = WindowsPrintJob.From(new WindowsPrintChoice(4960, 7016, 600, 600, 100, 100, [(1, 2), (5, 5)], 3, true), false);
+        var portrait = WindowsPrintJob.From(new WindowsPrintChoice(4960, 7016, 600, 600, 100, 100, [(1, 2), (5, 5)], 3, true), false, headersAndFooters: true);
 
         Assert.Equal(210, portrait.Layout.PaperSize.WidthMm, 0.1);
         Assert.Equal(297, portrait.Layout.PaperSize.HeightMm, 0.1);
         Assert.Equal(PdfOrientation.Portrait, portrait.Layout.Orientation);
         Assert.Equal("1-2, 5", portrait.Layout.PageRanges);
         Assert.False(portrait.Layout.PrintBackground);
+        // Headers and footers (#1455) as SystemPrintOptions asks.
+        Assert.True(portrait.Layout.HeadersAndFooters);
         // Margins and scale stay as for "print to PDF": the page's @page rules, else 1 cm; 100 %.
         Assert.Null(portrait.Layout.Margins);
         Assert.Equal(1, portrait.Layout.Scale);
@@ -28,13 +30,14 @@ public sealed class SystemPrintTests
         Assert.Equal((3, 1), (portrait.Runs, portrait.PageRepeat));
 
         // Letter landscape at 300 DPI, all pages, two uncollated copies: each page twice in a row, the document once.
-        var landscape = WindowsPrintJob.From(new WindowsPrintChoice(3300, 2550, 300, 300, 0, 0, [], 2, false), true);
+        var landscape = WindowsPrintJob.From(new WindowsPrintChoice(3300, 2550, 300, 300, 0, 0, [], 2, false), true, headersAndFooters: false);
 
         Assert.Equal(215.9, landscape.Layout.PaperSize.WidthMm, 0.1);
         Assert.Equal(279.4, landscape.Layout.PaperSize.HeightMm, 0.1);
         Assert.Equal(PdfOrientation.Landscape, landscape.Layout.Orientation);
         Assert.Equal(string.Empty, landscape.Layout.PageRanges);
         Assert.True(landscape.Layout.PrintBackground);
+        Assert.False(landscape.Layout.HeadersAndFooters);
         Assert.Equal(3.125f, landscape.RasterScale);
         Assert.Equal((1, 2), (landscape.Runs, landscape.PageRepeat));
     }
@@ -75,15 +78,16 @@ public sealed class SystemPrintTests
             ["Width"] = VariantValue.Double(215.9),
             ["Height"] = VariantValue.Double(279.4),
             ["Orientation"] = VariantValue.String("landscape"),
-        }, printBackground: false);
+        }, printBackground: false, headersAndFooters: true);
 
         Assert.Equal(PdfPaperSize.Letter, layout.PaperSize);
         Assert.Equal(PdfOrientation.Landscape, layout.Orientation);
+        Assert.True(layout.HeadersAndFooters);
         Assert.Equal((string.Empty, (PdfMargins?)null, 1.0), (layout.PageRanges, layout.Margins, layout.Scale));
 
         // Without a page setup: A4 portrait, as "print to PDF".
-        var empty = PortalPrinter.LayoutOf(new Dictionary<string, VariantValue>(), printBackground: true);
-        Assert.Equal((PdfPaperSize.A4, PdfOrientation.Portrait, true), (empty.PaperSize, empty.Orientation, empty.PrintBackground));
+        var empty = PortalPrinter.LayoutOf(new Dictionary<string, VariantValue>(), printBackground: true, headersAndFooters: false);
+        Assert.Equal((PdfPaperSize.A4, PdfOrientation.Portrait, true, false), (empty.PaperSize, empty.Orientation, empty.PrintBackground, empty.HeadersAndFooters));
     }
 
     [Fact]

@@ -3,6 +3,9 @@ using ManagedWebEngine.RealSites;
 
 // The real-site check: every site of the list in ManagedWebEngine and in Playwright's Chromium, side by side.
 // Usage: <site-list> <results-folder> [--site-seconds 30] [--settle-seconds 2] [--firefox-mask] [--cache <folder>]
+//        <acceptance-list> <results-folder> --acceptance [--site-seconds 30] [--settle-seconds 2]
+//                           the acceptance check (#1490): tests/acceptance-sites.txt, the steps of every site in both browsers,
+//                           report.md with a verdict per site; exit code 1 when a site fails
 //        [--firefox-mask]   each site once more in the engine with the Firefox mask for its site (tests/bot-checks.txt, #1389)
 //        [--cache <folder>] the engine's HTTP cache on disk in that folder, kept across sites and runs, as in the demo window
 //                           (#1431); the summary counts the requests that went to the network and those served from the cache
@@ -15,7 +18,17 @@ if (args is ["--engine-worker", var url, var viewportPng, var fullPagePng, var t
         TimeSpan.FromSeconds(double.Parse(settleSeconds, CultureInfo.InvariantCulture)), maskSite, cacheFolder);
 }
 
+// The acceptance check's child process of one site (#1490): <url> <site-folder> <timeout-s> <settle-s> [<step kind> <value>]...
+if (args is ["--acceptance-worker", var siteUrl, var siteFolder, var siteTimeout, var siteSettle, .. var stepArgs] && stepArgs.Length % 2 == 0)
+{
+    return await EngineSteps.RunWorkerAsync(siteUrl, siteFolder,
+        TimeSpan.FromSeconds(double.Parse(siteTimeout, CultureInfo.InvariantCulture)),
+        TimeSpan.FromSeconds(double.Parse(siteSettle, CultureInfo.InvariantCulture)),
+        [.. stepArgs.Chunk(2).Select(pair => new Step(Enum.Parse<StepKind>(pair[0]), pair[1]))]);
+}
+
 var positional = new List<string>();
+var acceptance = false;
 var options = RunOptions.Default;
 for (var i = 0; i < args.Length; i++)
 {
@@ -26,6 +39,9 @@ for (var i = 0; i < args.Length; i++)
             break;
         case "--settle-seconds" when i + 1 < args.Length:
             options = options with { Settle = TimeSpan.FromSeconds(double.Parse(args[++i], CultureInfo.InvariantCulture)) };
+            break;
+        case "--acceptance":
+            acceptance = true;
             break;
         case "--firefox-mask":
             options = options with { FirefoxMask = true };
@@ -42,7 +58,16 @@ for (var i = 0; i < args.Length; i++)
 if (positional.Count != 2)
 {
     Console.Error.WriteLine("Usage: <site-list> <results-folder> [--site-seconds 30] [--settle-seconds 2] [--firefox-mask] [--cache <folder>]");
+    Console.Error.WriteLine("       <acceptance-list> <results-folder> --acceptance [--site-seconds 30] [--settle-seconds 2]");
     return 2;
+}
+
+if (acceptance)
+{
+    var verdicts = await Acceptance.RunAsync(SiteList.LoadAcceptance(positional[0]), positional[1], options);
+    var failed = verdicts.Count(verdict => !verdict.Passed);
+    Console.WriteLine($"Acceptance: {verdicts.Count} sites, {verdicts.Count - failed} passed, {failed} failed");
+    return failed == 0 ? 0 : 1;
 }
 
 var results = await RealSiteRun.RunAsync(SiteList.Load(positional[0]), positional[1], options);

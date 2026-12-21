@@ -1,0 +1,190 @@
+{
+  "date": "2026-12-21",
+  "width": 1280,
+  "height": 800,
+  "siteTimeoutSeconds": 30,
+  "settleSeconds": 8,
+  "firefoxMask": false,
+  "durationSeconds": 58.5,
+  "chromium": {
+    "version": "156.0.8078.4",
+    "notAvailable": null
+  },
+  "sites": [
+    {
+      "name": "cloudflare-challenge",
+      "url": "https://www.scrapingcourse.com/cloudflare-challenge",
+      "notReachable": false,
+      "similarity": 0.90725,
+      "managedWebEngine": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 4.332,
+        "httpStatus": 403,
+        "consoleErrors": [
+          "The worker blob:https://www.scrapingcourse.com/f00df132-e761-4faa-a723-8acefa2a176d failed: The script execution was canceled."
+        ],
+        "scriptErrors": [
+          "Uncaught TypeError:"
+        ],
+        "failedRequests": [
+          {
+            "url": "https://www.scrapingcourse.com/cloudflare-challenge",
+            "reason": "HTTP 403"
+          }
+        ],
+        "failedFonts": [],
+        "screenshot": "cloudflare-challenge/engine.png",
+        "fullPageScreenshot": "cloudflare-challenge/engine-full.png",
+        "evidence": {
+          "finalUrl": "https://www.scrapingcourse.com/cloudflare-challenge",
+          "title": "Just a moment...",
+          "text": "www.scrapingcourse.com Performing security verification This website uses a security service to protect against malicious bots. This page is displayed while the website verifies you are not a bot. \u003Cdiv class=\u0022h2\u0022\u003E\u003Cspan id=\u0022challenge-error-text\u0022\u003EEnable JavaScript and cookies to continue\u003C/span\u003E\u003C/div\u003E ",
+          "iframes": 0,
+          "documents": 1,
+          "scriptMs": 4102.8,
+          "taskMs": 6375.2,
+          "longTasks": 6,
+          "longTaskMs": 6332.5,
+          "longestTasks": [
+            "2529.5 ms Script https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d611509b977c0d",
+            "2039.5 ms Other https://www.scrapingcourse.com/cloudflare-challenge",
+            "1426.3 ms Script https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d611509b977c0d",
+            "127.9 ms StyleLayout",
+            "126.5 ms Script https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d611509b977c0d"
+          ]
+        },
+        "errorCount": 2,
+        "networkRequests": null,
+        "cacheHits": null
+      },
+      "managedWebEngineFirefoxMask": null,
+      "chromium": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 0.7176088,
+        "httpStatus": 403,
+        "consoleErrors": [
+          "Failed to load resource: the server responded with a status of 403 ()",
+          "%c%d font-size:0;color:transparent NaN",
+          "%c%d font-size:0;color:transparent NaN",
+          "%c%o font-size:0;color:transparent {}",
+          "%c%o font-size:0;color:transparent {}"
+        ],
+        "scriptErrors": [],
+        "failedRequests": [
+          {
+            "url": "https://www.scrapingcourse.com/cloudflare-challenge",
+            "reason": "HTTP 403"
+          },
+          {
+            "url": "https://brunhild.challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/i/a6d611a16858e567/Co5KO2X1bT3quDVruaxvqSkOl5EPuuquVrHNkgopq77L2_p87-Z_SIHauxjbaatErG7Vj-mSlv0kFjrEkWY7OyVj7TqczLT69apZFzLrFqYZl3N6cDoS_cmnwyDTzJsKPg",
+            "reason": "net::ERR_NAME_NOT_RESOLVED"
+          },
+          {
+            "url": "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/pat/a6d611a16858e567/1797847532258/9eaec1150608c1066448a9810df5f01fb27708274675990a283ea52c0693414f/CtOMV8QL_xZjkjcllWIN9sWu4oBWa7vaucP-tNx9yAiagQFYKN_w4ynxTeDAluzW0fZ9erFHd7eS40aOYEmLaMZ6R49Yn3OeSZftk29eONVF1V7BOg_gev2bqRYSV_otpVA4MeaUm1k5HjQV9axJA6V_W9j3srvbh3LFO13plnDQ32mpPCSlsd7meIgPdeuo4PJtI2yIa02N9aLaSEQpB_mO2rl7LH0rwB53-IOsrE_-67BO29u9qrK5cgYgMjAexSSEspmQeIugsMJe1j3UZU96_Yv0_E0fHhzVpHCfOv7sQblemsegC_mlmP-a7zCaGFBSDUNTRA6CCsr_hDejgZ60JO4Gc-RqDMUhUMu46rflUQZuq0pEr8-yP0MdqJ-VYANvdFJLbYenDRvlDCsSJCgrmxB87jrLi6Lwae2hX0_4LblP7sM9EDBgoWDUk3ZxhHl8DmnTTSpLsIZPx1qkA_4MB4eRu8IHR7Bi3ibWNFZefx08qTqEALmV1hn43AigwB7UDlNKolfVsk5XdqIhSFbKKc42PZVw9QYNo6IUpHqjzqkuPfPnG2XtE4GqM0b6nJIfMtN3JZzW9KGnnbOKmWeAYs_D_trbbXh3mfXV-VOaRGD06jaFsq0gx3WVCur1xhLIkUm4pU4xlrHvCiA",
+            "reason": "HTTP 401"
+          }
+        ],
+        "failedFonts": [],
+        "screenshot": "cloudflare-challenge/chromium.png",
+        "fullPageScreenshot": "cloudflare-challenge/chromium-full.png",
+        "evidence": {
+          "finalUrl": "https://www.scrapingcourse.com/cloudflare-challenge",
+          "title": "Just a moment...",
+          "text": "www.scrapingcourse.com Performing security verification This website uses a security service to protect against malicious bots. This page is displayed while the website verifies you are not a bot. Ray ID: a6d6119c8c59e509 Performance and Security by Cloudflare Privacy",
+          "iframes": 0,
+          "documents": 3,
+          "scriptMs": 819.909,
+          "taskMs": 898.58,
+          "longTasks": 4,
+          "longTaskMs": 605,
+          "longestTasks": [
+            "168.0 ms",
+            "164.0 ms",
+            "150.0 ms",
+            "123.0 ms"
+          ]
+        },
+        "errorCount": 5,
+        "networkRequests": null,
+        "cacheHits": null
+      }
+    },
+    {
+      "name": "github-signin",
+      "url": "https://github.com/login",
+      "notReachable": false,
+      "similarity": 0.92225,
+      "managedWebEngine": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 14.349,
+        "httpStatus": 200,
+        "consoleErrors": [],
+        "scriptErrors": [
+          "Uncaught TypeError: Property \u0027i\u0027 of object is not a function",
+          "Uncaught TypeError: Property \u0027n\u0027 of object is not a function",
+          "Uncaught TypeError: Cannot read property \u0027indexOf\u0027 of undefined",
+          "Uncaught TypeError: Cannot read property \u0027indexOf\u0027 of undefined"
+        ],
+        "failedRequests": [],
+        "failedFonts": [],
+        "screenshot": "github-signin/engine.png",
+        "fullPageScreenshot": "github-signin/engine-full.png",
+        "evidence": {
+          "finalUrl": "https://github.com/login",
+          "title": "Sign in to GitHub \u00B7 GitHub",
+          "text": "Skip to content Username or email address Password Forgot password? New to GitHub? Create an account Terms Privacy Docs Contact GitHub Support Manage cookies Do not share my personal information",
+          "iframes": 0,
+          "documents": 1,
+          "scriptMs": 6379.6,
+          "taskMs": 11609.2,
+          "longTasks": 11,
+          "longTaskMs": 11292.1,
+          "longestTasks": [
+            "4618.0 ms Script https://github.githubassets.com/assets/core-80fd26043d59c05d.js",
+            "3698.1 ms Other https://github.com/login",
+            "1888.1 ms Script",
+            "451.2 ms StyleLayout",
+            "116.7 ms StyleLayout"
+          ]
+        },
+        "errorCount": 4,
+        "networkRequests": null,
+        "cacheHits": null
+      },
+      "managedWebEngineFirefoxMask": null,
+      "chromium": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 0.4759074,
+        "httpStatus": 200,
+        "consoleErrors": [],
+        "scriptErrors": [],
+        "failedRequests": [],
+        "failedFonts": [],
+        "screenshot": "github-signin/chromium.png",
+        "fullPageScreenshot": "github-signin/chromium-full.png",
+        "evidence": {
+          "finalUrl": "https://github.com/login",
+          "title": "Sign in to GitHub \u00B7 GitHub",
+          "text": "Skip to content Sign in to GitHub Username or email address Password Forgot password? or Continue with Google Continue with Apple New to GitHub? Create an account Sign in with a passkey Terms Privacy Docs Contact GitHub Support Manage cookies Do not share my personal information",
+          "iframes": 0,
+          "documents": 3,
+          "scriptMs": 226.91400000000002,
+          "taskMs": 501.942,
+          "longTasks": 2,
+          "longTaskMs": 238,
+          "longestTasks": [
+            "119.0 ms",
+            "119.0 ms"
+          ]
+        },
+        "errorCount": 0,
+        "networkRequests": null,
+        "cacheHits": null
+      }
+    }
+  ]
+}

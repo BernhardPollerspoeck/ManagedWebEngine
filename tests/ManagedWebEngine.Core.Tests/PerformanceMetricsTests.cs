@@ -102,6 +102,65 @@ public sealed class PerformanceMetricsTests
         Assert.True(metrics.Counters.Frames > 0);
     }
 
+    [Fact]
+    public async Task Typing_into_a_textarea_gives_the_key_latency_of_the_engine_and_of_the_host()
+    {
+        await using var session = await Session.OpenAsync(
+            "<!DOCTYPE html><body style=margin:0><textarea style=width:300px;height:100px></textarea>", scripts: true);
+        // Unnumbered input (Sequence 0, as headless hosts send it) is not measured.
+        await session.ClickAsync(50, 50, 1000);
+
+        await session.SendAsync(new TextInput(Id, "a") { Sequence = 5 });
+        var frame = await session.ReadUntilAsync<FrameReady>(f => f.InputSequence == 5 && f.InputReceivedUs > 0);
+        Assert.True(frame.ReadyUs >= frame.InputReceivedUs);
+        await session.SendAsync(new FramePresented(Id, frame.FrameId, 5, 3.5f));
+        var metrics = await MetricsAsync(session, 1);
+
+        var latency = Assert.Single(metrics.InputLatencies);
+        Assert.Equal(InputKind.Key, latency.Kind);
+        Assert.Equal(1, latency.Engine.Count);
+        Assert.Equal((frame.ReadyUs - frame.InputReceivedUs) / 1000f, latency.Engine.MaxMs, 0.01f);
+        Assert.Equal(latency.Engine.MaxMs, latency.Engine.P50Ms);
+        Assert.Equal(new LatencyStats(1, 3.5f, 3.5f, 3.5f), latency.Host);
+    }
+
+    [Fact]
+    public void The_latency_window_gives_p50_p95_and_max_per_kind_and_the_host_part_of_the_frames_a_drawing_showed()
+    {
+        var performance = new PagePerformance();
+        var ticksPerMs = Stopwatch.Frequency / 1000;
+        for (var i = 1; i <= 20; i++)
+        {
+            performance.Input(InputKind.Wheel, i, 1000 * ticksPerMs);
+            Assert.Equal(1000 * ticksPerMs, performance.FrameInputs((1000 + i) * ticksPerMs));
+        }
+
+        // A key that changed nothing on screen has no frame and no sample; a later frame without input counts nothing.
+        performance.Input(InputKind.Key, 21, 5000 * ticksPerMs);
+        performance.DropInputs();
+        Assert.Equal(0, performance.FrameInputs(6000 * ticksPerMs));
+        Assert.Equal(21, performance.InputSequence);
+
+        // One drawing showed all twenty frames (the host skipped the others): one host sample.
+        performance.Presented(20, 2.5f);
+        var latency = Assert.Single(performance.InputLatencies());
+        Assert.Equal(InputKind.Wheel, latency.Kind);
+        Assert.Equal(20, latency.Engine.Count);
+        Assert.Equal(10, latency.Engine.P50Ms, 0.001f);
+        Assert.Equal(19, latency.Engine.P95Ms, 0.001f);
+        Assert.Equal(20, latency.Engine.MaxMs, 0.001f);
+        Assert.Equal(new LatencyStats(1, 2.5f, 2.5f, 2.5f), latency.Host);
+
+        // The window keeps the last samples only.
+        for (var i = 0; i < PagePerformance.LatencySamples; i++)
+        {
+            performance.Input(InputKind.Wheel, 100 + i, 0 + ticksPerMs);
+            performance.FrameInputs(2 * ticksPerMs);
+        }
+
+        Assert.Equal(new LatencyStats(PagePerformance.LatencySamples, 1, 1, 1), Assert.Single(performance.InputLatencies()).Engine);
+    }
+
     private static async Task<PerformanceMetricsReported> MetricsAsync(Session session, long request)
     {
         await session.SendAsync(new GetPerformanceMetrics(Id, request));

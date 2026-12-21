@@ -1,0 +1,64 @@
+# The acceptance check of real sites (#1490, acceptance criterion C of release 1): every site in ManagedWebEngine and in
+# Playwright's Chromium, loaded and then operated step by step, with a verdict per site and an exit code
+# (tests/ManagedWebEngine.RealSites with --acceptance; see CLAUDE.md, "Acceptance check").
+#   dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- tests/acceptance-sites.txt artifacts/acceptance --acceptance
+#
+# A site line as in tests/real-sites.txt: a short name (lower-case letters, digits and hyphens) and its URL, optionally
+# followed by min-similarity=<0 to 1>, the least similarity every screenshot pair of the site must reach (default 0.6).
+# Its steps follow, one per line, each indented by spaces; they run in order after the load:
+#   scroll <px>            the mouse wheel over the middle of the viewport (negative: up)
+#   click <css selector>   a click into the middle of the first visible match (scrolled to with the wheel when outside the viewport)
+#   type <text>            the text, key by key, into the focused element
+#   key <key>              presses one key (a DOM key name: Enter, Tab, Escape, ArrowDown, ...)
+#   navigate <url>         goes to the URL, as the address bar does
+#   wait <seconds>         waits
+# Steps are per site; the engine has no special cases for sites. No account is used: sign-in pages only up to the form.
+
+# The sites of tests/real-sites.txt.
+wikipedia        https://de.wikipedia.org/wiki/Wien
+  scroll 1200
+  scroll -1200
+  click #searchInput
+  type Donau
+  key Enter
+github           https://github.com/BernhardPollerspoeck/ManagedWebEngine
+  scroll 800
+  scroll -800
+microsoft-learn  https://learn.microsoft.com/de-de/dotnet/csharp/
+  scroll 1000
+heise            https://www.heise.de/
+  scroll 1000
+orf              https://orf.at/
+  scroll 1500
+  scroll -1500
+wordpress-news   https://wordpress.org/news/
+  scroll 1000
+hacker-news      https://news.ycombinator.com/
+  scroll 800
+  click a.morelink
+reddit           https://www.reddit.com/r/dotnet/
+  scroll 1000
+timelane         https://timelane.cloud/
+  scroll 800
+proxypass        https://proxypass.cloud/
+  scroll 800
+nodus            https://nodus.qsp.app/
+  scroll 800
+qsp              https://qsp.app/
+  scroll 800
+vandle           https://vandle.qsp.app/
+  scroll 800
+anvil            https://anvil.qsp.app/
+  scroll 800
+
+# The sign-in pages of tests/bot-checks.txt, up to the form: the name field clicked and an address typed, nothing sent.
+google-signin    https://accounts.google.com/ServiceLogin
+  click #identifierId
+  type beispiel@example.com
+microsoft-signin https://login.microsoftonline.com/
+  click input[type=email]
+  type beispiel@example.com
+github-signin    https://github.com/login
+  click #login_field
+  type beispiel@example.com
+  click #password

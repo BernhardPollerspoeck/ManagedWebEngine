@@ -173,6 +173,59 @@ public sealed class OutOfProcessTests : IDisposable
     }
 
     [Fact]
+    public async Task The_print_preview_paints_the_raster_prints_pages_through_the_process_boundary()
+    {
+        // The print preview (#1456) out of process: page 2 of the preview is page 2 of the raster print, with the total.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        await using var connection = HeadlessEngine.StartOutOfProcess();
+        var page = new PageId(1);
+        var path = Path.Combine(_folder, "pages.html");
+        File.WriteAllText(path, "<html><style>@page { size: 400px 300px; margin: 50px } body { margin: 0 } div { height: 200px }</style>"
+            + "<div style=\"background:red\"></div><div style=\"background:lime\"></div><div style=\"background:blue\"></div></html>");
+        await connection.SendAsync(new CreatePage(page, 320, 240, 1), timeout.Token);
+        await connection.SendAsync(new Navigate(page, new NavigationId(1), new Uri(path).AbsoluteUri), timeout.Token);
+
+        var print = new PrintToPdf(page, 1, 793.7f, 1122.5f, false, null, null, null, null, 1, true, "") { RasterScale = 1.25f };
+        var bands = new List<PrintBand>();
+        var finished = new List<PrintFinished>();
+        await foreach (var message in connection.ReadMessagesAsync(timeout.Token))
+        {
+            switch (message)
+            {
+                case EngineFault fault:
+                    Assert.Fail(fault.Message);
+                    break;
+                case FrameReady frame:
+                    await connection.SendAsync(new FrameAck(page, frame.FrameId), timeout.Token);
+                    break;
+                case LoadStateChanged { State: LoadState.Complete } when finished.Count == 0:
+                    await connection.SendAsync(print, timeout.Token);
+                    await connection.SendAsync(print with { RequestId = 2, PreviewPages = "2" }, timeout.Token);
+                    await connection.SendAsync(new EndPrintPreview(page), timeout.Token);
+                    break;
+                case PrintBand band:
+                    bands.Add(band);
+                    break;
+                case PrintFinished done:
+                    finished.Add(done);
+                    break;
+            }
+
+            if (finished.Count == 2)
+            {
+                break;
+            }
+        }
+
+        Assert.Equal([(1L, 3, 3, (string?)null), (2L, 1, 3, null)], finished.Select(done => (done.RequestId, done.PageCount, done.TotalPages, done.Error)));
+        var preview = bands.Where(band => band.RequestId == 2).ToList();
+        Assert.Equal([2], preview.Select(band => band.PageNumber).Distinct());
+        Assert.All(preview, band => Assert.Equal((500, 375, 400f, 300f), (band.Width, band.Height, band.PageWidth, band.PageHeight)));
+        Assert.Equal(bands.Where(band => band.RequestId == 1 && band.PageNumber == 2).SelectMany(band => band.Pixels), preview.SelectMany(band => band.Pixels));
+    }
+
+    [Fact]
     public async Task Killing_the_renderer_gives_every_page_an_engine_fault_and_later_messages_one_too()
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);

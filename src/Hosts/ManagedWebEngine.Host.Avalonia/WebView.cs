@@ -117,6 +117,7 @@ public sealed class WebView : Control
         Core.StateChanged += (_, _) => SyncState();
         Core.ScrollChanged += (_, _) => _scrollBar.Value = Core.Scrollbar.Value;
         Core.FrameReceived += (_, _) => _surface.ShowFrame(Core.Frame!);
+        _surface.FrameRendered += Core.FramePresented;
         Core.CursorChanged += (_, _) => _surface.SetCursor(Core.Cursor);
         Core.CopyRequested += (_, e) => _ = CopyToClipboardAsync(e.Text, e.Html);
         Core.ClipboardReader = ReadClipboardAsync;
@@ -376,6 +377,16 @@ public sealed class WebView : Control
     /// (<see cref="UnsafeUrlContinueRequested"/>).
     /// </summary>
     public IUrlCheck? UrlCheck { get; set; }
+
+    /// <summary>
+    /// Whether mouse wheel clicks scroll the page animated, in a short ease-out as in Chrome (#1459; default true). A
+    /// touchpad's precise scrolling always follows the fingers at once; false makes wheel clicks jump too.
+    /// </summary>
+    public bool IsSmoothWheelScrollingEnabled
+    {
+        get => _surface.IsSmoothWheelScrollingEnabled;
+        set => _surface.IsSmoothWheelScrollingEnabled = value;
+    }
 
     /// <summary>The id of the view's page on the connection (default 1); set it before the view is shown.</summary>
     public PageId Page

@@ -8,7 +8,7 @@ internal sealed partial class Page
 {
     /// <summary>
     /// The answer to <see cref="GetPerformanceMetrics"/>: the page's cumulative counters (<see cref="Performance"/>), what its
-    /// documents hold (counted now, by walking them) and the memory of this process.
+    /// documents hold (counted now, by walking them), the memory of this process and the input latency (#1460).
     /// </summary>
     internal PerformanceMetricsReported PerformanceMetrics(long requestId)
     {
@@ -35,7 +35,7 @@ internal sealed partial class Page
         var canvases = Canvases.Surfaces();
         var content = new PageContentCounts(documents, nodes, listeners, workers, images.Count, images.Bytes, canvases.Count, canvases.Bytes);
         return new PerformanceMetricsReported(_id, requestId, Performance.Counters(), Performance.LastFrame, Performance.LongTasks(),
-            content, ProcessMemory());
+            content, ProcessMemory()) { InputLatencies = Performance.InputLatencies() };
     }
 
     /// <summary>The nodes of a document (itself, shadow trees and template contents included) and their event listeners.</summary>
