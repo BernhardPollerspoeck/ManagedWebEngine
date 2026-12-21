@@ -118,7 +118,7 @@ public sealed partial class AngleSharpCssParser : ICssParser
     }
 
     private List<CssRule> MapRules(ICssRuleList rules, Url baseUrl, List<(bool Layered, string? Name)> importLayers, ref int importIndex,
-        RuleLines lines, IReadOnlyList<(string Selector, string Body)> pages)
+        RuleLines lines, IReadOnlyList<(string Selector, string Body, IReadOnlyList<(string Name, string Body)> MarginBoxes)> pages)
     {
         var result = new List<CssRule>();
         foreach (var rule in rules)

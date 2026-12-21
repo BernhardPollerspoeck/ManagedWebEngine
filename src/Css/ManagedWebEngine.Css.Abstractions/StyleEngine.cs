@@ -137,7 +137,16 @@ public enum CssMediaType : byte { Screen, Print }
 public sealed record PageStyle(Size? Size, float? MarginTop, float? MarginRight, float? MarginBottom, float? MarginLeft)
 {
     public static PageStyle None { get; } = new(null, null, null, null, null);
+
+    /// <summary>
+    /// The margin boxes the page generates (#1455): those whose computed content is neither none nor normal, each with its
+    /// computed style (inheriting from the root element; Content holds the strings and counter(page), counter(pages)).
+    /// </summary>
+    public IReadOnlyList<PageMarginBox> MarginBoxes { get; init; } = [];
 }
+
+/// <summary>One generated page-margin box (CSS Paged Media 3, §4.2, #1455): its name and computed style.</summary>
+public sealed record PageMarginBox(PageMarginBoxName Name, ComputedStyle Style);
 
 /// <summary>
 /// The properties of ::selection that apply to selected text: the colour of the text and the background colour; null for

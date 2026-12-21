@@ -156,9 +156,23 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             .OrderBy(rule => rule.Selector switch { PageSelector.None => 0, PageSelector.First => 2, _ => 1 });
         PageSize? size = null;
         var margins = new Dictionary<PropertyId, CssValue>();
+        var boxValues = new SortedDictionary<PageMarginBoxName, Dictionary<PropertyId, CssValue>>();
         foreach (var rule in applying)
         {
             size = rule.Size ?? size;
+            foreach (var marginRule in rule.MarginBoxes)
+            {
+                if (!boxValues.TryGetValue(marginRule.Name, out var values))
+                {
+                    boxValues[marginRule.Name] = values = [];
+                }
+
+                foreach (var declaration in marginRule.Declarations.Declarations)
+                {
+                    values[declaration.Property] = declaration.Value;
+                }
+            }
+
             foreach (var declaration in rule.Declarations.Declarations)
             {
                 if (declaration.Property is PropertyId.MarginTop or PropertyId.MarginRight or PropertyId.MarginBottom or PropertyId.MarginLeft)
@@ -172,7 +186,10 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         var box = PageBoxSize(size, paper, environment);
         var page = box ?? paper;
         return new PageStyle(box, Margin(PropertyId.MarginTop, page.Height), Margin(PropertyId.MarginRight, page.Width),
-            Margin(PropertyId.MarginBottom, page.Height), Margin(PropertyId.MarginLeft, page.Width));
+            Margin(PropertyId.MarginBottom, page.Height), Margin(PropertyId.MarginLeft, page.Width))
+        {
+            MarginBoxes = MarginBoxes(document, boxValues, environment),
+        };
 
         float? Margin(PropertyId property, float basis) => margins.GetValueOrDefault(property) switch
         {
@@ -180,6 +197,30 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
             CssPercentage percentage => percentage.Value * basis / 100,
             _ => null,
         };
+    }
+
+    // The margin boxes inherit from the page context, which inherits from the root element (Paged Media 3, §4.3, §5); a box
+    // whose content computes to none or normal (an empty list or null here) is not generated.
+    private static IReadOnlyList<PageMarginBox> MarginBoxes(Document document, SortedDictionary<PageMarginBoxName, Dictionary<PropertyId, CssValue>> boxValues,
+        StyleEnvironment environment)
+    {
+        if (boxValues.Count == 0 || document.DocumentElement is not { } root)
+        {
+            return [];
+        }
+
+        var parent = ElementStyle.Of(root)?.Style;
+        var result = new List<PageMarginBox>();
+        foreach (var (name, values) in boxValues)
+        {
+            var style = StyleComputer.Compute(root, parent, values, new StyleContext(environment, root), isPseudo: true);
+            if (style.Content is { Count: > 0 })
+            {
+                result.Add(new PageMarginBox(name, style));
+            }
+        }
+
+        return result;
     }
 
     private static Size? PageBoxSize(PageSize? size, Size paper, StyleEnvironment environment)
