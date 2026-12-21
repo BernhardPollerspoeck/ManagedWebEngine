@@ -7,6 +7,9 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
 
+    <!-- The version of every package (#1480); a pre-release suffix is set when packing (the version-suffix option of dotnet pack). -->
+    <VersionPrefix>0.1.0</VersionPrefix>
+
     <Authors>Bernhard Pollerspöck</Authors>
     <Product>ManagedWebEngine</Product>
     <Description>An embeddable web browser engine written in managed .NET.</Description>

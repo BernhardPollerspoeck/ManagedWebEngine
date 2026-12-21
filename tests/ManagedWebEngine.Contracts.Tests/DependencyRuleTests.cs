@@ -328,10 +328,10 @@ public sealed class DependencyRuleTests
                 .ToList();
             var packageReferences = xml.Descendants("PackageReference").Select(e => e.Attribute("Include")!.Value).ToList();
             // Hosts, tools (the MCP server), the renderer, the network program and the GPU program (#1222) are composition roots:
-            // they may name implementations.
+            // they may name implementations. So may the runtime package, whose dependencies are the libraries of those programs (#1480).
             var isHost = Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(path))) is "Hosts" or "Tooling"
                 || Path.GetFileNameWithoutExtension(path) is "ManagedWebEngine.Renderer" or "ManagedWebEngine.Network"
-                    or "ManagedWebEngine.GpuProcess" or "ManagedWebEngine.Sandbox.Linux.Launcher";
+                    or "ManagedWebEngine.GpuProcess" or "ManagedWebEngine.Sandbox.Linux.Launcher" or "ManagedWebEngine.Runtime";
             return new Project(Path.GetFileNameWithoutExtension(path), isHost, projectReferences, packageReferences);
         }
     }
