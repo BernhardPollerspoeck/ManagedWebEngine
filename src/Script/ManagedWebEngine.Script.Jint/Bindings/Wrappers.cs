@@ -83,6 +83,9 @@ internal sealed class NodeWrapper : TargetWrapper
     /// <summary>form.elements and fieldset.elements (#1315), the same object on every access.</summary>
     public HtmlCollectionWrapper? FormElements { get; set; }
 
+    /// <summary>document.scripts (#1448), the same live HTMLCollection on every access.</summary>
+    public HtmlCollectionWrapper? Scripts { get; set; }
+
     /// <summary>The labels of a labelable element (#1315), the same live NodeList on every access.</summary>
     public NodeListWrapper? Labels { get; set; }
 
