@@ -53,7 +53,7 @@ anvil            https://anvil.qsp.app/
 
 # The sign-in pages of tests/bot-checks.txt, up to the form: the name field clicked and an address typed, nothing sent.
 google-signin    https://accounts.google.com/ServiceLogin
-  click input[type=email]
+  click #identifierId
   type beispiel@example.com
 microsoft-signin https://login.microsoftonline.com/
   click input[type=email]

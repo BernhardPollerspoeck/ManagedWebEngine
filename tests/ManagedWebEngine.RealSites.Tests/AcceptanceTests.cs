@@ -126,7 +126,8 @@ public sealed class AcceptanceTests
         Assert.Contains("crash: page crashed (Exited): gone", Acceptance.Judge(Site, crashed, Browser(State("load")), [0.9]));
 
         var hung = new AcceptanceBrowser(PageStatus.Loaded, null, null, "the engine did not answer within 15 s", [State("load")]);
-        Assert.Contains("hang: the engine did not answer within 15 s", Acceptance.Judge(Site, hung, Browser(State("load")), [0.9]));
+        Assert.Equal(["hang: the engine did not answer within 15 s"],
+            Acceptance.Judge(Site, hung, Browser(State("load"), State("scroll 800"), State("click a.more")), [0.9, null, null]));
 
         var timedOut = new AcceptanceBrowser(PageStatus.TimedOut, "no load event within 30 s", null, null, [State("load")]);
         Assert.Contains("load: timed out (no load event within 30 s)", Acceptance.Judge(Site, timedOut, Browser(State("load")), [0.9]));

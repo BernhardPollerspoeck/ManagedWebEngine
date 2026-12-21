@@ -112,7 +112,8 @@ internal static class Acceptance
     /// 3. the engine reached the load event within the timeout, unless Chromium did not either;
     /// 4. every step was done in the engine: its target present, visible and not covered at its middle (a target Chromium
     ///    cannot click either is named as a step that is out of date, and still fails);
-    /// 5. after the load and after every step both screenshots exist and their similarity is at least the site's minimum.
+    /// 5. after the load and after every step both screenshots exist and their similarity is at least the site's minimum (after
+    ///    a crash or hang: the states the engine reached).
     /// Console errors and long tasks are reported, not judged.
     /// </summary>
     public static IReadOnlyList<string> Judge(AcceptanceSite site, AcceptanceBrowser engine, AcceptanceBrowser chromium,
@@ -151,7 +152,8 @@ internal static class Acceptance
             }
         }
 
-        var states = Math.Max(engine.Steps.Count, chromium.Steps.Count);
+        // After a crash or hang the states that never came are not listed once more as missing screenshots.
+        var states = engine.Crash is null && engine.Hang is null ? Math.Max(engine.Steps.Count, chromium.Steps.Count) : engine.Steps.Count;
         for (var i = 0; i < states; i++)
         {
             var label = i == 0 ? "load" : $"step {i}";
