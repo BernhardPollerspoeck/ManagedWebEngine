@@ -229,6 +229,29 @@ public abstract class ScriptEngineContract
     }
 
     [Fact]
+    public void Deep_recursion_is_a_range_error_the_script_catches_and_goes_on()
+    {
+        // #1450: the realm runs on a thread with the engine thread's stack (16 MB, EngineThread.StackSize), as in a page.
+        var (realm, host) = CreateRealm();
+        ScriptResult? result = null;
+        var thread = new Thread(() => result = realm.Evaluate(new ScriptSource("""
+            var depth = 0, ok;
+            function f() { depth++; f(); }
+            try { f(); } catch (e) { ok = e instanceof RangeError; }
+            console.log(ok, depth >= 10000);
+            var getterOk, o = {};
+            Object.defineProperty(o, 'x', { get: () => o.x });
+            try { o.x; } catch (e) { getterOk = e instanceof RangeError && e.message === 'Maximum call stack size exceeded'; }
+            console.log(getterOk);
+            """, Url)), 16 * 1024 * 1024);
+        thread.Start();
+        thread.Join();
+
+        Assert.True(result!.Succeeded, result.Error?.Message);
+        Assert.Equal([$"Log true true @{Url}:4", $"Log true @{Url}:8"], host.Console);
+    }
+
+    [Fact]
     public void A_callback_gets_a_fresh_time_budget()
     {
         var (realm, host) = CreateRealm(new ScriptLimits { Timeout = TimeSpan.FromMilliseconds(300) });

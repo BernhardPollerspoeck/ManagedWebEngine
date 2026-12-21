@@ -200,7 +200,10 @@ public enum ScriptErrorKind
 /// </summary>
 public sealed record ScriptLimits
 {
-    /// <summary>Default: 5 s per script, 30 s per WebAssembly call, no statement limit, 256 MB, a call depth of 256.</summary>
+    /// <summary>
+    /// Default: 5 s per script, 30 s per WebAssembly call, no statement limit, 256 MB held, and no counted call depth: the
+    /// depth is bounded by the thread's stack, with a catchable RangeError as in browsers (#1450).
+    /// </summary>
     public static ScriptLimits Default { get; } = new();
 
     /// <summary>The time of a script, without the time of the WebAssembly code it calls (#1258).</summary>
@@ -214,9 +217,18 @@ public sealed record ScriptLimits
 
     public long? MaxStatements { get; init; }
 
+    /// <summary>
+    /// The memory a script holds (#1450): what it kept since the evaluation or callback began, estimated from the heap after
+    /// garbage collections and the thread's allocations since, not every byte it allocated; garbage does not count.
+    /// </summary>
     public long? MaxMemoryBytes { get; init; } = 256L * 1024 * 1024;
 
-    public int? MaxRecursionDepth { get; init; } = 256;
+    /// <summary>
+    /// A counted call depth (null by default since #1450). Null: only the thread's stack bounds the depth, and deep recursion
+    /// is a RangeError the page can catch. Set: in Script.Jint a hard limit that stops the script (ScriptErrorKind.Limit); in
+    /// Script.IL a catchable RangeError.
+    /// </summary>
+    public int? MaxRecursionDepth { get; init; }
 }
 
 /// <summary>
