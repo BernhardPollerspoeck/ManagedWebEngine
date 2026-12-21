@@ -45,7 +45,9 @@ an arrow function made in a setter that is defined inside a `for (const name of 
 the `on…` handler properties of WebSocket and XMLHttpRequest called the wrong handler (`onclose` for `open`; nine Core tests
 failed). 4.11.0 fixes both and is the engine's Jint now. 4.11.0 no longer fills `import.meta.url` itself (it leaves
 HTML's "HostGetImportMetaProperties" to the host; the Blazor app's `dotnet.js` stopped on it), so the engine's Jint host gives it. The reduced case is the Core test
-`ScriptExecutionTests.Compound_bitwise_and_shift_assignments_work_on_BigInts` (red on 4.6.2, green on 4.11.0); no upstream issue
+`ScriptExecutionTests.Compound_bitwise_and_shift_assignments_work_on_BigInts`: its BigInts come from a `DataView` and the
+script has no BigInt literal and no "BigInt", so #1447's rewrite (below) leaves it alone and it checks Jint itself (red on
+4.6.2 also with that rewrite in place, green on 4.11.0); no upstream issue
 is needed, as Jint has fixed it. Meanwhile #1447 worked around the same bug on Jint 4.6.2 with `BigIntAssignmentRewriter` (a
 rewrite in scripts that mention BigInt); with Jint 4.11.0 it is no longer needed and can go in a ticket of its own.
 
@@ -88,6 +90,9 @@ What comes next:
   reads) is the follow-up.
 - **Cloudflare challenge**: "Performing security verification" as in #1447's run; the next causes are the message-less
   `TypeError`, whose position the stack now gives, and the cancelled `blob:` worker.
+- **Stack of an uncaught promise rejection**: only errors of scripts, listeners, timers, microtasks and observers carry a
+  stack now. "Uncaught (in promise)" (the console's evaluation of a promise that rejects) still has none, and the engine does
+  not yet report a page's unhandled rejections to the console at all; asynchronous challenge code would need both.
 
 ## Cloudflare managed challenge after the `nonce` IDL attribute (#1447), 2026-12-21
 

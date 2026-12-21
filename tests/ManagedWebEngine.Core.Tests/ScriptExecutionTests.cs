@@ -93,19 +93,24 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
     public async Task Compound_bitwise_and_shift_assignments_work_on_BigInts()
     {
         // Cloudflare Turnstile's challenge script stopped on these (#1449): Jint 4.6.2 threw "Cannot convert a BigInt value
-        // to a number" for &=, |=, ^=, <<= and >>= on BigInts; >>>= on a BigInt is a TypeError by the standard (13.15.2).
+        // to a number" for &=, |=, ^=, <<= and >>= on BigInts; >>>= on a BigInt is a TypeError by the standard (13.15.2). The
+        // BigInts come from a DataView, and the script has no BigInt literal and no "BigInt", so the rewrite of #1447
+        // (BigIntAssignmentRewriter) leaves it alone and the test checks Jint's own evaluation.
         var site = new Site
         {
             ["index.html"] = Html("""
                 <script>
-                let x = 6n; x &= 3n;
-                const o = { v: 6n }; o.v |= 3n;
-                const a = [6n]; a[0] ^= 3n;
-                let l = 6n; l <<= 3n;
-                let r = -6n; r >>= 1n;
-                let u = 6n; let unsigned = 'no error';
-                try { u >>>= 1n; } catch (e) { unsigned = e.constructor.name; }
-                let mixed = 6n; let mixedError = 'no error';
+                const view = new DataView(new ArrayBuffer(16));
+                view.setUint8(7, 6); view.setUint8(15, 3);
+                const six = () => view.getBigUint64(0), three = view.getBigUint64(8), one = three / three;
+                let x = six(); x &= three;
+                const o = { v: six() }; o.v |= three;
+                const a = [six()]; a[0] ^= three;
+                let l = six(); l <<= three;
+                let r = -six(); r >>= one;
+                let u = six(); let unsigned = 'no error';
+                try { u >>>= one; } catch (e) { unsigned = e.constructor.name; }
+                let mixed = six(); let mixedError = 'no error';
                 try { mixed &= 1; } catch (e) { mixedError = e.constructor.name; }
                 console.log([x, o.v, a[0], l, r, typeof x, unsigned, mixedError].join(' '));
                 </script>
@@ -127,6 +132,7 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
                 <script>
                 document.addEventListener('ping', function onPing() { app.fail('listener'); });
                 setTimeout(function onTimer() { app.fail('timer'); }, 0);
+                setTimeout(function onEvalTimer() { eval("(function fromEval() { app.fail('eval'); })()"); }, 20);
                 document.dispatchEvent(new Event('ping'));
                 app.fail('script');
                 </script>
@@ -134,17 +140,20 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
             ["app.js"] = Js("var app = {\n  fail: function fail(where) {\n    throw new TypeError('in ' + where);\n  }\n};"),
         };
 
-        var messages = await LoadAsync(site, until: m => m is ConsoleMessage { Text: var text } && text.Contains("in timer", StringComparison.Ordinal));
+        var messages = await LoadAsync(site, until: m => m is ConsoleMessage { Text: var text } && text.Contains("in eval", StringComparison.Ordinal));
 
         var errors = messages.OfType<ConsoleMessage>().Where(m => m.Level == ConsoleLevel.Error).Select(m => m.Text).ToList();
-        Assert.Equal(3, errors.Count);
+        Assert.Equal(4, errors.Count);
         // Lines count from the start of the inline script, as the console line's own position does.
         Assert.StartsWith("Uncaught TypeError: in listener\n    at fail (" + Origin + "app.js:3:11)\n    at onPing (" + Origin + "index.html:2:55)",
             errors[0], StringComparison.Ordinal);
-        Assert.StartsWith("Uncaught TypeError: in script\n    at fail (" + Origin + "app.js:3:11)\n    at " + Origin + "index.html:5:1",
+        Assert.StartsWith("Uncaught TypeError: in script\n    at fail (" + Origin + "app.js:3:11)\n    at " + Origin + "index.html:6:1",
             errors[1], StringComparison.Ordinal);
         Assert.StartsWith("Uncaught TypeError: in timer\n    at fail (" + Origin + "app.js:3:11)\n    at onTimer (" + Origin + "index.html:3:33)",
             errors[2], StringComparison.Ordinal);
+        // Code without a URL (eval, the console's input) is <anonymous>, as in Chrome.
+        Assert.StartsWith("Uncaught TypeError: in eval\n    at fail (" + Origin + "app.js:3:11)\n    at fromEval (<anonymous>:1:24)",
+            errors[3], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -663,10 +672,11 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
         {
             ["index.html"] = Html("""
                 <script type="module" src="old/entry.js"></script>
-                <script type="module">import 'https://scripts.test/old/entry.js'; import './old/lib.js'; console.log('inline done');</script>
+                <script type="module">import 'https://scripts.test/old/entry.js'; import './old/lib.js'; console.log('inline done ' + import.meta.url);</script>
                 """),
             ["old/entry.js"] = new Resource([], "text/plain", Status: 302, Location: Origin + "new/entry.js"),
-            ["new/entry.js"] = Js("import './dep.js'; console.log('entry');"),
+            // import.meta.url is the module's base URL: the response URL after a redirect, the document's for an inline module.
+            ["new/entry.js"] = Js("import './dep.js'; console.log('entry ' + import.meta.url);"),
             ["old/lib.js"] = new Resource([], "text/plain", Status: 302, Location: Origin + "new/lib.js"),
             ["new/lib.js"] = Js("import './dep.js'; console.log('lib');"),
             ["new/dep.js"] = Js("console.log('dep');"),
@@ -675,7 +685,7 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
         var messages = await LoadAsync(site, until: m => m is LoadStateChanged { State: LoadState.Complete });
 
         // entry.js runs once (first as an entry, then imported by its requested URL); both redirected modules import new/dep.js.
-        Assert.Equal(["dep", "entry", "lib", "inline done"], Texts(messages));
+        Assert.Equal(["dep", "entry " + Origin + "new/entry.js", "lib", "inline done " + Origin + "index.html"], Texts(messages));
         Assert.Equal(1, site.Requests.Count(path => path == "old/entry.js"));
         Assert.DoesNotContain("old/dep.js", site.Requests);
     }
