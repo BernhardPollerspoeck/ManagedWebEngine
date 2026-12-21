@@ -253,6 +253,29 @@ public abstract class ScriptEngineContract
     }
 
     [Fact]
+    public void Deep_recursion_is_a_range_error_the_script_catches_and_goes_on()
+    {
+        // #1450: the realm runs on a thread with the engine thread's stack (16 MB, EngineThread.StackSize), as in a page.
+        var (realm, host) = CreateRealm();
+        ScriptResult? result = null;
+        var thread = new Thread(() => result = realm.Evaluate(new ScriptSource("""
+            var depth = 0, ok;
+            function f() { depth++; f(); }
+            try { f(); } catch (e) { ok = e instanceof RangeError; }
+            console.log(ok, depth >= 10000);
+            var getterOk, o = {};
+            Object.defineProperty(o, 'x', { get: () => o.x });
+            try { o.x; } catch (e) { getterOk = e instanceof RangeError && e.message === 'Maximum call stack size exceeded'; }
+            console.log(getterOk);
+            """, Url)), 16 * 1024 * 1024);
+        thread.Start();
+        thread.Join();
+
+        Assert.True(result!.Succeeded, result.Error?.Message);
+        Assert.Equal([$"Log true true @{Url}:4", $"Log true @{Url}:8"], host.Console);
+    }
+
+    [Fact]
     public void A_callback_gets_a_fresh_time_budget()
     {
         var (realm, host) = CreateRealm(new ScriptLimits { Timeout = TimeSpan.FromMilliseconds(300) });
@@ -316,6 +339,23 @@ public abstract class ScriptEngineContract
         Assert.Equal([$"Log true true {PageUrl} @{PageUrl}:4"], host.Console);
         var p = Assert.IsType<Element>(body.FirstChild);
         Assert.Equal(("p", "hi"), (p.LocalName, p.TextContent));
+    }
+
+    [Fact]
+    public void New_image_makes_an_img_element_with_width_and_height()
+    {
+        // #1450: Microsoft's sign-in page preloads its background with new Image().
+        var document = new Document(Primitives.Url.TryParse(PageUrl, null, out var url) ? url! : throw new InvalidOperationException());
+        document.AppendChild(document.CreateElement("html")).AppendChild(document.CreateElement("body"));
+        var (realm, host) = CreateRealm(document: document);
+
+        var result = realm.Evaluate(new ScriptSource("""
+            const image = new Image(40, 30);
+            console.log(image instanceof HTMLImageElement, image.localName, image.width, image.getAttribute('height'), new Image().hasAttribute('width'));
+            """, PageUrl));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal([$"Log true img 40 30 false @{PageUrl}:2"], host.Console);
     }
 
     [Fact]
