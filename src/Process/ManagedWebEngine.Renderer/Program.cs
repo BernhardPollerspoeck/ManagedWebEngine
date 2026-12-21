@@ -4,7 +4,7 @@ using ManagedWebEngine.Renderer;
 
 // ManagedWebEngine.Renderer (--endpoint <pipe-name-or-socket-path> | --endpoint-handle <handle>) --frames <directory>
 //   --network <pipe-name-or-socket-path> [--broker <socket-path> --frames-socket <socket-path> --sandbox full|filter]
-//   [--gpu-broker <socket-path-or-pipe-name> | --gpu-broker-handle <handle>] [--system-fonts] [--no-caret-blink] [--animation-time <ms>] [--site-isolation] [--test-hooks]
+//   [--gpu-broker <socket-path-or-pipe-name> | --gpu-broker-handle <handle>] [--gpu-in-process] [--media-process] [--system-fonts] [--no-caret-blink] [--animation-time <ms>] [--site-isolation] [--test-hooks]
 //   [--user-agent <json>]
 // Started by the host (IpcEngineConnection.Start), not by people: connects to the host's endpoint, serves one connection
 // and ends when the host closes it. It has no network of its own: requests, cookies and cache go to the engine's network
@@ -13,7 +13,9 @@ using ManagedWebEngine.Renderer;
 // then installs its seccomp filter and creates no socket after that; each connection to the network process comes from the
 // host over the broker, and the frames' shared memory goes to the host as descriptors over the frames socket. With --gpu-broker
 // (or, in the Windows sandbox, the inherited pipe of --gpu-broker-handle) WebGPU and WebGL run in the engine's GPU process
-// (#1222), reached through the host; without it in this process.
+// (#1222), reached through the host; without it, or with --gpu-in-process, in this process. With --media-process the same broker
+// also reaches the engine's media process (#1486), where <video> and <audio> play; without it the media backend runs in this
+// process (none when sandboxed).
 string? endpoint = null;
 long? endpointHandle = null;
 string? frames = null;
@@ -23,6 +25,8 @@ string? framesSocket = null;
 string? sandbox = null;
 string? gpuBroker = null;
 long? gpuBrokerHandle = null;
+var gpuInProcess = false;
+var mediaProcess = false;
 var systemFonts = false;
 var caretBlinks = true;
 TimeSpan? animationTime = null;
@@ -62,6 +66,12 @@ for (var i = 0; i < args.Length; i++)
         case "--gpu-broker-handle" when hasValue && OperatingSystem.IsWindows() && long.TryParse(args[i + 1], NumberStyles.None, CultureInfo.InvariantCulture, out var gpuHandle):
             gpuBrokerHandle = gpuHandle;
             i++;
+            break;
+        case "--gpu-in-process":
+            gpuInProcess = true;
+            break;
+        case "--media-process":
+            mediaProcess = true;
             break;
         case "--system-fonts":
             systemFonts = true;
@@ -136,12 +146,13 @@ await using (brokerStream)
 await using (framesStream)
 await using (gpuStream)
 {
-    using var gpuClient = gpuStream is null ? null : new GpuClient(() => GpuBroker.Connect(gpuStream), frames);
+    using var gpuClient = gpuStream is null || gpuInProcess ? null : new GpuClient(() => GpuBroker.Connect(gpuStream), frames);
+    using var mediaClient = gpuStream is null || !mediaProcess ? null : new MediaClient(() => GpuBroker.ConnectMedia(gpuStream), frames);
     await using var networkClient = brokerStream is not null
         ? new NetworkClient(cancellationToken => NetworkBroker.ConnectAsync(brokerStream, cancellationToken))
         : new NetworkClient(network);
     await using var engine = RendererEngine.Start(networkClient, systemFonts, caretBlinks, animationTime, filesThroughNetwork: sandbox is not null,
-        siteIsolation: siteIsolation, gpu: gpuClient, userAgent: userAgent);
+        siteIsolation: siteIsolation, gpu: gpuClient, userAgent: userAgent, media: mediaClient);
     if (sandbox is not null)
     {
         // From here on: no new socket, no program, no ptrace, no mount (and in the full sandbox no network, no other files).

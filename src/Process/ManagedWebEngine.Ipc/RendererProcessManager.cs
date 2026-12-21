@@ -36,6 +36,9 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
 
     // The engine's GPU process (#1222), started on the first use of WebGPU or WebGL; null with RendererProcessOptions.GpuInProcess.
     private readonly GpuProcess? _gpu;
+
+    // The engine's media process (#1486), started on the first use of a media element; null with RendererProcessOptions.MediaInProcess.
+    private readonly MediaProcess? _media;
     private int _nextBuffer;
     private int _nextFramePage;
     private bool _disposed;
@@ -66,10 +69,17 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
             ? null
             : new GpuProcess(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.GpuProcess.dll"),
                 _options.Sandbox?.ChannelIdentity);
+        _media = _options.MediaInProcess
+            ? null
+            : new MediaProcess(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.MediaProcess.dll"),
+                _options.Sandbox?.ChannelIdentity);
     }
 
     /// <summary>The engine's GPU process: null when the options keep the GPU in the renderers' own processes.</summary>
     public GpuProcess? Gpu => _gpu;
+
+    /// <summary>The engine's media process (#1486): null when the options keep media in the renderers' own processes.</summary>
+    public MediaProcess? Media => _media;
 
     public IFrameBuffers Frames => this;
 
@@ -295,6 +305,11 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         {
             await _gpu.DisposeAsync().ConfigureAwait(false);
         }
+
+        if (_media is not null)
+        {
+            await _media.DisposeAsync().ConfigureAwait(false);
+        }
         _toHost.Writer.TryComplete();
     }
 
@@ -368,7 +383,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         try
         {
             connection = await Task.Run(() => IpcEngineConnection.Start(_rendererPath, _rendererArguments, options: _options, network: _network,
-                gpu: _gpu)).ConfigureAwait(false);
+                gpu: _gpu, media: _media)).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is IOException or Win32Exception or InvalidOperationException)
         {

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>ManagedWebEngine.MediaProcess</RootNamespace>
+    <Description>The media program of ManagedWebEngine (#1486): the media backend (GStreamer on Linux, Media Foundation on Windows) in its own process, serving every renderer of an engine (ManagedWebEngine.Ipc), so the renderers need no codecs and no audio device, and a codec crash does not take the pages down.</Description>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Ipc\ManagedWebEngine.Ipc.csproj" />
+    <ProjectReference Include="..\..\Media\ManagedWebEngine.Media.Abstractions\ManagedWebEngine.Media.Abstractions.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The implementations: used only by the composition root (Program.cs). -->
+    <ProjectReference Include="..\..\Media\ManagedWebEngine.Media.GStreamer\ManagedWebEngine.Media.GStreamer.csproj" />
+    <ProjectReference Include="..\..\Media\ManagedWebEngine.Media.MediaFoundation\ManagedWebEngine.Media.MediaFoundation.csproj" />
+  </ItemGroup>
+</Project>

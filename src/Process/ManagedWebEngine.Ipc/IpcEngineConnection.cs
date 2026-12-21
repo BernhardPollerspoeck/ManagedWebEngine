@@ -42,7 +42,7 @@ public sealed class IpcEngineConnection : IEngineConnection
     private readonly string? _token;
     private readonly Task _brokering;
 
-    // The renderer's way to the GPU process (#1222): null with the GPU in the renderer's own process.
+    // The renderer's way to the GPU process (#1222) and the media process (#1486): null with both in the renderer's own process.
     private readonly Stream? _gpuBroker;
     private readonly Task _gpuBrokering;
     private static int _warned;
@@ -54,11 +54,12 @@ public sealed class IpcEngineConnection : IEngineConnection
 
     private IpcEngineConnection(Stream stream, Process? process, string sessionDirectory, RendererProcessOptions? options,
         IDisposable? limits, NetworkProcess? ownedNetwork, SandboxLevel sandbox, bool landlock, NetworkStream? broker, NetworkProcess network,
-        NetworkStream? frameDescriptors, Stream? gpuBroker = null, GpuProcess? gpu = null)
+        NetworkStream? frameDescriptors, Stream? gpuBroker = null, GpuProcess? gpu = null, MediaProcess? media = null)
     {
         Landlock = landlock;
         _gpuBroker = gpuBroker;
-        _gpuBrokering = gpuBroker is null || gpu is null ? Task.CompletedTask : Task.Run(() => GpuBroker.ServeAsync(gpuBroker, gpu, _stop.Token));
+        _gpuBrokering = gpuBroker is null || (gpu is null && media is null) ? Task.CompletedTask
+            : Task.Run(() => GpuBroker.ServeAsync(gpuBroker, gpu, media, _stop.Token));
         _network = network;
         _token = broker is null ? null : Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
         _frameDescriptors = frameDescriptors;
@@ -119,7 +120,8 @@ public sealed class IpcEngineConnection : IEngineConnection
     /// </summary>
     /// <param name="options">The heartbeat and the memory limit of the renderer; none of them without.</param>
     public static IpcEngineConnection Start(string rendererPath, IEnumerable<string>? rendererArguments = null,
-        TimeSpan? connectTimeout = null, RendererProcessOptions? options = null, NetworkProcess? network = null, GpuProcess? gpu = null)
+        TimeSpan? connectTimeout = null, RendererProcessOptions? options = null, NetworkProcess? network = null, GpuProcess? gpu = null,
+        MediaProcess? media = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(rendererPath);
         var start = RendererStartInfo(rendererPath);
@@ -157,7 +159,8 @@ public sealed class IpcEngineConnection : IEngineConnection
 
         var brokerEndpoint = sandbox == SandboxLevel.None ? null : IpcTransport.NewEndpoint(sessionDirectory, "broker.sock");
         var framesEndpoint = sandbox == SandboxLevel.None ? null : IpcTransport.NewEndpoint(sessionDirectory, "frames.sock");
-        var gpuEndpoint = gpu is null ? null : IpcTransport.NewEndpoint(sessionDirectory, "gpu.sock");
+        // The broker of the GPU process also hands out the media process (#1486).
+        var gpuEndpoint = gpu is null && media is null ? null : IpcTransport.NewEndpoint(sessionDirectory, "gpu.sock");
         // Its GPU broker likewise (#1222): the sandboxed renderer inherits the connected client end of a pipe pair.
         NamedPipeServerStream? gpuHandedServer = null;
         NamedPipeClientStream? gpuHandedClient = null;
@@ -180,6 +183,11 @@ public sealed class IpcEngineConnection : IEngineConnection
         string[] gpuChannel = gpuEndpoint is null ? []
             : gpuHandedClient is null ? ["--gpu-broker", gpuEndpoint]
             : ["--gpu-broker-handle", gpuHandedClient.SafePipeHandle.DangerousGetHandle().ToString(CultureInfo.InvariantCulture)];
+        if (gpuEndpoint is not null)
+        {
+            gpuChannel = [.. gpuChannel, .. gpu is null ? (string[])["--gpu-in-process"] : [], .. media is null ? (string[])[] : ["--media-process"]];
+        }
+
         string[] channel = handedClient is null
             ? ["--endpoint", endpoint]
             : ["--endpoint-handle", handedClient.SafePipeHandle.DangerousGetHandle().ToString(CultureInfo.InvariantCulture)];
@@ -267,7 +275,7 @@ public sealed class IpcEngineConnection : IEngineConnection
             var frameDescriptors = framesAccept is null ? null : (NetworkStream)framesAccept.GetAwaiter().GetResult();
             var gpuBroker = gpuHandedServer ?? gpuAccept?.GetAwaiter().GetResult();
             return new IpcEngineConnection(stream, process, sessionDirectory, options, limits, ownedNetwork, sandbox, landlock, broker,
-                (network ?? ownedNetwork)!, frameDescriptors, gpuBroker, gpu);
+                (network ?? ownedNetwork)!, frameDescriptors, gpuBroker, gpu, media);
         }
         catch (Exception exception)
         {

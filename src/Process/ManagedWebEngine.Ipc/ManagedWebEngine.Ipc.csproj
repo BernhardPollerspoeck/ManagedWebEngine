@@ -15,6 +15,8 @@
     <!-- The GPU contracts (#1222): the GPU process serves them, the renderer's proxies implement them; frames are image bitmaps. -->
     <ProjectReference Include="..\..\Gpu\ManagedWebEngine.Gpu.Abstractions\ManagedWebEngine.Gpu.Abstractions.csproj" />
     <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Images.Abstractions\ManagedWebEngine.Images.Abstractions.csproj" />
+    <!-- The media contract (#1486): the media process serves it, the renderer's proxies implement it. -->
+    <ProjectReference Include="..\..\Media\ManagedWebEngine.Media.Abstractions\ManagedWebEngine.Media.Abstractions.csproj" />
     <!-- The sandbox contract: the host's composition root passes an implementation in (RendererProcessOptions.Sandbox), and
          the Linux sandbox's options. -->
     <ProjectReference Include="..\ManagedWebEngine.Sandbox.Abstractions\ManagedWebEngine.Sandbox.Abstractions.csproj" />
