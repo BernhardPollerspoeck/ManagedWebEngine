@@ -214,6 +214,13 @@ public class Element : Node
     /// </summary>
     public bool ScriptStarted { get; set; }
 
+    /// <summary>
+    /// The element's cryptographic nonce (HTML "[[CryptographicNonce]]" of HTMLOrSVGElement): the nonce content attribute sets
+    /// it, the nonce IDL attribute reads and writes it, a clone keeps it, and the CSP checks read it. Nonce hiding empties the
+    /// content attribute but keeps this value. Empty without a nonce.
+    /// </summary>
+    public string Nonce { get; set; } = string.Empty;
+
     /// <summary>The custom element definition of a custom element (the script bindings' own object); null otherwise.</summary>
     public object? CustomElementDefinition { get; set; }
 
@@ -470,6 +477,10 @@ public class Element : Node
                 case "rel" or "href" when IsHtml && LocalName == HtmlNames.Link && NodeDocument.HasShadowRoots && GetRoot() is Dom.ShadowRoot linkRoot:
                     linkRoot.MarkStyleSheetsDirty();
                     break;
+                // HTML: the nonce attribute's change steps of an element including HTMLOrSVGElement set its cryptographic nonce.
+                case "nonce" when IncludesHtmlOrSvgElement:
+                    Nonce = newValue ?? string.Empty;
+                    break;
             }
         }
 
@@ -560,6 +571,26 @@ public class Element : Node
             frameSourceChanged(this);
         }
     }
+
+    /// <summary>
+    /// HTML "nonce hiding": empties the nonce content attribute of an element including HTMLOrSVGElement and keeps its
+    /// cryptographic nonce, so neither style sheets (attribute selectors) nor getAttribute see it. As Chrome, only an element
+    /// with a non-empty nonce attribute changes.
+    /// </summary>
+    internal void HideNonce()
+    {
+        if (!IncludesHtmlOrSvgElement || string.IsNullOrEmpty(GetAttribute("nonce")))
+        {
+            return;
+        }
+
+        var nonce = Nonce;
+        SetAttribute("nonce", string.Empty);
+        Nonce = nonce;
+    }
+
+    // HTML, SVG and MathML elements include HTMLOrSVGElement.
+    private bool IncludesHtmlOrSvgElement => IsHtml || NamespaceUri is Namespaces.Svg or Namespaces.MathML;
 
     private void UpdateId(string? newValue)
     {

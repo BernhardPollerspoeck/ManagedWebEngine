@@ -790,6 +790,39 @@ public sealed class DomBindingTests
         Assert.Equal(["1/a/b/c bound bound f 1 bound f 2 1/a/b/x", "3 true true", "5"], log);
     }
 
+    [Fact]
+    public void Nonce_reads_and_writes_the_elements_cryptographic_nonce_and_a_clone_keeps_it()
+    {
+        // HTMLOrSVGElement's nonce (#1447): the content attribute sets the nonce, the IDL attribute does not reflect back.
+        var (log, document) = Run("""
+            const script = document.createElement('script');
+            log(JSON.stringify(script.nonce), script.getAttribute('nonce'));
+            script.setAttribute('nonce', 'abc');
+            log(script.nonce);
+            script.nonce = 'xyz';
+            log(script.nonce, script.getAttribute('nonce'));
+            const clone = script.cloneNode();
+            log(clone.nonce, clone.getAttribute('nonce'));
+            script.removeAttribute('nonce');
+            log(JSON.stringify(script.nonce));
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            svg.nonce = 'svg-nonce';
+            log(svg.nonce, 'nonce' in document.createElementNS('urn:other', 'x'));
+            document.body.appendChild(clone);
+            """);
+
+        Assert.Equal(
+        [
+            "\"\" null",
+            "abc",
+            "xyz abc",
+            "xyz abc",
+            "\"\"",
+            "svg-nonce false",
+        ], log);
+        Assert.Equal("xyz", Assert.IsType<Element>(document.Body!.LastChild).Nonce);
+    }
+
     private static (List<string> Log, Document Document) Run(string script)
     {
         var url = Url.TryParse("https://dom.test/page.html", null, out var parsed) ? parsed! : throw new InvalidOperationException();

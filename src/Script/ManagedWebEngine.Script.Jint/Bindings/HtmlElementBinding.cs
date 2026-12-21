@@ -38,6 +38,7 @@ internal sealed partial class DomBindings
         DefineStyleAndDataset(html);
         DefinePopover(html);
         DefineFocus(html);
+        DefineNonce(html);
         // contentEditable and isContentEditable (HTML 6.8.1, #1385).
         Accessor(html, "contentEditable", t => ContentEditable.Get(This<Element>(t)), (t, value) =>
         {
@@ -97,7 +98,9 @@ internal sealed partial class DomBindings
         Interface("HTMLUnknownElement", "HTMLElement");
 
         // The SVG element interfaces, without own members yet: Blazor's link interception checks instanceof SVGAElement (#1258).
-        DefineFocus(Interface("SVGElement", "Element"));
+        var svg = Interface("SVGElement", "Element");
+        DefineFocus(svg);
+        DefineNonce(svg);
         Interface("SVGGraphicsElement", "SVGElement");
         Interface("SVGSVGElement", "SVGGraphicsElement");
         Interface("SVGAElement", "SVGGraphicsElement");
@@ -671,6 +674,11 @@ internal sealed partial class DomBindings
             return JsValue.Undefined;
         });
     }
+
+    // nonce of HTMLOrSVGElement (HTML 3.2.6.6, #1447): the element's cryptographic nonce, not the content attribute, which nonce
+    // hiding empties.
+    private void DefineNonce(ObjectInstance prototype) =>
+        Accessor(prototype, "nonce", t => This<Element>(t).Nonce, (t, value) => This<Element>(t).Nonce = TypeConverter.ToString(value));
 
     /// <summary>The rules for parsing integers (HTML 2.3.4.1): leading whitespace, a sign, digits; null without digits.</summary>
     private static int? ParseHtmlInteger(string? value)
