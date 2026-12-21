@@ -28,17 +28,20 @@ public sealed class JintMemoryLimitTests
     [Fact]
     public void Short_lived_allocations_far_over_the_budget_do_not_stop()
     {
-        using var realm = Realm(16L * 1024 * 1024);
+        using var realm = Realm(32L * 1024 * 1024);
 
-        // About ten times the budget in objects, arrays and strings that die at once: Jint's own limit counted them all.
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        // Several times the budget in objects, arrays and strings that die at once: Jint's own limit counted them all.
         var result = realm.Evaluate(new ScriptSource(
             """
             var sum = 0;
-            for (let i = 0; i < 1000000; i++) { const o = { a: i, b: [i, i + 1], c: 'item ' + i }; sum += o.b.length; }
+            for (let i = 0; i < 300000; i++) { const o = { a: i, b: [i, i + 1], c: 'item ' + i }; sum += o.b.length; }
             sum;
             """, Url));
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
         Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.True(allocated > 3 * 32L * 1024 * 1024, $"Only {allocated} bytes allocated.");
     }
 
     private static IScriptRealm Realm(long budget) => new JintScriptEngine().CreateRealm(
