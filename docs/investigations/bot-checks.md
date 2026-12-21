@@ -3,9 +3,9 @@
 Which bot checks and sign-in pages of everyday use pass in ManagedWebEngine, and if not, why. No fix in these tickets; each
 run ends with its prioritised follow-ups.
 
-The newest runs are those of 2026-12-21: the Cloudflare challenge after the `nonce` IDL attribute (#1447) and the hCaptcha
-run (#1448) directly below, then the re-run of 2026-12-17 (#1405); the first run of 2026-12-16 (#1389) follows them as
-"before".
+The newest runs are those of 2026-12-21: the Cloudflare challenge after the `nonce` IDL attribute (#1447), the hCaptcha
+run (#1448) and Google's lite sign-in form (#1451) directly below, then the re-run of 2026-12-17 (#1405); the first run of
+2026-12-16 (#1389) follows them as "before".
 
 **Why Chromium appears in this report.** Chromium is not part of ManagedWebEngine, and the engine does not use it. It is only
 the yardstick of the measurement: the real-site tool (`tests/ManagedWebEngine.RealSites`) loads every page a second time in
@@ -70,6 +70,31 @@ so `hcaptcha.render` no longer throws in the widget's constructor. The widget is
 checkbox, the engine leaves the space empty, and the page's script throws `ReferenceError: Image is not defined` twice. The
 `Image` constructor (HTML's legacy factory `new Image()` for `HTMLImageElement`) is missing in the engine; it is the next layer
 to look at. The long script time is unchanged.
+
+## Google's lite sign-in form painted (#1451, 2026-12-21)
+
+Follow-up 4 of the re-run below. **Cause: paint order in flex and grid containers (Layout).** The identifier page
+(`WebLiteSignIn`) is a flex container (`.BDEI9`, `position: relative`) whose first child is an absolute white layer over the
+whole container (`.yamFqe { position: absolute; inset: 0; background: #fff }`), followed by the card (`.Ha17qf`,
+`position: relative`). Both paint in the z-index 0 layer in tree order, so the card belongs above the layer. The flex and
+grid layouts appended absolutely positioned children after all items, and the stacking walk takes the fragment order as tree
+order: the layer painted over the card, and only the two links (`position: relative; z-index: 1`) showed. Scripts play no
+part: the page with every script removed showed the same. Fixed generally: the children of a flex or grid container are
+kept in the order-modified document order, absolute children counted as `order: 0` (CSS Flexbox 1 §5.4). Reduced cases:
+`StackingContextTests` (flex and grid) and the reference page `tests/reference-pages/stacking/flex-absolute-layer.html`.
+
+| Before | Engine (own identity) | Chromium |
+| --- | --- | --- |
+| [engine-before](bot-checks/2026-12-21/google-signin/engine-before.png) | [engine](bot-checks/2026-12-21/google-signin/engine.png) | [chromium](bot-checks/2026-12-21/google-signin/chromium.png) |
+
+Regression check (local, before and after the fix on the same machine): WPT reftests of `css/css-flexbox/` and
+`css/css-grid/` 719 → 720 of 2642 (`css/css-flexbox/flexbox-paint-ordering-003.html` now passes, none fails that passed,
+the same 7 timeouts); the whole WPT reftest suite 4598 → 4599 of 11209 (`baseline.txt` updated from 4572, which was stale; the other flips between the two full runs were timing-dependent tests that pass again alone or fail the same way before); the render
+comparison of all 131 reference pages: none changed by the fix (`webgpu/cube` and `webgpu/triangle` differ from their
+references the same way before and after, there is no WebGPU adapter in the container). `css-position` is not vendored.
+
+Left over, small: the card sits at the top instead of centred (the container's growing `::before` and `::after` with
+`min-height: 100vh`), it is taller than in Chromium, and the field's label sits a few pixels off.
 
 ## Re-run of 2026-12-17 after `<noscript>` and iframes in shadow trees (#1405)
 
