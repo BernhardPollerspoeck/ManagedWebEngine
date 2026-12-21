@@ -65,7 +65,8 @@ internal sealed partial class JintRealm : IScriptRealm
         _documentUrl = options.DocumentUrl;
         var limits = options.Limits;
         _isWorker = options.Worker is not null;
-        var timeLimit = new ScriptTimeLimit(limits.Timeout);
+        // The install scripts of the bindings below are the engine's own setup, not under the page's time limit.
+        var timeLimit = new ScriptTimeLimit(limits.Timeout) { SettingUp = true };
         _timeLimit = timeLimit;
         var stackLimit = new ScriptStackLimit();
         _wasmCallTimeout = limits.WasmCallTimeout;
@@ -170,6 +171,8 @@ internal sealed partial class JintRealm : IScriptRealm
         {
             _wasm = new WasmBindings(_engine, _host, wasm, _timeLimit, _wasmCallTimeout, CreateSharedBuffer);
         }
+
+        _timeLimit.SettingUp = false;
     }
 
     /// <summary>

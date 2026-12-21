@@ -288,6 +288,18 @@ public abstract class ScriptEngineContract
     }
 
     [Fact]
+    public void The_realms_own_setup_is_not_stopped_by_the_time_limit_and_the_pages_script_is()
+    {
+        // A limit far shorter than the bindings' install scripts take: only the page's own script may be stopped by it (on a
+        // busy machine a short limit stopped the setup of a document's realm and failed its navigation).
+        var (realm, _) = CreateRealm(new ScriptLimits { Timeout = TimeSpan.FromTicks(1) }, DocumentWithBody());
+
+        var result = realm.Evaluate(new ScriptSource("for (;;) {}", PageUrl));
+
+        Assert.Equal(ScriptErrorKind.Limit, result.Error?.Kind);
+    }
+
+    [Fact]
     public void Host_globals_are_callable_and_convert_values()
     {
         var (realm, host) = CreateRealm();
