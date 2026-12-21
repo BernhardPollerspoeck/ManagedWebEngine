@@ -28,6 +28,7 @@
     <None Include="..\ManagedWebEngine.Host.Demo\WebGl2Sample.html" Link="WebGl2Sample.html" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\ManagedWebEngine.Host.Demo\DragAndDropSample.html" Link="DragAndDropSample.html" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\ManagedWebEngine.Host.Demo\LinuxCheck.html" Link="LinuxCheck.html" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\ManagedWebEngine.Host.Demo\ImageCacheSample.html" Link="ImageCacheSample.html" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />

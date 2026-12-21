@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Image cache sample</title>
+<style>
+  body { margin: 16px; font-family: sans-serif; color: #222; }
+  #stage { width: 400px; height: 280px; border: 1px solid #ccd; margin-top: 12px; }
+  #stage img { width: 400px; height: 280px; display: block; }
+  #status { font: 14px monospace; margin-top: 8px; }
+</style>
+</head>
+<body>
+<h1>Image cache sample</h1>
+<p>Shows 500 different images of 1200 × 840 pixels one after another, each removed again before the next (about 4 MB each
+once decoded, about 2 GB together). Open F12 and its Memory tab while it runs: the bytes of the decoded images stay at
+128 MiB or below (#1466), only their count grows.</p>
+<button id="start">Start</button>
+<div id="status">Not started.</div>
+<div id="stage"></div>
+<script>
+  const total = 500;
+  const canvas = document.createElement('canvas');
+  canvas.width = 1200;
+  canvas.height = 840;
+  const context = canvas.getContext('2d');
+
+  // A different image each time: its own colour and number, so every data URL differs.
+  function makeImage(i) {
+    context.fillStyle = 'hsl(' + (i * 37 % 360) + ', 70%, 55%)';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.fillStyle = '#fff';
+    context.font = '200px sans-serif';
+    context.fillText(String(i + 1), 80, 500);
+    return canvas.toDataURL('image/png');
+  }
+
+  function show(i) {
+    const stage = document.getElementById('stage');
+    stage.replaceChildren();
+    if (i >= total) {
+      document.getElementById('status').textContent = 'Done: ' + total + ' images shown and removed.';
+      document.getElementById('start').disabled = false;
+      return;
+    }
+
+    const img = document.createElement('img');
+    img.alt = 'Image ' + (i + 1);
+    img.onload = img.onerror = () => setTimeout(() => show(i + 1), 20);
+    img.src = makeImage(i);
+    stage.appendChild(img);
+    document.getElementById('status').textContent = 'Image ' + (i + 1) + ' of ' + total;
+  }
+
+  document.getElementById('start').addEventListener('click', () => {
+    document.getElementById('start').disabled = true;
+    show(0);
+  });
+</script>
+</body>
+</html>
