@@ -83,6 +83,11 @@ public class EventTarget
             throw new DomException("InvalidStateError", "The event is already being dispatched.");
         }
 
+        if (!@event.Initialized)
+        {
+            throw new DomException("InvalidStateError", "The event provided is uninitialized.");
+        }
+
         // The related target (mouse and focus events) is retargeted like the target (DOM standard "dispatch", steps 3-5): an
         // event whose related target is, from the target's tree, the target itself (a move inside one shadow host) is not
         // dispatched, and the path ends at a parent outside the target's tree that is the related target as seen from there.
@@ -310,25 +315,37 @@ public enum EventPhase
 }
 
 /// <summary>
-/// An event (DOM standard 2.2). Its attributes are set when it is created (the init dictionary) and do not change after;
-/// the dispatch sets target, currentTarget and eventPhase. Engine thread only.
+/// An event (DOM standard 2.2). Its attributes are set when it is created (the init dictionary) and do not change after,
+/// except through the legacy <see cref="InitEvent"/> of an event <c>document.createEvent</c> made (#1517); the dispatch
+/// sets target, currentTarget and eventPhase. Engine thread only.
 /// </summary>
 public class Event
 {
     private static readonly long s_origin = System.Diagnostics.Stopwatch.GetTimestamp();
 
+    private string _type;
+    private bool _bubbles;
+    private bool _cancelable;
+    private bool _initialized = true;
+
     public Event(string type)
     {
         ArgumentNullException.ThrowIfNull(type);
-        Type = type;
+        _type = type;
         TimeStamp = System.Diagnostics.Stopwatch.GetElapsedTime(s_origin).TotalMilliseconds;
     }
 
-    public string Type { get; }
+    public string Type => _type;
 
-    public bool Bubbles { get; init; }
+    public bool Bubbles { get => _bubbles; init => _bubbles = value; }
 
-    public bool Cancelable { get; init; }
+    public bool Cancelable { get => _cancelable; init => _cancelable = value; }
+
+    /// <summary>
+    /// The initialized flag (DOM standard 2.2): set for every constructed event; <c>document.createEvent</c> creates one
+    /// without it, which <see cref="InitEvent"/> sets. An event without it cannot be dispatched.
+    /// </summary>
+    public bool Initialized { get => _initialized; init => _initialized = value; }
 
     public bool Composed { get; init; }
 
@@ -366,6 +383,30 @@ public class Event
 
     /// <summary>The related target of mouse and focus events, which the dispatch retargets; null for every other event.</summary>
     internal virtual EventTarget? RelatedTargetSlot { get => null; set { } }
+
+    /// <summary>
+    /// The legacy <c>initEvent(type, bubbles, cancelable)</c> (DOM standard 2.2, "initialize"): nothing while the event is
+    /// dispatched; otherwise it sets the initialized flag, clears the propagation and canceled flags, isTrusted and the target,
+    /// and sets type, bubbles and cancelable.
+    /// </summary>
+    public void InitEvent(string type, bool bubbles, bool cancelable)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        if (Dispatching)
+        {
+            return;
+        }
+
+        _initialized = true;
+        StopPropagationFlag = false;
+        StopImmediatePropagationFlag = false;
+        DefaultPrevented = false;
+        IsTrusted = false;
+        Target = null;
+        _type = type;
+        _bubbles = bubbles;
+        _cancelable = cancelable;
+    }
 
     public void StopPropagation() => StopPropagationFlag = true;
 

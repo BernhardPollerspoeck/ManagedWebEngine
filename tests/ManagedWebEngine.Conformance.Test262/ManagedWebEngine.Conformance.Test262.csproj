@@ -14,6 +14,10 @@
     <Using Remove="Xunit" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The per-test baselines, the gate and the only list (#1499). -->
+    <ProjectReference Include="..\ManagedWebEngine.Conformance.Gate\ManagedWebEngine.Conformance.Gate.csproj" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="ManagedWebEngine.Conformance.Test262.Tests" />
   </ItemGroup>
   <ItemGroup>
