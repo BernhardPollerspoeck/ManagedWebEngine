@@ -45,9 +45,11 @@ public static class MediaServer
                     }
                 }
             }
-            catch (Exception exception) when (IsConnectionEnd(exception))
+            catch (Exception)
             {
-                // Nonsense from the renderer: its connection ends, which also ends the read loop.
+                // Nonsense from the renderer, or a backend's call failed unexpectedly (a COM error of Media Foundation): the
+                // connection ends, which also ends the read loop. The renderer's players report the media process's error and
+                // its next player connects again, and no call of the renderer waits for an answer that never comes.
                 await stream.DisposeAsync().ConfigureAwait(false);
             }
         }, CancellationToken.None);
@@ -76,8 +78,14 @@ public static class MediaServer
             // Pending reads fail, so a call that waits for one returns; the worker skips the calls still queued.
             connection.Close();
             calls.Writer.TryComplete();
-            await worker.ConfigureAwait(false);
-            connection.Dispose();
+            try
+            {
+                await worker.ConfigureAwait(false);
+            }
+            finally
+            {
+                connection.Dispose();
+            }
         }
     }
 
@@ -102,9 +110,19 @@ public static class MediaServer
 
             var socket = (stream as NetworkStream)?.Socket ?? throw new InvalidDataException("A shared memory descriptor needs a Unix domain socket.");
             var (descriptor, _) = DescriptorPassing.Receive(socket);
-            return descriptor < 0
-                ? throw new InvalidDataException("No shared memory descriptor.")
-                : MappedSegment.FromDescriptor(descriptor, writable: true);
+            if (descriptor < 0)
+            {
+                throw new InvalidDataException("No shared memory descriptor.");
+            }
+
+            // Only a memfd sealed against shrinking: a renderer that shrank a mapped segment would crash this process (SIGBUS).
+            if (!DescriptorPassing.IsSealed(descriptor))
+            {
+                DescriptorPassing.Close(descriptor);
+                throw new InvalidDataException("The shared memory descriptor is not sealed.");
+            }
+
+            return MappedSegment.FromDescriptor(descriptor, writable: true);
         }
 
         var file = new FileInfo(Path.GetFullPath(path));
@@ -169,6 +187,11 @@ public static class MediaServer
                     }
 
                     return true;
+                // An append or a remove gets its cancellation here, so a Cancel that comes while it still waits behind other
+                // calls on the worker is not lost.
+                case MediaMessageKind.Append or MediaMessageKind.Remove:
+                    _operations[id] = new CancellationTokenSource();
+                    return false;
                 case MediaMessageKind.Cancel:
                     if (_operations.TryGetValue(id, out var operation))
                     {
@@ -321,8 +344,7 @@ public static class MediaServer
         // An append or a remove, answered with its outcome, the track's buffered ranges and the player's properties once it finished.
         private void Run(int request, IMediaTrackBuffer track, ServedPlayer owner, Func<CancellationToken, Task> operation)
         {
-            var cancellation = new CancellationTokenSource();
-            _operations[request] = cancellation;
+            var cancellation = _operations.GetOrAdd(request, _ => new CancellationTokenSource());
             _ = Task.Run(async () =>
             {
                 var status = MediaTrackStatus.Done;
@@ -485,6 +507,8 @@ public static class MediaServer
         private readonly Lock _lock = new();
         private MappedSegment? _segment;
         private long _asked;
+        // A larger segment is asked for: no frame goes into the old one any more, the renderer replaces it first.
+        private bool _requested;
         private bool _busy;
         private VideoFrame? _waiting;
         private readonly List<byte[]> _held = [];
@@ -596,7 +620,7 @@ public static class MediaServer
                     return;
                 }
 
-                if (!_busy && _segment is { } segment && segment.Capacity >= size)
+                if (!_busy && !_requested && _segment is { } segment && segment.Capacity >= size)
                 {
                     Write(frame, segment, size);
                     return;
@@ -607,6 +631,7 @@ public static class MediaServer
                 if ((_segment?.Capacity ?? 0) < size && _asked < size)
                 {
                     _asked = size;
+                    _requested = true;
                     connection.Send(MediaMessageKind.NeedSegment, id, w => w.Write(SharedFrames.CapacityFor(size)));
                 }
             }
@@ -665,7 +690,9 @@ public static class MediaServer
 
                 _segment?.Dispose();
                 _segment = segment;
-                // The renderer copies a frame out before it handles the next message: none is in the new segment yet.
+                _requested = false;
+                // The renderer copies a frame out before it handles the next message: none is in the new segment yet, and the
+                // FrameDone of the last frame in the old one came before this Segment.
                 _busy = false;
                 WriteWaiting();
             }
@@ -674,7 +701,7 @@ public static class MediaServer
         // Under the lock.
         private void WriteWaiting()
         {
-            if (_waiting is { } waiting && _segment is { } segment && (long)waiting.Stride * waiting.Height <= segment.Capacity)
+            if (!_requested && _waiting is { } waiting && _segment is { } segment && (long)waiting.Stride * waiting.Height <= segment.Capacity)
             {
                 _waiting = null;
                 Write(waiting, segment, (long)waiting.Stride * waiting.Height);

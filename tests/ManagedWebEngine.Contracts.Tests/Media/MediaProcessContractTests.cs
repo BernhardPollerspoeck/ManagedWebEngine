@@ -80,9 +80,9 @@ public sealed class TestMediaBackendThroughProcessContractTests : MediaBackendCo
     {
         var (bytes, type, _, _) = Resource();
         var inner = new TestMediaBackend();
-        var client = Serve(inner, new ReadingInLoad(inner));
+        var client = Serve(inner, new Quirky(inner, readInLoad: true));
         using var player = client.CreatePlayer(new LengthUnknownUntilRead(new MemoryMediaByteSource(bytes, type)), new RecordingFrameSink());
-        var canPlay = new TaskCompletionSource();
+        var canPlay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         player.EventRaised += (_, e) =>
         {
             if (e.Kind == MediaPlayerEventKind.CanPlay)
@@ -94,6 +94,40 @@ public sealed class TestMediaBackendThroughProcessContractTests : MediaBackendCo
         player.Load();
 
         await canPlay.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+    }
+
+    // A backend's call that throws what the connection does not expect (Media Foundation's COM errors, #1486 review): the
+    // connection ends, so the player reports the media process's error instead of the renderer waiting for answers forever,
+    // and the next call connects again.
+    [Fact]
+    public async Task A_call_the_backend_fails_unexpectedly_ends_the_connection_and_the_next_call_connects_again()
+    {
+        var (bytes, type, _, _) = Resource();
+        var inner = new TestMediaBackend();
+        var client = Serve(inner, new Quirky(inner, rateFails: true));
+        using var player = client.CreatePlayer(new MemoryMediaByteSource(bytes, type), new RecordingFrameSink());
+        var error = new TaskCompletionSource<MediaPlayerEvent>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var canPlay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        player.EventRaised += (_, e) =>
+        {
+            if (e.Kind == MediaPlayerEventKind.Error)
+            {
+                error.TrySetResult(e);
+            }
+            else if (e.Kind == MediaPlayerEventKind.CanPlay)
+            {
+                canPlay.TrySetResult();
+            }
+        };
+        player.Load();
+        await canPlay.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        player.Rate = -1;
+
+        var failed = await error.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        Assert.Equal(MediaErrorKind.Decode, failed.ErrorKind);
+        Assert.Equal(MediaPlayerState.Failed, player.State);
+        Assert.NotEqual(MediaSupport.No, client.CanPlayType(type));
     }
 
     private MediaClient Serve(TestMediaBackend backend) => Serve(backend, backend);
@@ -109,22 +143,31 @@ public sealed class TestMediaBackendThroughProcessContractTests : MediaBackendCo
         return client;
     }
 
-    /// <summary>The test backend whose players read their resource's first bytes inside Load, blocking, as GStreamer does.</summary>
-    private sealed class ReadingInLoad(TestMediaBackend inner) : IMediaBackend
+    /// <summary>
+    /// The test backend whose players read their resource's first bytes inside Load, blocking, as GStreamer does
+    /// (<paramref name="readInLoad"/>), or throw when the rate is set, as Media Foundation's COM wrappers may
+    /// (<paramref name="rateFails"/>).
+    /// </summary>
+    private sealed class Quirky(TestMediaBackend inner, bool readInLoad = false, bool rateFails = false) : IMediaBackend
     {
         public MediaSupport CanPlayType(string mimeType) => inner.CanPlayType(mimeType);
 
         public MediaSupport CanPlaySegments(string mimeType) => inner.CanPlaySegments(mimeType);
 
-        public IMediaPlayer CreatePlayer(IMediaByteSource source, IVideoFrameSink frames) => new Player(inner.CreatePlayer(source, frames), source);
+        public IMediaPlayer CreatePlayer(IMediaByteSource source, IVideoFrameSink frames) =>
+            new Player(inner.CreatePlayer(source, frames), source, readInLoad, rateFails);
 
         public IMediaSegmentPlayer CreateSegmentPlayer(IVideoFrameSink frames) => inner.CreateSegmentPlayer(frames);
 
-        private sealed class Player(IMediaPlayer player, IMediaByteSource source) : IMediaPlayer
+        private sealed class Player(IMediaPlayer player, IMediaByteSource source, bool readInLoad, bool rateFails) : IMediaPlayer
         {
             public void Load()
             {
-                source.ReadAsync(0, new byte[16], CancellationToken.None).AsTask().GetAwaiter().GetResult();
+                if (readInLoad)
+                {
+                    source.ReadAsync(0, new byte[16], CancellationToken.None).AsTask().GetAwaiter().GetResult();
+                }
+
                 player.Load();
             }
 
@@ -134,7 +177,11 @@ public sealed class TestMediaBackendThroughProcessContractTests : MediaBackendCo
 
             public void Seek(double seconds) => player.Seek(seconds);
 
-            public double Rate { get => player.Rate; set => player.Rate = value; }
+            public double Rate
+            {
+                get => player.Rate;
+                set => player.Rate = rateFails ? throw new System.Runtime.InteropServices.COMException("The rate is not supported.", -1072875852) : value;
+            }
 
             public double Volume { get => player.Volume; set => player.Volume = value; }
 
