@@ -109,6 +109,7 @@ internal sealed partial class BrowsingContext : IDisposable
             ? page.AcceptLanguageForNavigation(url)
             : page.AcceptLanguage;
         _loader.Blobs = page.BlobUrls;
+        _loader.InlineResources = page.RequestInlineResourceAsync;
         _loader.Auth = page.HttpAuth;
         if (parent is null && page.ServiceWorkers is not null)
         {
@@ -578,6 +579,9 @@ internal sealed partial class BrowsingContext : IDisposable
     /// <summary>The method and body of the current document's navigation (null for GET); a reload sends them again.</summary>
     public DocumentRequest? CurrentRequest { get; private set; }
 
+    /// <summary>The host's HTML the top-level context shows or loads (<see cref="LoadHtml"/>, #1458); null for a URL's document.</summary>
+    public (string Html, Url Base)? CurrentHtml { get; private set; }
+
     private (string Url, UrlThreat Threat, Document Document)? _urlWarning;
 
     /// <summary>The URL and threat of the URL check's warning page while the context shows it; null otherwise.</summary>
@@ -682,7 +686,28 @@ internal sealed partial class BrowsingContext : IDisposable
         _loading = loading;
         _navigation = navigation;
         _currentUrl = url;
+        CurrentHtml = null;
         _ = NavigateAsync(navigation, url, null, loading.Token, request, skipUrlCheck);
+    }
+
+    /// <summary>
+    /// Shows the host's <paramref name="html"/> in the top-level context (#1458): the document about:blank with an opaque origin,
+    /// its relative URLs resolved against <paramref name="baseUrl"/>, through the srcdoc path of the iframes.
+    /// </summary>
+    public void LoadHtml(NavigationId navigation, string html, Url baseUrl)
+    {
+        Stop();
+        _shown = (_currentUrl, CurrentRequest);
+        CurrentRequest = null;
+        _loader.Revalidate = false;
+        _loader.Proxy = _page.Proxy;
+        _loader.EmbedderTopLevelSite = _page.EmbedderTopLevelSite;
+        var loading = new CancellationTokenSource();
+        _loading = loading;
+        _navigation = navigation;
+        _currentUrl = "about:blank";
+        CurrentHtml = (html, baseUrl);
+        _ = NavigateAsync(navigation, "about:blank", (html, baseUrl), loading.Token);
     }
 
     /// <summary>
@@ -1041,12 +1066,21 @@ internal sealed partial class BrowsingContext : IDisposable
 
             if (srcdoc is { } inline)
             {
-                // The document of an iframe's srcdoc: about:srcdoc, with the base URL of the iframe's document.
-                Url.TryParse("about:srcdoc", null, out var srcdocUrl);
+                // The document of an iframe's srcdoc: about:srcdoc, with the base URL of the iframe's document. At the top level
+                // the host's HTML (LoadHtml, #1458): about:blank with an opaque origin (as Chrome's for such content) and the
+                // host's base URL; the host's history entry commits as about:blank.
+                Url.TryParse(IsTop ? "about:blank" : "about:srcdoc", null, out var srcdocUrl);
                 var bytes = Encoding.UTF8.GetBytes(inline.Html);
                 var (inlineParsed, inlineTime) = await Task.Run(() => TimedParse(bytes,
                     new HtmlParseOptions(srcdocUrl!) { TransportEncoding = "utf-8", ScriptingEnabled = ScriptingEnabledFor([]) }), cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
+                if (IsTop)
+                {
+                    inlineParsed.Document.Origin = Origin.CreateOpaque();
+                    Publish(new NavigationCommitted(_page.Id, navigation, srcdocUrl!.Href, 200));
+                    _page.TopDocumentCommitted(srcdocUrl);
+                }
+
                 _page.AddParseTime(inlineTime);
                 _responseReferrerPolicy = null;
                 _responseCsp = [];

@@ -194,6 +194,14 @@ internal sealed class Engine : IAsyncDisposable
                         : null);
                 break;
 
+            case LoadHtml load when _pages.TryGetValue(load.Page, out var page):
+                page.LoadHtml(load.Navigation, load.Html, load.BaseUrl);
+                break;
+
+            case InlineResourceAnswered answer when _pages.TryGetValue(answer.Page, out var page):
+                page.AnswerInlineResource(answer);
+                break;
+
             case Reload reload when _pages.TryGetValue(reload.Page, out var page):
                 page.Reload(reload.Navigation);
                 break;

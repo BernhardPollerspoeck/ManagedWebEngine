@@ -33,6 +33,17 @@ internal sealed class NavigationHistory
     }
 
     /// <summary>
+    /// The host's HTML (#1458): drops the forward entries and appends an about:blank entry that keeps the HTML and its base URL,
+    /// always a new one (each call shows a new document), so going back or forward to it shows the HTML again.
+    /// </summary>
+    public void PushHtml(string html, string? baseUrl)
+    {
+        _entries.RemoveRange(_index + 1, _entries.Count - _index - 1);
+        _entries.Add(new HistoryEntry("about:blank", null, ++_lastDocument, new HistoryHtml(html, baseUrl)));
+        _index = _entries.Count - 1;
+    }
+
+    /// <summary>
     /// The shown document added an entry (<paramref name="replace"/> false: drops the forward entries) or replaced the current
     /// one, with its serialized state.
     /// </summary>
@@ -111,5 +122,11 @@ internal sealed class NavigationHistory
     }
 }
 
-/// <summary>An entry of the history: its URL, the state its document gave it (JSON, null for none) and the document's number.</summary>
-internal sealed record HistoryEntry(string Url, string? State, int Document);
+/// <summary>
+/// An entry of the history: its URL, the state its document gave it (JSON, null for none), the document's number, and for an
+/// entry of the host's HTML (#1458) that HTML.
+/// </summary>
+internal sealed record HistoryEntry(string Url, string? State, int Document, HistoryHtml? Html = null);
+
+/// <summary>The HTML and base URL of a <see cref="WebViewCore.LoadHtml"/> entry (#1458).</summary>
+internal sealed record HistoryHtml(string Html, string? BaseUrl);

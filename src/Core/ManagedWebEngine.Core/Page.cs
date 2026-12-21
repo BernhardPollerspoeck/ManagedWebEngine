@@ -1032,6 +1032,27 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     }
 
     /// <summary>
+    /// Shows the host's <paramref name="html"/> (<see cref="LoadHtml"/>, #1458): relative URLs resolve against
+    /// <paramref name="baseUrl"/>, an invalid or missing one is about:blank. The shown document's <c>beforeunload</c> may keep it.
+    /// </summary>
+    public void LoadHtml(NavigationId navigation, string html, string? baseUrl)
+    {
+        if (!MayLeave())
+        {
+            Publish(new NavigationFailed(_id, navigation, "about:blank", NavigationError.Cancelled, StayMessage));
+            return;
+        }
+
+        if (baseUrl is null || !Url.TryParse(baseUrl, null, out var parsedBase))
+        {
+            Url.TryParse("about:blank", null, out parsedBase);
+        }
+
+        StartNavigation(navigation);
+        _top.LoadHtml(navigation, html, parsedBase!);
+    }
+
+    /// <summary>
     /// Navigates to the current URL again; its loads revalidate what the HTTP cache holds, and a POST is sent again. The shown
     /// document's <c>beforeunload</c> may keep it, as for <see cref="Navigate(NavigationId, string, DocumentRequest?)"/>.
     /// </summary>
@@ -1048,17 +1069,30 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             return;
         }
 
+        if (_top.CurrentHtml is { } html)
+        {
+            // The host's HTML (#1458) is shown again; there is no URL to load it from.
+            StartNavigation(navigation);
+            _top.LoadHtml(navigation, html.Html, html.Base);
+            return;
+        }
+
         Navigate(navigation, url, revalidate: true, _top.CurrentRequest);
     }
 
     private void Navigate(NavigationId navigation, string url, bool revalidate, DocumentRequest? request)
+    {
+        StartNavigation(navigation);
+        _top.Navigate(navigation, url, revalidate, request);
+    }
+
+    private void StartNavigation(NavigationId navigation)
     {
         _navigation = navigation;
         _navigationStarted = Stopwatch.GetTimestamp();
         _parseTime = _styleTime = _layoutTime = _paintTime = _rasterTime = TimeSpan.Zero;
         _compositedFrames = 0;
         _navigating = true;
-        _top.Navigate(navigation, url, revalidate, request);
     }
 
     /// <summary>Cancels the running navigation and its outstanding loads, also those of the iframes.</summary>
