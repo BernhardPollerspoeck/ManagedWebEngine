@@ -90,13 +90,34 @@ public static class NamespaceLauncher
     /// Adds to <paramref name="launcher"/> (the launcher's start info) what starts <paramref name="renderer"/> inside the
     /// sandbox: <paramref name="writable"/> are the folders the renderer may write (its session folder), the renderer's own
     /// folder and the runtime are visible read-only; <paramref name="memoryLimitBytes"/> is set as RLIMIT_DATA before it starts.
+    /// With <paramref name="landlock"/> the launcher applies a Landlock ruleset before it executes the renderer (see
+    /// <see cref="Landlock"/>): the renderer reads only the system folders, those folders, /proc, the system's font cache
+    /// and four devices, and writes nowhere, not even in <paramref name="writable"/>. Without <paramref name="namespaces"/>
+    /// (they are not available, see <see cref="IsAvailable"/>) the launcher only applies the memory limit and the ruleset;
+    /// that needs <paramref name="landlock"/>.
     /// </summary>
-    public static void AddRenderer(ProcessStartInfo launcher, ProcessStartInfo renderer, IEnumerable<string> writable, long? memoryLimitBytes)
+    public static void AddRenderer(ProcessStartInfo launcher, ProcessStartInfo renderer, IEnumerable<string> writable, long? memoryLimitBytes,
+        bool namespaces = true, bool landlock = false)
     {
         ArgumentNullException.ThrowIfNull(launcher);
         ArgumentNullException.ThrowIfNull(renderer);
+        if (!namespaces && !landlock)
+        {
+            throw new ArgumentException("Without namespaces the launcher has nothing to do but Landlock.", nameof(landlock));
+        }
+
         var program = Path.GetFullPath(renderer.FileName);
         var readOnly = ReadOnlyFolders(renderer);
+        if (!namespaces)
+        {
+            launcher.ArgumentList.Add("--no-namespaces");
+        }
+
+        if (landlock)
+        {
+            launcher.ArgumentList.Add("--landlock");
+        }
+
         foreach (var folder in writable)
         {
             launcher.ArgumentList.Add("--writable");
