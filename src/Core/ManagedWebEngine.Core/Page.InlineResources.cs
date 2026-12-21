@@ -1,12 +1,14 @@
-using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Host;
+using ManagedWebEngine.Primitives;
 
 namespace ManagedWebEngine.Core;
 
 /// <summary>
 /// The host's inline resources (#1458): a cid: URL (an embedded part of a mail, RFC 2392) of an image, a CSS background or any
 /// other load is asked from the host (<see cref="InlineResourceRequested"/>) and waits for its answer
-/// (<see cref="InlineResourceAnswered"/>); never the network. An answer without bytes fails the load, so an image stays empty.
+/// (<see cref="InlineResourceAnswered"/>); never the network. Only the top-level document of the host's HTML (LoadHtml) asks,
+/// and only for images, style sheets and fonts (<see cref="BrowsingContext"/>, <see cref="ResourceLoader"/>). An answer without
+/// bytes fails the load, so an image stays empty.
 /// </summary>
 internal sealed partial class Page
 {

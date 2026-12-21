@@ -497,10 +497,10 @@ internal sealed class Engine : IAsyncDisposable
     internal bool AnimatesAfterLastFrame(PageId page) => _pages.TryGetValue(page, out var found) && found.AnimatesAfterLastFrame;
 
     /// <summary>See <see cref="Page.LayoutsSkipped"/>; for tests.</summary>
+    internal int LayoutsSkipped(PageId page) => _pages.TryGetValue(page, out var found) ? found.LayoutsSkipped : 0;
+
     /// <summary>The origin of the page's top-level document, for the tests of LoadHtml (#1458).</summary>
     internal Origin? TopOrigin(PageId page) => _pages.TryGetValue(page, out var found) ? found.TopOrigin : null;
-
-    internal int LayoutsSkipped(PageId page) => _pages.TryGetValue(page, out var found) ? found.LayoutsSkipped : 0;
 
     /// <summary>
     /// The rendering update after every task, and the end of the task for each page's task timing: a page that worked in the

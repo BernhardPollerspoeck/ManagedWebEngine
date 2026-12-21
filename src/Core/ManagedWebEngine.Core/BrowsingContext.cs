@@ -109,7 +109,8 @@ internal sealed partial class BrowsingContext : IDisposable
             ? page.AcceptLanguageForNavigation(url)
             : page.AcceptLanguage;
         _loader.Blobs = page.BlobUrls;
-        _loader.InlineResources = page.RequestInlineResourceAsync;
+        // cid: parts (#1458) only for the top-level document of the host's HTML; every other document gets none.
+        _loader.InlineResources = parent is null ? InlineResourceAsync : null;
         _loader.Auth = page.HttpAuth;
         if (parent is null && page.ServiceWorkers is not null)
         {
@@ -582,6 +583,16 @@ internal sealed partial class BrowsingContext : IDisposable
     /// <summary>The host's HTML the top-level context shows or loads (<see cref="LoadHtml"/>, #1458); null for a URL's document.</summary>
     public (string Html, Url Base)? CurrentHtml { get; private set; }
 
+    // The document parsed from the host's HTML (#1458) until the next navigation starts: only its loads may ask the host for cid: parts.
+    private Document? _htmlDocument;
+
+    /// <summary>
+    /// A cid: part for the top-level context's loader (#1458): asked from the host only while the context loads or shows the
+    /// host's HTML, so a page navigated to afterwards (or the one before) gets none.
+    /// </summary>
+    private Task<LoadedResource?> InlineResourceAsync(Url url, CancellationToken cancellationToken) =>
+        _htmlDocument is not null ? _page.RequestInlineResourceAsync(url, cancellationToken) : Task.FromResult<LoadedResource?>(null);
+
     private (string Url, UrlThreat Threat, Document Document)? _urlWarning;
 
     /// <summary>The URL and threat of the URL check's warning page while the context shows it; null otherwise.</summary>
@@ -687,6 +698,7 @@ internal sealed partial class BrowsingContext : IDisposable
         _navigation = navigation;
         _currentUrl = url;
         CurrentHtml = null;
+        _htmlDocument = null;
         _ = NavigateAsync(navigation, url, null, loading.Token, request, skipUrlCheck);
     }
 
@@ -707,6 +719,7 @@ internal sealed partial class BrowsingContext : IDisposable
         _navigation = navigation;
         _currentUrl = "about:blank";
         CurrentHtml = (html, baseUrl);
+        _htmlDocument = null;
         _ = NavigateAsync(navigation, "about:blank", (html, baseUrl), loading.Token);
     }
 
@@ -1079,6 +1092,9 @@ internal sealed partial class BrowsingContext : IDisposable
                     inlineParsed.Document.Origin = Origin.CreateOpaque();
                     Publish(new NavigationCommitted(_page.Id, navigation, srcdocUrl!.Href, 200));
                     _page.TopDocumentCommitted(srcdocUrl);
+                    // An opaque document has no service worker; the one before stops being a client.
+                    DropServiceWorkerClient();
+                    _htmlDocument = inlineParsed.Document;
                 }
 
                 _page.AddParseTime(inlineTime);

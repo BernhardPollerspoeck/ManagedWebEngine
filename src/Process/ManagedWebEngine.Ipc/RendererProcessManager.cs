@@ -425,6 +425,10 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
 
                 switch (message)
                 {
+                    case InlineResourceRequested inline when !inline.Url.StartsWith("cid:", StringComparison.OrdinalIgnoreCase):
+                        // A renderer is not trusted (#1458): only cid: URLs reach the host's resolver; anything else has no part.
+                        renderer.Outgoing.Writer.TryWrite(new InlineResourceAnswered(page.Create.Page, inline.RequestId, null, null));
+                        continue;
                     case RemoteFrameChanged changed:
                         FrameChanged(page, changed);
                         continue;

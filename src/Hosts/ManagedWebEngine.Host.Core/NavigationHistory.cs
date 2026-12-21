@@ -13,6 +13,9 @@ internal sealed class NavigationHistory
 
     public string? Current => _index >= 0 ? _entries[_index].Url : null;
 
+    /// <summary>The current entry, null without entries.</summary>
+    public HistoryEntry? CurrentEntry => _index >= 0 ? _entries[_index] : null;
+
     public bool CanGoBack => _index > 0;
 
     public bool CanGoForward => _index < _entries.Count - 1;
@@ -21,11 +24,14 @@ internal sealed class NavigationHistory
 
     public int Count => _entries.Count;
 
-    /// <summary>A new navigation: drops the forward entries and appends the URL (not twice in a row) for a new document.</summary>
+    /// <summary>
+    /// A new navigation: drops the forward entries and appends the URL (not twice in a row, unless the current entry is the
+    /// host's HTML, #1458, which an empty about:blank must not take over) for a new document.
+    /// </summary>
     public void Push(string url)
     {
         _entries.RemoveRange(_index + 1, _entries.Count - _index - 1);
-        if (Current != url)
+        if (Current != url || _entries[_index].Html is not null)
         {
             _entries.Add(new HistoryEntry(url, null, ++_lastDocument));
             _index = _entries.Count - 1;
@@ -45,7 +51,7 @@ internal sealed class NavigationHistory
 
     /// <summary>
     /// The shown document added an entry (<paramref name="replace"/> false: drops the forward entries) or replaced the current
-    /// one, with its serialized state.
+    /// one, with its serialized state. The entries of a document of the host's HTML keep that HTML (#1458).
     /// </summary>
     public void PushSameDocument(string url, string? state, bool replace)
     {
@@ -54,20 +60,23 @@ internal sealed class NavigationHistory
             return;
         }
 
-        var document = _entries[_index].Document;
+        var (document, html) = (_entries[_index].Document, _entries[_index].Html);
         if (replace)
         {
-            _entries[_index] = new HistoryEntry(url, state, document);
+            _entries[_index] = new HistoryEntry(url, state, document, html);
             return;
         }
 
         _entries.RemoveRange(_index + 1, _entries.Count - _index - 1);
-        _entries.Add(new HistoryEntry(url, state, document));
+        _entries.Add(new HistoryEntry(url, state, document, html));
         _index = _entries.Count - 1;
     }
 
-    /// <summary>A new document replaces the current entry (location.replace); a list without entries gets its first.</summary>
-    public void Replace(string url)
+    /// <summary>
+    /// A new document replaces the current entry (location.replace), with the host's HTML it shows (#1458) or none; a list
+    /// without entries gets its first.
+    /// </summary>
+    public void Replace(string url, HistoryHtml? html = null)
     {
         if (_index < 0)
         {
@@ -75,7 +84,7 @@ internal sealed class NavigationHistory
             return;
         }
 
-        _entries[_index] = new HistoryEntry(url, null, ++_lastDocument);
+        _entries[_index] = new HistoryEntry(url, null, ++_lastDocument, html);
     }
 
     /// <summary>The engine committed the current entry under another URL (redirects).</summary>

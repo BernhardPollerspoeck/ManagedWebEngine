@@ -1003,9 +1003,11 @@ public sealed record DropEffectChanged(PageId Page, DragEffects Effect) : Engine
 public sealed record CopyToClipboard(PageId Page, string Text, string Html = "") : EngineMessage(Page);
 
 /// <summary>
-/// A document of the page loads a cid: URL (#1458; RFC 2392, an embedded part of a mail): an img, a CSS url(), any load. The
-/// host answers with <see cref="InlineResourceAnswered"/> and the same RequestId, with the part's bytes or none; the load
-/// waits for the answer (a host must answer every request). cid: never goes to the network, so it is no external content.
+/// The top-level document of the host's HTML (<see cref="LoadHtml"/>) loads a cid: URL (#1458; RFC 2392, an embedded part of a
+/// mail) as an image, a style sheet or a font. The host answers with <see cref="InlineResourceAnswered"/> and the same
+/// RequestId, with the part's bytes or none; the load waits for the answer (a host that sends LoadHtml must answer every
+/// request). Any other document, a frame, a script's fetch or XHR and a navigation get no part without asking. cid: never
+/// goes to the network, so it is no external content.
 /// </summary>
 public sealed record InlineResourceRequested(PageId Page, long RequestId, string Url) : EngineMessage(Page);
 

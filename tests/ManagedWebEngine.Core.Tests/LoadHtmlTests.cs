@@ -85,7 +85,29 @@ public sealed class LoadHtmlTests
         Assert.Empty(site.Requested);
     }
 
-    /// <summary>The network: answers every path with the "WxH" image "7x7" and records it.</summary>
+    [Fact]
+    public async Task Only_the_hosts_html_asks_for_cid_parts_and_never_for_a_scripts_fetch()
+    {
+        var site = new Site();
+        await using var session = await Session.StartAsync(site);
+        await session.SendAsync(new LoadHtml(Page, new NavigationId(1),
+            "<script>fetch('cid:part1@mail').then(()=>console.log('fetch|read'),e=>console.log('fetch|'+e.name));</script>"));
+        await session.ReadUntilAsync<ConsoleMessage>(m => m.Text.StartsWith("fetch|", StringComparison.Ordinal));
+
+        // A page navigated to from the host's HTML names the same parts: it gets none, and the host is never asked.
+        await session.SendAsync(new Navigate(Page, new NavigationId(2), "https://other.test/page.html"));
+        await session.ReadUntilAsync<LoadStateChanged>(m => m.Navigation == new NavigationId(2) && m.State == LoadState.Complete);
+        await session.SyncAsync();
+
+        Assert.Contains("fetch|TypeError", session.Console);
+        Assert.Contains("/page.html", site.Requested);
+        Assert.DoesNotContain(session.Seen, m => m is InlineResourceRequested);
+    }
+
+    /// <summary>
+    /// The network: answers a .html path with a page that names cid: parts in an img and a CSS background, every other path
+    /// with the "WxH" image "7x7", and records it.
+    /// </summary>
     private sealed class Site : IHttpTransport
     {
         public ConcurrentQueue<string> Requested { get; } = new();
@@ -93,8 +115,9 @@ public sealed class LoadHtmlTests
         public Task<HttpResponse> SendAsync(HttpRequest request, CancellationToken cancellationToken)
         {
             Requested.Enqueue(request.Url.Path);
+            var html = request.Url.Path.EndsWith(".html", StringComparison.Ordinal);
             var headers = new HeaderList();
-            headers.Add("Content-Type", "image/png");
+            headers.Add("Content-Type", html ? "text/html; charset=utf-8" : "image/png");
             return Task.FromResult(new HttpResponse
             {
                 Url = request.Url,
@@ -102,7 +125,9 @@ public sealed class LoadHtmlTests
                 StatusText = "OK",
                 Headers = headers,
                 Protocol = HttpProtocol.Http11,
-                Body = new MemoryStream(Encoding.UTF8.GetBytes("7x7")),
+                Body = new MemoryStream(Encoding.UTF8.GetBytes(html
+                    ? "<img src='cid:part1@mail'><div style='width:5px;height:5px;background:url(cid:bg@mail)'></div>"
+                    : "7x7")),
             });
         }
     }

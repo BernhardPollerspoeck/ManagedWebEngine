@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using ManagedWebEngine.Ipc;
 using static ManagedWebEngine.Host.Headless.Tests.TextFieldScreenshotTests;
 
@@ -7,7 +8,7 @@ namespace ManagedWebEngine.Host.Headless.Tests;
 /// A mail shown from a string (LoadHtml, #1458) with its embedded parts: an img and a CSS background name cid: URLs, the test
 /// answers them as the host (a green and an orange image), a third part it does not have stays empty without an error page.
 /// In process it writes <c>screenshots/mail/load-html-cid.png</c>; out of process (the renderer process manager) the same
-/// parts reach the renderer over the process boundary.
+/// parts reach the renderer over the process boundary, and after the renderer was killed a reload shows the same HTML again.
 /// </summary>
 public sealed class LoadHtmlScreenshotTests
 {
@@ -25,29 +26,54 @@ public sealed class LoadHtmlScreenshotTests
     [Fact]
     public async Task A_mail_from_a_string_shows_its_embedded_parts()
     {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(60));
         await using var connection = HeadlessEngine.Start();
-        var png = await ShowMailAsync(connection);
+        await using var messages = await LoadMailAsync(connection, timeout.Token);
+        var png = await ShowMailAsync(connection, messages, timeout.Token);
         var folder = Path.Combine(ScreenshotFolder(), "mail");
         Directory.CreateDirectory(folder);
         await File.WriteAllBytesAsync(Path.Combine(folder, "load-html-cid.png"), png, TestContext.Current.CancellationToken);
     }
 
     [Fact]
-    public async Task A_renderer_process_gets_the_embedded_parts_over_the_process_boundary()
-    {
-        await using var manager = new RendererProcessManager(HeadlessEngine.RendererPath, ["--no-caret-blink"]);
-        await ShowMailAsync(manager);
-    }
-
-    private static async Task<byte[]> ShowMailAsync(IEngineConnection connection)
+    public async Task A_renderer_process_gets_the_embedded_parts_over_the_process_boundary_also_after_a_crash()
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        timeout.CancelAfter(TimeSpan.FromSeconds(90));
         var cancellation = timeout.Token;
-        var page = new PageId(1);
-        await connection.SendAsync(new CreatePage(page, Width, Height, 1), cancellation);
-        await connection.SendAsync(new LoadHtml(page, new NavigationId(1), Mail, "https://mail.test/"), cancellation);
-        await using var messages = connection.ReadMessagesAsync(cancellation).GetAsyncEnumerator(cancellation);
+        await using var manager = new RendererProcessManager(HeadlessEngine.RendererPath, ["--no-caret-blink"]);
+        await using var messages = await LoadMailAsync(manager, cancellation);
+        await ShowMailAsync(manager, messages, cancellation);
+
+        // The renderer dies; a reload starts a new one, which gets the same HTML again (it has no URL) and asks for its parts.
+        using (var renderer = Process.GetProcessById(manager.GetProcessId(Page)!.Value))
+        {
+            renderer.Kill();
+        }
+
+        while (await messages.MoveNextAsync() && messages.Current is not PageCrashed)
+        {
+        }
+
+        await manager.SendAsync(new Reload(Page, new NavigationId(2)), cancellation);
+        await ShowMailAsync(manager, messages, cancellation);
+    }
+
+    private static readonly PageId Page = new(1);
+
+    private static async Task<IAsyncEnumerator<EngineMessage>> LoadMailAsync(IEngineConnection connection, CancellationToken cancellation)
+    {
+        await connection.SendAsync(new CreatePage(Page, Width, Height, 1), cancellation);
+        await connection.SendAsync(new LoadHtml(Page, new NavigationId(1), Mail, "https://mail.test/"), cancellation);
+        return connection.ReadMessagesAsync(cancellation).GetAsyncEnumerator(cancellation);
+    }
+
+    // Answers the mail's cid: requests as the host until its load is complete, then returns the first frame with both parts.
+    private static async Task<byte[]> ShowMailAsync(IEngineConnection connection, IAsyncEnumerator<EngineMessage> messages,
+        CancellationToken cancellation)
+    {
+        var page = Page;
         var asked = new List<string>();
         string? committed = null;
         while (await messages.MoveNextAsync())

@@ -936,7 +936,8 @@ public sealed class WebViewCore
     private async Task AnswerInlineResourceAsync(long request, string url)
     {
         WebViewInlineResource? resource = null;
-        if (InlineResourceResolver is { } resolver)
+        // The resolver hears only cid: URLs, whatever a renderer sends.
+        if (InlineResourceResolver is { } resolver && url.StartsWith("cid:", StringComparison.OrdinalIgnoreCase))
         {
             try
             {
@@ -1386,9 +1387,14 @@ public sealed class WebViewCore
                 RememberHistory();
                 // A script set location: a new entry, or with Replace the current one replaced (location.replace, reload).
                 var beforeRequested = _history.Save();
+                // The host's HTML reloaded by its own script or refresh (location.reload, a refresh to its own URL) shows
+                // that HTML again (#1458).
+                var reloadedHtml = requested.Replace && _history.CurrentEntry is { Html: { } kept } current && current.Url == requested.Url
+                    ? kept
+                    : null;
                 if (requested.Replace)
                 {
-                    _history.Replace(requested.Url);
+                    _history.Replace(requested.Url, reloadedHtml);
                 }
                 else
                 {
@@ -1396,7 +1402,7 @@ public sealed class WebViewCore
                 }
 
                 OnHistoryChanged();
-                SendNavigate(requested.Url, before: beforeRequested);
+                SendNavigate(requested.Url, before: beforeRequested, html: reloadedHtml);
                 break;
 
             case HistoryEntryChanged entry:
