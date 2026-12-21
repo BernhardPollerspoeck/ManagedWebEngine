@@ -51,11 +51,11 @@ public sealed class ResponsiveImageLoadingTests
         await session.SendAsync(new EvaluateScript(Page, 1, """
             const shown = id => document.getElementById(id).getClientRects().length;
             const image = document.getElementById('image');
-            console.log('objects', shown('a'), shown('b'), shown('c'), image.offsetWidth, image.offsetHeight);
+            console.log('objects', shown('a'), shown('b'), shown('c'), image.offsetWidth, image.offsetHeight, image.data, image.type);
             """, true, false, null));
         await session.SyncAsync();
 
-        Assert.Contains("objects 1 1 0 40 20", session.Console());
+        Assert.Contains("objects 1 1 0 40 20 https://images.test/40x20.png text/html", session.Console());
     }
 
     [Fact]
