@@ -20,7 +20,7 @@ public static class IpcEngineServer
     private static byte[]? _reserve;
 
     // What the memory test hook holds on to.
-    private static readonly List<byte[]> _exhausted = [];
+    private static readonly List<byte[]> Exhausted = [];
 
     /// <summary>
     /// Makes an <see cref="OutOfMemoryException"/> that nothing handled (an allocation failed under the process's memory
@@ -45,9 +45,9 @@ public static class IpcEngineServer
     public static void ExitOutOfMemory()
     {
         _reserve = null;
-        lock (_exhausted)
+        lock (Exhausted)
         {
-            _exhausted.Clear();
+            Exhausted.Clear();
         }
 
         Environment.Exit(OutOfMemoryExitCode);
@@ -59,9 +59,9 @@ public static class IpcEngineServer
         while (true)
         {
             var block = new byte[16 * 1024 * 1024];
-            lock (_exhausted)
+            lock (Exhausted)
             {
-                _exhausted.Add(block);
+                Exhausted.Add(block);
             }
         }
     }

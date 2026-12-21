@@ -33,6 +33,9 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
     /// </summary>
     public const long DefaultLimitBytes = 128L * 1024 * 1024;
 
+    // What GetImage draws for data that no longer decodes: one transparent pixel.
+    private static readonly Bitmap Nothing = new(1, 1, 4, new byte[4]);
+
     // A raster larger than this per side is drawn scaled up by the paint backend instead.
     private const int MaxRasterSide = 8192;
 
@@ -74,9 +77,6 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
 
     // The images the paint backend drew in the current frame (GetImage), spared by the limit until the next frame.
     private readonly HashSet<ImageId> _frameDrawn = [];
-
-    // What GetImage draws for data that no longer decodes: one transparent pixel.
-    private static readonly Bitmap Nothing = new(1, 1, 4, new byte[4]);
 
     // Which vector and size each raster id is, and the slots of forgotten rasters, taken again before the list grows.
     private readonly Dictionary<ImageId, (ImageId Image, int Width, int Height)> _rasterKeys = [];
@@ -132,9 +132,8 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
     /// </summary>
     public void Add(Url url, Bitmap bitmap, byte[] encoded, string? mimeType)
     {
-        var id = new ImageId(_bitmaps.Count);
-        _byUrl[url] = id;
-        _bitmaps.Add(bitmap);
+        Add(url, bitmap);
+        var id = _byUrl[url];
         if (decoder is null)
         {
             return;

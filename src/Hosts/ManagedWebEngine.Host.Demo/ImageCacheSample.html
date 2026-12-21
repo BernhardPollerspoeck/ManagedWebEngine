@@ -12,9 +12,9 @@
 </head>
 <body>
 <h1>Image cache sample</h1>
-<p>Shows 500 different images of 1200 × 840 pixels one after another, each removed again before the next (about 4 MB each
+<p>Shows 500 different images of 1200 × 840 pixels one after another, each removed again for the next (about 4 MB each
 once decoded, about 2 GB together). Open F12 and its Memory tab while it runs: the bytes of the decoded images stay at
-128 MiB or below (#1466), only their count grows.</p>
+128 MiB (134.2 MB, as the tab counts) or below (#1466), only their count grows.</p>
 <button id="start">Start</button>
 <div id="status">Not started.</div>
 <div id="stage"></div>
@@ -37,22 +37,34 @@ once decoded, about 2 GB together). Open F12 and its Memory tab while it runs: t
     return canvas.toDataURL('image/png');
   }
 
+  // Shows image i in place of the one before; the next follows once it has loaded, the last one stays.
   function show(i) {
     const stage = document.getElementById('stage');
     stage.textContent = '';
-    if (i >= total) {
-      document.getElementById('status').textContent = 'Done: ' + total + ' images shown and removed.';
-      document.getElementById('start').disabled = false;
-      return;
-    }
-
     const img = document.createElement('img');
     img.alt = 'Image ' + (i + 1);
-    img.onload = img.onerror = () => setTimeout(() => show(i + 1), 20);
+    img.onload = () => {
+      console.log('image-cache-sample: loaded ' + (i + 1));
+      next(i);
+    };
+    img.onerror = () => {
+      console.log('image-cache-sample: error ' + (i + 1));
+      next(i);
+    };
     img.src = makeImage(i);
     stage.appendChild(img);
     document.getElementById('status').textContent = 'Image ' + (i + 1) + ' of ' + total;
-    console.log('image-cache-sample: shown ' + (i + 1));
+  }
+
+  function next(i) {
+    if (i + 1 < total) {
+      setTimeout(() => show(i + 1), 20);
+      return;
+    }
+
+    document.getElementById('status').textContent = 'Done: ' + total + ' images shown, each removed for the next; the last one stays.';
+    document.getElementById('start').disabled = false;
+    console.log('image-cache-sample: done');
   }
 
   function start() {
