@@ -49,6 +49,12 @@ The Jint 4.6.2 workarounds on 4.11.0 (checked with their smallest examples): the
 `yield*` of #1258 (`AsyncResumeRewriter`) no longer occur, so that rewrite can go in a ticket of its own; `bind` of a bound
 function (`BoundFunctionBind`) still throws "Bind must be called on a function" and stays.
 
+test262 (Jint, same data, same skip lists: 1234 by feature, 121 Atomics/agent): Jint 4.6.2 44815 of 46342, Jint 4.11.0
+**46244 of 46342** (+1429; `baseline.txt` was still 44859 of 46373 from #1188). 1434 tests pass that failed before; 5 pass on 4.6.2
+and fail on 4.11.0: `built-ins/Array/S15.4_A1.1_T10.js` (non-strict mode hits the runner's memory limit) and the four
+`built-ins/TypedArray/prototype/with/{,BigInt/}{index,value}-coercion-shrinks.js` (an `ArgumentException` inside Jint when the
+array shrinks during the coercion).
+
 ### Re-run after Jint 4.11.0 (2026-12-21)
 
 `cloudflare-turnstile` and `cloudflare-challenge` of `tests/bot-checks.txt`, same command and settings as on 2026-12-17
