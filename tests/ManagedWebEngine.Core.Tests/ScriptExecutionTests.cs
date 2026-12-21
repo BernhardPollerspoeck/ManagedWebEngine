@@ -573,7 +573,8 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
                 import('pkg/dynamic.js').then(m => console.log('dynamic ' + m.value));
                 """, delayMs: 100),
             ["lib/index.js"] = Js("import '../shared.js'; export const name = 'lib';"),
-            ["shared.js"] = Js("console.log('shared');"),
+            // import.meta.url is the module's URL (Jint 4.11 leaves it to the host, #1449).
+            ["shared.js"] = Js("console.log('shared ' + import.meta.url);"),
             ["cycle-a.js"] = Js("import { b } from './cycle-b.js'; export const a = 'a'; console.log('cycle a, ' + b());"),
             ["cycle-b.js"] = Js("import { a } from './cycle-a.js'; console.log('cycle b'); export function b() { return 'b sees ' + a; }"),
             ["vendor/pkg/dynamic.js"] = Js("export const value = 'from the import map';"),
@@ -585,7 +586,7 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
 
         Assert.Equal(
         [
-            "classic", "shared", "cycle b", "cycle a, b sees a", "main sees lib", "dynamic from the import map", "defer",
+            "classic", "shared " + Origin + "shared.js", "cycle b", "cycle a, b sees a", "main sees lib", "dynamic from the import map", "defer",
             "inline module sees lib", "async module",
         ], Texts(messages));
         Assert.All(messages.OfType<ConsoleMessage>(), m => Assert.Equal(ConsoleLevel.Log, m.Level));
