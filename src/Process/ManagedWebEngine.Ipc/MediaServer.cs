@@ -92,32 +92,32 @@ public static class MediaServer
                     _players[id] = segments;
                     break;
                 case MediaMessageKind.Load:
-                    _players[id].Load();
+                    _players.GetValueOrDefault(id)?.Load();
                     break;
                 case MediaMessageKind.Play:
-                    _players[id].Player?.Play();
-                    _players[id].SendState();
+                    _players.GetValueOrDefault(id)?.Player?.Play();
+                    _players.GetValueOrDefault(id)?.SendState();
                     break;
                 case MediaMessageKind.Pause:
-                    _players[id].Player?.Pause();
-                    _players[id].SendState();
+                    _players.GetValueOrDefault(id)?.Player?.Pause();
+                    _players.GetValueOrDefault(id)?.SendState();
                     break;
                 case MediaMessageKind.Seek:
-                    _players[id].Player?.Seek(reader.ReadDouble());
-                    _players[id].SendState();
+                    _players.GetValueOrDefault(id)?.Player?.Seek(reader.ReadDouble());
+                    _players.GetValueOrDefault(id)?.SendState();
                     break;
                 case MediaMessageKind.SetRate:
                     var rate = reader.ReadDouble();
-                    _players[id].Player?.Rate = rate;
-                    _players[id].SendState();
+                    _players.GetValueOrDefault(id)?.Player?.Rate = rate;
+                    _players.GetValueOrDefault(id)?.SendState();
                     break;
                 case MediaMessageKind.SetVolume:
                     var volume = reader.ReadDouble();
-                    _players[id].Player?.Volume = volume;
+                    _players.GetValueOrDefault(id)?.Player?.Volume = volume;
                     break;
                 case MediaMessageKind.SetMuted:
                     var muted = reader.ReadBoolean();
-                    _players[id].Player?.Muted = muted;
+                    _players.GetValueOrDefault(id)?.Player?.Muted = muted;
                     break;
                 case MediaMessageKind.DisposePlayer:
                     if (_players.TryRemove(id, out var disposed))
@@ -139,12 +139,12 @@ public static class MediaServer
                     break;
                 // Answered with the player's properties after the call: the page reads the new duration at once.
                 case MediaMessageKind.SetDuration:
-                    var timed = _players[reader.ReadInt32()];
+                    var timed = _players.GetValueOrDefault(reader.ReadInt32()) ?? new ServedPlayer(this, 0);
                     (timed.Player as IMediaSegmentPlayer)?.SetDuration(reader.ReadDouble());
                     Send(MediaMessageKind.Reply, id, timed.WriteSnapshot);
                     break;
                 case MediaMessageKind.EndOfStream:
-                    var ended = _players[reader.ReadInt32()];
+                    var ended = _players.GetValueOrDefault(reader.ReadInt32()) ?? new ServedPlayer(this, 0);
                     (ended.Player as IMediaSegmentPlayer)?.EndOfStream();
                     Send(MediaMessageKind.Reply, id, ended.WriteSnapshot);
                     break;
@@ -182,7 +182,17 @@ public static class MediaServer
 
                     break;
                 case MediaMessageKind.Segment:
-                    _players[id].NewSegment(stream, reader);
+                    if (_players.TryGetValue(id, out var framed))
+                    {
+                        framed.NewSegment(stream, reader);
+                    }
+                    else
+                    {
+                        // A player disposed meanwhile: its descriptor is taken off the socket all the same, and closed.
+                        using var gone = new ServedPlayer(this, id);
+                        gone.NewSegment(stream, reader);
+                    }
+
                     break;
                 case MediaMessageKind.FrameDone:
                     if (_players.TryGetValue(id, out var shown))
