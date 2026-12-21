@@ -1,3 +1,4 @@
+using System.Globalization;
 using static ManagedWebEngine.Host.Core.Tests.CoreHarness;
 
 namespace ManagedWebEngine.Host.Core.Tests;
@@ -50,6 +51,35 @@ public sealed class PrintTests
         Assert.Equal(48f, request.MarginBottom!.Value, 0.01f);
         Assert.Equal(0f, request.MarginLeft);
         Assert.Equal((0.5f, true, "1-2, 4"), (request.Scale, request.Backgrounds, request.PageRanges));
+    }
+
+    [Fact]
+    public async Task Headers_and_footers_send_the_date_in_the_hosts_culture()
+    {
+        await using var harness = Start();
+        harness.Core.Clock = new FixedClock(new DateTimeOffset(2026, 12, 21, 9, 30, 0, TimeSpan.Zero));
+        var culture = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
+        try
+        {
+            _ = harness.Core.PrintToPdfAsync(new MemoryStream(), new PdfPrintOptions { HeadersAndFooters = true });
+            _ = harness.Core.PrintToPdfAsync(new MemoryStream());
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+        }
+
+        var requests = harness.Engine.Sent.OfType<PrintToPdf>().ToList();
+        Assert.Equal((true, "21.12.2026"), (requests[0].HeadersAndFooters, requests[0].HeaderDate));
+        Assert.Equal((false, (string?)null), (requests[1].HeadersAndFooters, requests[1].HeaderDate));
+    }
+
+    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
     }
 
     [Fact]

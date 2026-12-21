@@ -9,6 +9,7 @@ using ManagedWebEngine.Layout.Inline;
 using ManagedWebEngine.Layout.Paint;
 using ManagedWebEngine.Net;
 using ManagedWebEngine.Paint.Skia;
+using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.Text.HarfBuzz;
 using ManagedWebEngine.Text.Unicode;
@@ -155,24 +156,147 @@ public sealed class PrintTests
         Assert.True(pages.Count >= 3, $"{pages.Count} pages");
         for (var i = 0; i < 2; i++)
         {
-            var (pixels, width, height) = pages[i];
-            var info = new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
-            using var image = SKImage.FromPixelCopy(info, pixels, width * 4);
-            using var png = image.Encode(SKEncodedImageFormat.Png, 100);
-            var name = $"page-{i + 1}.png";
-            var screenshots = Path.Combine(ScreenshotFolder(), "print");
-            Directory.CreateDirectory(screenshots);
-            File.WriteAllBytes(Path.Combine(screenshots, name), png.ToArray());
-
-            var reference = Path.Combine(folder, $"article.print-page-{i + 1}.png");
-            if (Environment.GetEnvironmentVariable("MANAGEDWEBENGINE_UPDATE_REFERENCES") == "1")
-            {
-                File.WriteAllBytes(reference, png.ToArray());
-                continue;
-            }
-
-            AssertSimilar(reference, pixels, width, height);
+            MatchReference(pages[i], $"page-{i + 1}.png", Path.Combine(folder, $"article.print-page-{i + 1}.png"));
         }
+    }
+
+    [Fact]
+    public async Task The_margin_boxes_of_the_margin_box_reference_page_print_with_their_counters()
+    {
+        // #1455: @page margin boxes with text, counter(page), counter(pages), fonts, colours and alignment, on both pages.
+        var folder = Path.Combine(RepositoryRoot(), "tests", "reference-pages", "print");
+        await using var session = await Session.StartAsync(File.ReadAllText(Path.Combine(folder, "margin-boxes.html")));
+
+        var pages = await session.Engine.RenderPrintedPagesAsync(Request());
+
+        Assert.Equal(2, pages.Count);
+        for (var i = 0; i < 2; i++)
+        {
+            // Something is drawn in the top margin (18mm = 68px) and in the bottom margin of every page.
+            var (pixels, width, height) = pages[i];
+            Assert.True(DarkPixels(pixels, width, new Rect(0, 0, width, 60)) > 20, $"page {i + 1}: top margin");
+            Assert.True(DarkPixels(pixels, width, new Rect(0, height - 60, width, 60)) > 20, $"page {i + 1}: bottom margin");
+            MatchReference(pages[i], $"margin-boxes-page-{i + 1}.png", Path.Combine(folder, $"margin-boxes.print-page-{i + 1}.png"));
+        }
+    }
+
+    [Fact]
+    public void Margin_box_content_counts_pages()
+    {
+        IReadOnlyList<Css.ContentItem> content =
+        [
+            new Css.ContentString("Page "), new Css.CounterContent("page", null, Css.ListStyleType.Decimal), new Css.ContentString(" of "),
+            new Css.CounterContent("pages", null, Css.ListStyleType.Decimal), new Css.ContentString(" "),
+            new Css.CounterContent("page", null, Css.ListStyleType.UpperRoman), new Css.ContentString(" "),
+            new Css.CounterContent("page", null, Css.ListStyleType.LowerAlpha), new Css.ContentString(" "),
+            new Css.CounterContent("chapter", null, Css.ListStyleType.Decimal),
+        ];
+
+        Assert.Equal("Page 14 of 30 XIV n 0", Core.Page.MarginBoxText(content, 14, 30));
+    }
+
+    [Fact]
+    public async Task Headers_and_footers_print_when_asked_unless_the_margin_is_too_small_or_the_page_has_margin_boxes_there()
+    {
+        // #1455: date and title at the top, URL and page/pages at the bottom, as in Chrome.
+        var folder = Path.Combine(RepositoryRoot(), "tests", "reference-pages", "print");
+        await using var session = await Session.StartAsync(File.ReadAllText(Path.Combine(folder, "article.html")));
+        var headers = Request() with { HeadersAndFooters = true, HeaderDate = "21.12.2026" };
+
+        var plain = await session.Engine.RenderPrintedPagesAsync(Request());
+        var withHeaders = await session.Engine.RenderPrintedPagesAsync(headers);
+        // 6px margins leave no room for them.
+        var small = await session.Engine.RenderPrintedPagesAsync(headers with { MarginTop = 6, MarginBottom = 6 });
+
+        var (pixels, width, height) = withHeaders[1];
+        // Page 2's margins are 12mm (45px): the header sits above the fixed header of the page (from 45px on).
+        var top = new Rect(0, 0, width, 40);
+        var bottom = new Rect(0, height - 40, width, 40);
+        Assert.Equal(0, DarkPixels(plain[1].Pixels, width, top));
+        Assert.Equal(0, DarkPixels(plain[1].Pixels, width, bottom));
+        Assert.True(DarkPixels(pixels, width, top) > 20);
+        Assert.True(DarkPixels(pixels, width, bottom) > 20);
+        Assert.Equal(0, DarkPixels(small[1].Pixels, width, new Rect(0, 0, width, 6)));
+        Assert.Equal(0, DarkPixels(small[1].Pixels, width, new Rect(0, height - 6, width, 6)));
+        SaveScreenshot(withHeaders[0], "headers-and-footers-page-1.png");
+
+        // A page with its own top margin box keeps it, and the header gives way; the footer stays.
+        await using var boxed = await Session.StartAsync("""
+            <title>Boxed</title>
+            <style>@page { size: 400px 300px; margin: 50px; @top-right { content: "" } } body { margin: 0 }</style><p>Text</p>
+            """);
+        var (boxedPixels, boxedWidth, boxedHeight) = (await boxed.Engine.RenderPrintedPagesAsync(headers))[0];
+        Assert.Equal(0, DarkPixels(boxedPixels, boxedWidth, new Rect(0, 0, boxedWidth, 50)));
+        Assert.True(DarkPixels(boxedPixels, boxedWidth, new Rect(0, boxedHeight - 50, boxedWidth, 50)) > 20);
+    }
+
+    [Fact]
+    public async Task Margin_boxes_and_headers_are_the_same_in_the_raster_bands_and_the_pdf_has_the_title()
+    {
+        await using var session = await Session.StartAsync("""
+            <title>Two pages</title>
+            <style>@page { size: 400px 300px; margin: 50px; @bottom-center { content: counter(page) "/" counter(pages); color: blue } }
+              body { margin: 0 } div { height: 200px }</style>
+            <div></div><div></div>
+            """);
+        var request = Request() with { HeadersAndFooters = true, HeaderDate = "2026-12-21" };
+
+        var pages = await session.Engine.RenderPrintedPagesAsync(request);
+        var (finished, messages) = await session.PrintAsync(request with { RasterScale = 1 });
+        var (_, pdfMessages) = await session.PrintAsync(request);
+
+        Assert.Equal(2, finished.PageCount);
+        for (var i = 0; i < 2; i++)
+        {
+            Assert.Equal(pages[i].Pixels, Pixels(messages.OfType<PrintBand>().Where(band => band.PageIndex == i)));
+        }
+
+        var pdf = Encoding.Latin1.GetString(pdfMessages.OfType<PrintData>().SelectMany(data => data.Chunk).ToArray());
+        Assert.Contains("/Title (Two pages)", pdf, StringComparison.Ordinal);
+    }
+
+    // The opaque pixels in the area whose colour is far from white (text and lines; BGRA, the page is transparent where
+    // nothing is painted).
+    private static int DarkPixels(byte[] pixels, int width, Rect area)
+    {
+        var count = 0;
+        for (var y = (int)area.Y; y < (int)(area.Y + area.Height); y++)
+        {
+            for (var x = (int)area.X; x < (int)(area.X + area.Width); x++)
+            {
+                var i = (y * width + x) * 4;
+                if (pixels[i + 3] > 128 && pixels[i] + pixels[i + 1] + pixels[i + 2] < 3 * 160)
+                {
+                    count++;
+                }
+            }
+        }
+
+        return count;
+    }
+
+    private static byte[] SaveScreenshot((byte[] Pixels, int Width, int Height) page, string name)
+    {
+        var info = new SKImageInfo(page.Width, page.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        using var image = SKImage.FromPixelCopy(info, page.Pixels, page.Width * 4);
+        using var png = image.Encode(SKEncodedImageFormat.Png, 100);
+        var screenshots = Path.Combine(ScreenshotFolder(), "print");
+        Directory.CreateDirectory(screenshots);
+        File.WriteAllBytes(Path.Combine(screenshots, name), png.ToArray());
+        return png.ToArray();
+    }
+
+    // Saves the page as a screenshot and compares it with its committed reference (or writes the reference).
+    private static void MatchReference((byte[] Pixels, int Width, int Height) page, string screenshot, string reference)
+    {
+        var png = SaveScreenshot(page, screenshot);
+        if (Environment.GetEnvironmentVariable("MANAGEDWEBENGINE_UPDATE_REFERENCES") == "1")
+        {
+            File.WriteAllBytes(reference, png);
+            return;
+        }
+
+        AssertSimilar(reference, page.Pixels, page.Width, page.Height);
     }
 
     // Same size, and at most 0.5 % of the pixels differ by more than 32 in a channel (font rasterisation may differ slightly).

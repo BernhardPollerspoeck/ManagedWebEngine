@@ -55,7 +55,8 @@ internal sealed partial class Page
                 _ => FontSlant.Upright,
             }, (int)style.FontStretch);
             var area = MarginBoxArea(marginBox.Name, box);
-            AddLine(items, text, area, area.Width, font, style.FontSize, style.Color, align, vertical);
+            // A margin box's overflow is visible (§5.3): its text is not cut.
+            AddLine(items, text, area, float.PositiveInfinity, font, style.FontSize, style.Color, align, vertical);
         }
 
         if (!request.HeadersAndFooters)
