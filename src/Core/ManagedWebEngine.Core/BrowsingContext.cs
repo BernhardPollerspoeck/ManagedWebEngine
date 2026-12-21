@@ -113,7 +113,7 @@ internal sealed partial class BrowsingContext : IDisposable
         }
         _styleEngine = services.StyleEngine(services.CssParser);
         Pipeline = new RenderingPipeline(_styleEngine, page.LayoutEngine, services.PaintPhase, services.Compositor, page.Images, page.Images,
-            UpdateShadowStyleSheets);
+            UpdateStyleSheets);
     }
 
     // The loaded sheets of shadow trees per document: linked sheets by URL, style elements with @import by their text.
@@ -128,11 +128,12 @@ internal sealed partial class BrowsingContext : IDisposable
     }
 
     /// <summary>
-    /// Hands the style engine the sheets of every shadow tree whose sheets changed (CSS Scoping 3): its style elements and
-    /// linked sheets in tree order, then its adopted sheets. A linked sheet loads once per document and URL; when it arrives
-    /// the shadow root's sheets are collected again.
+    /// Hands the style engine the sheets that changed, before each style update: the document tree's (collected again in
+    /// tree order when a style element or a sheet changed through CSSOM, #1452), and those of every shadow tree whose sheets
+    /// changed (CSS Scoping 3): its style elements and linked sheets in tree order, then its adopted sheets. A linked sheet
+    /// of a shadow tree loads once per document and URL; when it arrives the shadow root's sheets are collected again.
     /// </summary>
-    internal void UpdateShadowStyleSheets(Document document)
+    internal void UpdateStyleSheets(Document document)
     {
         if (document.TakeDocumentStyleSheetsDirty() && document == Document)
         {
@@ -173,15 +174,17 @@ internal sealed partial class BrowsingContext : IDisposable
             if (element.IsHtml && element.LocalName == HtmlNames.Style && !IsPrintOnly(element))
             {
                 var text = element.TextContent ?? string.Empty;
-                if (element.CssSheet is { Version: > 0 } cssom && cssom.SourceText == text)
+                // Refused by the CSP: neither its text nor a CSSOM change of it applies.
+                var refused = Refused(CspOf(document).CheckInline(CspInline.Style, text, element.GetAttribute("nonce")), document);
+                if (!refused && element.CssSheet is { Version: > 0 } cssom && cssom.SourceText == text)
                 {
                     // Changed through CSSOM (#1452): its rules' text, without the imports of the original text.
-                    if (!cssom.Disabled && !Refused(CspOf(document).CheckInline(CspInline.Style, text, element.GetAttribute("nonce")), document))
+                    if (!cssom.Disabled)
                     {
                         sheets.Add(CssomSheet(cssom, baseUrl, document.Mode));
                     }
                 }
-                else if (!Refused(CspOf(document).CheckInline(CspInline.Style, text, element.GetAttribute("nonce")), document))
+                else if (!refused)
                 {
                     var sheet = ParseSheet(text, baseUrl, document.Mode);
                     if (sheet.Rules.OfType<ImportRule>().Any())
@@ -1512,7 +1515,7 @@ internal sealed partial class BrowsingContext : IDisposable
 
         // The computed styles name the background images; the first rendering update runs while the images load.
         var styleStart = Stopwatch.GetTimestamp();
-        UpdateShadowStyleSheets(document);
+        UpdateStyleSheets(document);
         _styleEngine.UpdateStyles(document, new StyleEnvironment(Viewport, _page.DeviceScale));
         _page.AddStyleTime(Stopwatch.GetElapsedTime(styleStart));
         _page.Autofocus(this, document);
@@ -2731,6 +2734,7 @@ internal sealed partial class BrowsingContext : IDisposable
     /// <summary>A linked (<paramref name="link"/>) or imported (null: no-cors) sheet with its imports before it; empty if it cannot be loaded.</summary>
     private async Task<List<StyleSheet>> LoadSheetAsync(Url url, Document document, Element? link, int depth, CancellationToken cancellationToken)
     {
+        var requested = url;
         var csp = CspOf(document);
         url = csp.Upgrade(url);
         if (Refused(csp.CheckFetch(CspFetch.Style, url, document.Origin, link?.GetAttribute("nonce")), document))
@@ -2755,12 +2759,15 @@ internal sealed partial class BrowsingContext : IDisposable
         }
 
         var text = DecodeText(resource.Body, resource.Charset);
-        if (link is not null)
+        if (link is not null && link.GetAttribute("href") is { } current && Url.TryParse(current, BaseUrl ?? document.Url, out var now)
+            && now!.Href == requested.Href)
         {
-            // The link's CSSOM sheet (#1452): a response that is opaque to the document (cross-origin without CORS, at any hop
-            // of its redirects) gives a sheet that is not origin-clean, its rules stay hidden. The response's tainting, not
-            // the crossorigin attribute now: a script may change the attribute while the request runs.
-            link.CssSheet = new CssStyleSheet(link, text, resource.Url.Href, originClean: resource.Tainting != ResponseTainting.Opaque);
+            // The link's CSSOM sheet (#1452), only while the link still names this URL (a later href may have answered first).
+            // A response that is opaque to the document (cross-origin without CORS, at any hop of its redirects) gives a
+            // sheet that is not origin-clean, its rules stay hidden: the response's tainting decides, not the crossorigin
+            // attribute, which a script may change while the request runs. Scripts see the request URL, not where it redirected.
+            link.CssSheet = new CssStyleSheet(link, text, requested.Href, originClean: resource.Tainting != ResponseTainting.Opaque,
+                baseHref: resource.Url.Href);
         }
 
         var sheet = ParseSheet(text, resource.Url, document.Mode);
@@ -2861,7 +2868,7 @@ internal sealed partial class BrowsingContext : IDisposable
                 if (!cssom.Disabled)
                 {
                     sheets.AddRange(own.Take(own.Count - 1));
-                    sheets.Add(CssomSheet(cssom, cssom.Href is { } href && Url.TryParse(href, null, out var url) ? url! : baseUrl, document.Mode));
+                    sheets.Add(CssomSheet(cssom, cssom.BaseHref is { } href && Url.TryParse(href, null, out var url) ? url! : baseUrl, document.Mode));
                 }
             }
             else

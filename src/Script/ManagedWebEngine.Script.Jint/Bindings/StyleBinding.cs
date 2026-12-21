@@ -22,7 +22,7 @@ internal sealed partial class DomBindings
     {
         var style = Interface("CSSStyleDeclaration", null);
         Accessor(style, "cssText", t => StyleDeclarationWrapper.Serialize(ThisStyle(t).Declarations()),
-            (t, value) => ThisStyle(t).Write(Host.ParseStyleDeclarations(NullToEmpty(value))));
+            (t, value) => ThisStyle(t).Write(ThisStyle(t).Parse(NullToEmpty(value))));
         Accessor(style, "length", t => ThisStyle(t).Length);
         Accessor(style, "parentRule", t => ThisStyle(t).ParentRule ?? JsValue.Null);
         Accessor(style, "cssFloat", t => ThisStyle(t).GetPropertyValue("float"),
@@ -132,6 +132,16 @@ internal sealed class StyleDeclarationWrapper(DomBindings bindings, ObjectInstan
     /// <summary>The rule of a rule's declarations (CSSOM <c>parentRule</c>); null for a style attribute's.</summary>
     public JsValue? ParentRule { get; init; }
 
+    /// <summary>
+    /// The declarations are descriptors (of @font-face and @page): read and written as written, not through the cascade's
+    /// parser, which does not know <c>src</c>, <c>unicode-range</c> or <c>font-display</c> and would drop them.
+    /// </summary>
+    public bool Descriptors { get; init; }
+
+    /// <summary>A declaration block's text as this declaration reads it: the cascade's parse, or the descriptors as written.</summary>
+    public IReadOnlyList<StyleDeclaration> Parse(string text) =>
+        text.Length == 0 ? [] : Descriptors ? ParseDescriptors(text) : Bindings.Host.ParseStyleDeclarations(text);
+
     public override int Length => Declarations().Count;
 
     public override JsValue? Item(int index)
@@ -146,7 +156,7 @@ internal sealed class StyleDeclarationWrapper(DomBindings bindings, ObjectInstan
         var text = read();
         if (!string.Equals(text, _parsedText, StringComparison.Ordinal))
         {
-            _parsed = text.Length == 0 ? [] : Bindings.Host.ParseStyleDeclarations(text);
+            _parsed = Parse(text);
             _parsedText = text;
         }
 
@@ -168,6 +178,12 @@ internal sealed class StyleDeclarationWrapper(DomBindings bindings, ObjectInstan
     public void SetProperty(string name, string value, string priority)
     {
         name = Normalize(name);
+        if (Descriptors)
+        {
+            SetDescriptor(name, value.Trim(), priority);
+            return;
+        }
+
         if (!name.StartsWith("--", StringComparison.Ordinal) && !Bindings.IsKnownProperty(name))
         {
             return;
@@ -193,6 +209,76 @@ internal sealed class StyleDeclarationWrapper(DomBindings bindings, ObjectInstan
         var declarations = Declarations().Where(declaration => declaration.Property != name).ToList();
         declarations.Add(parsed with { Important = priority.Length > 0 });
         Write(declarations);
+    }
+
+    // A descriptor: an empty value removes it, a priority is not allowed, any other value is kept as written.
+    private void SetDescriptor(string name, string value, string priority)
+    {
+        if (value.Length == 0)
+        {
+            RemoveProperty(name);
+            return;
+        }
+
+        if (priority.Length > 0 || name.Length == 0 || name.Contains(':', StringComparison.Ordinal) || value.Contains(';', StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var declarations = Declarations().Where(declaration => declaration.Property != name).ToList();
+        declarations.Add(new StyleDeclaration(name, value, false));
+        Write(declarations);
+    }
+
+    // "name: value" pairs split at the semicolons outside strings and parentheses; a later one of a name replaces the earlier.
+    private static List<StyleDeclaration> ParseDescriptors(string text)
+    {
+        var parts = new List<string>();
+        var depth = 0;
+        var quote = '\0';
+        var start = 0;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (quote != '\0')
+            {
+                quote = c == quote ? '\0' : quote;
+            }
+            else if (c is '"' or '\'')
+            {
+                quote = c;
+            }
+            else if (c == '(')
+            {
+                depth++;
+            }
+            else if (c == ')')
+            {
+                depth = Math.Max(0, depth - 1);
+            }
+            else if (c == ';' && depth == 0)
+            {
+                parts.Add(text[start..i]);
+                start = i + 1;
+            }
+        }
+
+        parts.Add(text[start..]);
+        var result = new List<StyleDeclaration>();
+        foreach (var part in parts)
+        {
+            var colon = part.IndexOf(':', StringComparison.Ordinal);
+            if (colon <= 0 || part[(colon + 1)..].Trim() is not { Length: > 0 } value)
+            {
+                continue;
+            }
+
+            var name = part[..colon].Trim().ToLowerInvariant();
+            result.RemoveAll(declaration => declaration.Property == name);
+            result.Add(new StyleDeclaration(name, value, false));
+        }
+
+        return result;
     }
 
     /// <summary>CSSOM removeProperty: the old value (empty if there was none).</summary>

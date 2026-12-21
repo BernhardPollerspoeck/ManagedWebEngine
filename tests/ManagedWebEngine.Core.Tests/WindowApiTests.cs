@@ -276,11 +276,12 @@ public sealed class WindowApiTests
     {
         await using var session = await Session.OpenAsync("""
             <link rel="stylesheet" href="/same.css"><link rel="stylesheet" href="https://other.test/x.css">
+            <link rel="stylesheet" href="/moved.css">
             <style id="s" title="main">#a{width:100px} @media screen { #a { height: 10px } }</style>
             <div id="a"></div>
             <script>
               const a = document.getElementById('a'), s = document.getElementById('s').sheet, rules = s.cssRules;
-              console.log('sheets', document.styleSheets.length, document.styleSheets[2] === s, s instanceof CSSStyleSheet,
+              console.log('sheets', document.styleSheets.length, document.styleSheets[3] === s, s instanceof CSSStyleSheet,
                 s.ownerNode.id, s.href, s.title, rules.length, rules === s.cssRules);
               console.log('rule', rules[0].type, rules[0] instanceof CSSStyleRule, rules[0].selectorText, rules[0].style.width,
                 rules[0].cssText, rules[0].parentStyleSheet === s);
@@ -315,11 +316,16 @@ public sealed class WindowApiTests
               // The attribute now does not make the sheet loaded without CORS readable: the response decides.
               links[1].setAttribute('crossorigin', '');
               try { links[1].sheet.cssRules; } catch (e) { console.log('cross late', e.name); }
+              // A redirect to another origin: the sheet's href is the requested URL, its target stays hidden.
+              try { links[2].sheet.cssRules; } catch (e) { console.log('moved', e.name, links[2].sheet.href); }
               try { links[1].sheet.insertRule('#a {}'); } catch (e) { console.log('cross insert', e.name); }
               const c = new CSSStyleSheet({ media: 'print' });
               c.replaceSync('a { color: red } @keyframes k { from { opacity: 0 } to { opacity: 1 } }');
               console.log('constructed', c.cssRules.length, c.cssRules[1] instanceof CSSKeyframesRule, c.cssRules[1].name,
                 c.cssRules[1].findRule('to').keyText, c.media.mediaText, c.ownerNode, c.href);
+              const frame = c.cssRules[1].cssRules[1];
+              frame.keyText = 'from';
+              console.log('keytext', frame.keyText, c.cssRules[1].findRule('from') === frame);
               try { c.insertRule('@import url(x.css);'); } catch (e) { console.log('constructed import', e.name); }
               try { s.replaceSync(''); } catch (e) { console.log('replace owned', e.name); }
               console.log('domain', document.domain);
@@ -332,7 +338,7 @@ public sealed class WindowApiTests
 
         var console = session.Console();
 
-        Assert.Contains("sheets 3 true true s null main 2 true", console);
+        Assert.Contains("sheets 4 true true s null main 2 true", console);
         Assert.Contains("rule 1 true #a 100px #a { width: 100px; } true", console);
         Assert.Contains("media true true screen screen #a true", console);
         Assert.Contains("insert 2 3 50px 50", console);
@@ -346,13 +352,15 @@ public sealed class WindowApiTests
         Assert.Contains("add -1 3 20px", console);
         Assert.Contains("group 2 30px", console);
         Assert.Contains("disabled auto", console);
-        Assert.Contains("inserted 4 rgb(0, 0, 255)", console);
-        Assert.Contains("removed 3 rgb(0, 0, 0) null", console);
+        Assert.Contains("inserted 5 rgb(0, 0, 255)", console);
+        Assert.Contains("removed 4 rgb(0, 0, 0) null", console);
         Assert.Contains("same https://window.test/same.css 2 #linked", console);
         Assert.Contains("cross SecurityError https://other.test/x.css", console);
         Assert.Contains("cross late SecurityError", console);
+        Assert.Contains("moved SecurityError https://window.test/moved.css", console);
         Assert.Contains("cross insert SecurityError", console);
         Assert.Contains("constructed 2 true k 100% print null null", console);
+        Assert.Contains("keytext 0% true", console);
         Assert.Contains("constructed import SyntaxError", console);
         Assert.Contains("replace owned NotAllowedError", console);
         Assert.Contains("domain window.test", console);
@@ -375,6 +383,8 @@ public sealed class WindowApiTests
               const s = document.getElementById('s').sheet, r = s.cssRules;
               console.log('import', r[0] instanceof CSSImportRule, r[0].href, r[0].media.mediaText, r[0].layerName, r[0].styleSheet);
               console.log('font', r[1] instanceof CSSFontFaceRule, r[1].type, r[1].cssText);
+              r[1].style.setProperty('font-weight', 'bold');
+              console.log('descriptors', r[1].style.getPropertyValue('src'), r[1].style.length, r[1].cssText);
               console.log('supports', r[2] instanceof CSSSupportsRule, r[2] instanceof CSSConditionRule, r[2].conditionText, r[2].type);
               console.log('layer', r[3] instanceof CSSLayerBlockRule, r[3].name, r[4] instanceof CSSLayerStatementRule, r[4].nameList.join());
               console.log('container', r[5] instanceof CSSContainerRule, r[5].containerName, r[5].containerQuery, r[5].conditionText);
@@ -404,6 +414,7 @@ public sealed class WindowApiTests
 
         Assert.Contains("import true imp.css screen base null", console);
         Assert.Contains("font true 5 @font-face { font-family: X; src: url(x.woff2) }", console);
+        Assert.Contains("descriptors url(x.woff2) 3 @font-face { font-family: X; src: url(x.woff2); font-weight: bold; }", console);
         Assert.Contains("supports true true (display: grid) 12", console);
         Assert.Contains("layer true base true one,two", console);
         Assert.Contains("container true card (width > 10px) card (width > 10px)", console);
@@ -1171,8 +1182,10 @@ public sealed class WindowApiTests
         }
     }
 
-    /// <summary>Serves the one page for every URL of https://window.test/.</summary>
-    // The page for every URL, except a style sheet for every URL ending in .css (the CSSOM tests' linked and imported sheets).
+    /// <summary>
+    /// Serves the one page for every URL, except a style sheet for every URL ending in .css (the CSSOM tests' linked and
+    /// imported sheets), and a redirect for /moved.css to the other origin's /target.css (the CSSOM tests' href).
+    /// </summary>
     private sealed class OnePage(string html) : IHttpTransport
     {
         public const string LinkedSheet = "#linked { color: rgb(1, 2, 3) } @media print { #linked { color: red } }";
@@ -1180,13 +1193,19 @@ public sealed class WindowApiTests
         public Task<HttpResponse> SendAsync(HttpRequest request, CancellationToken cancellationToken)
         {
             var css = request.Url.Href.Split('?')[0].EndsWith(".css", StringComparison.Ordinal);
+            var moved = request.Url.Href == "https://window.test/moved.css";
             var headers = new HeaderList();
             headers.Add("Content-Type", css ? "text/css; charset=utf-8" : "text/html; charset=utf-8");
+            if (moved)
+            {
+                headers.Add("Location", "https://other.test/target.css");
+            }
+
             return Task.FromResult(new HttpResponse
             {
                 Url = request.Url,
-                Status = 200,
-                StatusText = "OK",
+                Status = moved ? 302 : 200,
+                StatusText = moved ? "Found" : "OK",
                 Headers = headers,
                 Protocol = HttpProtocol.Http11,
                 Body = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(css ? LinkedSheet : html)),

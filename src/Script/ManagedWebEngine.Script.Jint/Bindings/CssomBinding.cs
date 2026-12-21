@@ -348,6 +348,7 @@ internal sealed partial class DomBindings
         return wrapper.Style ??= new StyleDeclarationWrapper(this, _prototypes["CSSStyleDeclaration"], () => rule.Declarations, rule.SetDeclarations)
         {
             ParentRule = wrapper,
+            Descriptors = rule.Kind is CssRuleKind.FontFace or CssRuleKind.Page,
         };
     }
 

@@ -19,14 +19,18 @@ public sealed class CssStyleSheet
         IsConstructed = true;
     }
 
-    /// <summary>The sheet of a style or link element, with the rules of <paramref name="text"/>.</summary>
-    public CssStyleSheet(Element ownerNode, string text, string? href, bool originClean)
+    /// <summary>
+    /// The sheet of a style or link element, with the rules of <paramref name="text"/>; <paramref name="baseHref"/> is the URL
+    /// its relative URLs resolve against (a linked sheet's response URL), <paramref name="href"/> the URL scripts see.
+    /// </summary>
+    public CssStyleSheet(Element ownerNode, string text, string? href, bool originClean, string? baseHref = null)
     {
         ArgumentNullException.ThrowIfNull(ownerNode);
         ArgumentNullException.ThrowIfNull(text);
         OwnerNode = ownerNode;
         SourceText = text;
         Href = href;
+        BaseHref = baseHref ?? href;
         OriginClean = originClean;
         _rules.AddRange(CssRuleModel.ParseList(text, this, null, allowImports: true));
     }
@@ -37,8 +41,14 @@ public sealed class CssStyleSheet
     /// <summary>The element's text the sheet was made from (a style element's sheet is made again when its text changes).</summary>
     public string? SourceText { get; }
 
-    /// <summary>The sheet's URL: a linked sheet's (after redirects); null for a style element's and a constructed sheet.</summary>
+    /// <summary>
+    /// The sheet's URL as scripts see it: a linked sheet's request URL, before any redirect (a redirect's target of a
+    /// cross-origin response stays hidden, as in Chrome); null for a style element's and a constructed sheet.
+    /// </summary>
     public string? Href { get; }
+
+    /// <summary>The URL the sheet's relative URLs resolve against: a linked sheet's response URL, after redirects.</summary>
+    public string? BaseHref { get; }
 
     /// <summary>CSSOM's origin-clean flag: false for a cross-origin sheet loaded without CORS, whose rules scripts may not read.</summary>
     public bool OriginClean { get; } = true;
@@ -195,13 +205,16 @@ public sealed class CssRuleModel
     /// <summary>The at-keyword lower case (<c>media</c>, <c>-webkit-keyframes</c>); empty for a style rule and a keyframe.</summary>
     public string AtName { get; private set; } = string.Empty;
 
-    /// <summary>The prelude: a style rule's selector, a keyframe's key text, an at-rule's text after its keyword.</summary>
+    /// <summary>
+    /// The prelude: a style rule's selector, a keyframe's key text (from and to written as 0% and 100%), an at-rule's text
+    /// after its keyword.
+    /// </summary>
     public string Prelude
     {
         get => _prelude;
         set
         {
-            _prelude = Collapse(value);
+            _prelude = Kind == CssRuleKind.Keyframe ? KeyText(value) : Collapse(value);
             ParentStyleSheet.Changed();
         }
     }
@@ -412,7 +425,6 @@ public sealed class CssRuleModel
         body is null || prelude.Length == 0 || prelude.StartsWith('@')
             ? null
             : new CssRuleModel(CssRuleKind.Keyframe, sheet, parent) { _prelude = KeyText(prelude), _body = body.Trim() };
-
 
     private static CssRuleModel? Make(string prelude, string? body, CssStyleSheet sheet, CssRuleModel? parent)
     {
