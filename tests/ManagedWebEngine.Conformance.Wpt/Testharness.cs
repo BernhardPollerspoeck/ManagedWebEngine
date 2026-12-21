@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using ManagedWebEngine.Conformance.Gate;
 
 namespace ManagedWebEngine.Conformance.Wpt;
 
@@ -16,8 +17,9 @@ internal static partial class Testharness
     private static readonly string[] TestExtensions = [".html", ".htm", ".xht", ".xhtml"];
 
     public static async Task<int> RunAsync(string wptFolder, string resultsFolder, string baselineFile, IReadOnlyList<string> directories,
-        int width, int height, TimeSpan pageTimeout, TimeSpan? budget = null)
+        int width, int height, TimeSpan pageTimeout, TimeSpan? budget = null, GateOptions? gateOptions = null)
     {
+        gateOptions ??= GateOptions.None;
         wptFolder = Path.GetFullPath(wptFolder);
         Directory.CreateDirectory(resultsFolder);
         using var server = new StaticFileServer(wptFolder);
@@ -33,6 +35,7 @@ internal static partial class Testharness
             .SelectMany(test => Variants(test.Html) is { Count: > 0 } variants ? variants.Select(variant => test.Page + variant) : [test.Page])
             .Where(test => directories.Count == 0 || directories.Any(directory => test.StartsWith(directory, StringComparison.Ordinal)))
             .Concat(ScriptTestPages(wptFolder, directories))
+            .Where(gateOptions.Runs)
             .Order(StringComparer.Ordinal)
             .ToList();
 
@@ -79,9 +82,16 @@ internal static partial class Testharness
         var results = new StringBuilder("test\tharness\tpassed\ttotal\tnote\n");
         var perDirectory = new SortedDictionary<string, (int Pages, int Passed, int Total)>(StringComparer.Ordinal);
         int passed = 0, total = 0, timedOut = 0, errors = 0;
+        var resultPerSubtest = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var test in tests)
         {
             var result = outcomes[test];
+            foreach (var (id, subtestResult) in PerSubtest(test, result))
+            {
+                // Two subtests of one name: the first that did not pass decides.
+                resultPerSubtest[id] = resultPerSubtest.TryGetValue(id, out var earlier) && earlier != BaselineGate.Pass ? earlier : subtestResult;
+            }
+
             var note = result.Message ?? string.Join("; ", result.Subtests
                 .Where(subtest => subtest.Status != SubtestStatus.Pass)
                 .Take(3)
@@ -103,6 +113,7 @@ internal static partial class Testharness
         var change = baseline switch
         {
             _ when !notReached.IsEmpty => WptBudget.NotComparedNote(notReached.Count),
+            _ when gateOptions.Only is not null => "not compared with a baseline (only the pages of the --only list ran)",
             null when baselineFile == "-" => "not compared with a baseline (only some directories ran)",
             null => "no baseline",
             var value when passed == value => $"no change against the baseline ({value} passed)",
@@ -133,12 +144,33 @@ internal static partial class Testharness
             .Append("Failing conformance tests do not fail the run. Per page: `wpt-testharness/results.tsv`, per directory: `wpt-testharness/per-dir.md`.\n")
             .Append(budget is { } given ? WptBudget.NotReachedSection(notReached.ToList(), given) : string.Empty);
 
+        var (gateSection, exitCode) = BaselineGate.Finish(gateOptions, baselineFile, resultsFolder, resultPerSubtest,
+            id => directories.Count == 0 || directories.Any(directory => TestId.Unit(id).StartsWith(directory, StringComparison.Ordinal)),
+            complete: WholeScope(baselineFile, directories) && gateOptions.Only is null && notReached.IsEmpty, passed, total);
+        section.Append(gateSection.Length == 0 ? string.Empty : "\n" + gateSection);
         File.WriteAllText(Path.Combine(resultsFolder, "results.tsv"), results.ToString());
         File.WriteAllText(Path.Combine(resultsFolder, "per-dir.md"), table.ToString());
         File.WriteAllText(Path.Combine(resultsFolder, "report-section.md"), section.ToString());
         Console.WriteLine($"WPT testharness: {passed} of {total} subtests passed, {tests.Count} pages, {timedOut} timed out, {errors} harness errors, {notReached.Count} not reached within the budget, {seconds} s");
-        return 0;
+        return exitCode;
     }
+
+    /// <summary>
+    /// Whether the directories are the whole scope of the baseline, so that <c>--update-baseline</c> may write it:
+    /// <c>baseline-testharness.txt</c> counts exactly the <c>dom/events/</c> pages, every other baseline the whole suite.
+    /// </summary>
+    internal static bool WholeScope(string baselineFile, IReadOnlyList<string> directories) =>
+        Path.GetFileName(baselineFile) == "baseline-testharness.txt" ? directories is ["dom/events/"] : directories.Count == 0;
+
+    /// <summary>
+    /// The gate's ids of a page's subtests (#1499): the page, a tab and the subtest's name, with "pass" or the subtest's
+    /// status; a page whose harness failed before it reported a subtest is the page alone with its harness status.
+    /// </summary>
+    internal static IEnumerable<(string Id, string Result)> PerSubtest(string page, TestharnessResult result) =>
+        result.Subtests.Count == 0
+            ? [(page, result.Status.ToString().ToLowerInvariant())]
+            : result.Subtests.Select(subtest => (TestId.Of(page, subtest.Name),
+                subtest.Status == SubtestStatus.Pass ? BaselineGate.Pass : subtest.Status.ToString().ToLowerInvariant()));
 
     /// <summary>
     /// The window test pages of the vendored .any.js and .window.js tests (<c>name.any.html</c>, <c>name.window.html</c>, one

@@ -185,6 +185,27 @@ public sealed class RunTests : IDisposable
     }
 
     [Fact]
+    public async Task Out_of_process_the_sandboxed_renderer_renders_the_page_with_its_evidence()
+    {
+        // #1463: the engine in its renderer and network processes, the renderer under the seccomp filter (and on Linux Landlock
+        // and the namespaces where the system allows them), as in the hosts.
+        await using var server = Pages();
+        var sites = new[] { new Site("first", server.Url("/first.html")) };
+
+        var results = await RealSiteRun.RunAsync(sites, _folder, Loading with { OutOfProcess = true });
+
+        var first = results[0].Engine;
+        Assert.Equal(PageStatus.Loaded, first.Status);
+        Assert.Equal(200, first.HttpStatus);
+        Assert.Contains("first page error", first.ConsoleErrors);
+        Assert.Contains(first.ScriptErrors, error => error.Contains("undefinedFunction", StringComparison.Ordinal));
+        Assert.Equal("First", first.Evidence?.Title);
+        Assert.StartsWith("First page", first.Evidence?.Text, StringComparison.Ordinal);
+        Assert.True(new FileInfo(Path.Combine(_folder, "first", "engine-full.png")).Length
+            > new FileInfo(Path.Combine(_folder, "first", "engine.png")).Length);
+    }
+
+    [Fact]
     public async Task With_a_cache_folder_a_second_run_sends_fewer_requests_to_the_network()
     {
         // #1431: the engine keeps its HTTP cache on disk across runs, as the demo window does; the style sheet and the script
