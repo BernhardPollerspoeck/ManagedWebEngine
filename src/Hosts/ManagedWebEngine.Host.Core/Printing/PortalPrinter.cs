@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Win32.SafeHandles;
 using Tmds.DBus.Protocol;
 
@@ -5,9 +6,11 @@ namespace ManagedWebEngine.Host.Printing;
 
 /// <summary>
 /// The Linux print dialog (#1304): xdg-desktop-portal's Print interface over the session bus (Tmds.DBus.Protocol, MIT).
-/// PreparePrint shows the dialog and returns the page setup and settings; the page setup's paper and orientation feed the
-/// print layout of the PDF, which goes to Print as a file descriptor with the dialog's token. Pages and copies stay in the
-/// token's settings: the print system applies them to the PDF, so the PDF holds every page.
+/// PreparePrint shows the dialog, preset with the preview's paper, orientation, margins and pages (#1484), and returns the
+/// page setup and settings; their paper and orientation (the person's choice) feed the print layout of the PDF, with the
+/// preview's margins, scale, backgrounds and headers and footers. The PDF goes to Print as a file descriptor with the
+/// dialog's token. Pages, copies, duplex and colour stay in the token's settings: the print system applies them to the PDF,
+/// so the PDF holds every page.
 /// </summary>
 internal static class PortalPrinter
 {
@@ -42,10 +45,12 @@ internal static class PortalPrinter
 
         var parent = ParentWindow(options.OwnerWindow);
         var title = options.Title.Length > 0 ? options.Title : "Page";
+        var settings = SettingsOf(options);
+        var pageSetup = PageSetupOf(options);
         (uint Code, Dictionary<string, VariantValue> Results) prepared;
         try
         {
-            prepared = await CallAsync(connection, handleToken => PreparePrintCall(parent, title, handleToken));
+            prepared = await CallAsync(connection, handleToken => PreparePrintCall(parent, title, settings, pageSetup, handleToken));
         }
         catch (DBusErrorReplyException exception) when (Missing.Contains(exception.ErrorName))
         {
@@ -58,7 +63,7 @@ internal static class PortalPrinter
         }
 
         var layout = LayoutOf(prepared.Results.TryGetValue("page-setup", out var setup) ? setup.GetDictionary<string, VariantValue>() : [],
-            options.PrintBackground, options.HeadersAndFooters);
+            prepared.Results.TryGetValue("settings", out var chosen) ? chosen.GetDictionary<string, VariantValue>() : [], options);
         var token = prepared.Results.TryGetValue("token", out var value) ? value.GetUInt32() : 0;
         var path = Path.Combine(Path.GetTempPath(), $"mwe-print-{Guid.NewGuid():N}.pdf");
         try
@@ -82,29 +87,109 @@ internal static class PortalPrinter
     internal static string ParentWindow(nint window) => window != 0 ? $"x11:{window:x}" : string.Empty;
 
     /// <summary>
-    /// The print layout of the portal's page setup (GtkPageSetup as a{sv}): Width and Height of the paper in mm and its
-    /// Orientation; margins and scale stay as for "print to PDF" (the page's @page rules, else 1 cm), so the printout is the PDF.
+    /// The print layout of the portal's answer: the paper (Width and Height in mm) and Orientation of the page setup
+    /// (GtkPageSetup as a{sv}), else paper-width, paper-height and orientation of the settings (GtkPrintSettings), else the
+    /// preview's; margins, scale, backgrounds and headers and footers are the preview's. The page ranges stay empty: the
+    /// print system applies the settings' pages to the PDF.
     /// </summary>
-    internal static PdfPrintOptions LayoutOf(IReadOnlyDictionary<string, VariantValue> pageSetup, bool printBackground, bool headersAndFooters)
+    internal static PdfPrintOptions LayoutOf(IReadOnlyDictionary<string, VariantValue> pageSetup, IReadOnlyDictionary<string, VariantValue> settings,
+        SystemPrintOptions options)
     {
-        var layout = new PdfPrintOptions { PrintBackground = printBackground, HeadersAndFooters = headersAndFooters };
-        if (pageSetup.TryGetValue("Width", out var width) && pageSetup.TryGetValue("Height", out var height)
-            && width.GetDouble() is > 0 and var w && height.GetDouble() is > 0 and var h)
+        var layout = new PdfPrintOptions
+        {
+            PaperSize = options.PaperSize,
+            Orientation = options.Orientation,
+            Margins = options.Margins,
+            Scale = options.Scale,
+            PrintBackground = options.PrintBackground,
+            HeadersAndFooters = options.HeadersAndFooters,
+        };
+        var paper = pageSetup.TryGetValue("Width", out var width) && pageSetup.TryGetValue("Height", out var height)
+            ? (width.GetDouble(), height.GetDouble())
+            : (Millimetres(settings, "paper-width"), Millimetres(settings, "paper-height"));
+        if (paper is ( > 0 and var w, > 0 and var h))
         {
             layout = layout with { PaperSize = new PdfPaperSize(Math.Min(w, h), Math.Max(w, h)) };
         }
 
-        var orientation = pageSetup.TryGetValue("Orientation", out var text) ? text.GetString() : string.Empty;
-        return layout with { Orientation = orientation.Contains("landscape", StringComparison.Ordinal) ? PdfOrientation.Landscape : PdfOrientation.Portrait };
+        var orientation = pageSetup.TryGetValue("Orientation", out var text) ? text.GetString()
+            : settings.TryGetValue("orientation", out var setting) ? setting.GetString() : null;
+        return orientation is null
+            ? layout
+            : layout with { Orientation = orientation.Contains("landscape", StringComparison.Ordinal) ? PdfOrientation.Landscape : PdfOrientation.Portrait };
     }
 
+    /// <summary>
+    /// The settings PreparePrint opens with (GtkPrintSettings, all strings): orientation, paper-format (its PWG name) with
+    /// paper-width and paper-height in mm, and print-pages with page-ranges, which the portal counts from 0 ("0-2,4").
+    /// The scale stays out: it is in the PDF already.
+    /// </summary>
+    internal static Dictionary<string, VariantValue> SettingsOf(SystemPrintOptions options)
+    {
+        var ranges = PrintRanges.Parse(options.PageRanges);
+        var settings = new Dictionary<string, VariantValue>
+        {
+            ["orientation"] = VariantValue.String(OrientationName(options.Orientation)),
+            ["paper-format"] = VariantValue.String(PaperName(options.PaperSize)),
+            ["paper-width"] = VariantValue.String(Number(options.PaperSize.WidthMm)),
+            ["paper-height"] = VariantValue.String(Number(options.PaperSize.HeightMm)),
+            ["print-pages"] = VariantValue.String(ranges.Count == 0 ? "all" : "ranges"),
+        };
+        if (ranges.Count > 0)
+        {
+            settings["page-ranges"] = VariantValue.String(string.Join(",", ranges.Select(range => range.From == range.To
+                ? Number(range.From - 1)
+                : $"{Number(range.From - 1)}-{Number(range.To - 1)}")));
+        }
+
+        return settings;
+    }
+
+    /// <summary>
+    /// The page setup PreparePrint opens with (GtkPageSetup): the paper's PWG Name, DisplayName, Width and Height in mm, the
+    /// Orientation and, when the preview sets them, its margins in mm.
+    /// </summary>
+    internal static Dictionary<string, VariantValue> PageSetupOf(SystemPrintOptions options)
+    {
+        var name = PaperName(options.PaperSize);
+        var setup = new Dictionary<string, VariantValue>
+        {
+            ["Name"] = VariantValue.String(name),
+            ["DisplayName"] = VariantValue.String(options.PaperSize == PdfPaperSize.A4 ? "A4" : options.PaperSize == PdfPaperSize.Letter ? "US Letter" : name),
+            ["Width"] = VariantValue.Double(options.PaperSize.WidthMm),
+            ["Height"] = VariantValue.Double(options.PaperSize.HeightMm),
+            ["Orientation"] = VariantValue.String(OrientationName(options.Orientation)),
+        };
+        if (options.Margins is { } margins)
+        {
+            setup["MarginTop"] = VariantValue.Double(margins.TopMm);
+            setup["MarginRight"] = VariantValue.Double(margins.RightMm);
+            setup["MarginBottom"] = VariantValue.Double(margins.BottomMm);
+            setup["MarginLeft"] = VariantValue.Double(margins.LeftMm);
+        }
+
+        return setup;
+    }
+
+    private static string OrientationName(PdfOrientation orientation) => orientation == PdfOrientation.Landscape ? "landscape" : "portrait";
+
+    // The PWG 5101.1 name of the paper: iso_a4, na_letter, else a self-describing custom size (class_name_dimensions).
+    private static string PaperName(PdfPaperSize paper) =>
+        paper == PdfPaperSize.A4 ? "iso_a4" : paper == PdfPaperSize.Letter ? "na_letter" : $"custom_mwe_{Number(paper.WidthMm)}x{Number(paper.HeightMm)}mm";
+
+    private static string Number(double value) => value.ToString(CultureInfo.InvariantCulture);
+
+    private static double Millimetres(IReadOnlyDictionary<string, VariantValue> settings, string key) =>
+        settings.TryGetValue(key, out var value) && double.TryParse(value.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var mm) ? mm : 0;
+
     /// <summary>PreparePrint(s parent_window, s title, a{sv} settings, a{sv} page_setup, a{sv} options): the dialog.</summary>
-    internal static PortalCall PreparePrintCall(string parent, string title, string handleToken) =>
+    internal static PortalCall PreparePrintCall(string parent, string title, Dictionary<string, VariantValue> settings,
+        Dictionary<string, VariantValue> pageSetup, string handleToken) =>
         new("PreparePrint", "ssa{sv}a{sv}a{sv}", parent, title, null, new Dictionary<string, VariantValue>
         {
             ["handle_token"] = VariantValue.String(handleToken),
             ["modal"] = VariantValue.Bool(true),
-        });
+        }, settings, pageSetup);
 
     /// <summary>Print(s parent_window, s title, h fd, a{sv} options): the PDF with the token of PreparePrint.</summary>
     internal static PortalCall PrintCall(string parent, string title, SafeFileHandle pdf, uint token, string handleToken) =>
@@ -113,11 +198,11 @@ internal static class PortalPrinter
             ["handle_token"] = VariantValue.String(handleToken),
             ["modal"] = VariantValue.Bool(true),
             ["token"] = VariantValue.UInt32(token),
-        });
+        }, null, null);
 
-    /// <summary>A method call on the Print portal: PreparePrint (empty settings and page setup) or Print (the PDF's descriptor).</summary>
+    /// <summary>A method call on the Print portal: PreparePrint (the preset settings and page setup) or Print (the PDF's descriptor).</summary>
     internal sealed record PortalCall(string Member, string Signature, string Parent, string Title, SafeFileHandle? Pdf,
-        Dictionary<string, VariantValue> Options)
+        Dictionary<string, VariantValue> Options, Dictionary<string, VariantValue>? Settings, Dictionary<string, VariantValue>? PageSetup)
     {
         public void Write(ref MessageWriter writer)
         {
@@ -126,8 +211,8 @@ internal static class PortalPrinter
             writer.WriteString(Title);
             if (Pdf is null)
             {
-                writer.WriteDictionary(new Dictionary<string, VariantValue>());
-                writer.WriteDictionary(new Dictionary<string, VariantValue>());
+                writer.WriteDictionary(Settings ?? []);
+                writer.WriteDictionary(PageSetup ?? []);
             }
             else
             {
