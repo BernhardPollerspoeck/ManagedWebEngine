@@ -44,6 +44,17 @@ public sealed class WebViewLinkClickedEventArgs(string url) : EventArgs
 }
 
 /// <summary>
+/// The page in mail mode blocked remote content of its current document (#1457): <see cref="Count"/> loads so far, from
+/// <see cref="Origins"/> (sorted, each once). It comes again while the number grows; a new document starts at zero.
+/// </summary>
+public sealed class WebViewRemoteContentBlockedEventArgs(int count, IReadOnlyList<string> origins) : EventArgs
+{
+    public int Count { get; } = count;
+
+    public IReadOnlyList<string> Origins { get; } = origins;
+}
+
+/// <summary>
 /// "Continue anyway" was clicked on the engine's warning page for <see cref="Url"/>, which the URL check flagged with
 /// <see cref="Threat"/>. Unless a handler sets <see cref="Handled"/>, the view lets the person go on (sends
 /// <see cref="ContinueToUnsafeUrl"/>); a handler that sets it decides itself (e.g. asks first, or never allows phishing).

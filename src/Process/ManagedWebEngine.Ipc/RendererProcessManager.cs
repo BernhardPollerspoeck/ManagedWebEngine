@@ -133,6 +133,14 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 case SetProxy proxy:
                     page.Create = page.Create with { Proxy = proxy.Proxy };
                     break;
+                case SetContentPolicy policy:
+                    page.Create = page.Create with { Content = policy.Policy };
+                    UpdateFrameContent(page);
+                    break;
+                case AllowRemoteContent:
+                    page.RemoteContentAllowed = true;
+                    UpdateFrameContent(page);
+                    break;
                 case SetInitScripts scripts:
                     page.InitScripts = scripts;
                     break;
@@ -145,6 +153,8 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                     break;
                 case Navigate navigate:
                     page.Url = navigate.Url;
+                    // The host's navigation ends its release of remote content (#1457).
+                    page.RemoteContentAllowed = false;
                     break;
                 case SetInspectorEnabled inspector:
                     page.InspectorEnabled = inspector.Enabled;
@@ -334,7 +344,9 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
             .. page.Masks is { } masks ? [masks] : Array.Empty<HostMessage>(),
             .. page.MaskTest ? [new SetUserAgentMaskTest(id, true)] : Array.Empty<HostMessage>(),
         ];
-        foreach (var message in (HostMessage[])[page.Create, .. restore, .. first])
+        // The release of remote content (#1457) comes after a first navigation, which would end it.
+        HostMessage[] allow = page.RemoteContentAllowed ? [new AllowRemoteContent(id)] : [];
+        foreach (var message in (HostMessage[])[page.Create, .. restore, .. first, .. allow])
         {
             // A remote frame's page gets its inherited Permissions Policy with every navigation (#1425), also after a restart.
             if (message is Navigate navigate && page.FramePolicy is { } framePolicy)
@@ -518,8 +530,11 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 top = owner;
             }
 
-            var child = new PageState(new CreatePage(id, width, height, page.Create.DeviceScale, page.Create.Proxy, TopLevelUrl: top.Url))
+            var child = new PageState(new CreatePage(id, width, height, page.Create.DeviceScale, page.Create.Proxy, TopLevelUrl: top.Url,
+                Content: page.Create.Content))
             {
+                // A frame page follows its page's content policy and release of remote content (#1457).
+                RemoteContentAllowed = page.RemoteContentAllowed,
                 Owner = page,
                 OwnerFrame = changed.Frame,
                 Url = changed.Url,
@@ -544,9 +559,41 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         {
             framePage.Url = framePage.FrameUrl = changed.Url;
             Send(framePage, new Navigate(framePage.Create.Page, default, changed.Url) { FramePolicy = framePage.FramePolicy });
+            if (framePage.RemoteContentAllowed)
+            {
+                Send(framePage, new AllowRemoteContent(framePage.Create.Page));
+            }
         }
 
         Compose(page);
+    }
+
+    // Called under _lock: the frame pages of a page follow its content policy and its release of remote content (#1457); so do theirs.
+    private void UpdateFrameContent(PageState page)
+    {
+        foreach (var frame in page.Frames.Values)
+        {
+            var child = frame.Child;
+            if (child.Create.Content != page.Create.Content)
+            {
+                child.Create = child.Create with { Content = page.Create.Content };
+                if (!child.Crashed)
+                {
+                    Send(child, new SetContentPolicy(child.Create.Page, page.Create.Content));
+                }
+            }
+
+            if (page.RemoteContentAllowed && !child.RemoteContentAllowed)
+            {
+                child.RemoteContentAllowed = true;
+                if (!child.Crashed)
+                {
+                    Send(child, new AllowRemoteContent(child.Create.Page));
+                }
+            }
+
+            UpdateFrameContent(child);
+        }
     }
 
     // Called under _lock: the frame pages of a masked page (the test page, or one whose site is on the mask list) are masked
@@ -636,6 +683,10 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         {
             case LoadStateChanged { State: LoadState.Complete } or NavigationFailed:
                 Send(owner, new RemoteFrameStateChanged(owner.Create.Page, framePage.OwnerFrame, RemoteFrameState.Loaded));
+                break;
+            case LinkClicked or FormSubmitted or NavigationRequested when TopOf(framePage).Create.Content == ContentPolicy.Mail:
+                // Mail mode (#1457): a link, form or refresh of a frame is the host's, as the top-level page's.
+                _toHost.Writer.TryWrite(message with { Page = TopOf(framePage).Create.Page });
                 break;
             case LinkClicked link:
                 framePage.Url = framePage.FrameUrl = link.Url;
@@ -965,6 +1016,9 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
 
         /// <summary>The host's mask list for the page (<see cref="SetUserAgentMasks"/>, #1274).</summary>
         public SetUserAgentMasks? Masks { get; set; }
+
+        /// <summary>The host released the page's remote content (<see cref="AllowRemoteContent"/>, #1457) since its last navigation.</summary>
+        public bool RemoteContentAllowed { get; set; }
 
         /// <summary>The page is masked for all its requests: the host's test page, or a frame page of a masked page.</summary>
         public bool MaskTest { get; set; }
