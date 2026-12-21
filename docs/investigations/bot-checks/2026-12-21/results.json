@@ -5,7 +5,7 @@
   "siteTimeoutSeconds": 30,
   "settleSeconds": 8,
   "firefoxMask": false,
-  "durationSeconds": 23.3,
+  "durationSeconds": 23.6,
   "chromium": {
     "version": "156.0.8078.4",
     "notAvailable": null
@@ -15,15 +15,17 @@
       "name": "cloudflare-challenge",
       "url": "https://www.scrapingcourse.com/cloudflare-challenge",
       "notReachable": false,
-      "similarity": 0.94825,
+      "similarity": 0.90725,
       "managedWebEngine": {
         "status": "loaded",
         "reason": null,
-        "loadSeconds": 3.683,
+        "loadSeconds": 4.332,
         "httpStatus": 403,
-        "consoleErrors": [],
+        "consoleErrors": [
+          "The worker blob:https://www.scrapingcourse.com/f00df132-e761-4faa-a723-8acefa2a176d failed: The script execution was canceled."
+        ],
         "scriptErrors": [
-          "Uncaught TypeError: Cannot convert a BigInt value to a number"
+          "Uncaught TypeError:"
         ],
         "failedRequests": [
           {
@@ -37,20 +39,22 @@
         "evidence": {
           "finalUrl": "https://www.scrapingcourse.com/cloudflare-challenge",
           "title": "Just a moment...",
-          "text": "\u003Cdiv class=\u0022h2\u0022\u003E\u003Cspan id=\u0022challenge-error-text\u0022\u003EEnable JavaScript and cookies to continue\u003C/span\u003E\u003C/div\u003E",
+          "text": "www.scrapingcourse.com Performing security verification This website uses a security service to protect against malicious bots. This page is displayed while the website verifies you are not a bot. \u003Cdiv class=\u0022h2\u0022\u003E\u003Cspan id=\u0022challenge-error-text\u0022\u003EEnable JavaScript and cookies to continue\u003C/span\u003E\u003C/div\u003E ",
           "iframes": 0,
           "documents": 1,
-          "scriptMs": 1219,
-          "taskMs": 3186.3,
-          "longTasks": 3,
-          "longTaskMs": 3129,
+          "scriptMs": 4102.8,
+          "taskMs": 6375.2,
+          "longTasks": 6,
+          "longTaskMs": 6332.5,
           "longestTasks": [
-            "1870.0 ms Other https://www.scrapingcourse.com/cloudflare-challenge",
-            "1202.0 ms Script https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d4a8075bd5e50b",
-            "57.0 ms Other"
+            "2529.5 ms Script https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d611509b977c0d",
+            "2039.5 ms Other https://www.scrapingcourse.com/cloudflare-challenge",
+            "1426.3 ms Script https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d611509b977c0d",
+            "127.9 ms StyleLayout",
+            "126.5 ms Script https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d611509b977c0d"
           ]
         },
-        "errorCount": 1,
+        "errorCount": 2,
         "networkRequests": null,
         "cacheHits": null
       },
@@ -58,7 +62,7 @@
       "chromium": {
         "status": "loaded",
         "reason": null,
-        "loadSeconds": 0.8097253,
+        "loadSeconds": 0.7176088,
         "httpStatus": 403,
         "consoleErrors": [
           "Failed to load resource: the server responded with a status of 403 ()",
@@ -74,12 +78,12 @@
             "reason": "HTTP 403"
           },
           {
-            "url": "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/pat/a6d4a8568807d9e9/1797832733975/35b799d817eaad3d1331b06c77a475ca6e5c11aa176ad7e0595b97c402ed29db/CjiL7_yiHq6h0ogcRCBVwnRmPjeSzfg_qOOlDgxLsB6fu31P8ymjzZbMhWbB9KN7oLHN-Gms46d_tGcsv5gdn3nJZFPswruljr6JKNZkYalc9UQ0p3SjkvE-ktheekI_ExzGUB8SHRhXLWq9bC07TDy0-a8GEh8z8aApaZUUlQI1ick9bTEpDcxZBqIjqTGAqWxQpeSkJSdyFsrqxXJzCt-SPm2eyK2z2w6n286b7oelpCS3LOMSZKqrxdV92LNbe6uQ4T1HJCaLK-JSXZoWRjmdixP1_6yGpKTTjudVLddbT_Wlem8_LpnpWTsz42Mn4pxheeDeblVBdb0FXBPFcf05GirTdg62I0L0FPl9G6xYI7TIrig2sSOM8GfMjXW62ZrhjPjPTNOgfXeFynfw3S_9o_zb4zMC8AGvUvr71uOAJWyqqfRAQfC1UTRMGULCxmGN_YUHHtgaZkoawq49DXXuMX37NGgiacjhCk24SYU1xUkoQg0mGBp6vMgCAfMx3I9krjSm3dkC6pkLAcCqJeHRF1qNTUfXpHkWE8-o1UST4cB5sZRx7LvLjZJkfg4CED39W_fA3fHe9IJWDTfbUvKdtw1ej10O0BlYVwgRBXVnE1FejyRNZZM4hrwAaca2zng16dazohY5n3U65w",
-            "reason": "HTTP 401"
+            "url": "https://brunhild.challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/i/a6d611a16858e567/Co5KO2X1bT3quDVruaxvqSkOl5EPuuquVrHNkgopq77L2_p87-Z_SIHauxjbaatErG7Vj-mSlv0kFjrEkWY7OyVj7TqczLT69apZFzLrFqYZl3N6cDoS_cmnwyDTzJsKPg",
+            "reason": "net::ERR_NAME_NOT_RESOLVED"
           },
           {
-            "url": "https://brunhild.challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/i/a6d4a8568807d9e9/CrXJ_vx8deRHclAKox9HJ7Sa3QNWgZ_azyi-0DnL_RztmEbkcd8WAKURbKlhVAcmFTEvwYbFnxW2W2gnBFuYxzAIk9JZKkmKh29VHD7mNn875NRxwvwPaAl0OYGdmlnu2g",
-            "reason": "net::ERR_NAME_NOT_RESOLVED"
+            "url": "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/pat/a6d611a16858e567/1797847532258/9eaec1150608c1066448a9810df5f01fb27708274675990a283ea52c0693414f/CtOMV8QL_xZjkjcllWIN9sWu4oBWa7vaucP-tNx9yAiagQFYKN_w4ynxTeDAluzW0fZ9erFHd7eS40aOYEmLaMZ6R49Yn3OeSZftk29eONVF1V7BOg_gev2bqRYSV_otpVA4MeaUm1k5HjQV9axJA6V_W9j3srvbh3LFO13plnDQ32mpPCSlsd7meIgPdeuo4PJtI2yIa02N9aLaSEQpB_mO2rl7LH0rwB53-IOsrE_-67BO29u9qrK5cgYgMjAexSSEspmQeIugsMJe1j3UZU96_Yv0_E0fHhzVpHCfOv7sQblemsegC_mlmP-a7zCaGFBSDUNTRA6CCsr_hDejgZ60JO4Gc-RqDMUhUMu46rflUQZuq0pEr8-yP0MdqJ-VYANvdFJLbYenDRvlDCsSJCgrmxB87jrLi6Lwae2hX0_4LblP7sM9EDBgoWDUk3ZxhHl8DmnTTSpLsIZPx1qkA_4MB4eRu8IHR7Bi3ibWNFZefx08qTqEALmV1hn43AigwB7UDlNKolfVsk5XdqIhSFbKKc42PZVw9QYNo6IUpHqjzqkuPfPnG2XtE4GqM0b6nJIfMtN3JZzW9KGnnbOKmWeAYs_D_trbbXh3mfXV-VOaRGD06jaFsq0gx3WVCur1xhLIkUm4pU4xlrHvCiA",
+            "reason": "HTTP 401"
           }
         ],
         "failedFonts": [],
@@ -88,18 +92,18 @@
         "evidence": {
           "finalUrl": "https://www.scrapingcourse.com/cloudflare-challenge",
           "title": "Just a moment...",
-          "text": "www.scrapingcourse.com Performing security verification This website uses a security service to protect against malicious bots. This page is displayed while the website verifies you are not a bot. Ray ID: a6d4a8518d119965 Performance and Security by Cloudflare Privacy",
+          "text": "www.scrapingcourse.com Performing security verification This website uses a security service to protect against malicious bots. This page is displayed while the website verifies you are not a bot. Ray ID: a6d6119c8c59e509 Performance and Security by Cloudflare Privacy",
           "iframes": 0,
           "documents": 3,
-          "scriptMs": 737.0799999999999,
-          "taskMs": 855.367,
+          "scriptMs": 819.909,
+          "taskMs": 898.58,
           "longTasks": 4,
-          "longTaskMs": 543,
+          "longTaskMs": 605,
           "longestTasks": [
-            "165.0 ms",
-            "146.0 ms",
-            "126.0 ms",
-            "106.0 ms"
+            "168.0 ms",
+            "164.0 ms",
+            "150.0 ms",
+            "123.0 ms"
           ]
         },
         "errorCount": 5,

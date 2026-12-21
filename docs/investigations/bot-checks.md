@@ -27,12 +27,17 @@ the importing script's nonce) reads it instead of the content attribute.
   holding only the `cloudflare-challenge` line of `tests/bot-checks.txt` (Chromium 156.0.8078.4 headless). Screens and
   `results.json` in [bot-checks/2026-12-21/](bot-checks/2026-12-21/).
 - **Past the CSP refusal.** No "Refused to load the script" any more: the orchestration script
-  `/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=…` loads and runs (a 1202 ms script task in the long tasks).
-- **What happens next.** The script stops with `Uncaught TypeError: Cannot convert a BigInt value to a number`, the same
-  script engine error as the Turnstile widget (re-run of 2026-12-17). The page stays blank (title "Just a moment...", no
-  iframe, no request to `challenges.cloudflare.com`); Chromium shows "Performing security verification" and goes on to
-  `challenges.cloudflare.com`. So Cloudflare has not decided anything about the engine yet: TLS and fingerprint still cannot be
-  judged. Next cause: **script error** (BigInt to Number in the script engine), shared with Turnstile.
+  `/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=…` loads and runs.
+- **Then a Jint bug, worked around.** The script next stopped with `Uncaught TypeError: Cannot convert a BigInt value to a
+  number` (page blank): Jint 4.6.2 throws on the compound assignments `|=`, `^=`, `&=`, `<<=` and `>>=` with BigInts
+  (`HU[346656225^_0x9cc057]>>=eL`, the obfuscated names change per request), while `x >> y` works. `BigIntAssignmentRewriter`
+  in Script.Jint rewrites them to `x=x>>(y)` in scripts that mention BigInt (same kind of workaround as `AsyncResumeRewriter`).
+  This is probably also the Turnstile frame's error (follow-up 3 of the re-run below); not re-run here.
+- **What happens next.** The engine shows "Performing security verification" with the Ray ID, as Chromium does. The challenge
+  then goes on: one `Uncaught TypeError:` without a message, and a worker of a `blob:` URL that is cancelled ("The script
+  execution was canceled"); no iframe and no request to `challenges.cloudflare.com` yet, where Chromium goes on to
+  `challenges.cloudflare.com` (HTTP 401 for its private access token). So Cloudflare has not decided about the engine yet; TLS
+  and fingerprint still cannot be judged. Next causes: the empty TypeError and the cancelled worker.
 
 | ManagedWebEngine | Chromium |
 |---|---|
