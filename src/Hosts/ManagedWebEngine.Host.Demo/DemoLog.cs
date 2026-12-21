@@ -13,6 +13,9 @@ internal static class DemoLog
         Write($"{DateTimeOffset.Now:O} {message}{(exception is null ? "" : Environment.NewLine + exception)}");
     }
 
+    /// <summary>A line about how the demo runs (not an error), e.g. that the renderers run without a sandbox.</summary>
+    public static void Info(string message) => Write($"{DateTimeOffset.Now:O} {message}");
+
     /// <summary>A console line of a page: "[console.warn] text (source:line)".</summary>
     public static void Console(ConsoleMessage message)
     {

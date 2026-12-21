@@ -17,11 +17,18 @@ internal sealed class EngineThread : IDisposable
     private readonly Action<Exception> _onError;
     private readonly Thread _thread;
 
+    /// <summary>
+    /// The stack of the engine and worker threads (#1450): scripts recurse on it (Jint about 1 KB a simple call), so a page
+    /// reaches a call depth of about 15,000, as in Chrome, before its catchable RangeError; the default thread stack
+    /// (1.5 MB on Linux, 1 MB on Windows) allowed about a thousand.
+    /// </summary>
+    internal const int StackSize = 16 * 1024 * 1024;
+
     public EngineThread(string name, Action<long>? afterTask, Action<Exception> onError)
     {
         _afterTask = afterTask;
         _onError = onError;
-        _thread = new Thread(Run) { IsBackground = true, Name = name };
+        _thread = new Thread(Run, StackSize) { IsBackground = true, Name = name };
         _thread.Start();
     }
 

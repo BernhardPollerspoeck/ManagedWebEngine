@@ -253,6 +253,29 @@ public abstract class ScriptEngineContract
     }
 
     [Fact]
+    public void Deep_recursion_is_a_range_error_the_script_catches_and_goes_on()
+    {
+        // #1450: the realm runs on a thread with the engine thread's stack (16 MB, EngineThread.StackSize), as in a page.
+        var (realm, host) = CreateRealm();
+        ScriptResult? result = null;
+        var thread = new Thread(() => result = realm.Evaluate(new ScriptSource("""
+            var depth = 0, ok;
+            function f() { depth++; f(); }
+            try { f(); } catch (e) { ok = e instanceof RangeError; }
+            console.log(ok, depth >= 10000);
+            var getterOk, o = {};
+            Object.defineProperty(o, 'x', { get: () => o.x });
+            try { o.x; } catch (e) { getterOk = e instanceof RangeError && e.message === 'Maximum call stack size exceeded'; }
+            console.log(getterOk);
+            """, Url)), 16 * 1024 * 1024);
+        thread.Start();
+        thread.Join();
+
+        Assert.True(result!.Succeeded, result.Error?.Message);
+        Assert.Equal([$"Log true true @{Url}:4", $"Log true @{Url}:8"], host.Console);
+    }
+
+    [Fact]
     public void A_callback_gets_a_fresh_time_budget()
     {
         var (realm, host) = CreateRealm(new ScriptLimits { Timeout = TimeSpan.FromMilliseconds(300) });
@@ -262,6 +285,18 @@ public abstract class ScriptEngineContract
         var result = realm.Invoke(host.Timers[0].Callback);
 
         Assert.True(result.Succeeded, result.Error?.Message);
+    }
+
+    [Fact]
+    public void The_realms_own_setup_is_not_stopped_by_the_time_limit_and_the_pages_script_is()
+    {
+        // A limit far shorter than the bindings' install scripts take: only the page's own script may be stopped by it (on a
+        // busy machine a short limit stopped the setup of a document's realm and failed its navigation).
+        var (realm, _) = CreateRealm(new ScriptLimits { Timeout = TimeSpan.FromTicks(1) }, DocumentWithBody());
+
+        var result = realm.Evaluate(new ScriptSource("for (;;) {}", PageUrl));
+
+        Assert.Equal(ScriptErrorKind.Limit, result.Error?.Kind);
     }
 
     [Fact]
@@ -316,6 +351,23 @@ public abstract class ScriptEngineContract
         Assert.Equal([$"Log true true {PageUrl} @{PageUrl}:4"], host.Console);
         var p = Assert.IsType<Element>(body.FirstChild);
         Assert.Equal(("p", "hi"), (p.LocalName, p.TextContent));
+    }
+
+    [Fact]
+    public void New_image_makes_an_img_element_with_width_and_height()
+    {
+        // #1450: Microsoft's sign-in page preloads its background with new Image().
+        var document = new Document(Primitives.Url.TryParse(PageUrl, null, out var url) ? url! : throw new InvalidOperationException());
+        document.AppendChild(document.CreateElement("html")).AppendChild(document.CreateElement("body"));
+        var (realm, host) = CreateRealm(document: document);
+
+        var result = realm.Evaluate(new ScriptSource("""
+            const image = new Image(40, 30);
+            console.log(image instanceof HTMLImageElement, image.localName, image.width, image.getAttribute('height'), new Image().hasAttribute('width'));
+            """, PageUrl));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal([$"Log true img 40 30 false @{PageUrl}:2"], host.Console);
     }
 
     [Fact]
@@ -526,6 +578,90 @@ public abstract class ScriptEngineContract
         Assert.True(result.Succeeded, result.Error?.Message);
         Assert.Equal(["button console.log('clicked')"], host.HandlerChecks);
         Assert.Equal([$"Log null @{PageUrl}:1"], host.Console);
+    }
+
+    [Fact]
+    public void Create_event_makes_an_uninitialized_event_that_init_event_sets_up_for_dispatch()
+    {
+        // #1517: Knockout's triggerEvent (createEvent, initEvent with its extra arguments, dispatchEvent).
+        var (realm, host) = CreateRealm(document: DocumentWithBody());
+
+        var result = realm.Evaluate(new ScriptSource("""
+            const kinds = ['Event', 'Events', 'HTMLEvents', 'UIEvents', 'MouseEvents', 'CustomEvent', 'keyboardevent'];
+            console.log(kinds.map(k => document.createEvent(k).constructor.name).join());
+            const e = document.createEvent('HTMLEvents');
+            console.log(JSON.stringify(e.type), e.bubbles, e.cancelable, e.isTrusted);
+            try { document.body.dispatchEvent(e); } catch (x) { console.log(x.name); }
+            try { document.createEvent('NoSuchEvent'); } catch (x) { console.log(x.name, x instanceof DOMException); }
+            const m = document.createEvent('MouseEvents');
+            m.initEvent('click', true, true, window, 0, 0, 0, 0, 0, false, false, false, false, 0, document.body);
+            console.log(m.type, m.bubbles, m.cancelable);
+            document.addEventListener('click', ev => {
+              ev.initEvent('changed', false, false);
+              console.log('bubbled', ev.type, ev.bubbles, ev.target === document.body);
+              ev.preventDefault();
+            });
+            console.log(document.body.dispatchEvent(m), m.defaultPrevented);
+            m.initEvent('again', false, false);
+            console.log(m.type, m.bubbles, m.cancelable, m.defaultPrevented, m.target);
+            """, PageUrl));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal(
+        [
+            "Log Event,Event,Event,UIEvent,MouseEvent,CustomEvent,KeyboardEvent",
+            "Log \"\" false false false",
+            "Log InvalidStateError",
+            "Log NotSupportedError true",
+            "Log click true true",
+            "Log bubbled click true true",
+            "Log false true",
+            "Log again false false false null",
+        ], host.Console.Select(line => line[..line.IndexOf(" @", StringComparison.Ordinal)]));
+    }
+
+    [Fact]
+    public void The_url_parts_of_a_and_area_read_and_write_the_href()
+    {
+        // #1517: HTMLHyperlinkElementUtils; Microsoft's login page computes its postMessage target origin with them.
+        var (realm, host) = CreateRealm(document: DocumentWithBody());
+
+        var result = realm.Evaluate(new ScriptSource("""
+            const a = document.createElement('a');
+            const parts = (l) => [l.origin, l.protocol, l.host, l.hostname, l.port, l.pathname, l.search, l.hash].join('|');
+            console.log(parts(a));
+            a.href = 'https://user:pw@login.example.test:8443/common/oauth2?x=1#frag';
+            console.log(parts(a), a.username, a.password);
+            a.setAttribute('href', 'sub/page?q');
+            console.log(parts(a), String(a));
+            a.protocol = 'http'; a.hostname = 'other.test'; a.port = '81'; a.pathname = 'p q'; a.search = '?a=b'; a.hash = 'h';
+            console.log(a.href);
+            a.host = 'third.test:90'; a.port = ''; a.search = ''; a.hash = '';
+            console.log(a.href);
+            a.protocol = 'mailto'; a.port = 'x';
+            console.log(a.href);
+            const area = document.createElement('area');
+            area.href = 'https://example.test:443/map';
+            console.log(parts(area));
+            area.href = 'mailto:someone@example.test';
+            console.log(area.origin, area.protocol, area.pathname);
+            area.pathname = 'nobody'; area.host = 'x.test';
+            console.log(area.href);
+            """, PageUrl));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal(
+        [
+            "Log |:||||||",
+            "Log https://login.example.test:8443|https:|login.example.test:8443|login.example.test|8443|/common/oauth2|?x=1|#frag user pw",
+            "Log https://example.test|https:|example.test|example.test||/sub/page|?q| https://example.test/sub/page?q",
+            "Log http://other.test:81/p%20q?a=b#h",
+            "Log http://third.test/p%20q",
+            "Log http://third.test/p%20q",
+            "Log https://example.test|https:|example.test|example.test||/map||",
+            "Log null mailto: someone@example.test",
+            "Log mailto:someone@example.test",
+        ], host.Console.Select(line => line[..line.IndexOf(" @", StringComparison.Ordinal)]));
     }
 
     [Fact]

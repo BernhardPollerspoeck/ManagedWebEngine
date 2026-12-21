@@ -28,7 +28,7 @@ view.Core.CursorChanged += (_, _) => { };              // the core: every featur
 - The view reads the connection's messages while it is in the visual tree, on the UI thread; one view per connection.
 - Kept in the wrapper because they are Avalonia's own: the mapping of Avalonia's keys to DOM key names and of its cursors, the clipboard, and the focus proxy of the page surface (below).
 
-Printing (#1304): `PrintAsync()` opens the operating system's print dialog owned by its window (HWND on Windows, X11 window on Linux) and prints the page with the same pages as `PrintToPdfAsync`; without a dialog it returns `NotAvailable`. See `WebViewCore.PrintAsync` in ManagedWebEngine.Host.Core.
+Printing (#1304): `PrintAsync()` opens the operating system's print dialog owned by its window (HWND on Windows, X11 window on Linux) and prints the page with the same pages as `PrintToPdfAsync`; without a dialog it returns `NotAvailable`. `SystemPrintOptions` carries the print preview's options (#1484): the dialog opens with its paper, orientation and pages (`PaperSize`, `Orientation`, `PageRanges`), and the printout keeps its margins, scale, backgrounds and headers and footers (`Margins`, `Scale`, `PrintBackground`, `HeadersAndFooters`); paper, orientation and pages changed in the dialog win, and printer, copies, duplex and colour are chosen there. See `WebViewCore.PrintAsync` in ManagedWebEngine.Host.Core.
 
 ## Screen readers
 
