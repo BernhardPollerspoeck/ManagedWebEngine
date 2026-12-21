@@ -374,6 +374,19 @@ public interface IScriptHost
     IReadOnlyList<StyleDeclaration> ParseStyleDeclarations(string text);
 
     /// <summary>
+    /// Whether a selector list parses as the cascade parses it (CSSOM <c>insertRule</c> and <c>selectorText</c>, #1452).
+    /// </summary>
+    bool IsValidSelector(string selectors) => true;
+
+    /// <summary>
+    /// The <c>document.domain</c> setter (HTML, with Chrome's restrictions, #1452): throws a <see cref="DomException"/>
+    /// SecurityError when the value is not the document's host or a suffix of it that is not a public suffix; else, as pages
+    /// are origin-keyed in Chrome, nothing changes.
+    /// </summary>
+    void SetDocumentDomain(Document document, string value) =>
+        throw new DomException("SecurityError", "Failed to set the 'domain' property on 'Document': Assignment is forbidden.");
+
+    /// <summary>
     /// The absolute URL a module specifier names, resolved against <paramref name="referrerUrl"/> (the URL of the importing
     /// module, or the document's URL for inline module scripts and classic scripts) and the document's import map; null if
     /// the specifier cannot be resolved (for example a bare specifier the import map does not name).

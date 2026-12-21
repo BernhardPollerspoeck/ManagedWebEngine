@@ -20,7 +20,7 @@ public enum SlotAssignmentMode : byte
 /// </summary>
 public sealed class ShadowRoot : DocumentFragment
 {
-    private IReadOnlyList<ConstructedStyleSheet> _adoptedStyleSheets = [];
+    private IReadOnlyList<CssStyleSheet> _adoptedStyleSheets = [];
 
     internal ShadowRoot(Element host, ShadowRootMode mode, bool delegatesFocus, SlotAssignmentMode slotAssignment, bool clonable, bool serializable)
         : base(host.NodeDocument)
@@ -63,7 +63,7 @@ public sealed class ShadowRoot : DocumentFragment
     /// The constructed style sheets adopted by this shadow root (CSSOM <c>adoptedStyleSheets</c>), after its own
     /// <c>&lt;style&gt;</c> and <c>&lt;link&gt;</c> sheets in the cascade.
     /// </summary>
-    public IReadOnlyList<ConstructedStyleSheet> AdoptedStyleSheets
+    public IReadOnlyList<CssStyleSheet> AdoptedStyleSheets
     {
         get => _adoptedStyleSheets;
         set
@@ -124,42 +124,6 @@ public sealed class ShadowRoot : DocumentFragment
 
         return null;
     }
-}
-
-/// <summary>
-/// A constructed style sheet (CSSOM <c>new CSSStyleSheet()</c>): its text, replaced by <c>replace</c>/<c>replaceSync</c>.
-/// The DOM keeps only the text; Core parses it for the shadow roots that adopt it.
-/// </summary>
-public sealed class ConstructedStyleSheet
-{
-    private string _text = string.Empty;
-
-    public string Text
-    {
-        get => _text;
-        set
-        {
-            ArgumentNullException.ThrowIfNull(value);
-            _text = value;
-            Version++;
-            foreach (var root in Adopters)
-            {
-                root.MarkStyleSheetsDirty();
-            }
-        }
-    }
-
-    /// <summary>The shadow roots that adopt this sheet.</summary>
-    internal List<ShadowRoot> Adopters { get; } = [];
-
-    /// <summary>Counts the replacements of <see cref="Text"/>.</summary>
-    public int Version { get; private set; }
-
-    /// <summary>The engine's parsed sheet for <see cref="Version"/>; opaque to the DOM.</summary>
-    public object? EngineData { get; set; }
-
-    /// <summary>The script binding's wrapper of this sheet, as <see cref="EventTarget.ScriptWrapper"/>.</summary>
-    public object? ScriptWrapper { get; set; }
 }
 
 /// <summary>

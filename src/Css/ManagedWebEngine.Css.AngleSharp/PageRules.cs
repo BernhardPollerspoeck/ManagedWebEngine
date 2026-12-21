@@ -8,14 +8,15 @@ namespace ManagedWebEngine.Css.AngleSharp;
 /// <summary>
 /// @page (CSS Paged Media 3, #1301). AngleSharp keeps @page rules but drops their page selector and the size descriptor, so
 /// each @page block is taken out of the text before parsing and replaced by <c>@page{--mwe-page:N}</c>; the mapped rule reads
-/// its selector and declarations from block N. Margin boxes (@top-center, ...) are not supported and dropped.
+/// its selector and declarations from block N. The margin boxes in a block (@top-center { ... }, #1455) are taken out of its
+/// body and mapped as the rule's margin box rules.
 /// </summary>
 internal static class PageRules
 {
     private const string Marker = "--mwe-page";
 
     /// <summary>The @page blocks of <paramref name="text"/> in order, and the text with each block replaced by its marker.</summary>
-    public static IReadOnlyList<(string Selector, string Body)> Extract(string text, out string rewritten)
+    public static IReadOnlyList<(string Selector, string Body, IReadOnlyList<(string Name, string Body)> MarginBoxes)> Extract(string text, out string rewritten)
     {
         rewritten = text;
         if (!text.Contains("@page", StringComparison.OrdinalIgnoreCase))
@@ -23,7 +24,7 @@ internal static class PageRules
             return [];
         }
 
-        var pages = new List<(string, string)>();
+        var pages = new List<(string, string, IReadOnlyList<(string, string)>)>();
         var output = new StringBuilder(text.Length);
         var i = 0;
         while (i < text.Length)
@@ -49,30 +50,61 @@ internal static class PageRules
                 break;
             }
 
-            // The block ends at its matching brace; nested blocks are margin boxes, which are dropped.
+            // The block ends at its matching brace; nested blocks are margin boxes: "@name { declarations }".
             var depth = 0;
             var close = open;
             var body = new StringBuilder();
+            var marginBoxes = new List<(string, string)>();
+            var boxName = new StringBuilder();
+            var boxBody = new StringBuilder();
             for (; close < text.Length; close++)
             {
                 var c = text[close];
                 if (c == '{')
                 {
-                    depth++;
+                    if (++depth == 2)
+                    {
+                        boxName.Clear();
+                        boxBody.Clear();
+                        // The prelude ("@top-center ") is the end of the body so far: move it to the box's name.
+                        var prelude = body.ToString();
+                        var atSign = prelude.LastIndexOf('@');
+                        if (atSign >= 0)
+                        {
+                            boxName.Append(prelude[(atSign + 1)..].Trim());
+                            body.Length = atSign;
+                            body.Append(';');
+                        }
+                    }
+                    else if (depth > 2)
+                    {
+                        boxBody.Append(c);
+                    }
                 }
                 else if (c == '}' && --depth == 0)
                 {
                     break;
                 }
+                else if (c == '}' && depth == 1)
+                {
+                    if (boxName.Length > 0)
+                    {
+                        marginBoxes.Add((boxName.ToString(), boxBody.ToString()));
+                    }
+                }
                 else if (depth == 1)
                 {
                     body.Append(c);
+                }
+                else if (depth >= 2)
+                {
+                    boxBody.Append(c);
                 }
             }
 
             output.Append(text, i, at - i);
             output.Append(CultureInfo.InvariantCulture, $"@page{{{Marker}:{pages.Count}}}");
-            pages.Add((text[(at + 5)..open].Trim(), DropMarginBoxPreludes(body.ToString())));
+            pages.Add((text[(at + 5)..open].Trim(), DropMarginBoxPreludes(body.ToString()), marginBoxes));
             i = Math.Min(close + 1, text.Length);
         }
 
@@ -80,7 +112,7 @@ internal static class PageRules
         return pages;
     }
 
-    // The text of a margin box's prelude stays in the body when its block is skipped ("@top-center"): cut it out.
+    // An at-rule without a block left in the body ("@top-center;"): cut it out.
     private static string DropMarginBoxPreludes(string body)
     {
         var at = body.IndexOf('@');
@@ -104,7 +136,8 @@ internal static class PageRules
         int.TryParse(rule.Style.GetPropertyValue(Marker), NumberStyles.Integer, CultureInfo.InvariantCulture, out var index) ? index : null;
 
     /// <summary>The rule of a block; null for a page selector the engine does not know (the whole rule is invalid then).</summary>
-    public static PageRule? Map((string Selector, string Body) page, Func<string, ICssStyleDeclaration?> parse, Url baseUrl)
+    public static PageRule? Map((string Selector, string Body, IReadOnlyList<(string Name, string Body)> MarginBoxes) page,
+        Func<string, ICssStyleDeclaration?> parse, Url baseUrl)
     {
         PageSelector selector;
         switch (page.Selector.ToLowerInvariant())
@@ -142,8 +175,40 @@ internal static class PageRules
 
         var style = parse(rest.ToString());
         var declarations = style is null ? new DeclarationBlock([]) : DeclarationMapper.Map(style, baseUrl);
-        return new PageRule(selector, size, declarations);
+        var marginBoxes = new List<PageMarginRule>();
+        foreach (var (name, body) in page.MarginBoxes)
+        {
+            // An unknown margin box name drops that rule only (Paged Media 3, §4.2).
+            if (MarginBoxName(name) is { } boxName)
+            {
+                var boxStyle = parse(body);
+                marginBoxes.Add(new PageMarginRule(boxName, boxStyle is null ? new DeclarationBlock([]) : DeclarationMapper.Map(boxStyle, baseUrl)));
+            }
+        }
+
+        return new PageRule(selector, size, declarations) { MarginBoxes = marginBoxes };
     }
+
+    private static PageMarginBoxName? MarginBoxName(string name) => name.ToLowerInvariant() switch
+    {
+        "top-left-corner" => PageMarginBoxName.TopLeftCorner,
+        "top-left" => PageMarginBoxName.TopLeft,
+        "top-center" => PageMarginBoxName.TopCenter,
+        "top-right" => PageMarginBoxName.TopRight,
+        "top-right-corner" => PageMarginBoxName.TopRightCorner,
+        "right-top" => PageMarginBoxName.RightTop,
+        "right-middle" => PageMarginBoxName.RightMiddle,
+        "right-bottom" => PageMarginBoxName.RightBottom,
+        "bottom-right-corner" => PageMarginBoxName.BottomRightCorner,
+        "bottom-right" => PageMarginBoxName.BottomRight,
+        "bottom-center" => PageMarginBoxName.BottomCenter,
+        "bottom-left" => PageMarginBoxName.BottomLeft,
+        "bottom-left-corner" => PageMarginBoxName.BottomLeftCorner,
+        "left-bottom" => PageMarginBoxName.LeftBottom,
+        "left-middle" => PageMarginBoxName.LeftMiddle,
+        "left-top" => PageMarginBoxName.LeftTop,
+        _ => null,
+    };
 
     // size: auto | <length>{1,2} | [<page-size> || portrait | landscape]. Null for an invalid value (the declaration is dropped).
     internal static PageSize? ParseSize(string value)

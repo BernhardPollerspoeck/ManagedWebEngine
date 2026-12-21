@@ -22,7 +22,7 @@ internal sealed record WindowsPrintChoice(int PhysicalWidth, int PhysicalHeight,
 /// </summary>
 internal sealed record WindowsPrintJob(PdfPrintOptions Layout, float RasterScale, int Runs, int PageRepeat)
 {
-    public static WindowsPrintJob From(WindowsPrintChoice choice, bool printBackground)
+    public static WindowsPrintJob From(WindowsPrintChoice choice, bool printBackground, bool headersAndFooters)
     {
         var widthMm = choice.PhysicalWidth * 25.4 / choice.DpiX;
         var heightMm = choice.PhysicalHeight * 25.4 / choice.DpiY;
@@ -35,6 +35,7 @@ internal sealed record WindowsPrintJob(PdfPrintOptions Layout, float RasterScale
             PaperSize = new PdfPaperSize(Math.Min(widthMm, heightMm), Math.Max(widthMm, heightMm)),
             Orientation = widthMm > heightMm ? PdfOrientation.Landscape : PdfOrientation.Portrait,
             PrintBackground = printBackground,
+            HeadersAndFooters = headersAndFooters,
             PageRanges = ranges,
         };
         var copies = Math.Max(1, choice.Copies);

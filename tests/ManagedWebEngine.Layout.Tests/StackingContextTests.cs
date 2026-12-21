@@ -202,6 +202,39 @@ public sealed class StackingContextTests
     }
 
     [Fact]
+    public void Absolutely_positioned_flex_children_paint_in_order_modified_document_order_with_order_zero()
+    {
+        // #1451 (Google's lite sign-in): a white absolute layer first, then the positioned card; the card must paint above it.
+        var page = new LayoutHarness();
+        var flex = page.Add(page.Body, "div", Flex with { Position = Position.Relative });
+        page.Add(flex, "div", Card(Red) with { Position = Position.Absolute });
+        page.Add(flex, "div", Relative(Green));
+        page.Add(flex, "div", Relative(Blue) with { Order = -1 });
+
+        Assert.Equal<DisplayItem>(
+        [
+            Fill(0, 0, Blue),
+            Fill(0, 0, Red),
+            Fill(100, 0, Green),
+        ], Paint(page));
+    }
+
+    [Fact]
+    public void Absolutely_positioned_grid_children_paint_in_tree_order_among_positioned_items()
+    {
+        var page = new LayoutHarness();
+        var grid = page.Add(page.Body, "div", BlockStyle with
+        {
+            Display = new(DisplayOutside.Block, DisplayInside.Grid, false),
+            Position = Position.Relative,
+        });
+        page.Add(grid, "div", Card(Red) with { Position = Position.Absolute });
+        page.Add(grid, "div", Relative(Green));
+
+        Assert.Equal<DisplayItem>([Fill(0, 0, Red), Fill(0, 0, Green)], Paint(page));
+    }
+
+    [Fact]
     public void Hit_test_returns_the_box_painted_on_top_where_boxes_overlap()
     {
         var page = new LayoutHarness();

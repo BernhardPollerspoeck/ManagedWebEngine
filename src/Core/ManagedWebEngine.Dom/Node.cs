@@ -303,6 +303,9 @@ public abstract partial class Node : EventTarget
                     clone.AppendAttribute(attribute);
                 }
 
+                // HTML "cloning steps" of HTMLOrSVGElement: the clone keeps the cryptographic nonce, even a hidden one.
+                clone.Nonce = element.Nonce;
+
                 // A clonable shadow root is cloned with the host, its children always (DOM standard "clone a node").
                 if (element.ShadowRoot is { Clonable: true } shadow)
                 {
@@ -616,6 +619,19 @@ public abstract partial class Node : EventTarget
         }
     }
 
+    private static void ForgetStyleSheets(Node node)
+    {
+        if (node is Element { IsHtml: true, LocalName: HtmlNames.Style } style)
+        {
+            style.CssSheet = null;
+        }
+
+        for (var child = node._firstChild; child is not null; child = child._nextSibling)
+        {
+            ForgetStyleSheets(child);
+        }
+    }
+
     private static bool ContainsStyleSheetElement(Node node)
     {
         if (node is Element { IsHtml: true, LocalName: HtmlNames.Style or HtmlNames.Link })
@@ -721,6 +737,17 @@ public abstract partial class Node : EventTarget
             ShadowTreeChildrenChanged(node, null);
         }
 
+        if (this is Element { IsHtml: true, LocalName: HtmlNames.Style } style)
+        {
+            // Its text changed: a new sheet from the text, without the CSSOM changes of the old one (#1452).
+            style.CssSheet = null;
+        }
+
+        if (InDocumentTree && (this is Element { IsHtml: true, LocalName: HtmlNames.Style } || ContainsStyleSheetElement(node)))
+        {
+            _document.MarkDocumentStyleSheetsDirty();
+        }
+
         MarkSubtreeStyleDirty();
         _document.MarkLayoutDirty();
         _document.MutationListener?.ChildrenChanged(this, node, null, previous, reference);
@@ -731,6 +758,12 @@ public abstract partial class Node : EventTarget
 
         if (node is Element)
         {
+            // HTML "nonce hiding" when the element becomes connected, before its scripts and style sheets are prepared.
+            if (_document.HidesNonces && IsConnected)
+            {
+                Document.HideNonces(node);
+            }
+
             _document.DetailsGroupChanged?.Invoke(node);
             if (_document.MetaRefreshChanged is { } metaChanged && InDocumentTree)
             {
@@ -815,6 +848,18 @@ public abstract partial class Node : EventTarget
         if (_document.HasShadowRoots)
         {
             ShadowTreeChildrenChanged(child, oldShadowRoot);
+        }
+
+        if (this is Element { IsHtml: true, LocalName: HtmlNames.Style } style)
+        {
+            style.CssSheet = null;
+        }
+
+        if (wasConnected && InDocumentTree && (this is Element { IsHtml: true, LocalName: HtmlNames.Style } || ContainsStyleSheetElement(child)))
+        {
+            // A removed style element loses its sheet with the CSSOM changes; inserted again, it gets a new one from its text.
+            ForgetStyleSheets(child);
+            _document.MarkDocumentStyleSheetsDirty();
         }
 
         MarkSubtreeStyleDirty();

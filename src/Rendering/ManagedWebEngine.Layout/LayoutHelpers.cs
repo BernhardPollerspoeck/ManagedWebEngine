@@ -225,6 +225,36 @@ internal static class LayoutHelpers
         return new Point(x, y);
     }
 
+    /// <summary>
+    /// The children of a flex or grid container in the order-modified document order, the order they paint in: items and
+    /// absolutely positioned children by order, those with an equal one in document order, with absolutely positioned children
+    /// counted as order 0 (CSS Flexbox 1 §5.4; CSS Display 3 §3 for grid). The stacking contexts take the fragment order as tree order,
+    /// so a positioned item after an absolutely positioned sibling paints above it (#1451). A fragment whose box is no child
+    /// keeps its place after the fragment before it.
+    /// </summary>
+    public static List<Fragment> InPaintOrder(Box container, List<Fragment> children)
+    {
+        var rank = new Dictionary<Box, int>();
+        foreach (var child in container.Children.OrderBy(c => BoxTreeBuilder.IsOutOfFlow(c.Style) ? 0 : c.Style.Order))
+        {
+            rank[child] = rank.Count;
+        }
+
+        var ranked = new List<(int Rank, Fragment Fragment)>(children.Count);
+        var previous = -1;
+        foreach (var child in children)
+        {
+            if (child is BoxFragment box && rank.TryGetValue(box.Box, out var own))
+            {
+                previous = own;
+            }
+
+            ranked.Add((previous, child));
+        }
+
+        return [.. ranked.OrderBy(r => r.Rank).Select(r => r.Fragment)];
+    }
+
     /// <summary>The same fragment at another offset (fragments are immutable).</summary>
     public static BoxFragment MoveTo(BoxFragment fragment, Point offset) =>
         new(offset, fragment.Size, fragment.Box, fragment.Style, fragment.Border, fragment.Padding, fragment.Children,

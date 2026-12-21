@@ -3,7 +3,9 @@
 Which bot checks and sign-in pages of everyday use pass in ManagedWebEngine, and if not, why. No fix in these tickets; each
 run ends with its prioritised follow-ups.
 
-The newest run is the re-run of 2026-12-17 (#1405) directly below; the first run of 2026-12-16 (#1389) follows it as "before".
+The newest runs are those of 2026-12-21: the Cloudflare challenge after the `nonce` IDL attribute (#1447), the hCaptcha
+run (#1448), Google's lite sign-in form (#1451) and GitHub's sign-in after the CSSOM core (#1452) directly below, then the
+re-run of 2026-12-17 (#1405); the first run of 2026-12-16 (#1389) follows them as "before".
 
 **Why Chromium appears in this report.** Chromium is not part of ManagedWebEngine, and the engine does not use it. It is only
 the yardstick of the measurement: the real-site tool (`tests/ManagedWebEngine.RealSites`) loads every page a second time in
@@ -44,7 +46,8 @@ the `on…` handler properties of WebSocket and XMLHttpRequest called the wrong 
 failed). 4.11.0 fixes both and is the engine's Jint now. 4.11.0 no longer fills `import.meta.url` itself (it leaves
 HTML's "HostGetImportMetaProperties" to the host; the Blazor app's `dotnet.js` stopped on it), so the engine's Jint host gives it. The reduced case is the Core test
 `ScriptExecutionTests.Compound_bitwise_and_shift_assignments_work_on_BigInts` (red on 4.6.2, green on 4.11.0); no upstream issue
-is needed, as Jint has fixed it.
+is needed, as Jint has fixed it. Meanwhile #1447 worked around the same bug on Jint 4.6.2 with `BigIntAssignmentRewriter` (a
+rewrite in scripts that mention BigInt); with Jint 4.11.0 it is no longer needed and can go in a ticket of its own.
 
 The Jint 4.6.2 workarounds on 4.11.0 (checked with their smallest examples): the async resume bug and the self-delegating
 `yield*` of #1258 (`AsyncResumeRewriter`) no longer occur, so that rewrite can go in a ticket of its own; `bind` of a bound
@@ -59,24 +62,133 @@ array shrinks during the coercion).
 ### Re-run after Jint 4.11.0 (2026-12-21)
 
 `cloudflare-turnstile` and `cloudflare-challenge` of `tests/bot-checks.txt`, same command and settings as on 2026-12-17
-(`--firefox-mask --settle-seconds 8`, Chromium for comparison). First screens and `results.json` in
-[bot-checks/2026-12-21/](bot-checks/2026-12-21/).
+(`--firefox-mask --settle-seconds 8`, Chromium for comparison), on this branch merged with main (so with the `nonce` IDL
+attribute of #1447, next section). First screens and `results.json` in [bot-checks/2026-12-21-jint/](bot-checks/2026-12-21-jint/).
 
 | Site | ManagedWebEngine | Firefox mask | Chromium |
 |---|---|---|---|
-| Cloudflare Turnstile | [loaded](bot-checks/2026-12-21/cloudflare-turnstile/engine.png), 0 errors; no widget box | [loaded](bot-checks/2026-12-21/cloudflare-turnstile/engine-firefox.png), 0 errors; no widget box | [loaded](bot-checks/2026-12-21/cloudflare-turnstile/chromium.png), "Success!" |
-| Cloudflare challenge | [HTTP 403, blank](bot-checks/2026-12-21/cloudflare-challenge/engine.png), 2 console errors (CSP nonce) | [same](bot-checks/2026-12-21/cloudflare-challenge/engine-firefox.png) | [HTTP 403](bot-checks/2026-12-21/cloudflare-challenge/chromium.png) |
+| Cloudflare Turnstile | [loaded](bot-checks/2026-12-21-jint/cloudflare-turnstile/engine.png), 0 errors; no widget box | [loaded](bot-checks/2026-12-21-jint/cloudflare-turnstile/engine-firefox.png), 0 errors; no widget box | [loaded](bot-checks/2026-12-21-jint/cloudflare-turnstile/chromium.png), "Success!" |
+| Cloudflare challenge | [HTTP 403, "Performing security verification"](bot-checks/2026-12-21-jint/cloudflare-challenge/engine.png), 1 uncaught error, 1 console error | [same](bot-checks/2026-12-21-jint/cloudflare-challenge/engine-firefox.png) | [HTTP 403](bot-checks/2026-12-21-jint/cloudflare-challenge/chromium.png) |
 
-Console of the engine (both identities): Turnstile none (before: the uncaught BigInt `TypeError`); the challenge twice
-"Refused to load the script '…/orchestrate/chl_page/v1?ray=…' because it violates the following Content Security Policy
-directive: "script-src 'nonce-…' 'unsafe-eval' https://challenges.cloudflare.com"", unchanged.
+Console of the engine (both identities): Turnstile none (before: the uncaught BigInt `TypeError`). The challenge: the
+`TypeError` without a message of #1447's run, now with its stack (the frames' names change per request), and "The worker
+blob:https://www.scrapingcourse.com/… failed: The script execution was canceled.":
+
+```
+Uncaught TypeError: 
+    at tr (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=…:1:484531)
+    at sob (…/orchestrate/chl_page/v1?ray=…:3:104846)
+    at a5 (…/orchestrate/chl_page/v1?ray=…:1:527933)
+```
 
 What comes next:
 - **Turnstile**: the challenge frame's script now runs to its end without an error (about 2.1 s of script, the longest task
   3.2–3.8 s), but the widget's box is still not drawn and nothing says "Success!". The next layer has no console message; a
   diagnostic of the widget frame (its box, `postMessage` between the frame and `api.js`, which APIs the challenge script
   reads) is the follow-up.
-- **Cloudflare challenge**: unchanged; blocked by the missing `nonce` IDL attribute (follow-up 1 above).
+- **Cloudflare challenge**: "Performing security verification" as in #1447's run; the next causes are the message-less
+  `TypeError`, whose position the stack now gives, and the cancelled `blob:` worker.
+
+## Cloudflare managed challenge after the `nonce` IDL attribute (#1447), 2026-12-21
+
+Follow-up 1 of the re-run of 2026-12-17 below. The engine now has the element's cryptographic nonce (HTML
+`[[CryptographicNonce]]`): the `nonce` content attribute sets it, `HTMLElement.nonce` and `SVGElement.nonce` read and write
+it, a clone keeps it, nonce hiding empties the content attribute under a header policy, and every CSP check of Core (inline
+and external scripts, after redirects, inline and `<link>` style sheets, styles in shadow trees, module imports, which inherit
+the importing script's nonce) reads it instead of the content attribute.
+
+- Command: `dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- <list> <out> --settle-seconds 8` with a list
+  holding only the `cloudflare-challenge` line of `tests/bot-checks.txt` (Chromium 156.0.8078.4 headless). Screens and
+  `results.json` in [bot-checks/2026-12-21/](bot-checks/2026-12-21/).
+- **Past the CSP refusal.** No "Refused to load the script" any more: the orchestration script
+  `/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=…` loads and runs.
+- **Then a Jint bug, worked around.** The script next stopped with `Uncaught TypeError: Cannot convert a BigInt value to a
+  number` (page blank): Jint 4.6.2 throws on the compound assignments `|=`, `^=`, `&=`, `<<=` and `>>=` with BigInts
+  (`HU[346656225^_0x9cc057]>>=eL`, the obfuscated names change per request), while `x >> y` works. `BigIntAssignmentRewriter`
+  in Script.Jint rewrites them to `x=x>>(y)` in scripts that mention BigInt (same kind of workaround as `AsyncResumeRewriter`).
+  This is probably also the Turnstile frame's error (follow-up 3 of the re-run below); not re-run here.
+- **What happens next.** The engine shows "Performing security verification" with the Ray ID, as Chromium does. The challenge
+  then goes on: one `Uncaught TypeError:` without a message, and a worker of a `blob:` URL that is cancelled ("The script
+  execution was canceled"); no iframe and no request to `challenges.cloudflare.com` yet, where Chromium goes on to
+  `challenges.cloudflare.com` (HTTP 401 for its private access token). So Cloudflare has not decided about the engine yet; TLS
+  and fingerprint still cannot be judged. Next causes: the empty TypeError and the cancelled worker.
+
+| ManagedWebEngine | Chromium |
+|---|---|
+| ![cloudflare-challenge in ManagedWebEngine](bot-checks/2026-12-21/cloudflare-challenge/engine.png) | ![cloudflare-challenge in Chromium](bot-checks/2026-12-21/cloudflare-challenge/chromium.png) |
+
+## hCaptcha after `style` on SVG elements (#1448, 2026-12-21)
+
+Follow-ups 2 and 8 of the re-run below: `SVGElement.style` and `dataset`, `SVGSVGElement.createSVGRect()`, `document.scripts`
+and the iframe IDL attributes `allow`, `frameBorder` and `scrolling` (an `allow` set by script reaches the frame's Permissions
+Policy). Only hCaptcha was run again.
+
+- Command: the line `hcaptcha` of [tests/bot-checks.txt](../../tests/bot-checks.txt) in a list of its own,
+  `dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- <list> artifacts/bot-checks --firefox-mask --settle-seconds 8`,
+  in the agent container on the ticket branch, Chromium 156.0.8078.4 headless. Load event, 8 s to settle; nothing clicked or typed.
+- Screens: [engine](bot-checks/2026-12-21/hcaptcha/engine.png), [firefox](bot-checks/2026-12-21/hcaptcha/engine-firefox.png),
+  [chromium](bot-checks/2026-12-21/hcaptcha/chromium.png).
+
+| | ManagedWebEngine | Firefox mask | Chromium |
+|---|---|---|---|
+| Load | 200, 4.3 s | 200, 4.1 s | 200, 0.3 s |
+| What it shows | the form, an empty space where the widget goes | same | the "I am human" checkbox |
+| Console errors | none | none | none |
+| Uncaught script errors | `ReferenceError: Image is not defined` (twice) | same | none |
+| Failed requests | `favicon.ico` 404 | same | `logo.png` aborted |
+| Script, long tasks | 5933 ms; 6 (8130 ms), longest 1844 ms in `api.js` | 5965 ms; 6 (8326 ms) | 904 ms; 6 (990 ms) |
+
+What hCaptcha shows now: the message "Your browser plugins or privacy policies are blocking the hCaptcha service" is gone,
+so `hcaptcha.render` no longer throws in the widget's constructor. The widget is still not drawn: where Chromium shows the
+checkbox, the engine leaves the space empty, and the page's script throws `ReferenceError: Image is not defined` twice. The
+`Image` constructor (HTML's legacy factory `new Image()` for `HTMLImageElement`) is missing in the engine; it is the next layer
+to look at. The long script time is unchanged.
+
+## Google's lite sign-in form painted (#1451, 2026-12-21)
+
+Follow-up 4 of the re-run below. **Cause: paint order in flex and grid containers (Layout).** The identifier page
+(`WebLiteSignIn`) is a flex container (`.BDEI9`, `position: relative`) whose first child is an absolute white layer over the
+whole container (`.yamFqe { position: absolute; inset: 0; background: #fff }`), followed by the card (`.Ha17qf`,
+`position: relative`). Both paint in the z-index 0 layer in tree order, so the card belongs above the layer. The flex and
+grid layouts appended absolutely positioned children after all items, and the stacking walk takes the fragment order as tree
+order: the layer painted over the card, and only the two links (`position: relative; z-index: 1`) showed. Scripts play no
+part: the page with every script removed showed the same. Fixed generally: the children of a flex or grid container are
+kept in the order-modified document order, absolute children counted as `order: 0` (CSS Flexbox 1 §5.4). Reduced cases:
+`StackingContextTests` (flex and grid) and the reference page `tests/reference-pages/stacking/flex-absolute-layer.html`.
+
+| Before | Engine (own identity) | Chromium |
+| --- | --- | --- |
+| [engine-before](bot-checks/2026-12-21/google-signin/engine-before.png) | [engine](bot-checks/2026-12-21/google-signin/engine.png) | [chromium](bot-checks/2026-12-21/google-signin/chromium.png) |
+
+Regression check (local, before and after the fix on the same machine): WPT reftests of `css/css-flexbox/` and
+`css/css-grid/` 719 → 720 of 2642 (`css/css-flexbox/flexbox-paint-ordering-003.html` now passes, none fails that passed,
+the same 7 timeouts); the whole WPT reftest suite 4598 → 4599 of 11209 (`baseline.txt` updated from 4572, which was stale; the other flips between the two full runs were timing-dependent tests that pass again alone or fail the same way before); the render
+comparison of all 131 reference pages: none changed by the fix (`webgpu/cube` and `webgpu/triangle` differ from their
+references the same way before and after, there is no WebGPU adapter in the container). `css-position` is not vendored.
+
+Left over, small: the card sits at the top instead of centred (the container's growing `::before` and `::after` with
+`min-height: 100vh`), it is taller than in Chromium, and the field's label sits a few pixels off.
+
+## GitHub sign-in after the CSSOM core (#1452, 2026-12-21)
+
+Follow-up 9 below: `https://github.com/login` alone from `tests/bot-checks.txt`, with the CSSOM core of #1452
+(`document.styleSheets`, `CSSStyleSheet.insertRule` and the rule classes, `document.domain`), run as
+`dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- <github line> <folder> --settle-seconds 8` (engine
+identity only; Chromium 156.0.8078.4 for comparison). The first screens and `results.json` of this run are in
+[bot-checks/2026-12-21/](bot-checks/2026-12-21/): [engine](bot-checks/2026-12-21/github-signin/engine.png),
+[chromium](bot-checks/2026-12-21/github-signin/chromium.png).
+
+| | ManagedWebEngine | Chromium |
+|---|---|---|
+| Result | loaded in 14.3 s, form drawn (username, password, "Sign in", "Create an account", footer); no logo and no "Sign in to GitHub" heading, no "Continue with Google/Apple" and no passkey button; similarity 0.92 | loaded in 0.5 s, 0 errors |
+| Console (uncaught script errors, in this order) | `Uncaught TypeError: Property 'i' of object is not a function`; `Uncaught TypeError: Property 'n' of object is not a function`; 2 × `Uncaught TypeError: Cannot read property 'indexOf' of undefined`; no console errors, no failed requests | none |
+| Script time | 6.4 s of script, 11 long tasks (the longest 4.6 s in `core-*.js`) | 0.2 s |
+
+Before (2026-12-17): 7 errors. Gone: `insertRule` not a function (the CSSOM core), "Unable to get document domain" (the
+`document.domain` getter) and one of the three `indexOf` of undefined, which was a follow-up error of the failed
+`insertRule`. Re-assessed: the `'i'`/`'n'` not a function errors and the two other `indexOf` errors stay with the CSSOM in
+place, so they are not follow-up errors of the missing CSSOM; their cause is still unknown (the missing React parts, the
+passkey and the social sign-in buttons, are most likely where they break) and stays open as before.
 
 ## Re-run of 2026-12-17 after `<noscript>` and iframes in shadow trees (#1405)
 

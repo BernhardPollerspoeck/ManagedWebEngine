@@ -17,7 +17,7 @@ public static class IpcSerializer
         typeof(CreatePage), typeof(DeclineNewWindow), typeof(SetProxy), typeof(ClearHttpCache), typeof(ClosePage), typeof(Navigate), typeof(Reload), typeof(Stop), typeof(Resize),
         typeof(PointerInput), typeof(WheelInput), typeof(KeyInput), typeof(TextInput), typeof(PasteText), typeof(CompositionUpdate), typeof(CompositionCommit),
         typeof(CompositionCancel), typeof(ScrollTo), typeof(PopState), typeof(SetHistoryLength),
-        typeof(GetPageText), typeof(FrameAck), typeof(SerializeDocument), typeof(PrintToPdf), typeof(GetAccessibilityTree),
+        typeof(GetPageText), typeof(FrameAck), typeof(FramePresented), typeof(SerializeDocument), typeof(PrintToPdf), typeof(EndPrintPreview), typeof(GetAccessibilityTree),
         typeof(PerformAccessibilityAction), typeof(SelectOptions), typeof(FilesChosen), typeof(SetInspectorEnabled), typeof(GetDomChildren), typeof(GetNodeStyles),
         typeof(GetBoxModel), typeof(HighlightNode), typeof(ClearHighlight), typeof(SetInspectMode), typeof(RemoteFrameStateChanged), typeof(Heartbeat),
         typeof(HangForTest), typeof(ProbeSandboxForTest), typeof(SandboxProbeForTest),
@@ -130,8 +130,10 @@ public static class IpcSerializer
 [JsonSerializable(typeof(StopFind))]
 [JsonSerializable(typeof(FindResult))]
 [JsonSerializable(typeof(FrameAck))]
+[JsonSerializable(typeof(FramePresented))]
 [JsonSerializable(typeof(SerializeDocument))]
 [JsonSerializable(typeof(PrintToPdf))]
+[JsonSerializable(typeof(EndPrintPreview))]
 [JsonSerializable(typeof(PrintData))]
 [JsonSerializable(typeof(PrintBand))]
 [JsonSerializable(typeof(PrintFinished))]
@@ -296,10 +298,10 @@ internal sealed record SandboxProbeResult(bool UserFileRead, bool ProcessStarted
     : EngineMessage(new PageId(0));
 
 /// <summary>
-/// The Linux sandbox's test hook: a renderer started with --test-hooks tries to create a socket, to list $HOME and to execute a
-/// program, and answers with <see cref="SandboxProbeReply"/>; other renderers ignore it.
+/// The Linux sandbox's test hook: a renderer started with --test-hooks tries to create a socket, to list $HOME, to write a
+/// file and to execute a program, and answers with <see cref="SandboxProbeReply"/>; other renderers ignore it.
 /// </summary>
 internal sealed record SandboxProbeForTest() : HostMessage(new PageId(0));
 
 /// <summary>The renderer's answer to <see cref="SandboxProbeForTest"/>: true for each attempt that failed.</summary>
-internal sealed record SandboxProbeReply(bool SocketBlocked, bool HomeBlocked, bool ExecveBlocked) : EngineMessage(new PageId(0));
+internal sealed record SandboxProbeReply(bool SocketBlocked, bool HomeBlocked, bool WriteBlocked, bool ExecveBlocked) : EngineMessage(new PageId(0));

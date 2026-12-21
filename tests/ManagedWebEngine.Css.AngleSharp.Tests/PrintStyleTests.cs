@@ -111,6 +111,43 @@ public sealed class PrintStyleTests
         Assert.Equal(Green, StyledDocument.Of(p).Color);
     }
 
+    [Fact]
+    public void Margin_boxes_get_their_content_counters_font_colour_and_alignment_and_later_rules_win()
+    {
+        var (engine, document) = Styled("""
+            @page {
+              margin: 2cm;
+              @top-left { content: "Gazette"; color: green; font-size: 10pt; font-weight: bold }
+              @bottom-right { content: "Page " counter(page) " of " counter(pages); text-align: left; vertical-align: top }
+              @bottom-center { content: none }
+              @top-middle { content: "unknown box" }
+            }
+            @page :first { @top-left { content: "First" } }
+            html { text-align: center }
+            """);
+
+        var first = engine.GetPageStyle(document, Print, 0, A4);
+        var second = engine.GetPageStyle(document, Print, 1, A4);
+
+        Assert.Equal(2 * 96 / 2.54f, first.MarginTop!.Value, 0.1f);
+        Assert.Equal([PageMarginBoxName.TopLeft, PageMarginBoxName.BottomRight], second.MarginBoxes.Select(box => box.Name));
+        var topLeft = second.MarginBoxes[0].Style;
+        Assert.Equal([new ContentString("Gazette")], topLeft.Content!);
+        Assert.Equal(Green, topLeft.Color);
+        Assert.Equal(10 * 96 / 72f, topLeft.FontSize, 0.1f);
+        Assert.Equal(700, topLeft.FontWeight);
+        // The box's own default alignment (Paged Media 3, §5.3), not the root's text-align.
+        Assert.Equal(TextAlign.Left, topLeft.TextAlign);
+        Assert.Equal(VerticalAlignKind.Middle, topLeft.VerticalAlign.Kind);
+        var bottomRight = second.MarginBoxes[1].Style;
+        Assert.Equal(4, bottomRight.Content!.Count);
+        Assert.Equal(new CounterContent("page", null, ListStyleType.Decimal), bottomRight.Content[1]);
+        Assert.Equal(new CounterContent("pages", null, ListStyleType.Decimal), bottomRight.Content[3]);
+        Assert.Equal(TextAlign.Left, bottomRight.TextAlign);
+        Assert.Equal(VerticalAlignKind.Top, bottomRight.VerticalAlign.Kind);
+        Assert.Equal([new ContentString("First")], first.MarginBoxes[0].Style.Content!);
+    }
+
     private static (AngleSharpStyleEngine Engine, Dom.Document Document) Styled(string css)
     {
         var page = new StyledDocument();

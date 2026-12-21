@@ -283,13 +283,14 @@ public sealed class WorkerTests
             """,
             ("/classic.js", "importScripts('a.js');\npostMessage(A + B + typeof importScripts);"),
             ("/a.js", "var A = 'a'; importScripts('/b.js');"),
-            ("/b.js", "var B = 'b';"),
+            // BigInt compound assignments in imported scripts and modules go through the Jint workaround too (#1447).
+            ("/b.js", "let n = 16n; n >>= 2n; var B = 'b' + n;"),
             ("/module.js", "import { value } from './lib.js';\npostMessage(value);"),
-            ("/lib.js", "export const value = 'imported';"));
+            ("/lib.js", "let v = 6n; v |= 1n; export const value = 'imported' + v;"));
 
         Assert.Equal(2, lines.Count);
-        Assert.Contains("classic abfunction", lines);
-        Assert.Contains("module imported", lines);
+        Assert.Contains("classic ab4function", lines);
+        Assert.Contains("module imported7", lines);
     }
 
     [Fact]

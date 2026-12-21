@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Stacking: an absolute layer before a positioned flex item</title>
+<style>
+  /* #1451, reduced from Google's lite sign-in page: a flex container whose first child is an absolute white layer over the
+     whole container, then a relatively positioned card. Both paint in the z-index 0 layer in tree order, so the card with its
+     heading and field paints above the layer; only the link with z-index 1 used to show. */
+  body { margin: 0; font-family: sans-serif; }
+  .page { position: relative; display: flex; flex-direction: column; min-height: 360px; background: #e8eaed; }
+  .layer { position: absolute; inset: 0; background: #fff; }
+  .card { position: relative; width: 360px; margin: 24px auto; padding: 32px; background: #fff; border: 1px solid #dadce0;
+          border-radius: 8px; }
+  h1 { margin: 0 0 16px; font-size: 24px; font-weight: 400; text-align: center; }
+  .field { height: 40px; border: 2px solid #1a73e8; border-radius: 4px; }
+  a { position: relative; z-index: 1; display: inline-block; margin-top: 12px; color: #1a73e8; text-decoration: none; }
+  .ordered { position: relative; order: -1; margin: 24px auto 0; width: 360px; padding: 8px 32px; background: #fce8b2; }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="layer"></div>
+  <div class="card">
+    <h1>Sign in</h1>
+    <div class="field"></div>
+    <a href="#">Forgot email?</a>
+  </div>
+  <!-- order -1: before the layer (order 0 for absolute children) in the order-modified document order, so it is covered. -->
+  <div class="ordered">This bar (order -1) lies below the white layer.</div>
+</div>
+</body>
+</html>

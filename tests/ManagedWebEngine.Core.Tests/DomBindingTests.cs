@@ -88,6 +88,73 @@ public sealed class DomBindingTests
     }
 
     [Fact]
+    public void Svg_elements_have_style_and_dataset_and_svg_creates_a_zero_rect()
+    {
+        // hCaptcha sets svg.style.display and failed on the TypeError (#1448).
+        var (log, _) = Run("""
+            const ns = 'http://www.w3.org/2000/svg';
+            const svg = document.createElementNS(ns, 'svg'), circle = document.createElementNS(ns, 'circle');
+            document.body.appendChild(svg).appendChild(circle);
+            log(svg.style instanceof CSSStyleDeclaration, svg.style === svg.style, circle.style.length);
+            svg.style.display = 'block';
+            circle.style.setProperty('fill', 'red');
+            log(svg.getAttribute('style'), circle.getAttribute('style'));
+            svg.dataset.hcaptchaWidgetId = 'w1';
+            log(svg.getAttribute('data-hcaptcha-widget-id'), svg.dataset.hcaptchaWidgetId, svg.dataset === svg.dataset);
+            const rect = svg.createSVGRect();
+            log(rect instanceof DOMRect, rect.x, rect.y, rect.width, rect.height, typeof circle.createSVGRect);
+            """);
+
+        Assert.Equal(
+        [
+            "true true 0",
+            "display: block; fill: red;",
+            "w1 w1 true",
+            "true 0 0 0 0 undefined",
+        ], log);
+    }
+
+    [Fact]
+    public void Document_scripts_is_a_live_collection_of_the_html_script_elements()
+    {
+        var (log, _) = Run("""
+            const scripts = document.scripts;
+            log(scripts instanceof HTMLCollection, scripts === document.scripts, scripts.length);
+            const first = document.head.appendChild(document.createElement('script'));
+            first.id = 'one';
+            document.body.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'script'));
+            document.body.appendChild(document.createElement('script'));
+            log(scripts.length, scripts[0] === first, scripts.namedItem('one') === first);
+            first.remove();
+            log(scripts.length);
+            """);
+
+        Assert.Equal(["true true 0", "2 true true", "1"], log);
+    }
+
+    [Fact]
+    public void Iframe_reflects_allow_frameBorder_and_scrolling()
+    {
+        var (log, _) = Run("""
+            const iframe = document.createElement('iframe');
+            log(JSON.stringify([iframe.allow, iframe.frameBorder, iframe.scrolling]));
+            iframe.allow = 'fullscreen; camera';
+            iframe.frameBorder = 0;
+            iframe.scrolling = 'no';
+            log(iframe.getAttribute('allow'), iframe.getAttribute('frameborder'), iframe.getAttribute('scrolling'));
+            iframe.setAttribute('frameborder', '1');
+            log(iframe.frameBorder, iframe.outerHTML);
+            """);
+
+        Assert.Equal(
+        [
+            "[\"\",\"\",\"\"]",
+            "fullscreen; camera 0 no",
+            "1 <iframe allow=\"fullscreen; camera\" frameborder=\"1\" scrolling=\"no\"></iframe>",
+        ], log);
+    }
+
+    [Fact]
     public void Create_methods_make_nodes_of_the_right_interfaces()
     {
         var (log, _) = Run("""
@@ -788,6 +855,39 @@ public sealed class DomBindingTests
             """);
 
         Assert.Equal(["1/a/b/c bound bound f 1 bound f 2 1/a/b/x", "3 true true", "5"], log);
+    }
+
+    [Fact]
+    public void Nonce_reads_and_writes_the_elements_cryptographic_nonce_and_a_clone_keeps_it()
+    {
+        // HTMLOrSVGElement's nonce (#1447): the content attribute sets the nonce, the IDL attribute does not reflect back.
+        var (log, document) = Run("""
+            const script = document.createElement('script');
+            log(JSON.stringify(script.nonce), script.getAttribute('nonce'));
+            script.setAttribute('nonce', 'abc');
+            log(script.nonce);
+            script.nonce = 'xyz';
+            log(script.nonce, script.getAttribute('nonce'));
+            const clone = script.cloneNode();
+            log(clone.nonce, clone.getAttribute('nonce'));
+            script.removeAttribute('nonce');
+            log(JSON.stringify(script.nonce));
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            svg.nonce = 'svg-nonce';
+            log(svg.nonce, 'nonce' in document.createElementNS('urn:other', 'x'));
+            document.body.appendChild(clone);
+            """);
+
+        Assert.Equal(
+        [
+            "\"\" null",
+            "abc",
+            "xyz abc",
+            "xyz abc",
+            "\"\"",
+            "svg-nonce false",
+        ], log);
+        Assert.Equal("xyz", Assert.IsType<Element>(document.Body!.LastChild).Nonce);
     }
 
     private static (List<string> Log, Document Document) Run(string script)

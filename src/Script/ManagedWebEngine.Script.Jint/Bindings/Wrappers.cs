@@ -78,10 +78,16 @@ internal sealed class NodeWrapper : TargetWrapper
 
     public StyleDeclarationWrapper? Style { get; set; }
 
+    /// <summary>The live StyleSheetList of a document or shadow root (#1452).</summary>
+    public SheetListWrapper? StyleSheets { get; set; }
+
     public DomStringMapWrapper? Dataset { get; set; }
 
     /// <summary>form.elements and fieldset.elements (#1315), the same object on every access.</summary>
     public HtmlCollectionWrapper? FormElements { get; set; }
+
+    /// <summary>document.scripts (#1448), the same live HTMLCollection on every access.</summary>
+    public HtmlCollectionWrapper? Scripts { get; set; }
 
     /// <summary>The labels of a labelable element (#1315), the same live NodeList on every access.</summary>
     public NodeListWrapper? Labels { get; set; }

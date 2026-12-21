@@ -4,7 +4,7 @@ namespace ManagedWebEngine.Host.DevTools;
 
 /// <summary>
 /// The Performance tab's live figures: frames per second and the milliseconds per second of script, style, layout, paint and
-/// raster, computed from the latest two snapshots; the latest frame's phase durations; and the page's long tasks, newest first
+/// raster, computed from the latest two snapshots; the latest frame's phase durations; the input latency per kind of input; and the page's long tasks, newest first
 /// (at most <see cref="MaxLongTasks"/>, each once). Polls while <see cref="MetricsModel.IsActive"/> and the inspector is open.
 /// </summary>
 public sealed class PerformanceModel : MetricsModel
@@ -21,6 +21,7 @@ public sealed class PerformanceModel : MetricsModel
     private double _paintMsPerSecond;
     private double _rasterMsPerSecond;
     private FramePhaseTimings _lastFrame;
+    private InputLatency[] _inputLatencies = [];
 
     internal PerformanceModel(DevToolsInspector inspector, TimeProvider time) : base(inspector, time)
     {
@@ -61,6 +62,12 @@ public sealed class PerformanceModel : MetricsModel
         get => _rasterMsPerSecond;
         private set => Set(ref _rasterMsPerSecond, value);
     }
+
+    /// <summary>
+    /// The input latency per kind of input (#1460): p50, p95 and maximum of the engine part (input to frame) and the host part
+    /// (frame to drawn); empty until the page got numbered input.
+    /// </summary>
+    public IReadOnlyList<InputLatency> InputLatencies => _inputLatencies;
 
     /// <summary>The phase durations of the page's latest frame.</summary>
     public FramePhaseTimings LastFrame
@@ -105,6 +112,10 @@ public sealed class PerformanceModel : MetricsModel
         _previous = counters;
         TimestampMs = counters.TimestampMs;
         LastFrame = metrics.LastFrame;
+        if (!metrics.InputLatencies.AsSpan().SequenceEqual(_inputLatencies))
+        {
+            Set(ref _inputLatencies, metrics.InputLatencies, nameof(InputLatencies));
+        }
         foreach (var task in metrics.LongTasks)
         {
             if (task.Id <= _lastLongTaskId)

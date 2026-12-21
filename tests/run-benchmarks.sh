@@ -22,7 +22,7 @@ summary="$results/summary.md"
   echo "# Benchmarks"
   echo
   echo "BenchmarkDotNet, short job (1 launch, 3 warm-up and 3 measured iterations of about 100 ms, in process), $(date -u '+%Y-%m-%d %H:%M UTC')."
-  echo "Phases on a 1024x768 viewport: Parse (HTML to DOM), Style (full cascade), Layout, PaintAndRaster (display list and Skia raster of the viewport), FullRender (headless host, navigation to PNG, full page)."
+  echo "Phases on a 1024x768 viewport: Parse (HTML to DOM), Style (full cascade), Layout, PaintAndRaster (display list and Skia raster of the viewport), FullRender (headless host, navigation to PNG, full page), InputLatency (one numbered input to its frame, #1460)."
   echo
   shopt -s nullglob
   reports=("$results"/bdn/results/*-report-github.md)
@@ -30,6 +30,16 @@ summary="$results/summary.md"
     for report in "${reports[@]}"; do cat "$report"; echo; done
   else
     echo "No benchmark results: the run failed (exit code $status). See \`benchmarks.log\`."
+  fi
+  # The input latency per kind of InputLatencyBenchmarks (#1460): p50 / p95 / max of the engine and the host part.
+  latencies="$(grep -o '// Input latency .*' "$results/benchmarks.log" | sort -u)"
+  if [ -n "$latencies" ]; then
+    echo
+    echo "## Input latency (#1460)"
+    echo
+    echo "Per kind of input: engine = input to FrameReady, host = FrameReady to drawn (copy of the frame), p50 / p95 / max."
+    echo
+    echo "$latencies" | sed 's|^// |- |'
   fi
 } > "$summary"
 echo "Summary: $summary"

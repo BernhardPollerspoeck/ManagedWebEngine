@@ -123,6 +123,33 @@ public sealed class Document : Node
     public Action<Node>? ScriptInserted { get; set; }
 
     /// <summary>
+    /// Set by Core when the document's CSP list holds a policy from a response header (HTML "nonce hiding"): an element that
+    /// becomes connected gets its nonce content attribute emptied and keeps its cryptographic nonce (<see cref="Element.Nonce"/>).
+    /// </summary>
+    public bool HidesNonces { get; set; }
+
+    /// <summary>
+    /// HTML "nonce hiding" for <paramref name="root"/> and the elements in it, in its shadow trees too: called on insertion
+    /// while <see cref="HidesNonces"/> is set, and by Core for the parsed document once its policies are known.
+    /// </summary>
+    public static void HideNonces(Node root)
+    {
+        if (root is Element element)
+        {
+            element.HideNonce();
+            if (element.ShadowRoot is { } shadow)
+            {
+                HideNonces(shadow);
+            }
+        }
+
+        for (var child = root.FirstChild; child is not null; child = child.NextSibling)
+        {
+            HideNonces(child);
+        }
+    }
+
+    /// <summary>
     /// Called after a connected element was removed, from the document tree or from a shadow tree (the removed element, which
     /// may hold iframes; #1380, #1401): Core ends the nested browsing context of every iframe that is no longer connected. One callback per document, engine thread.
     /// </summary>
@@ -559,6 +586,27 @@ public sealed class Document : Node
     public bool HasShadowRoots { get; internal set; }
 
     internal HashSet<ShadowRoot> ShadowRootsWithDirtySheets { get; } = [];
+
+    private bool _documentStyleSheetsDirty;
+
+    /// <summary>
+    /// Marks the sheets of the document tree changed (#1452): a style element was inserted, removed or got other text, or a
+    /// sheet of its style or link elements changed through CSSOM. Core collects the document's sheets again before the next
+    /// style update.
+    /// </summary>
+    public void MarkDocumentStyleSheetsDirty()
+    {
+        _documentStyleSheetsDirty = true;
+        MarkLayoutDirty();
+    }
+
+    /// <summary>True once if the document tree's sheets changed since the last call.</summary>
+    public bool TakeDocumentStyleSheetsDirty()
+    {
+        var dirty = _documentStyleSheetsDirty;
+        _documentStyleSheetsDirty = false;
+        return dirty;
+    }
 
     /// <summary>The shadow roots whose style sheets changed since the last call (Core parses them again), in no order.</summary>
     public IReadOnlyList<ShadowRoot> TakeShadowRootsWithDirtySheets()

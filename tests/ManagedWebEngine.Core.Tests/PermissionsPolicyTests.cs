@@ -33,7 +33,10 @@ public sealed class PermissionsPolicyTests
                 + $"<iframe src=\"{other.Url("/frame?allowed")}\" allow=\"fullscreen; publickey-credentials-get; camera\"></iframe>"
                 + $"<iframe src=\"{other.Url("/frame?legacy")}\" allowfullscreen></iframe>"
                 + "<iframe src=\"/frame?same\"></iframe>"
-                + $"<iframe src=\"{other.Url("/nest")}\" allow=\"fullscreen\"></iframe>",
+                + $"<iframe src=\"{other.Url("/nest")}\" allow=\"fullscreen\"></iframe>"
+                // allow set through the IDL attribute before the frame navigates (#1448).
+                + "<script>const scripted = document.createElement('iframe'); scripted.allow = 'fullscreen';"
+                + $"scripted.src = '{other.Url("/frame?scripted")}'; document.body.appendChild(scripted);</script>",
                 ("Permissions-Policy", "camera=()"))
             : Html(Report));
         await using var connection = InProcessEngine.Start(Fakes.Services() with
@@ -76,6 +79,7 @@ public sealed class PermissionsPolicyTests
             "?nested-plain false false false true",
             "?plain false false false true",
             "?same true true false true",
+            "?scripted true false false true",
             "top true true false true",
         ], lines.Order());
     }

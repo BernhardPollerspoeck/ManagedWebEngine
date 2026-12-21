@@ -67,5 +67,7 @@
     <!-- The WebGL 2 sample (#1221), linked from the start page. -->
     <None Include="WebGl2Sample.html" CopyToOutputDirectory="PreserveNewest" />
     <None Include="DragAndDropSample.html" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The Linux check page (#1461), linked from the start page. -->
+    <None Include="LinuxCheck.html" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
