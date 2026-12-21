@@ -58,7 +58,7 @@ internal static class PortalPrinter
         }
 
         var layout = LayoutOf(prepared.Results.TryGetValue("page-setup", out var setup) ? setup.GetDictionary<string, VariantValue>() : [],
-            options.PrintBackground) with { HeadersAndFooters = options.HeadersAndFooters };
+            options.PrintBackground, options.HeadersAndFooters);
         var token = prepared.Results.TryGetValue("token", out var value) ? value.GetUInt32() : 0;
         var path = Path.Combine(Path.GetTempPath(), $"mwe-print-{Guid.NewGuid():N}.pdf");
         try
@@ -85,9 +85,9 @@ internal static class PortalPrinter
     /// The print layout of the portal's page setup (GtkPageSetup as a{sv}): Width and Height of the paper in mm and its
     /// Orientation; margins and scale stay as for "print to PDF" (the page's @page rules, else 1 cm), so the printout is the PDF.
     /// </summary>
-    internal static PdfPrintOptions LayoutOf(IReadOnlyDictionary<string, VariantValue> pageSetup, bool printBackground)
+    internal static PdfPrintOptions LayoutOf(IReadOnlyDictionary<string, VariantValue> pageSetup, bool printBackground, bool headersAndFooters)
     {
-        var layout = new PdfPrintOptions { PrintBackground = printBackground };
+        var layout = new PdfPrintOptions { PrintBackground = printBackground, HeadersAndFooters = headersAndFooters };
         if (pageSetup.TryGetValue("Width", out var width) && pageSetup.TryGetValue("Height", out var height)
             && width.GetDouble() is > 0 and var w && height.GetDouble() is > 0 and var h)
         {

@@ -231,6 +231,42 @@ public sealed class PrintTests
     }
 
     [Fact]
+    public async Task Long_titles_and_urls_are_cut_and_leave_the_date_and_the_page_number_alone()
+    {
+        // #1455: 400 x 300 pages with 50px margins. The long title stays between the date and the right edge of the content
+        // (centred in the room the date leaves on both sides), the long URL ends before "1/1".
+        const string Style = "<style>@page { size: 400px 300px; margin: 50px } body { margin: 0 }</style><p>Text</p>";
+        var request = Request() with { HeadersAndFooters = true, HeaderDate = "21.12.2026" };
+        await using var shortSession = await Session.StartAsync("<title>Short</title>" + Style);
+        await using var longSession = await Session.StartAsync("<title>" + string.Concat(Enumerable.Repeat("A very long title ", 30)) + "</title>" + Style,
+            "https://print.test/?" + string.Concat(Enumerable.Repeat("long-query-part&", 40)));
+
+        var (shortPixels, width, height) = (await shortSession.Engine.RenderPrintedPagesAsync(request))[0];
+        var longPixels = (await longSession.Engine.RenderPrintedPagesAsync(request))[0].Pixels;
+
+        // The date (about 54px wide from x 50) and the right of the header look the same with either title.
+        Assert.Equal(Region(shortPixels, width, new Rect(0, 0, 100, 50)), Region(longPixels, width, new Rect(0, 0, 100, 50)));
+        Assert.Equal(Region(shortPixels, width, new Rect(300, 0, 100, 50)), Region(longPixels, width, new Rect(300, 0, 100, 50)));
+        Assert.True(DarkPixels(longPixels, width, new Rect(120, 0, 160, 50)) > DarkPixels(shortPixels, width, new Rect(120, 0, 160, 50)));
+        // "1/1" at the right of the footer looks the same with either URL; the long URL fills the footer up to it.
+        var number = new Rect(326, height - 50, 74, 50);
+        Assert.Equal(Region(shortPixels, width, number), Region(longPixels, width, number));
+        Assert.True(DarkPixels(longPixels, width, new Rect(250, height - 50, 60, 50)) > 20);
+        Assert.Equal(0, DarkPixels(shortPixels, width, new Rect(250, height - 50, 60, 50)));
+    }
+
+    private static byte[] Region(byte[] pixels, int width, Rect area)
+    {
+        var result = new List<byte>();
+        for (var y = (int)area.Y; y < (int)(area.Y + area.Height); y++)
+        {
+            result.AddRange(pixels.AsSpan((y * width + (int)area.X) * 4, (int)area.Width * 4).ToArray());
+        }
+
+        return [.. result];
+    }
+
+    [Fact]
     public async Task Margin_boxes_and_headers_are_the_same_in_the_raster_bands_and_the_pdf_has_the_title()
     {
         await using var session = await Session.StartAsync("""
@@ -357,7 +393,7 @@ public sealed class PrintTests
 
         public Engine Engine => _connection.Engine!;
 
-        public static async Task<Session> StartAsync(string html)
+        public static async Task<Session> StartAsync(string html, string url = "https://print.test/")
         {
             var paint = new SkiaPaintBackend();
             var services = Fakes.Services() with
@@ -379,7 +415,7 @@ public sealed class PrintTests
             };
             var session = new Session((InProcessConnection)InProcessEngine.Start(services));
             await session.SendAsync(new CreatePage(Page, 400, 300, 1));
-            await session.SendAsync(new Navigate(Page, new NavigationId(1), "https://print.test/"));
+            await session.SendAsync(new Navigate(Page, new NavigationId(1), url));
             await session.UntilAsync(m => m is LoadStateChanged { State: LoadState.Complete });
             return session;
         }

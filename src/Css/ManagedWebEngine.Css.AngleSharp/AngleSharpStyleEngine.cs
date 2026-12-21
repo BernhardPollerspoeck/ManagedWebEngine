@@ -199,8 +199,9 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         };
     }
 
-    // The margin boxes inherit from the page context, which inherits from the root element (Paged Media 3, §4.3, §5); a box
-    // whose content computes to none or normal (an empty list or null here) is not generated.
+    // The margin boxes inherit from the page context, which inherits from the root element (Paged Media 3, §4.3, §5), except
+    // text-align and vertical-align, which the user agent sets per box; a box whose content computes to none or normal (an
+    // empty list or null here) is not generated.
     private static IReadOnlyList<PageMarginBox> MarginBoxes(Document document, SortedDictionary<PageMarginBoxName, Dictionary<PropertyId, CssValue>> boxValues,
         StyleEnvironment environment)
     {
@@ -213,6 +214,10 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
         var result = new List<PageMarginBox>();
         foreach (var (name, values) in boxValues)
         {
+            // The user agent's text-align and vertical-align of each box (§5.3, table 1) beat what the root passes down.
+            var (align, vertical) = DefaultAlignment(name);
+            values.TryAdd(PropertyId.TextAlign, new CssKeyword(align));
+            values.TryAdd(PropertyId.VerticalAlign, new CssKeyword(vertical));
             var style = StyleComputer.Compute(root, parent, values, new StyleContext(environment, root), isPseudo: true);
             if (style.Content is { Count: > 0 })
             {
@@ -222,6 +227,18 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
 
         return result;
     }
+
+    private static (Keyword Align, Keyword Vertical) DefaultAlignment(PageMarginBoxName name) => name switch
+    {
+        PageMarginBoxName.TopLeftCorner or PageMarginBoxName.BottomLeftCorner => (Keyword.Right, Keyword.Middle),
+        PageMarginBoxName.TopRightCorner or PageMarginBoxName.BottomRightCorner => (Keyword.Left, Keyword.Middle),
+        PageMarginBoxName.TopLeft or PageMarginBoxName.BottomLeft => (Keyword.Left, Keyword.Middle),
+        PageMarginBoxName.TopCenter or PageMarginBoxName.BottomCenter => (Keyword.Center, Keyword.Middle),
+        PageMarginBoxName.TopRight or PageMarginBoxName.BottomRight => (Keyword.Right, Keyword.Middle),
+        PageMarginBoxName.LeftTop or PageMarginBoxName.RightTop => (Keyword.Center, Keyword.Top),
+        PageMarginBoxName.LeftMiddle or PageMarginBoxName.RightMiddle => (Keyword.Center, Keyword.Middle),
+        _ => (Keyword.Center, Keyword.Bottom),
+    };
 
     private static Size? PageBoxSize(PageSize? size, Size paper, StyleEnvironment environment)
     {

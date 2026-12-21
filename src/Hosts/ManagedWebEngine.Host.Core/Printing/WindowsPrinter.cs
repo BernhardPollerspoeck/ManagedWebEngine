@@ -68,8 +68,7 @@ internal static partial class WindowsPrinter
             var choice = new WindowsPrintChoice(GetDeviceCaps(dc, PHYSICALWIDTH), GetDeviceCaps(dc, PHYSICALHEIGHT), GetDeviceCaps(dc, LOGPIXELSX),
                 GetDeviceCaps(dc, LOGPIXELSY), GetDeviceCaps(dc, PHYSICALOFFSETX), GetDeviceCaps(dc, PHYSICALOFFSETY), ranges,
                 (int)dialog.nCopies, (dialog.Flags & PD_COLLATE) != 0);
-            var job = WindowsPrintJob.From(choice, options.PrintBackground);
-            job = job with { Layout = job.Layout with { HeadersAndFooters = options.HeadersAndFooters } };
+            var job = WindowsPrintJob.From(choice, options.PrintBackground, options.HeadersAndFooters);
             var device = new GdiPrintDevice(dc, choice);
             device.StartDoc(options.Title.Length > 0 ? options.Title : "Page");
             try

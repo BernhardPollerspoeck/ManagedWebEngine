@@ -33,20 +33,21 @@ internal sealed partial class Page
         {
             var style = marginBox.Style;
             var text = MarginBoxText(style.Content ?? [], pageNumber, pageCount);
-            var (defaultAlign, defaultVertical) = DefaultAlignment(marginBox.Name);
+            // The style engine sets each box's own text-align and vertical-align (Paged Media 3, §5.3).
+            var rtl = style.Direction == Direction.Rtl;
             var align = style.TextAlign switch
             {
-                TextAlign.Left or TextAlign.Justify => 0f,
                 TextAlign.Center => 0.5f,
-                TextAlign.Right or TextAlign.End => 1f,
-                _ => defaultAlign,
+                TextAlign.Right => 1f,
+                TextAlign.Start => rtl ? 1f : 0f,
+                TextAlign.End => rtl ? 0f : 1f,
+                _ => 0f,
             };
             var vertical = style.VerticalAlign.Kind switch
             {
                 VerticalAlignKind.Top or VerticalAlignKind.TextTop => 0f,
-                VerticalAlignKind.Middle => 0.5f,
                 VerticalAlignKind.Bottom or VerticalAlignKind.TextBottom => 1f,
-                _ => defaultVertical,
+                _ => 0.5f,
             };
             var font = new FontQuery(style.FontFamily, style.FontWeight, style.FontStyle switch
             {
@@ -65,23 +66,25 @@ internal sealed partial class Page
         }
 
         // The page's own margin boxes go first: an edge with one of them gets no header or footer.
-        var font8 = new FontQuery(["sans-serif"], 400, FontSlant.Upright);
+        var headerFont = new FontQuery(["sans-serif"], 400, FontSlant.Upright);
         var width = box.Size.Width - box.Left - box.Right;
-        if (box.Top >= HeaderMinMargin && !box.MarginBoxes.Any(b => b.Name is >= PageMarginBoxName.TopLeftCorner and <= PageMarginBoxName.TopRightCorner))
+        if (box.Top >= HeaderMinMargin && !box.MarginBoxes.Any(b => b.Name is PageMarginBoxName.TopLeftCorner or PageMarginBoxName.TopLeft
+                or PageMarginBoxName.TopCenter or PageMarginBoxName.TopRight or PageMarginBoxName.TopRightCorner))
         {
             var area = new Rect(box.Left, 0, width, box.Top);
             var date = request.HeaderDate ?? string.Empty;
-            var dateWidth = AddLine(items, date, area, width / 2, font8, HeaderFontSize, HeaderColor, 0, 0.5f);
+            var dateWidth = AddLine(items, date, area, width / 2, headerFont, HeaderFontSize, HeaderColor, 0, 0.5f);
             var titleRoom = dateWidth > 0 ? width - 2 * (dateWidth + HeaderGap) : width;
-            AddLine(items, document.Title, area, titleRoom, font8, HeaderFontSize, HeaderColor, 0.5f, 0.5f);
+            AddLine(items, document.Title, area, titleRoom, headerFont, HeaderFontSize, HeaderColor, 0.5f, 0.5f);
         }
 
-        if (box.Bottom >= HeaderMinMargin && !box.MarginBoxes.Any(b => b.Name is >= PageMarginBoxName.BottomRightCorner and <= PageMarginBoxName.BottomLeftCorner))
+        if (box.Bottom >= HeaderMinMargin && !box.MarginBoxes.Any(b => b.Name is PageMarginBoxName.BottomLeftCorner
+                or PageMarginBoxName.BottomLeft or PageMarginBoxName.BottomCenter or PageMarginBoxName.BottomRight or PageMarginBoxName.BottomRightCorner))
         {
             var area = new Rect(box.Left, box.Size.Height - box.Bottom, width, box.Bottom);
             var number = string.Create(CultureInfo.InvariantCulture, $"{pageNumber}/{pageCount}");
-            var numberWidth = AddLine(items, number, area, width, font8, HeaderFontSize, HeaderColor, 1, 0.5f);
-            AddLine(items, document.Url.Href, area, width - numberWidth - HeaderGap, font8, HeaderFontSize, HeaderColor, 0, 0.5f);
+            var numberWidth = AddLine(items, number, area, width, headerFont, HeaderFontSize, HeaderColor, 1, 0.5f);
+            AddLine(items, document.Url.Href, area, width - numberWidth - HeaderGap, headerFont, HeaderFontSize, HeaderColor, 0, 0.5f);
         }
 
         return items;
@@ -174,63 +177,13 @@ internal sealed partial class Page
                         "pages" => pageCount,
                         _ => 0,
                     };
-                    text.Append(FormatCounter(value, counter.Style));
+                    text.Append(CounterFormat.Format(value, counter.Style));
                     break;
             }
         }
 
         return text.ToString();
     }
-
-    private static string FormatCounter(int value, ListStyleType style) => style switch
-    {
-        ListStyleType.None => string.Empty,
-        ListStyleType.LowerRoman when value is > 0 and < 4000 => Roman(value).ToLowerInvariant(),
-        ListStyleType.UpperRoman when value is > 0 and < 4000 => Roman(value),
-        ListStyleType.LowerAlpha when value > 0 => Alpha(value, 'a'),
-        ListStyleType.UpperAlpha when value > 0 => Alpha(value, 'A'),
-        _ => value.ToString(CultureInfo.InvariantCulture),
-    };
-
-    private static string Roman(int value)
-    {
-        ReadOnlySpan<int> values = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
-        string[] symbols = ["M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I"];
-        var text = new StringBuilder();
-        for (var i = 0; i < values.Length; i++)
-        {
-            for (; value >= values[i]; value -= values[i])
-            {
-                text.Append(symbols[i]);
-            }
-        }
-
-        return text.ToString();
-    }
-
-    private static string Alpha(int value, char first)
-    {
-        var text = new StringBuilder();
-        for (; value > 0; value = (value - 1) / 26)
-        {
-            text.Insert(0, (char)(first + (value - 1) % 26));
-        }
-
-        return text.ToString();
-    }
-
-    // The default text-align and vertical-align of each box (Paged Media 3, §5.3, table 1), as 0 start, 0.5 centre, 1 end.
-    private static (float Align, float Vertical) DefaultAlignment(PageMarginBoxName name) => name switch
-    {
-        PageMarginBoxName.TopLeftCorner or PageMarginBoxName.BottomLeftCorner => (1, 0.5f),
-        PageMarginBoxName.TopRightCorner or PageMarginBoxName.BottomRightCorner => (0, 0.5f),
-        PageMarginBoxName.TopLeft or PageMarginBoxName.BottomLeft => (0, 0.5f),
-        PageMarginBoxName.TopCenter or PageMarginBoxName.BottomCenter => (0.5f, 0.5f),
-        PageMarginBoxName.TopRight or PageMarginBoxName.BottomRight => (1, 0.5f),
-        PageMarginBoxName.LeftTop or PageMarginBoxName.RightTop => (0.5f, 0),
-        PageMarginBoxName.LeftMiddle or PageMarginBoxName.RightMiddle => (0.5f, 0.5f),
-        _ => (0.5f, 1),
-    };
 
     /// <summary>
     /// The area of a margin box on the page (Paged Media 3, §5.3, simplified): the corners are the corners of the margins; the
