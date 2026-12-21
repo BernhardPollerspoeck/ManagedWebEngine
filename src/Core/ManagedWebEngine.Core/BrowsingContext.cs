@@ -1348,7 +1348,7 @@ internal sealed partial class BrowsingContext : IDisposable
             .ToDictionary(link => link, link => (Href: link.GetAttribute("href"), Sheets: new List<StyleSheet>()));
         _insertedLoads.Clear();
         Action<Element> styleSheetLinkChanged = link =>
-            DelayLoad(document, LoadInsertedStyleSheetAsync(document, link, baseUrl, sheets, linkedSheets, cancellationToken));
+            DelayLoad(document, LoadInsertedStyleSheetAsync(document, link, baseUrl, linkedSheets, cancellationToken));
         document.LinkChanged = styleSheetLinkChanged;
         var asyncScripts = await RunScriptsAsync(document, baseUrl, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
@@ -2699,11 +2699,11 @@ internal sealed partial class BrowsingContext : IDisposable
     }
 
     /// <summary>
-    /// Loads the sheet of a style sheet link a script inserted or whose <c>href</c> it changed (#1432), then applies the
-    /// document's sheets again (the parsed ones, then those of the inserted links in the order they arrived) and fires
+    /// Loads the sheet of a style sheet link a script inserted or whose <c>href</c> it changed (#1432), then has the
+    /// document's sheets collected again in tree order (#1452) and fires
     /// <c>load</c> at the link, or <c>error</c> when its sheet did not load.
     /// </summary>
-    private async Task LoadInsertedStyleSheetAsync(Document document, Element link, Url baseUrl, IReadOnlyList<StyleSheet> parsed,
+    private async Task LoadInsertedStyleSheetAsync(Document document, Element link, Url baseUrl,
         Dictionary<Element, (string? Href, List<StyleSheet> Sheets)> linked, CancellationToken cancellationToken)
     {
         if (!link.IsConnected || !IsStyleSheetLink(link) || IsPrintOnly(link) || link.GetAttribute("href") is not { Length: > 0 } href
