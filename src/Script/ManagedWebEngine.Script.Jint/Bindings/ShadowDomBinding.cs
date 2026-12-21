@@ -142,12 +142,14 @@ internal sealed partial class DomBindings
                     throw TypeError("Failed to set 'adoptedStyleSheets': the value is not a sequence.");
                 }
 
-                var sheets = new List<ConstructedStyleSheet>();
+                var sheets = new List<CssStyleSheet>();
                 var length = (int)TypeConverter.ToLength(list.Get("length"));
                 for (var i = 0; i < length; i++)
                 {
                     sheets.Add(list.Get(i) is StyleSheetWrapper wrapper && wrapper.Bindings == this
-                        ? wrapper.Sheet
+                        ? wrapper.Sheet.IsConstructed
+                            ? wrapper.Sheet
+                            : throw DomError("NotAllowedError", "Failed to set the 'adoptedStyleSheets' property on 'ShadowRoot': Can't adopt non-constructed stylesheets.")
                         : throw TypeError("Failed to set 'adoptedStyleSheets': an item is not a constructed CSSStyleSheet."));
                 }
 
@@ -171,21 +173,6 @@ internal sealed partial class DomBindings
 
             This<SlotElement>(t).Assign(nodes);
             return JsValue.Undefined;
-        });
-
-        var styleSheet = Interface("CSSStyleSheet", null, (prototype, _) =>
-            new StyleSheetWrapper(this, new ConstructedStyleSheet(), prototype));
-        Method(styleSheet, "replaceSync", 1, (t, args) =>
-        {
-            ThisSheet(t).Text = Text(args, 0, "replaceSync");
-            return JsValue.Undefined;
-        });
-        Method(styleSheet, "replace", 1, (t, args) =>
-        {
-            var wrapper = (StyleSheetWrapper)t;
-            ThisSheet(t).Text = Text(args, 0, "replace");
-            var promise = (ObjectInstance)Engine.GetValue("Promise");
-            return Engine.Call(promise.Get("resolve"), promise, [wrapper]);
         });
 
         Document.SlotChangeNeeded = () => _queueMicrotask(new ClrFunction(Engine, "fireSlotChanges", (_, _) =>
@@ -236,23 +223,4 @@ internal sealed partial class DomBindings
         args.Length > 0 && args[0] is ObjectInstance options && TypeConverter.ToBoolean(options.Get("flatten"))
             ? slot.FlattenedAssignedNodes()
             : slot.AssignedNodes;
-
-    private ConstructedStyleSheet ThisSheet(JsValue thisObject) =>
-        thisObject is StyleSheetWrapper wrapper && wrapper.Bindings == this ? wrapper.Sheet : throw TypeError("Illegal invocation");
-}
-
-/// <summary>The script object of a constructed style sheet (<c>new CSSStyleSheet()</c>).</summary>
-internal sealed class StyleSheetWrapper : ObjectInstance
-{
-    public StyleSheetWrapper(DomBindings bindings, ConstructedStyleSheet sheet, ObjectInstance prototype) : base(bindings.Engine)
-    {
-        Bindings = bindings;
-        Sheet = sheet;
-        Prototype = prototype;
-        sheet.ScriptWrapper = this;
-    }
-
-    public DomBindings Bindings { get; }
-
-    public ConstructedStyleSheet Sheet { get; }
 }

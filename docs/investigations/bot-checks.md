@@ -4,8 +4,8 @@ Which bot checks and sign-in pages of everyday use pass in ManagedWebEngine, and
 run ends with its prioritised follow-ups.
 
 The newest runs are those of 2026-12-21: the Cloudflare challenge after the `nonce` IDL attribute (#1447), the hCaptcha
-run (#1448) and Google's lite sign-in form (#1451) directly below, then the re-run of 2026-12-17 (#1405); the first run of
-2026-12-16 (#1389) follows them as "before".
+run (#1448), Google's lite sign-in form (#1451) and GitHub's sign-in after the CSSOM core (#1452) directly below, then the
+re-run of 2026-12-17 (#1405); the first run of 2026-12-16 (#1389) follows them as "before".
 
 **Why Chromium appears in this report.** Chromium is not part of ManagedWebEngine, and the engine does not use it. It is only
 the yardstick of the measurement: the real-site tool (`tests/ManagedWebEngine.RealSites`) loads every page a second time in
@@ -95,6 +95,27 @@ references the same way before and after, there is no WebGPU adapter in the cont
 
 Left over, small: the card sits at the top instead of centred (the container's growing `::before` and `::after` with
 `min-height: 100vh`), it is taller than in Chromium, and the field's label sits a few pixels off.
+
+## GitHub sign-in after the CSSOM core (#1452, 2026-12-21)
+
+Follow-up 9 below: `https://github.com/login` alone from `tests/bot-checks.txt`, with the CSSOM core of #1452
+(`document.styleSheets`, `CSSStyleSheet.insertRule` and the rule classes, `document.domain`), run as
+`dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- <github line> <folder> --settle-seconds 8` (engine
+identity only; Chromium 156.0.8078.4 for comparison). The first screens and `results.json` of this run are in
+[bot-checks/2026-12-21/](bot-checks/2026-12-21/): [engine](bot-checks/2026-12-21/github-signin/engine.png),
+[chromium](bot-checks/2026-12-21/github-signin/chromium.png).
+
+| | ManagedWebEngine | Chromium |
+|---|---|---|
+| Result | loaded in 14.3 s, form drawn (username, password, "Sign in", "Create an account", footer); no logo and no "Sign in to GitHub" heading, no "Continue with Google/Apple" and no passkey button; similarity 0.92 | loaded in 0.5 s, 0 errors |
+| Console (uncaught script errors, in this order) | `Uncaught TypeError: Property 'i' of object is not a function`; `Uncaught TypeError: Property 'n' of object is not a function`; 2 × `Uncaught TypeError: Cannot read property 'indexOf' of undefined`; no console errors, no failed requests | none |
+| Script time | 6.4 s of script, 11 long tasks (the longest 4.6 s in `core-*.js`) | 0.2 s |
+
+Before (2026-12-17): 7 errors. Gone: `insertRule` not a function (the CSSOM core), "Unable to get document domain" (the
+`document.domain` getter) and one of the three `indexOf` of undefined, which was a follow-up error of the failed
+`insertRule`. Re-assessed: the `'i'`/`'n'` not a function errors and the two other `indexOf` errors stay with the CSSOM in
+place, so they are not follow-up errors of the missing CSSOM; their cause is still unknown (the missing React parts, the
+passkey and the social sign-in buttons, are most likely where they break) and stays open as before.
 
 ## Re-run of 2026-12-17 after `<noscript>` and iframes in shadow trees (#1405)
 

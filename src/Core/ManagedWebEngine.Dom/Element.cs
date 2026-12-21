@@ -31,6 +31,12 @@ public class Element : Node
 
     public override string NodeName => TagName;
 
+    /// <summary>
+    /// The CSSOM sheet of a style element (made by <see cref="CssStyleSheet.OfStyleElement"/>) or of a style sheet link (set
+    /// by Core once its sheet loaded, #1452); null otherwise.
+    /// </summary>
+    public CssStyleSheet? CssSheet { get; set; }
+
     public string? NamespaceUri { get; }
 
     public string? Prefix { get; }
@@ -561,6 +567,19 @@ public class Element : Node
         if (attribute.NamespaceUri is null && IsHtml && LocalName == "link" && attribute.LocalName is "rel" or "href" or "sizes" or "type")
         {
             NodeDocument.LinkChanged?.Invoke(this);
+        }
+
+        // The media of a style or link element decides whether its sheet applies (#1452): its scope's sheets change.
+        if (attribute.NamespaceUri is null && IsHtml && LocalName is HtmlNames.Style or HtmlNames.Link && attribute.LocalName == "media")
+        {
+            if (GetRoot() is ShadowRoot root)
+            {
+                root.MarkStyleSheetsDirty();
+            }
+            else if (InDocumentTree)
+            {
+                NodeDocument.MarkDocumentStyleSheetsDirty();
+            }
         }
 
         // HTML: srcdoc wins over src, so a src change of an iframe with a srcdoc attribute does not navigate it.

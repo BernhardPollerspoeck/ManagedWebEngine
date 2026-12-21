@@ -619,6 +619,19 @@ public abstract partial class Node : EventTarget
         }
     }
 
+    private static void ForgetStyleSheets(Node node)
+    {
+        if (node is Element { IsHtml: true, LocalName: HtmlNames.Style } style)
+        {
+            style.CssSheet = null;
+        }
+
+        for (var child = node._firstChild; child is not null; child = child._nextSibling)
+        {
+            ForgetStyleSheets(child);
+        }
+    }
+
     private static bool ContainsStyleSheetElement(Node node)
     {
         if (node is Element { IsHtml: true, LocalName: HtmlNames.Style or HtmlNames.Link })
@@ -724,6 +737,17 @@ public abstract partial class Node : EventTarget
             ShadowTreeChildrenChanged(node, null);
         }
 
+        if (this is Element { IsHtml: true, LocalName: HtmlNames.Style } style)
+        {
+            // Its text changed: a new sheet from the text, without the CSSOM changes of the old one (#1452).
+            style.CssSheet = null;
+        }
+
+        if (InDocumentTree && (this is Element { IsHtml: true, LocalName: HtmlNames.Style } || ContainsStyleSheetElement(node)))
+        {
+            _document.MarkDocumentStyleSheetsDirty();
+        }
+
         MarkSubtreeStyleDirty();
         _document.MarkLayoutDirty();
         _document.MutationListener?.ChildrenChanged(this, node, null, previous, reference);
@@ -824,6 +848,18 @@ public abstract partial class Node : EventTarget
         if (_document.HasShadowRoots)
         {
             ShadowTreeChildrenChanged(child, oldShadowRoot);
+        }
+
+        if (this is Element { IsHtml: true, LocalName: HtmlNames.Style } style)
+        {
+            style.CssSheet = null;
+        }
+
+        if (wasConnected && InDocumentTree && (this is Element { IsHtml: true, LocalName: HtmlNames.Style } || ContainsStyleSheetElement(child)))
+        {
+            // A removed style element loses its sheet with the CSSOM changes; inserted again, it gets a new one from its text.
+            ForgetStyleSheets(child);
+            _document.MarkDocumentStyleSheetsDirty();
         }
 
         MarkSubtreeStyleDirty();

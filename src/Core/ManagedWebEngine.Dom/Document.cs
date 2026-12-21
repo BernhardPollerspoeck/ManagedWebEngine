@@ -587,6 +587,27 @@ public sealed class Document : Node
 
     internal HashSet<ShadowRoot> ShadowRootsWithDirtySheets { get; } = [];
 
+    private bool _documentStyleSheetsDirty;
+
+    /// <summary>
+    /// Marks the sheets of the document tree changed (#1452): a style element was inserted, removed or got other text, or a
+    /// sheet of its style or link elements changed through CSSOM. Core collects the document's sheets again before the next
+    /// style update.
+    /// </summary>
+    public void MarkDocumentStyleSheetsDirty()
+    {
+        _documentStyleSheetsDirty = true;
+        MarkLayoutDirty();
+    }
+
+    /// <summary>True once if the document tree's sheets changed since the last call.</summary>
+    public bool TakeDocumentStyleSheetsDirty()
+    {
+        var dirty = _documentStyleSheetsDirty;
+        _documentStyleSheetsDirty = false;
+        return dirty;
+    }
+
     /// <summary>The shadow roots whose style sheets changed since the last call (Core parses them again), in no order.</summary>
     public IReadOnlyList<ShadowRoot> TakeShadowRootsWithDirtySheets()
     {

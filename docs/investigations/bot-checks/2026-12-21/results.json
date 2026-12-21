@@ -5,7 +5,7 @@
   "siteTimeoutSeconds": 30,
   "settleSeconds": 8,
   "firefoxMask": false,
-  "durationSeconds": 23.6,
+  "durationSeconds": 58.5,
   "chromium": {
     "version": "156.0.8078.4",
     "notAvailable": null
@@ -107,6 +107,81 @@
           ]
         },
         "errorCount": 5,
+        "networkRequests": null,
+        "cacheHits": null
+      }
+    },
+    {
+      "name": "github-signin",
+      "url": "https://github.com/login",
+      "notReachable": false,
+      "similarity": 0.92225,
+      "managedWebEngine": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 14.349,
+        "httpStatus": 200,
+        "consoleErrors": [],
+        "scriptErrors": [
+          "Uncaught TypeError: Property \u0027i\u0027 of object is not a function",
+          "Uncaught TypeError: Property \u0027n\u0027 of object is not a function",
+          "Uncaught TypeError: Cannot read property \u0027indexOf\u0027 of undefined",
+          "Uncaught TypeError: Cannot read property \u0027indexOf\u0027 of undefined"
+        ],
+        "failedRequests": [],
+        "failedFonts": [],
+        "screenshot": "github-signin/engine.png",
+        "fullPageScreenshot": "github-signin/engine-full.png",
+        "evidence": {
+          "finalUrl": "https://github.com/login",
+          "title": "Sign in to GitHub \u00B7 GitHub",
+          "text": "Skip to content Username or email address Password Forgot password? New to GitHub? Create an account Terms Privacy Docs Contact GitHub Support Manage cookies Do not share my personal information",
+          "iframes": 0,
+          "documents": 1,
+          "scriptMs": 6379.6,
+          "taskMs": 11609.2,
+          "longTasks": 11,
+          "longTaskMs": 11292.1,
+          "longestTasks": [
+            "4618.0 ms Script https://github.githubassets.com/assets/core-80fd26043d59c05d.js",
+            "3698.1 ms Other https://github.com/login",
+            "1888.1 ms Script",
+            "451.2 ms StyleLayout",
+            "116.7 ms StyleLayout"
+          ]
+        },
+        "errorCount": 4,
+        "networkRequests": null,
+        "cacheHits": null
+      },
+      "managedWebEngineFirefoxMask": null,
+      "chromium": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 0.4759074,
+        "httpStatus": 200,
+        "consoleErrors": [],
+        "scriptErrors": [],
+        "failedRequests": [],
+        "failedFonts": [],
+        "screenshot": "github-signin/chromium.png",
+        "fullPageScreenshot": "github-signin/chromium-full.png",
+        "evidence": {
+          "finalUrl": "https://github.com/login",
+          "title": "Sign in to GitHub \u00B7 GitHub",
+          "text": "Skip to content Sign in to GitHub Username or email address Password Forgot password? or Continue with Google Continue with Apple New to GitHub? Create an account Sign in with a passkey Terms Privacy Docs Contact GitHub Support Manage cookies Do not share my personal information",
+          "iframes": 0,
+          "documents": 3,
+          "scriptMs": 226.91400000000002,
+          "taskMs": 501.942,
+          "longTasks": 2,
+          "longTaskMs": 238,
+          "longestTasks": [
+            "119.0 ms",
+            "119.0 ms"
+          ]
+        },
+        "errorCount": 0,
         "networkRequests": null,
         "cacheHits": null
       }

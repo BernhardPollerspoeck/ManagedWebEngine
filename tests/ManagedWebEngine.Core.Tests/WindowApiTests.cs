@@ -279,6 +279,198 @@ public sealed class WindowApiTests
     }
 
     [Fact]
+    public async Task Cssom_sheets_and_rules_change_style_and_layout_at_once()
+    {
+        await using var session = await Session.OpenAsync("""
+            <link rel="stylesheet" href="/same.css"><link rel="stylesheet" href="https://other.test/x.css">
+            <link rel="stylesheet" href="/moved.css">
+            <style id="s" title="main">#a{width:100px} @media screen { #a { height: 10px } }</style>
+            <div id="a"></div>
+            <script>
+              const a = document.getElementById('a'), s = document.getElementById('s').sheet, rules = s.cssRules;
+              console.log('sheets', document.styleSheets.length, document.styleSheets[3] === s, s instanceof CSSStyleSheet,
+                s.ownerNode.id, s.href, s.title, rules.length, rules === s.cssRules);
+              console.log('rule', rules[0].type, rules[0] instanceof CSSStyleRule, rules[0].selectorText, rules[0].style.width,
+                rules[0].cssText, rules[0].parentStyleSheet === s);
+              console.log('media', rules[1] instanceof CSSMediaRule, rules[1] instanceof CSSGroupingRule, rules[1].media.mediaText,
+                rules[1].conditionText, rules[1].cssRules[0].selectorText, rules[1].cssRules[0].parentRule === rules[1]);
+              console.log('insert', s.insertRule('#a { width: 50px; }', 2), rules.length, getComputedStyle(a).width, a.offsetWidth);
+              rules[2].style.width = '70px';
+              console.log('style', getComputedStyle(a).width, rules[2].cssText);
+              rules[2].selectorText = '#none';
+              console.log('selector', getComputedStyle(a).width);
+              s.deleteRule(2);
+              console.log('delete', rules.length, getComputedStyle(a).width);
+              for (const [text, index] of [['#a {}', 9], ['garbage', 0], ['@import url(x.css);', 1], ['#a {}', -1]]) {
+                try { s.insertRule(text, index); } catch (e) { console.log('throws', text, e.name); }
+              }
+              try { s.deleteRule(5); } catch (e) { console.log('delete throws', e.name); }
+              console.log('add', s.addRule('#a', 'height: 20px'), rules.length, getComputedStyle(a).height);
+              s.removeRule(rules.length - 1);
+              rules[1].insertRule('#a { height: 30px }', 1);
+              console.log('group', rules[1].cssRules.length, getComputedStyle(a).height);
+              s.disabled = true;
+              console.log('disabled', getComputedStyle(a).width);
+              s.disabled = false;
+              const added = document.head.appendChild(document.createElement('style'));
+              added.sheet.insertRule('#a { color: rgb(0, 0, 255) }');
+              console.log('inserted', document.styleSheets.length, getComputedStyle(a).color);
+              added.remove();
+              console.log('removed', document.styleSheets.length, getComputedStyle(a).color, added.sheet);
+              const links = document.querySelectorAll('link');
+              console.log('same', links[0].sheet.href, links[0].sheet.cssRules.length, links[0].sheet.cssRules[0].selectorText);
+              try { links[1].sheet.cssRules; } catch (e) { console.log('cross', e.name, links[1].sheet.href); }
+              // The attribute now does not make the sheet loaded without CORS readable: the response decides.
+              links[1].setAttribute('crossorigin', '');
+              try { links[1].sheet.cssRules; } catch (e) { console.log('cross late', e.name); }
+              // A redirect to another origin: the sheet's href is the requested URL, its target stays hidden.
+              try { links[2].sheet.cssRules; } catch (e) { console.log('moved', e.name, links[2].sheet.href); }
+              try { links[1].sheet.insertRule('#a {}'); } catch (e) { console.log('cross insert', e.name); }
+              const c = new CSSStyleSheet({ media: 'print' });
+              c.replaceSync('a { color: red } @keyframes k { from { opacity: 0 } to { opacity: 1 } }');
+              console.log('constructed', c.cssRules.length, c.cssRules[1] instanceof CSSKeyframesRule, c.cssRules[1].name,
+                c.cssRules[1].findRule('to').keyText, c.media.mediaText, c.ownerNode, c.href);
+              const frame = c.cssRules[1].cssRules[1];
+              frame.keyText = 'from';
+              console.log('keytext', frame.keyText, c.cssRules[1].findRule('from') === frame);
+              try { c.insertRule('@import url(x.css);'); } catch (e) { console.log('constructed import', e.name); }
+              try { s.replaceSync(''); } catch (e) { console.log('replace owned', e.name); }
+              console.log('domain', document.domain);
+              document.domain = 'window.test';
+              for (const domain of ['other.test', 'test']) {
+                try { document.domain = domain; } catch (e) { console.log('domain throws', domain, e.name); }
+              }
+            </script>
+            """);
+
+        var console = session.Console();
+
+        Assert.Contains("sheets 4 true true s null main 2 true", console);
+        Assert.Contains("rule 1 true #a 100px #a { width: 100px; } true", console);
+        Assert.Contains("media true true screen screen #a true", console);
+        Assert.Contains("insert 2 3 50px 50", console);
+        Assert.Contains("style 70px #a { width: 70px; }", console);
+        Assert.Contains("selector 100px", console);
+        Assert.Contains("delete 2 100px", console);
+        Assert.Contains("throws #a {} IndexSizeError", console);
+        Assert.Contains("throws garbage SyntaxError", console);
+        Assert.Contains("throws @import url(x.css); HierarchyRequestError", console);
+        Assert.Contains("delete throws IndexSizeError", console);
+        Assert.Contains("add -1 3 20px", console);
+        Assert.Contains("group 2 30px", console);
+        Assert.Contains("disabled auto", console);
+        Assert.Contains("inserted 5 rgb(0, 0, 255)", console);
+        Assert.Contains("removed 4 rgb(0, 0, 0) null", console);
+        Assert.Contains("same https://window.test/same.css 2 #linked", console);
+        Assert.Contains("cross SecurityError https://other.test/x.css", console);
+        Assert.Contains("cross late SecurityError", console);
+        Assert.Contains("moved SecurityError https://window.test/moved.css", console);
+        Assert.Contains("cross insert SecurityError", console);
+        Assert.Contains("constructed 2 true k 100% print null null", console);
+        Assert.Contains("keytext 0% true", console);
+        Assert.Contains("constructed import SyntaxError", console);
+        Assert.Contains("replace owned NotAllowedError", console);
+        Assert.Contains("domain window.test", console);
+        Assert.Contains("domain throws other.test SecurityError", console);
+        Assert.Contains("domain throws test SecurityError", console);
+    }
+
+    [Fact]
+    public async Task Cssom_rule_classes_shadow_sheets_and_a_changed_style_text()
+    {
+        await using var session = await Session.OpenAsync("""
+            <base href="/sub/">
+            <link rel="stylesheet" href="linked.css" media="screen" title="alt">
+            <style id="s">@import url("imp.css") layer(base) screen; @font-face { font-family: X; src: url(x.woff2) }
+              @supports (display: grid) { #a { color: rgb(0, 128, 0) } } @layer base { #a { width: 10px } } @layer one, two;
+              @container card (width > 10px) { #a { color: red } } @page :first { margin: 1cm }
+              #a { color: rgb(1, 1, 1); & span { color: rgb(2, 2, 2) } }</style>
+            <style id="t">#c { width: 5px }</style>
+            <div id="a"><span id="b"></span></div><p id="c"></p><div id="host"></div><p id="late"></p>
+            <script>
+              const s = document.getElementById('s').sheet, r = s.cssRules;
+              console.log('import', r[0] instanceof CSSImportRule, r[0].href, r[0].media.mediaText, r[0].layerName, r[0].styleSheet);
+              console.log('font', r[1] instanceof CSSFontFaceRule, r[1].type, r[1].cssText);
+              r[1].style.setProperty('font-weight', 'bold');
+              console.log('descriptors', r[1].style.getPropertyValue('src'), r[1].style.length, r[1].cssText);
+              console.log('supports', r[2] instanceof CSSSupportsRule, r[2] instanceof CSSConditionRule, r[2].conditionText, r[2].type);
+              console.log('layer', r[3] instanceof CSSLayerBlockRule, r[3].name, r[4] instanceof CSSLayerStatementRule, r[4].nameList.join());
+              console.log('container', r[5] instanceof CSSContainerRule, r[5].containerName, r[5].containerQuery, r[5].conditionText);
+              console.log('page', r[6] instanceof CSSPageRule, r[6].selectorText, r[6].style.length > 0, r[6].type);
+              try { r[6].insertRule('a {}'); } catch (e) { console.log('page insert', e.name); }
+              r[7].style.color = 'rgb(3, 3, 3)';
+              console.log('nested', r[7].cssText, getComputedStyle(document.getElementById('a')).color,
+                getComputedStyle(document.getElementById('b')).color);
+              try { s.insertRule('@foo bar;'); } catch (e) { console.log('unknown', e.name); }
+              console.log('property', s.insertRule('@property --x { syntax: "*"; inherits: false }', 1), r[1].type);
+              const link = document.querySelector('link').sheet;
+              console.log('link', link.media.mediaText, link.title, link.cssRules.length, link.cssRules[1].media.mediaText, link.href);
+              const t = document.getElementById('t'), c = document.getElementById('c'), old = t.sheet;
+              old.insertRule('#c { width: 6px }', 1);
+              console.log('cssom', getComputedStyle(c).width);
+              t.textContent = '#c { width: 7px }';
+              console.log('text', getComputedStyle(c).width, t.sheet !== old, t.sheet.cssRules.length, document.styleSheets.length);
+              t.sheet.insertRule('#c { width: 8px }', 1);
+              console.log('cssom again', getComputedStyle(c).width);
+              t.remove();
+              document.head.append(t);
+              console.log('reinserted', t.sheet.cssRules.length, getComputedStyle(c).width);
+              t.setAttribute('media', 'print');
+              console.log('media print', getComputedStyle(c).width);
+              t.removeAttribute('media');
+              const root = document.getElementById('host').attachShadow({ mode: 'open' });
+              root.innerHTML = '<style>p { width: 8px }</style><p>x</p>';
+              console.log('shadow', root.styleSheets.length, root.styleSheets[0].ownerNode === root.firstChild, document.styleSheets.length);
+              root.styleSheets[0].insertRule('p { width: 9px }', 1);
+              console.log('shadow rule', getComputedStyle(root.lastChild).width);
+              const constructed = new CSSStyleSheet({ media: 'print' });
+              constructed.replaceSync('p { width: 11px }');
+              root.adoptedStyleSheets = [constructed];
+              console.log('constructed print', getComputedStyle(root.lastChild).width);
+              constructed.media.mediaText = 'screen';
+              console.log('constructed screen', getComputedStyle(root.lastChild).width);
+              // A style element a script inserts loads its @import; poll for the imported rule until it applies.
+              const late = document.head.appendChild(document.createElement('style')), target = document.getElementById('late');
+              late.textContent = '@import url("late.css");';
+              (function poll() {
+                if (getComputedStyle(target).color === 'rgb(4, 5, 6)') { console.log('import applied'); } else { setTimeout(poll, 10); }
+              })();
+            </script>
+            """);
+
+        // The @import of the inserted style element loads after the script: wait until the page reports it applied.
+        for (var i = 0; i < 50 && !session.Console().Contains("import applied"); i++)
+        {
+            await session.SyncAsync();
+        }
+
+        var console = session.Console();
+
+        Assert.Contains("import true imp.css screen base null", console);
+        Assert.Contains("font true 5 @font-face { font-family: X; src: url(x.woff2) }", console);
+        Assert.Contains("descriptors url(x.woff2) 3 @font-face { font-family: X; src: url(x.woff2); font-weight: bold; }", console);
+        Assert.Contains("supports true true (display: grid) 12", console);
+        Assert.Contains("layer true base true one,two", console);
+        Assert.Contains("container true card (width > 10px) card (width > 10px)", console);
+        Assert.Contains("page true :first true 6", console);
+        Assert.Contains("page insert HierarchyRequestError", console);
+        Assert.Contains("nested #a { color: rgb(3, 3, 3); & span { color: rgb(2, 2, 2) } } rgb(3, 3, 3) rgb(2, 2, 2)", console);
+        Assert.Contains("unknown SyntaxError", console);
+        Assert.Contains("property 1 0", console);
+        Assert.Contains("link screen alt 2 print https://window.test/sub/linked.css", console);
+        Assert.Contains("cssom 6px", console);
+        Assert.Contains("text 7px true 1 3", console);
+        Assert.Contains("cssom again 8px", console);
+        Assert.Contains("reinserted 1 7px", console);
+        Assert.Contains("media print auto", console);
+        Assert.Contains("shadow 1 true 3", console);
+        Assert.Contains("shadow rule 9px", console);
+        Assert.Contains("constructed print 9px", console);
+        Assert.Contains("constructed screen 11px", console);
+        Assert.Contains("import applied", console);
+    }
+
+    [Fact]
     public async Task Animation_frame_callbacks_run_once_per_frame_before_the_frame()
     {
         await using var session = await Session.OpenAsync("""
@@ -1030,21 +1222,36 @@ public sealed class WindowApiTests
         }
     }
 
-    /// <summary>Serves the one page for every URL of https://window.test/.</summary>
+    /// <summary>
+    /// Serves the one page for every URL, except a style sheet for every URL ending in .css (the CSSOM tests' linked and
+    /// imported sheets; late.css its own), and a redirect for /moved.css to the other origin's /target.css (the CSSOM tests' href).
+    /// </summary>
     private sealed class OnePage(string html) : IHttpTransport
     {
+        public const string LinkedSheet = "#linked { color: rgb(1, 2, 3) } @media print { #linked { color: red } }";
+
+        public const string LateSheet = "#late { color: rgb(4, 5, 6) }";
+
         public Task<HttpResponse> SendAsync(HttpRequest request, CancellationToken cancellationToken)
         {
+            var css = request.Url.Href.Split('?')[0].EndsWith(".css", StringComparison.Ordinal);
+            var moved = request.Url.Href == "https://window.test/moved.css";
+            var late = request.Url.Href.EndsWith("/late.css", StringComparison.Ordinal);
             var headers = new HeaderList();
-            headers.Add("Content-Type", "text/html; charset=utf-8");
+            headers.Add("Content-Type", css ? "text/css; charset=utf-8" : "text/html; charset=utf-8");
+            if (moved)
+            {
+                headers.Add("Location", "https://other.test/target.css");
+            }
+
             return Task.FromResult(new HttpResponse
             {
                 Url = request.Url,
-                Status = 200,
-                StatusText = "OK",
+                Status = moved ? 302 : 200,
+                StatusText = moved ? "Found" : "OK",
                 Headers = headers,
                 Protocol = HttpProtocol.Http11,
-                Body = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(html)),
+                Body = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(late ? LateSheet : css ? LinkedSheet : html)),
             });
         }
     }
