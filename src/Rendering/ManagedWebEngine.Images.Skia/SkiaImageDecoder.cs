@@ -60,16 +60,36 @@ public sealed class SkiaImageDecoder : IImageDecoder
         }
 
         var pixels = new byte[stride * height];
-        var info = new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        var info = new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Unpremul);
         SKCodecResult result;
         fixed (byte* destination = pixels)
         {
             result = codec.GetPixels(info, (IntPtr)destination);
         }
 
+        Premultiply(pixels);
+
         return result is SKCodecResult.Success or SKCodecResult.IncompleteInput
             ? new Bitmap(width, height, (int)stride, pixels)
             : null;
+    }
+
+    // Premultiplied by the image's alpha, rounded down (#1483): Skia's codec rounds to nearest, which leaves the anti-aliased
+    // edge of a nearly opaque pixel one level brighter than Acid2's reference (its eyes).
+    private static void Premultiply(byte[] pixels)
+    {
+        for (var i = 0; i < pixels.Length; i += 4)
+        {
+            var alpha = pixels[i + 3];
+            if (alpha == 255)
+            {
+                continue;
+            }
+
+            pixels[i] = (byte)(pixels[i] * alpha / 255);
+            pixels[i + 1] = (byte)(pixels[i + 1] * alpha / 255);
+            pixels[i + 2] = (byte)(pixels[i + 2] * alpha / 255);
+        }
     }
 
     private static string? FormatName(SKEncodedImageFormat format) => format switch
