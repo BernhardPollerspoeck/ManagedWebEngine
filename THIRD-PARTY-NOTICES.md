@@ -19,7 +19,7 @@ versions lists both.
 
 | Package | Version | Licence | Source | Copyright |
 | --- | --- | --- | --- | --- |
-| `Acornima` | 1.2.0 | BSD-3-Clause | https://github.com/adams85/acornima | Adam Simon |
+| `Acornima` | 1.6.2 | BSD-3-Clause | https://github.com/adams85/acornima | Adam Simon |
 | `AngleSharp` | 1.11.0 | MIT | https://github.com/AngleSharp/AngleSharp | Copyright 2013-2026, AngleSharp. |
 | `AngleSharp.Css` | 1.6.0 | MIT | https://github.com/AngleSharp/AngleSharp.Css | Copyright (c) 2013 - 2026 AngleSharp |
 | `Avalonia` | 12.1.3 | MIT | https://github.com/AvaloniaUI/Avalonia | Copyright 2013-2026 © The AvaloniaUI Project |
