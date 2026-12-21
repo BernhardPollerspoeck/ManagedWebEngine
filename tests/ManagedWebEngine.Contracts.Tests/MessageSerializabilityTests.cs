@@ -230,6 +230,29 @@ public sealed class MessageSerializabilityTests
     }
 
     [Fact]
+    public void Print_preview_requests_their_end_and_the_pages_numbers_sizes_and_total_travel_over_the_wire()
+    {
+        // The print preview (#1456): the pages to paint in the request, the page's number and size in its bands, the total.
+        var request = new PrintToPdf(new PageId(1), 5, 793.7f, 1122.5f, false, null, null, null, null, 1, false, "2-") { RasterScale = 1.5f, PreviewPages = "3" };
+        var back = Assert.IsType<PrintToPdf>(IpcSerializer.DeserializeHostMessage(IpcSerializer.Serialize(request)));
+        Assert.Equal(request, back);
+        Assert.Equal("3", back.PreviewPages);
+        Assert.NotEqual(request, request with { PreviewPages = null });
+
+        var end = new EndPrintPreview(new PageId(1));
+        Assert.Equal(end, IpcSerializer.DeserializeHostMessage(IpcSerializer.Serialize(end)));
+
+        var band = new PrintBand(new PageId(1), 5, 0, 2, 1, 0, [1, 2, 3, 4, 5, 6, 7, 8]) { PageNumber = 3, PageWidth = 1.5f, PageHeight = 0.5f };
+        Assert.Equal(band, IpcSerializer.DeserializeEngineMessage(IpcSerializer.Serialize(band)));
+        Assert.NotEqual(band, band with { PageNumber = 2 });
+        Assert.NotEqual(band, band with { PageHeight = 1 });
+
+        var finished = new PrintFinished(new PageId(1), 5, 1, null) { TotalPages = 4 };
+        Assert.Equal(4, Assert.IsType<PrintFinished>(IpcSerializer.DeserializeEngineMessage(IpcSerializer.Serialize(finished))).TotalPages);
+        Assert.NotEqual(finished, finished with { TotalPages = 3 });
+    }
+
+    [Fact]
     public void Performance_metrics_compare_their_long_tasks_by_content_and_travel_over_the_wire()
     {
         var request = new GetPerformanceMetrics(new PageId(3), 4);

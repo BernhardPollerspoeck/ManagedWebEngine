@@ -17,7 +17,7 @@ public static class IpcSerializer
         typeof(CreatePage), typeof(DeclineNewWindow), typeof(SetProxy), typeof(ClearHttpCache), typeof(ClosePage), typeof(Navigate), typeof(Reload), typeof(Stop), typeof(Resize),
         typeof(PointerInput), typeof(WheelInput), typeof(KeyInput), typeof(TextInput), typeof(PasteText), typeof(CompositionUpdate), typeof(CompositionCommit),
         typeof(CompositionCancel), typeof(ScrollTo), typeof(PopState), typeof(SetHistoryLength),
-        typeof(GetPageText), typeof(FrameAck), typeof(SerializeDocument), typeof(PrintToPdf), typeof(GetAccessibilityTree),
+        typeof(GetPageText), typeof(FrameAck), typeof(SerializeDocument), typeof(PrintToPdf), typeof(EndPrintPreview), typeof(GetAccessibilityTree),
         typeof(PerformAccessibilityAction), typeof(SelectOptions), typeof(FilesChosen), typeof(SetInspectorEnabled), typeof(GetDomChildren), typeof(GetNodeStyles),
         typeof(GetBoxModel), typeof(HighlightNode), typeof(ClearHighlight), typeof(SetInspectMode), typeof(RemoteFrameStateChanged), typeof(Heartbeat),
         typeof(HangForTest), typeof(ProbeSandboxForTest), typeof(SandboxProbeForTest),
@@ -132,6 +132,7 @@ public static class IpcSerializer
 [JsonSerializable(typeof(FrameAck))]
 [JsonSerializable(typeof(SerializeDocument))]
 [JsonSerializable(typeof(PrintToPdf))]
+[JsonSerializable(typeof(EndPrintPreview))]
 [JsonSerializable(typeof(PrintData))]
 [JsonSerializable(typeof(PrintBand))]
 [JsonSerializable(typeof(PrintFinished))]
