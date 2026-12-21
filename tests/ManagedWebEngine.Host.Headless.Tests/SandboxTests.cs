@@ -145,16 +145,19 @@ public sealed class SandboxTests : IDisposable
         }
     }
 
-    [Fact]
-    public async Task Landlock_lets_the_network_profile_write_only_its_writable_folders()
+    [Theory]
+    [InlineData(SandboxProfile.Network)]
+    [InlineData(SandboxProfile.Gpu)]
+    public async Task Landlock_lets_the_network_and_gpu_profiles_write_only_their_writable_folders(SandboxProfile profile)
     {
         if (!SeccompFilter.IsSupported || Landlock.Abi < 1)
         {
             Assert.Skip("Landlock exists on Linux 5.13 or later (x86-64, arm64) with Landlock enabled only.");
         }
 
-        // The launcher as the host starts the network process without namespaces (#1464), with a shell in its place that
-        // tries what a taken-over network process would: list $HOME, write into $HOME, write into its writable folder. (Its
+        // The launcher as the host starts the network or GPU process without namespaces (#1464), with a shell in its place
+        // that tries what a taken-over process would: list $HOME, write into $HOME, write into its writable folder; and the
+        // GPU process reads the Vulkan driver and loader the environment names (tests/webgpu-probe.sh: SwiftShader). (Its
         // messages go to standard output; /dev/null is readable only, as for the renderer.)
         var writable = Directory.CreateTempSubdirectory("mwe-landlock-network-");
         try
@@ -165,11 +168,18 @@ public sealed class SandboxTests : IDisposable
                 listing=$(ls "$HOME" 2>&1) && echo home-listed
                 (echo x > "$HOME/mwe-landlock-probe-$$") 2>&1 && echo home-written && rm -f "$HOME/mwe-landlock-probe-$$"
                 (echo x > "$MWE_WRITABLE/written") 2>&1 && echo writable-written
+                if [ -n "$VK_ICD_FILENAMES" ]; then
+                  folder=$(dirname "$VK_ICD_FILENAMES")
+                  manifest=$(cat "$VK_ICD_FILENAMES") && driver=$(head -c 4 "$folder/libvk_swiftshader.so") && echo driver-read
+                  for loader in $(echo "$LD_LIBRARY_PATH" | tr ':' ' '); do
+                    [ -e "$loader/libvulkan.so.1" ] && content=$(head -c 4 "$loader/libvulkan.so.1") && echo loader-read
+                  done
+                fi
                 true
                 """);
             var launcher = IpcEngineConnection.RendererStartInfo(Path.Combine(AppContext.BaseDirectory, NamespaceLauncher.FileName));
             NamespaceLauncher.AddRenderer(launcher, shell, [writable.FullName], memoryLimitBytes: null, namespaces: false, landlock: true,
-                profile: SandboxProfile.Network);
+                profile: profile);
             launcher.Environment["MWE_WRITABLE"] = writable.FullName;
             launcher.RedirectStandardOutput = true;
             using var process = Process.Start(launcher)!;
@@ -181,6 +191,12 @@ public sealed class SandboxTests : IDisposable
             Assert.Contains("writable-written", lines);
             Assert.DoesNotContain("home-listed", lines);
             Assert.DoesNotContain("home-written", lines);
+            if (profile == SandboxProfile.Gpu && Environment.GetEnvironmentVariable("VK_ICD_FILENAMES") is { Length: > 0 } manifest
+                && File.Exists(Path.Combine(Path.GetDirectoryName(manifest)!, "libvk_swiftshader.so")))
+            {
+                Assert.Contains("driver-read", lines);
+                Assert.Contains("loader-read", lines);
+            }
             Assert.True(File.Exists(Path.Combine(writable.FullName, "written")));
         }
         finally
@@ -419,10 +435,14 @@ public sealed class SeccompFilterTests
             Assert.Equal(Eperm, Run(program, arch, numbers[name]));
         }
 
-        // Only Unix domain sockets: the renderers' endpoint.
-        Assert.Equal(Allow, Run(program, arch, numbers["socket"], 1));
-        Assert.Equal(Eperm, Run(program, arch, numbers["socket"], 2));
-        Assert.Equal(Eperm, Run(program, arch, numbers["socket"], 10));
+        // Only Unix domain stream sockets (also with SOCK_CLOEXEC and SOCK_NONBLOCK): the renderers' endpoint; no datagram
+        // socket, which could send to /dev/log without connect, and no Internet socket.
+        Assert.Equal(Allow, Run(program, arch, numbers["socket"], 1, 1));
+        Assert.Equal(Allow, Run(program, arch, numbers["socket"], 1, 0x80801));
+        Assert.Equal(Eperm, Run(program, arch, numbers["socket"], 1, 2));
+        Assert.Equal(Eperm, Run(program, arch, numbers["socket"], 1, 5));
+        Assert.Equal(Eperm, Run(program, arch, numbers["socket"], 2, 1));
+        Assert.Equal(Eperm, Run(program, arch, numbers["socket"], 10, 1));
         // ioctl: the runtime's (FIONREAD), DRM (DRM_IOCTL_VERSION, an i915 GEM call), dma-buf (DMA_BUF_IOCTL_SYNC), sync files
         // (SYNC_IOC_MERGE) and NVIDIA's; not TIOCSTI (typing into the terminal) nor other devices' (a loop device's).
         foreach (var request in (ulong[])[0x541B, 0xC0406400, 0xC010646B, 0x40086200, 0xC0303E03, 0xC00446CA])

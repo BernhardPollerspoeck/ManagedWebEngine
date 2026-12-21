@@ -336,8 +336,11 @@ public static unsafe class LauncherProgram
 
     // What a profile reads besides the system folders (#1464). The network process: the folder of the resolver's configuration
     // when /etc/resolv.conf links out of /etc (systemd-resolved's /run/systemd/resolve). The GPU process: /sys, where Mesa and
-    // libdrm find the GPUs and their PCI ids, and the Vulkan drivers' manifests named in the environment with the libraries
-    // they name (only these files, not their folders).
+    // libdrm find the GPUs and their PCI ids, the Vulkan drivers' manifests named in the environment with the libraries
+    // they name, and the Vulkan loaders (libvulkan.so*) in the folders of LD_LIBRARY_PATH (as tests/webgpu-probe.sh makes
+    // Chromium's SwiftShader visible): only these files, not their folders. A link is given as itself (the path the
+    // program opens, bound with its target's content in the mount view) and as its target (for Landlock, whose rules
+    // hold for the file reached).
     private static IEnumerable<string> ProfileReadOnly(SandboxProfile profile)
     {
         switch (profile)
@@ -363,6 +366,19 @@ public static unsafe class LauncherProgram
                             {
                                 yield return library;
                             }
+                        }
+                    }
+                }
+
+                foreach (var folder in (Environment.GetEnvironmentVariable("LD_LIBRARY_PATH") ?? "").Split(':', StringSplitOptions.RemoveEmptyEntries)
+                    .Where(f => Path.IsPathFullyQualified(f) && Directory.Exists(f)))
+                {
+                    foreach (var loader in Directory.GetFiles(folder, "libvulkan.so*").Order(StringComparer.Ordinal))
+                    {
+                        if (ResolveFile(loader) is { } target)
+                        {
+                            yield return loader;
+                            yield return target;
                         }
                     }
                 }
@@ -461,17 +477,23 @@ public static unsafe class LauncherProgram
         Mount(folder, target, null, Native.MS_BIND | Native.MS_REC);
         if (readOnly)
         {
-            // A remount in a user namespace must keep the flags the mount had (they are locked).
-            Native.StatVfs status;
-            var flags = Native.MS_REMOUNT | Native.MS_BIND | Native.MS_RDONLY;
-            if (Native.statvfs(Native.Utf8(folder), &status) == 0)
-            {
-                flags |= status.Flags & (Native.MS_NOSUID | Native.MS_NODEV | Native.MS_NOEXEC | Native.MS_NOATIME | Native.MS_NODIRATIME);
-                flags |= (status.Flags & 4096) != 0 ? Native.MS_RELATIME : 0;
-            }
-
-            Mount(null, target, null, flags);
+            RemountReadOnly(folder, target);
         }
+    }
+
+    // Makes the bind mount at target read-only. A remount in a user namespace must keep the flags the mount of source had
+    // (they are locked); 4096 is ST_RELATIME of statvfs.
+    private static void RemountReadOnly(string source, string target)
+    {
+        Native.StatVfs status;
+        var flags = Native.MS_REMOUNT | Native.MS_BIND | Native.MS_RDONLY;
+        if (Native.statvfs(Native.Utf8(source), &status) == 0)
+        {
+            flags |= status.Flags & (Native.MS_NOSUID | Native.MS_NODEV | Native.MS_NOEXEC | Native.MS_NOATIME | Native.MS_NODIRATIME);
+            flags |= (status.Flags & 4096) != 0 ? Native.MS_RELATIME : 0;
+        }
+
+        Mount(null, target, null, flags);
     }
 
     // Mirrors a single file of the host read-only at the same path in the new root (unless a mounted folder shows it already).
@@ -493,15 +515,7 @@ public static unsafe class LauncherProgram
         File.WriteAllBytes(target, []);
         view.Targets.Add(target);
         Mount(file, target, null, Native.MS_BIND);
-        Native.StatVfs status;
-        var flags = Native.MS_REMOUNT | Native.MS_BIND | Native.MS_RDONLY;
-        if (Native.statvfs(Native.Utf8(file), &status) == 0)
-        {
-            flags |= status.Flags & (Native.MS_NOSUID | Native.MS_NODEV | Native.MS_NOEXEC | Native.MS_NOATIME | Native.MS_NODIRATIME);
-            flags |= (status.Flags & 4096) != 0 ? Native.MS_RELATIME : 0;
-        }
-
-        Mount(null, target, null, flags);
+        RemountReadOnly(file, target);
     }
 
     /// <summary>The mount view under construction: its root, the folders mounted into it, and the folders created on the way.</summary>

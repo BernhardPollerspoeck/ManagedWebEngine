@@ -49,6 +49,7 @@ public static class SeccompFilter
     private const uint AfInet6 = 10;
     private const uint AfNetlink = 16;
     private const uint NetlinkRoute = 0;
+    private const uint SockStream = 1;
 
     /// <summary>The allowed system calls, each with why the renderer needs it (the PR's list).</summary>
     public static IReadOnlyList<(string Name, string Reason)> Allowed { get; } =
@@ -205,7 +206,7 @@ public static class SeccompFilter
         .. Allowed,
         ("socket", "only AF_INET and AF_INET6 (HTTP, WebSocket and DNS connections) and AF_NETLINK with NETLINK_ROUTE (the C library's address checks); no Unix domain socket"),
         ("connect", "connecting to web servers and the DNS resolver (only Internet sockets can be created)"),
-        ("bind", "the netlink socket of the address checks; a bound Internet socket cannot serve, as listen is denied"),
+        ("bind", "the netlink socket of the address checks (a filter cannot read the address family of bind): a TCP socket cannot serve, as listen is denied, but a UDP socket bound to a port of the host can answer datagrams"),
         ("accept", "the renderers' connections on the endpoint that listens before the filter"),
         ("accept4", "the renderers' connections on the endpoint that listens before the filter"),
         ("mkdir", "the folders of the cookie jar and the disk cache (x86-64 only)"),
@@ -222,7 +223,7 @@ public static class SeccompFilter
         .. Allowed.Select(a => a.Name == "ioctl"
             ? ("ioctl", "only FIONREAD, FIONBIO, FIOCLEX, TCGETS and TIOCGWINSZ, and the GPU drivers' requests: DRM ('d'), dma-buf ('b'), sync files ('>') and NVIDIA ('F')")
             : a),
-        ("socket", "only AF_UNIX: the renderers' endpoint"),
+        ("socket", "only AF_UNIX with SOCK_STREAM: the renderers' endpoint (no datagram socket, which could send to /dev/log or the journal without connect)"),
         ("bind", "the renderers' endpoint"),
         ("listen", "the renderers' endpoint"),
         ("accept", "the renderers' connections"),
@@ -326,7 +327,7 @@ public static class SeccompFilter
     private static SockFilter[] Rules(string name, int processId, uint deny, SandboxProfile profile) => name switch
     {
         "socket" when profile == SandboxProfile.Network => NetworkSocket(deny),
-        "socket" => OneOf(0, [AfUnix], deny),
+        "socket" => UnixStreamSocket(deny),
         "ioctl" when profile == SandboxProfile.Gpu => OneOf(1, [Fionread, Fionbio, Fioclex, Tcgets, Tiocgwinsz], deny, [DrmType, DmaBufType, SyncFileType, NvidiaType]),
         "clone" =>
         [
@@ -354,6 +355,19 @@ public static class SeccompFilter
         Jump(Bpf.Jeq, AfNetlink, 0, 2),
         LoadArgument(2),
         Jump(Bpf.Jeq, NetlinkRoute, 1, 0),
+        Return(deny),
+        Return(RetAllow),
+    ];
+
+    // The GPU process's sockets: Unix domain stream sockets only (the type in the low four bits; above them the flags
+    // SOCK_NONBLOCK and SOCK_CLOEXEC).
+    private static SockFilter[] UnixStreamSocket(uint deny) =>
+    [
+        LoadArgument(0),
+        Jump(Bpf.Jeq, AfUnix, 0, 3),
+        LoadArgument(1),
+        new SockFilter(Bpf.Alu | Bpf.And | Bpf.K, 0, 0, 0xF),
+        Jump(Bpf.Jeq, SockStream, 1, 0),
         Return(deny),
         Return(RetAllow),
     ];

@@ -24,6 +24,7 @@ public sealed class FileGrantsTests : IDisposable
         }
 
         var granted = Directory.CreateDirectory(Path.Combine(_folder.FullName, "granted")).FullName;
+        Directory.CreateDirectory(Path.Combine(granted, "sub"));
         await File.WriteAllTextAsync(Path.Combine(granted, "page.html"), "<p>granted</p>", TestContext.Current.CancellationToken);
         await File.WriteAllTextAsync(Path.Combine(_folder.FullName, "secret.txt"), "not granted", TestContext.Current.CancellationToken);
         var host = new FileGrants();
@@ -54,8 +55,19 @@ public sealed class FileGrantsTests : IDisposable
             Assert.NotNull(response.Headers.Get("Last-Modified"));
         }
 
+        // A folder below the grant is never handed over (its descriptor would lead up past the mount view with ".."), and a
+        // missing file is reported as not readable, not as not granted.
+        var folder = await Assert.ThrowsAsync<NetException>(() => Task.Run(() => network.Open("renderer", Url("sub", "granted")),
+            TestContext.Current.CancellationToken));
+        Assert.Contains("cannot be read", folder.Message, StringComparison.Ordinal);
+        var missing = await Assert.ThrowsAsync<NetException>(() => Task.Run(() => network.Open("renderer", Url("missing.html", "granted")),
+            TestContext.Current.CancellationToken));
+        Assert.Contains("cannot be read", missing.Message, StringComparison.Ordinal);
+
         // Outside the granted folder, through a ".." out of it, for another renderer, and with a wrong secret: no file.
-        await Assert.ThrowsAsync<NetException>(() => Task.Run(() => network.Open("renderer", Url("secret.txt")), TestContext.Current.CancellationToken));
+        var outside = await Assert.ThrowsAsync<NetException>(() => Task.Run(() => network.Open("renderer", Url("secret.txt")),
+            TestContext.Current.CancellationToken));
+        Assert.Contains("not below a folder the host opened", outside.Message, StringComparison.Ordinal);
         await Assert.ThrowsAsync<NetException>(() => Task.Run(() => network.Open("renderer", Url("granted", "..", "secret.txt")),
             TestContext.Current.CancellationToken));
         await Assert.ThrowsAsync<NetException>(() => Task.Run(() => network.Open("another", Url("page.html", "granted")),

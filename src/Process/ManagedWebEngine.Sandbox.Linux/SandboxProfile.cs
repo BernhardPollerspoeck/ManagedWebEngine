@@ -10,14 +10,15 @@ public enum SandboxProfile : byte
     Renderer,
 
     /// <summary>
-    /// The network process: the host's network (no own network namespace), Internet and Unix sockets, writes only in its session,
-    /// cookie and cache folders; local files come opened from the host.
+    /// The network process: the host's network (no own network namespace), Internet sockets (its Unix domain sockets exist
+    /// before its filter, which allows no new one), writes only in its session, cookie and cache folders; local files come
+    /// opened from the host.
     /// </summary>
     Network,
 
     /// <summary>
-    /// The GPU process: no network, only Unix sockets, the GPU's device files (/dev/dri) and /sys read-only, writes only in its
-    /// session folder.
+    /// The GPU process: no network, only Unix domain stream sockets, the GPU's device files (/dev/dri) and /sys read-only, the
+    /// Vulkan driver and loader files its environment names, writes only in its session folder.
     /// </summary>
     Gpu,
 }

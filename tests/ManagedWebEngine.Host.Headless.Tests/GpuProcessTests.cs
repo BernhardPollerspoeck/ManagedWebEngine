@@ -104,7 +104,15 @@ public sealed class GpuProcessTests : IDisposable
         await manager.SendAsync(new Navigate(Page, new NavigationId(1), new Uri(path).AbsoluteUri), timeout.Token);
 
         var first = await states.UntilAsync(s => s is "ready" or "no-adapter" || s.StartsWith("failed", StringComparison.Ordinal));
-        Assert.SkipWhen(first == "no-adapter", "The engine finds no WebGPU adapter on this machine (see tests/webgpu-probe.sh).");
+        if (first == "no-adapter")
+        {
+            // Only where this process itself finds none: a sandboxed GPU process that loses the machine's adapter (#1464) fails.
+            using var unsandboxed = new ManagedWebEngine.Gpu.WebGpu.WgpuGpu();
+            using var adapter = unsandboxed.RequestAdapter(new ManagedWebEngine.Gpu.GpuRequestAdapterOptions());
+            Assert.Null(adapter);
+            Assert.Skip("The engine finds no WebGPU adapter on this machine (see tests/webgpu-probe.sh).");
+        }
+
         Assert.Equal("ready", first);
         var gpu = manager.Gpu.ProcessId;
         Assert.NotNull(gpu);

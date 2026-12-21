@@ -65,6 +65,10 @@ internal static unsafe partial class Native
     [LibraryImport("libc", SetLastError = true)]
     public static partial int open(byte* path, int flags);
 
+    // struct statx has the same layout on every architecture (stx_mode, a u16, at offset 28; 256 bytes in all).
+    [LibraryImport("libc", SetLastError = true)]
+    public static partial int statx(int dirfd, byte* path, int flags, uint mask, byte* buffer);
+
     [LibraryImport("libc", SetLastError = true)]
     public static partial int socket(int domain, int type, int protocol);
 

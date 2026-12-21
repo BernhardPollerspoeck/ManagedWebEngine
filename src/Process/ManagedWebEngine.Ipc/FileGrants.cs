@@ -81,6 +81,7 @@ internal sealed partial class FileGrants(Socket? hostFiles = null, string? secre
     private FileStream OpenThroughHost(Socket host, string secret, string token, string path)
     {
         int descriptor;
+        int unreadable;
         lock (host)
         {
             if (_hostLost)
@@ -107,7 +108,7 @@ internal sealed partial class FileGrants(Socket? hostFiles = null, string? secre
                 host.Blocking = false;
                 try
                 {
-                    (descriptor, _) = DescriptorPassing.Receive(host, timeout.Token);
+                    (descriptor, unreadable) = DescriptorPassing.Receive(host, timeout.Token);
                 }
                 finally
                 {
@@ -121,13 +122,17 @@ internal sealed partial class FileGrants(Socket? hostFiles = null, string? secre
             }
         }
 
-        return descriptor < 0 ? throw NotGranted(path) : new FileStream(new SafeFileHandle(descriptor, ownsHandle: true), FileAccess.Read, 1);
+        return descriptor >= 0 ? new FileStream(new SafeFileHandle(descriptor, ownsHandle: true), FileAccess.Read, 1)
+            : unreadable != 0 ? throw new NetException(NetErrorKind.Other, $"The file \"{path}\" cannot be read: it is missing, unreadable or no regular file.")
+            : throw NotGranted(path);
     }
 
     /// <summary>
     /// The host's side of <see cref="OpenThroughHost"/> (#1464): answers each request on <paramref name="connection"/> until it
     /// closes, with the file opened read-only (without blocking, so a FIFO cannot hold the answer) when
-    /// <paramref name="secret"/> matches and the file is granted, else with no descriptor.
+    /// <paramref name="secret"/> matches and the file is granted and a regular file, else with no descriptor: with the value
+    /// 1 when it is granted but missing, unreadable or no regular file (a folder is never handed over), 0 when it is not
+    /// granted.
     /// </summary>
     public async Task ServeOpenAsync(NetworkStream connection, string secret, CancellationToken cancellationToken)
     {
@@ -135,14 +140,12 @@ internal sealed partial class FileGrants(Socket? hostFiles = null, string? secre
         {
             using var reader = NetworkWire.Reader(payload);
             var (given, token, path) = (reader.ReadString(), reader.ReadString(), reader.ReadString());
-            var descriptor = CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(given), Encoding.UTF8.GetBytes(secret))
-                && Path.IsPathFullyQualified(path) && Granted(token, path) is { } real
-                ? DescriptorPassing.OpenForReading(real)
-                : -1;
+            var granted = CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(given), Encoding.UTF8.GetBytes(secret))
+                && Path.IsPathFullyQualified(path) ? Granted(token, path) : null;
+            var descriptor = granted is null ? -1 : DescriptorPassing.OpenForReading(granted);
             try
             {
-                // Not granted, or granted but not there or not readable: no descriptor, which the network process reports.
-                DescriptorPassing.Send(connection.Socket, descriptor);
+                DescriptorPassing.Send(connection.Socket, descriptor, granted is not null && descriptor < 0 ? 1 : 0);
             }
             finally
             {
