@@ -170,18 +170,46 @@ public sealed record Resize(PageId Page, int Width, int Height, float DeviceScal
 
 /// <summary>Mouse and pen; X and Y in device px.</summary>
 public sealed record PointerInput(PageId Page, PointerAction Action, float X, float Y, MouseButton Button, MouseButtons Buttons,
-    Modifiers Modifiers, long TimestampMs) : HostMessage(Page);
+    Modifiers Modifiers, long TimestampMs) : HostMessage(Page)
+{
+    /// <summary>
+    /// The host's number of this input (#1460), increasing per page over all inputs; 0 when the host does not number its
+    /// inputs. The engine reports the last one it processed with each frame (<see cref="FrameReady.InputSequence"/>).
+    /// </summary>
+    public long Sequence { get; init; }
+}
 
 /// <summary>Scroll wheel and touchpad.</summary>
 public sealed record WheelInput(PageId Page, float X, float Y, float DeltaX, float DeltaY, WheelDeltaMode Mode, Modifiers Modifiers,
-    long TimestampMs) : HostMessage(Page);
+    long TimestampMs) : HostMessage(Page)
+{
+    /// <summary>
+    /// The host's number of this input (#1460), increasing per page over all inputs; 0 when the host does not number its
+    /// inputs. The engine reports the last one it processed with each frame (<see cref="FrameReady.InputSequence"/>).
+    /// </summary>
+    public long Sequence { get; init; }
+}
 
 /// <summary>Keys, with DOM KeyboardEvent names (key, code) so no host key enum leaks in.</summary>
 public sealed record KeyInput(PageId Page, KeyAction Action, string Key, string Code, Modifiers Modifiers, bool Repeat,
-    long TimestampMs) : HostMessage(Page);
+    long TimestampMs) : HostMessage(Page)
+{
+    /// <summary>
+    /// The host's number of this input (#1460), increasing per page over all inputs; 0 when the host does not number its
+    /// inputs. The engine reports the last one it processed with each frame (<see cref="FrameReady.InputSequence"/>).
+    /// </summary>
+    public long Sequence { get; init; }
+}
 
 /// <summary>Committed text (after IME).</summary>
-public sealed record TextInput(PageId Page, string Text) : HostMessage(Page);
+public sealed record TextInput(PageId Page, string Text) : HostMessage(Page)
+{
+    /// <summary>
+    /// The host's number of this input (#1460), increasing per page over all inputs; 0 when the host does not number its
+    /// inputs. The engine reports the last one it processed with each frame (<see cref="FrameReady.InputSequence"/>).
+    /// </summary>
+    public long Sequence { get; init; }
+}
 
 /// <summary>
 /// The user pasted (Ctrl+V): Text is the text on the host's clipboard (the engine owns no clipboard), Html its HTML (#1423;
@@ -277,6 +305,14 @@ public sealed record StopFind(PageId Page, bool KeepSelection) : HostMessage(Pag
 
 /// <summary>The host is done with the frame's buffer; the engine may reuse it and may send the next frame.</summary>
 public sealed record FrameAck(PageId Page, long FrameId) : HostMessage(Page);
+
+/// <summary>
+/// The host drew a frame that shows new input (#1460): <paramref name="InputSequence"/> is the frame's
+/// <see cref="FrameReady.InputSequence"/>, <paramref name="HostMs"/> the time from the arrival of the first frame with that
+/// input at the host to its drawing. The engine counts it into the host part of the input latency
+/// (<see cref="PerformanceMetricsReported.InputLatencies"/>). Hosts send it only for frames with new input.
+/// </summary>
+public sealed record FramePresented(PageId Page, long FrameId, long InputSequence, float HostMs) : HostMessage(Page);
 
 /// <summary>Asks for the current document as HTML; the engine answers with <see cref="DocumentSerialized"/> and the same id.</summary>
 public sealed record SerializeDocument(PageId Page, long RequestId) : HostMessage(Page);
@@ -535,9 +571,25 @@ public sealed record FrameReady(PageId Page, long FrameId, int Width, int Height
     /// </summary>
     public FrameHole[] Holes { get; init; } = [];
 
+    /// <summary>
+    /// The input latency of #1460: the <see cref="KeyInput.Sequence"/> of the last input the engine processed before this
+    /// frame (0 before the first numbered input), for every frame.
+    /// </summary>
+    public long InputSequence { get; init; }
+
+    /// <summary>
+    /// When the oldest input this frame is the first to show reached the engine, in microseconds on the engine process's
+    /// monotonic clock (Stopwatch); 0 when the frame shows no new input.
+    /// </summary>
+    public long InputReceivedUs { get; init; }
+
+    /// <summary>When the engine sent this frame, in microseconds on the same clock as <see cref="InputReceivedUs"/>.</summary>
+    public long ReadyUs { get; init; }
+
     public bool Equals(FrameReady? other) =>
         other is not null && base.Equals(other) && FrameId == other.FrameId && Width == other.Width && Height == other.Height
-        && DeviceScale.Equals(other.DeviceScale) && Buffer.Equals(other.Buffer) && Holes.AsSpan().SequenceEqual(other.Holes);
+        && DeviceScale.Equals(other.DeviceScale) && Buffer.Equals(other.Buffer) && Holes.AsSpan().SequenceEqual(other.Holes)
+        && InputSequence == other.InputSequence && InputReceivedUs == other.InputReceivedUs && ReadyUs == other.ReadyUs;
 
     public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), FrameId, Width, Height, DeviceScale, Buffer, Holes.Length);
 }

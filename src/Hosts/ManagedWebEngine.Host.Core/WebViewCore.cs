@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using ManagedWebEngine.Auth;
 using ManagedWebEngine.Auth.Windows;
 using ManagedWebEngine.Auth.Fido2;
@@ -494,6 +495,14 @@ public sealed class WebViewCore
     /// <summary>The last frame message shown.</summary>
     internal FrameReady? LastFrame { get; private set; }
 
+    // The input latency (#1460): the number of the last input sent, the input the last reported drawing showed, and the frame
+    // with newer input that waits for its drawing (its arrival at the host as Stopwatch ticks, 0 if none).
+    private long _inputSequence;
+    private long _presentedInputSequence;
+    private long _pendingInputSequence;
+    private long _pendingInputFrame;
+    private long _pendingInputArrival;
+
     /// <summary>
     /// Starts reading the connection's messages (the wrapper calls it when the view is shown). A popup's core does not read:
     /// the core that opened it passes it its page's messages.
@@ -758,7 +767,7 @@ public sealed class WebViewCore
     /// <summary>A mouse or pen event of the view.</summary>
     public void SendPointer(WebViewPointerInput input) =>
         Send(new PointerInput(_page, input.Action, ToDevice(input.X), ToDevice(input.Y), input.Button, input.Buttons, input.Modifiers,
-            input.TimestampMs));
+            input.TimestampMs) { Sequence = ++_inputSequence });
 
     /// <summary>
     /// A drag from the operating system over the view (#1424): <paramref name="paths"/> are the dragged files' local paths
@@ -786,12 +795,12 @@ public sealed class WebViewCore
     /// <summary>A wheel or touchpad scroll of the view.</summary>
     public void SendWheel(WebViewWheelInput input) =>
         Send(new WheelInput(_page, ToDevice(input.X), ToDevice(input.Y), (float)input.DeltaX, (float)input.DeltaY, input.Mode,
-            input.Modifiers, input.TimestampMs));
+            input.Modifiers, input.TimestampMs) { Sequence = ++_inputSequence });
 
     /// <summary>A key of the view; Ctrl+V also raises <see cref="PasteRequested"/>.</summary>
     public void SendKey(WebViewKeyInput input)
     {
-        Send(new KeyInput(_page, input.Action, input.Key, input.Code, input.Modifiers, input.Repeat, input.TimestampMs));
+        Send(new KeyInput(_page, input.Action, input.Key, input.Code, input.Modifiers, input.Repeat, input.TimestampMs) { Sequence = ++_inputSequence });
         if (input is { Action: KeyAction.Down, Key: "v" } && input.Modifiers.HasFlag(Modifiers.Control))
         {
             PasteRequested?.Invoke(this, EventArgs.Empty);
@@ -806,7 +815,7 @@ public sealed class WebViewCore
     {
         if (!string.IsNullOrEmpty(text))
         {
-            Send(new TextInput(_page, text));
+            Send(new TextInput(_page, text) { Sequence = ++_inputSequence });
         }
     }
 
@@ -1500,10 +1509,17 @@ public sealed class WebViewCore
             await foreach (var message in connection.ReadMessagesAsync(cancellationToken))
             {
                 var root = reader.Root;
+                // A frame's arrival at the host, the start of the host part of the input latency (#1460).
+                var arrived = Stopwatch.GetTimestamp();
                 await root.OnContextAsync(async () =>
                 {
                     try
                     {
+                        if (message is FrameReady frame)
+                        {
+                            root.FrameArrived(frame, arrived);
+                        }
+
                         await root.HandleAsync(message);
                     }
                     catch (Exception exception) when (exception is not OperationCanceledException)
@@ -2040,6 +2056,40 @@ public sealed class WebViewCore
     {
         Bounds = new BoxRect((float)(field.Bounds.X / _view.Scale), (float)(field.Bounds.Y / _view.Scale), (float)(field.Bounds.Width / _view.Scale), (float)(field.Bounds.Height / _view.Scale)),
     };
+
+    /// <summary>
+    /// A frame arrived (#1460): the first frame with input the host has not drawn yet starts the host part of its latency, which
+    /// ends with <see cref="FramePresented"/>; a later frame before that drawing shows the same and newer input.
+    /// </summary>
+    private void FrameArrived(FrameReady frame, long arrived)
+    {
+        if (frame.InputSequence <= _presentedInputSequence || frame.InputReceivedUs == 0 && _pendingInputArrival == 0)
+        {
+            return;
+        }
+
+        _pendingInputArrival = _pendingInputArrival == 0 ? arrived : _pendingInputArrival;
+        _pendingInputFrame = frame.FrameId;
+        _pendingInputSequence = frame.InputSequence;
+    }
+
+    /// <summary>
+    /// The wrapper drew the current <see cref="Frame"/> on screen (#1460): if it shows input not drawn before, the time from that
+    /// frame's arrival to now goes to the engine (<see cref="Host.FramePresented"/>), the host part of the input latency of the
+    /// performance metrics. Cheap when nothing is pending; wrappers call it after each drawing of the page.
+    /// </summary>
+    internal void FramePresented()
+    {
+        if (_pendingInputArrival == 0 || LastFrame is not { } shown || shown.FrameId < _pendingInputFrame)
+        {
+            return;
+        }
+
+        var hostMs = (float)Stopwatch.GetElapsedTime(_pendingInputArrival).TotalMilliseconds;
+        _presentedInputSequence = _pendingInputSequence;
+        _pendingInputArrival = 0;
+        Send(new Host.FramePresented(_page, shown.FrameId, _pendingInputSequence, hostMs));
+    }
 
     private void Send(HostMessage message)
     {

@@ -1197,6 +1197,8 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         // none, 0×0) keeps its dirty flags until its iframe gets a size.
         if (!_needsFrame && !Canvases.HasDrawn && !Media.HasNewFrame && !DocumentsNeedUpdate())
         {
+            // The inputs since the last frame changed nothing on screen: no latency for them (#1460).
+            Performance.DropInputs();
             return;
         }
 
@@ -1297,7 +1299,15 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         PublishRemoteFrames();
         _frameId++;
         _unackedFrame = handle;
-        Publish(new FrameReady(_id, _frameId, Width, Height, DeviceScale, handle) { Holes = FrameHoles(holes) });
+        var ready = Stopwatch.GetTimestamp();
+        var inputReceived = Performance.FrameInputs(ready);
+        Publish(new FrameReady(_id, _frameId, Width, Height, DeviceScale, handle)
+        {
+            Holes = FrameHoles(holes),
+            InputSequence = Performance.InputSequence,
+            InputReceivedUs = inputReceived == 0 ? 0 : PagePerformance.Microseconds(inputReceived),
+            ReadyUs = PagePerformance.Microseconds(ready),
+        });
         PublishTextInputCaret();
         UpdateAccessibilityTree(_top.Document);
 

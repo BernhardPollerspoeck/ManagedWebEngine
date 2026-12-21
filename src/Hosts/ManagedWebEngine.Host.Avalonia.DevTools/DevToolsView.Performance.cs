@@ -10,7 +10,8 @@ namespace ManagedWebEngine.Host.Avalonia.DevTools;
 
 /// <summary>
 /// The Performance tab: the live figures of <see cref="PerformanceModel"/> (frames per second, the milliseconds per second of
-/// script, style, layout, paint and raster, the latest frame's phases) and the page's long tasks, newest first, with Clear.
+/// script, style, layout, paint and raster, the latest frame's phases, the input latency per kind as p50 / p95 / max of the
+/// engine and the host part) and the page's long tasks, newest first, with Clear.
 /// The model polls only while this tab is selected and the inspector is open.
 /// </summary>
 public sealed partial class DevToolsView
@@ -32,7 +33,7 @@ public sealed partial class DevToolsView
     private Control CreatePerformance()
     {
         var performance = _inspector.Performance;
-        foreach (var name in new[] { "Frames per second", "Script", "Style", "Layout", "Paint", "Raster", "Last frame" })
+        foreach (var name in new[] { "Frames per second", "Script", "Style", "Layout", "Paint", "Raster", "Last frame" }.Concat(LatencyNames))
         {
             var value = new TextBlock { FontFamily = Monospace, FontSize = 16 };
             _performanceValues[name] = value;
@@ -104,7 +105,24 @@ public sealed partial class DevToolsView
         var frame = performance.LastFrame;
         _performanceValues["Last frame"].Text = "style " + DevToolsText.Milliseconds(frame.StyleMs) + ", layout " + DevToolsText.Milliseconds(frame.LayoutMs)
             + ", paint " + DevToolsText.Milliseconds(frame.PaintMs) + ", raster " + DevToolsText.Milliseconds(frame.RasterMs);
+        for (var kind = 0; kind < LatencyNames.Length; kind++)
+        {
+            var latency = performance.InputLatencies.Where(l => (int)l.Kind == kind).Select(l => (InputLatency?)l).FirstOrDefault();
+            _performanceValues[LatencyNames[kind]].Text = LatencyText(latency);
+        }
     }
+
+    // The input latency figures (#1460), one per kind of input, in the order of InputKind.
+    private static readonly string[] LatencyNames = ["Input latency: keys", "Input latency: wheel", "Input latency: pointer"];
+
+    /// <summary>A kind's latency: p50 / p95 / max of the engine part (input to frame) and of the host part (frame to drawn).</summary>
+    private static string LatencyText(InputLatency? latency) => latency is not { } shown
+        ? "–"
+        : "engine " + Percentiles(shown.Engine) + " · host " + Percentiles(shown.Host);
+
+    private static string Percentiles(LatencyStats stats) => stats.Count == 0
+        ? "–"
+        : string.Join(" / ", new[] { stats.P50Ms, stats.P95Ms, stats.MaxMs }.Select(ms => ms.ToString("0.0", CultureInfo.InvariantCulture))) + " ms";
 
     private static string MsPerSecond(double ms) => Math.Max(0, ms).ToString("0.0", CultureInfo.InvariantCulture) + " ms/s";
 

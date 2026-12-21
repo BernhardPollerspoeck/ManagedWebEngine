@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Net;
 using ManagedWebEngine.Primitives;
@@ -75,7 +76,9 @@ internal sealed class Engine : IAsyncDisposable
             return;
         }
 
-        _thread.Post(() => Handle(message));
+        // The arrival of the message, the start of an input's latency (#1460): before the engine thread's queue.
+        var received = Stopwatch.GetTimestamp();
+        _thread.Post(() => Handle(message, received));
     }
 
     public ValueTask DisposeAsync()
@@ -105,11 +108,26 @@ internal sealed class Engine : IAsyncDisposable
         return ValueTask.CompletedTask;
     }
 
-    private void Handle(HostMessage message)
+    private void Handle(HostMessage message, long received)
     {
         if (_pages.TryGetValue(message.Page, out var target))
         {
             target.Performance.Touch();
+            switch (message)
+            {
+                case KeyInput { Sequence: > 0 } key:
+                    target.Performance.Input(InputKind.Key, key.Sequence, received);
+                    break;
+                case TextInput { Sequence: > 0 } text:
+                    target.Performance.Input(InputKind.Key, text.Sequence, received);
+                    break;
+                case WheelInput { Sequence: > 0 } wheel:
+                    target.Performance.Input(InputKind.Wheel, wheel.Sequence, received);
+                    break;
+                case PointerInput { Sequence: > 0 } pointer:
+                    target.Performance.Input(InputKind.Pointer, pointer.Sequence, received);
+                    break;
+            }
         }
 
         switch (message)
@@ -430,6 +448,13 @@ internal sealed class Engine : IAsyncDisposable
                 break;
 
             case FrameAck:
+                break;
+
+            case FramePresented presented when _pages.TryGetValue(presented.Page, out var page):
+                page.Performance.Presented(presented.InputSequence, presented.HostMs);
+                break;
+
+            case FramePresented:
                 break;
 
             case { } other when !_pages.ContainsKey(other.Page):
