@@ -2997,7 +2997,7 @@ internal sealed partial class BrowsingContext : IDisposable
                 return;
             }
 
-            _page.Images.Add(url, bitmap);
+            _page.Images.Add(url, bitmap, resource.Body, resource.MimeType);
             document.MarkLayoutDirty();
         }
         catch (NetException)
