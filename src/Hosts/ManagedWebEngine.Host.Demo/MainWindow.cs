@@ -117,7 +117,6 @@ internal sealed class MainWindow : Window
         Title = WindowTitleFor(string.Empty);
         ChooseDownloadPath = AskForDownloadPathAsync;
         ChoosePdfPath = AskForPdfPathAsync;
-        Printer = _view.PrintAsync;
         Width = 1100;
         Height = 800;
         var connection = pages.Engine;
@@ -145,7 +144,7 @@ internal sealed class MainWindow : Window
             }
         };
         _masked.Flyout = new MenuFlyout { Items = { endMask } };
-        // The window's menu: the system print dialog (#1304; also Ctrl+P and the page's window.print()) and printing to PDF (#1301).
+        // The window's menu: the print preview (#1485; also Ctrl+P and the page's window.print()) and printing to PDF directly (#1301).
         PrintMenuItem.Click += (_, _) => _ = PrintAsync();
         PrintToPdfMenuItem.Click += (_, _) => _ = PrintToPdfAsync();
         // The window keeps the state itself, whether or not the menu toggles the check on its own.
@@ -393,34 +392,31 @@ internal sealed class MainWindow : Window
     /// <summary>The window's menu "⋮" (#1301, #1304).</summary>
     internal Button MenuButton => _menu;
 
-    /// <summary>Prints the page through the system print dialog (#1304): the web view's PrintAsync. Tests replace it.</summary>
-    internal Func<SystemPrintOptions?, Task<SystemPrintResult>> Printer { get; set; }
-
     /// <summary>
-    /// Ctrl+P, the menu entry "Drucken…" and window.print() (#1304): the system print dialog with the page's title as the job's
-    /// name. Without one (Linux without xdg-desktop-portal, Windows without a printer) it prints to PDF instead.
+    /// Ctrl+P, the menu entry "Drucken…" and window.print() (#1485): the web view's print preview, with the system print dialog
+    /// ("Drucker") and "Als PDF speichern" as destinations. One at a time: a window.print() while it is open does nothing.
     /// </summary>
     internal async Task PrintAsync()
     {
-        SystemPrintResult result;
-        try
+        if (_printPreviewOpen)
         {
-            result = await Printer(new SystemPrintOptions { Title = _view.Title, HeadersAndFooters = _headersAndFooters });
-        }
-        catch (InvalidOperationException exception)
-        {
-            DemoLog.Error($"Printing failed: {exception.Message}", exception);
-            ShowNotice($"Drucken fehlgeschlagen: {exception.Message}");
             return;
         }
 
-        if (result == SystemPrintResult.NotAvailable)
+        _printPreviewOpen = true;
+        try
         {
-            await PrintToPdfAsync();
+            await _view.ShowPrintPreviewAsync();
+        }
+        finally
+        {
+            _printPreviewOpen = false;
         }
     }
 
-    /// <summary>The menu entry "Als PDF drucken…", and Ctrl+P without a system print dialog (#1301): asks for a file and prints the page into it as PDF (A4).</summary>
+    private bool _printPreviewOpen;
+
+    /// <summary>The menu entry "Als PDF drucken…" (#1301): asks for a file and prints the page into it as PDF (A4), without the preview.</summary>
     internal async Task PrintToPdfAsync()
     {
         var title = string.Concat(_view.Title.Split(Path.GetInvalidFileNameChars())).Trim();

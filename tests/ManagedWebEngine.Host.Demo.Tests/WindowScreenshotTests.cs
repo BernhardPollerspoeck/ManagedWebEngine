@@ -676,7 +676,7 @@ public sealed class WindowScreenshotTests
     }
 
     [Fact]
-    public async Task A_confirm_of_the_page_shows_the_demos_dialog_and_its_answer_goes_back_to_the_script_and_print_opens_the_print_dialog()
+    public async Task A_confirm_of_the_page_shows_the_demos_dialog_and_its_answer_goes_back_to_the_script_and_print_opens_the_print_preview()
     {
         // The page draws first and asks after its load, so the screenshot shows the page under the dialog (#1271).
         // A fixed name: the address bar in the screenshot stays the same from run to run.
@@ -703,14 +703,21 @@ public sealed class WindowScreenshotTests
                 view.ConsoleMessageReceived += (_, e) => lines.Add(e.Text);
                 // Printing to PDF (#1301): every route asks for a file; each print goes into a file of its own.
                 var pdfs = new List<string>();
-                // The system print dialog (#1304): a fake that has no dialog for window.print(), then prints.
+                // The print preview (#1485): Ctrl+P, "Drucken…" and window.print() open it; its system print dialog is a fake that
+                // prints, and the check for it says yes.
                 var printed = new List<string>();
                 var headers = new List<bool>();
-                window.Printer = options =>
+                var previews = new List<PrintPreviewDialog>();
+                view.PrintPreviewOpening = preview =>
                 {
-                    printed.Add(options!.Title);
-                    headers.Add(options.HeadersAndFooters);
-                    return Task.FromResult(printed.Count == 1 ? SystemPrintResult.NotAvailable : SystemPrintResult.Printed);
+                    previews.Add(preview);
+                    preview.SystemPrintAvailable = () => Task.FromResult(true);
+                    preview.Printer = options =>
+                    {
+                        printed.Add(options!.Title);
+                        headers.Add(options.HeadersAndFooters);
+                        return Task.FromResult(SystemPrintResult.Printed);
+                    };
                 };
                 window.ChoosePdfPath = name =>
                 {
@@ -732,17 +739,24 @@ public sealed class WindowScreenshotTests
                 window.ScriptDialog.Close(accept: true);
                 RunUntil(window, () => lines.Contains("confirm true"));
 
-                // window.print() after the confirm opens the print dialog; without one it prints to PDF (#1304).
-                RunUntil(window, () => pdfs.Count == 1 && window.Notice is not null);
-                // Ctrl+P and the menu entry "Drucken…" open the print dialog, "Als PDF drucken…" asks for a file: one more PDF.
+                // window.print() after the confirm opens the print preview (#1485); "Drucken" there prints through the system dialog.
+                RunUntil(window, () => previews.Count == 1 && previews[0].IsVisible && previews[0].IsPrinterAvailable && !previews[0].IsBusy);
+                previews[0].PrintButton.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.Button.ClickEvent));
+                RunUntil(window, () => printed.Count == 1 && !previews[0].IsVisible);
+                // Ctrl+P and the menu entry "Drucken…" open the preview too; its "Kopf- und Fußzeilen" asks for headers and footers.
                 window.KeyPressQwerty(PhysicalKey.P, RawInputModifiers.Control);
-                RunUntil(window, () => printed.Count == 2);
-                // "Kopf- und Fußzeilen" (#1455): checked, the next prints ask for headers and footers.
-                window.HeadersAndFootersMenuItem.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
+                RunUntil(window, () => previews.Count == 2 && previews[1].IsVisible && previews[1].IsPrinterAvailable && !previews[1].IsBusy);
+                previews[1].Close();
                 window.PrintMenuItem.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
-                RunUntil(window, () => printed.Count == 3);
+                RunUntil(window, () => previews.Count == 3 && previews[2].IsVisible && previews[2].IsPrinterAvailable && !previews[2].IsBusy);
+                previews[2].HeadersBox.IsChecked = true;
+                RunUntil(window, () => !previews[2].IsBusy);
+                previews[2].PrintButton.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.Button.ClickEvent));
+                RunUntil(window, () => printed.Count == 2 && !previews[2].IsVisible);
+                // "Kopf- und Fußzeilen" of the menu (#1455): checked, "Als PDF drucken…" asks for a file and prints with them.
+                window.HeadersAndFootersMenuItem.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
                 window.PrintToPdfMenuItem.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
-                RunUntil(window, () => pdfs.Count == 2 && File.Exists(pdfs[1]) && window.Notice!.Contains(Path.GetFileName(pdfs[1]), StringComparison.Ordinal));
+                RunUntil(window, () => pdfs.Count == 1 && File.Exists(pdfs[0]) && window.Notice is { } shown && shown.Contains(Path.GetFileName(pdfs[0]), StringComparison.Ordinal));
                 var notice = window.Notice;
                 // "Cache leeren" (#1431) clears the engine's HTTP cache; the page stays as it is.
                 window.ClearCacheMenuItem.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
@@ -762,12 +776,112 @@ public sealed class WindowScreenshotTests
             Assert.True(new FileInfo(result.File).Length > 0);
             Assert.True(new FileInfo(result.Menu).Length > 0);
             Assert.Contains("confirm true", result.Lines);
-            Assert.Equal(["Drafts", "Drafts", "Drafts"], result.Printed);
-            Assert.Equal([false, false, true], result.Headers);
+            Assert.Equal(["Drafts", "Drafts"], result.Printed);
+            Assert.Equal([false, true], result.Headers);
             Assert.True(result.HeadersChecked);
-            Assert.Equal(["1-Drafts.pdf", "2-Drafts.pdf"], result.Pdfs.Select(Path.GetFileName));
+            Assert.Equal(["1-Drafts.pdf"], result.Pdfs.Select(Path.GetFileName));
             Assert.All(result.Pdfs, pdf => Assert.Equal("%PDF-"u8.ToArray(), File.ReadAllBytes(pdf)[..5]));
-            Assert.Equal("Als PDF gespeichert: 2-Drafts.pdf (1 Seite)", result.Notice);
+            Assert.Equal("Als PDF gespeichert: 1-Drafts.pdf (1 Seite)", result.Notice);
+        }
+        finally
+        {
+            File.Delete(page);
+            Directory.Delete(pdfFolder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task The_print_preview_shows_the_pages_in_view_its_options_change_them_and_its_pdf_has_the_same_pages()
+    {
+        // Six pages, each section on a page of its own (break-before: page). A fixed name: the title stays the same.
+        var page = Path.Combine(Path.GetTempPath(), "managedwebengine-print-preview.html");
+        File.WriteAllText(page, """
+            <!DOCTYPE html><title>Report</title>
+            <style>
+              body { font-family: sans-serif; margin: 0 }
+              section { break-before: page; } section:first-child { break-before: auto; }
+              h1 { font-size: 40px; color: #1a5fb4 } p { font-size: 18px; line-height: 1.5 }
+              .band { height: 120px; background: #e8f0fb }
+            </style>
+            <section><h1>Page 1</h1><div class="band"></div><p>The print preview renders only the pages in view.</p></section>
+            <section><h1>Page 2</h1><div class="band"></div><p>Second page.</p></section>
+            <section><h1>Page 3</h1><div class="band"></div><p>Third page.</p></section>
+            <section><h1>Page 4</h1><div class="band"></div><p>Fourth page.</p></section>
+            <section><h1>Page 5</h1><div class="band"></div><p>Fifth page.</p></section>
+            <section><h1>Page 6</h1><div class="band"></div><p>Sixth page.</p></section>
+            """);
+        var pdfFolder = Directory.CreateTempSubdirectory("mwe-demo-preview-").FullName;
+        try
+        {
+            var result = await Session.Dispatch(() =>
+            {
+                var connection = DemoEngine.Start();
+                var window = new MainWindow(connection, new Uri(page).AbsoluteUri) { Width = 900, Height = 600 };
+                var view = window.WebView;
+                PrintPreviewDialog? opened = null;
+                string? pdf = null;
+                // No system print dialog here: "Drucker" is greyed out, "Als PDF speichern" asks for a file in the test's folder.
+                view.PrintPreviewOpening = dialog =>
+                {
+                    opened = dialog;
+                    dialog.SystemPrintAvailable = () => Task.FromResult(false);
+                    dialog.ChoosePdfPath = name => Task.FromResult<string?>(pdf = Path.Combine(pdfFolder, name));
+                };
+                window.Show();
+                RunUntil(window, () => IsDone(view, 1));
+
+                window.KeyPressQwerty(PhysicalKey.P, RawInputModifiers.Control);
+                RunUntil(window, () => opened is { IsVisible: true, IsBusy: false, PrinterHint: not null } shown && shown.RenderedPages.Count > 0);
+                var preview = opened!;
+                Assert.False(preview.IsPrinterAvailable);
+                Assert.True(preview.IsPdf);
+                Assert.Equal(6, preview.TotalPages);
+                Assert.Equal([1, 2, 3, 4, 5, 6], preview.PageNumbers);
+                // Only the pages in view have images.
+                var firstRendered = preview.RenderedPages;
+                Assert.Contains(1, firstRendered);
+                Assert.True(firstRendered.Count < 6, $"Rendered: {string.Join(",", firstRendered)}");
+                Assert.Equal("Seite 1 von 6", preview.PageLabel);
+                var screenshot = Save(preview, "print-preview.png");
+
+                // The navigation goes to page 5 and renders it.
+                preview.GoToPage(4);
+                RunUntil(preview, () => !preview.IsBusy && preview.PageImage(5) is not null);
+                Assert.Equal("Seite 5 von 6", preview.PageLabel);
+
+                // Landscape, pages 2-4 and backgrounds: three landscape pages.
+                preview.OrientationBox.SelectedIndex = 1;
+                preview.PagesBox.Text = "2-4";
+                preview.BackgroundsBox.IsChecked = true;
+                RunUntil(preview, () => !preview.IsBusy && preview.PageNumbers.Count == 3 && preview.PageImage(2) is not null);
+                Assert.Equal([2, 3, 4], preview.PageNumbers);
+                Assert.Equal(PdfOrientation.Landscape, preview.Options.Orientation);
+                var shown = preview.PageImage(2)!;
+                Assert.True(shown.WidthMm > shown.HeightMm, $"{shown.WidthMm} x {shown.HeightMm} mm");
+
+                // "Speichern" writes the PDF of these options and closes the preview.
+                preview.PrintButton.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.Button.ClickEvent));
+                RunUntil(window, () => !preview.IsVisible);
+                window.Close();
+                return (Screenshot: screenshot, Pdf: pdf, Saved: preview.SavedPageCount, Shown: preview.PageNumbers.Count, Width: shown.WidthMm,
+                    Height: shown.HeightMm, Connection: connection);
+            }, TestContext.Current.CancellationToken);
+
+            await result.Connection.DisposeAsync();
+
+            Assert.True(new FileInfo(result.Screenshot).Length > 0);
+            Assert.Equal("Report.pdf", Path.GetFileName(result.Pdf));
+            // The PDF has the preview's pages: as many, and of the preview's size (millimetres to points).
+            Assert.Equal(result.Shown, result.Saved);
+            var text = System.Text.Encoding.Latin1.GetString(File.ReadAllBytes(result.Pdf!));
+            Assert.Contains($"/Count {result.Shown}", text, StringComparison.Ordinal);
+            var boxes = System.Text.RegularExpressions.Regex.Matches(text, @"/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]");
+            Assert.Equal(result.Shown, boxes.Count);
+            Assert.All(boxes, box =>
+            {
+                Assert.Equal(result.Width * 72 / 25.4, double.Parse(box.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), 1.0);
+                Assert.Equal(result.Height * 72 / 25.4, double.Parse(box.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture), 1.0);
+            });
         }
         finally
         {

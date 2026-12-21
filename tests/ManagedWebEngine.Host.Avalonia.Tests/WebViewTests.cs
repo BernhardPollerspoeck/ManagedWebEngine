@@ -532,6 +532,69 @@ public sealed class WebViewTests
     private static Navigate LastNavigate(ScriptedEngineConnection engine) => engine.Sent.OfType<Navigate>().Last();
 
     /// <summary>Shows a web view (navigated to https://start.test/ before it is shown) in a 400x300 window and runs the test.</summary>
+    [Fact]
+    public Task The_print_preview_asks_only_for_the_pages_in_view_and_greys_out_the_printer_without_a_dialog() => Run((view, engine) =>
+    {
+        PrintPreviewDialog? opened = null;
+        view.PrintPreviewOpening = dialog =>
+        {
+            opened = dialog;
+            dialog.SystemPrintAvailable = () => Task.FromResult(false);
+        };
+        var closed = view.ShowPrintPreviewAsync();
+
+        // The layout asks for the first page only: it tells the page count (100) and the page size.
+        var layout = NextPreview(engine, 0);
+        Assert.Equal(("1", string.Empty, 0.6f), (layout.PreviewPages, layout.PageRanges, layout.RasterScale));
+        AnswerPreview(engine, layout, 100, 1);
+        var preview = opened!;
+        Pump(() => !preview.IsBusy && preview.PrinterHint is not null);
+        Assert.Equal(100, preview.PageNumbers.Count);
+        Assert.Equal([1], preview.RenderedPages);
+        Assert.Equal("Seite 1 von 100", preview.PageLabel);
+        // Without a system print dialog "Drucker" is greyed out with a hint; the PDF is chosen.
+        Assert.False(preview.IsPrinterAvailable);
+        Assert.True(preview.IsPdf);
+        Assert.Single(engine.Sent.OfType<PrintToPdf>());
+
+        // Going to page 50 asks for the pages in view there, not for the others.
+        preview.GoToPage(49);
+        var visible = NextPreview(engine, 1);
+        Assert.StartsWith("50", visible.PreviewPages, StringComparison.Ordinal);
+        AnswerPreview(engine, visible, 100, 50);
+        Pump(() => !preview.IsBusy);
+        Assert.Equal([1, 50], preview.RenderedPages);
+        Assert.Equal("Seite 50 von 100", preview.PageLabel);
+
+        // An option lays the preview out anew with it; closing ends the preview session.
+        preview.PagesBox.Text = "3-4";
+        var ranged = NextPreview(engine, 2);
+        Assert.Equal(("3", "3-4"), (ranged.PreviewPages, ranged.PageRanges));
+        AnswerPreview(engine, ranged, 100, 3);
+        Pump(() => !preview.IsBusy && preview.PageNumbers.Count == 2);
+        Assert.Equal([3, 4], preview.PageNumbers);
+        preview.Close();
+        Pump(() => closed.IsCompleted);
+        Assert.IsType<EndPrintPreview>(engine.Sent[^1]);
+    });
+
+    private static PrintToPdf NextPreview(ScriptedEngineConnection engine, int index)
+    {
+        Pump(() => engine.Sent.OfType<PrintToPdf>().Count() > index);
+        return engine.Sent.OfType<PrintToPdf>().ElementAt(index);
+    }
+
+    // An A4 page at the request's scale, one band, and the document's page count.
+    private static void AnswerPreview(ScriptedEngineConnection engine, PrintToPdf request, int total, int number)
+    {
+        var (width, height) = ((int)Math.Ceiling(793.7f * request.RasterScale), (int)Math.Ceiling(1122.5f * request.RasterScale));
+        engine.Deliver(new PrintBand(Page, request.RequestId, 0, width, height, 0, new byte[width * height * 4])
+        {
+            PageNumber = number, PageWidth = 793.7f, PageHeight = 1122.5f,
+        });
+        engine.Deliver(new PrintFinished(Page, request.RequestId, 1, null) { TotalPages = total });
+    }
+
     private static async Task Run(Action<WebView, ScriptedEngineConnection> test, string? startUrl = "https://start.test/")
     {
         var engine = new ScriptedEngineConnection();
