@@ -272,6 +272,93 @@ public sealed class WindowApiTests
     }
 
     [Fact]
+    public async Task Cssom_sheets_and_rules_change_style_and_layout_at_once()
+    {
+        // The test server answers every URL with this page, so the linked sheets are its text read as CSS: they come first,
+        // so the style element's rules win the cascade.
+        await using var session = await Session.OpenAsync("""
+            <link rel="stylesheet" href="/same.css"><link rel="stylesheet" href="https://other.test/x.css">
+            <style id="s" title="main">#a{width:100px} @media screen { #a { height: 10px } }</style>
+            <div id="a"></div>
+            <script>
+              const a = document.getElementById('a'), s = document.getElementById('s').sheet, rules = s.cssRules;
+              console.log('sheets', document.styleSheets.length, document.styleSheets[2] === s, s instanceof CSSStyleSheet,
+                s.ownerNode.id, s.href, s.title, rules.length, rules === s.cssRules);
+              console.log('rule', rules[0].type, rules[0] instanceof CSSStyleRule, rules[0].selectorText, rules[0].style.width,
+                rules[0].cssText, rules[0].parentStyleSheet === s);
+              console.log('media', rules[1] instanceof CSSMediaRule, rules[1] instanceof CSSGroupingRule, rules[1].media.mediaText,
+                rules[1].conditionText, rules[1].cssRules[0].selectorText, rules[1].cssRules[0].parentRule === rules[1]);
+              console.log('insert', s.insertRule('#a { width: 50px; }', 2), rules.length, getComputedStyle(a).width, a.offsetWidth);
+              rules[2].style.width = '70px';
+              console.log('style', getComputedStyle(a).width, rules[2].cssText);
+              rules[2].selectorText = '#none';
+              console.log('selector', getComputedStyle(a).width);
+              s.deleteRule(2);
+              console.log('delete', rules.length, getComputedStyle(a).width);
+              for (const [text, index] of [['#a {}', 9], ['garbage', 0], ['@import url(x.css);', 1], ['#a {}', -1]]) {
+                try { s.insertRule(text, index); } catch (e) { console.log('throws', text, e.name); }
+              }
+              try { s.deleteRule(5); } catch (e) { console.log('delete throws', e.name); }
+              console.log('add', s.addRule('#a', 'height: 20px'), rules.length, getComputedStyle(a).height);
+              s.removeRule(rules.length - 1);
+              rules[1].insertRule('#a { height: 30px }', 1);
+              console.log('group', rules[1].cssRules.length, getComputedStyle(a).height);
+              s.disabled = true;
+              console.log('disabled', getComputedStyle(a).width);
+              s.disabled = false;
+              const added = document.head.appendChild(document.createElement('style'));
+              added.sheet.insertRule('#a { color: rgb(0, 0, 255) }');
+              console.log('inserted', document.styleSheets.length, getComputedStyle(a).color);
+              added.remove();
+              console.log('removed', document.styleSheets.length, getComputedStyle(a).color, added.sheet);
+              const links = document.querySelectorAll('link');
+              console.log('same', links[0].sheet.href, links[0].sheet.cssRules.length >= 0);
+              try { links[1].sheet.cssRules; } catch (e) { console.log('cross', e.name, links[1].sheet.href); }
+              try { links[1].sheet.insertRule('#a {}'); } catch (e) { console.log('cross insert', e.name); }
+              const c = new CSSStyleSheet({ media: 'print' });
+              c.replaceSync('a { color: red } @keyframes k { from { opacity: 0 } to { opacity: 1 } }');
+              console.log('constructed', c.cssRules.length, c.cssRules[1] instanceof CSSKeyframesRule, c.cssRules[1].name,
+                c.cssRules[1].findRule('to').keyText, c.media.mediaText, c.ownerNode, c.href);
+              try { c.insertRule('@import url(x.css);'); } catch (e) { console.log('constructed import', e.name); }
+              try { s.replaceSync(''); } catch (e) { console.log('replace owned', e.name); }
+              console.log('domain', document.domain);
+              document.domain = 'window.test';
+              for (const domain of ['other.test', 'test']) {
+                try { document.domain = domain; } catch (e) { console.log('domain throws', domain, e.name); }
+              }
+            </script>
+            """);
+
+        var console = session.Console();
+
+        Assert.Contains("sheets 3 true true s null main 2 true", console);
+        Assert.Contains("rule 1 true #a 100px #a { width: 100px; } true", console);
+        Assert.Contains("media true true screen screen #a true", console);
+        Assert.Contains("insert 2 3 50px 50", console);
+        Assert.Contains("style 70px #a { width: 70px; }", console);
+        Assert.Contains("selector 100px", console);
+        Assert.Contains("delete 2 100px", console);
+        Assert.Contains("throws #a {} IndexSizeError", console);
+        Assert.Contains("throws garbage SyntaxError", console);
+        Assert.Contains("throws @import url(x.css); HierarchyRequestError", console);
+        Assert.Contains("delete throws IndexSizeError", console);
+        Assert.Contains("add -1 3 20px", console);
+        Assert.Contains("group 2 30px", console);
+        Assert.Contains("disabled auto", console);
+        Assert.Contains("inserted 4 rgb(0, 0, 255)", console);
+        Assert.Contains("removed 3 rgb(0, 0, 0) null", console);
+        Assert.Contains("same https://window.test/same.css true", console);
+        Assert.Contains("cross SecurityError https://other.test/x.css", console);
+        Assert.Contains("cross insert SecurityError", console);
+        Assert.Contains("constructed 2 true k 100% print null null", console);
+        Assert.Contains("constructed import SyntaxError", console);
+        Assert.Contains("replace owned NotAllowedError", console);
+        Assert.Contains("domain window.test", console);
+        Assert.Contains("domain throws other.test SecurityError", console);
+        Assert.Contains("domain throws test SecurityError", console);
+    }
+
+    [Fact]
     public async Task Animation_frame_callbacks_run_once_per_frame_before_the_frame()
     {
         await using var session = await Session.OpenAsync("""

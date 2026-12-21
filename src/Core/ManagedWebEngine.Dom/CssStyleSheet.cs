@@ -364,7 +364,16 @@ public sealed class CssRuleModel
     private static CssRuleModel? Keyframe(string prelude, string? body, CssStyleSheet sheet, CssRuleModel? parent) =>
         body is null || prelude.Length == 0 || prelude.StartsWith('@')
             ? null
-            : new CssRuleModel(CssRuleKind.Keyframe, sheet, parent) { _prelude = Collapse(prelude), _body = body.Trim() };
+            : new CssRuleModel(CssRuleKind.Keyframe, sheet, parent) { _prelude = KeyText(prelude), _body = body.Trim() };
+
+    // A keyframe selector as CSSOM shows it: from and to as 0% and 100%.
+    private static string KeyText(string prelude) =>
+        string.Join(", ", Collapse(prelude).Split(',', StringSplitOptions.TrimEntries).Select(key => key.ToLowerInvariant() switch
+        {
+            "from" => "0%",
+            "to" => "100%",
+            _ => key,
+        }));
 
     private static CssRuleModel? Make(string prelude, string? body, CssStyleSheet sheet, CssRuleModel? parent)
     {

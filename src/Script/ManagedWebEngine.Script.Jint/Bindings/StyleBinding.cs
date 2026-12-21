@@ -24,7 +24,7 @@ internal sealed partial class DomBindings
         Accessor(style, "cssText", t => StyleDeclarationWrapper.Serialize(ThisStyle(t).Declarations()),
             (t, value) => ThisStyle(t).Write(Host.ParseStyleDeclarations(NullToEmpty(value))));
         Accessor(style, "length", t => ThisStyle(t).Length);
-        Accessor(style, "parentRule", _ => JsValue.Null);
+        Accessor(style, "parentRule", t => ThisStyle(t).ParentRule ?? JsValue.Null);
         Accessor(style, "cssFloat", t => ThisStyle(t).GetPropertyValue("float"),
             (t, value) => ThisStyle(t).SetProperty("float", NullToEmpty(value), string.Empty));
         Method(style, "item", 1, (t, args) => ThisStyle(t).Item(Index(args)) ?? new JsString(string.Empty));
@@ -47,8 +47,9 @@ internal sealed partial class DomBindings
         Accessor(html, "style", t =>
         {
             var wrapper = ThisWrapper(t);
-            _ = This<Element>(t);
-            return wrapper.Style ??= new StyleDeclarationWrapper(this, _prototypes["CSSStyleDeclaration"], wrapper);
+            var element = This<Element>(t);
+            return wrapper.Style ??= new StyleDeclarationWrapper(this, _prototypes["CSSStyleDeclaration"],
+                () => element.GetAttribute("style") ?? string.Empty, text => element.SetAttribute("style", text));
         }, (t, value) => This<Element>(t).SetAttribute("style", TypeConverter.ToString(value)));
         Accessor(html, "dataset", t =>
         {
@@ -118,15 +119,18 @@ internal sealed partial class DomBindings
 }
 
 /// <summary>
-/// The CSSStyleDeclaration of an element's style attribute: the declarations by index, by name through the methods, and as
-/// properties with camelCase and dashed names. Unknown names stay ordinary properties of the object.
+/// The CSSStyleDeclaration of an element's style attribute or of a CSS rule's declarations (#1452): the declarations by
+/// index, by name through the methods, and as properties with camelCase and dashed names. Unknown names stay ordinary
+/// properties of the object. The text it reads and writes is the only state.
 /// </summary>
-internal sealed class StyleDeclarationWrapper(DomBindings bindings, ObjectInstance prototype, NodeWrapper element) : ListWrapper(bindings, prototype)
+internal sealed class StyleDeclarationWrapper(DomBindings bindings, ObjectInstance prototype, Func<string> read, Action<string> write)
+    : ListWrapper(bindings, prototype)
 {
     private string? _parsedText;
     private IReadOnlyList<StyleDeclaration> _parsed = [];
 
-    private Element Owner => (Element)element.Node;
+    /// <summary>The rule of a rule's declarations (CSSOM <c>parentRule</c>); null for a style attribute's.</summary>
+    public JsValue? ParentRule { get; init; }
 
     public override int Length => Declarations().Count;
 
@@ -139,7 +143,7 @@ internal sealed class StyleDeclarationWrapper(DomBindings bindings, ObjectInstan
     /// <summary>The declarations of the style attribute now; parsed again only when its text changed.</summary>
     public IReadOnlyList<StyleDeclaration> Declarations()
     {
-        var text = Owner.GetAttribute("style") ?? string.Empty;
+        var text = read();
         if (!string.Equals(text, _parsedText, StringComparison.Ordinal))
         {
             _parsed = text.Length == 0 ? [] : Bindings.Host.ParseStyleDeclarations(text);
@@ -207,7 +211,7 @@ internal sealed class StyleDeclarationWrapper(DomBindings bindings, ObjectInstan
     }
 
     /// <summary>Writes the declarations to the style attribute (the one place the state lives).</summary>
-    public void Write(IReadOnlyList<StyleDeclaration> declarations) => Owner.SetAttribute("style", Serialize(declarations));
+    public void Write(IReadOnlyList<StyleDeclaration> declarations) => write(Serialize(declarations));
 
     /// <summary>The CSSOM serialization of a declaration block: <c>name: value;</c> (with <c>!important</c>) joined by spaces.</summary>
     public static string Serialize(IReadOnlyList<StyleDeclaration> declarations) =>
