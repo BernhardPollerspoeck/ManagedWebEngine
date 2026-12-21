@@ -310,6 +310,64 @@ public sealed class SeccompFilterTests
         Assert.Equal(0x80000000u, Run(program, 0x40000003, 0));
     }
 
+    [Theory]
+    [InlineData(Architecture.X64)]
+    [InlineData(Architecture.Arm64)]
+    public void The_filter_checks_all_64_bits_and_allows_files_only_for_reading(Architecture architecture)
+    {
+        var program = SeccompFilter.Build(architecture, Pid);
+        var numbers = architecture == Architecture.X64 ? X64 : Arm64;
+        var arch = architecture == Architecture.X64 ? 0xC000003Eu : 0xC00000B7u;
+        const ulong upper = 1UL << 32;
+
+        // A value that matches only in its lower half is denied.
+        Assert.Equal(Eperm, Run(program, arch, numbers["tgkill"], upper | Pid));
+        Assert.Equal(Eperm, Run(program, arch, numbers["tkill"], upper | Pid));
+        Assert.Equal(Eperm, Run(program, arch, numbers["prlimit64"], upper));
+        Assert.Equal(Eperm, Run(program, arch, numbers["ioctl"], 0, upper | 0x541B));
+        Assert.Equal(Eperm, Run(program, arch, numbers["prctl"], upper | 15));
+        Assert.Equal(Eperm, Run(program, arch, numbers["clone"], upper | 0x00010000 | 0x00000100));
+
+        // openat (flags in argument 2): O_RDONLY, O_CLOEXEC, O_DIRECTORY and O_PATH yes; writing, creating, truncating,
+        // appending and O_TMPFILE no.
+        foreach (var flags in (ulong[])[0, 0x80000, 0x80000 | 0x10000, 0x200000])
+        {
+            Assert.Equal(Allow, Run(program, arch, numbers["openat"], unchecked((ulong)-100), 0x1000, flags));
+        }
+
+        foreach (var flags in (ulong[])[1, 2, 0x40, 0x41, 0x200, 0x400, 0x400000 | 0x10000 | 2, upper])
+        {
+            Assert.Equal(Eperm, Run(program, arch, numbers["openat"], unchecked((ulong)-100), 0x1000, flags));
+        }
+
+        if (architecture == Architecture.X64)
+        {
+            Assert.Equal(Allow, Run(program, arch, numbers["open"], 0x1000, 0x80000));
+            Assert.Equal(Eperm, Run(program, arch, numbers["open"], 0x1000, 0x241));
+        }
+
+        // sendto only without a target address (send); prlimit64 only reads.
+        Assert.Equal(Allow, Run(program, arch, numbers["sendto"], 5, 0x1000, 10, 0, 0, 0));
+        Assert.Equal(Eperm, Run(program, arch, numbers["sendto"], 5, 0x1000, 10, 0, 0x2000, 16));
+        Assert.Equal(Eperm, Run(program, arch, numbers["sendto"], 5, 0x1000, 10, 0, upper, 16));
+        Assert.Equal(Allow, Run(program, arch, numbers["prlimit64"], 0, 7, 0, 0x1000));
+        Assert.Equal(Eperm, Run(program, arch, numbers["prlimit64"], 0, 7, 0x1000, 0x2000));
+
+        // The renderer changes no file and folder, and copies none; the batch socket calls are not used.
+        foreach (var name in (string[])["mkdirat", "unlinkat", "renameat", "renameat2", "fallocate", "fchmod", "utimensat",
+            "copy_file_range", "sendfile", "fsync", "fdatasync", "umask", "chdir", "fchdir", "sendmmsg", "recvmmsg"])
+        {
+            Assert.Equal(Eperm, Run(program, arch, numbers[name]));
+        }
+    }
+
+    [Fact]
+    public void Every_allowed_call_has_a_reason()
+    {
+        Assert.All(SeccompFilter.Allowed, call => Assert.False(string.IsNullOrWhiteSpace(call.Reason), call.Name));
+        Assert.Equal(SeccompFilter.Allowed.Count, SeccompFilter.Allowed.Select(call => call.Name).Distinct().Count());
+    }
+
     [Fact]
     public void Every_allowed_call_has_a_number_on_arm64_or_is_x86_64_only()
     {
@@ -325,13 +383,16 @@ public sealed class SeccompFilterTests
     private static Dictionary<string, int> Arm64 => SyscallNumbers.Arm64;
 
     // The classic BPF subset the filter uses: absolute word loads, jeq/jge/jset with a constant, return a constant.
-    private static uint Run(SockFilter[] program, uint arch, int number, ulong arg0 = 0, ulong arg1 = 0)
+    private static uint Run(SockFilter[] program, uint arch, int number, params ulong[] arguments)
     {
         var data = new byte[64];
         BitConverter.TryWriteBytes(data.AsSpan(0), number);
         BitConverter.TryWriteBytes(data.AsSpan(4), arch);
-        BitConverter.TryWriteBytes(data.AsSpan(16), arg0);
-        BitConverter.TryWriteBytes(data.AsSpan(24), arg1);
+        for (var i = 0; i < arguments.Length; i++)
+        {
+            BitConverter.TryWriteBytes(data.AsSpan(16 + (8 * i)), arguments[i]);
+        }
+
         uint a = 0;
         for (var pc = 0; pc < program.Length; pc++)
         {
