@@ -66,7 +66,7 @@ public sealed class AcceptanceTests
         var sites = SiteList.LoadAcceptance(Path.Combine(root, "tests", "acceptance-sites.txt"));
         var names = sites.Select(site => site.Name).ToHashSet();
         Assert.Superset(SiteList.Load(Path.Combine(root, "tests", "real-sites.txt")).Select(site => site.Name).ToHashSet(), names);
-        Assert.Superset(["google-signin", "microsoft-signin", "github-signin"], names);
+        Assert.Superset(new HashSet<string> { "google-signin", "microsoft-signin", "github-signin" }, names);
     }
 
     [Theory]
