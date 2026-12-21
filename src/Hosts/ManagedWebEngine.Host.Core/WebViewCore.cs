@@ -1467,7 +1467,12 @@ public sealed class WebViewCore
                 IsLoading = false;
                 IsCrashed = true;
                 CrashReason = crashed.Reason;
-                CrashHeading = crashed.Reason == PageCrashReason.Unresponsive ? "This page is not responding" : "This page crashed";
+                CrashHeading = crashed.Reason switch
+                {
+                    PageCrashReason.Unresponsive => "This page is not responding",
+                    PageCrashReason.OutOfMemory => "This page ran out of memory",
+                    _ => "This page crashed",
+                };
                 CrashDetails = $"{crashed.Message} Other pages keep running. Reload starts the page again.";
                 OnStateChanged();
                 Crashed?.Invoke(this, new WebViewCrashedEventArgs(crashed.Reason, crashed.Message));

@@ -20,7 +20,7 @@ public static class IpcSerializer
         typeof(GetPageText), typeof(FrameAck), typeof(FramePresented), typeof(SerializeDocument), typeof(PrintToPdf), typeof(EndPrintPreview), typeof(GetAccessibilityTree),
         typeof(PerformAccessibilityAction), typeof(SelectOptions), typeof(FilesChosen), typeof(SetInspectorEnabled), typeof(GetDomChildren), typeof(GetNodeStyles),
         typeof(GetBoxModel), typeof(HighlightNode), typeof(ClearHighlight), typeof(SetInspectMode), typeof(RemoteFrameStateChanged), typeof(Heartbeat),
-        typeof(HangForTest), typeof(ProbeSandboxForTest), typeof(SandboxProbeForTest),
+        typeof(HangForTest), typeof(ExhaustMemoryForTest), typeof(ProbeSandboxForTest), typeof(SandboxProbeForTest),
         typeof(EvaluateScript), typeof(CallScriptFunction), typeof(GetRemoteProperties), typeof(ReleaseRemoteObjects), typeof(SetInitScripts),
         typeof(ContinueToUnsafeUrl), typeof(ContinueWithCertificateError), typeof(SetUserAgentMasks), typeof(SetUserAgentMaskTest), typeof(ShowUserAgentMaskWarning),
         typeof(SetNetworkEnabled), typeof(GetResponseBody), typeof(GetPerformanceMetrics), typeof(SetRequestInterception), typeof(SetExtraRequestHeaders),
@@ -156,6 +156,7 @@ public static class IpcSerializer
 [JsonSerializable(typeof(SetInspectMode))]
 [JsonSerializable(typeof(Heartbeat))]
 [JsonSerializable(typeof(HangForTest))]
+[JsonSerializable(typeof(ExhaustMemoryForTest))]
 [JsonSerializable(typeof(ProbeSandboxForTest))]
 [JsonSerializable(typeof(SandboxProbeForTest))]
 [JsonSerializable(typeof(AcceptDownload))]
@@ -285,6 +286,12 @@ internal sealed record HeartbeatReply(long Sequence) : EngineMessage(new PageId(
 /// this message; other renderers ignore it.
 /// </summary>
 internal sealed record HangForTest() : HostMessage(new PageId(0));
+
+/// <summary>
+/// The test hook of the memory limit (#1466): a renderer started with --test-hooks allocates until its memory limit ends it;
+/// other renderers ignore it.
+/// </summary>
+internal sealed record ExhaustMemoryForTest() : HostMessage(new PageId(0));
 
 /// <summary>
 /// The test hook of the sandbox: a renderer started with --test-hooks tries from inside to read <paramref name="UserFile"/>,

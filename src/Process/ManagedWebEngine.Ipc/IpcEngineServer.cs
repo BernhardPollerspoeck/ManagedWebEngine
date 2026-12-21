@@ -11,6 +11,53 @@ namespace ManagedWebEngine.Ipc;
 public static class IpcEngineServer
 {
     /// <summary>
+    /// The exit code of a renderer that ran out of memory (#1466): the host reports its page as crashed for lack of memory
+    /// (<see cref="PageCrashReason.OutOfMemory"/>) instead of as just ended.
+    /// </summary>
+    public const int OutOfMemoryExitCode = 251;
+
+    // Freed when memory runs out, so ending the process has room for its few allocations.
+    private static byte[]? _reserve;
+
+    // What the memory test hook holds on to.
+    private static readonly List<byte[]> _exhausted = [];
+
+    /// <summary>
+    /// Makes an <see cref="OutOfMemoryException"/> that nothing handled (an allocation failed under the process's memory
+    /// limit: the Windows job object or RLIMIT_DATA) end the process with <see cref="OutOfMemoryExitCode"/>.
+    /// </summary>
+    public static void EndOnOutOfMemory()
+    {
+        _reserve = new byte[1024 * 1024];
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            if (e.ExceptionObject is OutOfMemoryException)
+            {
+                _reserve = null;
+                lock (_exhausted)
+                {
+                    _exhausted.Clear();
+                }
+
+                Environment.Exit(OutOfMemoryExitCode);
+            }
+        };
+    }
+
+    // The memory test hook: allocates in blocks of 16 MiB until an allocation fails.
+    private static void ExhaustMemory()
+    {
+        while (true)
+        {
+            var block = new byte[16 * 1024 * 1024];
+            lock (_exhausted)
+            {
+                _exhausted.Add(block);
+            }
+        }
+    }
+
+    /// <summary>
     /// Runs until the host closes the connection (or the process on the other side ends). With <paramref name="testHooks"/>
     /// the renderer obeys the host's test hooks: a hung renderer (it stops reading and answering) and the sandbox probe.
     /// </summary>
@@ -47,6 +94,17 @@ public static class IpcEngineServer
                     {
                         // A hung renderer: nothing is read or answered any more until the host ends the process.
                         await Task.Delay(Timeout.Infinite, stop.Token).ConfigureAwait(false);
+                    }
+
+                    continue;
+                }
+
+                if (message is ExhaustMemoryForTest)
+                {
+                    if (testHooks)
+                    {
+                        // Its own thread: the OutOfMemoryException goes unhandled there, as a real one would (EndOnOutOfMemory).
+                        new Thread(ExhaustMemory) { IsBackground = true }.Start();
                     }
 
                     continue;

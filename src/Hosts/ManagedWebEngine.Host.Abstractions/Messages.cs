@@ -1202,8 +1202,11 @@ public sealed record EngineFault(PageId Page, string Message) : EngineMessage(Pa
 /// </summary>
 public sealed record PageCrashed(PageId Page, PageCrashReason Reason, string Message) : EngineMessage(Page);
 
-/// <summary>Why a page's renderer is gone: the process ended, or it did not answer the heartbeat in time.</summary>
-public enum PageCrashReason : byte { Exited, Unresponsive }
+/// <summary>
+/// Why a page's renderer is gone: the process ended, it did not answer the heartbeat in time, or it ran out of memory under
+/// its memory limit (<c>RendererProcessOptions.MemoryLimitBytes</c>) and ended (#1466).
+/// </summary>
+public enum PageCrashReason : byte { Exited, Unresponsive, OutOfMemory }
 
 // Site isolation (#1218): a cross-site iframe runs in its own renderer process. Only an engine with site isolation on (the
 // renderer program behind the IPC process manager) sends these, and only the process manager answers them; a host never

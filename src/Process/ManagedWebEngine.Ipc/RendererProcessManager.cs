@@ -310,6 +310,19 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         await (connection ?? throw new InvalidOperationException($"Page {page.Value} has no running renderer.")).HangForTestAsync().ConfigureAwait(false);
     }
 
+    /// <summary>The test hook of the memory limit (the renderer must run with --test-hooks and a limit).</summary>
+    internal async Task ExhaustMemoryForTestAsync(PageId page)
+    {
+        IpcEngineConnection? connection;
+        lock (_lock)
+        {
+            connection = _pages.TryGetValue(page, out var state) ? state.Current.Connection : null;
+        }
+
+        await (connection ?? throw new InvalidOperationException($"Page {page.Value} has no running renderer.")).ExhaustMemoryForTestAsync()
+            .ConfigureAwait(false);
+    }
+
     // Called under _lock: a new renderer process for the page, which gets CreatePage first and then the queued messages. After
     // a crash the new engine also gets the inspector and network state of the old one; the host's inspector hears that the old document
     // (and every node id of it) is gone, so it asks again.
@@ -405,7 +418,9 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         {
             if (message is EngineFault fault && connection.LostReason == fault.Message)
             {
-                Crash(renderer, connection.IsUnresponsive ? PageCrashReason.Unresponsive : PageCrashReason.Exited, fault.Message);
+                Crash(renderer, connection.IsUnresponsive ? PageCrashReason.Unresponsive
+                    : connection.IsOutOfMemory ? PageCrashReason.OutOfMemory
+                    : PageCrashReason.Exited, fault.Message);
                 continue;
             }
 

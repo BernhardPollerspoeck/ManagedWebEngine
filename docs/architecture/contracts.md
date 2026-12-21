@@ -1513,7 +1513,7 @@ public abstract record EngineMessage(PageId Page);
 | `WebAuthnFieldFocused` | `Page`, `long RequestId`, `string RpId`, `LoginField Field` | A field with the `autocomplete` token `webauthn` of the document of a waiting conditional `WebAuthnRequested` (`Conditional` true) has the focus: the host offers the RP's passkeys at the field and answers the request with the chosen one's assertion (#1427). |
 | `CloseAllowed` | `Page` | The answer to `RequestClose`: the page may be closed (#1271). |
 | `CloseCancelled` | `Page` | The answer to `RequestClose`: the person chose to stay (#1271). |
-| `PageCrashed` | `Page`, `PageCrashReason Reason` (Exited, Unresponsive), `string Message` | The page's renderer process died or missed its heartbeat (then it is ended); only this page is gone, until the host sends `Reload` or `Navigate`, which starts a new renderer for it (#1214, see 9.33). |
+| `PageCrashed` | `Page`, `PageCrashReason Reason` (Exited, Unresponsive, OutOfMemory: the renderer ran out of memory under its memory limit and ended with exit code 251, #1466), `string Message` | The page's renderer process died or missed its heartbeat (then it is ended); only this page is gone, until the host sends `Reload` or `Navigate`, which starts a new renderer for it (#1214, see 9.33). |
 
 ```csharp
 public readonly record struct FrameBufferHandle(int BufferIndex, int Stride, long ByteLength);   // pixel format is always BGRA8 premultiplied
