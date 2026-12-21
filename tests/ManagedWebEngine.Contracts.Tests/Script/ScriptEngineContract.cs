@@ -581,6 +581,90 @@ public abstract class ScriptEngineContract
     }
 
     [Fact]
+    public void Create_event_makes_an_uninitialized_event_that_init_event_sets_up_for_dispatch()
+    {
+        // #1517: Knockout's triggerEvent (createEvent, initEvent with its extra arguments, dispatchEvent).
+        var (realm, host) = CreateRealm(document: DocumentWithBody());
+
+        var result = realm.Evaluate(new ScriptSource("""
+            const kinds = ['Event', 'Events', 'HTMLEvents', 'UIEvents', 'MouseEvents', 'CustomEvent', 'keyboardevent'];
+            console.log(kinds.map(k => document.createEvent(k).constructor.name).join());
+            const e = document.createEvent('HTMLEvents');
+            console.log(JSON.stringify(e.type), e.bubbles, e.cancelable, e.isTrusted);
+            try { document.body.dispatchEvent(e); } catch (x) { console.log(x.name); }
+            try { document.createEvent('NoSuchEvent'); } catch (x) { console.log(x.name, x instanceof DOMException); }
+            const m = document.createEvent('MouseEvents');
+            m.initEvent('click', true, true, window, 0, 0, 0, 0, 0, false, false, false, false, 0, document.body);
+            console.log(m.type, m.bubbles, m.cancelable);
+            document.addEventListener('click', ev => {
+              ev.initEvent('changed', false, false);
+              console.log('bubbled', ev.type, ev.bubbles, ev.target === document.body);
+              ev.preventDefault();
+            });
+            console.log(document.body.dispatchEvent(m), m.defaultPrevented);
+            m.initEvent('again', false, false);
+            console.log(m.type, m.bubbles, m.cancelable, m.defaultPrevented, m.target);
+            """, PageUrl));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal(
+        [
+            "Log Event,Event,Event,UIEvent,MouseEvent,CustomEvent,KeyboardEvent",
+            "Log \"\" false false false",
+            "Log InvalidStateError",
+            "Log NotSupportedError true",
+            "Log click true true",
+            "Log bubbled click true true",
+            "Log false true",
+            "Log again false false false null",
+        ], host.Console.Select(line => line[..line.IndexOf(" @", StringComparison.Ordinal)]));
+    }
+
+    [Fact]
+    public void The_url_parts_of_a_and_area_read_and_write_the_href()
+    {
+        // #1517: HTMLHyperlinkElementUtils; Microsoft's login page computes its postMessage target origin with them.
+        var (realm, host) = CreateRealm(document: DocumentWithBody());
+
+        var result = realm.Evaluate(new ScriptSource("""
+            const a = document.createElement('a');
+            const parts = (l) => [l.origin, l.protocol, l.host, l.hostname, l.port, l.pathname, l.search, l.hash].join('|');
+            console.log(parts(a));
+            a.href = 'https://user:pw@login.example.test:8443/common/oauth2?x=1#frag';
+            console.log(parts(a), a.username, a.password);
+            a.setAttribute('href', 'sub/page?q');
+            console.log(parts(a), String(a));
+            a.protocol = 'http'; a.hostname = 'other.test'; a.port = '81'; a.pathname = 'p q'; a.search = '?a=b'; a.hash = 'h';
+            console.log(a.href);
+            a.host = 'third.test:90'; a.port = ''; a.search = ''; a.hash = '';
+            console.log(a.href);
+            a.protocol = 'mailto'; a.port = 'x';
+            console.log(a.href);
+            const area = document.createElement('area');
+            area.href = 'https://example.test:443/map';
+            console.log(parts(area));
+            area.href = 'mailto:someone@example.test';
+            console.log(area.origin, area.protocol, area.pathname);
+            area.pathname = 'nobody'; area.host = 'x.test';
+            console.log(area.href);
+            """, PageUrl));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal(
+        [
+            "Log |:||||||",
+            "Log https://login.example.test:8443|https:|login.example.test:8443|login.example.test|8443|/common/oauth2|?x=1|#frag user pw",
+            "Log https://example.test|https:|example.test|example.test||/sub/page|?q| https://example.test/sub/page?q",
+            "Log http://other.test:81/p%20q?a=b#h",
+            "Log http://third.test/p%20q",
+            "Log http://third.test/p%20q",
+            "Log https://example.test|https:|example.test|example.test||/map||",
+            "Log null mailto: someone@example.test",
+            "Log mailto:someone@example.test",
+        ], host.Console.Select(line => line[..line.IndexOf(" @", StringComparison.Ordinal)]));
+    }
+
+    [Fact]
     public void The_form_api_hands_submission_reset_reported_validity_and_the_entry_list_to_the_host()
     {
         // #1315: the realm checks the submitter and fires reset and invalid; the host submits, resets, shows the bubble and

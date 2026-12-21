@@ -3,10 +3,10 @@
 Which bot checks and sign-in pages of everyday use pass in ManagedWebEngine, and if not, why. No fix in these tickets; each
 run ends with its prioritised follow-ups.
 
-The newest runs are those of 2026-12-21: the partial re-run for Google and Microsoft after the script limits (#1450), the
-Cloudflare challenge after the `nonce` IDL attribute (#1447), the hCaptcha run (#1448), Google's lite sign-in form (#1451) and
-GitHub's sign-in after the CSSOM core (#1452) directly below, then the re-run of 2026-12-17 (#1405); the first run of
-2026-12-16 (#1389) follows them as "before".
+The newest runs are those of 2026-12-21: Microsoft's sign-in after `document.createEvent` and the URL parts of links (#1517),
+the partial re-run for Google and Microsoft after the script limits (#1450), the Cloudflare challenge after the `nonce` IDL
+attribute (#1447), the hCaptcha run (#1448), Google's lite sign-in form (#1451) and GitHub's sign-in after the CSSOM core (#1452)
+directly below, then the re-run of 2026-12-17 (#1405); the first run of 2026-12-16 (#1389) follows them as "before".
 
 **Why Chromium appears in this report.** Chromium is not part of ManagedWebEngine, and the engine does not use it. It is only
 the yardstick of the measurement: the real-site tool (`tests/ManagedWebEngine.RealSites`) loads every page a second time in
@@ -16,6 +16,26 @@ environment is the reason (for example a headless browser in a data centre); if 
 the reason is in the engine, and the side-by-side screenshots and errors show where. The "Chromium" columns are therefore the
 expected result, not a second product under test. Chromium is used only by this test tool, which runs locally and in the
 nightly workflow; it is in no package and no host of the engine.
+
+## Microsoft after `document.createEvent` and the URL parts of links (#1517), 2026-12-21
+
+The open layer (4) of Microsoft's sign-in in #1450's re-run: `document.createEvent` with `Event.prototype.initEvent` (Knockout's
+`triggerEvent` threw "Browser doesn't support triggering events") and the URL parts of `<a>` and `<area>` (HTMLHyperlinkElementUtils;
+the page's `extractOriginFromUrl` made "undefined//undefined" of them as its `postMessage` target), contracts.md 9.126. Same
+tool and options as below, `dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- <list> <folder> --firefox-mask
+--settle-seconds 8`, with the Microsoft line of `tests/bot-checks.txt` only, on this ticket's branch merged with #1450's (the
+recursion limit, `new Image()` and `document.domain` are in #1450, which was not merged to main yet), Chromium 156.0.8078.4.
+
+| Site | Screenshots | Engine (own) | Engine (Firefox mask) | Chromium |
+|---|---|---|---|---|
+| Microsoft | [engine](bot-checks/2026-12-21-1517/microsoft-signin/engine.png), [firefox](bot-checks/2026-12-21-1517/microsoft-signin/engine-firefox.png), [chromium](bot-checks/2026-12-21-1517/microsoft-signin/chromium.png) | loaded in 10.3 s, 0 errors, 0 failed requests; **the identifier form**: "Sign in", the field "Email, phone, or Skype", "No account? Create one!", "Can't access your account?", Next; no "Sign-in options" box; 1 document | loaded in 10.7 s, 0 errors; the identifier form **and** the "Sign-in options" box (Continue with Google, Continue with Apple), as in Chromium; 1 document | loaded in 1.0 s, 0 errors; form and "Sign-in options"; 5 documents |
+
+**What is left.** (1) Chromium commits four more documents (most likely the hidden frames of the session and desktop SSO probes,
+`desktopSsoConfig`); the engine commits none of them and shows no error about them: the next candidate. (2) With its own identity
+the engine shows no "Sign-in options" box, with the Firefox mask it does; whether the page decides that by the user agent or by
+the missing frames is open. (3) The page's scripts take about 9.6 s in the engine against 0.4 s in Chromium (the longest task
+4.9 s in `ConvergedLogin_PCore`), so the form comes about 10 s after the start. (4) The Next button ends at the box's outer right edge
+instead of its content edge, about 44 px further right than in Chromium (a layout difference, not looked into).
 
 ## Re-run of 2026-12-21 for Google and Microsoft after the script limits (#1450)
 
