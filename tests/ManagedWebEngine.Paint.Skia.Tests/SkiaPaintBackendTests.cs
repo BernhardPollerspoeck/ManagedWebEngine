@@ -70,6 +70,32 @@ public sealed class SkiaPaintBackendTests
     }
 
     [Fact]
+    public void A_pixel_on_the_diagonal_join_of_two_colours_takes_the_colour_of_the_side_above()
+    {
+        // Acid2's nose (#1483): yellow left and right sides over a black bottom, then a black top over yellow sides, each
+        // 12 px wide around an empty content box. The joins run through pixel corners; Acid2's reference gives each such
+        // pixel wholly to the side above it, never a blend.
+        var yellow = new Color(255, 255, 0, 255);
+        var transparent = new Color(0, 0, 0, 0);
+        var list = new DisplayList(
+        [
+            new FillRect(new Rect(0, 0, 44, 44), White),
+            new DrawBorder(new Rect(10, 10, 24, 12), new Edges(0, 12, 12, 12), Side(transparent), Side(yellow), Side(Black), Side(yellow), default),
+            new DrawBorder(new Rect(10, 22, 24, 12), new Edges(12, 12, 0, 12), Side(Black), Side(yellow), Side(transparent), Side(yellow), default),
+        ], new Size(44, 44));
+
+        using var png = RenderToPng("border-diagonal-joins", list, 1, new TestImages(Fonts));
+
+        for (var i = 0; i < 12; i++)
+        {
+            AssertColor(png, 21 - i, 10 + i, yellow, tolerance: 0);
+            AssertColor(png, 22 + i, 10 + i, yellow, tolerance: 0);
+            AssertColor(png, 10 + i, 22 + i, Black, tolerance: 0);
+            AssertColor(png, 33 - i, 22 + i, Black, tolerance: 0);
+        }
+    }
+
+    [Fact]
     public void Clip_and_opacity()
     {
         var list = new DisplayList(

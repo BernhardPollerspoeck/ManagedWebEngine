@@ -50,7 +50,9 @@ internal static class BorderPainter
             }
 
             // The filled sides of one colour are one shape (#1483): drawn side by side, each anti-aliased corner join would
-            // leave a seam where the two partial coverages meet (Acid2's nose).
+            // leave a seam where the two partial coverages meet (Acid2's nose). The trapezoids clip without anti-aliasing, so
+            // a pixel on the join of two colours takes one of them, not a blend; moved down by a sixteenth of a pixel, a pixel
+            // whose centre lies exactly on a diagonal join takes the colour of the side above it (Acid2's nose, as its reference).
             using var trapezoids = new SKPath();
             for (var j = i; j < sides.Length; j++)
             {
@@ -62,8 +64,9 @@ internal static class BorderPainter
                 }
             }
 
+            trapezoids.Offset(0, 1f / 16);
             canvas.Save();
-            canvas.ClipPath(trapezoids, SKClipOperation.Intersect, true);
+            canvas.ClipPath(trapezoids, SKClipOperation.Intersect, false);
             using var paint = SkiaPaintBackend.Fill(side.Color);
             canvas.DrawRoundRectDifference(outer, inner, paint);
             canvas.Restore();
