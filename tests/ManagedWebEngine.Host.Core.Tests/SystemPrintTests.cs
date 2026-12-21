@@ -6,7 +6,8 @@ namespace ManagedWebEngine.Host.Core.Tests;
 
 /// <summary>
 /// The system print dialog (#1304): the dialog results mapped to the print layout, the GDI page output against a fake device,
-/// the portal's requests and the "not available" path, and the raster print of the web view core.
+/// the portal's requests and the "not available" path, and the raster print of the web view core; the preview's options
+/// preset in the dialogs and the dialogs' answers read back (#1484).
 /// </summary>
 public sealed class SystemPrintTests
 {
@@ -14,7 +15,8 @@ public sealed class SystemPrintTests
     public void A_windows_dialog_result_maps_paper_orientation_ranges_and_copies_to_the_print_layout()
     {
         // A4 portrait at 600 DPI, pages 1-2 and 5, three collated copies.
-        var portrait = WindowsPrintJob.From(new WindowsPrintChoice(4960, 7016, 600, 600, 100, 100, [(1, 2), (5, 5)], 3, true), false, headersAndFooters: true);
+        var portrait = WindowsPrintJob.From(new WindowsPrintChoice(4960, 7016, 600, 600, 100, 100, [(1, 2), (5, 5)], 3, true),
+            new SystemPrintOptions { HeadersAndFooters = true });
 
         Assert.Equal(210, portrait.Layout.PaperSize.WidthMm, 0.1);
         Assert.Equal(297, portrait.Layout.PaperSize.HeightMm, 0.1);
@@ -30,7 +32,7 @@ public sealed class SystemPrintTests
         Assert.Equal((3, 1), (portrait.Runs, portrait.PageRepeat));
 
         // Letter landscape at 300 DPI, all pages, two uncollated copies: each page twice in a row, the document once.
-        var landscape = WindowsPrintJob.From(new WindowsPrintChoice(3300, 2550, 300, 300, 0, 0, [], 2, false), true, headersAndFooters: false);
+        var landscape = WindowsPrintJob.From(new WindowsPrintChoice(3300, 2550, 300, 300, 0, 0, [], 2, false), new SystemPrintOptions { PrintBackground = true });
 
         Assert.Equal(215.9, landscape.Layout.PaperSize.WidthMm, 0.1);
         Assert.Equal(279.4, landscape.Layout.PaperSize.HeightMm, 0.1);
@@ -40,6 +42,53 @@ public sealed class SystemPrintTests
         Assert.False(landscape.Layout.HeadersAndFooters);
         Assert.Equal(3.125f, landscape.RasterScale);
         Assert.Equal((1, 2), (landscape.Runs, landscape.PageRepeat));
+        Assert.Equal((0, false), (landscape.DeviceCopies, landscape.Grayscale));
+    }
+
+    [Fact]
+    public void A_windows_dialog_result_keeps_the_previews_margins_and_scale_and_reads_copies_duplex_and_colour_of_the_devmode()
+    {
+        var preview = new SystemPrintOptions
+        {
+            PaperSize = PdfPaperSize.A4, Orientation = PdfOrientation.Portrait, Margins = new PdfMargins(5, 6, 7, 8), Scale = 0.8, PageRanges = "2-3",
+        };
+        // The person turned it to Letter landscape in the dialog: the dialog's paper wins, margins and scale stay the preview's.
+        var letter = new WindowsPrintChoice(3300, 2550, 300, 300, 0, 0, [(2, 3)], 1, false);
+
+        var job = WindowsPrintJob.From(letter, preview);
+
+        Assert.Equal(215.9, job.Layout.PaperSize.WidthMm, 0.1);
+        Assert.Equal(PdfOrientation.Landscape, job.Layout.Orientation);
+        Assert.Equal((new PdfMargins(5, 6, 7, 8), 0.8, "2-3"), (job.Layout.Margins, job.Layout.Scale, job.Layout.PageRanges));
+        Assert.Equal((1, 1, 0), (job.Runs, job.PageRepeat, job.DeviceCopies));
+
+        // The driver makes the copies (dmCopies 3): the document goes once.
+        var driver = WindowsPrintJob.From(letter with { Copies = 1, DeviceCopies = 3 }, preview);
+        Assert.Equal((1, 1, 0), (driver.Runs, driver.PageRepeat, driver.DeviceCopies));
+
+        // Duplex with copies the app would make: they go to the driver, so no copy starts on the back of another.
+        var duplex = WindowsPrintJob.From(letter with { Copies = 2, Collate = true, Duplex = true }, preview);
+        Assert.Equal((1, 1, 2, true), (duplex.Runs, duplex.PageRepeat, duplex.DeviceCopies, duplex.DeviceCollate));
+
+        // Black and white: the pages go to the printer in grey.
+        Assert.True(WindowsPrintJob.From(letter with { Monochrome = true }, preview).Grayscale);
+        Assert.False(job.Grayscale);
+    }
+
+    [Fact]
+    public void The_windows_dialog_opens_with_the_previews_paper_and_orientation_and_pages()
+    {
+        Assert.Equal(new WindowsPaperPreset(0x3, 1, 9, 0, 0), WindowsPaperPreset.Of(PdfPaperSize.A4, PdfOrientation.Portrait));
+        Assert.Equal(new WindowsPaperPreset(0x3, 2, 1, 0, 0), WindowsPaperPreset.Of(PdfPaperSize.Letter, PdfOrientation.Landscape));
+        // Another size: DMPAPER 0 with length and width of the portrait paper in 0.1 mm.
+        Assert.Equal(new WindowsPaperPreset(0xF, 2, 0, 2100, 1480), WindowsPaperPreset.Of(new PdfPaperSize(148, 210), PdfOrientation.Landscape));
+
+        // The pages: 1-based, an open end up to the dialog's last page; invalid text fails as in the engine.
+        Assert.Equal([(1, 3), (5, 5), (8, 9999)], PrintRanges.Parse("1-3, 5, 8-", 9999));
+        Assert.Equal([(1, 4)], PrintRanges.Parse("-4", 9999));
+        Assert.Empty(PrintRanges.Parse(" ", 9999));
+        Assert.Throws<InvalidOperationException>(() => PrintRanges.Parse("3-1", 9999));
+        Assert.Throws<InvalidOperationException>(() => PrintRanges.Parse("0", 9999));
     }
 
     [Fact]
@@ -67,27 +116,88 @@ public sealed class SystemPrintTests
         byte[] pixels = [0, 0, 0, 0, 0, 0, 255, 255, 0, 0, 0, 128];
 
         Assert.Equal([255, 255, 255, 255, 0, 0, 255, 255, 127, 127, 127, 255], PrintPageWriter.OnWhite(pixels));
+        // In black and white: the red's luma (0.299 * 255), white and grey stay.
+        Assert.Equal([255, 255, 255, 255, 76, 76, 76, 255, 127, 127, 127, 255], PrintPageWriter.OnWhite(pixels, grayscale: true));
     }
 
     [Fact]
-    public void A_portal_page_setup_maps_paper_and_orientation_to_the_print_layout()
+    public void The_portal_dialog_opens_with_the_previews_paper_orientation_margins_and_pages()
     {
-        var layout = PortalPrinter.LayoutOf(new Dictionary<string, VariantValue>
+        var preview = new SystemPrintOptions
+        {
+            PaperSize = PdfPaperSize.Letter, Orientation = PdfOrientation.Landscape, Margins = new PdfMargins(5, 6, 7, 8), Scale = 1.5,
+            PageRanges = "1-3, 5, 8-",
+        };
+
+        var settings = PortalPrinter.SettingsOf(preview);
+        var pageSetup = PortalPrinter.PageSetupOf(preview);
+
+        Assert.Equal(("landscape", "na_letter", "215.9", "279.4"),
+            (settings["orientation"].GetString(), settings["paper-format"].GetString(), settings["paper-width"].GetString(), settings["paper-height"].GetString()));
+        // The portal counts pages from 0; an open end runs to the last page the dialog knows.
+        Assert.Equal(("ranges", "0-2,4,7-9998"), (settings["print-pages"].GetString(), settings["page-ranges"].GetString()));
+        // The scale is in the PDF, not in the settings, so the print system does not apply it twice.
+        Assert.False(settings.ContainsKey("scale"));
+        Assert.Equal(("na_letter", "US Letter", 215.9, 279.4, "landscape"), (pageSetup["Name"].GetString(), pageSetup["DisplayName"].GetString(),
+            pageSetup["Width"].GetDouble(), pageSetup["Height"].GetDouble(), pageSetup["Orientation"].GetString()));
+        Assert.Equal((5.0, 6.0, 7.0, 8.0), (pageSetup["MarginTop"].GetDouble(), pageSetup["MarginRight"].GetDouble(),
+            pageSetup["MarginBottom"].GetDouble(), pageSetup["MarginLeft"].GetDouble()));
+
+        // The defaults: A4 portrait, all pages, the page's own margins.
+        var defaults = new SystemPrintOptions();
+        var plain = PortalPrinter.SettingsOf(defaults);
+        var plainSetup = PortalPrinter.PageSetupOf(defaults);
+        Assert.Equal(("portrait", "iso_a4", "all"), (plain["orientation"].GetString(), plain["paper-format"].GetString(), plain["print-pages"].GetString()));
+        Assert.False(plain.ContainsKey("page-ranges"));
+        Assert.Equal(("iso_a4", "A4"), (plainSetup["Name"].GetString(), plainSetup["DisplayName"].GetString()));
+        Assert.False(plainSetup.ContainsKey("MarginTop"));
+        // Another size: a self-describing PWG name.
+        Assert.Equal("custom_mwe_100x150mm", PortalPrinter.SettingsOf(new SystemPrintOptions { PaperSize = new(100, 150) })["paper-format"].GetString());
+        Assert.Throws<InvalidOperationException>(() => PortalPrinter.SettingsOf(new SystemPrintOptions { PageRanges = "x" }));
+    }
+
+    [Fact]
+    public void The_portals_answer_wins_for_paper_and_orientation_and_the_pdf_keeps_the_previews_margins_and_scale()
+    {
+        var preview = new SystemPrintOptions
+        {
+            Margins = new PdfMargins(5, 6, 7, 8), Scale = 1.5, PrintBackground = true, HeadersAndFooters = true, PageRanges = "2",
+        };
+        // The answer of PreparePrint after the person chose Letter landscape: its page setup and settings.
+        var answer = new Dictionary<string, VariantValue>
         {
             ["PPDName"] = VariantValue.String("Letter"),
             ["Width"] = VariantValue.Double(215.9),
             ["Height"] = VariantValue.Double(279.4),
             ["Orientation"] = VariantValue.String("landscape"),
-        }, printBackground: false, headersAndFooters: true);
+        };
+        var answerSettings = new Dictionary<string, VariantValue>
+        {
+            ["orientation"] = VariantValue.String("landscape"), ["paper-width"] = VariantValue.String("215.9"), ["paper-height"] = VariantValue.String("279.4"),
+            ["print-pages"] = VariantValue.String("ranges"), ["page-ranges"] = VariantValue.String("1"), ["n-copies"] = VariantValue.String("2"),
+            ["duplex"] = VariantValue.String("vertical"), ["use-color"] = VariantValue.String("false"),
+        };
 
-        Assert.Equal(PdfPaperSize.Letter, layout.PaperSize);
-        Assert.Equal(PdfOrientation.Landscape, layout.Orientation);
-        Assert.True(layout.HeadersAndFooters);
-        Assert.Equal((string.Empty, (PdfMargins?)null, 1.0), (layout.PageRanges, layout.Margins, layout.Scale));
+        var layout = PortalPrinter.LayoutOf(answer, answerSettings, preview);
 
-        // Without a page setup: A4 portrait, as "print to PDF".
-        var empty = PortalPrinter.LayoutOf(new Dictionary<string, VariantValue>(), printBackground: true, headersAndFooters: false);
-        Assert.Equal((PdfPaperSize.A4, PdfOrientation.Portrait, true, false), (empty.PaperSize, empty.Orientation, empty.PrintBackground, empty.HeadersAndFooters));
+        Assert.Equal((PdfPaperSize.Letter, PdfOrientation.Landscape), (layout.PaperSize, layout.Orientation));
+        Assert.Equal((new PdfMargins(5, 6, 7, 8), 1.5, true, true), (layout.Margins, layout.Scale, layout.PrintBackground, layout.HeadersAndFooters));
+        // Pages, copies, duplex and colour are the token's: the print system applies them, so the PDF holds every page.
+        Assert.Equal(string.Empty, layout.PageRanges);
+
+        // Without a page setup the settings' paper and orientation count (A5 landscape, in mm as strings).
+        var fromSettings = PortalPrinter.LayoutOf(new Dictionary<string, VariantValue>(), new Dictionary<string, VariantValue>
+        {
+            ["orientation"] = VariantValue.String("reverse_landscape"), ["paper-width"] = VariantValue.String("148"), ["paper-height"] = VariantValue.String("210"),
+        }, preview);
+        Assert.Equal((new PdfPaperSize(148, 210), PdfOrientation.Landscape), (fromSettings.PaperSize, fromSettings.Orientation));
+
+        // Without either: the preview's paper and orientation.
+        var unanswered = PortalPrinter.LayoutOf(new Dictionary<string, VariantValue>(), new Dictionary<string, VariantValue>(),
+            preview with { PaperSize = PdfPaperSize.Letter, Orientation = PdfOrientation.Landscape });
+        Assert.Equal((PdfPaperSize.Letter, PdfOrientation.Landscape), (unanswered.PaperSize, unanswered.Orientation));
+        var empty = PortalPrinter.LayoutOf(new Dictionary<string, VariantValue>(), new Dictionary<string, VariantValue>(), new SystemPrintOptions());
+        Assert.Equal((PdfPaperSize.A4, PdfOrientation.Portrait, (PdfMargins?)null, 1.0), (empty.PaperSize, empty.Orientation, empty.Margins, empty.Scale));
     }
 
     [Fact]
@@ -99,17 +209,22 @@ public sealed class SystemPrintTests
             File.WriteAllBytes(path, "%PDF-1.7"u8.ToArray());
             using var pdf = File.OpenHandle(path);
             var parent = PortalPrinter.ParentWindow(0x3a00007);
+            var settings = PortalPrinter.SettingsOf(new SystemPrintOptions());
+            var pageSetup = PortalPrinter.PageSetupOf(new SystemPrintOptions());
 
-            var prepare = PortalPrinter.PreparePrintCall(parent, "Drafts", "mwe1");
+            var prepare = PortalPrinter.PreparePrintCall(parent, "Drafts", settings, pageSetup, "mwe1");
             var print = PortalPrinter.PrintCall(parent, "Drafts", pdf, 42, "mwe2");
 
             Assert.Equal(("PreparePrint", "ssa{sv}a{sv}a{sv}", "x11:3a00007", "Drafts"), (prepare.Member, prepare.Signature, prepare.Parent, prepare.Title));
             Assert.Null(prepare.Pdf);
+            Assert.Same(settings, prepare.Settings);
+            Assert.Same(pageSetup, prepare.PageSetup);
             Assert.Equal(("mwe1", true), (prepare.Options["handle_token"].GetString(), prepare.Options["modal"].GetBool()));
             Assert.False(prepare.Options.ContainsKey("token"));
 
             Assert.Equal(("Print", "ssha{sv}", "x11:3a00007", "Drafts"), (print.Member, print.Signature, print.Parent, print.Title));
             Assert.Same(pdf, print.Pdf);
+            Assert.Null(print.Settings);
             Assert.Equal((42u, "mwe2", true), (print.Options["token"].GetUInt32(), print.Options["handle_token"].GetString(), print.Options["modal"].GetBool()));
             // The descriptor is the PDF, read from its start.
             var head = new byte[5];
