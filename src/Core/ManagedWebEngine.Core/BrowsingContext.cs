@@ -51,6 +51,9 @@ internal sealed partial class BrowsingContext : IDisposable
     private (string? Url, DocumentRequest? Request) _shown;
     private bool _scriptsReady;
     private ScriptRunner? _scripts;
+
+    // The cryptographic nonce of the script element that runs: the modules it imports meanwhile inherit it (LoadModule).
+    private string _runningScriptNonce = string.Empty;
     private readonly Dictionary<Element, string> _pendingToggles = [];
     private Action? _createScripts;
     private ImportMap _importMap = new();
@@ -171,7 +174,7 @@ internal sealed partial class BrowsingContext : IDisposable
             if (element.IsHtml && element.LocalName == HtmlNames.Style && !IsPrintOnly(element))
             {
                 var text = element.TextContent ?? string.Empty;
-                if (!Refused(CspOf(document).CheckInline(CspInline.Style, text, element.GetAttribute("nonce")), document))
+                if (!Refused(CspOf(document).CheckInline(CspInline.Style, text, element.Nonce), document))
                 {
                     var sheet = ParseSheet(text, baseUrl, document.Mode);
                     if (sheet.Rules.OfType<ImportRule>().Any())
@@ -1417,6 +1420,14 @@ internal sealed partial class BrowsingContext : IDisposable
         DocumentPolicies.AddOrUpdate(document, enginePage ? CspList.Empty
             : (parentDocument is not null ? CspOf(parentDocument) : new CspList(headerCsp)).With(MetaPolicies(document)));
         var documentCsp = CspOf(document);
+        // HTML "nonce hiding": with a policy from a response header, the nonce content attributes are emptied; the elements
+        // keep their cryptographic nonce, which the CSP checks read.
+        document.HidesNonces = documentCsp.Policies.Any(policy => policy.Source == CspSource.Header);
+        if (document.HidesNonces)
+        {
+            Document.HideNonces(document);
+        }
+
         AdoptPermissionsPolicy(document, enginePage || parentDocument is not null ? null : _responsePermissionsPolicy);
         _responsePermissionsPolicy = null;
         _styleEngine.SetStyleAttributeFilter(document, documentCsp.Policies.Count == 0 ? null : StyleAttributeFilter(document, documentCsp));
@@ -2003,7 +2014,7 @@ internal sealed partial class BrowsingContext : IDisposable
             if (inline)
             {
                 var text = element.TextContent ?? string.Empty;
-                if (Refused(CspOf(document).CheckInline(CspInline.Script, text, element.GetAttribute("nonce")), document))
+                if (Refused(CspOf(document).CheckInline(CspInline.Script, text, element.Nonce), document))
                 {
                     continue;
                 }
@@ -2024,7 +2035,7 @@ internal sealed partial class BrowsingContext : IDisposable
             {
                 var csp = CspOf(document);
                 url = csp.Upgrade(url!);
-                if (Refused(csp.CheckFetch(CspFetch.Script, url, document.Origin, element.GetAttribute("nonce")), document))
+                if (Refused(csp.CheckFetch(CspFetch.Script, url, document.Origin, element.Nonce), document))
                 {
                     continue;
                 }
@@ -2102,7 +2113,7 @@ internal sealed partial class BrowsingContext : IDisposable
             if (src is null)
             {
                 var text = element.TextContent ?? string.Empty;
-                if (!Refused(CspOf(document).CheckInline(CspInline.Script, text, element.GetAttribute("nonce")), document))
+                if (!Refused(CspOf(document).CheckInline(CspInline.Script, text, element.Nonce), document))
                 {
                     DelayLoad(document, RunWhenFetchedAsync(scripts, Task.FromResult<ScriptSource?>(new ScriptSource(text, document.Url.Href)),
                         element, module, inline: true, document, cancellationToken));
@@ -2120,7 +2131,7 @@ internal sealed partial class BrowsingContext : IDisposable
 
             var csp = CspOf(document);
             url = csp.Upgrade(url!);
-            if (Refused(csp.CheckFetch(CspFetch.Script, url, document.Origin, element.GetAttribute("nonce"), parserInserted: false), document))
+            if (Refused(csp.CheckFetch(CspFetch.Script, url, document.Origin, element.Nonce, parserInserted: false), document))
             {
                 DelayLoad(document, FireScriptEventAsync(element, "error", document, cancellationToken));
                 continue;
@@ -2206,33 +2217,43 @@ internal sealed partial class BrowsingContext : IDisposable
 
     /// <summary>
     /// Runs a script of the document; a classic script is the document's currentScript while it runs, a module script never
-    /// is (HTML "execute the script element").
+    /// is (HTML "execute the script element"). The modules it imports while it runs inherit its cryptographic nonce (HTML: the
+    /// script fetch options of the referencing script).
     /// </summary>
-    private static void RunScript(ScriptRunner? scripts, ScriptSource source, Element element, bool module, bool inline)
+    private void RunScript(ScriptRunner? scripts, ScriptSource source, Element element, bool module, bool inline)
     {
-        if (module)
-        {
-            scripts?.RunModule(source, inline);
-            return;
-        }
-
-        var document = element.OwnerDocument;
-        var previous = document?.CurrentScript;
-        if (document is not null)
-        {
-            document.CurrentScript = element;
-        }
-
+        var previousNonce = _runningScriptNonce;
+        _runningScriptNonce = element.Nonce;
         try
         {
-            scripts?.Run(source);
+            if (module)
+            {
+                scripts?.RunModule(source, inline);
+                return;
+            }
+
+            var document = element.OwnerDocument;
+            var previous = document?.CurrentScript;
+            if (document is not null)
+            {
+                document.CurrentScript = element;
+            }
+
+            try
+            {
+                scripts?.Run(source);
+            }
+            finally
+            {
+                if (document is not null)
+                {
+                    document.CurrentScript = previous;
+                }
+            }
         }
         finally
         {
-            if (document is not null)
-            {
-                document.CurrentScript = previous;
-            }
+            _runningScriptNonce = previousNonce;
         }
     }
 
@@ -2272,10 +2293,11 @@ internal sealed partial class BrowsingContext : IDisposable
             return null;
         }
 
-        // CSP: an imported module is a script request of the document; it is not parser-inserted ('strict-dynamic' trusts it).
+        // CSP: an imported module is a script request of the document; it is not parser-inserted ('strict-dynamic' trusts it)
+        // and carries the nonce of the script element that imports it (HTML: module scripts inherit the fetch options).
         var csp = CspOf(document);
         url = csp.Upgrade(url!);
-        if (Refused(csp.CheckFetch(CspFetch.Script, url, document.Origin, parserInserted: false), document))
+        if (Refused(csp.CheckFetch(CspFetch.Script, url, document.Origin, _runningScriptNonce, parserInserted: false), document))
         {
             return null;
         }
@@ -2320,6 +2342,11 @@ internal sealed partial class BrowsingContext : IDisposable
             return null;
         }
         catch (OperationCanceledException)
+        {
+            return null;
+        }
+
+        if (RefusedAfterRedirect(CspFetch.Script, url!, resource, document, _runningScriptNonce))
         {
             return null;
         }
@@ -2587,7 +2614,7 @@ internal sealed partial class BrowsingContext : IDisposable
             return null;
         }
 
-        if (RefusedAfterRedirect(CspFetch.Script, url, resource, document, element.GetAttribute("nonce")))
+        if (RefusedAfterRedirect(CspFetch.Script, url, resource, document, element.Nonce))
         {
             return null;
         }
@@ -2658,7 +2685,7 @@ internal sealed partial class BrowsingContext : IDisposable
         {
             if (element.LocalName == HtmlNames.Style && !IsPrintOnly(element))
             {
-                if (Refused(CspOf(document).CheckInline(CspInline.Style, element.TextContent ?? string.Empty, element.GetAttribute("nonce")),
+                if (Refused(CspOf(document).CheckInline(CspInline.Style, element.TextContent ?? string.Empty, element.Nonce),
                     document))
                 {
                     continue;
@@ -2717,7 +2744,7 @@ internal sealed partial class BrowsingContext : IDisposable
     {
         var csp = CspOf(document);
         url = csp.Upgrade(url);
-        if (Refused(csp.CheckFetch(CspFetch.Style, url, document.Origin, link?.GetAttribute("nonce")), document))
+        if (Refused(csp.CheckFetch(CspFetch.Style, url, document.Origin, link?.Nonce), document))
         {
             return [];
         }
@@ -2733,7 +2760,7 @@ internal sealed partial class BrowsingContext : IDisposable
             return [];
         }
 
-        if (resource.Status is < 200 or >= 300 || RefusedAfterRedirect(CspFetch.Style, url, resource, document, link?.GetAttribute("nonce")))
+        if (resource.Status is < 200 or >= 300 || RefusedAfterRedirect(CspFetch.Style, url, resource, document, link?.Nonce))
         {
             return [];
         }

@@ -123,6 +123,33 @@ public sealed class Document : Node
     public Action<Node>? ScriptInserted { get; set; }
 
     /// <summary>
+    /// Set by Core when the document's CSP list holds a policy from a response header (HTML "nonce hiding"): an element that
+    /// becomes connected gets its nonce content attribute emptied and keeps its cryptographic nonce (<see cref="Element.Nonce"/>).
+    /// </summary>
+    public bool HidesNonces { get; set; }
+
+    /// <summary>
+    /// HTML "nonce hiding" for <paramref name="root"/> and the elements in it, in its shadow trees too: called on insertion
+    /// while <see cref="HidesNonces"/> is set, and by Core for the parsed document once its policies are known.
+    /// </summary>
+    public static void HideNonces(Node root)
+    {
+        if (root is Element element)
+        {
+            element.HideNonce();
+            if (element.ShadowRoot is { } shadow)
+            {
+                HideNonces(shadow);
+            }
+        }
+
+        for (var child = root.FirstChild; child is not null; child = child.NextSibling)
+        {
+            HideNonces(child);
+        }
+    }
+
+    /// <summary>
     /// Called after a connected element was removed, from the document tree or from a shadow tree (the removed element, which
     /// may hold iframes; #1380, #1401): Core ends the nested browsing context of every iframe that is no longer connected. One callback per document, engine thread.
     /// </summary>

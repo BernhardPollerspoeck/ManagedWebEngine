@@ -303,6 +303,9 @@ public abstract partial class Node : EventTarget
                     clone.AppendAttribute(attribute);
                 }
 
+                // HTML "cloning steps" of HTMLOrSVGElement: the clone keeps the cryptographic nonce, even a hidden one.
+                clone.Nonce = element.Nonce;
+
                 // A clonable shadow root is cloned with the host, its children always (DOM standard "clone a node").
                 if (element.ShadowRoot is { Clonable: true } shadow)
                 {
@@ -731,6 +734,12 @@ public abstract partial class Node : EventTarget
 
         if (node is Element)
         {
+            // HTML "nonce hiding" when the element becomes connected, before its scripts and style sheets are prepared.
+            if (_document.HidesNonces && IsConnected)
+            {
+                Document.HideNonces(node);
+            }
+
             _document.DetailsGroupChanged?.Invoke(node);
             if (_document.MetaRefreshChanged is { } metaChanged && InDocumentTree)
             {
