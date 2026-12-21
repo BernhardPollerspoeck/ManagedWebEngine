@@ -558,6 +558,19 @@ public class Element : Node
             NodeDocument.LinkChanged?.Invoke(this);
         }
 
+        // The media of a style or link element decides whether its sheet applies (#1452): its scope's sheets change.
+        if (attribute.NamespaceUri is null && IsHtml && LocalName is HtmlNames.Style or HtmlNames.Link && attribute.LocalName == "media")
+        {
+            if (GetRoot() is ShadowRoot root)
+            {
+                root.MarkStyleSheetsDirty();
+            }
+            else if (InDocumentTree)
+            {
+                NodeDocument.MarkDocumentStyleSheetsDirty();
+            }
+        }
+
         // HTML: srcdoc wins over src, so a src change of an iframe with a srcdoc attribute does not navigate it.
         if (attribute.NamespaceUri is null && IsHtml && LocalName == HtmlNames.Iframe
             && (attribute.LocalName == "srcdoc" || (attribute.LocalName == "src" && !HasAttribute("srcdoc")))

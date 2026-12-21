@@ -57,6 +57,12 @@ public abstract class CharacterData : Node
         }
 
         NodeDocument.MarkLayoutDirty();
+        if (ParentNode is Element { IsHtml: true, LocalName: HtmlNames.Style } changedStyle)
+        {
+            // Its text changed: a new sheet from the text, without the CSSOM changes of the old one (#1452).
+            changedStyle.CssSheet = null;
+        }
+
         if (NodeDocument.HasShadowRoots && ParentNode is Element { IsHtml: true, LocalName: HtmlNames.Style } style
             && style.GetRoot() is ShadowRoot root)
         {

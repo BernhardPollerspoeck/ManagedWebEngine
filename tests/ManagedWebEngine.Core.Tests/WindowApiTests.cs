@@ -372,13 +372,14 @@ public sealed class WindowApiTests
     public async Task Cssom_rule_classes_shadow_sheets_and_a_changed_style_text()
     {
         await using var session = await Session.OpenAsync("""
-            <link rel="stylesheet" href="/linked.css" media="screen" title="alt">
+            <base href="/sub/">
+            <link rel="stylesheet" href="linked.css" media="screen" title="alt">
             <style id="s">@import url("imp.css") layer(base) screen; @font-face { font-family: X; src: url(x.woff2) }
               @supports (display: grid) { #a { color: rgb(0, 128, 0) } } @layer base { #a { width: 10px } } @layer one, two;
               @container card (width > 10px) { #a { color: red } } @page :first { margin: 1cm }
               #a { color: rgb(1, 1, 1); & span { color: rgb(2, 2, 2) } }</style>
             <style id="t">#c { width: 5px }</style>
-            <div id="a"><span id="b"></span></div><p id="c"></p><div id="host"></div>
+            <div id="a"><span id="b"></span></div><p id="c"></p><div id="host"></div><p id="late"></p>
             <script>
               const s = document.getElementById('s').sheet, r = s.cssRules;
               console.log('import', r[0] instanceof CSSImportRule, r[0].href, r[0].media.mediaText, r[0].layerName, r[0].styleSheet);
@@ -396,19 +397,45 @@ public sealed class WindowApiTests
               try { s.insertRule('@foo bar;'); } catch (e) { console.log('unknown', e.name); }
               console.log('property', s.insertRule('@property --x { syntax: "*"; inherits: false }', 1), r[1].type);
               const link = document.querySelector('link').sheet;
-              console.log('link', link.media.mediaText, link.title, link.cssRules.length, link.cssRules[1].media.mediaText);
+              console.log('link', link.media.mediaText, link.title, link.cssRules.length, link.cssRules[1].media.mediaText, link.href);
               const t = document.getElementById('t'), c = document.getElementById('c'), old = t.sheet;
               old.insertRule('#c { width: 6px }', 1);
               console.log('cssom', getComputedStyle(c).width);
               t.textContent = '#c { width: 7px }';
               console.log('text', getComputedStyle(c).width, t.sheet !== old, t.sheet.cssRules.length, document.styleSheets.length);
+              t.sheet.insertRule('#c { width: 8px }', 1);
+              console.log('cssom again', getComputedStyle(c).width);
+              t.remove();
+              document.head.append(t);
+              console.log('reinserted', t.sheet.cssRules.length, getComputedStyle(c).width);
+              t.setAttribute('media', 'print');
+              console.log('media print', getComputedStyle(c).width);
+              t.removeAttribute('media');
               const root = document.getElementById('host').attachShadow({ mode: 'open' });
               root.innerHTML = '<style>p { width: 8px }</style><p>x</p>';
               console.log('shadow', root.styleSheets.length, root.styleSheets[0].ownerNode === root.firstChild, document.styleSheets.length);
               root.styleSheets[0].insertRule('p { width: 9px }', 1);
               console.log('shadow rule', getComputedStyle(root.lastChild).width);
+              const constructed = new CSSStyleSheet({ media: 'print' });
+              constructed.replaceSync('p { width: 11px }');
+              root.adoptedStyleSheets = [constructed];
+              console.log('constructed print', getComputedStyle(root.lastChild).width);
+              constructed.media.mediaText = 'screen';
+              console.log('constructed screen', getComputedStyle(root.lastChild).width);
+              // A style element a script inserts loads its @import; poll for the imported rule until it applies.
+              const late = document.head.appendChild(document.createElement('style')), target = document.getElementById('late');
+              late.textContent = '@import url("late.css");';
+              (function poll() {
+                if (getComputedStyle(target).color === 'rgb(4, 5, 6)') { console.log('import applied'); } else { setTimeout(poll, 10); }
+              })();
             </script>
             """);
+
+        // The @import of the inserted style element loads after the script: wait until the page reports it applied.
+        for (var i = 0; i < 50 && !session.Console().Contains("import applied"); i++)
+        {
+            await session.SyncAsync();
+        }
 
         var console = session.Console();
 
@@ -423,11 +450,17 @@ public sealed class WindowApiTests
         Assert.Contains("nested #a { color: rgb(3, 3, 3); & span { color: rgb(2, 2, 2) } } rgb(3, 3, 3) rgb(2, 2, 2)", console);
         Assert.Contains("unknown SyntaxError", console);
         Assert.Contains("property 1 0", console);
-        Assert.Contains("link screen alt 2 print", console);
+        Assert.Contains("link screen alt 2 print https://window.test/sub/linked.css", console);
         Assert.Contains("cssom 6px", console);
         Assert.Contains("text 7px true 1 3", console);
+        Assert.Contains("cssom again 8px", console);
+        Assert.Contains("reinserted 1 7px", console);
+        Assert.Contains("media print auto", console);
         Assert.Contains("shadow 1 true 3", console);
         Assert.Contains("shadow rule 9px", console);
+        Assert.Contains("constructed print 9px", console);
+        Assert.Contains("constructed screen 11px", console);
+        Assert.Contains("import applied", console);
     }
 
     [Fact]
@@ -1184,16 +1217,19 @@ public sealed class WindowApiTests
 
     /// <summary>
     /// Serves the one page for every URL, except a style sheet for every URL ending in .css (the CSSOM tests' linked and
-    /// imported sheets), and a redirect for /moved.css to the other origin's /target.css (the CSSOM tests' href).
+    /// imported sheets; late.css its own), and a redirect for /moved.css to the other origin's /target.css (the CSSOM tests' href).
     /// </summary>
     private sealed class OnePage(string html) : IHttpTransport
     {
         public const string LinkedSheet = "#linked { color: rgb(1, 2, 3) } @media print { #linked { color: red } }";
 
+        public const string LateSheet = "#late { color: rgb(4, 5, 6) }";
+
         public Task<HttpResponse> SendAsync(HttpRequest request, CancellationToken cancellationToken)
         {
             var css = request.Url.Href.Split('?')[0].EndsWith(".css", StringComparison.Ordinal);
             var moved = request.Url.Href == "https://window.test/moved.css";
+            var late = request.Url.Href.EndsWith("/late.css", StringComparison.Ordinal);
             var headers = new HeaderList();
             headers.Add("Content-Type", css ? "text/css; charset=utf-8" : "text/html; charset=utf-8");
             if (moved)
@@ -1208,7 +1244,7 @@ public sealed class WindowApiTests
                 StatusText = moved ? "Found" : "OK",
                 Headers = headers,
                 Protocol = HttpProtocol.Http11,
-                Body = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(css ? LinkedSheet : html)),
+                Body = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(late ? LateSheet : css ? LinkedSheet : html)),
             });
         }
     }

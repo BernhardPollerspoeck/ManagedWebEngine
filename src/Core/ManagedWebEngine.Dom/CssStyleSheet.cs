@@ -12,6 +12,7 @@ public sealed class CssStyleSheet
 {
     private readonly List<CssRuleModel> _rules = [];
     private bool _disabled;
+    private string _constructedMedia = string.Empty;
 
     /// <summary>A constructed sheet (<c>new CSSStyleSheet()</c>), empty.</summary>
     public CssStyleSheet()
@@ -56,7 +57,19 @@ public sealed class CssStyleSheet
     public bool IsConstructed { get; }
 
     /// <summary>The media of a constructed sheet (its options' media); an element's sheet reads its media attribute.</summary>
-    public string ConstructedMedia { get; set; } = string.Empty;
+    public string ConstructedMedia
+    {
+        get => _constructedMedia;
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            if (_constructedMedia != value)
+            {
+                _constructedMedia = value;
+                Changed();
+            }
+        }
+    }
 
     /// <summary>The disabled flag: a disabled sheet does not apply.</summary>
     public bool Disabled
