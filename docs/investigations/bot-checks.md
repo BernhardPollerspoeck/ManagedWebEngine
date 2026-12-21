@@ -30,6 +30,12 @@ kept in the order-modified document order, absolute children counted as `order: 
 | --- | --- | --- |
 | [engine-before](bot-checks/2026-12-21/google-signin/engine-before.png) | [engine](bot-checks/2026-12-21/google-signin/engine.png) | [chromium](bot-checks/2026-12-21/google-signin/chromium.png) |
 
+Regression check (local, before and after the fix on the same machine): WPT reftests of `css/css-flexbox/` and
+`css/css-grid/` 719 → 720 of 2642 (`css/css-flexbox/flexbox-paint-ordering-003.html` now passes, none fails that passed,
+the same 7 timeouts); the whole WPT reftest suite 4598 → 4599 of 11209 (`baseline.txt` updated from 4572, which was stale; the other flips between the two full runs were timing-dependent tests that pass again alone or fail the same way before); the render
+comparison of all 131 reference pages: none changed by the fix (`webgpu/cube` and `webgpu/triangle` differ from their
+references the same way before and after, there is no WebGPU adapter in the container). `css-position` is not vendored.
+
 Left over, small: the card sits at the top instead of centred (the container's growing `::before` and `::after` with
 `min-height: 100vh`), it is taller than in Chromium, and the field's label sits a few pixels off.
 
