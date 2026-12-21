@@ -17,6 +17,32 @@ public sealed class DemoEngineSandboxTests
     }
 
     [Fact]
+    public async Task No_sandbox_writes_its_line_to_the_log()
+    {
+        // The log goes to standard error and mwe-demo.log; standard error is the part a test can read without the user's file.
+        var original = Console.Error;
+        var error = new StringWriter();
+        Console.SetError(TextWriter.Synchronized(error));
+        try
+        {
+            await using (DemoEngine.StartOutOfProcess(sandbox: true))
+            {
+            }
+
+            Assert.DoesNotContain(DemoEngine.NoSandboxLine, error.ToString(), StringComparison.Ordinal);
+            await using (DemoEngine.StartOutOfProcess(sandbox: false))
+            {
+            }
+        }
+        finally
+        {
+            Console.SetError(original);
+        }
+
+        Assert.Contains(DemoEngine.NoSandboxLine, error.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_renderer_started_with_no_sandbox_runs_without_one_on_linux()
     {
         if (!SeccompFilter.IsSupported)

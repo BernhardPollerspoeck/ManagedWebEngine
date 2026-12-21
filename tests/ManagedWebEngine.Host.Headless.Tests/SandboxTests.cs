@@ -353,6 +353,12 @@ public sealed class SeccompFilterTests
         Assert.Equal(Allow, Run(program, arch, numbers["prlimit64"], 0, 7, 0, 0x1000));
         Assert.Equal(Eperm, Run(program, arch, numbers["prlimit64"], 0, 7, 0x1000, 0x2000));
 
+        // flock: shared locks and unlocking, no exclusive lock.
+        Assert.Equal(Allow, Run(program, arch, numbers["flock"], 5, 1 | 4));
+        Assert.Equal(Allow, Run(program, arch, numbers["flock"], 5, 8));
+        Assert.Equal(Eperm, Run(program, arch, numbers["flock"], 5, 2 | 4));
+        Assert.Equal(Eperm, Run(program, arch, numbers["flock"], 5, upper | 1));
+
         // The renderer changes no file and folder, and copies none; the batch socket calls are not used.
         foreach (var name in (string[])["mkdirat", "unlinkat", "renameat", "renameat2", "fallocate", "fchmod", "utimensat",
             "copy_file_range", "sendfile", "fsync", "fdatasync", "umask", "chdir", "fchdir", "sendmmsg", "recvmmsg"])

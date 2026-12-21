@@ -40,6 +40,11 @@ public static class SeccompFilter
     private const uint Fionbio = 0x5421;
     private const uint Fioclex = 0x5451;
 
+    // flock operations (include/uapi/asm-generic/fcntl.h); LOCK_EX (2) is not allowed.
+    private const uint LockSh = 1;
+    private const uint LockNb = 4;
+    private const uint LockUn = 8;
+
     // open flags (the same values on x86-64 and arm64): everything but reading.
     private const uint OWronly = 0x1;
     private const uint ORdwr = 0x2;
@@ -80,7 +85,7 @@ public static class SeccompFilter
         ("getdents64", "listing folders (probing assemblies, fontconfig); which folders: the mount view and Landlock"),
         ("ftruncate", "sizing the memfds of the frames and GPU segments"),
         ("fadvise64", "read-ahead hints of file reads"),
-        ("flock", "shared locks of the runtime's FileStream on files opened for reading"),
+        ("flock", "only LOCK_SH and LOCK_UN, each also with LOCK_NB (all 64 bits): the shared locks of the runtime's FileStream on files opened for reading"),
         ("fcntl", "descriptor flags (close-on-exec, non-blocking)"),
         ("dup", "duplicating descriptors"),
         ("dup2", "duplicating descriptors (x86-64 only)"),
@@ -278,6 +283,7 @@ public static class SeccompFilter
         "sendto" => [.. Zero(4, deny), Return(RetAllow)],
         "ioctl" => OneOf(1, [Fionread, Fionbio, Fioclex, Tcgets, Tiocgwinsz], deny),
         "prctl" => OneOf(0, [Native.PR_SET_NAME, Native.PR_GET_NAME, Native.PR_SET_VMA, Native.PR_GET_DUMPABLE, Native.PR_SET_DUMPABLE], deny),
+        "flock" => OneOf(1, [LockSh, LockSh | LockNb, LockUn, LockUn | LockNb], deny),
         "tgkill" => OneOf(0, [(uint)processId], deny),
         "prlimit64" => [.. Zero(0, deny), .. Zero(2, deny), Return(RetAllow)],
         "tkill" => OneOf(0, [(uint)processId], deny),
