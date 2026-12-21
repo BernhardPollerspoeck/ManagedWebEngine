@@ -550,6 +550,28 @@ public sealed class ReplacedSizingTests
     }
 
     [Fact]
+    public void An_image_with_padding_and_a_border_paints_its_border_once_around_the_border_box()
+    {
+        // Acid2's eyes (#1483): the image fragment is the content box, so painting the border there as well drew a second
+        // right border over the image's last pixels.
+        var (page, img) = Image(InlineStyle with
+        {
+            PaddingLeft = new(11, false), PaddingRight = new(12, false), BorderRightWidth = 12, BorderRightStyle = BorderStyle.Solid,
+            BorderRightColor = new Color(0, 0, 0, 255), BackgroundColor = new Color(255, 255, 0, 255),
+        });
+
+        var layout = page.Layout();
+        var box = layout.BoxOf(img);
+        var list = new Paint.PaintPhase().BuildDisplayList(layout, new Rect(0, 0, 800, 600));
+
+        var border = Assert.Single(list.Items.OfType<ManagedWebEngine.Paint.DrawBorder>());
+        Assert.Equal(new Rect(box.X, box.Y, 235, 100), border.Rect);
+        Assert.Equal(new Rect(box.X, box.Y, 235, 100), Assert.Single(list.Items.OfType<ManagedWebEngine.Paint.FillRect>(),
+            fill => fill.Color == new Color(255, 255, 0, 255)).Rect);
+        Assert.Equal(new Rect(box.X + 11, box.Y, 200, 100), Assert.Single(list.Items.OfType<ManagedWebEngine.Paint.DrawImage>()).Destination);
+    }
+
+    [Fact]
     public void Object_fit_contain_centres_the_image_in_the_content_box()
     {
         var (page, img) = Image(BlockStyle with { Width = Px(100), Height = Px(100), ObjectFit = ObjectFit.Contain });
