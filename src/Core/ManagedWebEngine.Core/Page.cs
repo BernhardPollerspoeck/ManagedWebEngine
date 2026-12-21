@@ -1473,7 +1473,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
 
     public bool HasFrame(Element element) => _frames.ContainsKey(element);
 
-    /// <summary>Called by a context for the nested context it creates for an iframe.</summary>
+    /// <summary>Called by a context for the nested context it creates for an iframe or an object showing a document.</summary>
     internal void Register(Element iframe, BrowsingContext context) => _frames[iframe] = context;
 
     internal void Unregister(Element iframe, BrowsingContext context)
