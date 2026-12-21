@@ -21,6 +21,7 @@ internal static partial class WindowsPrinter
     private const uint START_PAGE_GENERAL = 0xFFFFFFFF;
     private const uint PD_RESULT_PRINT = 1;
     private const uint PDERR_NODEFAULTPRN = 0x1008;
+    private const int ERROR_INSUFFICIENT_BUFFER = 122;
     // The dialog's page ranges; more ranges of the preview than this are left out.
     private const int MaxRanges = 32;
 
@@ -142,6 +143,16 @@ internal static partial class WindowsPrinter
 
             Marshal.FreeHGlobal(dialog.lpPageRanges);
         }
+    }
+
+    /// <summary>
+    /// Whether Windows has a default printer (#1485), which the print dialog needs (without one it fails with
+    /// PDERR_NODEFAULTPRN, <see cref="SystemPrintResult.NotAvailable"/>).
+    /// </summary>
+    public static bool HasDefaultPrinter()
+    {
+        uint size = 0;
+        return GetDefaultPrinterW(0, ref size) || Marshal.GetLastPInvokeError() == ERROR_INSUFFICIENT_BUFFER;
     }
 
     private static SystemPrintResult NotAvailableOrThrow(int result) =>
@@ -295,6 +306,10 @@ internal static partial class WindowsPrinter
         public uint biClrUsed;
         public uint biClrImportant;
     }
+
+    [LibraryImport("winspool.drv", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetDefaultPrinterW(nint buffer, ref uint size);
 
     [LibraryImport("comdlg32.dll")]
     private static partial int PrintDlgExW(ref PRINTDLGEX dialog);

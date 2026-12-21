@@ -771,6 +771,23 @@ public sealed class WebViewCore
     }
 
     /// <summary>
+    /// Whether <see cref="PrintAsync"/> has a system print dialog here (#1485), without opening it: a default printer on
+    /// Windows, xdg-desktop-portal's Print interface on the session bus on Linux, none on other systems. The print preview
+    /// greys out "Drucker" without one.
+    /// </summary>
+    public Task<bool> IsSystemPrintAvailableAsync()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return Task.FromResult(Printing.WindowsPrinter.HasDefaultPrinter());
+        }
+
+        return OperatingSystem.IsLinux()
+            ? Printing.PortalPrinter.IsAvailableAsync(Environment.GetEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS"))
+            : Task.FromResult(false);
+    }
+
+    /// <summary>
     /// Prints the page as <see cref="PrintToPdfAsync"/> does, but hands each page to <paramref name="bands"/> as pixels at
     /// <paramref name="rasterScale"/> device pixels per CSS px, band by band on the core's context (#1304, GDI printing).
     /// </summary>
