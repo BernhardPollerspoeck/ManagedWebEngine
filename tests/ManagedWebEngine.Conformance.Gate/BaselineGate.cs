@@ -15,6 +15,9 @@ public static class BaselineGate
     /// <summary>The result of a passed test in the runners' results.</summary>
     public const string Pass = "pass";
 
+    /// <summary>The result of a failed test in the runners that have no result name of their own.</summary>
+    public const string Fail = "fail";
+
     /// <summary>The result of a test of the baseline the run did not run (left out, skipped by a list, not reached, gone).</summary>
     public const string NotRun = "not run";
 

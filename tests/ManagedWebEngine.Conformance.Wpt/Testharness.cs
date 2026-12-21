@@ -146,8 +146,7 @@ internal static partial class Testharness
 
         var (gateSection, exitCode) = BaselineGate.Finish(gateOptions, baselineFile, resultsFolder, resultPerSubtest,
             id => directories.Count == 0 || directories.Any(directory => TestId.Unit(id).StartsWith(directory, StringComparison.Ordinal)),
-            // The directories belong to the baseline (baseline-testharness.txt is dom/events/), so only --only and the budget make a run partial.
-            complete: gateOptions.Only is null && notReached.IsEmpty, passed, total);
+            complete: WholeScope(baselineFile, directories) && gateOptions.Only is null && notReached.IsEmpty, passed, total);
         section.Append(gateSection.Length == 0 ? string.Empty : "\n" + gateSection);
         File.WriteAllText(Path.Combine(resultsFolder, "results.tsv"), results.ToString());
         File.WriteAllText(Path.Combine(resultsFolder, "per-dir.md"), table.ToString());
@@ -155,6 +154,13 @@ internal static partial class Testharness
         Console.WriteLine($"WPT testharness: {passed} of {total} subtests passed, {tests.Count} pages, {timedOut} timed out, {errors} harness errors, {notReached.Count} not reached within the budget, {seconds} s");
         return exitCode;
     }
+
+    /// <summary>
+    /// Whether the directories are the whole scope of the baseline, so that <c>--update-baseline</c> may write it:
+    /// <c>baseline-testharness.txt</c> counts exactly the <c>dom/events/</c> pages, every other baseline the whole suite.
+    /// </summary>
+    internal static bool WholeScope(string baselineFile, IReadOnlyList<string> directories) =>
+        Path.GetFileName(baselineFile) == "baseline-testharness.txt" ? directories is ["dom/events/"] : directories.Count == 0;
 
     /// <summary>
     /// The gate's ids of a page's subtests (#1499): the page, a tab and the subtest's name, with "pass" or the subtest's

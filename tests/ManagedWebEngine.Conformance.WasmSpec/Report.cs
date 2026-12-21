@@ -18,8 +18,10 @@ internal static class Report
         int.TryParse(text.Trim().Split(" of ")[0], NumberStyles.None, CultureInfo.InvariantCulture, out var passed) ? passed : null;
 
     /// <summary>The change against the baseline, as the other runners say it.</summary>
-    public static string Change(int passed, int? baseline, string prefix) => prefix.Length > 0
-        ? prefix == "the --only list" ? "only the files of the --only list, no comparison with the baseline" : $"only the files below {prefix}, no comparison with the baseline"
+    public static string Change(int passed, int? baseline, string prefix, bool onlyList = false) => onlyList
+        ? "only the files of the --only list, no comparison with the baseline"
+        : prefix.Length > 0
+        ? $"only the files below {prefix}, no comparison with the baseline"
         : baseline switch
         {
             null => "no baseline",
@@ -43,7 +45,7 @@ internal static class Report
             foreach (var assertion in file.Assertions)
             {
                 var id = TestId.Of(file.File, assertion.Line.ToString(CultureInfo.InvariantCulture));
-                results[id] = assertion.Passed && results.GetValueOrDefault(id, BaselineGate.Pass) == BaselineGate.Pass ? BaselineGate.Pass : "fail";
+                results[id] = assertion.Passed && results.GetValueOrDefault(id, BaselineGate.Pass) == BaselineGate.Pass ? BaselineGate.Pass : BaselineGate.Fail;
             }
         }
 
@@ -79,13 +81,13 @@ internal static class Report
             table.Append(CultureInfo.InvariantCulture, $"| {name} | {count} | {passed} | {total - passed} | {total} | {(total == 0 ? "-" : Percent(passed, total))} |\n");
     }
 
-    public static string Section(IReadOnlyList<FileResult> files, int? baseline, string prefix, TimeSpan elapsed, int threads)
+    public static string Section(IReadOnlyList<FileResult> files, int? baseline, string prefix, TimeSpan elapsed, int threads, bool onlyList = false)
     {
         int passed = files.Sum(f => f.Passed), total = files.Sum(f => f.Total);
         var minutes = elapsed.TotalMinutes.ToString("0.0", CultureInfo.InvariantCulture);
         return new StringBuilder()
             .Append("## WebAssembly spec tests\n\n")
-            .Append(CultureInfo.InvariantCulture, $"{Line(passed, total)}, {Change(passed, baseline, prefix)}.\n\n")
+            .Append(CultureInfo.InvariantCulture, $"{Line(passed, total)}, {Change(passed, baseline, prefix, onlyList)}.\n\n")
             .Append("Engine: the own compiler (`Wasm.Compiler`) through `IWasmEngine`; every `.wast` file of `tests/data/wasm-spec`, ")
             .Append("an assertion is one `assert_*` command. Traps and errors are matched by kind, not by message; ")
             .Append("NaN results by the patterns `nan:canonical` and `nan:arithmetic`, v128 lane by lane. A call that runs longer ")

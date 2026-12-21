@@ -14,8 +14,8 @@ internal static class Acid2
     public const string TestPng = "acid2-test.png";
     public const string ReferencePng = "acid2-reference.png";
 
-    /// <summary>The id of Acid2 in its per-test baseline (#1499): one test.</summary>
-    public const string TestId = "test.html#top";
+    /// <summary>The page Acid2 renders, and its id in the per-test baseline (#1499): one test.</summary>
+    public const string GateId = "test.html#top";
 
     public static async Task<int> RunAsync(string acid2Folder, string resultsFolder, string screenshotsFolder, int width, int height,
         TimeSpan renderTimeout, string baselineFile = "-", GateOptions? gateOptions = null)
@@ -27,7 +27,7 @@ internal static class Acid2
         Rendering test, reference;
         using (var worker = new RenderWorker(renderFolder, renderTimeout))
         {
-            test = await worker.RenderAsync(server.BaseUrl + "test.html#top");
+            test = await worker.RenderAsync(server.BaseUrl + GateId);
             reference = await worker.RenderAsync(server.BaseUrl + "reference.html");
         }
 
@@ -40,9 +40,10 @@ internal static class Acid2
             }
         }
 
+        PixelDifference? difference = test.Png is null || reference.Png is null ? null : PixelCompare.ComparePng(test.Png, reference.Png);
         var line = test.Png is null ? Line(null, $"the test did not render: {test.Error}")
             : reference.Png is null ? Line(null, $"the reference did not render: {reference.Error}")
-            : Line(PixelCompare.ComparePng(test.Png, reference.Png), null);
+            : Line(difference, null);
 
         var section = new StringBuilder()
             .Append("## Acid2\n\n")
@@ -56,9 +57,9 @@ internal static class Acid2
                 : $"{title}: `screenshots/acid/{name}` not written.\n\n");
         }
 
-        var passed = line == "Acid2: passed." ? 1 : 0;
+        var passed = difference is { Identical: true } ? 1 : 0;
         var (gateSection, exitCode) = BaselineGate.Finish(gateOptions ?? GateOptions.None, baselineFile, resultsFolder,
-            new Dictionary<string, string> { [TestId] = passed == 1 ? BaselineGate.Pass : "fail" }, _ => true, complete: true, passed, 1);
+            new Dictionary<string, string> { [GateId] = passed == 1 ? BaselineGate.Pass : BaselineGate.Fail }, _ => true, complete: true, passed, 1);
         section.Append(gateSection);
         File.WriteAllText(Path.Combine(resultsFolder, "report-section.md"), section.ToString());
         Console.WriteLine(line);

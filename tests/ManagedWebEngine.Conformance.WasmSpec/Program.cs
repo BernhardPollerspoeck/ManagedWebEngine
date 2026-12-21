@@ -68,7 +68,7 @@ File.WriteAllText(Path.Combine(resultsFolder, "per-dir.md"), Report.FeatureTable
 var (gateSection, exitCode) = BaselineGate.Finish(gateOptions, baselineFile, resultsFolder, Report.PerAssertion(results),
     test => test.StartsWith(prefix, StringComparison.Ordinal), complete: prefix.Length == 0 && gateOptions.Only is null,
     results.Sum(r => r.Passed), results.Sum(r => r.Total));
-var section = Report.Section(results, baseline, gateOptions.Only is null ? prefix : "the --only list", clock.Elapsed, Environment.ProcessorCount);
+var section = Report.Section(results, baseline, prefix, clock.Elapsed, Environment.ProcessorCount, gateOptions.Only is not null);
 File.WriteAllText(Path.Combine(resultsFolder, "report-section.md"), gateSection.Length == 0 ? section : section + "\n" + gateSection);
 Console.WriteLine($"{Report.Line(results.Sum(r => r.Passed), results.Sum(r => r.Total))}, {clock.Elapsed.TotalMinutes:0.0} min");
 return exitCode;

@@ -55,7 +55,7 @@ foreach (var path in Directory.EnumerateFiles(dataFolder, "*.dat").Order(StringC
         {
             failed++;
             perFile[test.File] = counts with { Failed = counts.Failed + 1 };
-            resultPerTest[test.Id] = "fail";
+            resultPerTest[test.Id] = BaselineGate.Fail;
             results.Append(test.Id).Append("\tfail\t\n");
             failures.Append("## ").Append(test.Id).Append('\n')
                 .Append("#data\n").Append(test.Data).Append('\n')
