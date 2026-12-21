@@ -90,6 +90,36 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Uncaught_errors_of_scripts_listeners_and_timers_show_their_stack_in_the_console()
+    {
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <script src="app.js"></script>
+                <script>
+                document.addEventListener('ping', function onPing() { app.fail('listener'); });
+                setTimeout(function onTimer() { app.fail('timer'); }, 0);
+                document.dispatchEvent(new Event('ping'));
+                app.fail('script');
+                </script>
+                """),
+            ["app.js"] = Js("var app = {\n  fail: function fail(where) {\n    throw new TypeError('in ' + where);\n  }\n};"),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is ConsoleMessage { Text: var text } && text.Contains("in timer", StringComparison.Ordinal));
+
+        var errors = messages.OfType<ConsoleMessage>().Where(m => m.Level == ConsoleLevel.Error).Select(m => m.Text).ToList();
+        Assert.Equal(3, errors.Count);
+        // Lines count from the start of the inline script, as the console line's own position does.
+        Assert.StartsWith("Uncaught TypeError: in listener\n    at fail (" + Origin + "app.js:3:11)\n    at onPing (" + Origin + "index.html:2:55)",
+            errors[0], StringComparison.Ordinal);
+        Assert.StartsWith("Uncaught TypeError: in script\n    at fail (" + Origin + "app.js:3:11)\n    at " + Origin + "index.html:5:1",
+            errors[1], StringComparison.Ordinal);
+        Assert.StartsWith("Uncaught TypeError: in timer\n    at fail (" + Origin + "app.js:3:11)\n    at onTimer (" + Origin + "index.html:3:33)",
+            errors[2], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Timers_and_microtasks_run_on_the_event_loop_in_order()
     {
         var site = new Site

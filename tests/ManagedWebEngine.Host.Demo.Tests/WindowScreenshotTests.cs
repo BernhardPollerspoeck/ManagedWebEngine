@@ -323,6 +323,11 @@ public sealed class WindowScreenshotTests
                 .FirstOrDefault(i => i.Header is "Object")) is not null);
             item!.IsExpanded = true;
             RunUntil(window, () => item.Items.OfType<global::Avalonia.Controls.TreeViewItem>().Any(i => i.Header is string text && text.StartsWith("engine", StringComparison.Ordinal)));
+            // An uncaught error of a timer: its console line shows the stack below the message (#1449).
+            devTools.ConsoleInput.Text = "setTimeout(function fromTimer() { null.answer; })";
+            devTools.SubmitConsoleInput();
+            RunUntil(window, () => devTools.ConsoleLines.GetLogicalDescendants().OfType<global::Avalonia.Controls.TextBlock>()
+                .Any(t => t.Text is { } text && text.StartsWith("Uncaught TypeError", StringComparison.Ordinal) && text.Contains("at fromTimer", StringComparison.Ordinal)));
             var console = Save(window, "inspector-console.png");
 
             // Network: the reload's requests, the document selected with its response.

@@ -15,6 +15,9 @@ namespace ManagedWebEngine.RealSites;
 /// </summary>
 internal static class EngineRunner
 {
+    /// <summary>A line break inside a field of the worker's stdout records (the record separator, never in a page's text).</summary>
+    private const string Separator = "\u001E";
+
     /// <summary>The time the child may take on top of the site's timeout and settle time for its screenshots.</summary>
     private static readonly TimeSpan ScreenshotAllowance = TimeSpan.FromSeconds(60);
 
@@ -57,7 +60,7 @@ internal static class EngineRunner
         {
             while (status is null && await process.StandardOutput.ReadLineAsync(cancel.Token) is { } line)
             {
-                var fields = line.Split('\t');
+                var fields = line.Split('\t').Select(field => field.Replace(Separator, "\n", StringComparison.Ordinal)).ToArray();
                 switch (fields)
                 {
                     case ["console", var text]:
@@ -173,7 +176,8 @@ internal static class EngineRunner
         var cache = cacheFolder == "-" ? null : new CountingHttpCache(new FileHttpCache(cacheFolder));
         async Task Write(string[] fields)
         {
-            await output.WriteLineAsync(string.Join('\t', fields.Select(field => field.ReplaceLineEndings(" ").Replace('\t', ' '))));
+            // One record per line: a field's line breaks (the stack of an uncaught error, #1449) travel as Separator.
+            await output.WriteLineAsync(string.Join('\t', fields.Select(field => field.ReplaceLineEndings(Separator).Replace('\t', ' '))));
             await output.FlushAsync();
         }
 

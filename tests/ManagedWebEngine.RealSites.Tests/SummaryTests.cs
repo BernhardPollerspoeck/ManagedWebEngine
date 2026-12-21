@@ -44,6 +44,21 @@ public class SummaryTests
     }
 
     [Fact]
+    public void An_uncaught_error_shows_its_message_and_the_first_frames_of_its_stack()
+    {
+        var engine = Loaded("engine", 4, 0, 0) with
+        {
+            ScriptErrors = ["Uncaught TypeError: no\n    at f (https://a.example/a.js:1:2)\n    at g (https://a.example/a.js:3:4)\n"
+                + "    at h (https://a.example/a.js:5:6)\n    at https://a.example/:7:8"],
+        };
+        var summary = Build([new SiteResult(Wikipedia, engine, Loaded("chromium", 1, 0, 0), 0.5)]);
+
+        Assert.Contains("- script: `Uncaught TypeError: no`\n  - `at f (https://a.example/a.js:1:2)`\n  - `at g (https://a.example/a.js:3:4)`\n"
+            + "  - `at h (https://a.example/a.js:5:6)`\n", summary, StringComparison.Ordinal);
+        Assert.DoesNotContain("https://a.example/:7:8", summary, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_run_with_the_firefox_mask_shows_it_as_a_third_column_with_the_evidence_of_each_page()
     {
         var evidence = new PageEvidence("https://de.wikipedia.org/wiki/Wien", "Wien", "Wien ist die Hauptstadt", 2, 3, 812.4, 1500, 4, 420,

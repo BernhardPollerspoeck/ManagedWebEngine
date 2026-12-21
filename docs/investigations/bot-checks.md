@@ -14,6 +14,31 @@ the reason is in the engine, and the side-by-side screenshots and errors show wh
 expected result, not a second product under test. Chromium is used only by this test tool, which runs locally and in the
 nightly workflow; it is in no package and no host of the engine.
 
+## Turnstile's BigInt error located (#1449, 2026-12-21)
+
+Uncaught errors now carry their stack in the console line (Core's `ScriptRunner`, the host's `ConsoleMessage`, the inspector's
+console and the RealSites results). With it, the run of `cloudflare-turnstile` shows where the challenge frame stops:
+
+```
+Uncaught TypeError: Cannot convert a BigInt value to a number
+    at (anonymous) (https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/rch/…/normal?lang=auto:1:83718)
+    at (anonymous) (…/normal?lang=auto:1:49467)
+    at …/normal?lang=auto:1:7499
+```
+
+The top frame is the page's own code, so the throw comes from the script engine, not from a binding. A temporary first-chance
+trace of the .NET stack (not committed) showed `JintAssignmentExpression.EvaluateInternal` → `TypeConverter.ToInt32`: a
+**compound bitwise or shift assignment on BigInts** in Jint itself. Reduced case (no Cloudflare code):
+
+```js
+let x = 6n; x &= 3n;   // spec: 2n; Jint 4.6.2: TypeError: Cannot convert a BigInt value to a number
+```
+
+`&=`, `|=`, `^=`, `<<=` and `>>=` throw on BigInts in Jint 4.6.2 (variables, properties and elements alike); the plain
+operators (`6n & 3n`) work. Checked against the published Jint packages: 4.6.3, 4.6.4, 4.7.1, 4.9.0 and 4.9.3 still throw, 4.10.0,
+4.11.0, 4.12.0, 4.15.0 and 4.18.2 give the spec's results. Our bindings cannot work around it (the operator never reaches them);
+the fix needs a Jint upgrade or patch, which waits for the decision of the ticket's open point.
+
 ## Re-run of 2026-12-17 after `<noscript>` and iframes in shadow trees (#1405)
 
 Follow-ups 4 and 5 of the first run below: the same list after #1400 (`<noscript>` is raw text with scripting on) and #1401
