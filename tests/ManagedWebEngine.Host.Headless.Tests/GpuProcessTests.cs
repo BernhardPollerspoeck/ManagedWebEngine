@@ -50,6 +50,19 @@ public sealed class GpuProcessTests : IDisposable
         """;
 
     [Fact]
+    public async Task The_GPU_process_runs_under_its_own_seccomp_filter()
+    {
+        if (!ManagedWebEngine.Sandbox.Linux.SeccompFilter.IsSupported)
+        {
+            Assert.Skip("The seccomp filter exists for Linux on x86-64 and arm64 only.");
+        }
+
+        await using var gpu = new GpuProcess(Path.Combine(AppContext.BaseDirectory, "ManagedWebEngine.GpuProcess.dll"));
+        await gpu.EnsureStartedAsync(TestContext.Current.CancellationToken);
+        Assert.True(SandboxedProcess.IsFiltered(gpu.ProcessId!.Value), "The GPU program runs without its seccomp filter.");
+    }
+
+    [Fact]
     public async Task Killing_the_GPU_process_loses_the_device_on_the_page_which_keeps_running_and_gets_a_new_one()
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);

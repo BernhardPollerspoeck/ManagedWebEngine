@@ -26,13 +26,17 @@ public static class NetworkServer
     /// none is kept.
     /// </param>
     /// <param name="credentials">The known HTTP credentials of every renderer (#1299); null keeps them in this server's memory.</param>
+    /// <param name="hostFiles">
+    /// The host's file socket (#1464, Linux): file: requests are checked and opened by the host there, with
+    /// <paramref name="controlSecret"/>; without it this server reads the files below the folders granted to it itself.
+    /// </param>
     public static async Task ServeAsync(IHttpTransport http, ICookieStore cookies, IHttpCache cache, string endpoint,
         Action? listening = null, CancellationToken cancellationToken = default, string? allowedIdentity = null,
         string? controlSecret = null, IWebSocketTransport? webSockets = null, IHttpCredentialStore? credentials = null,
-        CertificateExceptionList? certificateExceptions = null)
+        CertificateExceptionList? certificateExceptions = null, string? hostFiles = null)
     {
         credentials ??= new MemoryHttpCredentialStore();
-        var grants = new FileGrants();
+        var grants = new FileGrants(hostFiles, controlSecret);
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(cookies);
         ArgumentNullException.ThrowIfNull(cache);

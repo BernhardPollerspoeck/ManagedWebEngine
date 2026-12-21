@@ -30,6 +30,18 @@ public sealed class NetworkProcessTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task The_network_process_runs_under_its_own_seccomp_filter()
+    {
+        if (!ManagedWebEngine.Sandbox.Linux.SeccompFilter.IsSupported)
+        {
+            Assert.Skip("The seccomp filter exists for Linux on x86-64 and arm64 only.");
+        }
+
+        await using var network = NetworkProcess.Start(NetworkProgram);
+        Assert.True(SandboxedProcess.IsFiltered(network.ProcessId), "The network program runs without its seccomp filter.");
+    }
+
+    [Fact]
     public async Task A_killed_network_process_fails_the_pending_request_with_connection_failed_and_is_started_again()
     {
         using var timeout = Timeout();
@@ -328,5 +340,43 @@ public sealed class NetworkProcessTests : IAsyncDisposable
             {
             }
         }
+    }
+}
+
+/// <summary>Reads from /proc whether a process started through the sandbox launcher runs under its seccomp filter (#1464).</summary>
+internal static class SandboxedProcess
+{
+    /// <summary>
+    /// Whether <paramref name="processId"/> or one of its descendants (the program, when the launcher started it in its
+    /// namespaces) runs under a seccomp filter ("Seccomp: 2" in its status) with no_new_privs.
+    /// </summary>
+    public static bool IsFiltered(int processId)
+    {
+        var pending = new Stack<int>([processId]);
+        while (pending.TryPop(out var current))
+        {
+            try
+            {
+                var status = File.ReadAllLines($"/proc/{current}/status");
+                if (status.Contains("Seccomp:\t2") && status.Contains("NoNewPrivs:\t1"))
+                {
+                    return true;
+                }
+
+                foreach (var task in Directory.EnumerateDirectories($"/proc/{current}/task"))
+                {
+                    foreach (var child in File.ReadAllText(Path.Combine(task, "children")).Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        pending.Push(int.Parse(child, System.Globalization.CultureInfo.InvariantCulture));
+                    }
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // The process ended meanwhile.
+            }
+        }
+
+        return false;
     }
 }

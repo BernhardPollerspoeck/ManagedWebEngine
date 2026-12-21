@@ -18,8 +18,27 @@ public static class Landlock
 
     // The file system access rights (include/uapi/linux/landlock.h).
     private const ulong Execute = 1 << 0;
+    private const ulong WriteFile = 1 << 1;
     private const ulong ReadFile = 1 << 2;
     private const ulong ReadDir = 1 << 3;
+    private const ulong RemoveDir = 1 << 4;
+    private const ulong RemoveFile = 1 << 5;
+    private const ulong MakeDir = 1 << 7;
+    private const ulong MakeReg = 1 << 8;
+    private const ulong MakeSock = 1 << 9;
+    private const ulong Refer = 1 << 13;
+    private const ulong Truncate = 1 << 14;
+    private const ulong IoctlDev = 1 << 15;
+
+    // What a writable folder allows (the network and GPU processes, #1464): reading, and files, folders and sockets made,
+    // written, renamed and removed below it; no devices, no links, nothing executed.
+    private const ulong Writable = WriteFile | ReadFile | ReadDir | RemoveDir | RemoveFile | MakeDir | MakeReg | MakeSock | Refer | Truncate;
+
+    // What a device allows (the GPU process's /dev/dri, #1464): reading, writing and the drivers' ioctls.
+    private const ulong Device = WriteFile | ReadFile | ReadDir | IoctlDev;
+
+    // The rights a rule on a single file may name.
+    private const ulong FileRights = Execute | WriteFile | ReadFile | Truncate | IoctlDev;
 
     /// <summary>
     /// The Landlock ABI version of this kernel: 0 where there is none (an older kernel, Landlock not enabled, not Linux on
@@ -41,9 +60,11 @@ public static class Landlock
     /// <summary>
     /// Restricts the calling thread (and what it executes) to reading and executing below <paramref name="readable"/>
     /// (folders, or single files) and to writing nowhere. Paths that do not exist are left out. Sets no_new_privs, which an
-    /// unprivileged process needs for it. Throws <see cref="IOException"/> where the kernel refuses.
+    /// unprivileged process needs for it. Throws <see cref="IOException"/> where the kernel refuses. <paramref name="writable"/>
+    /// folders may also be written (files, folders and sockets in them), <paramref name="devices"/> (device folders or files)
+    /// read, written and given ioctls.
     /// </summary>
-    internal static unsafe void RestrictThread(IEnumerable<string> readable)
+    internal static unsafe void RestrictThread(IEnumerable<string> readable, IEnumerable<string>? writable = null, IEnumerable<string>? devices = null)
     {
         if (Abi < 1)
         {
@@ -61,7 +82,10 @@ public static class Landlock
 
         try
         {
-            foreach (var path in readable.Distinct())
+            var rules = readable.Distinct().Select(p => (Path: p, Rights: Execute | ReadFile | ReadDir))
+                .Concat((writable ?? []).Distinct().Select(p => (Path: p, Rights: Writable)))
+                .Concat((devices ?? []).Distinct().Select(p => (Path: p, Rights: Device)));
+            foreach (var (path, rights) in rules)
             {
                 var folder = Directory.Exists(path);
                 if (!folder && !File.Exists(path))
@@ -77,8 +101,9 @@ public static class Landlock
 
                 try
                 {
-                    // A rule on a file may name only file rights.
-                    var rule = new PathBeneath { AllowedAccess = folder ? Execute | ReadFile | ReadDir : ReadFile, ParentFd = descriptor };
+                    // A rule names only rights the ruleset handles, and a rule on a file only file rights (a readable file is not executed).
+                    var allowed = (folder ? rights : rights & FileRights & ~Execute) & attribute;
+                    var rule = new PathBeneath { AllowedAccess = allowed, ParentFd = descriptor };
                     if (Native.Syscall4(numbers["landlock_add_rule"], ruleset, RulePathBeneath, (nint)(&rule), 0) != 0)
                     {
                         throw new IOException($"The Landlock rule for {path} could not be added ({Native.LastError()}).");

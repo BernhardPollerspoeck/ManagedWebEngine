@@ -37,6 +37,18 @@ public static class SeccompFilter
     private const uint Fionbio = 0x5421;
     private const uint Fioclex = 0x5451;
 
+    // The ioctl types of the GPU drivers (the GPU process only): DRM and its drivers' commands, dma-buf, sync files, NVIDIA.
+    private const uint DrmType = 'd';
+    private const uint DmaBufType = 'b';
+    private const uint SyncFileType = '>';
+    private const uint NvidiaType = 'F';
+
+    // The socket families (socket's first argument).
+    private const uint AfUnix = 1;
+    private const uint AfInet = 2;
+    private const uint AfInet6 = 10;
+    private const uint AfNetlink = 16;
+
     /// <summary>The allowed system calls, each with why the renderer needs it (the PR's list).</summary>
     public static IReadOnlyList<(string Name, string Reason)> Allowed { get; } =
     [
@@ -180,23 +192,66 @@ public static class SeccompFilter
         ("prlimit64", "only for the own process (pid 0): reading resource limits"),
     ];
 
+    /// <summary>
+    /// What the network process (#1464) may call besides <see cref="Allowed"/>: it opens connections and serves the renderers'
+    /// endpoint, and keeps the cookie jar and the disk cache in their folders. It starts no program (no execve, no new process).
+    /// </summary>
+    public static IReadOnlyList<(string Name, string Reason)> NetworkAllowed { get; } =
+    [
+        .. Allowed,
+        ("socket", "only AF_UNIX, AF_INET, AF_INET6 and AF_NETLINK: the renderers' endpoint, HTTP, WebSocket and DNS connections, the host's file socket, the C library's address checks"),
+        ("connect", "connecting to web servers, the DNS resolver and the host's file socket"),
+        ("bind", "the renderers' endpoint (a Unix domain socket) and the netlink socket of the address checks"),
+        ("listen", "the renderers' endpoint"),
+        ("accept", "the renderers' connections"),
+        ("accept4", "the renderers' connections"),
+        ("mkdir", "the folders of the cookie jar and the disk cache (x86-64 only)"),
+        ("rename", "replacing the cookie file and cache entries (x86-64 only)"),
+        ("rmdir", "removing cache folders (x86-64 only)"),
+    ];
+
+    /// <summary>
+    /// What the GPU process (#1464) may call besides <see cref="Allowed"/>: it serves the renderers' endpoint and talks to the
+    /// GPU drivers (Mesa, Vulkan, EGL) through their device files. No network socket, no connect, no program.
+    /// </summary>
+    public static IReadOnlyList<(string Name, string Reason)> GpuAllowed { get; } =
+    [
+        .. Allowed.Select(a => a.Name == "ioctl"
+            ? ("ioctl", "only FIONREAD, FIONBIO, FIOCLEX, TCGETS and TIOCGWINSZ, and the GPU drivers' requests: DRM ('d'), dma-buf ('b'), sync files ('>') and NVIDIA ('F')")
+            : a),
+        ("socket", "only AF_UNIX: the renderers' endpoint"),
+        ("bind", "the renderers' endpoint"),
+        ("listen", "the renderers' endpoint"),
+        ("accept", "the renderers' connections"),
+        ("accept4", "the renderers' connections"),
+    ];
+
+    /// <summary>The allowed calls of <paramref name="profile"/>, each with its reason.</summary>
+    public static IReadOnlyList<(string Name, string Reason)> AllowedFor(SandboxProfile profile) => profile switch
+    {
+        SandboxProfile.Network => NetworkAllowed,
+        SandboxProfile.Gpu => GpuAllowed,
+        _ => Allowed,
+    };
+
     /// <summary>Whether this architecture has a filter (x86-64 and arm64 on Linux).</summary>
     public static bool IsSupported =>
         OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture is Architecture.X64 or Architecture.Arm64;
 
     /// <summary>
-    /// Sets no_new_privs and installs the filter for every thread of this process. After it, the process cannot create
-    /// sockets, start programs, trace other processes or mount. Throws <see cref="PlatformNotSupportedException"/> on other
+    /// Sets no_new_privs and installs the filter of <paramref name="profile"/> for every thread of this process. After it, the
+    /// process cannot start programs, trace other processes or mount, and only the network process creates network sockets
+    /// (the GPU process only Unix domain sockets, the renderer none). Throws <see cref="PlatformNotSupportedException"/> on other
     /// systems, <see cref="InvalidOperationException"/> if the kernel refuses.
     /// </summary>
-    public static unsafe void Install()
+    public static unsafe void Install(SandboxProfile profile = SandboxProfile.Renderer)
     {
         if (!IsSupported)
         {
             throw new PlatformNotSupportedException("The seccomp filter exists for Linux on x86-64 and arm64 only.");
         }
 
-        var program = Build(RuntimeInformation.ProcessArchitecture, Environment.ProcessId);
+        var program = Build(RuntimeInformation.ProcessArchitecture, Environment.ProcessId, profile);
         if (Native.prctl(Native.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0)
         {
             throw new InvalidOperationException($"no_new_privs could not be set ({Native.LastError()}).");
@@ -216,7 +271,7 @@ public static class SeccompFilter
     }
 
     /// <summary>The BPF program for <paramref name="architecture"/>; <paramref name="processId"/> is the process whose threads may get signals.</summary>
-    internal static SockFilter[] Build(Architecture architecture, int processId)
+    internal static SockFilter[] Build(Architecture architecture, int processId, SandboxProfile profile = SandboxProfile.Renderer)
     {
         var (audit, numbers) = architecture switch
         {
@@ -247,7 +302,7 @@ public static class SeccompFilter
             program.Add(Return(RetErrno | Native.ENOSYS));
         }
 
-        foreach (var (name, _) in Allowed)
+        foreach (var (name, _) in AllowedFor(profile))
         {
             if (!numbers.TryGetValue(name, out var number))
             {
@@ -255,7 +310,7 @@ public static class SeccompFilter
             }
 
             // A rule (an argument check) always returns; a call without one is allowed.
-            SockFilter[] rule = Rules(name, processId, deny) is { Length: > 0 } checks ? checks : [Return(RetAllow)];
+            SockFilter[] rule = Rules(name, processId, deny, profile) is { Length: > 0 } checks ? checks : [Return(RetAllow)];
             program.Add(Jump(Bpf.Jeq, (uint)number, 0, (byte)rule.Length));
             program.AddRange(rule);
         }
@@ -265,8 +320,11 @@ public static class SeccompFilter
     }
 
     // The argument checks of the calls that are allowed only in part; each block ends in a return.
-    private static SockFilter[] Rules(string name, int processId, uint deny) => name switch
+    private static SockFilter[] Rules(string name, int processId, uint deny, SandboxProfile profile) => name switch
     {
+        "socket" when profile == SandboxProfile.Network => OneOf(0, [AfUnix, AfInet, AfInet6, AfNetlink], deny),
+        "socket" => OneOf(0, [AfUnix], deny),
+        "ioctl" when profile == SandboxProfile.Gpu => OneOf(1, [Fionread, Fionbio, Fioclex, Tcgets, Tiocgwinsz], deny, [DrmType, DmaBufType, SyncFileType, NvidiaType]),
         "clone" =>
         [
             LoadArgument(0),
@@ -284,14 +342,26 @@ public static class SeccompFilter
         _ => [],
     };
 
-    // Allowed when the low 32 bits of the argument are one of the values.
-    private static SockFilter[] OneOf(int argument, uint[] values, uint deny)
+    // Allowed when the low 32 bits of the argument are one of the values, or (an ioctl request) of one of the types: the
+    // request's type byte (bits 8 to 15), whatever its number, direction and size.
+    private static SockFilter[] OneOf(int argument, uint[] values, uint deny, uint[]? types = null)
     {
+        types ??= [];
         var block = new List<SockFilter> { LoadArgument(argument) };
+        var afterValues = types.Length > 0 ? types.Length + 1 : 0;
         for (var i = 0; i < values.Length; i++)
         {
             // Jump to the allow at the end: past the remaining checks and the deny.
-            block.Add(Jump(Bpf.Jeq, values[i], (byte)(values.Length - i), 0));
+            block.Add(Jump(Bpf.Jeq, values[i], (byte)(values.Length - i + afterValues), 0));
+        }
+
+        if (types.Length > 0)
+        {
+            block.Add(new SockFilter(Bpf.Alu | Bpf.And | Bpf.K, 0, 0, 0xFF00));
+            for (var i = 0; i < types.Length; i++)
+            {
+                block.Add(Jump(Bpf.Jeq, types[i] << 8, (byte)(types.Length - i), 0));
+            }
         }
 
         block.Add(Return(deny));
@@ -312,6 +382,8 @@ public static class SeccompFilter
     private static class Bpf
     {
         public const ushort Ld = 0x00;
+        public const ushort Alu = 0x04;
+        public const ushort And = 0x50;
         public const ushort W = 0x00;
         public const ushort Abs = 0x20;
         public const ushort Jmp = 0x05;

@@ -310,13 +310,101 @@ public sealed class SeccompFilterTests
         Assert.Equal(0x80000000u, Run(program, 0x40000003, 0));
     }
 
-    [Fact]
-    public void Every_allowed_call_has_a_number_on_arm64_or_is_x86_64_only()
+    [Theory]
+    [InlineData(Architecture.X64)]
+    [InlineData(Architecture.Arm64)]
+    public void The_network_process_filter_allows_its_sockets_but_no_program(Architecture architecture)
     {
-        foreach (var (name, reason) in SeccompFilter.Allowed)
+        var program = SeccompFilter.Build(architecture, Pid, SandboxProfile.Network);
+        var numbers = architecture == Architecture.X64 ? X64 : Arm64;
+        var arch = architecture == Architecture.X64 ? 0xC000003Eu : 0xC00000B7u;
+        Assert.True(program.Length < 4096);
+
+        // What the runtime needs, as the renderer, and the connections, the renderers' endpoint and its folders.
+        foreach (var name in (string[])["read", "write", "mmap", "mprotect", "futex", "openat", "recvmsg", "sendmsg", "connect", "bind",
+            "listen", "accept4", "unlinkat", "renameat"])
+        {
+            Assert.Equal(Allow, Run(program, arch, numbers[name]));
+        }
+
+        foreach (var name in (string[])["execve", "execveat", "ptrace", "mount", "umount2", "pivot_root", "chroot", "unshare", "setns",
+            "kill", "bpf", "process_vm_readv", "wait4", "socketpair", "landlock_create_ruleset", "landlock_restrict_self"])
+        {
+            Assert.Equal(Eperm, Run(program, arch, numbers[name]));
+        }
+
+        // Unix, IPv4, IPv6 and netlink sockets; no raw packet sockets (AF_PACKET) and no others.
+        foreach (var family in (ulong[])[1, 2, 10, 16])
+        {
+            Assert.Equal(Allow, Run(program, arch, numbers["socket"], family));
+        }
+
+        Assert.Equal(Eperm, Run(program, arch, numbers["socket"], 17));
+        Assert.Equal(Eperm, Run(program, arch, numbers["socket"], 38));
+        // Threads, no processes; the runtime's ioctls only.
+        Assert.Equal(Eperm, Run(program, arch, numbers["clone"], 17));
+        Assert.Equal(Eperm, Run(program, arch, numbers["ioctl"], 0, 0xC0106440));
+        Assert.Equal(Enosys, Run(program, arch, numbers["clone3"]));
+    }
+
+    [Theory]
+    [InlineData(Architecture.X64)]
+    [InlineData(Architecture.Arm64)]
+    public void The_gpu_process_filter_allows_the_drivers_ioctls_but_no_network(Architecture architecture)
+    {
+        var program = SeccompFilter.Build(architecture, Pid, SandboxProfile.Gpu);
+        var numbers = architecture == Architecture.X64 ? X64 : Arm64;
+        var arch = architecture == Architecture.X64 ? 0xC000003Eu : 0xC00000B7u;
+        Assert.True(program.Length < 4096);
+
+        foreach (var name in (string[])["read", "write", "mmap", "mprotect", "futex", "openat", "memfd_create", "recvmsg", "bind", "listen",
+            "accept4"])
+        {
+            Assert.Equal(Allow, Run(program, arch, numbers[name]));
+        }
+
+        foreach (var name in (string[])["connect", "execve", "execveat", "ptrace", "mount", "unshare", "setns", "kill", "bpf",
+            "process_vm_readv", "wait4", "socketpair", "landlock_create_ruleset"])
+        {
+            Assert.Equal(Eperm, Run(program, arch, numbers[name]));
+        }
+
+        // Only Unix domain sockets: the renderers' endpoint.
+        Assert.Equal(Allow, Run(program, arch, numbers["socket"], 1));
+        Assert.Equal(Eperm, Run(program, arch, numbers["socket"], 2));
+        Assert.Equal(Eperm, Run(program, arch, numbers["socket"], 10));
+        // ioctl: the runtime's (FIONREAD), DRM (DRM_IOCTL_VERSION, an i915 GEM call), dma-buf (DMA_BUF_IOCTL_SYNC), sync files
+        // (SYNC_IOC_MERGE) and NVIDIA's; not TIOCSTI (typing into the terminal) nor other devices' (a loop device's).
+        foreach (var request in (ulong[])[0x541B, 0xC0406400, 0xC010646B, 0x40086200, 0xC0303E03, 0xC00446CA])
+        {
+            Assert.Equal(Allow, Run(program, arch, numbers["ioctl"], 0, request));
+        }
+
+        Assert.Equal(Eperm, Run(program, arch, numbers["ioctl"], 0, 0x5412));
+        Assert.Equal(Eperm, Run(program, arch, numbers["ioctl"], 0, 0x4C00));
+        Assert.Equal(Eperm, Run(program, arch, numbers["clone"], 17));
+    }
+
+    [Fact]
+    public void The_renderer_profile_is_the_renderers_filter()
+    {
+        Assert.Equal(SeccompFilter.Build(Architecture.X64, Pid), SeccompFilter.Build(Architecture.X64, Pid, SandboxProfile.Renderer));
+        Assert.Same(SeccompFilter.Allowed, SeccompFilter.AllowedFor(SandboxProfile.Renderer));
+    }
+
+    [Theory]
+    [InlineData(SandboxProfile.Renderer)]
+    [InlineData(SandboxProfile.Network)]
+    [InlineData(SandboxProfile.Gpu)]
+    public void Every_allowed_call_has_a_number_on_arm64_or_is_x86_64_only(SandboxProfile profile)
+    {
+        var allowed = SeccompFilter.AllowedFor(profile);
+        Assert.Equal(allowed.Count, allowed.Select(a => a.Name).Distinct().Count());
+        foreach (var (name, reason) in allowed)
         {
             Assert.True(X64.ContainsKey(name), $"{name} has no x86-64 number");
             Assert.True(Arm64.ContainsKey(name) || reason.Contains("x86-64 only", StringComparison.Ordinal), $"{name} has no arm64 number");
+            Assert.False(string.IsNullOrWhiteSpace(reason), $"{name} has no reason");
         }
     }
 
@@ -349,6 +437,9 @@ public sealed class SeccompFilterTests
                     break;
                 case 0x45:
                     pc += (a & instruction.Value) != 0 ? instruction.JumpTrue : instruction.JumpFalse;
+                    break;
+                case 0x54:
+                    a &= instruction.Value;
                     break;
                 case 0x06:
                     return instruction.Value;
