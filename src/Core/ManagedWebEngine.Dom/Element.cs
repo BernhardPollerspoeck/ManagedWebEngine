@@ -31,6 +31,12 @@ public class Element : Node
 
     public override string NodeName => TagName;
 
+    /// <summary>
+    /// The CSSOM sheet of a style element (made by <see cref="CssStyleSheet.OfStyleElement"/>) or of a style sheet link (set
+    /// by Core once its sheet loaded, #1452); null otherwise.
+    /// </summary>
+    public CssStyleSheet? CssSheet { get; set; }
+
     public string? NamespaceUri { get; }
 
     public string? Prefix { get; }

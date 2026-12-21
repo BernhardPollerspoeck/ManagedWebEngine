@@ -721,6 +721,11 @@ public abstract partial class Node : EventTarget
             ShadowTreeChildrenChanged(node, null);
         }
 
+        if (InDocumentTree && (this is Element { IsHtml: true, LocalName: HtmlNames.Style } || ContainsStyleSheetElement(node)))
+        {
+            _document.MarkDocumentStyleSheetsDirty();
+        }
+
         MarkSubtreeStyleDirty();
         _document.MarkLayoutDirty();
         _document.MutationListener?.ChildrenChanged(this, node, null, previous, reference);
@@ -815,6 +820,11 @@ public abstract partial class Node : EventTarget
         if (_document.HasShadowRoots)
         {
             ShadowTreeChildrenChanged(child, oldShadowRoot);
+        }
+
+        if (wasConnected && InDocumentTree && (this is Element { IsHtml: true, LocalName: HtmlNames.Style } || ContainsStyleSheetElement(child)))
+        {
+            _document.MarkDocumentStyleSheetsDirty();
         }
 
         MarkSubtreeStyleDirty();

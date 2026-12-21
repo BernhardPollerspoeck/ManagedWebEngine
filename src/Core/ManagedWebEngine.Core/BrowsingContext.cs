@@ -134,6 +134,11 @@ internal sealed partial class BrowsingContext : IDisposable
     /// </summary>
     internal void UpdateShadowStyleSheets(Document document)
     {
+        if (document.TakeDocumentStyleSheetsDirty() && document == Document)
+        {
+            _styleEngine.SetStyleSheets(document, CollectDocumentSheets(document));
+        }
+
         if (!document.HasShadowRoots)
         {
             return;
@@ -145,13 +150,10 @@ internal sealed partial class BrowsingContext : IDisposable
             CollectShadowSheets(document, root, root, sheets);
             foreach (var adopted in root.AdoptedStyleSheets)
             {
-                if (adopted.EngineData is not (int version, StyleSheet parsed) || version != adopted.Version)
+                if (!adopted.Disabled)
                 {
-                    parsed = ParseSheet(adopted.Text, BaseUrl ?? document.Url, document.Mode);
-                    adopted.EngineData = (adopted.Version, parsed);
+                    sheets.Add(CssomSheet(adopted, BaseUrl ?? document.Url, document.Mode));
                 }
-
-                sheets.Add(parsed);
             }
 
             _styleEngine.SetShadowStyleSheets(root, sheets);
@@ -171,7 +173,15 @@ internal sealed partial class BrowsingContext : IDisposable
             if (element.IsHtml && element.LocalName == HtmlNames.Style && !IsPrintOnly(element))
             {
                 var text = element.TextContent ?? string.Empty;
-                if (!Refused(CspOf(document).CheckInline(CspInline.Style, text, element.GetAttribute("nonce")), document))
+                if (element.CssSheet is { Version: > 0 } cssom && cssom.SourceText == text)
+                {
+                    // Changed through CSSOM (#1452): its rules' text, without the imports of the original text.
+                    if (!cssom.Disabled && !Refused(CspOf(document).CheckInline(CspInline.Style, text, element.GetAttribute("nonce")), document))
+                    {
+                        sheets.Add(CssomSheet(cssom, baseUrl, document.Mode));
+                    }
+                }
+                else if (!Refused(CspOf(document).CheckInline(CspInline.Style, text, element.GetAttribute("nonce")), document))
                 {
                     var sheet = ParseSheet(text, baseUrl, document.Mode);
                     if (sheet.Rules.OfType<ImportRule>().Any())
@@ -1324,6 +1334,7 @@ internal sealed partial class BrowsingContext : IDisposable
         var sheets = await LoadStyleSheetsAsync(document, baseUrl, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         _styleEngine.SetStyleSheets(document, sheets);
+        document.TakeDocumentStyleSheetsDirty();
         var images = InstallDocument(document, baseUrl, sheets, cancellationToken);
 
         // Whole-document parsing (Q13): the parser-blocking scripts run now in document order, then the deferred ones;
@@ -2653,32 +2664,35 @@ internal sealed partial class BrowsingContext : IDisposable
     private async Task<IReadOnlyList<StyleSheet>> LoadStyleSheetsAsync(Document document, Url baseUrl, CancellationToken cancellationToken)
     {
         // <style> and <link rel=stylesheet> in document order; linked sheets load in parallel.
-        var pending = new List<Task<List<StyleSheet>>>();
+        var pending = new List<(Element Element, string? Text, Task<List<StyleSheet>> Load)>();
         foreach (var element in Elements(document))
         {
             if (element.LocalName == HtmlNames.Style && !IsPrintOnly(element))
             {
-                if (Refused(CspOf(document).CheckInline(CspInline.Style, element.TextContent ?? string.Empty, element.GetAttribute("nonce")),
-                    document))
+                var text = element.TextContent ?? string.Empty;
+                if (Refused(CspOf(document).CheckInline(CspInline.Style, text, element.GetAttribute("nonce")), document))
                 {
+                    _elementSheets.AddOrUpdate(element, new ElementSheets(text, []));
                     continue;
                 }
 
                 // The rules' lines count in the document: the style element's text starts on the line of its start tag.
-                var sheet = ParseSheet(element.TextContent ?? string.Empty, baseUrl, document.Mode, element.SourceLine);
-                pending.Add(WithImportsAsync(sheet, document, 0, cancellationToken));
+                var sheet = ParseSheet(text, baseUrl, document.Mode, element.SourceLine);
+                pending.Add((element, text, WithImportsAsync(sheet, document, 0, cancellationToken)));
             }
             else if (element.LocalName == HtmlNames.Link && IsStyleSheetLink(element) && !IsPrintOnly(element)
                 && element.GetAttribute("href") is { Length: > 0 } href && Url.TryParse(href, baseUrl, out var url))
             {
-                pending.Add(LoadSheetAsync(url!, document, element, 0, cancellationToken));
+                pending.Add((element, href, LoadSheetAsync(url!, document, element, 0, cancellationToken)));
             }
         }
 
         var sheets = new List<StyleSheet>();
-        foreach (var task in pending)
+        foreach (var (element, text, task) in pending)
         {
-            sheets.AddRange(await task);
+            var loaded = await task;
+            _elementSheets.AddOrUpdate(element, new ElementSheets(text, loaded));
+            sheets.AddRange(loaded);
         }
 
         return sheets;
@@ -2707,7 +2721,9 @@ internal sealed partial class BrowsingContext : IDisposable
         }
 
         linked[link] = (href, loaded);
-        _styleEngine.SetStyleSheets(document, [.. parsed, .. linked.Values.SelectMany(value => value.Sheets)]);
+        // The document's sheets are collected again in tree order before the next style update (#1452).
+        _elementSheets.AddOrUpdate(link, new ElementSheets(href, loaded));
+        document.MarkDocumentStyleSheetsDirty();
         _page.RequestFrame();
         FireLoadEvent(link, new Event(loaded.Count > 0 ? "load" : "error") { IsTrusted = true });
     }
@@ -2738,7 +2754,15 @@ internal sealed partial class BrowsingContext : IDisposable
             return [];
         }
 
-        var sheet = ParseSheet(DecodeText(resource.Body, resource.Charset), resource.Url, document.Mode);
+        var text = DecodeText(resource.Body, resource.Charset);
+        if (link is not null)
+        {
+            // The link's CSSOM sheet (#1452): a cross-origin sheet loaded without CORS is not origin-clean, its rules stay hidden.
+            var originClean = resource.Url.Origin.Equals(document.Origin) || link.HasAttribute("crossorigin");
+            link.CssSheet = new CssStyleSheet(link, text, resource.Url.Href, originClean);
+        }
+
+        var sheet = ParseSheet(text, resource.Url, document.Mode);
         return await WithImportsAsync(sheet, document, depth, cancellationToken);
     }
 
@@ -2781,6 +2805,77 @@ internal sealed partial class BrowsingContext : IDisposable
 
     private StyleSheet ParseSheet(string text, Url baseUrl, DocumentMode mode, int firstLine = 1) =>
         _page.Services.CssParser.ParseStyleSheet(text, new CssParseOptions(baseUrl, CssOrigin.Author) { Mode = mode, FirstLine = firstLine });
+
+    // The loaded sheets of the document's style and link elements (#1452): a style element's by its text, a link's by its
+    // href, each with its imported sheets before its own; the document's sheets are collected from them in tree order.
+    private readonly ConditionalWeakTable<Element, ElementSheets> _elementSheets = [];
+
+    private sealed record ElementSheets(string? Key, List<StyleSheet> Sheets);
+
+    /// <summary>
+    /// The sheets of the document tree in tree order (#1452): each style element's (parsed again when its text changed, a
+    /// script-inserted one on first sight) and each style sheet link's once loaded; a sheet changed through CSSOM in place of
+    /// the element's own sheet (its imports stay), a disabled sheet left out.
+    /// </summary>
+    private List<StyleSheet> CollectDocumentSheets(Document document)
+    {
+        var baseUrl = BaseUrl ?? document.Url;
+        var sheets = new List<StyleSheet>();
+        foreach (var element in Elements(document))
+        {
+            List<StyleSheet> own;
+            if (element.LocalName == HtmlNames.Style && !IsPrintOnly(element))
+            {
+                var text = element.TextContent ?? string.Empty;
+                if (!_elementSheets.TryGetValue(element, out var entry) || entry.Key != text)
+                {
+                    entry = new ElementSheets(text,
+                        Refused(CspOf(document).CheckInline(CspInline.Style, text, element.GetAttribute("nonce")), document)
+                            ? []
+                            : [ParseSheet(text, baseUrl, document.Mode, element.SourceLine)]);
+                    _elementSheets.AddOrUpdate(element, entry);
+                }
+
+                own = entry.Sheets;
+            }
+            else if (element.LocalName == HtmlNames.Link && IsStyleSheetLink(element) && !IsPrintOnly(element)
+                && _elementSheets.TryGetValue(element, out var linked) && linked.Key == element.GetAttribute("href"))
+            {
+                own = linked.Sheets;
+            }
+            else
+            {
+                continue;
+            }
+
+            if (element.CssSheet is { Version: > 0 } cssom && own.Count > 0)
+            {
+                if (!cssom.Disabled)
+                {
+                    sheets.AddRange(own.Take(own.Count - 1));
+                    sheets.Add(CssomSheet(cssom, cssom.Href is { } href && Url.TryParse(href, null, out var url) ? url! : baseUrl, document.Mode));
+                }
+            }
+            else
+            {
+                sheets.AddRange(own);
+            }
+        }
+
+        return sheets;
+    }
+
+    /// <summary>The parsed sheet of a CSSOM sheet's rules, cached on it per version.</summary>
+    private StyleSheet CssomSheet(CssStyleSheet cssom, Url baseUrl, DocumentMode mode)
+    {
+        if (cssom.EngineData is not (int version, StyleSheet parsed) || version != cssom.Version)
+        {
+            parsed = ParseSheet(cssom.Text, baseUrl, mode);
+            cssom.EngineData = (cssom.Version, parsed);
+        }
+
+        return parsed;
+    }
 
     /// <summary>An image of an img element (its crossorigin and referrerpolicy apply) or of a background (null: no-cors).</summary>
     private async Task LoadImageAsync(Document document, Url url, Element? img, CancellationToken cancellationToken)
