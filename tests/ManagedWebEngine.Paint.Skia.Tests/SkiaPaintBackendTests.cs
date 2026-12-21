@@ -96,6 +96,25 @@ public sealed class SkiaPaintBackendTests
     }
 
     [Fact]
+    public void A_crisp_border_keeps_its_full_width_at_a_large_scale()
+    {
+        // At scale 10 a 2px bottom side next to a yellow left side is 20 device rows high, from the first to the last (#1483).
+        var yellow = new Color(255, 255, 0, 255);
+        var list = new DisplayList(
+        [
+            new FillRect(new Rect(0, 0, 6, 6), White),
+            new DrawBorder(new Rect(1, 1, 4, 4), new Edges(0, 0, 2, 2), Side(Black), Side(Black), Side(Black), Side(yellow), default),
+        ], new Size(6, 6));
+
+        using var png = RenderToPng("border-crisp-scale-10", list, 10, new TestImages(Fonts));
+
+        AssertColor(png, 45, 29, White, tolerance: 0);
+        AssertColor(png, 45, 30, Black, tolerance: 0);
+        AssertColor(png, 45, 49, Black, tolerance: 0);
+        AssertColor(png, 45, 50, White, tolerance: 0);
+    }
+
+    [Fact]
     public void A_side_next_to_sides_that_paint_nothing_keeps_its_anti_aliased_slopes()
     {
         // A disclosure triangle (#1483): a black bottom between transparent left and right sides; its slopes stay smooth.

@@ -184,7 +184,7 @@ internal sealed partial class DomBindings
         Reflected(HtmlInterface("HTMLFormElement", "HTMLElement", "form"),
             ("name", Reflect.Text), ("target", Reflect.Text), ("rel", Reflect.Text));
         Reflected(HtmlInterface("HTMLOutputElement", "HTMLElement", "output"), ("name", Reflect.Text));
-        // data and type: the resource the object shows (#1483).
+        // data, type, width and height: the resource the object shows and its size (#1483).
         Reflected(HtmlInterface("HTMLObjectElement", "HTMLElement", "object"), ("name", Reflect.Text), ("data", Reflect.Url), ("type", Reflect.Text),
             ("width", Reflect.Text), ("height", Reflect.Text));
         Reflected(HtmlInterface("HTMLLabelElement", "HTMLElement", "label"));

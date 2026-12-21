@@ -68,8 +68,9 @@ internal static class BorderPainter
             // The filled sides of one colour are one shape (#1483): drawn side by side, each anti-aliased corner join would
             // leave a seam where the two partial coverages meet (Acid2's nose). When crisp, the trapezoids (with those of the
             // sides that paint nothing, whose joins the anti-aliased clip below draws) clip without anti-aliasing, so a pixel
-            // on the join of two painted colours takes one of them, not a blend; moved down by a sixteenth of a pixel, a pixel
-            // whose centre lies exactly on a diagonal join takes the colour of the side above it (Acid2's nose, as its reference).
+            // on the join of two painted colours takes one of them, not a blend; moved down by a sixteenth of a device pixel,
+            // a pixel whose centre lies exactly on a diagonal join takes the colour of the side above it (Acid2's nose, as its
+            // reference).
             using var trapezoids = new SKPath();
             for (var j = i; j < sides.Length; j++)
             {
@@ -90,7 +91,7 @@ internal static class BorderPainter
                     trapezoids.AddPath(unpainted);
                 }
 
-                trapezoids.Offset(0, 1f / 16);
+                trapezoids.Offset(0, 1f / 16 / canvas.TotalMatrix.ScaleY);
                 canvas.ClipPath(trapezoids, SKClipOperation.Intersect, false);
             }
             else
@@ -107,13 +108,13 @@ internal static class BorderPainter
     }
 
     /// <summary>
-    /// Whether the border box and its inner edges lie on whole device pixels under a matrix that only scales and moves,
+    /// Whether the border box and its inner edges lie on whole device pixels under a matrix that only scales (not mirrored) and moves,
     /// with square corners: then only the diagonal joins differ between anti-aliased and crisp drawing.
     /// </summary>
     private static bool IsOnWholePixels(SKCanvas canvas, DrawBorder border)
     {
         var m = canvas.TotalMatrix;
-        if (m.SkewX != 0 || m.SkewY != 0 || m.Persp0 != 0 || m.Persp1 != 0 || border.Radii != default)
+        if (m.SkewX != 0 || m.SkewY != 0 || m.Persp0 != 0 || m.Persp1 != 0 || m.ScaleX <= 0 || m.ScaleY <= 0 || border.Radii != default)
         {
             return false;
         }
