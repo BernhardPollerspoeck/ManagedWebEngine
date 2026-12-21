@@ -855,6 +855,25 @@ internal sealed partial class DomBindings
             return part == "protocol" ? ":" : string.Empty;
         }
 
+        if (!HasAuthority(url))
+        {
+            // A URL without an authority (mailto:, javascript:, data:): System.Uri reads mailto:'s user and host into it, so
+            // the path, query and fragment come from the serialization.
+            var rest = url.Href[(url.Scheme.Length + 1)..];
+            var hashAt = rest.IndexOf('#');
+            var hash = hashAt < 0 ? string.Empty : rest[hashAt..];
+            rest = hashAt < 0 ? rest : rest[..hashAt];
+            var queryAt = rest.IndexOf('?');
+            return part switch
+            {
+                "protocol" => url.Scheme + ":",
+                "pathname" => queryAt < 0 ? rest : rest[..queryAt],
+                "search" => queryAt < 0 || queryAt == rest.Length - 1 ? string.Empty : rest[queryAt..],
+                "hash" => hash.Length > 1 ? hash : string.Empty,
+                _ => string.Empty,
+            };
+        }
+
         var separator = url.UserInfo.IndexOf(':');
         return part switch
         {
@@ -870,6 +889,8 @@ internal sealed partial class DomBindings
         };
     }
 
+    private static bool HasAuthority(Url url) => url.Href.StartsWith(url.Scheme + "://", StringComparison.OrdinalIgnoreCase);
+
     // The schemes the URL standard calls special: a setter of protocol cannot change a URL from special to not or back.
     private static bool IsSpecialScheme(string scheme) => scheme is "http" or "https" or "ws" or "wss" or "ftp" or "file";
 
@@ -884,14 +905,14 @@ internal sealed partial class DomBindings
             return;
         }
 
-        var hasAuthority = url.Href.StartsWith(url.Scheme + "://", StringComparison.OrdinalIgnoreCase);
+        var hasAuthority = HasAuthority(url);
         var special = IsSpecialScheme(url.Scheme);
         var scheme = url.Scheme;
         var username = HyperlinkPart(url, "username");
         var password = HyperlinkPart(url, "password");
         var hostname = url.Host;
         var port = HyperlinkPart(url, "port");
-        var path = url.Path;
+        var path = HyperlinkPart(url, "pathname");
         var search = HyperlinkPart(url, "search");
         var hash = HyperlinkPart(url, "hash");
         switch (part)
