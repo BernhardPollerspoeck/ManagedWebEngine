@@ -64,11 +64,12 @@ public sealed class MediaProcessTests : IDisposable
         await manager.SendAsync(new Navigate(Page, new NavigationId(1), new Uri(path).AbsoluteUri), timeout.Token);
 
         var first = await states.UntilAsync(s => s is "playing" or "no-backend" || s.StartsWith("error:", StringComparison.Ordinal));
+        // canPlayType went to the media process: the renderer reached it through the host's broker, which started it.
+        Assert.Equal(1, manager.Media.Starts);
         Assert.SkipWhen(first == "no-backend", "The media process has no media backend on this machine (GStreamer is not installed).");
         Assert.Equal("playing", first);
         var media = manager.Media.ProcessId;
         Assert.NotNull(media);
-        Assert.Equal(1, manager.Media.Starts);
         var renderer = manager.GetProcessId(Page);
 
         using (var process = Process.GetProcessById(media.Value))
