@@ -9,7 +9,8 @@ namespace ManagedWebEngine.Script.Jint;
 /// memory the script holds, as Script.IL does (contracts.md 9.102 "limits"): what was left after the last garbage collection
 /// plus what the script's thread allocated since; over the budget, a full collection confirms it before the script stops with
 /// <see cref="MemoryLimitExceededException"/>. Jint resets it, as its other constraints, at every evaluation and host call
-/// into script.
+/// into script. The estimate is the same as <c>Realm.CheckMemory</c> and <c>Realm.Recount</c> of Script.IL (no shared project
+/// between the two engines): a change to one belongs in the other too.
 /// </summary>
 internal sealed class ScriptMemoryLimit(long maxBytes) : Constraint
 {

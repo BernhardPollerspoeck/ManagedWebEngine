@@ -3,7 +3,8 @@
 Which bot checks and sign-in pages of everyday use pass in ManagedWebEngine, and if not, why. No fix in these tickets; each
 run ends with its prioritised follow-ups.
 
-The newest run is the re-run of 2026-12-17 (#1405) directly below; the first run of 2026-12-16 (#1389) follows it as "before".
+The newest run is the partial re-run of 2026-12-21 (#1450, Google and Microsoft only) directly below; the re-run of 2026-12-17
+(#1405) and the first run of 2026-12-16 (#1389) follow it.
 
 **Why Chromium appears in this report.** Chromium is not part of ManagedWebEngine, and the engine does not use it. It is only
 the yardstick of the measurement: the real-site tool (`tests/ManagedWebEngine.RealSites`) loads every page a second time in
@@ -13,6 +14,40 @@ environment is the reason (for example a headless browser in a data centre); if 
 the reason is in the engine, and the side-by-side screenshots and errors show where. The "Chromium" columns are therefore the
 expected result, not a second product under test. Chromium is used only by this test tool, which runs locally and in the
 nightly workflow; it is in no package and no host of the engine.
+
+## Re-run of 2026-12-21 for Google and Microsoft after the script limits (#1450)
+
+Follow-ups 5 and 6 of the re-run of 2026-12-17 below: deep recursion is now a RangeError the page catches (Jint's stack guard
+and an own stack check before every statement, 16 MB engine thread stack, about 15,000 simple calls), and the memory limit
+counts the memory a script holds instead of every byte it allocated (contracts.md 9.118). **What Jint's memory limit measured**:
+Jint's `LimitMemory` compared `GC.GetAllocatedBytesForCurrentThread()` with its value at the constraint's reset (every
+evaluation and host call into script), so all allocations of one evaluation, garbage included, counted against the 256 MB; a big
+page that only churns (Google's identifier page) was stopped although it held far less. The new limit (`ScriptMemoryLimit`)
+estimates the held memory as Script.IL does (heap growth after each garbage collection, at most the thread's own allocations,
+plus the allocations since; a full collection confirms it before the stop). Same tool and options as below:
+`dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- <list> <folder> --firefox-mask --settle-seconds 8`, with a
+list of the two sign-in lines of `tests/bot-checks.txt`. Google from the first run of the day, Microsoft from a second run after
+`new Image()` was added.
+
+| Site | Screenshots | Engine (own) | Engine (Firefox mask) | Chromium |
+|---|---|---|---|---|
+| Google | [engine](bot-checks/2026-12-21/google-signin/engine.png), [firefox](bot-checks/2026-12-21/google-signin/engine-firefox.png), [chromium](bot-checks/2026-12-21/google-signin/chromium.png) | loaded in 6.0 s, 0 errors; `WebLiteSignIn`, text "Sign in Use your Google Account Email or phone …" (painting of the lite form: follow-up 4 below, not this ticket) | loaded in 17.9 s, `GlifWebSignIn`, the identifier form drawn completely; **no memory limit stop any more**; console: `Uncaught TypeError: Cannot read property 'length' of undefined` (1 error); longest task 7.1 s style and layout (epic "Inkrementelles Layout") | loaded in 0.3 s, 0 errors |
+| Microsoft | [engine](bot-checks/2026-12-21/microsoft-signin/engine.png), [firefox](bot-checks/2026-12-21/microsoft-signin/engine-firefox.png), [chromium](bot-checks/2026-12-21/microsoft-signin/chromium.png) | loaded in 4.6 s, **0 errors**; the body is shown (it stayed hidden before), but with the page's own message "Something went wrong and we can't sign you in right now. Please try again later." | loaded in 4.1 s, 0 errors, the same message | loaded in 0.5 s, 0 errors, the identifier form ("No account? Create one!", sign-in options), 5 documents |
+
+Console of the engine, Microsoft: before `new Image()` (first run of the day) two uncaught errors
+`ReferenceError: Unable to process binding "backgroundImage: …" Message: Image is not defined`; after it none.
+
+**Microsoft, narrowed down.** `getStackSize` now runs through: the page's recursion ends in a caught RangeError (a probe in the
+loaded page reaches 16,242 frames), and no script error is left. Both browsers get the same server answer: the page's `$Config`
+carries `sErrorCode` 50058 (AADSTS50058, a silent sign-in found no signed-in user) for Chromium's user agent as for the engine's
+(fetched with curl). Chromium then commits four more documents (most likely the hidden frames of the session and desktop SSO
+probes, `desktopSsoConfig`) and shows the identifier form; the engine commits none and its script loads the error view
+(`convergedlogin_palt`, whose title is `WF_STR_GenericError_Title`). Which check of the page's script picks the error view is
+not found yet. Follow-up: find the branch in `ConvergedLogin_PCore` that chooses the error view after 50058, starting with the
+frames Chromium creates and the engine does not.
+
+**Google, the remaining `TypeError`.** It is the same `length` of `undefined` in `AccountsSignInUi` as on 2026-12-17; there it
+was taken for a follow-up of the memory stop, which is gone now, so it has a cause of its own (follow-up 5 below, its error part).
 
 ## Re-run of 2026-12-17 after `<noscript>` and iframes in shadow trees (#1405)
 
