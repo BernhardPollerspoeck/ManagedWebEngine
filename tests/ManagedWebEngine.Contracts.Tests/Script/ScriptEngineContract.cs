@@ -318,6 +318,23 @@ public abstract class ScriptEngineContract
     }
 
     [Fact]
+    public void New_image_makes_an_img_element_with_width_and_height()
+    {
+        // #1450: Microsoft's sign-in page preloads its background with new Image().
+        var document = new Document(Primitives.Url.TryParse(PageUrl, null, out var url) ? url! : throw new InvalidOperationException());
+        document.AppendChild(document.CreateElement("html")).AppendChild(document.CreateElement("body"));
+        var (realm, host) = CreateRealm(document: document);
+
+        var result = realm.Evaluate(new ScriptSource("""
+            const image = new Image(40, 30);
+            console.log(image instanceof HTMLImageElement, image.localName, image.width, image.getAttribute('height'), new Image().hasAttribute('width'));
+            """, PageUrl));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal([$"Log true img 40 30 false @{PageUrl}:2"], host.Console);
+    }
+
+    [Fact]
     public void Img_current_src_comes_from_the_host_and_srcset_sizes_and_the_source_attributes_reflect()
     {
         // #1290: the host chooses the source; the bindings only reflect the attributes and ask for currentSrc.

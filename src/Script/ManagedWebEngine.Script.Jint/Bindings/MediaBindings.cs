@@ -170,6 +170,18 @@ internal sealed class MediaBindings
           Audio.prototype = HTMLAudioElement.prototype;
           define('Audio', Audio);
 
+          // new Image(width, height) (#1450): an img element with the width and height given, as the named constructor makes
+          // it (Microsoft's sign-in page preloads its background with it).
+          const Image = function Image(width, height) {
+            if (new.target === undefined) throw new TypeError("Failed to construct 'Image': Please use the 'new' operator.");
+            const image = document.createElement('img');
+            if (width !== undefined) image.width = width;
+            if (height !== undefined) image.height = height;
+            return image;
+          };
+          Image.prototype = HTMLImageElement.prototype;
+          define('Image', Image);
+
           // Media Source Extensions (#1205): MediaSource, SourceBuffer and SourceBufferList over the host's media source.
           const secret = {};
           const handlers = (C, names) => {
