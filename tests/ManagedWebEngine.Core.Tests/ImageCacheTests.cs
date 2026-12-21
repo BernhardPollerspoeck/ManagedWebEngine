@@ -164,20 +164,20 @@ public sealed class ImageCacheTests
             cache.TryGetImage(url, out _, out ids[i]);
         }
 
-        // All three in one frame: none is left out, the frame keeps them.
+        // All three drawn in one frame: none is left out, the frame keeps them.
         var all = new DisplayList([.. ids.Select(id => new DrawImage(id, default, new Rect(0, 0, 10, 10), ImageSampling.Smooth))], new Size(800, 600));
-        Assert.Equal(3, cache.RasterizeVectorImages(all, 1).Items.Count);
+        Assert.Equal(3, Paint(cache, all).Items.Count);
         Assert.Equal(120_000, cache.LimitedBytes);
 
         // Then only the last two: the first, least recently drawn, goes.
-        cache.RasterizeVectorImages(Draw(ids[1]), 1);
-        cache.RasterizeVectorImages(Draw(ids[2]), 1);
+        Paint(cache, Draw(ids[1]));
+        Paint(cache, Draw(ids[2]));
         Assert.Equal(80_000, cache.LimitedBytes);
         var decoded = decoder.Decoded;
-        cache.RasterizeVectorImages(Draw(ids[2]), 1);
-        cache.RasterizeVectorImages(Draw(ids[1]), 1);
+        Paint(cache, Draw(ids[2]));
+        Paint(cache, Draw(ids[1]));
         Assert.Equal(decoded, decoder.Decoded);
-        cache.RasterizeVectorImages(Draw(ids[0]), 1);
+        Paint(cache, Draw(ids[0]));
         Assert.Equal(decoded + 1, decoder.Decoded);
     }
 
@@ -203,6 +203,57 @@ public sealed class ImageCacheTests
             Assert.Equal(image.Pixels.Length + tile.Pixels.Length, cache.LimitedBytes);
             Assert.Equal(cache.LimitedBytes, cache.DecodedImages().Bytes);
         }
+    }
+
+    [Fact]
+    public void Images_in_the_document_but_not_drawn_by_the_backend_go_and_are_decoded_again_when_scrolled_into_view()
+    {
+        // A long page: 60 images of 40,000 bytes in the display list (the paint phase lists the whole document), room for 10.
+        const long limit = 400_000;
+        var decoder = new FakeDecoder();
+        var cache = new ImageCache(null!, decoder: decoder, limitBytes: limit);
+        var ids = new List<ImageId>();
+        for (var i = 0; i < 60; i++)
+        {
+            var url = Fakes.Url($"https://example.test/feed-{i}.png");
+            cache.Add(url, decoder.Decode([100], null)!, [100], null);
+            cache.TryGetImage(url, out _, out var id);
+            ids.Add(id);
+        }
+
+        var page = new DisplayList([.. ids.Select((id, i) => new DrawImage(id, default, new Rect(0, i * 120, 100, 100), ImageSampling.Smooth))],
+            new Size(800, 600));
+        for (var top = 0; top < 60; top += 3)
+        {
+            // The backend draws only the three images in view; all 60 stay in the list.
+            var frame = cache.RasterizeVectorImages(page, 1);
+            Assert.Equal(60, frame.Items.Count);
+            for (var i = top; i < top + 3; i++)
+            {
+                Assert.Equal(100, cache.GetImage(ids[i]).Width);
+            }
+
+            Assert.True(cache.LimitedBytes <= limit, $"{cache.LimitedBytes} bytes with image {top} at the top.");
+        }
+
+        // Scrolled back to the top: the first images were dropped and are decoded again.
+        var before = decoder.Decoded;
+        cache.RasterizeVectorImages(page, 1);
+        Assert.Equal(100, cache.GetImage(ids[0]).Width);
+        Assert.Equal(before + 1, decoder.Decoded);
+        Assert.True(cache.LimitedBytes <= limit);
+    }
+
+    // A frame as the pipeline paints it: the list is prepared, then the backend asks for each image it draws.
+    private static DisplayList Paint(ImageCache cache, DisplayList list)
+    {
+        var frame = cache.RasterizeVectorImages(list, 1);
+        foreach (var item in frame.Items.OfType<DrawImage>())
+        {
+            cache.GetImage(item.Image);
+        }
+
+        return frame;
     }
 
     private static DisplayList Draw(ImageId id) =>

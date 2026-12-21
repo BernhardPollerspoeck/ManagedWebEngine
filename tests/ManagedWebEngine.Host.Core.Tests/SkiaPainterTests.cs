@@ -63,9 +63,11 @@ public sealed class SkiaPainterTests
     public async Task A_page_out_of_memory_shows_the_reason_on_its_crash_page()
     {
         await using var harness = CoreHarness.Start();
+        // Wide enough for the whole reason in the two lines the crash page has for it.
+        harness.Core.SetViewport(600, 300, 1);
         harness.Deliver(new PageCrashed(CoreHarness.Page, PageCrashReason.OutOfMemory, "The renderer process ran out of memory and ended."));
 
-        using var bitmap = new SKBitmap(new SKImageInfo(412, 300, SKColorType.Bgra8888, SKAlphaType.Premul));
+        using var bitmap = new SKBitmap(new SKImageInfo(612, 300, SKColorType.Bgra8888, SKAlphaType.Premul));
         using (var canvas = new SKCanvas(bitmap))
         {
             WebViewSkiaPainter.Paint(harness.Core, canvas);
