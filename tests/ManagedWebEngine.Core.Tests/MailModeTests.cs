@@ -26,7 +26,7 @@ public sealed class MailModeTests
         <iframe src="{server}/frame.html"></iframe>
         """;
 
-    private static LocalHttpServer Server() => LocalHttpServer.Respond(request => LocalHttpServer.Response("200 OK",
+    private static LocalHttpServer Server() => LocalHttpServer.Respond(request => LocalHttpServer.Response("HTTP/1.1 200 OK",
         request.Target.EndsWith(".css", StringComparison.Ordinal) ? "p { color: green }" : "<p>remote</p>",
         ("Content-Type", request.Target.EndsWith(".css", StringComparison.Ordinal) ? "text/css" : "text/html")));
 
