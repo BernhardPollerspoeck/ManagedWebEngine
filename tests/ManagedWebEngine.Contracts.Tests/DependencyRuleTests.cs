@@ -110,7 +110,8 @@ public sealed class DependencyRuleTests
 
         Assert.Equal(
             ["ManagedWebEngine.Gpu.Abstractions", "ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.Images.Abstractions",
-                "ManagedWebEngine.Net.Abstractions", "ManagedWebEngine.Sandbox.Abstractions", "ManagedWebEngine.Sandbox.Linux"],
+                "ManagedWebEngine.Media.Abstractions", "ManagedWebEngine.Net.Abstractions", "ManagedWebEngine.Sandbox.Abstractions",
+                "ManagedWebEngine.Sandbox.Linux"],
             ipc.ProjectReferences.Order());
         Assert.Empty(ipc.PackageReferences);
         Assert.False(ipc.IsHost);
@@ -327,11 +328,11 @@ public sealed class DependencyRuleTests
                 .Select(e => Path.GetFileNameWithoutExtension(e.Attribute("Include")!.Value.Replace('\\', '/')))
                 .ToList();
             var packageReferences = xml.Descendants("PackageReference").Select(e => e.Attribute("Include")!.Value).ToList();
-            // Hosts, tools (the MCP server), the renderer, the network program and the GPU program (#1222) are composition roots:
-            // they may name implementations.
+            // Hosts, tools (the MCP server), the renderer, the network program, the GPU program (#1222) and the media program
+            // (#1486) are composition roots: they may name implementations.
             var isHost = Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(path))) is "Hosts" or "Tooling"
                 || Path.GetFileNameWithoutExtension(path) is "ManagedWebEngine.Renderer" or "ManagedWebEngine.Network"
-                    or "ManagedWebEngine.GpuProcess" or "ManagedWebEngine.Sandbox.Linux.Launcher";
+                    or "ManagedWebEngine.GpuProcess" or "ManagedWebEngine.MediaProcess" or "ManagedWebEngine.Sandbox.Linux.Launcher";
             return new Project(Path.GetFileNameWithoutExtension(path), isHost, projectReferences, packageReferences);
         }
     }
