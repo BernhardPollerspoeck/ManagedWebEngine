@@ -46,15 +46,17 @@ public sealed class IpcEngineConnection : IEngineConnection
     private readonly Stream? _gpuBroker;
     private readonly Task _gpuBrokering;
     private static int _warned;
+    private static int _landlockWarned;
     private long _lastReply = Stopwatch.GetTimestamp();
     private volatile bool _serving;
     private string? _lost;
     private bool _disposed;
 
     private IpcEngineConnection(Stream stream, Process? process, string sessionDirectory, RendererProcessOptions? options,
-        IDisposable? limits, NetworkProcess? ownedNetwork, SandboxLevel sandbox, NetworkStream? broker, NetworkProcess network,
+        IDisposable? limits, NetworkProcess? ownedNetwork, SandboxLevel sandbox, bool landlock, NetworkStream? broker, NetworkProcess network,
         NetworkStream? frameDescriptors, Stream? gpuBroker = null, GpuProcess? gpu = null)
     {
+        Landlock = landlock;
         _gpuBroker = gpuBroker;
         _gpuBrokering = gpuBroker is null || gpu is null ? Task.CompletedTask : Task.Run(() => GpuBroker.ServeAsync(gpuBroker, gpu, _stop.Token));
         _network = network;
@@ -89,6 +91,12 @@ public sealed class IpcEngineConnection : IEngineConnection
 
     /// <summary>How far the renderer is sandboxed (on Linux; see <see cref="RendererProcessOptions.LinuxSandbox"/>).</summary>
     public SandboxLevel Sandbox { get; }
+
+    /// <summary>
+    /// Whether the sandboxed renderer runs under a Landlock ruleset (Linux 5.13 and later, at either sandbox level): it reads
+    /// only the system folders, the runtime, its own folder, its session folder and /proc, and writes nowhere.
+    /// </summary>
+    public bool Landlock { get; }
 
     /// <summary>The renderer was ended because it did not answer its heartbeat in time.</summary>
     public bool IsUnresponsive { get; private set; }
@@ -131,9 +139,11 @@ public sealed class IpcEngineConnection : IEngineConnection
 
         var networkEndpoint = (network ?? ownedNetwork)!.Endpoint;
         SandboxLevel sandbox;
+        bool landlock;
         try
         {
             sandbox = ChooseSandbox(rendererPath, start, options?.LinuxSandbox ?? new SandboxOptions());
+            landlock = sandbox != SandboxLevel.None && ChooseLandlock(rendererPath);
         }
         catch
         {
@@ -182,11 +192,14 @@ public sealed class IpcEngineConnection : IEngineConnection
             start.ArgumentList.Add(argument);
         }
 
-        if (sandbox == SandboxLevel.Full)
+        // The launcher starts the renderer in its namespaces, or without them only under its Landlock ruleset; it sets the
+        // memory limit itself, before the renderer runs.
+        var throughLauncher = sandbox == SandboxLevel.Full || landlock;
+        if (throughLauncher)
         {
-            // The launcher starts the renderer in its namespaces; it sets the memory limit itself, before the renderer runs.
             var launcher = RendererStartInfo(LauncherPath(rendererPath));
-            NamespaceLauncher.AddRenderer(launcher, start, [sessionDirectory], options?.MemoryLimitBytes);
+            NamespaceLauncher.AddRenderer(launcher, start, [sessionDirectory], options?.MemoryLimitBytes,
+                namespaces: sandbox == SandboxLevel.Full, landlock: landlock);
             foreach (var (name, value) in start.Environment.Where(e => e.Key == "DOTNET_ROOT"))
             {
                 launcher.Environment[name] = value;
@@ -203,8 +216,8 @@ public sealed class IpcEngineConnection : IEngineConnection
             {
                 var started = Process.Start(start) ?? throw new IOException("The renderer could not be started.");
                 process = started;
-                // In the full Linux sandbox the launcher sets the limit for the renderer itself; here it would hit the launcher.
-                if (options?.MemoryLimitBytes is { } bytes && sandbox != SandboxLevel.Full)
+                // Through the Linux launcher the launcher sets the limit for the renderer itself; here it would hit the launcher.
+                if (options?.MemoryLimitBytes is { } bytes && !throughLauncher)
                 {
                     limits = RendererLimits.Apply(started, bytes);
                 }
@@ -252,7 +265,7 @@ public sealed class IpcEngineConnection : IEngineConnection
             var broker = brokerAccept is null ? null : (NetworkStream)brokerAccept.GetAwaiter().GetResult();
             var frameDescriptors = framesAccept is null ? null : (NetworkStream)framesAccept.GetAwaiter().GetResult();
             var gpuBroker = gpuHandedServer ?? gpuAccept?.GetAwaiter().GetResult();
-            return new IpcEngineConnection(stream, process, sessionDirectory, options, limits, ownedNetwork, sandbox, broker,
+            return new IpcEngineConnection(stream, process, sessionDirectory, options, limits, ownedNetwork, sandbox, landlock, broker,
                 (network ?? ownedNetwork)!, frameDescriptors, gpuBroker, gpu);
         }
         catch (Exception exception)
@@ -753,6 +766,32 @@ public sealed class IpcEngineConnection : IEngineConnection
         }
 
         return SandboxLevel.FilterOnly;
+    }
+
+    // Whether the sandboxed renderer gets its Landlock ruleset: where the kernel has Landlock and the launcher, which applies
+    // it, is there. Otherwise it runs as before, and the host says so once on standard error.
+    private static bool ChooseLandlock(string rendererPath)
+    {
+        string reason;
+        if (ManagedWebEngine.Sandbox.Linux.Landlock.Abi < 1)
+        {
+            reason = "this kernel has no Landlock (Linux 5.13 or later with Landlock enabled)";
+        }
+        else if (!File.Exists(LauncherPath(rendererPath)))
+        {
+            reason = $"the sandbox launcher {NamespaceLauncher.FileName} is missing next to the renderer";
+        }
+        else
+        {
+            return true;
+        }
+
+        if (Interlocked.Exchange(ref _landlockWarned, 1) == 0)
+        {
+            Console.Error.WriteLine($"ManagedWebEngine warning: Landlock is not available ({reason}); renderers run without restricted file access.");
+        }
+
+        return false;
     }
 
     private static string LauncherPath(string rendererPath) =>

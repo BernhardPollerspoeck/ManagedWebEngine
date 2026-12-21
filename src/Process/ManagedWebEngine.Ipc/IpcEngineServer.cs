@@ -67,8 +67,8 @@ public static class IpcEngineServer
                 {
                     if (testHooks && OperatingSystem.IsLinux())
                     {
-                        var (socket, home, execve) = ManagedWebEngine.Sandbox.Linux.SandboxProbe.Run();
-                        await WriteAsync(stream, writeLock, IpcSerializer.Serialize(new SandboxProbeReply(socket, home, execve)), stop.Token)
+                        var (socket, home, write, execve) = ManagedWebEngine.Sandbox.Linux.SandboxProbe.Run(framesDirectory);
+                        await WriteAsync(stream, writeLock, IpcSerializer.Serialize(new SandboxProbeReply(socket, home, write, execve)), stop.Token)
                             .ConfigureAwait(false);
                     }
 

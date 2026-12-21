@@ -19,8 +19,14 @@ namespace ManagedWebEngine.Sandbox.Linux;
 ///   it) except executing the program, and exits with 0 when all of it worked. The host asks this before it uses the sandbox,
 ///   so a system that allows the namespaces but not the mounts (Ubuntu's AppArmor rule for unprivileged user namespaces, a
 ///   container with a masked /proc) falls back instead of failing every start.
-/// ManagedWebEngine.Sandbox.Linux.Launcher [--writable folder]... [--read-only folder]... [--memory-limit bytes] -- program [args]...
+/// ManagedWebEngine.Sandbox.Linux.Launcher [--writable folder]... [--read-only folder]... [--memory-limit bytes] [--landlock] -- program [args]...
 ///   runs program in the sandbox and exits with its exit code (128 + signal when it was killed).
+/// ManagedWebEngine.Sandbox.Linux.Launcher --no-namespaces --landlock [--writable folder]... [--read-only folder]... [--memory-limit bytes] -- program [args]...
+///   where the namespaces are not available (the filter-only level): no namespaces and no mount view, only the memory limit
+///   and the Landlock ruleset, then it executes program in its own place (same process).
+/// With --landlock the launcher applies a Landlock ruleset (see <see cref="Landlock"/>) to the thread that executes the
+/// program: it may read and execute below the system folders, the read-only folders, /proc, the four devices and the
+/// system's font cache (/var/cache/fontconfig), read (not write) the writable folders, and write nowhere. Without namespaces that keeps the renderer away from the user's files.
 /// The mount view: an empty, read-only root (tmpfs) with the system folders (/usr, /lib*, /bin, /sbin, /etc) and the given
 /// folders read-only, the writable folders read-write, /proc of the new PID namespace, a private /tmp, and /dev with only null,
 /// zero, random and urandom. The user's home and every other folder are not there; a folder that only exists in the view as
@@ -34,6 +40,7 @@ public static unsafe class LauncherProgram
     private const int SecbitNorootLocked = 2;
     private static readonly string[] SystemFolders = ["/usr", "/lib", "/lib64", "/lib32", "/bin", "/sbin", "/etc"];
     private static readonly string[] Devices = ["null", "zero", "random", "urandom"];
+    private const string FontCache = "/var/cache/fontconfig";
 
     /// <summary>The launcher program's whole work (ManagedWebEngine.Sandbox.Linux.Launcher): returns its exit code.</summary>
     public static int Run(string[] args)
@@ -52,6 +59,7 @@ public static unsafe class LauncherProgram
                 ["--probe", .. var rest] => Outside(rest, probe: true),
                 ["--inside", "--probe", .. var rest] => Inside(Parse(rest), probe: true),
                 ["--inside", .. var rest] => Inside(Parse(rest), probe: false),
+                _ when Parse(args) is { NoNamespaces: true } direct => Direct(direct),
                 _ => Outside(args, probe: false),
             };
         }
@@ -237,22 +245,18 @@ public static unsafe class LauncherProgram
             throw new IOException($"The program, its runtime or its session folder is not visible in the sandbox's mount view ({program}).");
         }
 
+        // The same thread executes the renderer: the ruleset and the settings below belong to it.
+        if (arguments.Landlock)
+        {
+            Landlock.RestrictThread(Readable(arguments));
+        }
+
         if (probe)
         {
             return 0;
         }
 
-        if (arguments.MemoryLimit is { } bytes)
-        {
-            var limit = stackalloc ulong[2];
-            limit[0] = limit[1] = (ulong)bytes;
-            if (PrLimit(0, 2, limit, null) != 0)
-            {
-                throw new IOException($"The memory limit could not be set ({Native.LastError()}).");
-            }
-        }
-
-        // The same thread executes the renderer: these settings belong to it.
+        SetMemoryLimit(arguments);
         var programPath = Native.Utf8(program);
         var argv = Strings(arguments.Program);
         var environment = Strings([.. Environment.GetEnvironmentVariables().Cast<DictionaryEntry>()
@@ -267,6 +271,47 @@ public static unsafe class LauncherProgram
 
         Native.execve(programPath, argv, environment);
         throw new IOException($"The renderer could not be started ({Native.LastError()}).");
+    }
+
+    // Without namespaces (the filter-only level): the memory limit and the Landlock ruleset, then the renderer takes this
+    // process's place. No parent-death signal: the parent is a thread of the host, which may end before the renderer.
+    private static int Direct(Arguments arguments)
+    {
+        if (!arguments.Landlock)
+        {
+            throw new ArgumentException("Without namespaces the launcher only applies Landlock (--landlock).");
+        }
+
+        SetMemoryLimit(arguments);
+        // The same thread executes the renderer: the ruleset belongs to it. The runtime's diagnostics socket could not be
+        // created under the ruleset anyway.
+        Landlock.RestrictThread(Readable(arguments));
+        var programPath = Native.Utf8(arguments.Program[0]);
+        var argv = Strings(arguments.Program);
+        var environment = Strings([.. Environment.GetEnvironmentVariables().Cast<DictionaryEntry>()
+            .Where(e => (string)e.Key != "DOTNET_EnableDiagnostics")
+            .Select(e => $"{e.Key}={e.Value}"), "DOTNET_EnableDiagnostics=0"]);
+        Native.execve(programPath, argv, environment);
+        throw new IOException($"The renderer could not be started ({Native.LastError()}).");
+    }
+
+    // What the renderer may read under Landlock: the system folders, the given folders (the writable ones read-only), its
+    // /proc, the four devices and the system's font cache (without it fontconfig scans every font file itself, which ends the
+    // renderer with SIGSEGV); inside the namespaces these are the same paths in the mount view (the font cache is not there).
+    private static IEnumerable<string> Readable(Arguments arguments) =>
+        [.. SystemFolders, .. arguments.ReadOnly, .. arguments.Writable, "/proc", .. Devices.Select(d => "/dev/" + d), FontCache];
+
+    private static void SetMemoryLimit(Arguments arguments)
+    {
+        if (arguments.MemoryLimit is { } bytes)
+        {
+            var limit = stackalloc ulong[2];
+            limit[0] = limit[1] = (ulong)bytes;
+            if (PrLimit(0, 2, limit, null) != 0)
+            {
+                throw new IOException($"The memory limit could not be set ({Native.LastError()}).");
+            }
+        }
     }
 
     // Mirrors a folder of the host at the same path in the new root; a symbolic link (/lib -> usr/lib) stays a link.
@@ -371,6 +416,12 @@ public static unsafe class LauncherProgram
                     result.MemoryLimit = bytes;
                     i++;
                     break;
+                case "--landlock":
+                    result.Landlock = true;
+                    break;
+                case "--no-namespaces":
+                    result.NoNamespaces = true;
+                    break;
                 case "--" when i + 1 < args.Length:
                     result.Program = args[(i + 1)..];
                     return result;
@@ -392,6 +443,10 @@ public static unsafe class LauncherProgram
         public List<string> ReadOnly { get; } = [];
 
         public long? MemoryLimit { get; set; }
+
+        public bool Landlock { get; set; }
+
+        public bool NoNamespaces { get; set; }
 
         public string[] Program { get; set; } = [];
     }

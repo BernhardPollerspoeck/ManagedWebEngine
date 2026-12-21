@@ -36,7 +36,8 @@ internal static class SyscallNumbers
         ["getcpu"] = 309, ["process_vm_readv"] = 310, ["process_vm_writev"] = 311, ["renameat2"] = 316, ["seccomp"] = 317,
         ["getrandom"] = 318, ["memfd_create"] = 319, ["bpf"] = 321, ["execveat"] = 322, ["membarrier"] = 324,
         ["copy_file_range"] = 326, ["statx"] = 332, ["rseq"] = 334, ["clone3"] = 435, ["close_range"] = 436,
-        ["faccessat2"] = 439, ["epoll_pwait2"] = 441, ["futex_waitv"] = 449,
+        ["faccessat2"] = 439, ["epoll_pwait2"] = 441, ["landlock_create_ruleset"] = 444, ["landlock_add_rule"] = 445,
+        ["landlock_restrict_self"] = 446, ["futex_waitv"] = 449,
     };
 
     public static readonly Dictionary<string, int> Arm64 = new()
@@ -66,6 +67,7 @@ internal static class SyscallNumbers
         ["wait4"] = 260, ["prlimit64"] = 261, ["setns"] = 268, ["sendmmsg"] = 269, ["process_vm_readv"] = 270,
         ["process_vm_writev"] = 271, ["renameat2"] = 276, ["seccomp"] = 277, ["getrandom"] = 278, ["memfd_create"] = 279,
         ["bpf"] = 280, ["execveat"] = 281, ["membarrier"] = 283, ["copy_file_range"] = 285, ["statx"] = 291, ["rseq"] = 293,
-        ["clone3"] = 435, ["close_range"] = 436, ["faccessat2"] = 439, ["epoll_pwait2"] = 441, ["futex_waitv"] = 449,
+        ["clone3"] = 435, ["close_range"] = 436, ["faccessat2"] = 439, ["epoll_pwait2"] = 441, ["landlock_create_ruleset"] = 444, ["landlock_add_rule"] = 445,
+        ["landlock_restrict_self"] = 446, ["futex_waitv"] = 449,
     };
 }
