@@ -761,6 +761,8 @@ internal sealed partial class BrowsingContext : IDisposable
             var loading = new CancellationTokenSource();
             _loading = loading;
             _currentUrl = "about:srcdoc";
+            // The srcdoc document's own requests (images, style sheets, scripts, fetch) go through the page's proxy too (#1481).
+            _loader.Proxy = _page.Proxy;
             _ = NavigateAsync(default, "about:srcdoc", (srcdoc, parentBase), loading.Token);
             return;
         }
