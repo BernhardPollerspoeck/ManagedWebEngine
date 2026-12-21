@@ -94,7 +94,8 @@ public sealed class IpcEngineConnection : IEngineConnection
 
     /// <summary>
     /// Whether the sandboxed renderer runs under a Landlock ruleset (Linux 5.13 and later, at either sandbox level): it reads
-    /// only the system folders, the runtime, its own folder, its session folder and /proc, and writes nowhere.
+    /// only the system folders, the runtime, its own folder, its session folder, /proc, the system's font cache and the
+    /// devices null, zero, random and urandom, and writes nowhere.
     /// </summary>
     public bool Landlock { get; }
 

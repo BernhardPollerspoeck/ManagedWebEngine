@@ -26,9 +26,10 @@ namespace ManagedWebEngine.Sandbox.Linux;
 ///   and the Landlock ruleset, then it executes program in its own place (same process).
 /// With --landlock the launcher applies a Landlock ruleset (see <see cref="Landlock"/>) to the thread that executes the
 /// program: it may read and execute below the system folders, the read-only folders, /proc, the four devices and the
-/// system's font cache (/var/cache/fontconfig), read (not write) the writable folders, and write nowhere. Without namespaces that keeps the renderer away from the user's files.
-/// The mount view: an empty, read-only root (tmpfs) with the system folders (/usr, /lib*, /bin, /sbin, /etc) and the given
-/// folders read-only, the writable folders read-write, /proc of the new PID namespace, a private /tmp, and /dev with only null,
+/// system's font cache (/var/cache/fontconfig), read (not write) the writable folders, and write nowhere. Without
+/// namespaces that keeps the renderer away from the user's files.
+/// The mount view: an empty, read-only root (tmpfs) with the system folders (/usr, /lib*, /bin, /sbin, /etc), the system's
+/// font cache (/var/cache/fontconfig, where it exists) and the given folders read-only, the writable folders read-write, /proc of the new PID namespace, a private /tmp, and /dev with only null,
 /// zero, random and urandom. The user's home and every other folder are not there; a folder that only exists in the view as
 /// the way to a mounted one (e.g. $HOME when the app lives below it) can be passed through but not listed (mode 0111). The renderer then starts with
 /// no_new_privs, without capabilities (SECBIT_NOROOT) and with SIGKILL as its parent-death signal.
@@ -191,7 +192,8 @@ public static unsafe class LauncherProgram
         Mount("tmpfs", root + "/tmp", "tmpfs", Native.MS_NOSUID | Native.MS_NODEV, "mode=1777");
         var view = new View(root);
         // Parents before children: a folder inside one already mounted is visible through it.
-        foreach (var folder in SystemFolders.Where(Path.Exists).Concat(arguments.ReadOnly.Where(Directory.Exists).OrderBy(f => f.Length)))
+        foreach (var folder in SystemFolders.Append(FontCache).Where(Path.Exists)
+            .Concat(arguments.ReadOnly.Where(Directory.Exists).OrderBy(f => f.Length)))
         {
             Bind(view, folder, readOnly: true);
         }
@@ -257,11 +259,6 @@ public static unsafe class LauncherProgram
         }
 
         SetMemoryLimit(arguments);
-        var programPath = Native.Utf8(program);
-        var argv = Strings(arguments.Program);
-        var environment = Strings([.. Environment.GetEnvironmentVariables().Cast<DictionaryEntry>()
-            .Where(e => (string)e.Key is not ("TMPDIR" or "DOTNET_EnableDiagnostics"))
-            .Select(e => $"{e.Key}={e.Value}"), "TMPDIR=/tmp", "DOTNET_EnableDiagnostics=0"]);
         if (Native.prctl(Native.PR_SET_SECUREBITS, SecbitNoroot | SecbitNorootLocked, 0, 0, 0) != 0
             || Native.prctl(Native.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0
             || Native.prctl(Native.PR_SET_PDEATHSIG, Native.SIGKILL, 0, 0, 0) != 0)
@@ -269,8 +266,7 @@ public static unsafe class LauncherProgram
             throw new IOException($"The renderer's privileges could not be dropped ({Native.LastError()}).");
         }
 
-        Native.execve(programPath, argv, environment);
-        throw new IOException($"The renderer could not be started ({Native.LastError()}).");
+        return Execute(arguments.Program, "TMPDIR=/tmp", "DOTNET_EnableDiagnostics=0");
     }
 
     // Without namespaces (the filter-only level): the memory limit and the Landlock ruleset, then the renderer takes this
@@ -286,18 +282,24 @@ public static unsafe class LauncherProgram
         // The same thread executes the renderer: the ruleset belongs to it. The runtime's diagnostics socket could not be
         // created under the ruleset anyway.
         Landlock.RestrictThread(Readable(arguments));
-        var programPath = Native.Utf8(arguments.Program[0]);
-        var argv = Strings(arguments.Program);
+        return Execute(arguments.Program, "DOTNET_EnableDiagnostics=0");
+    }
+
+    // Executes program on this thread with this process's environment, where each NAME=value of overrides replaces the
+    // variable of that name. Returns only by throwing: on success the program replaces this process.
+    private static int Execute(string[] program, params string[] overrides)
+    {
+        var names = overrides.Select(o => o[..o.IndexOf('=', StringComparison.Ordinal)]).ToHashSet();
         var environment = Strings([.. Environment.GetEnvironmentVariables().Cast<DictionaryEntry>()
-            .Where(e => (string)e.Key != "DOTNET_EnableDiagnostics")
-            .Select(e => $"{e.Key}={e.Value}"), "DOTNET_EnableDiagnostics=0"]);
-        Native.execve(programPath, argv, environment);
+            .Where(e => !names.Contains((string)e.Key))
+            .Select(e => $"{e.Key}={e.Value}"), .. overrides]);
+        Native.execve(Native.Utf8(program[0]), Strings(program), environment);
         throw new IOException($"The renderer could not be started ({Native.LastError()}).");
     }
 
     // What the renderer may read under Landlock: the system folders, the given folders (the writable ones read-only), its
     // /proc, the four devices and the system's font cache (without it fontconfig scans every font file itself, which ends the
-    // renderer with SIGSEGV); inside the namespaces these are the same paths in the mount view (the font cache is not there).
+    // renderer with SIGSEGV); inside the namespaces these are the same paths in the mount view.
     private static IEnumerable<string> Readable(Arguments arguments) =>
         [.. SystemFolders, .. arguments.ReadOnly, .. arguments.Writable, "/proc", .. Devices.Select(d => "/dev/" + d), FontCache];
 

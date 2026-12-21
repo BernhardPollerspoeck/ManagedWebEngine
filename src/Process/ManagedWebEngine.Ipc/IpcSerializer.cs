@@ -296,8 +296,8 @@ internal sealed record SandboxProbeResult(bool UserFileRead, bool ProcessStarted
     : EngineMessage(new PageId(0));
 
 /// <summary>
-/// The Linux sandbox's test hook: a renderer started with --test-hooks tries to create a socket, to list $HOME, to write a file and to execute a
-/// program, and answers with <see cref="SandboxProbeReply"/>; other renderers ignore it.
+/// The Linux sandbox's test hook: a renderer started with --test-hooks tries to create a socket, to list $HOME, to write a
+/// file and to execute a program, and answers with <see cref="SandboxProbeReply"/>; other renderers ignore it.
 /// </summary>
 internal sealed record SandboxProbeForTest() : HostMessage(new PageId(0));
 

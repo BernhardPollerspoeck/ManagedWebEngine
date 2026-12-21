@@ -48,6 +48,7 @@ public static unsafe class SandboxProbe
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
+                // Refused: this attempt leaves writing blocked.
             }
         }
 

@@ -71,7 +71,17 @@ public sealed class SandboxTests : IDisposable
 
         if (Landlock.Abi < 1)
         {
-            Assert.Skip("This kernel has no Landlock (Linux 5.13 or later with Landlock enabled), so the renderer runs without its file ruleset.");
+            const string Reason = "This kernel has no Landlock (Linux 5.13 or later with Landlock enabled), so the renderer runs without its file ruleset.";
+            // report.md lists the reports' left-out-*.md lines under "Left out" (tests/run-autotest.sh).
+            if (Environment.GetEnvironmentVariable("MANAGEDWEBENGINE_REPORTS") is { Length: > 0 } reports)
+            {
+                await File.WriteAllTextAsync(Path.Combine(reports, "left-out-landlock.md"),
+                    $"Left out by name: `SandboxTests.Landlock_keeps_the_renderer_from_reading_home_and_writing_anywhere` (skipped): {Reason}"
+                    + $" Renderers start as before, and the host warns once on standard error.{Environment.NewLine}",
+                    TestContext.Current.CancellationToken);
+            }
+
+            Assert.Skip(Reason);
         }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
