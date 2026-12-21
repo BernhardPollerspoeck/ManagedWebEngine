@@ -152,7 +152,7 @@ internal sealed class MainWindow : Window
                 e.Handled = true;
                 if (AddressNormalizer.Normalize(_address.Text) is { } url)
                 {
-                    _view.Navigate(url);
+                    _view.Navigate(DemoLog.WithSession(url, SessionScaling));
                     _view.Focus();
                 }
             }
@@ -278,6 +278,16 @@ internal sealed class MainWindow : Window
         // navigator.clipboard.read (#1423): the person is asked every time.
         _view.Core.ClipboardReadRequested += (_, e) => _clipboardDialog.Show(e);
         _view.AuthenticatorPromptRequested += (_, e) => _securityKeyDialog.Show(e);
+        // The check page learns the desktop session from its address (#1461).
+        _view.LinkClicked += (_, e) =>
+        {
+            var url = DemoLog.WithSession(e.Url, SessionScaling);
+            if (url != e.Url)
+            {
+                e.Handled = true;
+                _view.Navigate(url);
+            }
+        };
         _view.ConsoleMessageReceived += (_, e) => DemoLog.Console(new ConsoleMessage(_view.Page, e.Level, e.Text, e.Source, e.Line));
         _view.DownloadRequested += (_, e) => _ = SaveDownloadAsync(e.Download);
         _view.PrintRequested += (_, _) => _ = PrintAsync();
@@ -288,7 +298,7 @@ internal sealed class MainWindow : Window
         _view.DownloadCompleted += (_, e) => ShowDownload(e.Download);
         if (startUrl is not null && AddressNormalizer.Normalize(startUrl) is { } start)
         {
-            _view.Navigate(start);
+            _view.Navigate(DemoLog.WithSession(start, SessionScaling));
         }
 
         _notWorking.IsEnabled = HasSite(_view.Source);
@@ -296,6 +306,9 @@ internal sealed class MainWindow : Window
     }
 
     internal WebView WebView => _view;
+
+    /// <summary>The window's render scaling for the check page's address; null while the window is not shown yet and does not know it.</summary>
+    private double? SessionScaling => IsVisible ? RenderScaling : null;
 
     /// <summary>The window of the page's last popup; null before the first.</summary>
     internal MainWindow? LastPopup { get; private set; }

@@ -39,6 +39,8 @@ internal sealed class App : Application
                 window.ShowStartError(startError);
             }
 
+            // The session type and the render scaling go to the log once the window is shown and knows its screen (#1461).
+            window.Opened += (_, _) => DemoLog.Session(window.RenderScaling);
             desktop.MainWindow = window;
             desktop.Exit += (_, _) => connection.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(5));
         }
