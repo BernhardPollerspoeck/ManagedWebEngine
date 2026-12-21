@@ -33,15 +33,24 @@ public static class IpcEngineServer
         {
             if (e.ExceptionObject is OutOfMemoryException)
             {
-                _reserve = null;
-                lock (_exhausted)
-                {
-                    _exhausted.Clear();
-                }
-
-                Environment.Exit(OutOfMemoryExitCode);
+                ExitOutOfMemory();
             }
         };
+    }
+
+    /// <summary>
+    /// Ends the process with <see cref="OutOfMemoryExitCode"/>: for an <see cref="OutOfMemoryException"/> that something caught
+    /// (the engine thread's tasks and rendering updates, <c>EngineServices.OutOfMemory</c>) as for one nothing handled.
+    /// </summary>
+    public static void ExitOutOfMemory()
+    {
+        _reserve = null;
+        lock (_exhausted)
+        {
+            _exhausted.Clear();
+        }
+
+        Environment.Exit(OutOfMemoryExitCode);
     }
 
     // The memory test hook: allocates in blocks of 16 MiB until an allocation fails.

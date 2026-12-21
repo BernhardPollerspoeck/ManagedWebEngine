@@ -508,6 +508,11 @@ internal sealed class Engine : IAsyncDisposable
             }
             catch (Exception exception)
             {
+                if (exception is OutOfMemoryException outOfMemory)
+                {
+                    Services.OutOfMemory?.Invoke(outOfMemory);
+                }
+
                 _connection.Publish(new EngineFault(id, $"The rendering update failed: {exception.Message}"));
             }
 
@@ -515,6 +520,13 @@ internal sealed class Engine : IAsyncDisposable
         }
     }
 
-    private void ReportFault(Exception exception) =>
+    private void ReportFault(Exception exception)
+    {
+        if (exception is OutOfMemoryException outOfMemory)
+        {
+            Services.OutOfMemory?.Invoke(outOfMemory);
+        }
+
         _connection.Publish(new EngineFault(new PageId(0), exception.Message));
+    }
 }
