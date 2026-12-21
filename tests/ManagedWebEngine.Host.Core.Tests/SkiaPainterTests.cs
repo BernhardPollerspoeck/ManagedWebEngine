@@ -58,4 +58,35 @@ public sealed class SkiaPainterTests
         Assert.Equal(new SKColor(0xF4, 0xF4, 0xF5), bitmap.GetPixel(2, 2));
         Assert.Equal(new SKColor(0xE0, 0xE0, 0xE3), bitmap.GetPixel((int)button.X + 4, (int)button.Y + 4));
     }
+
+    [Fact]
+    public async Task A_page_out_of_memory_shows_the_reason_on_its_crash_page()
+    {
+        await using var harness = CoreHarness.Start();
+        harness.Deliver(new PageCrashed(CoreHarness.Page, PageCrashReason.OutOfMemory, "The renderer process ran out of memory and ended."));
+
+        using var bitmap = new SKBitmap(new SKImageInfo(412, 300, SKColorType.Bgra8888, SKAlphaType.Premul));
+        using (var canvas = new SKCanvas(bitmap))
+        {
+            WebViewSkiaPainter.Paint(harness.Core, canvas);
+        }
+
+        // The crash page of #1466, under screenshots/crash-page/ (MANAGEDWEBENGINE_SCREENSHOTS, else the output folder).
+        var root = Environment.GetEnvironmentVariable("MANAGEDWEBENGINE_SCREENSHOTS") is { Length: > 0 } folder
+            ? folder
+            : Path.Combine(AppContext.BaseDirectory, "screenshots");
+        var target = Path.Combine(root, "crash-page");
+        Directory.CreateDirectory(target);
+        using (var file = File.Create(Path.Combine(target, "out-of-memory.png")))
+        {
+            bitmap.Encode(file, SKEncodedImageFormat.Png, 100);
+        }
+
+        Assert.Equal("This page ran out of memory", harness.Core.CrashHeading);
+        // The heading and the reason are drawn: dark text pixels on the light page above the Reload button.
+        var button = WebViewSkiaPainter.ReloadButton(harness.Core);
+        var dark = Enumerable.Range((int)button.X, 200).SelectMany(x => Enumerable.Range(Math.Max(0, (int)button.Y - 80), 80)
+            .Select(y => bitmap.GetPixel(x, y))).Count(pixel => pixel.Red < 100);
+        Assert.True(dark > 50, $"Only {dark} dark pixels where the heading is drawn.");
+    }
 }

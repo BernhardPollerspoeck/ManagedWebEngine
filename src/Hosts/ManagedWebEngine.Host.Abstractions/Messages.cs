@@ -1195,8 +1195,8 @@ public enum AccessibilityAction : byte { Focus, Click, ScrollIntoView }
 public sealed record EngineFault(PageId Page, string Message) : EngineMessage(Page);
 
 /// <summary>
-/// The renderer process of the page died (Exited) or stopped answering its heartbeat (Unresponsive, then the process is
-/// ended). Other pages keep running. The page is gone until the host sends Reload (or Navigate): that starts a new renderer
+/// The renderer process of the page died (Exited), stopped answering its heartbeat (Unresponsive, then the process is
+/// ended) or ran out of memory under its memory limit (OutOfMemory, #1466). Other pages keep running. The page is gone until the host sends Reload (or Navigate): that starts a new renderer
 /// process for the page, recreates it with its last viewport and proxy, and navigates to its last URL (or the new one).
 /// Only a connection with a process per page (the IPC process manager) sends it.
 /// </summary>
