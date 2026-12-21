@@ -14,6 +14,25 @@ the reason is in the engine, and the side-by-side screenshots and errors show wh
 expected result, not a second product under test. Chromium is used only by this test tool, which runs locally and in the
 nightly workflow; it is in no package and no host of the engine.
 
+## Google's lite sign-in form painted (#1451, 2026-12-21)
+
+Follow-up 4 of the re-run below. **Cause: paint order in flex and grid containers (Layout).** The identifier page
+(`WebLiteSignIn`) is a flex container (`.BDEI9`, `position: relative`) whose first child is an absolute white layer over the
+whole container (`.yamFqe { position: absolute; inset: 0; background: #fff }`), followed by the card (`.Ha17qf`,
+`position: relative`). Both paint in the z-index 0 layer in tree order, so the card belongs above the layer. The flex and
+grid layouts appended absolutely positioned children after all items, and the stacking walk takes the fragment order as tree
+order: the layer painted over the card, and only the two links (`position: relative; z-index: 1`) showed. Scripts play no
+part: the page with every script removed showed the same. Fixed generally: the children of a flex or grid container are
+kept in the order-modified document order, absolute children counted as `order: 0` (CSS Flexbox 1 §5.4). Reduced cases:
+`StackingContextTests` (flex and grid) and the reference page `tests/reference-pages/stacking/flex-absolute-layer.html`.
+
+| Before | Engine (own identity) | Chromium |
+| --- | --- | --- |
+| [engine-before](bot-checks/2026-12-21/google-signin/engine-before.png) | [engine](bot-checks/2026-12-21/google-signin/engine.png) | [chromium](bot-checks/2026-12-21/google-signin/chromium.png) |
+
+Left over, small: the card sits at the top instead of centred (the container's growing `::before` and `::after` with
+`min-height: 100vh`), it is taller than in Chromium, and the field's label sits a few pixels off.
+
 ## Re-run of 2026-12-17 after `<noscript>` and iframes in shadow trees (#1405)
 
 Follow-ups 4 and 5 of the first run below: the same list after #1400 (`<noscript>` is raw text with scripting on) and #1401
