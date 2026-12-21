@@ -593,6 +593,45 @@ public sealed class WindowScreenshotTests
     }
 
     [Fact]
+    public async Task The_image_cache_sample_of_the_start_page_shows_its_images_one_after_another()
+    {
+        // The start page links the sample (#1466). Forty images of 1200 x 840 pixels (about 4 MB each once decoded, more than the
+        // image cache's 128 MiB together) are shown and removed one after another; the page shows the last one.
+        Assert.Contains("href=\"ImageCacheSample.html\"", File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "StartPage.html")));
+        var sampleUrl = new Uri(Path.Combine(AppContext.BaseDirectory, "ImageCacheSample.html")).AbsoluteUri + "?start&count=40";
+
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, sampleUrl) { Width = 1024, Height = 700 };
+            var view = window.WebView;
+            // The frame shown when the fortieth image was shown: only a later frame shows it.
+            long? lastAfter = null;
+            var shown = 0;
+            view.ConsoleMessageReceived += (_, e) =>
+            {
+                if (e.Text.StartsWith("image-cache-sample: shown ", StringComparison.Ordinal))
+                {
+                    shown++;
+                    if (e.Text == "image-cache-sample: shown 40")
+                    {
+                        lastAfter = view.LastFrame?.FrameId ?? 0;
+                    }
+                }
+            };
+            window.Show();
+            RunUntil(window, () => lastAfter is { } after && view.LastFrame!.FrameId > after && IsDone(view, 1));
+            var file = Save(window, "image-cache-sample.png");
+            window.Close();
+            return (Shown: shown, File: file, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+        Assert.Equal(40, result.Shown);
+        Assert.True(File.Exists(result.File));
+    }
+
+    [Fact]
     public async Task The_drag_and_drop_sample_of_the_start_page_lists_a_file_dropped_from_the_computer()
     {
         // The start page links the sample, which the demo's build puts next to it (#1424). A file dropped from the computer onto

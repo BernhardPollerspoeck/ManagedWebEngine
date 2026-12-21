@@ -19,7 +19,9 @@ once decoded, about 2 GB together). Open F12 and its Memory tab while it runs: t
 <div id="status">Not started.</div>
 <div id="stage"></div>
 <script>
-  const total = 500;
+  // ?start starts at once and ?count=N shows N images instead of 500 (the demo's screenshot test).
+  const query = new URLSearchParams(location.search);
+  const total = Number(query.get('count')) || 500;
   const canvas = document.createElement('canvas');
   canvas.width = 1200;
   canvas.height = 840;
@@ -37,7 +39,7 @@ once decoded, about 2 GB together). Open F12 and its Memory tab while it runs: t
 
   function show(i) {
     const stage = document.getElementById('stage');
-    stage.replaceChildren();
+    stage.textContent = '';
     if (i >= total) {
       document.getElementById('status').textContent = 'Done: ' + total + ' images shown and removed.';
       document.getElementById('start').disabled = false;
@@ -50,12 +52,18 @@ once decoded, about 2 GB together). Open F12 and its Memory tab while it runs: t
     img.src = makeImage(i);
     stage.appendChild(img);
     document.getElementById('status').textContent = 'Image ' + (i + 1) + ' of ' + total;
+    console.log('image-cache-sample: shown ' + (i + 1));
   }
 
-  document.getElementById('start').addEventListener('click', () => {
+  function start() {
     document.getElementById('start').disabled = true;
     show(0);
-  });
+  }
+
+  document.getElementById('start').addEventListener('click', start);
+  if (query.has('start')) {
+    start();
+  }
 </script>
 </body>
 </html>
