@@ -1612,5 +1612,8 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         _fonts.Dispose();
     }
 
+    /// <summary>The origin of the top-level document (null before the first).</summary>
+    internal Origin? TopOrigin => _top.Document?.Origin;
+
     internal void Publish(EngineMessage message) => _connection.Publish(message);
 }
