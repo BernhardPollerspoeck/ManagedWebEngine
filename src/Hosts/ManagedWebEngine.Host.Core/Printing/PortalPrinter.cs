@@ -126,7 +126,7 @@ internal static class PortalPrinter
     /// </summary>
     internal static Dictionary<string, VariantValue> SettingsOf(SystemPrintOptions options)
     {
-        var ranges = PrintRanges.Parse(options.PageRanges, MaxPage);
+        var ranges = PrintRanges.Parse(options.PageRanges);
         var settings = new Dictionary<string, VariantValue>
         {
             ["orientation"] = VariantValue.String(OrientationName(options.Orientation)),
@@ -170,9 +170,6 @@ internal static class PortalPrinter
 
         return setup;
     }
-
-    // An open page range ("8-") ends here, as the Windows dialog's last page; the print system skips pages past the end.
-    private const int MaxPage = 9999;
 
     private static string OrientationName(PdfOrientation orientation) => orientation == PdfOrientation.Landscape ? "landscape" : "portrait";
 

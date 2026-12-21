@@ -16,58 +16,53 @@ internal static partial class WindowsPrinter
     private const uint PD_NOSELECTION = 0x4;
     private const uint PD_COLLATE = 0x10;
     private const uint PD_RETURNDC = 0x100;
+    private const uint PD_RETURNDEFAULT = 0x400;
     private const uint PD_NOCURRENTPAGE = 0x00800000;
     private const uint START_PAGE_GENERAL = 0xFFFFFFFF;
     private const uint PD_RESULT_PRINT = 1;
     private const uint PDERR_NODEFAULTPRN = 0x1008;
+    // The dialog's page ranges; more ranges of the preview than this are left out.
     private const int MaxRanges = 32;
-    // Every page number is allowed: the page count is known only after the print layout, pages past the end are none.
-    private const uint MaxPage = 9999;
-    private const uint GMEM_MOVEABLE = 0x2;
-    private const uint GMEM_ZEROINIT = 0x40;
-    private const ushort DM_SPECVERSION = 0x0401;
-    private const uint DM_COPIES = 0x100;
-    private const uint DM_COLOR = 0x800;
-    private const uint DM_DUPLEX = 0x1000;
-    private const uint DM_COLLATE = 0x8000;
-    private const short DMCOLOR_MONOCHROME = 1;
-    private const short DMDUP_VERTICAL = 2;
-    private const short DMDUP_HORIZONTAL = 3;
 
     public static async Task<SystemPrintResult> PrintAsync(WebViewCore core, SystemPrintOptions options)
     {
-        var preset = PrintRanges.Parse(options.PageRanges, (int)MaxPage).Where(range => range.From <= MaxPage).Take(MaxRanges).ToList();
+        var preset = PrintRanges.Parse(options.PageRanges).Take(MaxRanges).ToList();
+        // First the default printer's DEVMODE and DEVNAMES (PD_RETURNDEFAULT, no dialog): the dialog takes a DEVMODE only with
+        // its printer's name, so the preview's paper and orientation go into that one.
         var dialog = new PRINTDLGEX
         {
             lStructSize = (uint)Marshal.SizeOf<PRINTDLGEX>(),
             hwndOwner = options.OwnerWindow != 0 ? options.OwnerWindow : GetActiveWindow(),
-            hDevMode = PresetDevMode(WindowsPaperPreset.Of(options.PaperSize, options.Orientation)),
-            Flags = PD_RETURNDC | PD_NOSELECTION | PD_NOCURRENTPAGE | (preset.Count > 0 ? PD_PAGENUMS : 0),
-            nPageRanges = (uint)preset.Count,
+            Flags = PD_RETURNDEFAULT,
             nMaxPageRanges = MaxRanges,
             lpPageRanges = Marshal.AllocHGlobal(MaxRanges * Marshal.SizeOf<PRINTPAGERANGE>()),
+            // The page count is known only after the print layout: every page number is allowed, pages past the end are none.
             nMinPage = 1,
-            nMaxPage = MaxPage,
+            nMaxPage = (uint)PrintRanges.LastPage,
             nCopies = 1,
             nStartPage = START_PAGE_GENERAL,
         };
         try
         {
+            var result = PrintDlgExW(ref dialog);
+            if (result != 0 || dialog.hDevMode == 0)
+            {
+                return NotAvailableOrThrow(result);
+            }
+
+            PresetDevMode(dialog.hDevMode, options);
+            dialog.Flags = PD_RETURNDC | PD_NOSELECTION | PD_NOCURRENTPAGE | (preset.Count > 0 ? PD_PAGENUMS : 0);
+            dialog.nPageRanges = (uint)preset.Count;
             for (var i = 0; i < preset.Count; i++)
             {
-                Marshal.StructureToPtr(new PRINTPAGERANGE { nFromPage = (uint)preset[i].From, nToPage = (uint)Math.Min(preset[i].To, MaxPage) },
+                Marshal.StructureToPtr(new PRINTPAGERANGE { nFromPage = (uint)preset[i].From, nToPage = (uint)preset[i].To },
                     dialog.lpPageRanges + (i * Marshal.SizeOf<PRINTPAGERANGE>()), false);
             }
 
-            var result = PrintDlgExW(ref dialog);
+            result = PrintDlgExW(ref dialog);
             if (result != 0)
             {
-                if (CommDlgExtendedError() == PDERR_NODEFAULTPRN)
-                {
-                    return SystemPrintResult.NotAvailable;
-                }
-
-                throw new InvalidOperationException($"The print dialog failed (HRESULT 0x{result:X8}).");
+                return NotAvailableOrThrow(result);
             }
 
             if (dialog.dwResultAction != PD_RESULT_PRINT || dialog.hDC == 0)
@@ -149,57 +144,37 @@ internal static partial class WindowsPrinter
         }
     }
 
-    // A DEVMODE in movable global memory for the dialog: only the paper and orientation are set, the rest is the printer's.
-    private static unsafe nint PresetDevMode(WindowsPaperPreset paper)
+    private static SystemPrintResult NotAvailableOrThrow(int result) =>
+        CommDlgExtendedError() == PDERR_NODEFAULTPRN
+            ? SystemPrintResult.NotAvailable
+            : throw new InvalidOperationException($"The print dialog failed (HRESULT 0x{result:X8}, error 0x{CommDlgExtendedError():X}).");
+
+    private static unsafe void PresetDevMode(nint handle, SystemPrintOptions options)
     {
-        var handle = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, (nuint)sizeof(DEVMODEW));
-        if (handle == 0)
+        var devMode = (DEVMODEW*)GlobalLock(handle);
+        if (devMode is null)
         {
-            return 0;
+            return;
         }
 
-        var devMode = (DEVMODEW*)GlobalLock(handle);
-        devMode->dmSpecVersion = DM_SPECVERSION;
-        devMode->dmSize = (ushort)sizeof(DEVMODEW);
-        devMode->dmFields = paper.Fields;
-        devMode->dmOrientation = paper.Orientation;
-        devMode->dmPaperSize = paper.PaperSize;
-        devMode->dmPaperLength = paper.PaperLength;
-        devMode->dmPaperWidth = paper.PaperWidth;
+        WindowsDevMode.Preset(ref *devMode, options.PaperSize, options.Orientation);
         GlobalUnlock(handle);
-        return handle;
     }
 
-    // The dialog's DEVMODE: the copies the driver makes, duplex and colour, where its fields carry them.
     private static unsafe (int Copies, bool Duplex, bool Monochrome) ReadDevMode(nint handle)
     {
-        if (handle == 0)
+        var devMode = handle != 0 ? (DEVMODEW*)GlobalLock(handle) : null;
+        if (devMode is null)
         {
             return (0, false, false);
         }
 
-        var devMode = (DEVMODEW*)GlobalLock(handle);
-        try
-        {
-            return devMode is null
-                ? (0, false, false)
-                : ((devMode->dmFields & DM_COPIES) != 0 ? devMode->dmCopies : 0,
-                    (devMode->dmFields & DM_DUPLEX) != 0 && devMode->dmDuplex is DMDUP_VERTICAL or DMDUP_HORIZONTAL,
-                    (devMode->dmFields & DM_COLOR) != 0 && devMode->dmColor == DMCOLOR_MONOCHROME);
-        }
-        finally
-        {
-            GlobalUnlock(handle);
-        }
+        var read = WindowsDevMode.Read(in *devMode);
+        GlobalUnlock(handle);
+        return read;
     }
 
-    private static unsafe void WriteCopies(nint locked, int copies, bool collate)
-    {
-        var devMode = (DEVMODEW*)locked;
-        devMode->dmFields |= DM_COPIES | DM_COLLATE;
-        devMode->dmCopies = (short)copies;
-        devMode->dmCollate = (short)(collate ? 1 : 0);
-    }
+    private static unsafe void WriteCopies(nint locked, int copies, bool collate) => WindowsDevMode.WriteCopies(ref *(DEVMODEW*)locked, copies, collate);
 
     /// <summary>A printer's DC: the page image covers the whole paper, so it is drawn from the printable area's offset back.</summary>
     private sealed class GdiPrintDevice(nint dc, WindowsPrintChoice choice) : IPrintDevice
@@ -288,46 +263,6 @@ internal static partial class WindowsPrinter
         public uint dwResultAction;
     }
 
-    /// <summary>DEVMODEW (wingdi.h) of a printer, 220 bytes; the display union's fields are not used.</summary>
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private unsafe struct DEVMODEW
-    {
-        public fixed char dmDeviceName[32];
-        public ushort dmSpecVersion;
-        public ushort dmDriverVersion;
-        public ushort dmSize;
-        public ushort dmDriverExtra;
-        public uint dmFields;
-        public short dmOrientation;
-        public short dmPaperSize;
-        public short dmPaperLength;
-        public short dmPaperWidth;
-        public short dmScale;
-        public short dmCopies;
-        public short dmDefaultSource;
-        public short dmPrintQuality;
-        public short dmColor;
-        public short dmDuplex;
-        public short dmYResolution;
-        public short dmTTOption;
-        public short dmCollate;
-        public fixed char dmFormName[32];
-        public ushort dmLogPixels;
-        public uint dmBitsPerPel;
-        public uint dmPelsWidth;
-        public uint dmPelsHeight;
-        public uint dmNup;
-        public uint dmDisplayFrequency;
-        public uint dmICMMethod;
-        public uint dmICMIntent;
-        public uint dmMediaType;
-        public uint dmDitherType;
-        public uint dmReserved1;
-        public uint dmReserved2;
-        public uint dmPanningWidth;
-        public uint dmPanningHeight;
-    }
-
     [StructLayout(LayoutKind.Sequential)]
     private struct PRINTPAGERANGE
     {
@@ -398,9 +333,6 @@ internal static partial class WindowsPrinter
 
     [LibraryImport("kernel32.dll")]
     private static partial nint GlobalFree(nint memory);
-
-    [LibraryImport("kernel32.dll")]
-    private static partial nint GlobalAlloc(uint flags, nuint bytes);
 
     [LibraryImport("kernel32.dll")]
     private static partial nint GlobalLock(nint memory);

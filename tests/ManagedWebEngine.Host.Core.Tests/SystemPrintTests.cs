@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using ManagedWebEngine.Host.Printing;
 using Tmds.DBus.Protocol;
 using static ManagedWebEngine.Host.Core.Tests.CoreHarness;
@@ -78,17 +79,47 @@ public sealed class SystemPrintTests
     [Fact]
     public void The_windows_dialog_opens_with_the_previews_paper_and_orientation_and_pages()
     {
-        Assert.Equal(new WindowsPaperPreset(0x3, 1, 9, 0, 0), WindowsPaperPreset.Of(PdfPaperSize.A4, PdfOrientation.Portrait));
-        Assert.Equal(new WindowsPaperPreset(0x3, 2, 1, 0, 0), WindowsPaperPreset.Of(PdfPaperSize.Letter, PdfOrientation.Landscape));
+        // The printer's DEVMODE (here: a driver's, with its own custom paper fields set) gets the preview's paper and orientation.
+        var devMode = new DEVMODEW { dmFields = 0x100 | 0x4 | 0x8, dmPaperLength = 1000, dmPaperWidth = 500, dmCopies = 1 };
+        WindowsDevMode.Preset(ref devMode, PdfPaperSize.A4, PdfOrientation.Portrait);
+        Assert.Equal((0x100u | 0x1 | 0x2, (short)1, (short)9), (devMode.dmFields, devMode.dmOrientation, devMode.dmPaperSize));
+        WindowsDevMode.Preset(ref devMode, PdfPaperSize.Letter, PdfOrientation.Landscape);
+        Assert.Equal((0x103u, (short)2, (short)1), (devMode.dmFields, devMode.dmOrientation, devMode.dmPaperSize));
         // Another size: DMPAPER 0 with length and width of the portrait paper in 0.1 mm.
-        Assert.Equal(new WindowsPaperPreset(0xF, 2, 0, 2100, 1480), WindowsPaperPreset.Of(new PdfPaperSize(148, 210), PdfOrientation.Landscape));
+        WindowsDevMode.Preset(ref devMode, new PdfPaperSize(148, 210), PdfOrientation.Landscape);
+        Assert.Equal((0x10Fu, (short)2, (short)0, (short)2100, (short)1480),
+            (devMode.dmFields, devMode.dmOrientation, devMode.dmPaperSize, devMode.dmPaperLength, devMode.dmPaperWidth));
+        // The structure has the size of wingdi.h's DEVMODEW.
+        Assert.Equal(220, Marshal.SizeOf<DEVMODEW>());
 
         // The pages: 1-based, an open end up to the dialog's last page; invalid text fails as in the engine.
-        Assert.Equal([(1, 3), (5, 5), (8, 9999)], PrintRanges.Parse("1-3, 5, 8-", 9999));
-        Assert.Equal([(1, 4)], PrintRanges.Parse("-4", 9999));
-        Assert.Empty(PrintRanges.Parse(" ", 9999));
-        Assert.Throws<InvalidOperationException>(() => PrintRanges.Parse("3-1", 9999));
-        Assert.Throws<InvalidOperationException>(() => PrintRanges.Parse("0", 9999));
+        Assert.Equal([(1, 3), (5, 5), (8, 9999)], PrintRanges.Parse("1-3, 5, 8-"));
+        Assert.Equal([(1, 4)], PrintRanges.Parse("-4"));
+        Assert.Empty(PrintRanges.Parse(" "));
+        Assert.Throws<InvalidOperationException>(() => PrintRanges.Parse("3-1"));
+        Assert.Throws<InvalidOperationException>(() => PrintRanges.Parse("0"));
+        // Past the dialogs' last page: refused in both dialogs alike, not dropped.
+        Assert.Throws<InvalidOperationException>(() => PrintRanges.Parse("10000"));
+        Assert.Throws<InvalidOperationException>(() => PrintRanges.Parse("2-10000"));
+    }
+
+    [Fact]
+    public void The_windows_devmode_answer_gives_the_copies_the_driver_makes_duplex_and_colour()
+    {
+        // Without the fields: nothing read, whatever the members hold.
+        Assert.Equal((0, false, false), WindowsDevMode.Read(new DEVMODEW { dmCopies = 3, dmDuplex = 2, dmColor = 1 }));
+        // DM_COPIES, DM_DUPLEX (vertical) and DM_COLOR (monochrome).
+        Assert.Equal((3, true, true), WindowsDevMode.Read(new DEVMODEW { dmFields = 0x100 | 0x1000 | 0x800, dmCopies = 3, dmDuplex = 2, dmColor = 1 }));
+        // Horizontal duplex counts, simplex and colour do not.
+        Assert.Equal((1, true, false), WindowsDevMode.Read(new DEVMODEW { dmFields = 0x100 | 0x1000 | 0x800, dmCopies = 1, dmDuplex = 3, dmColor = 2 }));
+        Assert.False(WindowsDevMode.Read(new DEVMODEW { dmFields = 0x1000, dmDuplex = 1 }).Duplex);
+
+        // Copies handed to the driver: dmCopies and dmCollate with their fields.
+        var devMode = new DEVMODEW { dmFields = 0x3 };
+        WindowsDevMode.WriteCopies(ref devMode, 2, collate: true);
+        Assert.Equal((0x3u | 0x100 | 0x8000, (short)2, (short)1), (devMode.dmFields, devMode.dmCopies, devMode.dmCollate));
+        WindowsDevMode.WriteCopies(ref devMode, 4, collate: false);
+        Assert.Equal(((short)4, (short)0), (devMode.dmCopies, devMode.dmCollate));
     }
 
     [Fact]
@@ -198,6 +229,70 @@ public sealed class SystemPrintTests
         Assert.Equal((PdfPaperSize.Letter, PdfOrientation.Landscape), (unanswered.PaperSize, unanswered.Orientation));
         var empty = PortalPrinter.LayoutOf(new Dictionary<string, VariantValue>(), new Dictionary<string, VariantValue>(), new SystemPrintOptions());
         Assert.Equal((PdfPaperSize.A4, PdfOrientation.Portrait, (PdfMargins?)null, 1.0), (empty.PaperSize, empty.Orientation, empty.Margins, empty.Scale));
+    }
+
+    [Fact]
+    public async Task A_portal_print_presets_the_dialog_takes_its_paper_and_prints_the_pdf_with_the_token()
+    {
+        await using var harness = Start();
+        // The person turned the dialog to Letter landscape and asked for two copies.
+        await using var bus = new FakePortalBus(0, new()
+        {
+            ["token"] = ("u", 7u),
+            ["settings"] = ("a{sv}", new Dictionary<string, (string, object)>
+            {
+                ["orientation"] = ("s", "landscape"), ["paper-format"] = ("s", "na_letter"), ["n-copies"] = ("s", "2"),
+            }),
+            ["page-setup"] = ("a{sv}", new Dictionary<string, (string, object)>
+            {
+                ["Name"] = ("s", "na_letter"), ["Width"] = ("d", 215.9), ["Height"] = ("d", 279.4), ["Orientation"] = ("s", "landscape"),
+            }),
+        });
+        var preview = new SystemPrintOptions
+        {
+            Title = "Drafts", Margins = new PdfMargins(10, 10, 10, 10), Scale = 0.5, PageRanges = "2-3", HeadersAndFooters = true,
+        };
+
+        var printing = Task.Run(() => PortalPrinter.PrintAsync(harness.Core, preview, bus.Address));
+        harness.Pump(() => harness.Engine.Sent.OfType<PrintToPdf>().Any() || printing.IsCompleted);
+        var request = harness.Engine.Sent.OfType<PrintToPdf>().Single();
+        harness.Deliver(new PrintData(Page, request.RequestId, "%PDF-"u8.ToArray()));
+        harness.Deliver(new PrintFinished(Page, request.RequestId, 3, null));
+        harness.Pump(() => printing.IsCompleted);
+
+        Assert.Equal(SystemPrintResult.Printed, await printing);
+        // PreparePrint as the portal read it: the preview's paper, orientation, pages (from 0) and margins.
+        var prepare = bus.PreparePrint!;
+        Assert.Equal("Drafts", prepare[1]);
+        var settings = (Dictionary<string, object>)prepare[2];
+        Assert.Equal(["portrait", "iso_a4", "ranges", "1-2"],
+            new[] { settings["orientation"], settings["paper-format"], settings["print-pages"], settings["page-ranges"] }.Cast<string>());
+        var setup = (Dictionary<string, object>)prepare[3];
+        Assert.Equal("iso_a4", setup["Name"]);
+        Assert.Equal([210.0, 297.0, 10.0, 10.0], new[] { setup["Width"], setup["Height"], setup["MarginTop"], setup["MarginLeft"] }.Cast<double>());
+        // The PDF: the dialog's paper and orientation, the preview's margins, scale and headers and footers, every page.
+        Assert.Equal((816f, 1056f), (MathF.Round(request.PaperWidth), MathF.Round(request.PaperHeight)));
+        Assert.True(request.Landscape);
+        Assert.Equal((0.5f, string.Empty, true), (request.Scale, request.PageRanges, request.HeadersAndFooters));
+        Assert.Equal(37.8f, request.MarginTop!.Value, 0.1f);
+        // Print with the dialog's token: the print system applies its pages and copies.
+        var print = bus.Print!;
+        Assert.Equal("Drafts", print[1]);
+        Assert.Equal(7u, ((Dictionary<string, object>)print[^1])["token"]);
+    }
+
+    [Fact]
+    public async Task A_portal_dialog_closed_without_printing_prints_nothing()
+    {
+        await using var harness = Start();
+        await using var bus = new FakePortalBus(1, []);
+
+        var result = await Task.Run(() => PortalPrinter.PrintAsync(harness.Core, new SystemPrintOptions(), bus.Address));
+
+        Assert.Equal(SystemPrintResult.Cancelled, result);
+        Assert.NotNull(bus.PreparePrint);
+        Assert.Null(bus.Print);
+        Assert.Empty(harness.Engine.Sent.OfType<PrintToPdf>());
     }
 
     [Fact]

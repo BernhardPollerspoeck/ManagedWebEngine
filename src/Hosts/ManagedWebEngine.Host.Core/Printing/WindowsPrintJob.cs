@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 
 namespace ManagedWebEngine.Host.Printing;
 
@@ -22,28 +23,102 @@ internal sealed record WindowsPrintChoice(int PhysicalWidth, int PhysicalHeight,
     IReadOnlyList<(int From, int To)> PageRanges, int Copies, bool Collate, int DeviceCopies = 0, bool Duplex = false, bool Monochrome = false);
 
 /// <summary>
-/// The paper the Windows dialog opens with (#1484), as DEVMODE fields: dmFields, dmOrientation (DMORIENT_*), dmPaperSize
-/// (DMPAPER_A4, DMPAPER_LETTER, or 0 for another size) and for another size dmPaperLength and dmPaperWidth in 0.1 mm.
+/// The DEVMODE of the Windows print dialog (#1484): the printer's DEVMODE gets the preview's paper and orientation before the
+/// dialog opens; after it, its copies, duplex and colour are read, and copies the app hands to the driver are written into it.
+/// Only the fixed part of the structure is touched (a driver's extra bytes follow it).
 /// </summary>
-internal readonly record struct WindowsPaperPreset(uint Fields, short Orientation, short PaperSize, short PaperLength, short PaperWidth)
+internal static class WindowsDevMode
 {
     public const uint DM_ORIENTATION = 0x1;
     public const uint DM_PAPERSIZE = 0x2;
     public const uint DM_PAPERLENGTH = 0x4;
     public const uint DM_PAPERWIDTH = 0x8;
+    public const uint DM_COPIES = 0x100;
+    public const uint DM_COLOR = 0x800;
+    public const uint DM_DUPLEX = 0x1000;
+    public const uint DM_COLLATE = 0x8000;
+    public const short DMORIENT_PORTRAIT = 1;
+    public const short DMORIENT_LANDSCAPE = 2;
+    public const short DMPAPER_LETTER = 1;
+    public const short DMPAPER_A4 = 9;
+    public const short DMCOLOR_MONOCHROME = 1;
+    public const short DMDUP_VERTICAL = 2;
+    public const short DMDUP_HORIZONTAL = 3;
+    public const short DMCOLLATE_TRUE = 1;
 
-    public static WindowsPaperPreset Of(PdfPaperSize paper, PdfOrientation orientation)
+    /// <summary>
+    /// Sets the paper and orientation: dmPaperSize A4 or Letter, else 0 with dmPaperLength and dmPaperWidth of the portrait
+    /// paper in 0.1 mm (the orientation turns it).
+    /// </summary>
+    public static void Preset(ref DEVMODEW devMode, PdfPaperSize paper, PdfOrientation orientation)
     {
-        var dmOrientation = (short)(orientation == PdfOrientation.Landscape ? 2 : 1);
+        devMode.dmOrientation = orientation == PdfOrientation.Landscape ? DMORIENT_LANDSCAPE : DMORIENT_PORTRAIT;
         if (paper == PdfPaperSize.A4 || paper == PdfPaperSize.Letter)
         {
-            return new WindowsPaperPreset(DM_ORIENTATION | DM_PAPERSIZE, dmOrientation, (short)(paper == PdfPaperSize.A4 ? 9 : 1), 0, 0);
+            devMode.dmFields = (devMode.dmFields & ~(DM_PAPERLENGTH | DM_PAPERWIDTH)) | DM_ORIENTATION | DM_PAPERSIZE;
+            devMode.dmPaperSize = paper == PdfPaperSize.A4 ? DMPAPER_A4 : DMPAPER_LETTER;
+            return;
         }
 
-        // PdfPaperSize is portrait; the DEVMODE's length and width are the portrait paper's too, the orientation turns it.
-        return new WindowsPaperPreset(DM_ORIENTATION | DM_PAPERSIZE | DM_PAPERLENGTH | DM_PAPERWIDTH, dmOrientation, 0,
-            (short)Math.Round(paper.HeightMm * 10), (short)Math.Round(paper.WidthMm * 10));
+        devMode.dmFields |= DM_ORIENTATION | DM_PAPERSIZE | DM_PAPERLENGTH | DM_PAPERWIDTH;
+        devMode.dmPaperSize = 0;
+        devMode.dmPaperLength = (short)Math.Round(paper.HeightMm * 10);
+        devMode.dmPaperWidth = (short)Math.Round(paper.WidthMm * 10);
     }
+
+    /// <summary>The copies the driver makes (0 without DM_COPIES), duplex and black and white, where dmFields carries them.</summary>
+    public static (int Copies, bool Duplex, bool Monochrome) Read(in DEVMODEW devMode) =>
+        ((devMode.dmFields & DM_COPIES) != 0 ? devMode.dmCopies : 0,
+            (devMode.dmFields & DM_DUPLEX) != 0 && devMode.dmDuplex is DMDUP_VERTICAL or DMDUP_HORIZONTAL,
+            (devMode.dmFields & DM_COLOR) != 0 && devMode.dmColor == DMCOLOR_MONOCHROME);
+
+    /// <summary>Hands the copies to the driver: dmCopies and dmCollate.</summary>
+    public static void WriteCopies(ref DEVMODEW devMode, int copies, bool collate)
+    {
+        devMode.dmFields |= DM_COPIES | DM_COLLATE;
+        devMode.dmCopies = (short)copies;
+        devMode.dmCollate = collate ? DMCOLLATE_TRUE : (short)0;
+    }
+}
+
+/// <summary>DEVMODEW (wingdi.h) of a printer, 220 bytes; the display union's fields are not used.</summary>
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+internal unsafe struct DEVMODEW
+{
+    public fixed char dmDeviceName[32];
+    public ushort dmSpecVersion;
+    public ushort dmDriverVersion;
+    public ushort dmSize;
+    public ushort dmDriverExtra;
+    public uint dmFields;
+    public short dmOrientation;
+    public short dmPaperSize;
+    public short dmPaperLength;
+    public short dmPaperWidth;
+    public short dmScale;
+    public short dmCopies;
+    public short dmDefaultSource;
+    public short dmPrintQuality;
+    public short dmColor;
+    public short dmDuplex;
+    public short dmYResolution;
+    public short dmTTOption;
+    public short dmCollate;
+    public fixed char dmFormName[32];
+    public ushort dmLogPixels;
+    public uint dmBitsPerPel;
+    public uint dmPelsWidth;
+    public uint dmPelsHeight;
+    public uint dmNup;
+    public uint dmDisplayFrequency;
+    public uint dmICMMethod;
+    public uint dmICMIntent;
+    public uint dmMediaType;
+    public uint dmDitherType;
+    public uint dmReserved1;
+    public uint dmReserved2;
+    public uint dmPanningWidth;
+    public uint dmPanningHeight;
 }
 
 /// <summary>
