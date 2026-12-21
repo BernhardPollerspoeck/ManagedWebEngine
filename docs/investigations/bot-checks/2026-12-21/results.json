@@ -1,0 +1,111 @@
+{
+  "date": "2026-12-21",
+  "width": 1280,
+  "height": 800,
+  "siteTimeoutSeconds": 30,
+  "settleSeconds": 8,
+  "firefoxMask": false,
+  "durationSeconds": 23.3,
+  "chromium": {
+    "version": "156.0.8078.4",
+    "notAvailable": null
+  },
+  "sites": [
+    {
+      "name": "cloudflare-challenge",
+      "url": "https://www.scrapingcourse.com/cloudflare-challenge",
+      "notReachable": false,
+      "similarity": 0.94825,
+      "managedWebEngine": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 3.683,
+        "httpStatus": 403,
+        "consoleErrors": [],
+        "scriptErrors": [
+          "Uncaught TypeError: Cannot convert a BigInt value to a number"
+        ],
+        "failedRequests": [
+          {
+            "url": "https://www.scrapingcourse.com/cloudflare-challenge",
+            "reason": "HTTP 403"
+          }
+        ],
+        "failedFonts": [],
+        "screenshot": "cloudflare-challenge/engine.png",
+        "fullPageScreenshot": "cloudflare-challenge/engine-full.png",
+        "evidence": {
+          "finalUrl": "https://www.scrapingcourse.com/cloudflare-challenge",
+          "title": "Just a moment...",
+          "text": "\u003Cdiv class=\u0022h2\u0022\u003E\u003Cspan id=\u0022challenge-error-text\u0022\u003EEnable JavaScript and cookies to continue\u003C/span\u003E\u003C/div\u003E",
+          "iframes": 0,
+          "documents": 1,
+          "scriptMs": 1219,
+          "taskMs": 3186.3,
+          "longTasks": 3,
+          "longTaskMs": 3129,
+          "longestTasks": [
+            "1870.0 ms Other https://www.scrapingcourse.com/cloudflare-challenge",
+            "1202.0 ms Script https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d4a8075bd5e50b",
+            "57.0 ms Other"
+          ]
+        },
+        "errorCount": 1,
+        "networkRequests": null,
+        "cacheHits": null
+      },
+      "managedWebEngineFirefoxMask": null,
+      "chromium": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 0.8097253,
+        "httpStatus": 403,
+        "consoleErrors": [
+          "Failed to load resource: the server responded with a status of 403 ()",
+          "%c%d font-size:0;color:transparent NaN",
+          "%c%d font-size:0;color:transparent NaN",
+          "%c%o font-size:0;color:transparent {}",
+          "%c%o font-size:0;color:transparent {}"
+        ],
+        "scriptErrors": [],
+        "failedRequests": [
+          {
+            "url": "https://www.scrapingcourse.com/cloudflare-challenge",
+            "reason": "HTTP 403"
+          },
+          {
+            "url": "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/pat/a6d4a8568807d9e9/1797832733975/35b799d817eaad3d1331b06c77a475ca6e5c11aa176ad7e0595b97c402ed29db/CjiL7_yiHq6h0ogcRCBVwnRmPjeSzfg_qOOlDgxLsB6fu31P8ymjzZbMhWbB9KN7oLHN-Gms46d_tGcsv5gdn3nJZFPswruljr6JKNZkYalc9UQ0p3SjkvE-ktheekI_ExzGUB8SHRhXLWq9bC07TDy0-a8GEh8z8aApaZUUlQI1ick9bTEpDcxZBqIjqTGAqWxQpeSkJSdyFsrqxXJzCt-SPm2eyK2z2w6n286b7oelpCS3LOMSZKqrxdV92LNbe6uQ4T1HJCaLK-JSXZoWRjmdixP1_6yGpKTTjudVLddbT_Wlem8_LpnpWTsz42Mn4pxheeDeblVBdb0FXBPFcf05GirTdg62I0L0FPl9G6xYI7TIrig2sSOM8GfMjXW62ZrhjPjPTNOgfXeFynfw3S_9o_zb4zMC8AGvUvr71uOAJWyqqfRAQfC1UTRMGULCxmGN_YUHHtgaZkoawq49DXXuMX37NGgiacjhCk24SYU1xUkoQg0mGBp6vMgCAfMx3I9krjSm3dkC6pkLAcCqJeHRF1qNTUfXpHkWE8-o1UST4cB5sZRx7LvLjZJkfg4CED39W_fA3fHe9IJWDTfbUvKdtw1ej10O0BlYVwgRBXVnE1FejyRNZZM4hrwAaca2zng16dazohY5n3U65w",
+            "reason": "HTTP 401"
+          },
+          {
+            "url": "https://brunhild.challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/i/a6d4a8568807d9e9/CrXJ_vx8deRHclAKox9HJ7Sa3QNWgZ_azyi-0DnL_RztmEbkcd8WAKURbKlhVAcmFTEvwYbFnxW2W2gnBFuYxzAIk9JZKkmKh29VHD7mNn875NRxwvwPaAl0OYGdmlnu2g",
+            "reason": "net::ERR_NAME_NOT_RESOLVED"
+          }
+        ],
+        "failedFonts": [],
+        "screenshot": "cloudflare-challenge/chromium.png",
+        "fullPageScreenshot": "cloudflare-challenge/chromium-full.png",
+        "evidence": {
+          "finalUrl": "https://www.scrapingcourse.com/cloudflare-challenge",
+          "title": "Just a moment...",
+          "text": "www.scrapingcourse.com Performing security verification This website uses a security service to protect against malicious bots. This page is displayed while the website verifies you are not a bot. Ray ID: a6d4a8518d119965 Performance and Security by Cloudflare Privacy",
+          "iframes": 0,
+          "documents": 3,
+          "scriptMs": 737.0799999999999,
+          "taskMs": 855.367,
+          "longTasks": 4,
+          "longTaskMs": 543,
+          "longestTasks": [
+            "165.0 ms",
+            "146.0 ms",
+            "126.0 ms",
+            "106.0 ms"
+          ]
+        },
+        "errorCount": 5,
+        "networkRequests": null,
+        "cacheHits": null
+      }
+    }
+  ]
+}

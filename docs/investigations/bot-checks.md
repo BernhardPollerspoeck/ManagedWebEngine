@@ -3,7 +3,8 @@
 Which bot checks and sign-in pages of everyday use pass in ManagedWebEngine, and if not, why. No fix in these tickets; each
 run ends with its prioritised follow-ups.
 
-The newest run is the re-run of 2026-12-17 (#1405) directly below; the first run of 2026-12-16 (#1389) follows it as "before".
+The newest run is the Cloudflare challenge after the `nonce` IDL attribute (#1447, 2026-12-21) directly below, then the
+re-run of 2026-12-17 (#1405); the first run of 2026-12-16 (#1389) follows them as "before".
 
 **Why Chromium appears in this report.** Chromium is not part of ManagedWebEngine, and the engine does not use it. It is only
 the yardstick of the measurement: the real-site tool (`tests/ManagedWebEngine.RealSites`) loads every page a second time in
@@ -13,6 +14,29 @@ environment is the reason (for example a headless browser in a data centre); if 
 the reason is in the engine, and the side-by-side screenshots and errors show where. The "Chromium" columns are therefore the
 expected result, not a second product under test. Chromium is used only by this test tool, which runs locally and in the
 nightly workflow; it is in no package and no host of the engine.
+
+## Cloudflare managed challenge after the `nonce` IDL attribute (#1447), 2026-12-21
+
+Follow-up 1 of the re-run of 2026-12-17 below. The engine now has the element's cryptographic nonce (HTML
+`[[CryptographicNonce]]`): the `nonce` content attribute sets it, `HTMLElement.nonce` and `SVGElement.nonce` read and write
+it, a clone keeps it, nonce hiding empties the content attribute under a header policy, and every CSP check of Core (inline
+and external scripts, after redirects, inline and `<link>` style sheets, styles in shadow trees, module imports, which inherit
+the importing script's nonce) reads it instead of the content attribute.
+
+- Command: `dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- <list> <out> --settle-seconds 8` with a list
+  holding only the `cloudflare-challenge` line of `tests/bot-checks.txt` (Chromium 156.0.8078.4 headless). Screens and
+  `results.json` in [bot-checks/2026-12-21/](bot-checks/2026-12-21/).
+- **Past the CSP refusal.** No "Refused to load the script" any more: the orchestration script
+  `/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=…` loads and runs (a 1202 ms script task in the long tasks).
+- **What happens next.** The script stops with `Uncaught TypeError: Cannot convert a BigInt value to a number`, the same
+  script engine error as the Turnstile widget (re-run of 2026-12-17). The page stays blank (title "Just a moment...", no
+  iframe, no request to `challenges.cloudflare.com`); Chromium shows "Performing security verification" and goes on to
+  `challenges.cloudflare.com`. So Cloudflare has not decided anything about the engine yet: TLS and fingerprint still cannot be
+  judged. Next cause: **script error** (BigInt to Number in the script engine), shared with Turnstile.
+
+| ManagedWebEngine | Chromium |
+|---|---|
+| ![cloudflare-challenge in ManagedWebEngine](bot-checks/2026-12-21/cloudflare-challenge/engine.png) | ![cloudflare-challenge in Chromium](bot-checks/2026-12-21/cloudflare-challenge/chromium.png) |
 
 ## Re-run of 2026-12-17 after `<noscript>` and iframes in shadow trees (#1405)
 
