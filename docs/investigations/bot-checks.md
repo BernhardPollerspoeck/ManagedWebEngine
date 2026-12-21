@@ -36,8 +36,40 @@ let x = 6n; x &= 3n;   // spec: 2n; Jint 4.6.2: TypeError: Cannot convert a BigI
 
 `&=`, `|=`, `^=`, `<<=` and `>>=` throw on BigInts in Jint 4.6.2 (variables, properties and elements alike); the plain
 operators (`6n & 3n`) work. Checked against the published Jint packages: 4.6.3, 4.6.4, 4.7.1, 4.9.0 and 4.9.3 still throw, 4.10.0,
-4.11.0, 4.12.0, 4.15.0 and 4.18.2 give the spec's results. Our bindings cannot work around it (the operator never reaches them);
-the fix needs a Jint upgrade or patch, which waits for the decision of the ticket's open point.
+4.11.0, 4.12.0, 4.15.0 and 4.18.2 give the spec's results. Our bindings cannot work around it (the operator never reaches them).
+
+**Fix: Jint 4.11.0.** The CEO chose the smallest upgrade with the fix, 4.10.0. 4.10.0 and 4.10.1 have a regression of their own:
+an arrow function made in a setter that is defined inside a `for (const name of …)` loop sees the last iteration's `name`, so
+the `on…` handler properties of WebSocket and XMLHttpRequest called the wrong handler (`onclose` for `open`; nine Core tests
+failed). 4.11.0 fixes both and is the engine's Jint now. The reduced case is the Core test
+`ScriptExecutionTests.Compound_bitwise_and_shift_assignments_work_on_BigInts` (red on 4.6.2, green on 4.11.0); no upstream issue
+is needed, as Jint has fixed it.
+
+The Jint 4.6.2 workarounds on 4.11.0 (checked with their smallest examples): the async resume bug and the self-delegating
+`yield*` of #1258 (`AsyncResumeRewriter`) no longer occur, so that rewrite can go in a ticket of its own; `bind` of a bound
+function (`BoundFunctionBind`) still throws "Bind must be called on a function" and stays.
+
+### Re-run after Jint 4.11.0 (2026-12-21)
+
+`cloudflare-turnstile` and `cloudflare-challenge` of `tests/bot-checks.txt`, same command and settings as on 2026-12-17
+(`--firefox-mask --settle-seconds 8`, Chromium for comparison). First screens and `results.json` in
+[bot-checks/2026-12-21/](bot-checks/2026-12-21/).
+
+| Site | ManagedWebEngine | Firefox mask | Chromium |
+|---|---|---|---|
+| Cloudflare Turnstile | [loaded](bot-checks/2026-12-21/cloudflare-turnstile/engine.png), 0 errors; no widget box | [loaded](bot-checks/2026-12-21/cloudflare-turnstile/engine-firefox.png), 0 errors; no widget box | [loaded](bot-checks/2026-12-21/cloudflare-turnstile/chromium.png), "Success!" |
+| Cloudflare challenge | [HTTP 403, blank](bot-checks/2026-12-21/cloudflare-challenge/engine.png), 2 console errors (CSP nonce) | [same](bot-checks/2026-12-21/cloudflare-challenge/engine-firefox.png) | [HTTP 403](bot-checks/2026-12-21/cloudflare-challenge/chromium.png) |
+
+Console of the engine (both identities): Turnstile none (before: the uncaught BigInt `TypeError`); the challenge twice
+"Refused to load the script '…/orchestrate/chl_page/v1?ray=…' because it violates the following Content Security Policy
+directive: "script-src 'nonce-…' 'unsafe-eval' https://challenges.cloudflare.com"", unchanged.
+
+What comes next:
+- **Turnstile**: the challenge frame's script now runs to its end without an error (about 2.1 s of script, the longest task
+  3.2–3.8 s), but the widget's box is still not drawn and nothing says "Success!". The next layer has no console message; a
+  diagnostic of the widget frame (its box, `postMessage` between the frame and `api.js`, which APIs the challenge script
+  reads) is the follow-up.
+- **Cloudflare challenge**: unchanged; blocked by the missing `nonce` IDL attribute (follow-up 1 above).
 
 ## Re-run of 2026-12-17 after `<noscript>` and iframes in shadow trees (#1405)
 
