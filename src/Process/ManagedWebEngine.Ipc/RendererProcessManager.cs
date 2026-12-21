@@ -144,6 +144,8 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                     UpdateFrameMasks(page);
                     break;
                 case Navigate navigate:
+                    // A navigation that ends as a download keeps the shown document: then the HTML comes back (#1458).
+                    page.Shown = (page.Url, page.Html);
                     page.Url = navigate.Url;
                     page.Html = null;
                     break;
@@ -425,8 +427,10 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
 
                 switch (message)
                 {
-                    case InlineResourceRequested inline when !inline.Url.StartsWith("cid:", StringComparison.OrdinalIgnoreCase):
-                        // A renderer is not trusted (#1458): only cid: URLs reach the host's resolver; anything else has no part.
+                    case InlineResourceRequested inline when !inline.Url.StartsWith("cid:", StringComparison.OrdinalIgnoreCase)
+                        || (page.Owner is null && page.Html is null):
+                        // A renderer is not trusted (#1458): only cid: URLs of a page that shows the host's HTML reach the host's
+                        // resolver; anything else has no part.
                         renderer.Outgoing.Writer.TryWrite(new InlineResourceAnswered(page.Create.Page, inline.RequestId, null, null));
                         continue;
                     case RemoteFrameChanged changed:
@@ -458,6 +462,9 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                         page.HostFrameId = frame.FrameId;
                         _toHost.Writer.TryWrite(frame with { Buffer = frame.Buffer with { BufferIndex = index } });
                         continue;
+                    case NavigationFailed { Error: NavigationError.Download }:
+                        (page.Url, page.Html) = page.Shown;
+                        break;
                     case NavigationCommitted committed:
                         page.Url = committed.Url;
                         // A document of another URL replaced the host's HTML (#1458).
@@ -947,6 +954,9 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
 
         /// <summary>The host's HTML the page shows (#1458), loaded again after a crash; null for a URL's document.</summary>
         public LoadHtml? Html { get; set; }
+
+        /// <summary>The URL and HTML before the host's last Navigate, back in place when that navigation was a download (#1458).</summary>
+        public (string? Url, LoadHtml? Html) Shown { get; set; }
 
         /// <summary>
         /// For a frame page: the URL the manager itself last sent it to (not what its renderer says), whose site the login

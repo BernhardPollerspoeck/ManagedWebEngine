@@ -48,7 +48,9 @@ internal sealed partial class BrowsingContext : IDisposable
     private string? _currentUrl;
 
     // The URL and request of the shown document while a navigation runs: a download keeps them (#1272), so a reload reloads it.
-    private (string? Url, DocumentRequest? Request) _shown;
+    // What the shown document came from, for a navigation that ends as a download and keeps it: its URL and request, or the
+    // host's HTML and the document parsed from it (#1458).
+    private (string? Url, DocumentRequest? Request, (string Html, Url Base)? Html, Document? HtmlDocument) _shown;
     private bool _scriptsReady;
     private ScriptRunner? _scripts;
 
@@ -687,7 +689,7 @@ internal sealed partial class BrowsingContext : IDisposable
     public void Navigate(NavigationId navigation, string url, bool revalidate, DocumentRequest? request = null, bool skipUrlCheck = false)
     {
         Stop();
-        _shown = (_currentUrl, CurrentRequest);
+        _shown = (_currentUrl, CurrentRequest, CurrentHtml, _htmlDocument);
         CurrentRequest = request;
         _loader.Revalidate = revalidate;
         // Every request of this navigation (document, style sheets, images) goes through the page's proxy of now.
@@ -709,7 +711,7 @@ internal sealed partial class BrowsingContext : IDisposable
     public void LoadHtml(NavigationId navigation, string html, Url baseUrl)
     {
         Stop();
-        _shown = (_currentUrl, CurrentRequest);
+        _shown = (_currentUrl, CurrentRequest, CurrentHtml, _htmlDocument);
         CurrentRequest = null;
         _loader.Revalidate = false;
         _loader.Proxy = _page.Proxy;
@@ -1158,7 +1160,7 @@ internal sealed partial class BrowsingContext : IDisposable
             if (DownloadFileName.IsAttachment(resource.Headers.Get("Content-Disposition")) || IsDownloadType(resource.MimeType))
             {
                 StartDownload(resource, null);
-                (_currentUrl, CurrentRequest) = _shown;
+                (_currentUrl, CurrentRequest, CurrentHtml, _htmlDocument) = _shown;
                 LoadsDone |= !IsTop;
                 Parent?.CheckFramesLoaded();
                 if (IsTop)

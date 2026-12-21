@@ -104,9 +104,33 @@ public sealed class LoadHtmlTests
         Assert.DoesNotContain(session.Seen, m => m is InlineResourceRequested);
     }
 
+    [Fact]
+    public async Task A_frame_of_the_hosts_html_gets_no_part_and_a_download_from_it_keeps_the_html()
+    {
+        var site = new Site();
+        await using var session = await Session.StartAsync(site);
+        await session.SendAsync(new LoadHtml(Page, new NavigationId(1), "<iframe srcdoc=\"<img src='cid:frame@mail'>\"></iframe>"
+            + "<script>console.log('doc|'+location.href);</script>", "https://mail.test/"));
+        await session.ReadUntilAsync<LoadStateChanged>(m => m.State == LoadState.Complete);
+
+        // A link to an attachment: a download, the HTML stays shown; a reload shows it again, and its parts are still asked for.
+        await session.SendAsync(new Navigate(Page, new NavigationId(2), "https://mail.test/attachment.pdf"));
+        await session.ReadUntilAsync<NavigationFailed>(m => m.Error == NavigationError.Download);
+        await session.SendAsync(new EvaluateScript(Page, 1, "document.body.appendChild(document.createElement('img')).src='cid:late@mail'", true, false, null));
+        var late = await session.ReadUntilAsync<InlineResourceRequested>();
+        await session.SendAsync(new InlineResourceAnswered(Page, late.RequestId, null, null));
+        await session.SendAsync(new Reload(Page, new NavigationId(3)));
+        await session.ReadUntilAsync<LoadStateChanged>(m => m.Navigation == new NavigationId(3) && m.State == LoadState.Complete);
+        await session.SyncAsync();
+
+        Assert.Equal("cid:late@mail", late.Url);
+        Assert.Equal(2, session.Console.Count(line => line == "doc|about:blank"));
+        Assert.Single(session.Seen, m => m is InlineResourceRequested);
+    }
+
     /// <summary>
-    /// The network: answers a .html path with a page that names cid: parts in an img and a CSS background, every other path
-    /// with the "WxH" image "7x7", and records it.
+    /// The network: answers a .html path with a page that names cid: parts in an img and a CSS background, a .pdf path with an
+    /// attachment (a download), every other path with the "WxH" image "7x7", and records it.
     /// </summary>
     private sealed class Site : IHttpTransport
     {
@@ -116,8 +140,14 @@ public sealed class LoadHtmlTests
         {
             Requested.Enqueue(request.Url.Path);
             var html = request.Url.Path.EndsWith(".html", StringComparison.Ordinal);
+            var pdf = request.Url.Path.EndsWith(".pdf", StringComparison.Ordinal);
             var headers = new HeaderList();
-            headers.Add("Content-Type", html ? "text/html; charset=utf-8" : "image/png");
+            headers.Add("Content-Type", html ? "text/html; charset=utf-8" : pdf ? "application/pdf" : "image/png");
+            if (pdf)
+            {
+                headers.Add("Content-Disposition", "attachment; filename=attachment.pdf");
+            }
+
             return Task.FromResult(new HttpResponse
             {
                 Url = request.Url,
