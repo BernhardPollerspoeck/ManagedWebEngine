@@ -4,7 +4,7 @@
 # On a ticket branch (HUAIBRIDGE_TEST_SCOPE=ticket with HUAIBRIDGE_CHANGED_FILES, optionally HUAIBRIDGE_TEST_NARROW=1) it
 # runs only the part of the suite the changed paths reach (tests/test-scope.sh) and names the test classes that ran in
 # <results>/partial-run.txt.
-# Usage: tests/run-autotest.sh [--test262] [--wpt-all] [--wpt-testharness-all] [--speedometer] [--real-sites] [results-folder]
+# Usage: tests/run-autotest.sh [--test262] [--wpt-all] [--wpt-testharness-all] [--speedometer] [--real-sites] [--gate] [results-folder]
 #        (default results folder: artifacts/autotest)
 #   --test262              also runs the test262 suite against the script engine (long; the nightly workflow uses it), against
 #                          the own engine Script.IL (test262 (own engine), #1391) and its test/intl402 (test262 intl402 (own
@@ -21,6 +21,12 @@
 #   --speedometer          also runs Speedometer 3 in the engine and in Playwright's Chromium (long; nightly).
 #   --real-sites           also renders the sites of tests/real-sites.txt in the engine and in Playwright's Chromium, side
 #                          by side (needs network; nightly).
+#   --gate                 passes --gate to every conformance runner (#1499): each compares its run per test with the
+#                          list of the tests that passed in its baseline (<baseline>-passed.txt), writes regressions.txt
+#                          into its results folder and the gate into its report section, and exits with 3 on a test
+#                          that passed in the baseline and now fails or is skipped or left out; the run then exits with
+#                          3 too. Meant for the nightly run with --test262 and --wpt-all (a partial WPT run has no
+#                          baseline to compare with, so its gate fails). Without it nothing changes.
 # Exit code 0 means every test passed; any failing test, a failed build or a rendered reference page that differs from
 # its committed reference image makes it non-zero.
 set -uo pipefail
@@ -31,6 +37,7 @@ wpt_all=0
 testharness_all=0
 run_speedometer=0
 run_real_sites=0
+gate_args=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --test262) run_test262=1; shift ;;
@@ -38,6 +45,7 @@ while [ $# -gt 0 ]; do
     --wpt-testharness-all) testharness_all=1; wpt_all=1; shift ;;
     --speedometer) run_speedometer=1; shift ;;
     --real-sites) run_real_sites=1; shift ;;
+    --gate) gate_args=(--gate); shift ;;
     *) break ;;
   esac
 done
@@ -207,7 +215,7 @@ phase_end
 html5lib_status=skipped
 if [ "$run_html5lib" -eq 1 ]; then
   phase_begin "html5lib tree-construction"
-  dotnet run --project tests/ManagedWebEngine.Conformance.Html5Lib -c Release --no-build -- \
+  dotnet run --project tests/ManagedWebEngine.Conformance.Html5Lib -c Release --no-build -- "${gate_args[@]}" \
     tests/data/html5lib-tests/tree-construction "$results/html5lib" tests/ManagedWebEngine.Conformance.Html5Lib/baseline.txt \
     2>&1 | tee "$results/html5lib.log"
   html5lib_status=${PIPESTATUS[0]}
@@ -237,7 +245,7 @@ if [ "$run_wpt" -eq 1 ]; then
   phase_begin "WPT reftests"
   wpt_started=$(date +%s)
   dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release --no-build -- \
-    "${wpt_budget_args[@]}" tests/data/wpt "$results/wpt" "${reftest_args[@]}" \
+    "${wpt_budget_args[@]}" "${gate_args[@]}" tests/data/wpt "$results/wpt" "${reftest_args[@]}" \
     2>&1 | tee "$results/wpt.log"
   wpt_status=${PIPESTATUS[0]}
   phase_end
@@ -267,7 +275,7 @@ testharness_status=skipped
 if [ "$run_wpt" -eq 1 ]; then
   phase_begin "WPT testharness.js pages"
   dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release --no-build -- \
-    "${wpt_budget_args[@]}" --testharness tests/data/wpt "$results/wpt-testharness" "${testharness_args[@]}" \
+    "${wpt_budget_args[@]}" "${gate_args[@]}" --testharness tests/data/wpt "$results/wpt-testharness" "${testharness_args[@]}" \
     2>&1 | tee "$results/wpt-testharness.log"
   testharness_status=${PIPESTATUS[0]}
   phase_end
@@ -276,7 +284,7 @@ fi
 # The WebAssembly spec tests (every .wast file of tests/data/wasm-spec) against IWasmEngine (the own compiler), in every
 # run, partial runs included (a few seconds): numbers into report.md, never the exit code.
 phase_begin "WebAssembly spec tests"
-dotnet run --project tests/ManagedWebEngine.Conformance.WasmSpec -c Release --no-build -- \
+dotnet run --project tests/ManagedWebEngine.Conformance.WasmSpec -c Release --no-build -- "${gate_args[@]}" \
   tests/data/wasm-spec "$results/wasm-spec" tests/ManagedWebEngine.Conformance.WasmSpec/baseline.txt \
   2>&1 | tee "$results/wasm-spec.log"
 wasmspec_status=${PIPESTATUS[0]}
@@ -289,28 +297,28 @@ test262_il_status=0
 test262_intl402_status=0
 if [ "$run_test262" -eq 1 ]; then
   phase_begin "test262"
-  dotnet run --project tests/ManagedWebEngine.Conformance.Test262 -c Release --no-build -- \
+  dotnet run --project tests/ManagedWebEngine.Conformance.Test262 -c Release --no-build -- "${gate_args[@]}" \
     tests/data/test262 "$results/test262" tests/ManagedWebEngine.Conformance.Test262/baseline.txt \
     2>&1 | tee "$results/test262.log"
   test262_status=${PIPESTATUS[0]}
   phase_end
   # The parse-only mode of the own parser (#1390): every test file parsed with the goal its flags give.
   phase_begin "test262 syntax (own parser)"
-  dotnet run --project tests/ManagedWebEngine.Conformance.Test262 -c Release --no-build -- --parser \
+  dotnet run --project tests/ManagedWebEngine.Conformance.Test262 -c Release --no-build -- "${gate_args[@]}" --parser \
     tests/data/test262 "$results/test262-parser" tests/ManagedWebEngine.Conformance.Test262/baseline-parser.txt \
     2>&1 | tee "$results/test262-parser.log"
   test262_parser_status=${PIPESTATUS[0]}
   phase_end
   # The same suite against the own engine Script.IL (#1391), with its own skip list and baseline.
   phase_begin "test262 (own engine)"
-  dotnet run --project tests/ManagedWebEngine.Conformance.Test262 -c Release --no-build -- --engine il \
+  dotnet run --project tests/ManagedWebEngine.Conformance.Test262 -c Release --no-build -- "${gate_args[@]}" --engine il \
     tests/data/test262 "$results/test262-il" tests/ManagedWebEngine.Conformance.Test262/baseline-il.txt \
     2>&1 | tee "$results/test262-il.log"
   test262_il_status=${PIPESTATUS[0]}
   phase_end
   # test/intl402 against the own engine's Intl on .NET globalization (#1410), an extra row with its own baseline.
   phase_begin "test262 intl402 (own engine)"
-  dotnet run --project tests/ManagedWebEngine.Conformance.Test262 -c Release --no-build -- --engine il --intl402 \
+  dotnet run --project tests/ManagedWebEngine.Conformance.Test262 -c Release --no-build -- "${gate_args[@]}" --engine il --intl402 \
     tests/data/test262 "$results/test262-intl402" tests/ManagedWebEngine.Conformance.Test262/baseline-intl402.txt \
     2>&1 | tee "$results/test262-intl402.log"
   test262_intl402_status=${PIPESTATUS[0]}
@@ -350,7 +358,8 @@ acid2_status=skipped
 if [ "$run_acid2" -eq 1 ]; then
   phase_begin "Acid2"
   dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release --no-build -- \
-    --acid2 tests/data/acid/acid2 "$results/acid2" "$results/screenshots/acid" \
+    "${gate_args[@]}" --acid2 tests/data/acid/acid2 "$results/acid2" "$results/screenshots/acid" \
+    tests/ManagedWebEngine.Conformance.Wpt/baseline-acid2.txt \
     2>&1 | tee "$results/acid2.log"
   acid2_status=${PIPESTATUS[0]}
   phase_end
@@ -448,6 +457,17 @@ dotnet run --project tests/ManagedWebEngine.Conformance.History -c Release --no-
   2>&1 | tee "$results/conformance-history.log"
 history_status=${PIPESTATUS[0]}
 phase_end
+
+# --gate (#1499): a conformance runner that found a regression against its per-test baseline exits with 3, and so does
+# the run (its report section still goes into report.md).
+gate_status=0
+if [ ${#gate_args[@]} -gt 0 ]; then
+  for runner_status in "$html5lib_status" "$wpt_status" "$testharness_status" "$wasmspec_status" "$test262_status" \
+    "$test262_parser_status" "$test262_il_status" "$test262_intl402_status" "$acid2_status"; do
+    if [ "$runner_status" = 3 ]; then gate_status=3; fi
+  done
+  if [ "$status" -eq 0 ] && [ "$gate_status" -ne 0 ]; then status=$gate_status; fi
+fi
 run_seconds=$(($(date +%s) - run_started))
 
 # The time of every test from the TRX files: <results>/test-times.tsv (class, test, seconds, outcome), slowest first.
@@ -599,7 +619,7 @@ report="$results/report.md"
     echo "</details>"
     echo
   fi
-  if [ "$html5lib_status" = 0 ] && [ -f "$results/html5lib/report-section.md" ]; then
+  if { [ "$html5lib_status" = 0 ] || [ "$html5lib_status" = 3 ]; } && [ -f "$results/html5lib/report-section.md" ]; then
     cat "$results/html5lib/report-section.md"
   elif [ "$html5lib_status" = skipped ]; then
     echo "## html5lib"
@@ -611,7 +631,7 @@ report="$results/report.md"
     echo "The html5lib suite did not run (exit code $html5lib_status). See \`html5lib.log\`."
   fi
   echo
-  if [ "$wpt_status" = 0 ] && [ -f "$results/wpt/report-section.md" ]; then
+  if { [ "$wpt_status" = 0 ] || [ "$wpt_status" = 3 ]; } && [ -f "$results/wpt/report-section.md" ]; then
     cat "$results/wpt/report-section.md"
   elif [ "$wpt_status" = skipped ]; then
     echo "## WPT reftests"
@@ -623,7 +643,7 @@ report="$results/report.md"
     echo "The WPT reftests did not run (exit code $wpt_status). See \`wpt.log\`."
   fi
   echo
-  if [ "$testharness_status" = 0 ] && [ -f "$results/wpt-testharness/report-section.md" ]; then
+  if { [ "$testharness_status" = 0 ] || [ "$testharness_status" = 3 ]; } && [ -f "$results/wpt-testharness/report-section.md" ]; then
     cat "$results/wpt-testharness/report-section.md"
   elif [ "$testharness_status" = skipped ]; then
     echo "## WPT testharness"
@@ -645,7 +665,7 @@ report="$results/report.md"
     cat "$results/reports"/blazor-*.md
     echo
   fi
-  if [ "$wasmspec_status" -eq 0 ] && [ -f "$results/wasm-spec/report-section.md" ]; then
+  if { [ "$wasmspec_status" -eq 0 ] || [ "$wasmspec_status" -eq 3 ]; } && [ -f "$results/wasm-spec/report-section.md" ]; then
     cat "$results/wasm-spec/report-section.md"
   else
     echo "## WebAssembly spec tests"
@@ -654,7 +674,7 @@ report="$results/report.md"
   fi
   echo
   if [ "$run_test262" -eq 1 ]; then
-    if [ "$test262_status" -eq 0 ] && [ -f "$results/test262/report-section.md" ]; then
+    if { [ "$test262_status" -eq 0 ] || [ "$test262_status" -eq 3 ]; } && [ -f "$results/test262/report-section.md" ]; then
       cat "$results/test262/report-section.md"
     else
       echo "## test262"
@@ -662,7 +682,7 @@ report="$results/report.md"
       echo "The test262 suite did not run (exit code $test262_status). See \`test262.log\`."
     fi
     echo
-    if [ "$test262_parser_status" -eq 0 ] && [ -f "$results/test262-parser/report-section.md" ]; then
+    if { [ "$test262_parser_status" -eq 0 ] || [ "$test262_parser_status" -eq 3 ]; } && [ -f "$results/test262-parser/report-section.md" ]; then
       cat "$results/test262-parser/report-section.md"
     else
       echo "## test262 syntax (own parser)"
@@ -670,7 +690,7 @@ report="$results/report.md"
       echo "The parse-only run of the own parser did not run (exit code $test262_parser_status). See \`test262-parser.log\`."
     fi
     echo
-    if [ "$test262_il_status" -eq 0 ] && [ -f "$results/test262-il/report-section.md" ]; then
+    if { [ "$test262_il_status" -eq 0 ] || [ "$test262_il_status" -eq 3 ]; } && [ -f "$results/test262-il/report-section.md" ]; then
       cat "$results/test262-il/report-section.md"
     else
       echo "## test262 (own engine)"
@@ -678,7 +698,7 @@ report="$results/report.md"
       echo "The test262 run against the own engine did not run (exit code $test262_il_status). See \`test262-il.log\`."
     fi
     echo
-    if [ "$test262_intl402_status" -eq 0 ] && [ -f "$results/test262-intl402/report-section.md" ]; then
+    if { [ "$test262_intl402_status" -eq 0 ] || [ "$test262_intl402_status" -eq 3 ]; } && [ -f "$results/test262-intl402/report-section.md" ]; then
       cat "$results/test262-intl402/report-section.md"
     else
       echo "## test262 intl402 (own engine)"
@@ -707,7 +727,7 @@ report="$results/report.md"
     fi
     echo
   fi
-  if [ "$acid2_status" = 0 ] && [ -f "$results/acid2/report-section.md" ]; then
+  if { [ "$acid2_status" = 0 ] || [ "$acid2_status" = 3 ]; } && [ -f "$results/acid2/report-section.md" ]; then
     cat "$results/acid2/report-section.md"
   elif [ "$acid2_status" = skipped ]; then
     echo "## Acid2"

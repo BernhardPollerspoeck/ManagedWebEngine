@@ -1,10 +1,14 @@
 using System.Globalization;
 using System.Text;
+using ManagedWebEngine.Conformance.Gate;
 
 namespace ManagedWebEngine.Conformance.WasmSpec;
 
-/// <summary>The result of one suite file.</summary>
-internal sealed record FileResult(string File, string Feature, int Passed, int Total, int TextFormatOnly, string Note);
+/// <summary>The result of one suite file; <see cref="Assertions"/> each of its assertions, for the per-test baseline (#1499).</summary>
+internal sealed record FileResult(string File, string Feature, int Passed, int Total, int TextFormatOnly, string Note)
+{
+    public IReadOnlyList<AssertionResult> Assertions { get; init; } = [];
+}
 
 /// <summary>The runner's output: results.tsv, the table per feature and the report.md section.</summary>
 internal static class Report
@@ -15,7 +19,7 @@ internal static class Report
 
     /// <summary>The change against the baseline, as the other runners say it.</summary>
     public static string Change(int passed, int? baseline, string prefix) => prefix.Length > 0
-        ? $"only the files below {prefix}, no comparison with the baseline"
+        ? prefix == "the --only list" ? "only the files of the --only list, no comparison with the baseline" : $"only the files below {prefix}, no comparison with the baseline"
         : baseline switch
         {
             null => "no baseline",
@@ -26,6 +30,25 @@ internal static class Report
     /// <summary>"WebAssembly spec: N of M assertions passed (x %)".</summary>
     public static string Line(int passed, int total) =>
         string.Create(CultureInfo.InvariantCulture, $"WebAssembly spec: {passed} of {total} assertions passed ({Percent(passed, total)} %)");
+
+    /// <summary>
+    /// Each assertion's id (the file, a tab and the assertion's line) and its result for the gate (#1499): pass, or fail when
+    /// it failed (an assertion that ran more than once on one line, in a thread, passes only when it passed every time).
+    /// </summary>
+    public static Dictionary<string, string> PerAssertion(IEnumerable<FileResult> files)
+    {
+        var results = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var file in files)
+        {
+            foreach (var assertion in file.Assertions)
+            {
+                var id = TestId.Of(file.File, assertion.Line.ToString(CultureInfo.InvariantCulture));
+                results[id] = assertion.Passed && results.GetValueOrDefault(id, BaselineGate.Pass) == BaselineGate.Pass ? BaselineGate.Pass : "fail";
+            }
+        }
+
+        return results;
+    }
 
     public static string ResultsTsv(IEnumerable<FileResult> files)
     {

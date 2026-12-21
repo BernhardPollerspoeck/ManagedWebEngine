@@ -135,4 +135,15 @@ public sealed class TestharnessResultTests
             "<meta name=\"variant\" content=\"?1-1000\">\n<meta name=variant content='?1001-last'><title>x</title>"));
         Assert.Empty(Testharness.Variants("<meta charset=utf-8><title>x</title>"));
     }
+
+    [Fact]
+    public void Each_subtest_is_a_test_of_the_baseline_and_a_page_without_subtests_is_one()
+    {
+        var result = TestharnessResult.Parse(
+            """wpt-testharness-result {"status":0,"message":null,"tests":[{"name":"a\tb","status":0,"message":null},{"name":"c","status":1,"message":"x"}]}""");
+        var broken = TestharnessResult.Parse("""wpt-testharness-result {"status":2,"message":"timeout","tests":[]}""");
+
+        Assert.Equal([("dom/p.html\ta b", "pass"), ("dom/p.html\tc", "fail")], Testharness.PerSubtest("dom/p.html", result!));
+        Assert.Equal([("dom/q.html", "timeout")], Testharness.PerSubtest("dom/q.html", broken!));
+    }
 }

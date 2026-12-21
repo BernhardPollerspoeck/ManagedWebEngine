@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using ManagedWebEngine.Conformance.Gate;
 
 namespace ManagedWebEngine.Conformance.Wpt;
 
@@ -13,8 +14,11 @@ internal static class Acid2
     public const string TestPng = "acid2-test.png";
     public const string ReferencePng = "acid2-reference.png";
 
+    /// <summary>The id of Acid2 in its per-test baseline (#1499): one test.</summary>
+    public const string TestId = "test.html#top";
+
     public static async Task<int> RunAsync(string acid2Folder, string resultsFolder, string screenshotsFolder, int width, int height,
-        TimeSpan renderTimeout)
+        TimeSpan renderTimeout, string baselineFile = "-", GateOptions? gateOptions = null)
     {
         Directory.CreateDirectory(resultsFolder);
         Directory.CreateDirectory(screenshotsFolder);
@@ -52,9 +56,13 @@ internal static class Acid2
                 : $"{title}: `screenshots/acid/{name}` not written.\n\n");
         }
 
+        var passed = line == "Acid2: passed." ? 1 : 0;
+        var (gateSection, exitCode) = BaselineGate.Finish(gateOptions ?? GateOptions.None, baselineFile, resultsFolder,
+            new Dictionary<string, string> { [TestId] = passed == 1 ? BaselineGate.Pass : "fail" }, _ => true, complete: true, passed, 1);
+        section.Append(gateSection);
         File.WriteAllText(Path.Combine(resultsFolder, "report-section.md"), section.ToString());
         Console.WriteLine(line);
-        return 0;
+        return exitCode;
     }
 
     /// <summary>
