@@ -138,7 +138,7 @@ public static partial class IpcTransport
     }
 
     /// <summary>A Unix domain socket listening on <paramref name="endpoint"/> (a path; an old socket file there is replaced).</summary>
-    public static Socket Listen(string endpoint)
+    internal static Socket Listen(string endpoint)
     {
         File.Delete(endpoint);
         var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);

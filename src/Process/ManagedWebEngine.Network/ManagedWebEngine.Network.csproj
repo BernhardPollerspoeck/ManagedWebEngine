@@ -7,8 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.Ipc\ManagedWebEngine.Ipc.csproj" />
-    <!-- Its own seccomp filter (#1464), installed by the program itself. -->
-    <ProjectReference Include="..\ManagedWebEngine.Sandbox.Linux\ManagedWebEngine.Sandbox.Linux.csproj" />
     <ProjectReference Include="..\..\Net\ManagedWebEngine.Net.Abstractions\ManagedWebEngine.Net.Abstractions.csproj" />
   </ItemGroup>
   <ItemGroup>

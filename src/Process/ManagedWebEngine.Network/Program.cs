@@ -89,18 +89,7 @@ if (endpoint is null)
 
 // Its Unix domain sockets come first (#1464): its filter allows none to be created, so it reaches no other local service.
 // The endpoint listens before the renderers connect, the connection to the host's file socket serves every file: request.
-System.Net.Sockets.Socket? listener = null;
-System.Net.Sockets.Socket? fileConnection = null;
-if (!OperatingSystem.IsWindows())
-{
-    listener = IpcTransport.Listen(endpoint);
-    if (hostFiles is not null)
-    {
-        fileConnection = new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.Unix, System.Net.Sockets.SocketType.Stream,
-            System.Net.Sockets.ProtocolType.Unspecified);
-        fileConnection.Connect(new System.Net.Sockets.UnixDomainSocketEndPoint(hostFiles));
-    }
-}
+var sockets = OperatingSystem.IsWindows() ? null : NetworkSockets.Open(endpoint, hostFiles);
 
 if (sandboxed)
 {
@@ -129,7 +118,7 @@ var serve = NetworkServer.ServeAsync(http, (ICookieStore?)fileCookies ?? new InM
 }, stop.Token, allowed, controlSecret is { Length: > 0 } ? controlSecret : null,
     new ClientWebSocketTransport { UserAgent = ownUserAgent, AcceptLanguage = acceptLanguage, CertificateExceptions = certificateExceptions },
     // The known HTTP credentials of every renderer (#1299): in memory for the network process's lifetime, never on disk.
-    new MemoryHttpCredentialStore(), certificateExceptions, fileConnection, listener);
+    new MemoryHttpCredentialStore(), certificateExceptions, sockets);
 
 // The host's end of standard input closes when it disposes the network process or ends in any way.
 var hostGone = Task.Run(async () =>
