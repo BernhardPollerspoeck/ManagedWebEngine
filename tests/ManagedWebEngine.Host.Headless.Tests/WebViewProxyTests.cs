@@ -2,27 +2,33 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using ManagedWebEngine.Ipc;
 
 namespace ManagedWebEngine.Host.Headless.Tests;
 
 /// <summary>
 /// The proxy of a web view core (#1481) end to end, with the engine in this process and in the renderer process: two views
 /// with two local proxies, which answer for every host themselves. The page's documents, its sub-resources, fetch, a
-/// WebSocket, a srcdoc iframe and a cross-site iframe (a frame of its own renderer process out of process) all arrive at the
-/// proxy of their view, and a change at run time sends the next navigation through the new proxy.
+/// WebSocket, a srcdoc iframe, an iframe without src that a script fills and a cross-site iframe (a frame of its own renderer
+/// process out of process) all arrive at the proxy of their view. A change at run time sends the iframe's next navigation
+/// (a click on its link) and the page's next navigation through the new proxy, and the old proxy hears nothing of them.
 /// </summary>
 public sealed class WebViewProxyTests
 {
     private const string PageHtml = """
         <!DOCTYPE html><title>proxy</title>
         <img src="/image.png" width="10" height="10">
-        <iframe src="http://frame.test/frame"></iframe>
+        <iframe id="cross" onload="console.log('cross loaded')" src="http://frame.test/frame?%HOST%" style="position: absolute; left: 0; top: 0; width: 200px; height: 100px; border: 0"></iframe>
         <iframe srcdoc="<img src='/srcdoc.png'>"></iframe>
+        <iframe id="blank"></iframe>
         <script>
+          document.getElementById('blank').contentDocument.body.innerHTML = '<img src="http://%HOST%/blank.png">';
           fetch('/data');
           new WebSocket('ws://%HOST%/socket');
         </script>
         """;
+
+    private static readonly string[] PageRequests = ["/page", "/image.png", "/srcdoc.png", "/blank.png", "/data", "CONNECT"];
 
     [Theory]
     [InlineData(false)]
@@ -33,10 +39,20 @@ public sealed class WebViewProxyTests
         timeout.CancelAfter(TimeSpan.FromSeconds(120));
         using var proxyA = new RecordingProxy();
         using var proxyB = new RecordingProxy();
-        await using var connectionA = outOfProcess ? HeadlessEngine.StartOutOfProcess() : HeadlessEngine.Start();
-        await using var connectionB = outOfProcess ? HeadlessEngine.StartOutOfProcess() : HeadlessEngine.Start();
+        // Out of process as the demo hosts run it: a renderer per page and per cross-site frame (RendererProcessManager).
+        await using var connectionA = outOfProcess ? new RendererProcessManager(HeadlessEngine.RendererPath, ["--no-caret-blink"]) : HeadlessEngine.Start();
+        await using var connectionB = outOfProcess ? new RendererProcessManager(HeadlessEngine.RendererPath, ["--no-caret-blink"]) : HeadlessEngine.Start();
         var viewA = new WebViewCore { Connection = connectionA, Proxy = proxyA.Settings };
         var viewB = new WebViewCore { Connection = connectionB, Proxy = proxyB.Settings };
+        // The click below needs the cross-site iframe loaded: its load event logs a line.
+        var crossLoaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        viewA.EngineMessageReceived += (_, message) =>
+        {
+            if (message is ConsoleMessage { Text: "cross loaded" })
+            {
+                crossLoaded.TrySetResult();
+            }
+        };
         viewA.StartReading();
         viewB.StartReading();
         viewA.SetViewport(400, 300, 1);
@@ -45,20 +61,28 @@ public sealed class WebViewProxyTests
         {
             viewA.Navigate("http://a.test/page");
             viewB.Navigate("http://b.test/page");
-            string[] expected = ["/page", "/image.png", "/srcdoc.png", "/data", "CONNECT"];
-            await proxyA.WaitForAsync("a.test", expected, timeout.Token);
-            await proxyB.WaitForAsync("b.test", expected, timeout.Token);
-            await proxyA.WaitForAsync("frame.test", ["/frame"], timeout.Token);
-            await proxyB.WaitForAsync("frame.test", ["/frame"], timeout.Token);
-            Assert.DoesNotContain(proxyA.Seen, line => line.Contains("b.test", StringComparison.Ordinal));
-            Assert.DoesNotContain(proxyB.Seen, line => line.Contains("a.test", StringComparison.Ordinal));
+            await proxyA.WaitForAsync("a.test", PageRequests, timeout.Token);
+            await proxyA.WaitForAsync("frame.test", ["/frame?a.test"], timeout.Token);
+            await proxyB.WaitForAsync("b.test", PageRequests, timeout.Token);
+            await proxyB.WaitForAsync("frame.test", ["/frame?b.test"], timeout.Token);
 
-            // Changed at run time: the next navigation of view A goes through proxy B, and proxy A hears nothing more.
-            var before = proxyA.Seen.Count;
+            // Changed at run time: the cross-site iframe's next navigation (a click on its link) goes through proxy B, then so does
+            // the page's next navigation. Out of process the frame loads in its own renderer, which has only the change the
+            // process manager passed on.
+            await crossLoaded.Task.WaitAsync(timeout.Token);
             viewA.Proxy = proxyB.Settings;
+            await connectionA.SendAsync(new PointerInput(viewA.Page, PointerAction.Down, 50, 50, MouseButton.Left, MouseButtons.Left, Modifiers.None, 1),
+                timeout.Token);
+            await connectionA.SendAsync(new PointerInput(viewA.Page, PointerAction.Up, 50, 50, MouseButton.Left, MouseButtons.None, Modifiers.None, 2),
+                timeout.Token);
+            await proxyB.WaitForAsync("frame.test", ["/frame2"], timeout.Token);
             viewA.Navigate("http://c.test/page");
-            await proxyB.WaitForAsync("c.test", ["/page", "/image.png", "/data"], timeout.Token);
-            Assert.Equal(before, proxyA.Seen.Count);
+            await proxyB.WaitForAsync("c.test", PageRequests, timeout.Token);
+            await proxyB.WaitForAsync("frame.test", ["/frame?c.test"], timeout.Token);
+
+            Assert.DoesNotContain(proxyA.Seen, line => line.Contains("b.test", StringComparison.Ordinal)
+                || line.Contains("c.test", StringComparison.Ordinal) || line.Contains("frame2", StringComparison.Ordinal));
+            Assert.DoesNotContain(proxyB.Seen, line => line.Contains("a.test", StringComparison.Ordinal));
         }
         finally
         {
@@ -162,7 +186,7 @@ public sealed class WebViewProxyTests
                         }
                         else if (uri.AbsolutePath == "/frame")
                         {
-                            (type, body) = ("text/html", "<!DOCTYPE html><title>frame</title><p>frame");
+                            (type, body) = ("text/html", "<!DOCTYPE html><title>frame</title><body style=\"margin: 0\"><a href=\"/frame2\" style=\"display: block; height: 100px\">frame</a>");
                         }
                         else
                         {

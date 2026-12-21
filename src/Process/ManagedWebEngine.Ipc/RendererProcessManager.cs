@@ -551,8 +551,6 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         Compose(page);
     }
 
-    // Called under _lock: the frame pages of a masked page (the test page, or one whose site is on the mask list) are masked
-    // for all their requests (#1274), through the test flag, which sends no events; so are theirs.
     // Called under _lock: the page's remote frames, and theirs, take over a changed proxy; a restart replays it from Create.
     private static void UpdateFrameProxies(PageState page, ProxySettings? proxy)
     {
@@ -565,6 +563,8 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         }
     }
 
+    // Called under _lock: the frame pages of a masked page (the test page, or one whose site is on the mask list) are masked
+    // for all their requests (#1274), through the test flag, which sends no events; so are theirs.
     private void UpdateFrameMasks(PageState page)
     {
         var masked = page.MaskTest || page.MaskActive;

@@ -54,6 +54,7 @@ public sealed class WebViewCore
     private UserAgentMaskList _userAgentMasks = UserAgentMaskList.Default;
     private bool _userAgentMaskTest;
     private ProxySettings? _proxy;
+    private bool _proxySet;
     private string[]? _sentUserAgentMasks;
     private string _maskUserAgent = string.Empty;
 
@@ -487,17 +488,21 @@ public sealed class WebViewCore
     /// <summary>
     /// The proxy of this view's page (#1481), null for a direct connection (the default). Every request of the page goes through
     /// it: the documents, their sub-resources, fetch and XMLHttpRequest, WebSocket connections and the iframes (also those of
-    /// another site in a renderer of their own). A popup the page opens starts with the proxy its opener has at that moment.
+    /// another site in a renderer of their own); only loopback hosts connect directly. A page with a proxy uses no service
+    /// workers (they belong to the whole engine and load directly): it has no <c>navigator.serviceWorker</c> and no worker
+    /// answers its requests; the Cache API (<c>caches</c>) stays. A popup the page opens starts with the proxy its opener has at
+    /// that moment, unless the host set the popup core's own <see cref="Proxy"/> before setting it as
+    /// <see cref="WebViewNewWindowRequestedEventArgs.NewWindow"/>; afterwards it keeps its own.
     /// Set before the first navigation, the page is created with it; set later (also while the page shows a document), it applies
-    /// from the page's next navigation or reload on, the requests of a navigation that is already running keep the old proxy.
-    /// A popup keeps its own proxy afterwards: set <see cref="Proxy"/> of its core to change it. The proxy survives a restart of
-    /// the page's renderer process.
+    /// from the page's next navigation or reload on, the requests of a navigation that is already running and of the document
+    /// it shows keep the old proxy. The proxy survives a restart of the page's renderer process.
     /// </summary>
     public ProxySettings? Proxy
     {
         get => _proxy;
         set
         {
+            _proxySet = true;
             if (value.Equals(_proxy))
             {
                 return;
@@ -1518,8 +1523,12 @@ public sealed class WebViewCore
         _page = new PageId(Interlocked.Increment(ref s_lastPopupPage));
         _openerCore = opener;
         _opener = (opener._page, request.RequestId);
-        // A popup goes through the proxy its opener has now (#1481).
-        _proxy = opener._proxy;
+        // A popup goes through the proxy its opener has now (#1481), unless the host already gave it one of its own.
+        if (!_proxySet)
+        {
+            _proxy = opener._proxy;
+        }
+
         _context ??= opener._context;
         opener._popups.Add(this);
         _history.Push(request.Url);

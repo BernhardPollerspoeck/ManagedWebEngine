@@ -73,4 +73,26 @@ public sealed class WebViewProxyTests
         Assert.Equal(popup.Page, harness.Engine.Sent.OfType<SetProxy>().Single(p => p.Proxy == ProxyB).Page);
         popup.ClosePage();
     }
+
+    [Fact]
+    public async Task A_popup_whose_host_set_a_proxy_before_handing_it_over_keeps_that_proxy()
+    {
+        await using var harness = CoreHarness.Start();
+        harness.Core.Proxy = ProxyA;
+        var popup = new WebViewCore(harness.Context);
+        harness.Core.NewWindowRequested += (_, e) =>
+        {
+            popup.Proxy = null;
+            e.NewWindow = popup;
+        };
+
+        harness.Deliver(new NewWindowRequested(CoreHarness.Page, 4, "https://start.test/popup", "", default, false, true));
+        popup.StartReading();
+        popup.SetViewport(200, 100, 1);
+        harness.Pump(() => harness.Engine.Sent.OfType<CreatePage>().Any(c => c.Page == popup.Page));
+
+        Assert.Null(popup.Proxy);
+        Assert.Null(harness.Engine.Sent.OfType<CreatePage>().Single(c => c.Page == popup.Page).Proxy);
+        popup.ClosePage();
+    }
 }
