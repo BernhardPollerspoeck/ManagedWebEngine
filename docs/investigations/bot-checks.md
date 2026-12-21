@@ -26,25 +26,28 @@ page that only churns (Google's identifier page) was stopped although it held fa
 estimates the held memory as Script.IL does (heap growth after each garbage collection, at most the thread's own allocations,
 plus the allocations since; a full collection confirms it before the stop). Same tool and options as below:
 `dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- <list> <folder> --firefox-mask --settle-seconds 8`, with a
-list of the two sign-in lines of `tests/bot-checks.txt`. Google from the first run of the day, Microsoft from a second run after
-`new Image()` was added.
+list of the two sign-in lines of `tests/bot-checks.txt`. Screenshots and the table below from the last of three runs that day
+(after `new Image()` and `document.domain`); what the earlier runs showed is in the text.
 
 | Site | Screenshots | Engine (own) | Engine (Firefox mask) | Chromium |
 |---|---|---|---|---|
-| Google | [engine](bot-checks/2026-12-21/google-signin/engine.png), [firefox](bot-checks/2026-12-21/google-signin/engine-firefox.png), [chromium](bot-checks/2026-12-21/google-signin/chromium.png) | loaded in 6.0 s, 0 errors; `WebLiteSignIn`, text "Sign in Use your Google Account Email or phone …" (painting of the lite form: follow-up 4 below, not this ticket) | loaded in 17.9 s, `GlifWebSignIn`, the identifier form drawn completely; **no memory limit stop any more**; console: `Uncaught TypeError: Cannot read property 'length' of undefined` (1 error); longest task 7.1 s style and layout (epic "Inkrementelles Layout") | loaded in 0.3 s, 0 errors |
-| Microsoft | [engine](bot-checks/2026-12-21/microsoft-signin/engine.png), [firefox](bot-checks/2026-12-21/microsoft-signin/engine-firefox.png), [chromium](bot-checks/2026-12-21/microsoft-signin/chromium.png) | loaded in 4.6 s, **0 errors**; the body is shown (it stayed hidden before), but with the page's own message "Something went wrong and we can't sign you in right now. Please try again later." | loaded in 4.1 s, 0 errors, the same message | loaded in 0.5 s, 0 errors, the identifier form ("No account? Create one!", sign-in options), 5 documents |
+| Google | [engine](bot-checks/2026-12-21/google-signin/engine.png), [firefox](bot-checks/2026-12-21/google-signin/engine-firefox.png), [chromium](bot-checks/2026-12-21/google-signin/chromium.png) | loaded in 7.3 s, 0 errors; `WebLiteSignIn`, text "Sign in Use your Google Account Email or phone …" (painting of the lite form: follow-up 4 below, not this ticket) | loaded in 20.6 s, `GlifWebSignIn`, the identifier form drawn completely; **no memory limit stop any more** (in all three runs); console: `Uncaught TypeError: Cannot read property 'length' of undefined` (1 error); longest task 8.3 s style and layout (epic "Inkrementelles Layout") | loaded in 0.3 s, 0 errors |
+| Microsoft | [engine](bot-checks/2026-12-21/microsoft-signin/engine.png), [firefox](bot-checks/2026-12-21/microsoft-signin/engine-firefox.png), [chromium](bot-checks/2026-12-21/microsoft-signin/chromium.png) | loaded in 7.0 s; the body is shown (it stayed hidden before) with the page's "Trying to sign you in" step; console: 2 × `SyntaxError: Failed to execute 'postMessage' on 'Window': Invalid target origin 'undefined//undefined'`, 1 × `Unable to process binding "withProperties" … "hasFocusEx" … Message: Browser doesn't support triggering events` | loaded in 6.8 s, "Trying to sign you in", 2 × `Unable to process binding "template" … "hasFocus" … Browser doesn't support triggering events` | loaded in 0.5 s, 0 errors, the identifier form ("No account? Create one!", sign-in options), 5 documents |
 
-Console of the engine, Microsoft: before `new Image()` (first run of the day) two uncaught errors
-`ReferenceError: Unable to process binding "backgroundImage: …" Message: Image is not defined`; after it none.
-
-**Microsoft, narrowed down.** `getStackSize` now runs through: the page's recursion ends in a caught RangeError (a probe in the
-loaded page reaches 16,242 frames), and no script error is left. Both browsers get the same server answer: the page's `$Config`
-carries `sErrorCode` 50058 (AADSTS50058, a silent sign-in found no signed-in user) for Chromium's user agent as for the engine's
-(fetched with curl). Chromium then commits four more documents (most likely the hidden frames of the session and desktop SSO
-probes, `desktopSsoConfig`) and shows the identifier form; the engine commits none and its script loads the error view
-(`convergedlogin_palt`, whose title is `WF_STR_GenericError_Title`). Which check of the page's script picks the error view is
-not found yet. Follow-up: find the branch in `ConvergedLogin_PCore` that chooses the error view after 50058, starting with the
-frames Chromium creates and the engine does not.
+**Microsoft, layer by layer.** (1) `getStackSize` now runs through: the page's recursion ends in a caught RangeError (a probe in
+the loaded page reaches 16,242 frames). (2) The next layer was `ReferenceError: … Image is not defined` (twice, in the
+background image binding): `new Image()` added. (3) Then no script error was left, but the page showed its own "Something went
+wrong and we can't sign you in right now. Please try again later." Both browsers get the same server answer (`$Config.sErrorCode`
+50058, a silent sign-in found no signed-in user; the same for Chromium's user agent and the engine's, fetched with curl), so the
+server was not the reason: `ConvergedLogin_PCore` writes a test cookie for `document.domain.split(".")` inside a `try` whose
+`catch` sets `iLoginMode` to `GenericError` (the probe read 5 instead of the server's 121), and the engine had no
+`document.domain`: added (the origin's host; setting it has no effect, as in Chrome). (4) Now the page goes on to its
+"Trying to sign you in" step and stops at two more missing DOM APIs, **not done in #1450** (follow-up): `document.createEvent`
+with `Event.prototype.initEvent` (Knockout's `triggerEvent` throws "Browser doesn't support triggering events" without them; the
+DOM's `Event` has no way to change type, bubbles and cancelable after construction), and the URL parts of `<a>` elements
+(HTMLHyperlinkElementUtils: `origin`, `protocol`, `hostname`, `port`, …), from which the page computes the target origin of its
+`postMessage` calls ("undefined//undefined"). Whether the identifier form comes after them is open; Chromium also loads four more
+documents (most likely the hidden frames of the session and desktop SSO probes, `desktopSsoConfig`).
 
 **Google, the remaining `TypeError`.** It is the same `length` of `undefined` in `AccountsSignInUi` as on 2026-12-17; there it
 was taken for a follow-up of the memory stop, which is gone now, so it has a cause of its own (follow-up 5 below, its error part).

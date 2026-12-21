@@ -56,6 +56,10 @@ internal sealed partial class DomBindings
         Accessor(document, "title", t => This<Document>(t).Title, (t, value) => This<Document>(t).Title = TypeConverter.ToString(value));
         Accessor(document, "URL", t => This<Document>(t).Url.Href);
         Accessor(document, "documentURI", t => This<Document>(t).Url.Href);
+        // document.domain (#1450): the host of the document's origin, "" for an opaque one. Setting it has no effect, as for a
+        // document in an origin-keyed agent cluster (Chrome's default): same-origin checks stay by origin. Microsoft's sign-in
+        // writes its cookies for document.domain.split(".") and shows its error page when that throws.
+        Accessor(document, "domain", t => This<Document>(t).Origin is { IsOpaque: false } origin ? origin.Host : string.Empty, (_, _) => { });
         Accessor(document, "characterSet", t => This<Document>(t).CharacterSet);
         Accessor(document, "charset", t => This<Document>(t).CharacterSet);
         Accessor(document, "inputEncoding", t => This<Document>(t).CharacterSet);

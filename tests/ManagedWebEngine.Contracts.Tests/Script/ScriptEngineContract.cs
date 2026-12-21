@@ -318,6 +318,28 @@ public abstract class ScriptEngineContract
     }
 
     [Fact]
+    public void Document_domain_is_the_host_of_the_origin_and_setting_it_changes_nothing()
+    {
+        // #1450: Microsoft's sign-in writes its cookies for document.domain.split(".").
+        var document = new Document(Primitives.Url.TryParse(PageUrl, null, out var url) ? url! : throw new InvalidOperationException());
+        document.AppendChild(document.CreateElement("html"));
+        var (realm, host) = CreateRealm(document: document);
+
+        var result = realm.Evaluate(new ScriptSource("""
+            'use strict';
+            const before = document.domain;
+            document.domain = 'test';
+            console.log(before, document.domain.split('.').length);
+            """, PageUrl));
+        document.Origin = Primitives.Origin.CreateOpaque();
+        var opaque = realm.Evaluate(new ScriptSource("console.log(JSON.stringify(document.domain));", PageUrl));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.True(opaque.Succeeded, opaque.Error?.Message);
+        Assert.Equal([$"Log example.test 2 @{PageUrl}:4", $"Log \"\" @{PageUrl}:1"], host.Console);
+    }
+
+    [Fact]
     public void New_image_makes_an_img_element_with_width_and_height()
     {
         // #1450: Microsoft's sign-in page preloads its background with new Image().
