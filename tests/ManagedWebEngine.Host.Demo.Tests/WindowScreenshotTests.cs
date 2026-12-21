@@ -22,7 +22,8 @@ namespace ManagedWebEngine.Host.Demo.Tests;
 /// (screenshots/demo/download.png), the context menu of a right click on a link (screenshots/demo/context-menu.png, #1296), the find bar
 /// with the page's matches highlighted (screenshots/demo/find-in-page.png, #1297), the login dialog of a page behind HTTP authentication
 /// (screenshots/demo/http-auth.png, #1299),
-/// and "Nicht sicher" at the address bar after continuing past an invalid certificate (screenshots/demo/not-secure.png, #1300).
+/// and "Nicht sicher" at the address bar after continuing past an invalid certificate (screenshots/demo/not-secure.png, #1300),
+/// and the Linux check page (screenshots/demo/linux-check.png, #1461).
 /// </summary>
 public sealed class WindowScreenshotTests
 {
@@ -642,6 +643,34 @@ public sealed class WindowScreenshotTests
         Assert.Contains("drag-and-drop-sample: dropped 1", result.Lines);
         Assert.True(result.Listed, "The screenshot shows no line of the dropped file under the upload area.");
         Assert.False(result.Highlighted, "The screenshot shows the upload area still highlighted by the dragover.");
+    }
+
+    [Fact]
+    public async Task The_linux_check_page_the_start_page_links_shows_the_session_and_logs_that_it_is_ready()
+    {
+        // The start page links the check page, which the demo's build puts next to it (#1461). The session comes in the address,
+        // here a fixed one: the real one is read from the environment of the machine (DemoLog.WithSession, tested in DemoLogSessionTests).
+        Assert.Contains("href=\"LinuxCheck.html\"", File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "StartPage.html")));
+        var pageUrl = new Uri(Path.Combine(AppContext.BaseDirectory, "LinuxCheck.html")).AbsoluteUri
+            + "?session=Wayland%20(%C3%BCber%20XWayland)&xdg=wayland&wayland=wayland-0&display=%3A0&scaling=1.25";
+
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, pageUrl) { Width = 1024, Height = 900 };
+            var view = window.WebView;
+            var lines = new List<string>();
+            view.ConsoleMessageReceived += (_, e) => lines.Add(e.Text);
+            window.Show();
+            RunUntil(window, () => IsDone(view, 1) && lines.Contains("linux-check: ready"));
+            Save(window, "linux-check.png");
+            window.Close();
+            return (Lines: lines, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.Contains(result.Lines, line => line.StartsWith("linux-check: session Wayland (über XWayland), scaling 1.25, devicePixelRatio ", StringComparison.Ordinal));
     }
 
     [Fact]
