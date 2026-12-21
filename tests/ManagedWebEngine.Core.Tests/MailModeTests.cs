@@ -26,9 +26,14 @@ public sealed class MailModeTests
         <iframe src="{server}/frame.html"></iframe>
         """;
 
-    private static LocalHttpServer Server() => LocalHttpServer.Respond(request => LocalHttpServer.Response("HTTP/1.1 200 OK",
-        request.Target.EndsWith(".css", StringComparison.Ordinal) ? "p { color: green }" : "<p>remote</p>",
-        ("Content-Type", request.Target.EndsWith(".css", StringComparison.Ordinal) ? "text/css" : "text/html")));
+    // The style sheet and the frame's page answer; everything else is 404 (the test's fake services decode no images or fonts):
+    // what counts is that it was requested.
+    private static LocalHttpServer Server() => LocalHttpServer.Respond(request => request.Target switch
+    {
+        "/style.css" => LocalHttpServer.Response("HTTP/1.1 200 OK", "p { color: green }", ("Content-Type", "text/css")),
+        "/frame.html" => LocalHttpServer.Response("HTTP/1.1 200 OK", "<p>remote</p>", ("Content-Type", "text/html")),
+        _ => LocalHttpServer.Response("HTTP/1.1 404 Not Found", string.Empty),
+    });
 
     [Fact]
     public async Task No_script_runs_noscript_shows_and_the_page_has_no_realm()
