@@ -598,6 +598,29 @@ public sealed class WebViewCoreTests
     }
 
     [Fact]
+    public async Task A_popups_frame_with_input_is_measured_by_the_popups_core_not_by_the_openers()
+    {
+        await using var harness = CoreHarness.Start();
+        var popup = new WebViewCore(harness.Context);
+        harness.Core.NewWindowRequested += (_, e) => e.NewWindow = popup;
+        harness.Deliver(new NewWindowRequested(Page, 3, "https://start.test/popup", "", default, false, true));
+        popup.StartReading();
+        popup.SetViewport(200, 100, 1);
+        harness.Pump(() => harness.Engine.Sent.OfType<Navigate>().Any(n => n.Page == popup.Page));
+
+        // The opener's core reads the connection and passes the popup's frame on: only the popup's drawing reports it.
+        var frame = harness.Engine.DeliverFrame(popup.Page, 1, 1, new byte[4]);
+        harness.Pump(() => harness.Engine.Sent.Contains(new FrameAck(popup.Page, frame.FrameId)));
+        harness.Engine.Deliver(frame with { FrameId = 2, InputSequence = 9, InputReceivedUs = 1_000, ReadyUs = 2_000 });
+        harness.Pump(() => popup.LastFrame?.FrameId == 2);
+        harness.Core.FramePresented();
+        Assert.Empty(harness.Engine.Sent.OfType<FramePresented>());
+        popup.FramePresented();
+        var presented = Assert.Single(harness.Engine.Sent.OfType<FramePresented>());
+        Assert.Equal((popup.Page, 2L, 9L), (presented.Page, presented.FrameId, presented.InputSequence));
+    }
+
+    [Fact]
     public async Task A_crashed_page_holds_the_crash_state_until_reload_restarts_it()
     {
         await using var harness = CoreHarness.Start();

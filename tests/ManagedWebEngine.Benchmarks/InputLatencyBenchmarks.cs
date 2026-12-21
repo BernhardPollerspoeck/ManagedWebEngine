@@ -11,12 +11,17 @@ namespace ManagedWebEngine.Benchmarks;
 /// page by 100 px with the wheel (back to the top near the end). The benchmark plays the host: it copies each frame's pixels
 /// out of the engine's buffer as WebViewCore does, acknowledges it and reports the drawing with FramePresented. At the end the
 /// page's p50 / p95 / max of the engine part (input to FrameReady) and the host part (FrameReady to drawn) go to the console as
-/// "// Input latency [case]: …" lines, which tests/run-benchmarks.sh puts into its summary.
+/// "// Input latency [case]: …" lines, which tests/run-benchmarks.sh puts into its summary. Measured false sends the same
+/// inputs unnumbered (no latency is taken, no FramePresented is sent): the difference of the two means is the measurement's
+/// overhead.
 /// </summary>
 public class InputLatencyBenchmarks
 {
     private const int Width = 1280;
     private const int Height = 900;
+
+    // Inputs per call: many, so the page's window of the last 200 samples holds the measured steps rather than the warm-up's.
+    private const int Inputs = 100;
     private static readonly PageId Id = new(1);
 
     private static readonly string Article = string.Concat(Enumerable.Range(0, 60).Select(i =>
@@ -34,7 +39,6 @@ public class InputLatencyBenchmarks
     private IEngineConnection _connection = null!;
     private IAsyncEnumerator<EngineMessage> _messages = null!;
     private byte[] _hostCopy = [];
-    private long _request;
     private long _sequence;
     private int _steps;
 
@@ -42,6 +46,9 @@ public class InputLatencyBenchmarks
 
     [ParamsSource(nameof(CaseNames))]
     public string Case { get; set; } = "";
+
+    [Params(true, false)]
+    public bool Measured { get; set; }
 
     [GlobalSetup]
     public void Setup() => SetupAsync().GetAwaiter().GetResult();
@@ -77,8 +84,8 @@ public class InputLatencyBenchmarks
     }
 
     /// <summary>
-    /// <see cref="Inputs"/> numbered inputs, each followed by the frame that shows it, copied and reported as drawn. Many per
-    /// call, so the page's window of the last 200 samples holds the measured steps rather than the warm-up's.
+    /// <see cref="Inputs"/> inputs (numbered if <see cref="Measured"/>), each followed by the frame that shows it, copied and
+    /// reported as drawn.
     /// </summary>
     [Benchmark(OperationsPerInvoke = Inputs)]
     public async Task Step()
@@ -89,41 +96,42 @@ public class InputLatencyBenchmarks
         }
     }
 
-    private const int Inputs = 100;
-
     private async Task InputAsync()
     {
         _steps++;
         // The input that changes the page: the step ends with the first frame that shows it (every input here changes it).
-        long changing;
+        long changing = 0;
         if (Case == "typing")
         {
             // A newline now and then, and a Backspace instead of a character now and then.
             var key = _steps % 50 == 0 ? "Backspace" : "a";
             var code = key == "a" ? "KeyA" : key;
-            await _connection.SendAsync(new KeyInput(Id, KeyAction.Down, key, code, Modifiers.None, false, 0) { Sequence = changing = ++_sequence });
+            await _connection.SendAsync(new KeyInput(Id, KeyAction.Down, key, code, Modifiers.None, false, 0) { Sequence = changing = Next() });
             if (key == "a")
             {
-                await _connection.SendAsync(new TextInput(Id, _steps % 40 == 0 ? "\n" : "a") { Sequence = changing = ++_sequence });
+                await _connection.SendAsync(new TextInput(Id, _steps % 40 == 0 ? "\n" : "a") { Sequence = changing = Next() });
             }
 
-            await _connection.SendAsync(new KeyInput(Id, KeyAction.Up, key, code, Modifiers.None, false, 0) { Sequence = ++_sequence });
+            await _connection.SendAsync(new KeyInput(Id, KeyAction.Up, key, code, Modifiers.None, false, 0) { Sequence = Next() });
         }
         else
         {
             // 100 px down per step (the page is far longer than 150 steps), back to the top every 150th.
             var deltaY = _steps % 150 == 0 ? -100_000 : 100;
-            await _connection.SendAsync(new WheelInput(Id, 400, 400, 0, deltaY, WheelDeltaMode.Pixel, Modifiers.None, 0) { Sequence = changing = ++_sequence });
+            await _connection.SendAsync(new WheelInput(Id, 400, 400, 0, deltaY, WheelDeltaMode.Pixel, Modifiers.None, 0) { Sequence = changing = Next() });
         }
 
+        // Unnumbered (changing 0): the next frame, which is the one that shows the input (nothing else changes these pages).
         while (await NextAsync() is not FrameReady { InputSequence: var shown } || shown < changing)
         {
         }
     }
 
+    private long Next() => Measured ? ++_sequence : 0;
+
     private async Task PrintLatencies()
     {
-        var request = ++_request;
+        const long request = 1;
         await _connection.SendAsync(new GetPerformanceMetrics(Id, request));
         PerformanceMetricsReported? metrics = null;
         while (metrics is null)

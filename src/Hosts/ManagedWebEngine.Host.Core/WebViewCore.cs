@@ -962,14 +962,18 @@ public sealed class WebViewCore
     }
 
     /// <summary>Handles one message of the engine (the read loop calls it on the core's synchronisation context).</summary>
-    internal async Task HandleAsync(EngineMessage message)
+    /// <summary>
+    /// Handles an engine message of this core's page or of one of its popups; <paramref name="arrived"/> is when the message
+    /// reached the host (Stopwatch ticks, 0: now), the start of the host part of a frame's input latency (#1460).
+    /// </summary>
+    internal async Task HandleAsync(EngineMessage message, long arrived = 0)
     {
         if (message.Page != _page)
         {
             // A popup's page (#1270): its core reads nothing itself.
             foreach (var popup in _popups.ToArray())
             {
-                await popup.HandleAsync(message);
+                await popup.HandleAsync(message, arrived);
             }
 
             return;
@@ -1108,6 +1112,7 @@ public sealed class WebViewCore
                 break;
 
             case FrameReady frame:
+                FrameArrived(frame, arrived == 0 ? Stopwatch.GetTimestamp() : arrived);
                 await ShowFrameAsync(frame);
                 break;
 
@@ -1509,18 +1514,14 @@ public sealed class WebViewCore
             await foreach (var message in connection.ReadMessagesAsync(cancellationToken))
             {
                 var root = reader.Root;
-                // A frame's arrival at the host, the start of the host part of the input latency (#1460).
+                // The message's arrival at the host, before the UI thread's queue: for a frame, the start of the host part of
+                // the input latency (#1460).
                 var arrived = Stopwatch.GetTimestamp();
                 await root.OnContextAsync(async () =>
                 {
                     try
                     {
-                        if (message is FrameReady frame)
-                        {
-                            root.FrameArrived(frame, arrived);
-                        }
-
-                        await root.HandleAsync(message);
+                        await root.HandleAsync(message, arrived);
                     }
                     catch (Exception exception) when (exception is not OperationCanceledException)
                     {
@@ -2063,6 +2064,12 @@ public sealed class WebViewCore
     /// </summary>
     private void FrameArrived(FrameReady frame, long arrived)
     {
+        if (frame.FrameId < _pendingInputFrame)
+        {
+            // A new engine process (the renderer was restarted): its frame ids start again, the waiting frame is gone.
+            _pendingInputArrival = _pendingInputFrame = 0;
+        }
+
         if (frame.InputSequence <= _presentedInputSequence || frame.InputReceivedUs == 0 && _pendingInputArrival == 0)
         {
             return;

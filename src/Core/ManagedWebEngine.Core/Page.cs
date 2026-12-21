@@ -1193,10 +1193,13 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             return;
         }
 
+        // Only documents that are laid out can ask for a frame: the document of an iframe without a content box (display:
+        // none, 0×0) keeps its dirty flags until its iframe gets a size.
+        bool NothingToShow() => !_needsFrame && !Canvases.HasDrawn && !Media.HasNewFrame && !DocumentsNeedUpdate();
         if (_unackedFrame is not null)
         {
             // An input whose task changed nothing gets no latency sample (#1460), also while the last frame is still out.
-            if (Performance.HasPendingInput && !_needsFrame && !Canvases.HasDrawn && !Media.HasNewFrame && !DocumentsNeedUpdate())
+            if (Performance.HasPendingInput && NothingToShow())
             {
                 Performance.DropInputs();
             }
@@ -1204,9 +1207,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             return;
         }
 
-        // Only documents that are laid out can ask for a frame: the document of an iframe without a content box (display:
-        // none, 0×0) keeps its dirty flags until its iframe gets a size.
-        if (!_needsFrame && !Canvases.HasDrawn && !Media.HasNewFrame && !DocumentsNeedUpdate())
+        if (NothingToShow())
         {
             // The inputs since the last frame changed nothing on screen: no latency for them (#1460).
             Performance.DropInputs();

@@ -22,6 +22,9 @@ public sealed partial class DevToolsView
     private readonly ListBox _longTasks = new() { FontSize = 12 };
     private readonly Dictionary<string, TextBlock> _performanceValues = [];
 
+    // The input latency figures (#1460), one per kind of input.
+    private static readonly InputKind[] LatencyKinds = Enum.GetValues<InputKind>();
+
     /// <summary>The figures at the top: one block per figure, its name above its value.</summary>
     internal WrapPanel PerformanceFigures => _performanceFigures;
 
@@ -33,7 +36,7 @@ public sealed partial class DevToolsView
     private Control CreatePerformance()
     {
         var performance = _inspector.Performance;
-        foreach (var name in new[] { "Frames per second", "Script", "Style", "Layout", "Paint", "Raster", "Last frame" }.Concat(LatencyNames))
+        foreach (var name in new[] { "Frames per second", "Script", "Style", "Layout", "Paint", "Raster", "Last frame" }.Concat(LatencyKinds.Select(LatencyName)))
         {
             var value = new TextBlock { FontFamily = Monospace, FontSize = 16 };
             _performanceValues[name] = value;
@@ -105,15 +108,19 @@ public sealed partial class DevToolsView
         var frame = performance.LastFrame;
         _performanceValues["Last frame"].Text = "style " + DevToolsText.Milliseconds(frame.StyleMs) + ", layout " + DevToolsText.Milliseconds(frame.LayoutMs)
             + ", paint " + DevToolsText.Milliseconds(frame.PaintMs) + ", raster " + DevToolsText.Milliseconds(frame.RasterMs);
-        for (var kind = 0; kind < LatencyNames.Length; kind++)
+        foreach (var kind in LatencyKinds)
         {
-            var latency = performance.InputLatencies.Where(l => (int)l.Kind == kind).Select(l => (InputLatency?)l).FirstOrDefault();
-            _performanceValues[LatencyNames[kind]].Text = LatencyText(latency);
+            var latency = performance.InputLatencies.Where(l => l.Kind == kind).Select(l => (InputLatency?)l).FirstOrDefault();
+            _performanceValues[LatencyName(kind)].Text = LatencyText(latency);
         }
     }
 
-    // The input latency figures (#1460), one per kind of input, in the order of InputKind.
-    private static readonly string[] LatencyNames = ["Input latency: keys", "Input latency: wheel", "Input latency: pointer"];
+    private static string LatencyName(InputKind kind) => kind switch
+    {
+        InputKind.Key => "Input latency: keys",
+        InputKind.Wheel => "Input latency: wheel",
+        _ => "Input latency: pointer",
+    };
 
     /// <summary>A kind's latency: p50 / p95 / max of the engine part (input to frame) and of the host part (frame to drawn).</summary>
     private static string LatencyText(InputLatency? latency) => latency is not { } shown

@@ -17,6 +17,9 @@ internal sealed class PagePerformance
     /// <summary>How many long tasks are kept.</summary>
     internal const int MaxLongTasks = 50;
 
+    /// <summary>How many kinds of input the latency tells apart (<see cref="InputKind"/>).</summary>
+    private static readonly int InputKinds = Enum.GetValues<InputKind>().Length;
+
     /// <summary>How many latency samples are kept per kind of input and part (engine, host).</summary>
     internal const int LatencySamples = 200;
 
@@ -39,10 +42,10 @@ internal sealed class PagePerformance
 
     // The input latency (#1460): per kind of input the arrival of the oldest input no frame showed yet (0: none), the frames
     // with input the host has not drawn yet (the last input's sequence, the kinds as bits), and the last samples per kind.
-    private readonly long[] _inputSince = new long[3];
+    private readonly long[] _inputSince = new long[InputKinds];
     private readonly Queue<(long Sequence, int Kinds)> _unpresented = new();
-    private readonly LatencyWindow[] _engineLatency = [new(), new(), new()];
-    private readonly LatencyWindow[] _hostLatency = [new(), new(), new()];
+    private readonly LatencyWindow[] _engineLatency = [.. Enumerable.Range(0, InputKinds).Select(_ => new LatencyWindow())];
+    private readonly LatencyWindow[] _hostLatency = [.. Enumerable.Range(0, InputKinds).Select(_ => new LatencyWindow())];
     private long _inputSequence;
 
     // The style and layout since the last frame, the current frame's share of them.
@@ -213,7 +216,7 @@ internal sealed class PagePerformance
     }
 
     /// <summary>Whether an input waits for the frame that shows it.</summary>
-    public bool HasPendingInput => _inputSince[0] != 0 || _inputSince[1] != 0 || _inputSince[2] != 0;
+    public bool HasPendingInput => _inputSince.AsSpan().ContainsAnyExcept(0);
 
     /// <summary>The rendering update found nothing to show: the inputs since the last frame changed nothing and get no sample.</summary>
     public void DropInputs() => Array.Clear(_inputSince);
