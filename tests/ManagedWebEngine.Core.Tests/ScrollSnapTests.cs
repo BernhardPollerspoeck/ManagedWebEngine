@@ -70,6 +70,38 @@ public sealed class ScrollSnapTests
     }
 
     [Fact]
+    public void Wheel_click_eases_out_briefly_and_a_quick_second_click_extends_it_without_jumping_back()
+    {
+        var time = 0.0;
+        var animations = new ScrollAnimations(() => time);
+        var scroller = Page.CreateElement("div");
+        Assert.InRange(ScrollAnimations.WheelDuration, 100, 150);
+
+        animations.StartWheel(scroller, default, new Point(0, 40));
+        Assert.Equal(0, Assert.Single(animations.Tick()).Position.Y);
+        time = ScrollAnimations.WheelDuration / 2;
+        var half = Assert.Single(animations.Tick()).Position.Y;
+
+        // Ease-out: fast at first, past the middle of the way at half the time.
+        Assert.InRange(half, 21, 39);
+
+        // A second click on its way: from where the scroller is to the first click's target plus the second.
+        animations.StartWheel(scroller, new Point(0, half), new Point(0, animations.TargetOf(scroller)!.Value.Y + 40));
+        Assert.Equal(new Point(0, 80), animations.TargetOf(scroller));
+        var positions = new List<float>();
+        for (var step = 0; step <= 10; step++)
+        {
+            time = ScrollAnimations.WheelDuration / 2 + ScrollAnimations.WheelDuration * step / 10;
+            positions.Add(Assert.Single(animations.Tick()).Position.Y);
+        }
+
+        Assert.Equal(half, positions[0]);
+        Assert.Equal(positions.Order(), positions);
+        Assert.Equal(80, positions[^1]);
+        Assert.False(animations.Running);
+    }
+
+    [Fact]
     public void Mandatory_snaps_to_the_nearest_position_and_in_the_direction_of_a_short_wheel_step()
     {
         var (container, items) = Carousel(mandatory: true);

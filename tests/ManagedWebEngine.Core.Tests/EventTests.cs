@@ -203,11 +203,37 @@ public sealed class EventTests
             """);
 
         await session.SendAsync(new WheelInput(Page, 20, 20, 0, 120, WheelDeltaMode.Pixel, Modifiers.None, 0));
+        // A smooth wheel click (#1459) is canceled the same way: nothing animates.
+        await session.SendAsync(new WheelInput(Page, 20, 20, 0, 40, WheelDeltaMode.Pixel, Modifiers.None, 0, Smooth: true));
         await session.ClickAsync(20, 20, 1000);
         var messages = await session.SyncAsync();
 
-        Assert.Equal(["wheel 120 0"], messages.OfType<ConsoleMessage>().Select(m => m.Text));
+        Assert.Equal(["wheel 120 0", "wheel 40 0"], messages.OfType<ConsoleMessage>().Select(m => m.Text));
         Assert.DoesNotContain(messages.OfType<ScrollPositionChanged>(), m => m.Y != 0);
+    }
+
+    [Fact]
+    public async Task Smooth_wheel_clicks_add_up_without_going_back_and_precise_deltas_apply_at_once()
+    {
+        await using var session = await Session.OpenAsync(Style + """
+            <div style="height:2000px"></div>
+            <script>document.addEventListener('wheel', e => console.log('wheel', e.deltaY, e.deltaMode));</script>
+            """);
+
+        // Two quick wheel clicks (#1459): the second extends the running animation to 80 instead of jumping.
+        await session.SendAsync(new WheelInput(Page, 20, 20, 0, 40, WheelDeltaMode.Pixel, Modifiers.None, 0, Smooth: true));
+        await session.SendAsync(new WheelInput(Page, 20, 20, 0, 40, WheelDeltaMode.Pixel, Modifiers.None, 0, Smooth: true));
+        var animated = await session.UntilAsync(m => m is ScrollPositionChanged { Y: 80 });
+        var positions = animated.OfType<ScrollPositionChanged>().Select(m => m.Y).ToList();
+        Assert.Equal(positions.Order(), positions);
+        Assert.All(positions, y => Assert.InRange(y, 0, 80));
+        // The DOM sees Chrome's values: pixels (deltaMode 0) in CSS px.
+        Assert.Equal(["wheel 40 0", "wheel 40 0"], animated.OfType<ConsoleMessage>().Select(m => m.Text));
+
+        // A touchpad's precise delta moves at once: the first position reported is the whole step.
+        await session.SendAsync(new WheelInput(Page, 20, 20, 0, 12.5f, WheelDeltaMode.Pixel, Modifiers.None, 0));
+        var precise = await session.UntilAsync(m => m is ScrollPositionChanged);
+        Assert.Equal(92.5f, Assert.IsType<ScrollPositionChanged>(precise[^1]).Y);
     }
 
     [Fact]
@@ -416,6 +442,21 @@ public sealed class EventTests
                 }
 
                 seen.Add(message);
+            }
+        }
+
+        /// <summary>The page's messages up to and with the first that <paramref name="matches"/>.</summary>
+        public async Task<List<EngineMessage>> UntilAsync(Func<EngineMessage, bool> matches)
+        {
+            var seen = new List<EngineMessage>();
+            while (true)
+            {
+                var message = await NextAsync();
+                seen.Add(message);
+                if (matches(message))
+                {
+                    return seen;
+                }
             }
         }
 

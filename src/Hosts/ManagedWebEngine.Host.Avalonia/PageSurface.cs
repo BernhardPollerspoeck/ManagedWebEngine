@@ -80,6 +80,15 @@ internal sealed class PageSurface : Control
         }
     }
 
+    /// <summary>
+    /// DIPs a wheel click scrolls (#1459): the engine's line step (40 CSS px) at zoom 100%. Wheel deltas go to the engine
+    /// in pixels, as Chrome reports them to the page, so a click scrolls as far on the screen at any zoom.
+    /// </summary>
+    internal const double WheelClickPixels = 40;
+
+    /// <summary>Whether wheel clicks scroll animated (#1459, <see cref="WebView.IsSmoothWheelScrollingEnabled"/>).</summary>
+    public bool IsSmoothWheelScrollingEnabled { get; set; } = true;
+
     /// <summary>Device pixels per DIP of the window (its render scaling); zoom is not part of it.</summary>
     public float Scale => (float)(TopLevel.GetTopLevel(this)?.RenderScaling ?? 1);
 
@@ -192,9 +201,15 @@ internal sealed class PageSurface : Control
     {
         base.OnPointerWheelChanged(e);
         var point = e.GetPosition(this);
-        // Avalonia's wheel delta is in lines with positive Y meaning up; the DOM's positive DeltaY scrolls down.
-        _core.SendWheel(new WebViewWheelInput(point.X, point.Y, -e.Delta.X, -e.Delta.Y, WheelDeltaMode.Line, ModifiersOf(e.KeyModifiers),
-            (long)e.Timestamp));
+        // Avalonia's wheel delta counts wheel clicks with positive Y meaning up; the DOM's positive DeltaY scrolls down. Avalonia
+        // has no flag for a touchpad (#1459): on X11 a wheel click is a whole ±1 (a core button 4 to 7, or one increment of
+        // XInput2's scroll valuator), a touchpad's smooth scroll a fraction of an increment ((old - new) / increment in its
+        // XI2Manager), as on Windows a precise wheel's or touchpad's part of WHEEL_DELTA. Whole clicks animate, fractions are
+        // precise and apply at once. Both go as device pixels.
+        var whole = e.Delta.X == Math.Round(e.Delta.X) && e.Delta.Y == Math.Round(e.Delta.Y);
+        var pixels = WheelClickPixels * Scale;
+        _core.SendWheel(new WebViewWheelInput(point.X, point.Y, -e.Delta.X * pixels, -e.Delta.Y * pixels, WheelDeltaMode.Pixel,
+            ModifiersOf(e.KeyModifiers), (long)e.Timestamp, whole && IsSmoothWheelScrollingEnabled));
         e.Handled = true;
     }
 

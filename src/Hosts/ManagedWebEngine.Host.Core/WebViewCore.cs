@@ -786,7 +786,7 @@ public sealed class WebViewCore
     /// <summary>A wheel or touchpad scroll of the view.</summary>
     public void SendWheel(WebViewWheelInput input) =>
         Send(new WheelInput(_page, ToDevice(input.X), ToDevice(input.Y), (float)input.DeltaX, (float)input.DeltaY, input.Mode,
-            input.Modifiers, input.TimestampMs));
+            input.Modifiers, input.TimestampMs, input.Smooth));
 
     /// <summary>A key of the view; Ctrl+V also raises <see cref="PasteRequested"/>.</summary>
     public void SendKey(WebViewKeyInput input)

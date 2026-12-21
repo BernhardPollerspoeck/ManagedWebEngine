@@ -200,7 +200,8 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     /// under the pointer the innermost scroll container that can still scroll in the wheel's direction scrolls, else the
     /// next one out, else the context's viewport; at its end the scroll goes on in the context around it (scroll chaining).
     /// Shift with a vertical-only wheel scrolls horizontally (#1292, as browsers do), so carousels scroll with it. A scroll
-    /// snap container animates to the snap position in the wheel's direction (BrowsingContext.UserScrollBy).
+    /// snap container animates to the snap position in the wheel's direction (BrowsingContext.UserScrollBy). A smooth wheel
+    /// (a wheel click, #1459) animates in a short ease-out; others (a touchpad's precise deltas) move at once.
     /// </summary>
     public void Wheel(WheelInput wheel)
     {
@@ -231,14 +232,14 @@ internal sealed partial class Page : IFrameLookup, IDisposable
                 }
 
                 var factor = WheelFactor(wheel.Mode, container.Fragment.Scrollport.Height);
-                if (ScrollContainerBy(context, container, new Point(wheel.DeltaX * factor, wheel.DeltaY * factor)))
+                if (ScrollContainerBy(context, container, new Point(wheel.DeltaX * factor, wheel.DeltaY * factor), wheel.Smooth))
                 {
                     return;
                 }
             }
 
             var viewportFactor = WheelFactor(wheel.Mode, context.Viewport.Height);
-            if (context.UserScrollBy(null, new Point(wheel.DeltaX * viewportFactor, wheel.DeltaY * viewportFactor)))
+            if (context.UserScrollBy(null, new Point(wheel.DeltaX * viewportFactor, wheel.DeltaY * viewportFactor), wheel.Smooth))
             {
                 return;
             }
@@ -274,9 +275,10 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     /// Scrolls a container by <paramref name="delta"/> along the axes the user may scroll it in; false if it cannot move
     /// that way (at the end of its range, or not user-scrollable), so the delta goes on to the next container out.
     /// </summary>
-    private bool ScrollContainerBy(BrowsingContext context, ScrollContainer container, Point delta)
+    private bool ScrollContainerBy(BrowsingContext context, ScrollContainer container, Point delta, bool smooth = false)
     {
-        return context.UserScrollBy(container, new Point(container.UserScrollableX ? delta.X : 0, container.UserScrollableY ? delta.Y : 0));
+        return context.UserScrollBy(container, new Point(container.UserScrollableX ? delta.X : 0, container.UserScrollableY ? delta.Y : 0),
+            smooth);
     }
 
     /// <summary>Sets a container's offset, clamped to its range; false if that did not change it.</summary>
