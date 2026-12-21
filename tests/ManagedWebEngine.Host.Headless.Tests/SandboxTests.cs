@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using ManagedWebEngine.Ipc;
 using ManagedWebEngine.Sandbox;
@@ -124,21 +125,83 @@ public sealed class SandboxTests : IDisposable
         }
 
         var options = new RendererProcessOptions { LinuxSandbox = new SandboxOptions { Fallback = SandboxFallback.Refuse } };
+        // A network process of its own that falls back (#1464), so the renderer's refusal is the one this test sees.
+        await using var network = NetworkProcess.Start(Path.Combine(AppContext.BaseDirectory, "ManagedWebEngine.Network.dll"));
         IpcEngineConnection connection;
         try
         {
-            connection = IpcEngineConnection.Start(HeadlessEngine.RendererPath, options: options);
+            connection = IpcEngineConnection.Start(HeadlessEngine.RendererPath, options: options, network: network);
         }
         catch (IOException exception)
         {
             // Where the namespaces are not available (as in the agent container) the start fails and says why.
-            Assert.Contains("sandbox is not available", exception.Message, StringComparison.Ordinal);
+            Assert.StartsWith("The renderer's sandbox is not available", exception.Message, StringComparison.Ordinal);
             return;
         }
 
         await using (connection)
         {
             Assert.Equal(SandboxLevel.Full, connection.Sandbox);
+        }
+    }
+
+    [Theory]
+    [InlineData(SandboxProfile.Network)]
+    [InlineData(SandboxProfile.Gpu)]
+    public async Task Landlock_lets_the_network_and_gpu_profiles_write_only_their_writable_folders(SandboxProfile profile)
+    {
+        if (!SeccompFilter.IsSupported || Landlock.Abi < 1)
+        {
+            Assert.Skip("Landlock exists on Linux 5.13 or later (x86-64, arm64) with Landlock enabled only.");
+        }
+
+        // The launcher as the host starts the network or GPU process without namespaces (#1464), with a shell in its place
+        // that tries what a taken-over process would: list $HOME, write into $HOME, write into its writable folder; and the
+        // GPU process reads the Vulkan driver and loader the environment names (tests/webgpu-probe.sh: SwiftShader). (Its
+        // messages go to standard output; /dev/null is readable only, as for the renderer.)
+        var writable = Directory.CreateTempSubdirectory("mwe-landlock-network-");
+        try
+        {
+            var shell = new ProcessStartInfo("/bin/sh");
+            shell.ArgumentList.Add("-c");
+            shell.ArgumentList.Add("""
+                listing=$(ls "$HOME" 2>&1) && echo home-listed
+                (echo x > "$HOME/mwe-landlock-probe-$$") 2>&1 && echo home-written && rm -f "$HOME/mwe-landlock-probe-$$"
+                (echo x > "$MWE_WRITABLE/written") 2>&1 && echo writable-written
+                if [ -n "$VK_ICD_FILENAMES" ]; then
+                  folder=$(dirname "$VK_ICD_FILENAMES")
+                  manifest=$(cat "$VK_ICD_FILENAMES") && driver=$(head -c 4 "$folder/libvk_swiftshader.so") && echo driver-read
+                  for loader in $(echo "$LD_LIBRARY_PATH" | tr ':' ' '); do
+                    [ -e "$loader/libvulkan.so.1" ] && content=$(head -c 4 "$loader/libvulkan.so.1") && echo loader-read
+                  done
+                fi
+                true
+                """);
+            var launcher = IpcEngineConnection.RendererStartInfo(Path.Combine(AppContext.BaseDirectory, NamespaceLauncher.FileName));
+            NamespaceLauncher.AddRenderer(launcher, shell, [writable.FullName], memoryLimitBytes: null, namespaces: false, landlock: true,
+                profile: profile);
+            launcher.Environment["MWE_WRITABLE"] = writable.FullName;
+            launcher.RedirectStandardOutput = true;
+            using var process = Process.Start(launcher)!;
+            var output = await process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+            await process.WaitForExitAsync(TestContext.Current.CancellationToken);
+
+            Assert.Equal(0, process.ExitCode);
+            var lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            Assert.Contains("writable-written", lines);
+            Assert.DoesNotContain("home-listed", lines);
+            Assert.DoesNotContain("home-written", lines);
+            if (profile == SandboxProfile.Gpu && Environment.GetEnvironmentVariable("VK_ICD_FILENAMES") is { Length: > 0 } manifest
+                && File.Exists(Path.Combine(Path.GetDirectoryName(manifest)!, "libvk_swiftshader.so")))
+            {
+                Assert.Contains("driver-read", lines);
+                Assert.Contains("loader-read", lines);
+            }
+            Assert.True(File.Exists(Path.Combine(writable.FullName, "written")));
+        }
+        finally
+        {
+            writable.Delete(recursive: true);
         }
     }
 
@@ -374,13 +437,108 @@ public sealed class SeccompFilterTests
         Assert.Equal(SeccompFilter.Allowed.Count, SeccompFilter.Allowed.Select(call => call.Name).Distinct().Count());
     }
 
-    [Fact]
-    public void Every_allowed_call_has_a_number_on_arm64_or_is_x86_64_only()
+    [Theory]
+    [InlineData(Architecture.X64)]
+    [InlineData(Architecture.Arm64)]
+    public void The_network_process_filter_allows_its_sockets_but_no_program(Architecture architecture)
     {
-        foreach (var (name, reason) in SeccompFilter.Allowed)
+        var program = SeccompFilter.Build(architecture, Pid, SandboxProfile.Network);
+        var numbers = architecture == Architecture.X64 ? X64 : Arm64;
+        var arch = architecture == Architecture.X64 ? 0xC000003Eu : 0xC00000B7u;
+        Assert.True(program.Length < 4096);
+
+        // What the runtime needs, as the renderer, the connections, the renderers' endpoint (listening already) and its folders.
+        foreach (var name in (string[])["read", "write", "mmap", "mprotect", "futex", "openat", "recvmsg", "sendmsg", "connect", "bind",
+            "accept4", "unlinkat", "renameat"])
+        {
+            Assert.Equal(Allow, Run(program, arch, numbers[name]));
+        }
+
+        // No listening (no server of its own in the host's network), no program, no other process.
+        foreach (var name in (string[])["listen", "execve", "execveat", "ptrace", "mount", "umount2", "pivot_root", "chroot", "unshare",
+            "setns", "kill", "bpf", "process_vm_readv", "wait4", "socketpair", "landlock_create_ruleset", "landlock_restrict_self"])
+        {
+            Assert.Equal(Eperm, Run(program, arch, numbers[name]));
+        }
+
+        // IPv4 and IPv6 sockets and routing netlink; no Unix domain socket (the user's D-Bus, X11, ssh-agent), no other netlink
+        // protocol (NETLINK_AUDIT 9, NETLINK_KOBJECT_UEVENT 15), no raw packet sockets (AF_PACKET) and no others (AF_ALG).
+        Assert.Equal(Allow, Run(program, arch, numbers["socket"], 2));
+        Assert.Equal(Allow, Run(program, arch, numbers["socket"], 10));
+        Assert.Equal(Allow, Run(program, arch, numbers["socket"], 16));
+        Assert.Equal(Eperm, Run(program, arch, numbers["socket"], 1));
+        Assert.Equal(Eperm, Run(program, arch, numbers["socket"], 16, 0, 9));
+        Assert.Equal(Eperm, Run(program, arch, numbers["socket"], 16, 0, 15));
+        Assert.Equal(Eperm, Run(program, arch, numbers["socket"], 17));
+        Assert.Equal(Eperm, Run(program, arch, numbers["socket"], 38));
+        // Threads, no processes; the runtime's ioctls only.
+        Assert.Equal(Eperm, Run(program, arch, numbers["clone"], 17));
+        Assert.Equal(Eperm, Run(program, arch, numbers["ioctl"], 0, 0xC0106440));
+        Assert.Equal(Enosys, Run(program, arch, numbers["clone3"]));
+    }
+
+    [Theory]
+    [InlineData(Architecture.X64)]
+    [InlineData(Architecture.Arm64)]
+    public void The_gpu_process_filter_allows_the_drivers_ioctls_but_no_network(Architecture architecture)
+    {
+        var program = SeccompFilter.Build(architecture, Pid, SandboxProfile.Gpu);
+        var numbers = architecture == Architecture.X64 ? X64 : Arm64;
+        var arch = architecture == Architecture.X64 ? 0xC000003Eu : 0xC00000B7u;
+        Assert.True(program.Length < 4096);
+
+        foreach (var name in (string[])["read", "write", "mmap", "mprotect", "futex", "openat", "memfd_create", "recvmsg", "bind", "listen",
+            "accept4"])
+        {
+            Assert.Equal(Allow, Run(program, arch, numbers[name]));
+        }
+
+        foreach (var name in (string[])["connect", "execve", "execveat", "ptrace", "mount", "unshare", "setns", "kill", "bpf",
+            "process_vm_readv", "wait4", "socketpair", "landlock_create_ruleset"])
+        {
+            Assert.Equal(Eperm, Run(program, arch, numbers[name]));
+        }
+
+        // Only Unix domain stream sockets (also with SOCK_CLOEXEC and SOCK_NONBLOCK): the renderers' endpoint; no datagram
+        // socket, which could send to /dev/log without connect, and no Internet socket.
+        Assert.Equal(Allow, Run(program, arch, numbers["socket"], 1, 1));
+        Assert.Equal(Allow, Run(program, arch, numbers["socket"], 1, 0x80801));
+        Assert.Equal(Eperm, Run(program, arch, numbers["socket"], 1, 2));
+        Assert.Equal(Eperm, Run(program, arch, numbers["socket"], 1, 5));
+        Assert.Equal(Eperm, Run(program, arch, numbers["socket"], 2, 1));
+        Assert.Equal(Eperm, Run(program, arch, numbers["socket"], 10, 1));
+        // ioctl: the runtime's (FIONREAD), DRM (DRM_IOCTL_VERSION, an i915 GEM call), dma-buf (DMA_BUF_IOCTL_SYNC), sync files
+        // (SYNC_IOC_MERGE) and NVIDIA's; not TIOCSTI (typing into the terminal) nor other devices' (a loop device's).
+        foreach (var request in (ulong[])[0x541B, 0xC0406400, 0xC010646B, 0x40086200, 0xC0303E03, 0xC00446CA])
+        {
+            Assert.Equal(Allow, Run(program, arch, numbers["ioctl"], 0, request));
+        }
+
+        Assert.Equal(Eperm, Run(program, arch, numbers["ioctl"], 0, 0x5412));
+        Assert.Equal(Eperm, Run(program, arch, numbers["ioctl"], 0, 0x4C00));
+        Assert.Equal(Eperm, Run(program, arch, numbers["clone"], 17));
+    }
+
+    [Fact]
+    public void The_renderer_profile_is_the_renderers_filter()
+    {
+        Assert.Equal(SeccompFilter.Build(Architecture.X64, Pid), SeccompFilter.Build(Architecture.X64, Pid, SandboxProfile.Renderer));
+        Assert.Same(SeccompFilter.Allowed, SeccompFilter.AllowedFor(SandboxProfile.Renderer));
+    }
+
+    [Theory]
+    [InlineData(SandboxProfile.Renderer)]
+    [InlineData(SandboxProfile.Network)]
+    [InlineData(SandboxProfile.Gpu)]
+    public void Every_allowed_call_has_a_number_on_arm64_or_is_x86_64_only(SandboxProfile profile)
+    {
+        var allowed = SeccompFilter.AllowedFor(profile);
+        Assert.Equal(allowed.Count, allowed.Select(a => a.Name).Distinct().Count());
+        foreach (var (name, reason) in allowed)
         {
             Assert.True(X64.ContainsKey(name), $"{name} has no x86-64 number");
             Assert.True(Arm64.ContainsKey(name) || reason.Contains("x86-64 only", StringComparison.Ordinal), $"{name} has no arm64 number");
+            Assert.False(string.IsNullOrWhiteSpace(reason), $"{name} has no reason");
         }
     }
 
@@ -416,6 +574,9 @@ public sealed class SeccompFilterTests
                     break;
                 case 0x45:
                     pc += (a & instruction.Value) != 0 ? instruction.JumpTrue : instruction.JumpFalse;
+                    break;
+                case 0x54:
+                    a &= instruction.Value;
                     break;
                 case 0x06:
                     return instruction.Value;

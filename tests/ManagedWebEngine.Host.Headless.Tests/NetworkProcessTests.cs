@@ -30,6 +30,45 @@ public sealed class NetworkProcessTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task The_network_process_runs_under_its_own_seccomp_filter()
+    {
+        if (!ManagedWebEngine.Sandbox.Linux.SeccompFilter.IsSupported)
+        {
+            Assert.Skip("The seccomp filter exists for Linux on x86-64 and arm64 only.");
+        }
+
+        await using var network = NetworkProcess.Start(NetworkProgram);
+        Assert.True(SandboxedProcess.IsFiltered(network.ProcessId), "The network program runs without its seccomp filter.");
+    }
+
+    [Fact]
+    public async Task Refusing_the_fallback_starts_the_network_process_only_in_its_namespaces()
+    {
+        if (!ManagedWebEngine.Sandbox.Linux.SeccompFilter.IsSupported)
+        {
+            Assert.Skip("The seccomp filter exists for Linux on x86-64 and arm64 only.");
+        }
+
+        NetworkProcess network;
+        try
+        {
+            network = NetworkProcess.Start(NetworkProgram,
+                linuxSandbox: new ManagedWebEngine.Sandbox.SandboxOptions { Fallback = ManagedWebEngine.Sandbox.SandboxFallback.Refuse });
+        }
+        catch (IOException exception)
+        {
+            // Where the namespaces are not available (as in the agent container) the start fails and says why.
+            Assert.StartsWith("The network process's sandbox is not available", exception.Message, StringComparison.Ordinal);
+            return;
+        }
+
+        await using (network)
+        {
+            Assert.True(SandboxedProcess.IsFiltered(network.ProcessId), "The network program runs without its seccomp filter.");
+        }
+    }
+
+    [Fact]
     public async Task A_killed_network_process_fails_the_pending_request_with_connection_failed_and_is_started_again()
     {
         using var timeout = Timeout();

@@ -1,5 +1,8 @@
 using ManagedWebEngine.Host;
+using ManagedWebEngine.Sandbox;
+using ManagedWebEngine.Sandbox.Linux;
 using System.Diagnostics;
+using System.Net.Sockets;
 
 namespace ManagedWebEngine.Ipc;
 
@@ -19,8 +22,14 @@ public sealed class NetworkProcess : IAsyncDisposable
     private readonly string? _cacheFolder;
     private readonly long? _cacheMaxBytes;
     private readonly UserAgentOptions _userAgent;
+    private readonly SandboxOptions _linuxSandbox;
     private readonly Lock _lock = new();
-    private readonly CancellationTokenSource _stop = new();
+    private readonly CancellationTokenSource _stop;
+    // The host's file socket (#1464, Linux): the network program asks there for each file: request's file, which the host
+    // checks against the grants it keeps (_files) and hands over opened; null on Windows, where the program reads them itself.
+    private readonly string? _filesEndpoint;
+    private readonly FileGrants _files;
+    private readonly Task _filesServer;
     private Process _process;
     // The control connection's secret (the program's first input line) and the folders granted per renderer token (#1217);
     // kept here, so a restarted network program gets them again.
@@ -30,8 +39,14 @@ public sealed class NetworkProcess : IAsyncDisposable
     private bool _disposed;
 
     private NetworkProcess(string programPath, string sessionDirectory, string endpoint, TimeSpan startTimeout, string? allowedIdentity,
-        string? cookieFolder, string? cacheFolder, long? cacheMaxBytes, UserAgentOptions userAgent, Process process, string secret)
+        string? cookieFolder, string? cacheFolder, long? cacheMaxBytes, UserAgentOptions userAgent, SandboxOptions linuxSandbox,
+        CancellationTokenSource stop, string? filesEndpoint, FileGrants files, Task filesServer, Process process, string secret)
     {
+        _linuxSandbox = linuxSandbox;
+        _stop = stop;
+        _filesEndpoint = filesEndpoint;
+        _files = files;
+        _filesServer = filesServer;
         _allowedIdentity = allowedIdentity;
         _cookieFolder = cookieFolder;
         _cacheFolder = cacheFolder;
@@ -78,30 +93,81 @@ public sealed class NetworkProcess : IAsyncDisposable
     /// cookie jar is in memory. <paramref name="userAgent"/> names the identity its transports send when a request names none
     /// (#1274; Core names one on every request); null takes the default options. With <paramref name="cacheFolder"/> the HTTP
     /// cache is kept on disk in that folder (#1431, one engine per folder, at most <paramref name="cacheMaxBytes"/>, 256 MB when
-    /// null), without it in memory.
+    /// null), without it in memory. On Linux the program runs in its sandbox (#1464, <paramref name="linuxSandbox"/>, by
+    /// default on with the fallback <see cref="SandboxFallback.Warn"/>): its own seccomp list, and through the sandbox launcher
+    /// its namespaces (the host's network) and Landlock, writing only its session, cookie and cache folders; it reads local
+    /// files only as the host hands them over. With <see cref="SandboxFallback.Refuse"/> and no namespaces it throws
+    /// <see cref="IOException"/>.
     /// </summary>
     public static NetworkProcess Start(string programPath, TimeSpan? startTimeout = null, string? allowedIdentity = null,
-        string? cookieFolder = null, UserAgentOptions? userAgent = null, string? cacheFolder = null, long? cacheMaxBytes = null)
+        string? cookieFolder = null, UserAgentOptions? userAgent = null, string? cacheFolder = null, long? cacheMaxBytes = null,
+        SandboxOptions? linuxSandbox = null)
     {
         userAgent ??= new UserAgentOptions();
+        linuxSandbox ??= new SandboxOptions();
         ArgumentException.ThrowIfNullOrEmpty(programPath);
         // Fails early for a missing program.
         IpcEngineConnection.RendererStartInfo(programPath);
         var sessionDirectory = IpcEngineConnection.CreateSessionDirectory();
         var endpoint = IpcTransport.NewEndpoint(sessionDirectory, "network.sock");
         var timeout = startTimeout ?? TimeSpan.FromSeconds(30);
+        var stop = new CancellationTokenSource();
+        var files = new FileGrants();
+        var filesServer = Task.CompletedTask;
         try
         {
             var secret = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
-            var process = StartProgram(programPath, endpoint, timeout, allowedIdentity, cookieFolder, cacheFolder, cacheMaxBytes, userAgent, secret);
+            string? filesEndpoint = null;
+            if (!OperatingSystem.IsWindows())
+            {
+                filesEndpoint = IpcTransport.NewEndpoint(sessionDirectory, "files.sock");
+                filesServer = ServeFilesAsync(filesEndpoint, files, secret, stop.Token);
+            }
+
+            var process = StartProgram(programPath, sessionDirectory, endpoint, filesEndpoint, timeout, allowedIdentity, cookieFolder, cacheFolder,
+                cacheMaxBytes, userAgent, linuxSandbox, secret);
             return new NetworkProcess(programPath, sessionDirectory, endpoint, timeout, allowedIdentity, cookieFolder, cacheFolder, cacheMaxBytes,
-                userAgent, process, secret);
+                userAgent, linuxSandbox, stop, filesEndpoint, files, filesServer, process, secret);
         }
         catch
         {
+            stop.Cancel();
+            filesServer.ContinueWith(_ => { }, TaskScheduler.Default).Wait();
+            stop.Dispose();
             IpcEngineConnection.TryDelete(sessionDirectory);
             throw;
         }
+    }
+
+    // The host's file socket (#1464): each network program connects once (before its filter) and asks there for one file
+    // after another, each answered with the opened file or none. Listens before it returns, so the program can connect as
+    // soon as it runs.
+    private static Task ServeFilesAsync(string endpoint, FileGrants files, string secret, CancellationToken cancellationToken)
+    {
+        var listening = new TaskCompletionSource();
+        var serve = IpcTransport.AcceptManyAsync(endpoint, listening.SetResult, stream => _ = Task.Run(async () =>
+        {
+            await using (stream.ConfigureAwait(false))
+            {
+                try
+                {
+                    await files.ServeOpenAsync((NetworkStream)stream, secret, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is IOException or SocketException or ObjectDisposedException
+                    or OperationCanceledException or EndOfStreamException)
+                {
+                    // The network program went away or sent nothing readable.
+                }
+            }
+        }, CancellationToken.None), cancellationToken);
+        Task.WhenAny(listening.Task, serve).GetAwaiter().GetResult();
+        if (!listening.Task.IsCompleted)
+        {
+            serve.GetAwaiter().GetResult();
+            throw new IOException("The host's file socket for the network process could not be opened.");
+        }
+
+        return serve.ContinueWith(_ => { }, TaskScheduler.Default);
     }
 
     public async ValueTask DisposeAsync()
@@ -136,6 +202,7 @@ public sealed class NetworkProcess : IAsyncDisposable
 
         process.Dispose();
         await _control.DisposeAsync().ConfigureAwait(false);
+        await _filesServer.ConfigureAwait(false);
         _stop.Dispose();
         IpcEngineConnection.TryDelete(_sessionDirectory);
     }
@@ -156,8 +223,8 @@ public sealed class NetworkProcess : IAsyncDisposable
         {
             try
             {
-                var next = StartProgram(_programPath, Endpoint, _startTimeout, _allowedIdentity, _cookieFolder, _cacheFolder, _cacheMaxBytes,
-                    _userAgent, _secret);
+                var next = StartProgram(_programPath, _sessionDirectory, Endpoint, _filesEndpoint, _startTimeout, _allowedIdentity, _cookieFolder,
+                    _cacheFolder, _cacheMaxBytes, _userAgent, _linuxSandbox, _secret);
                 lock (_lock)
                 {
                     if (_disposed)
@@ -209,6 +276,7 @@ public sealed class NetworkProcess : IAsyncDisposable
             folders.Add(folder);
         }
 
+        _files.Grant(token, folder);
         await SendGrantsAsync(token, [folder], cancellationToken).ConfigureAwait(false);
     }
 
@@ -247,8 +315,9 @@ public sealed class NetworkProcess : IAsyncDisposable
             w.Write(sha256Fingerprint);
         })], cancellationToken);
 
-    private static Process StartProgram(string programPath, string endpoint, TimeSpan timeout, string? allowedIdentity, string? cookieFolder,
-        string? cacheFolder, long? cacheMaxBytes, UserAgentOptions userAgent, string secret)
+    private static Process StartProgram(string programPath, string sessionDirectory, string endpoint, string? filesEndpoint, TimeSpan timeout,
+        string? allowedIdentity, string? cookieFolder, string? cacheFolder, long? cacheMaxBytes, UserAgentOptions userAgent,
+        SandboxOptions linuxSandbox, string secret)
     {
         var start = IpcEngineConnection.RendererStartInfo(programPath);
         start.ArgumentList.Add("--endpoint");
@@ -278,6 +347,24 @@ public sealed class NetworkProcess : IAsyncDisposable
             }
         }
 
+        if (filesEndpoint is not null)
+        {
+            start.ArgumentList.Add("--files");
+            start.ArgumentList.Add(filesEndpoint);
+        }
+
+        // Its sandbox (#1464): it writes its session folder (its endpoint), the cookie and the cache folder, which must exist
+        // to be part of its mount view and its Landlock rules.
+        List<string> writable = [sessionDirectory];
+        foreach (var folder in (string?[])[cookieFolder, cacheFolder])
+        {
+            if (folder is not null)
+            {
+                writable.Add(Directory.CreateDirectory(Path.GetFullPath(folder)).FullName);
+            }
+        }
+
+        start = IpcEngineConnection.SandboxedStart(programPath, start, SandboxProfile.Network, linuxSandbox, writable);
         start.RedirectStandardInput = true;
         start.RedirectStandardOutput = true;
         var process = Process.Start(start) ?? throw new IOException("The network process could not be started.");

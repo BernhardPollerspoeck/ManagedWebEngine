@@ -26,13 +26,20 @@ public static class NetworkServer
     /// none is kept.
     /// </param>
     /// <param name="credentials">The known HTTP credentials of every renderer (#1299); null keeps them in this server's memory.</param>
+    /// <param name="sockets">
+    /// The network program's endpoint and connection to the host's file socket, made before its filter (#1464, Linux):
+    /// this server serves on that endpoint, and file: requests are checked and opened by the host, with
+    /// <paramref name="controlSecret"/>; without them it creates the endpoint and reads the files below the folders granted
+    /// to it itself.
+    /// </param>
     public static async Task ServeAsync(IHttpTransport http, ICookieStore cookies, IHttpCache cache, string endpoint,
         Action? listening = null, CancellationToken cancellationToken = default, string? allowedIdentity = null,
         string? controlSecret = null, IWebSocketTransport? webSockets = null, IHttpCredentialStore? credentials = null,
-        CertificateExceptionList? certificateExceptions = null)
+        CertificateExceptionList? certificateExceptions = null, NetworkSockets? sockets = null)
     {
         credentials ??= new MemoryHttpCredentialStore();
-        var grants = new FileGrants();
+        using var owned = sockets;
+        var grants = new FileGrants(sockets?.HostFiles, controlSecret);
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(cookies);
         ArgumentNullException.ThrowIfNull(cache);
@@ -49,7 +56,7 @@ public static class NetworkServer
                     connections.Add(Task.Run(() => ServeConnectionAsync(http, cookies, cache, credentials, stream, grants, controlSecret, webSockets,
                         certificateExceptions, cancellationToken), CancellationToken.None));
                 }
-            }, cancellationToken, allowedIdentity).ConfigureAwait(false);
+            }, cancellationToken, allowedIdentity, sockets?.Listener).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
