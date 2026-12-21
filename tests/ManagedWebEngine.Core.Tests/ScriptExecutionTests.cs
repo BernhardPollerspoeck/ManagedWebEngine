@@ -90,6 +90,34 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Compound_bitwise_and_shift_assignments_work_on_BigInts()
+    {
+        // Cloudflare Turnstile's challenge script stopped on these (#1449): Jint 4.6.2 threw "Cannot convert a BigInt value
+        // to a number" for &=, |=, ^=, <<= and >>= on BigInts; >>>= on a BigInt is a TypeError by the standard (13.15.2).
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <script>
+                let x = 6n; x &= 3n;
+                const o = { v: 6n }; o.v |= 3n;
+                const a = [6n]; a[0] ^= 3n;
+                let l = 6n; l <<= 3n;
+                let r = -6n; r >>= 1n;
+                let u = 6n; let unsigned = 'no error';
+                try { u >>>= 1n; } catch (e) { unsigned = e.constructor.name; }
+                let mixed = 6n; let mixedError = 'no error';
+                try { mixed &= 1; } catch (e) { mixedError = e.constructor.name; }
+                console.log([x, o.v, a[0], l, r, typeof x, unsigned, mixedError].join(' '));
+                </script>
+                """),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is LoadStateChanged { State: LoadState.Complete });
+
+        Assert.Equal(["2 7 5 48 -3 bigint TypeError TypeError"], messages.OfType<ConsoleMessage>().Select(m => m.Text));
+    }
+
+    [Fact]
     public async Task Uncaught_errors_of_scripts_listeners_and_timers_show_their_stack_in_the_console()
     {
         var site = new Site

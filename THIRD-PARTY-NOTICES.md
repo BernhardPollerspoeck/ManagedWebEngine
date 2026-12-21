@@ -44,7 +44,7 @@ versions lists both.
 | `HarfBuzzSharp.NativeAssets.macOS` | 8.3.1.5, 8.3.1.3 | MIT | https://github.com/mono/SkiaSharp | © Microsoft Corporation. All rights reserved. |
 | `HarfBuzzSharp.NativeAssets.WebAssembly` | 8.3.1.3 | MIT | https://github.com/mono/SkiaSharp | © Microsoft Corporation. All rights reserved. |
 | `HarfBuzzSharp.NativeAssets.Win32` | 8.3.1.5, 8.3.1.3 | MIT | https://github.com/mono/SkiaSharp | © Microsoft Corporation. All rights reserved. |
-| `Jint` | 4.6.2 | BSD-2-Clause | https://github.com/sebastienros/jint | Sebastien Ros |
+| `Jint` | 4.11.0 | BSD-2-Clause | https://github.com/sebastienros/jint | Sebastien Ros |
 | `MicroCom.Runtime` | 0.11.6 | MIT | https://github.com/kekekeks/MicroCom | Copyright 2021 © Nikita Tsukanov |
 | `Microsoft.DotNet.PlatformAbstractions` | 3.1.6 | MIT | https://github.com/dotnet/core-setup | © Microsoft Corporation. All rights reserved. |
 | `Microsoft.Extensions.AI.Abstractions` | 10.11.0 | MIT | https://github.com/dotnet/extensions | © Microsoft Corporation. All rights reserved. |
