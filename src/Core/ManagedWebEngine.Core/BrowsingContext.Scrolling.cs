@@ -52,9 +52,11 @@ internal sealed partial class BrowsingContext
     /// <summary>
     /// A user scroll by <paramref name="delta"/> (CSS px) of a scroll container, or of the viewport for null. A snap
     /// container animates to the snap position in that direction (from the target of a running animation, so wheel
-    /// steps add up); others move at once. False if the scroller cannot move that way, so the scroll chains on.
+    /// steps add up); others move at once, or with <paramref name="smooth"/> (a wheel click, #1459) in a short ease-out from
+    /// the target of a running animation, so quick clicks add up without jumping. False if the scroller cannot move that
+    /// way, so the scroll chains on.
     /// </summary>
-    public bool UserScrollBy(ScrollContainer? container, Point delta)
+    public bool UserScrollBy(ScrollContainer? container, Point delta, bool smooth = false)
     {
         // Nothing to move this way (a vertical wheel over a carousel): the scroll chains on, the carousel does not snap.
         if (Document is null || delta == default)
@@ -79,8 +81,22 @@ internal sealed partial class BrowsingContext
             return true;
         }
 
-        ScrollAnimations.Cancel(key);
         SnapTargets.Remove(key);
+        if (smooth)
+        {
+            var from = ScrollAnimations.TargetOf(key) ?? current;
+            var to = Clamp(container, new Point(from.X + delta.X, from.Y + delta.Y));
+            if (Near(to, from))
+            {
+                return false;
+            }
+
+            ScrollAnimations.StartWheel(key, current, to);
+            _page.RequestFrame();
+            return true;
+        }
+
+        ScrollAnimations.Cancel(key);
         return SetOffset(container, new Point(current.X + delta.X, current.Y + delta.Y));
     }
 

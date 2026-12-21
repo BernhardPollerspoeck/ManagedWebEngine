@@ -483,9 +483,31 @@ public sealed class WebViewTests
             input.OfType<KeyInput>().Where(k => k.Action == KeyAction.Down).Select(k => (k.Key, k.Modifiers)));
         Assert.Equal("ab", string.Concat(input.OfType<TextInput>().Select(t => t.Text)));
         Assert.Equal(new PasteText(Page, "pasted"), Assert.Single(input.OfType<PasteText>()));
-        Assert.Equal(1, Assert.Single(input.OfType<WheelInput>()).DeltaY);
+        Assert.Equal(PageSurface.WheelClickPixels, Assert.Single(input.OfType<WheelInput>()).DeltaY);
         // Tab stays in the page: the proxy keeps Avalonia's focus.
         Assert.Same(proxy, window.FocusManager.GetFocusedElement());
+    });
+
+    [Fact]
+    public Task Wheel_clicks_go_as_smooth_pixels_and_fractional_deltas_as_precise_pixels() => Run((view, engine) =>
+    {
+        var window = Assert.IsType<Window>(TopLevel.GetTopLevel(view));
+        Assert.True(view.IsSmoothWheelScrollingEnabled);
+        var sent = engine.Sent.Count;
+
+        // Two wheel clicks down, a touchpad's fraction of one (as XInput2's smooth scroll gives), and a click with the
+        // animation turned off (#1459).
+        window.MouseWheel(new Point(50, 50), new Vector(0, -1));
+        window.MouseWheel(new Point(50, 50), new Vector(0, -2));
+        window.MouseWheel(new Point(50, 50), new Vector(0.5, 0.25));
+        view.IsSmoothWheelScrollingEnabled = false;
+        window.MouseWheel(new Point(50, 50), new Vector(0, -1));
+        Pump(() => engine.Sent.Skip(sent).OfType<WheelInput>().Count() == 4);
+
+        var wheels = engine.Sent.Skip(sent).OfType<WheelInput>().ToList();
+        Assert.All(wheels, w => Assert.Equal(WheelDeltaMode.Pixel, w.Mode));
+        Assert.Equal([(0f, 40f, true), (0f, 80f, true), (-20f, -10f, false), (0f, 40f, false)],
+            wheels.Select(w => (w.DeltaX, w.DeltaY, w.Smooth)));
     });
 
     [Fact]

@@ -377,6 +377,16 @@ public sealed class WebView : Control
     /// </summary>
     public IUrlCheck? UrlCheck { get; set; }
 
+    /// <summary>
+    /// Whether mouse wheel clicks scroll the page animated, in a short ease-out as in Chrome (#1459; default true). A
+    /// touchpad's precise scrolling always follows the fingers at once; false makes wheel clicks jump too.
+    /// </summary>
+    public bool IsSmoothWheelScrollingEnabled
+    {
+        get => _surface.IsSmoothWheelScrollingEnabled;
+        set => _surface.IsSmoothWheelScrollingEnabled = value;
+    }
+
     /// <summary>The id of the view's page on the connection (default 1); set it before the view is shown.</summary>
     public PageId Page
     {

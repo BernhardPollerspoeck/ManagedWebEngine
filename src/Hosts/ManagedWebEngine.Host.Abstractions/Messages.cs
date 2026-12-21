@@ -172,9 +172,12 @@ public sealed record Resize(PageId Page, int Width, int Height, float DeviceScal
 public sealed record PointerInput(PageId Page, PointerAction Action, float X, float Y, MouseButton Button, MouseButtons Buttons,
     Modifiers Modifiers, long TimestampMs) : HostMessage(Page);
 
-/// <summary>Scroll wheel and touchpad.</summary>
+/// <summary>
+/// Scroll wheel and touchpad. Smooth (#1459): a wheel click the engine animates in a short ease-out, as Chrome does; false
+/// for deltas that apply at once (a touchpad's precise ones, a host that turned the animation off).
+/// </summary>
 public sealed record WheelInput(PageId Page, float X, float Y, float DeltaX, float DeltaY, WheelDeltaMode Mode, Modifiers Modifiers,
-    long TimestampMs) : HostMessage(Page);
+    long TimestampMs, bool Smooth = false) : HostMessage(Page);
 
 /// <summary>Keys, with DOM KeyboardEvent names (key, code) so no host key enum leaks in.</summary>
 public sealed record KeyInput(PageId Page, KeyAction Action, string Key, string Code, Modifiers Modifiers, bool Repeat,
@@ -1176,7 +1179,7 @@ public sealed record RemoteFramePointer(PageId Page, int Frame, PointerAction Ac
 
 /// <summary>A <see cref="WheelInput"/> over the remote frame's content box, X and Y moved into the frame's viewport (device px).</summary>
 public sealed record RemoteFrameWheel(PageId Page, int Frame, float X, float Y, float DeltaX, float DeltaY, WheelDeltaMode Mode,
-    Modifiers Modifiers, long TimestampMs) : EngineMessage(Page);
+    Modifiers Modifiers, long TimestampMs, bool Smooth = false) : EngineMessage(Page);
 
 /// <summary>A <see cref="KeyInput"/> while the remote frame has the focus (it was clicked last).</summary>
 public sealed record RemoteFrameKey(PageId Page, int Frame, KeyAction Action, string Key, string Code, Modifiers Modifiers, bool Repeat,

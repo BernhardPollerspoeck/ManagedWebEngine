@@ -205,7 +205,7 @@ internal sealed partial class Page
     private void PublishRemoteInput(int frame, HostMessage input) => Publish(input switch
     {
         PointerInput p => new RemoteFramePointer(_id, frame, p.Action, p.X, p.Y, p.Button, p.Buttons, p.Modifiers, p.TimestampMs),
-        WheelInput w => new RemoteFrameWheel(_id, frame, w.X, w.Y, w.DeltaX, w.DeltaY, w.Mode, w.Modifiers, w.TimestampMs),
+        WheelInput w => new RemoteFrameWheel(_id, frame, w.X, w.Y, w.DeltaX, w.DeltaY, w.Mode, w.Modifiers, w.TimestampMs, w.Smooth),
         KeyInput k => new RemoteFrameKey(_id, frame, k.Action, k.Key, k.Code, k.Modifiers, k.Repeat, k.TimestampMs),
         TextInput t => new RemoteFrameText(_id, frame, t.Text, Paste: false),
         PasteText t => new RemoteFrameText(_id, frame, t.Text, Paste: true, t.Html, t.Files),
