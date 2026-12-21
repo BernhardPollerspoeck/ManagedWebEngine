@@ -41,7 +41,8 @@ operators (`6n & 3n`) work. Checked against the published Jint packages: 4.6.3, 
 **Fix: Jint 4.11.0.** The CEO chose the smallest upgrade with the fix, 4.10.0. 4.10.0 and 4.10.1 have a regression of their own:
 an arrow function made in a setter that is defined inside a `for (const name of …)` loop sees the last iteration's `name`, so
 the `on…` handler properties of WebSocket and XMLHttpRequest called the wrong handler (`onclose` for `open`; nine Core tests
-failed). 4.11.0 fixes both and is the engine's Jint now. The reduced case is the Core test
+failed). 4.11.0 fixes both and is the engine's Jint now. 4.11.0 no longer fills `import.meta.url` itself (it leaves
+HTML's "HostGetImportMetaProperties" to the host; the Blazor app's `dotnet.js` stopped on it), so the engine's Jint host gives it. The reduced case is the Core test
 `ScriptExecutionTests.Compound_bitwise_and_shift_assignments_work_on_BigInts` (red on 4.6.2, green on 4.11.0); no upstream issue
 is needed, as Jint has fixed it.
 
