@@ -184,6 +184,23 @@ public abstract class ScriptEngineContract
     }
 
     [Fact]
+    public void Compound_bitwise_and_shift_assignments_compute_bigints()
+    {
+        // Cloudflare's challenge script shifts BigInts with >>= (#1447); numbers keep working the same.
+        var (realm, host) = CreateRealm();
+        var result = realm.Evaluate(new ScriptSource("""
+            let a = 0x10n, b = 6n, c = 5n, d = 1n, e = -8n;
+            const o = { p: 3n }, q = [0n, 2n], k = 0;
+            a >>= 2n; b |= 1n; c &= 4n; d <<= 70n; e >>= 1n; o.p ^= 1n; q[k ^ 1] <<= 1n;
+            let n = 12; n >>= 1; n |= 1; n &= 6; n <<= 2; n ^= 3;
+            console.log(a, b, c, d, e, o.p, q[1], n, typeof a);
+            """, Url));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal([$"Log 4 7 4 1180591620717411303424 -4 2 4 27 bigint @{Url}:5"], host.Console);
+    }
+
+    [Fact]
     public void A_throwing_callback_is_reported_by_invoke()
     {
         var (realm, _) = CreateRealm();

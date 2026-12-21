@@ -191,7 +191,7 @@ internal sealed partial class JintRealm : IScriptRealm
         _depth++;
         try
         {
-            var prepared = FunctionSourceText.PrepareScript(AsyncResumeRewriter.Rewrite(text, module: false), source.Url);
+            var prepared = FunctionSourceText.PrepareScript(AsyncResumeRewriter.Rewrite(BigIntAssignmentRewriter.Rewrite(text, module: false), module: false), source.Url);
             ScriptParsing(source, source.Url, prepared.Program!);
             _engine.Execute(prepared);
             return ScriptResult.Success;
@@ -819,7 +819,7 @@ internal sealed partial class JintRealm : IScriptRealm
             if (realm._entryTexts.TryGetValue(resolved.Key, out var entry))
             {
                 realm._debugger?.ParsedModule(resolved.Key, realm.DisplayUrl(resolved.Key), entry);
-                return FunctionSourceText.BuildModule(engine, resolved, AsyncResumeRewriter.Rewrite(entry, module: true));
+                return FunctionSourceText.BuildModule(engine, resolved, AsyncResumeRewriter.Rewrite(BigIntAssignmentRewriter.Rewrite(entry, module: true), module: true));
             }
 
             var loaded = realm._host.LoadModule(resolved.Key)
@@ -830,7 +830,7 @@ internal sealed partial class JintRealm : IScriptRealm
             }
 
             realm._debugger?.ParsedModule(resolved.Key, loaded.Url, loaded.Text);
-            return FunctionSourceText.BuildModule(engine, resolved, AsyncResumeRewriter.Rewrite(loaded.Text, module: true));
+            return FunctionSourceText.BuildModule(engine, resolved, AsyncResumeRewriter.Rewrite(BigIntAssignmentRewriter.Rewrite(loaded.Text, module: true), module: true));
         }
     }
 
