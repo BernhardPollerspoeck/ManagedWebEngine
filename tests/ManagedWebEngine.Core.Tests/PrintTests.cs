@@ -129,6 +129,103 @@ public sealed class PrintTests
 
     private static byte[] Pixels(IEnumerable<PrintBand> bands) => bands.SelectMany(band => band.Pixels).ToArray();
 
+    // Three 400 x 300 pages with a red, a green and a blue block: each page looks different.
+    private const string ThreePages = """
+        <style>@page { size: 400px 300px; margin: 50px } body { margin: 0 } div { height: 200px }</style>
+        <div style="background:red"></div><div style="background:lime"></div><div style="background:blue"></div>
+        """;
+
+    [Fact]
+    public async Task Preview_page_n_is_pixel_equal_to_page_n_of_the_raster_print_at_the_same_resolution()
+    {
+        // The print preview (#1456): the same layout, pagination and painting as the raster print of the print dialog.
+        await using var session = await Session.StartAsync(ThreePages);
+        var options = Request() with { Backgrounds = true, RasterScale = 1.5f };
+
+        var (printed, printMessages) = await session.PrintAsync(options);
+        var (previewed, previewMessages) = await session.PrintAsync(options with { PreviewPages = "2-3" });
+
+        Assert.Equal((3, 3), (printed.PageCount, printed.TotalPages));
+        Assert.Equal((2, 3, (string?)null), (previewed.PageCount, previewed.TotalPages, previewed.Error));
+        var print = printMessages.OfType<PrintBand>().ToList();
+        var preview = previewMessages.OfType<PrintBand>().ToList();
+        Assert.Equal([1, 2, 3], print.Select(band => band.PageNumber).Distinct());
+        Assert.Equal([2, 3], preview.Select(band => band.PageNumber).Distinct());
+        Assert.All(preview, band => Assert.Equal((600, 450, 400f, 300f), (band.Width, band.Height, band.PageWidth, band.PageHeight)));
+        foreach (var number in new[] { 2, 3 })
+        {
+            Assert.Equal(Pixels(print.Where(band => band.PageNumber == number)), Pixels(preview.Where(band => band.PageNumber == number)));
+        }
+
+        Assert.NotEqual(Pixels(preview.Where(band => band.PageNumber == 2)), Pixels(preview.Where(band => band.PageNumber == 3)));
+    }
+
+    [Fact]
+    public async Task Preview_options_change_the_pages_and_the_total()
+    {
+        await using var session = await Session.StartAsync("""
+            <style>body { margin: 0 } div { height: 500px; background: red }</style><div></div><div></div><div></div>
+            """);
+
+        var (portrait, portraitMessages) = await session.PrintAsync(Request() with { PreviewPages = "1" });
+        var (landscape, landscapeMessages) = await session.PrintAsync(Request(landscape: true) with { PreviewPages = "1" });
+        var (half, _) = await session.PrintAsync(Request() with { PreviewPages = "1", Scale = 0.5f });
+        var (ranged, rangedMessages) = await session.PrintAsync(Request("2") with { PreviewPages = "" });
+        var (outside, outsideMessages) = await session.PrintAsync(Request() with { PreviewPages = "9" });
+        var (_, backgroundMessages) = await session.PrintAsync(Request() with { PreviewPages = "1", Backgrounds = true });
+        var (_, marginMessages) = await session.PrintAsync(Request() with { PreviewPages = "1", Backgrounds = true, MarginTop = 0, MarginLeft = 0 });
+
+        // 1500 px of content: 2 A4 pages in portrait (1046 px each), 3 in landscape (718 px), 1 at half the scale.
+        Assert.Equal((2, 3, 1), (portrait.TotalPages, landscape.TotalPages, half.TotalPages));
+        var page = portraitMessages.OfType<PrintBand>().First();
+        Assert.Equal((794, 1123), (page.Width, page.Height));
+        var turned = landscapeMessages.OfType<PrintBand>().First();
+        Assert.Equal((1123, 794), (turned.Width, turned.Height));
+        // The page ranges select page 2 only; a page the document does not have is no error, just none.
+        Assert.Equal((1, 2), (ranged.PageCount, ranged.TotalPages));
+        Assert.Equal([2], rangedMessages.OfType<PrintBand>().Select(band => band.PageNumber).Distinct());
+        Assert.Equal((0, 2, (string?)null), (outside.PageCount, outside.TotalPages, outside.Error));
+        Assert.Empty(outsideMessages.OfType<PrintBand>());
+        // The red block at (40, 40) shows only with backgrounds; without margins it starts at (0, 0), else at 1 cm.
+        var plain = Pixels(portraitMessages.OfType<PrintBand>());
+        var colored = Pixels(backgroundMessages.OfType<PrintBand>());
+        var noMargins = Pixels(marginMessages.OfType<PrintBand>());
+        var inside = (40 * 794 + 40) * 4;
+        var corner = (5 * 794 + 5) * 4;
+        Assert.NotEqual((0, 0, 255), (plain[inside], plain[inside + 1], plain[inside + 2]));
+        Assert.Equal((0, 0, 255), (colored[inside], colored[inside + 1], colored[inside + 2]));
+        Assert.NotEqual((0, 0, 255), (colored[corner], colored[corner + 1], colored[corner + 2]));
+        Assert.Equal((0, 0, 255), (noMargins[corner], noMargins[corner + 1], noMargins[corner + 2]));
+    }
+
+    [Fact]
+    public async Task Beforeprint_fires_once_per_preview_session_and_afterprint_at_its_end()
+    {
+        await using var session = await Session.StartAsync(ThreePages + """
+            <script>
+              addEventListener('beforeprint', () => console.log('beforeprint ' + matchMedia('print').matches));
+              addEventListener('afterprint', () => console.log('afterprint ' + matchMedia('print').matches));
+            </script>
+            """);
+
+        var (_, first) = await session.PrintAsync(Request() with { PreviewPages = "1" });
+        var (_, second) = await session.PrintAsync(Request(landscape: true) with { PreviewPages = "2" });
+        // Printing from the open preview (its Print button) fires nothing either.
+        var (_, printed) = await session.PrintAsync(Request());
+        await session.SendAsync(new EndPrintPreview(Page));
+        var (_, ended) = await session.PrintAsync(Request("1") with { PreviewPages = "1" });
+        await session.SendAsync(new EndPrintPreview(Page));
+        await session.SendAsync(new EndPrintPreview(Page));
+        var (_, afterwards) = await session.PrintAsync(Request("1"));
+
+        Assert.Equal(["beforeprint true"], Console(first));
+        Assert.Empty(Console(second));
+        Assert.Empty(Console(printed));
+        // The end of the first session, the second session and its end (once), then a print of its own.
+        Assert.Equal(["afterprint false", "beforeprint true", "afterprint false", "beforeprint true", "afterprint false"],
+            Console(ended).Concat(Console(afterwards)));
+    }
+
     [Fact]
     public async Task Page_ranges_select_pages_and_invalid_ones_fail()
     {

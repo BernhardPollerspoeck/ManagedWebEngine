@@ -23,8 +23,9 @@ public sealed class WebViewCore
 
     private readonly NavigationHistory _history = new();
     private readonly Dictionary<DownloadId, WebViewDownload> _downloads = [];
-    // The running PrintToPdfAsync calls (#1301) and the system print dialog's raster prints (#1304) by request id.
-    private readonly Dictionary<long, (Stream? Output, Action<PrintBand>? Bands, TaskCompletionSource<int> Done)> _prints = [];
+    // The running PrintToPdfAsync calls (#1301), the system print dialog's raster prints (#1304) and the print previews (#1456)
+    // by request id.
+    private readonly Dictionary<long, (Stream? Output, Action<PrintBand>? Bands, TaskCompletionSource<PrintFinished> Done)> _prints = [];
     private long _lastPrintRequest;
     private (NavigationId Navigation, NavigationHistory.Snapshot History, string? Source)? _beforeNavigation;
     private SynchronizationContext? _context;
@@ -682,7 +683,48 @@ public sealed class WebViewCore
     public Task<int> PrintToPdfAsync(Stream output, PdfPrintOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(output);
-        return StartPrint(output, null, options ?? new PdfPrintOptions(), 0);
+        return PageCountOf(StartPrint(output, null, options ?? new PdfPrintOptions(), 0, null));
+    }
+
+    /// <summary>
+    /// Renders the print preview (#1456): the pages of <paramref name="pages"/> (1-based page numbers of the document, e.g.
+    /// "2-4"; empty: all) among those <see cref="PdfPrintOptions.PageRanges"/> selects, as pixels at <paramref name="scale"/>
+    /// device pixels per CSS px (96 DPI: 1), painted by the same layout, pagination and painting as
+    /// <see cref="PrintToPdfAsync"/> and <see cref="PrintAsync"/>, so page N of the preview is page N of the printout. Returns
+    /// the document's page count in this layout and the pages asked for that exist. The first call opens a preview session:
+    /// the page gets beforeprint once, the next calls (other options, other pages) and printing during the session fire nothing
+    /// again, and afterprint follows <see cref="EndPrintPreview"/>, as in Chrome's print preview. Every call lays the document
+    /// out anew for its options. Fails with <see cref="InvalidOperationException"/> when the page cannot be printed (no page
+    /// yet, crashed, invalid page ranges).
+    /// </summary>
+    public async Task<PrintPreview> RenderPrintPreviewAsync(PdfPrintOptions? options = null, double scale = 1, string pages = "")
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(scale);
+        ArgumentNullException.ThrowIfNull(pages);
+        var rendered = new List<PrintPreviewPage>();
+        var finished = await StartPrint(null, band =>
+        {
+            if (band.Top == 0)
+            {
+                rendered.Add(new PrintPreviewPage(band.PageNumber, band.PageWidth / PxPerMm, band.PageHeight / PxPerMm, band.Width,
+                    band.Height, new byte[band.Width * band.Height * 4]));
+            }
+
+            band.Pixels.CopyTo(rendered[^1].Pixels, band.Top * band.Width * 4);
+        }, options ?? new PdfPrintOptions(), (float)scale, pages);
+        return new PrintPreview(finished.TotalPages, rendered);
+    }
+
+    /// <summary>
+    /// Ends the print preview session of <see cref="RenderPrintPreviewAsync"/> (#1456), e.g. when its dialog closes: the page
+    /// gets afterprint. Does nothing without a session.
+    /// </summary>
+    public void EndPrintPreview()
+    {
+        if (IsPageCreated && !IsCrashed && _connection is not null)
+        {
+            Send(new Host.EndPrintPreview(_page));
+        }
     }
 
     /// <summary>
@@ -718,24 +760,27 @@ public sealed class WebViewCore
     /// <paramref name="rasterScale"/> device pixels per CSS px, band by band on the core's context (#1304, GDI printing).
     /// </summary>
     internal Task<int> PrintToRasterAsync(PdfPrintOptions options, float rasterScale, Action<PrintBand> bands) =>
-        StartPrint(null, bands, options, rasterScale);
+        PageCountOf(StartPrint(null, bands, options, rasterScale, null));
 
-    private Task<int> StartPrint(Stream? output, Action<PrintBand>? bands, PdfPrintOptions options, float rasterScale)
+    private static async Task<int> PageCountOf(Task<PrintFinished> print) => (await print.ConfigureAwait(false)).PageCount;
+
+    private const double PxPerMm = 96 / 25.4;
+
+    private Task<PrintFinished> StartPrint(Stream? output, Action<PrintBand>? bands, PdfPrintOptions options, float rasterScale, string? previewPages)
     {
         if (!IsPageCreated || IsCrashed || _connection is null)
         {
-            return Task.FromException<int>(new InvalidOperationException("The page cannot be printed: it does not exist or crashed."));
+            return Task.FromException<PrintFinished>(new InvalidOperationException("The page cannot be printed: it does not exist or crashed."));
         }
 
-        const double PxPerMm = 96 / 25.4;
-        var done = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var done = new TaskCompletionSource<PrintFinished>(TaskCreationOptions.RunContinuationsAsynchronously);
         var id = ++_lastPrintRequest;
         _prints[id] = (output, bands, done);
         var margins = options.Margins;
         Send(new PrintToPdf(_page, id, (float)(options.PaperSize.WidthMm * PxPerMm), (float)(options.PaperSize.HeightMm * PxPerMm),
             options.Orientation == PdfOrientation.Landscape, (float?)(margins?.TopMm * PxPerMm), (float?)(margins?.RightMm * PxPerMm),
             (float?)(margins?.BottomMm * PxPerMm), (float?)(margins?.LeftMm * PxPerMm), (float)options.Scale, options.PrintBackground,
-            options.PageRanges) { RasterScale = rasterScale });
+            options.PageRanges) { RasterScale = rasterScale, PreviewPages = previewPages });
         return done.Task;
     }
 
@@ -1042,7 +1087,7 @@ public sealed class WebViewCore
                 }
                 else
                 {
-                    printed.Done.TrySetResult(finished.PageCount);
+                    printed.Done.TrySetResult(finished);
                 }
 
                 break;

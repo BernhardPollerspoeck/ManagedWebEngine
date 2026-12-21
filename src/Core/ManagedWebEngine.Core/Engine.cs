@@ -312,6 +312,10 @@ internal sealed class Engine : IAsyncDisposable
                 page.PrintToPdf(print);
                 break;
 
+            case EndPrintPreview end when _pages.TryGetValue(end.Page, out var page):
+                page.EndPrintPreview();
+                break;
+
             case EvaluateScript evaluate when _pages.TryGetValue(evaluate.Page, out var page):
                 page.Evaluate(evaluate);
                 break;

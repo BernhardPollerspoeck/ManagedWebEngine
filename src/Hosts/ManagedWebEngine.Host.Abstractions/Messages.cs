@@ -449,7 +449,23 @@ public sealed record PrintToPdf(PageId Page, long RequestId, float PaperWidth, f
     /// <see cref="PrintData"/>, then <see cref="PrintFinished"/>.
     /// </summary>
     public float RasterScale { get; init; }
+
+    /// <summary>
+    /// The print preview (#1456): null (default) prints; otherwise the pages of the preview to paint, 1-based page numbers
+    /// of the document as in PageRanges ("2-4"; empty: all), of those PageRanges selects. They are painted as for printing
+    /// and sent as <see cref="PrintBand"/>s at RasterScale (1 when 0), then <see cref="PrintFinished"/> with the document's
+    /// TotalPages; a selection without pages is no error. The first preview request of a document fires beforeprint and
+    /// opens its preview session, the next ones and printing during the session fire nothing; afterprint fires at
+    /// <see cref="EndPrintPreview"/>. matchMedia('print') matches during the session.
+    /// </summary>
+    public string? PreviewPages { get; init; }
 }
+
+/// <summary>
+/// Ends the print preview session of the page's document (#1456): the engine fires afterprint and matchMedia('print') stops
+/// matching. Nothing happens without an open session.
+/// </summary>
+public sealed record EndPrintPreview(PageId Page) : HostMessage(Page);
 
 /// <summary>
 /// Rows of a printed page as pixels (#1304), for <see cref="PrintToPdf"/> with a RasterScale: page PageIndex (0-based among
@@ -458,12 +474,22 @@ public sealed record PrintToPdf(PageId Page, long RequestId, float PaperWidth, f
 /// </summary>
 public sealed record PrintBand(PageId Page, long RequestId, int PageIndex, int Width, int Height, int Top, byte[] Pixels) : EngineMessage(Page)
 {
+    /// <summary>The page's 1-based number in the document (#1456).</summary>
+    public int PageNumber { get; init; }
+
+    /// <summary>The page's width in CSS px (#1456), its @page size or the paper; Width is it times RasterScale, rounded up.</summary>
+    public float PageWidth { get; init; }
+
+    /// <summary>The page's height in CSS px (#1456); Height is it times RasterScale, rounded up.</summary>
+    public float PageHeight { get; init; }
+
     /// <summary>The largest band: 4 MiB.</summary>
     public const int MaxBytes = 4 * 1024 * 1024;
 
     public bool Equals(PrintBand? other) =>
         other is not null && base.Equals(other) && RequestId == other.RequestId && PageIndex == other.PageIndex && Width == other.Width
-        && Height == other.Height && Top == other.Top && Pixels.AsSpan().SequenceEqual(other.Pixels);
+        && Height == other.Height && Top == other.Top && PageNumber == other.PageNumber && PageWidth == other.PageWidth
+        && PageHeight == other.PageHeight && Pixels.AsSpan().SequenceEqual(other.Pixels);
 
     public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, PageIndex, Top, Pixels.Length);
 }
@@ -484,7 +510,14 @@ public sealed record PrintData(PageId Page, long RequestId, byte[] Chunk) : Engi
 /// The end of a <see cref="PrintToPdf"/> (#1301): PageCount pages written (Error null), or Error says why nothing was
 /// (no document, invalid page ranges, a crashed renderer). Always the last message of the request.
 /// </summary>
-public sealed record PrintFinished(PageId Page, long RequestId, int PageCount, string? Error) : EngineMessage(Page);
+public sealed record PrintFinished(PageId Page, long RequestId, int PageCount, string? Error) : EngineMessage(Page)
+{
+    /// <summary>
+    /// The pages of the document in this print layout (#1456), whichever PageRanges or the preview select; 0 when it was not
+    /// laid out (no document, invalid page ranges, a crashed renderer).
+    /// </summary>
+    public int TotalPages { get; init; }
+}
 
 /// <summary>The page's script called window.print() (#1301): the host may print it, e.g. with <see cref="PrintToPdf"/>.</summary>
 public sealed record PrintRequested(PageId Page) : EngineMessage(Page);
