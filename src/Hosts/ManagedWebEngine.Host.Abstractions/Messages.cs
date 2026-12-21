@@ -449,6 +449,16 @@ public sealed record PrintToPdf(PageId Page, long RequestId, float PaperWidth, f
     /// <see cref="PrintData"/>, then <see cref="PrintFinished"/>.
     /// </summary>
     public float RasterScale { get; init; }
+
+    /// <summary>
+    /// Headers and footers as in Chrome (#1455): the date (<see cref="HeaderDate"/>) and the document's title at the top, its
+    /// URL and "page/pages" at the bottom of every page, in the page margins; left out where a margin is too small, and on an
+    /// edge where the page's own @page margin boxes are.
+    /// </summary>
+    public bool HeadersAndFooters { get; init; }
+
+    /// <summary>The date of the headers, formatted by the host in its culture; null or empty leaves it out.</summary>
+    public string? HeaderDate { get; init; }
 }
 
 /// <summary>

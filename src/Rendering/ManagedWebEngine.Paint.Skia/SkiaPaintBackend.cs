@@ -32,6 +32,8 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
 
     public IPdfDocument CreatePdf(Stream output) => new SkiaPdfDocument(output);
 
+    public IPdfDocument CreatePdf(Stream output, string title) => new SkiaPdfDocument(output, title);
+
     public void Render(DisplayList list, IRenderSurface surface, float devicePixelRatio, IPaintResources resources)
     {
         ArgumentNullException.ThrowIfNull(list);

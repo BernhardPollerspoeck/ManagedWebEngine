@@ -36,7 +36,7 @@ internal sealed partial class Page
         using var output = new MemoryStream();
         int pageCount;
         string? error;
-        using (var pdf = Services.Paint.CreatePdf(output))
+        using (var pdf = Services.Paint.CreatePdf(output, _top.Document?.Title ?? string.Empty))
         {
             (pageCount, error) = Print(request, pdf);
         }
@@ -131,7 +131,8 @@ internal sealed partial class Page
                 var pageContent = new Size(content.Width, Math.Max(1, (box.Size.Height - box.Top - box.Bottom) / scale));
                 var toPage = new Matrix2D(scale, 0, 0, scale, box.Left, box.Top);
                 var surface = pdf.BeginPage(box.Size);
-                pipeline.PaintPrintedPage(fragments, surface, pageContent, top, bottom, toPage, request.Backgrounds, devicePixelRatio);
+                pipeline.PaintPrintedPage(fragments, surface, pageContent, top, bottom, toPage, request.Backgrounds, devicePixelRatio,
+                    PageMarginItems(box, index + 1, tops.Count, request, document));
                 foreach (var link in links)
                 {
                     var visibleTop = Math.Max(link.Y, top);
@@ -246,8 +247,8 @@ internal sealed partial class Page
         public void Dispose() => _page?.Dispose();
     }
 
-    /// <summary>A page's size and margins in CSS px.</summary>
-    private readonly record struct PrintedPageBox(Size Size, float Top, float Right, float Bottom, float Left);
+    /// <summary>A page's size and margins in CSS px, and its margin boxes (#1455).</summary>
+    private readonly record struct PrintedPageBox(Size Size, float Top, float Right, float Bottom, float Left, IReadOnlyList<Css.PageMarginBox> MarginBoxes);
 
     // The page's @page size wins over the host's paper (as in Chrome's print dialog); a margin the host sets wins over @page.
     private PrintedPageBox PageBox(Dom.Document document, Size paper, int index, PrintToPdf request, Size content)
@@ -255,7 +256,7 @@ internal sealed partial class Page
         var style = _top.Pipeline.PageStyle(document, content, index, paper);
         var size = style.Size ?? paper;
         return new PrintedPageBox(size, request.MarginTop ?? style.MarginTop ?? DefaultMargin, request.MarginRight ?? style.MarginRight ?? DefaultMargin,
-            request.MarginBottom ?? style.MarginBottom ?? DefaultMargin, request.MarginLeft ?? style.MarginLeft ?? DefaultMargin);
+            request.MarginBottom ?? style.MarginBottom ?? DefaultMargin, request.MarginLeft ?? style.MarginLeft ?? DefaultMargin, style.MarginBoxes);
     }
 
     /// <summary>"1-3, 5, 8-": 1-based inclusive ranges; empty selects every page.</summary>

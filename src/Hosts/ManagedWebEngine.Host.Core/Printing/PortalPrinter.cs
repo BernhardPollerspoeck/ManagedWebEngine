@@ -58,7 +58,7 @@ internal static class PortalPrinter
         }
 
         var layout = LayoutOf(prepared.Results.TryGetValue("page-setup", out var setup) ? setup.GetDictionary<string, VariantValue>() : [],
-            options.PrintBackground);
+            options.PrintBackground) with { HeadersAndFooters = options.HeadersAndFooters };
         var token = prepared.Results.TryGetValue("token", out var value) ? value.GetUInt32() : 0;
         var path = Path.Combine(Path.GetTempPath(), $"mwe-print-{Guid.NewGuid():N}.pdf");
         try

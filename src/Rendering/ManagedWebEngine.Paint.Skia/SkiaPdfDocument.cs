@@ -17,11 +17,12 @@ internal sealed class SkiaPdfDocument : IPdfDocument
     private SKCanvas? _page;
     private bool _closed;
 
-    public SkiaPdfDocument(Stream output)
+    /// <param name="title">The document's title in the PDF's metadata (#1455); empty for none.</param>
+    public SkiaPdfDocument(Stream output, string title = "")
     {
         ArgumentNullException.ThrowIfNull(output);
         _stream = new SKManagedWStream(output, false);
-        _document = SKDocument.CreatePdf(_stream, new SKDocumentPdfMetadata { Creator = "ManagedWebEngine", Producer = "ManagedWebEngine" })
+        _document = SKDocument.CreatePdf(_stream, new SKDocumentPdfMetadata { Title = title, Creator = "ManagedWebEngine", Producer = "ManagedWebEngine" })
                     ?? throw new InvalidOperationException("Skia could not create a PDF document.");
     }
 
