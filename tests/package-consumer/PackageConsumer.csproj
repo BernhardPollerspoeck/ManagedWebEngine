@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- No test project of the autotest run (tests/test-scope.sh): tests/package-consumer/run.sh builds and runs it. -->
+    <IsTestProject>false</IsTestProject>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- The version run.sh packed; a pre-release with its suffix, e.g. 0.1.0-ci.1. -->
+    <ManagedWebEngineVersion Condition="'$(ManagedWebEngineVersion)' == ''">0.1.0</ManagedWebEngineVersion>
+    <!-- A folder of its own for the restored packages: a package packed again under the same version is never a stale copy. -->
+    <RestorePackagesPath>$(MSBuildThisFileDirectory)obj/packages/</RestorePackagesPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The headless host's package; the engine, the process programs (ManagedWebEngine.Runtime) and the native assets come with it. -->
+    <PackageReference Include="ManagedWebEngine.Host.Headless" Version="$(ManagedWebEngineVersion)" />
+  </ItemGroup>
+</Project>

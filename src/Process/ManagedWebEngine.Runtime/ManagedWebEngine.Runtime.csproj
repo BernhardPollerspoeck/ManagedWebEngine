@@ -60,7 +60,10 @@
 
   <!--
     Publishes every program framework-dependent for every runtime identifier and packs its own files (the .dll, the
-    .deps.json, the .runtimeconfig.json and the apphost) into programs/<rid>/; the libraries come as dependencies.
+    .deps.json, the .runtimeconfig.json and the apphost) into programs/<rid>/; and once without one (portable), whose
+    .dll, .deps.json and .runtimeconfig.json go into programs/portable/ for hosts built without a runtime identifier (their
+    native assets stay under runtimes/<rid>/native, where only a portable .deps.json finds them). The libraries come as
+    dependencies.
   -->
   <Target Name="AddProcessPrograms">
     <ItemGroup>
@@ -69,6 +72,8 @@
       </_ProcessProgramPublish>
       <_ProcessProgramPublish Update="@(_ProcessProgramPublish)"
         AdditionalProperties="RuntimeIdentifier=%(Rid);SelfContained=false;PublishDir=$(ProcessProgramsDir)%(Rid)/%(Filename)/" />
+      <_ProcessProgramPublish Include="@(ProcessProgram)" Rid="portable"
+        AdditionalProperties="SelfContained=false;PublishDir=$(ProcessProgramsDir)portable/%(Filename)/" />
     </ItemGroup>
     <MSBuild Projects="@(_ProcessProgramPublish)" Targets="Publish" Properties="Configuration=$(Configuration)" />
     <ItemGroup>
@@ -76,6 +81,8 @@
                            Exclude="$(ProcessProgramsDir)%(_ProcessProgramPublish.Rid)/%(_ProcessProgramPublish.Filename)/*.pdb">
         <Rid>%(_ProcessProgramPublish.Rid)</Rid>
       </_ProcessProgramFile>
+      <!-- The portable publish's apphost is the one of the machine that packs: the targets take the apphost of programs/<rid>/. -->
+      <_ProcessProgramFile Remove="@(_ProcessProgramFile)" Condition="'%(Rid)' == 'portable' and '%(Extension)' != '.dll' and '%(Extension)' != '.json'" />
       <TfmSpecificPackageFile Include="@(_ProcessProgramFile)" PackagePath="programs/%(Rid)/" />
     </ItemGroup>
   </Target>
