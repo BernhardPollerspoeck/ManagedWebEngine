@@ -67,6 +67,25 @@ public static unsafe class DescriptorPassing
     public static void Close(int descriptor) => Native.close(descriptor);
 
     /// <summary>
+    /// Opens <paramref name="path"/> read-only and without blocking (a FIFO does not wait for a writer), close-on-exec: the
+    /// host's open of a file it hands to the network process (#1464). Returns the descriptor, or -1 when it cannot be opened.
+    /// </summary>
+    public static int OpenForReading(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        var native = Native.Utf8(path);
+        try
+        {
+            // O_RDONLY | O_NONBLOCK | O_CLOEXEC, the same on x86-64 and arm64.
+            return Native.open(native, 0x800 | 0x80000);
+        }
+        finally
+        {
+            Marshal.FreeCoTaskMem((nint)native);
+        }
+    }
+
+    /// <summary>
     /// Waits for a record on <paramref name="socket"/>: the received descriptor (-1 when the other side sent none) and its
     /// value. Throws <see cref="IOException"/> when the socket closed or failed, <see cref="OperationCanceledException"/> when
     /// <paramref name="cancellationToken"/> is cancelled while it waits.

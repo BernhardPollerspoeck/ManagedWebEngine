@@ -59,7 +59,7 @@ public static class Landlock
 
     /// <summary>
     /// Restricts the calling thread (and what it executes) to reading and executing below <paramref name="readable"/>
-    /// (folders, or single files) and to writing nowhere. Paths that do not exist are left out. Sets no_new_privs, which an
+    /// (folders, or single files) and, without <paramref name="writable"/> and <paramref name="devices"/>, to writing nowhere. Paths that do not exist are left out. Sets no_new_privs, which an
     /// unprivileged process needs for it. Throws <see cref="IOException"/> where the kernel refuses. <paramref name="writable"/>
     /// folders may also be written (files, folders and sockets in them), <paramref name="devices"/> (device folders or files)
     /// read, written and given ioctls.

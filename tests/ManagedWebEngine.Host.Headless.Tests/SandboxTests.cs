@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using ManagedWebEngine.Ipc;
 using ManagedWebEngine.Sandbox;
@@ -124,21 +125,67 @@ public sealed class SandboxTests : IDisposable
         }
 
         var options = new RendererProcessOptions { LinuxSandbox = new SandboxOptions { Fallback = SandboxFallback.Refuse } };
+        // A network process of its own that falls back (#1464), so the renderer's refusal is the one this test sees.
+        await using var network = NetworkProcess.Start(Path.Combine(AppContext.BaseDirectory, "ManagedWebEngine.Network.dll"));
         IpcEngineConnection connection;
         try
         {
-            connection = IpcEngineConnection.Start(HeadlessEngine.RendererPath, options: options);
+            connection = IpcEngineConnection.Start(HeadlessEngine.RendererPath, options: options, network: network);
         }
         catch (IOException exception)
         {
             // Where the namespaces are not available (as in the agent container) the start fails and says why.
-            Assert.Contains("sandbox is not available", exception.Message, StringComparison.Ordinal);
+            Assert.StartsWith("The renderer's sandbox is not available", exception.Message, StringComparison.Ordinal);
             return;
         }
 
         await using (connection)
         {
             Assert.Equal(SandboxLevel.Full, connection.Sandbox);
+        }
+    }
+
+    [Fact]
+    public async Task Landlock_lets_the_network_profile_write_only_its_writable_folders()
+    {
+        if (!SeccompFilter.IsSupported || Landlock.Abi < 1)
+        {
+            Assert.Skip("Landlock exists on Linux 5.13 or later (x86-64, arm64) with Landlock enabled only.");
+        }
+
+        // The launcher as the host starts the network process without namespaces (#1464), with a shell in its place that
+        // tries what a taken-over network process would: list $HOME, write into $HOME, write into its writable folder. (Its
+        // messages go to standard output; /dev/null is readable only, as for the renderer.)
+        var writable = Directory.CreateTempSubdirectory("mwe-landlock-network-");
+        try
+        {
+            var shell = new ProcessStartInfo("/bin/sh");
+            shell.ArgumentList.Add("-c");
+            shell.ArgumentList.Add("""
+                listing=$(ls "$HOME" 2>&1) && echo home-listed
+                (echo x > "$HOME/mwe-landlock-probe-$$") 2>&1 && echo home-written && rm -f "$HOME/mwe-landlock-probe-$$"
+                (echo x > "$MWE_WRITABLE/written") 2>&1 && echo writable-written
+                true
+                """);
+            var launcher = IpcEngineConnection.RendererStartInfo(Path.Combine(AppContext.BaseDirectory, NamespaceLauncher.FileName));
+            NamespaceLauncher.AddRenderer(launcher, shell, [writable.FullName], memoryLimitBytes: null, namespaces: false, landlock: true,
+                profile: SandboxProfile.Network);
+            launcher.Environment["MWE_WRITABLE"] = writable.FullName;
+            launcher.RedirectStandardOutput = true;
+            using var process = Process.Start(launcher)!;
+            var output = await process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+            await process.WaitForExitAsync(TestContext.Current.CancellationToken);
+
+            Assert.Equal(0, process.ExitCode);
+            var lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            Assert.Contains("writable-written", lines);
+            Assert.DoesNotContain("home-listed", lines);
+            Assert.DoesNotContain("home-written", lines);
+            Assert.True(File.Exists(Path.Combine(writable.FullName, "written")));
+        }
+        finally
+        {
+            writable.Delete(recursive: true);
         }
     }
 
@@ -320,25 +367,28 @@ public sealed class SeccompFilterTests
         var arch = architecture == Architecture.X64 ? 0xC000003Eu : 0xC00000B7u;
         Assert.True(program.Length < 4096);
 
-        // What the runtime needs, as the renderer, and the connections, the renderers' endpoint and its folders.
+        // What the runtime needs, as the renderer, the connections, the renderers' endpoint (listening already) and its folders.
         foreach (var name in (string[])["read", "write", "mmap", "mprotect", "futex", "openat", "recvmsg", "sendmsg", "connect", "bind",
-            "listen", "accept4", "unlinkat", "renameat"])
+            "accept4", "unlinkat", "renameat"])
         {
             Assert.Equal(Allow, Run(program, arch, numbers[name]));
         }
 
-        foreach (var name in (string[])["execve", "execveat", "ptrace", "mount", "umount2", "pivot_root", "chroot", "unshare", "setns",
-            "kill", "bpf", "process_vm_readv", "wait4", "socketpair", "landlock_create_ruleset", "landlock_restrict_self"])
+        // No listening (no server of its own in the host's network), no program, no other process.
+        foreach (var name in (string[])["listen", "execve", "execveat", "ptrace", "mount", "umount2", "pivot_root", "chroot", "unshare",
+            "setns", "kill", "bpf", "process_vm_readv", "wait4", "socketpair", "landlock_create_ruleset", "landlock_restrict_self"])
         {
             Assert.Equal(Eperm, Run(program, arch, numbers[name]));
         }
 
-        // Unix, IPv4, IPv6 and netlink sockets; no raw packet sockets (AF_PACKET) and no others.
-        foreach (var family in (ulong[])[1, 2, 10, 16])
-        {
-            Assert.Equal(Allow, Run(program, arch, numbers["socket"], family));
-        }
-
+        // IPv4 and IPv6 sockets and routing netlink; no Unix domain socket (the user's D-Bus, X11, ssh-agent), no other netlink
+        // protocol (NETLINK_AUDIT 9, NETLINK_KOBJECT_UEVENT 15), no raw packet sockets (AF_PACKET) and no others (AF_ALG).
+        Assert.Equal(Allow, Run(program, arch, numbers["socket"], 2));
+        Assert.Equal(Allow, Run(program, arch, numbers["socket"], 10));
+        Assert.Equal(Allow, Run(program, arch, numbers["socket"], 16));
+        Assert.Equal(Eperm, Run(program, arch, numbers["socket"], 1));
+        Assert.Equal(Eperm, Run(program, arch, numbers["socket"], 16, 0, 9));
+        Assert.Equal(Eperm, Run(program, arch, numbers["socket"], 16, 0, 15));
         Assert.Equal(Eperm, Run(program, arch, numbers["socket"], 17));
         Assert.Equal(Eperm, Run(program, arch, numbers["socket"], 38));
         // Threads, no processes; the runtime's ioctls only.
@@ -413,13 +463,14 @@ public sealed class SeccompFilterTests
     private static Dictionary<string, int> Arm64 => SyscallNumbers.Arm64;
 
     // The classic BPF subset the filter uses: absolute word loads, jeq/jge/jset with a constant, return a constant.
-    private static uint Run(SockFilter[] program, uint arch, int number, ulong arg0 = 0, ulong arg1 = 0)
+    private static uint Run(SockFilter[] program, uint arch, int number, ulong arg0 = 0, ulong arg1 = 0, ulong arg2 = 0)
     {
         var data = new byte[64];
         BitConverter.TryWriteBytes(data.AsSpan(0), number);
         BitConverter.TryWriteBytes(data.AsSpan(4), arch);
         BitConverter.TryWriteBytes(data.AsSpan(16), arg0);
         BitConverter.TryWriteBytes(data.AsSpan(24), arg1);
+        BitConverter.TryWriteBytes(data.AsSpan(32), arg2);
         uint a = 0;
         for (var pc = 0; pc < program.Length; pc++)
         {

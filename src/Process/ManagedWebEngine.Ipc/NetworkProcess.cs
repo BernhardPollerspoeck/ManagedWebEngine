@@ -28,7 +28,7 @@ public sealed class NetworkProcess : IAsyncDisposable
     // The host's file socket (#1464, Linux): the network program asks there for each file: request's file, which the host
     // checks against the grants it keeps (_files) and hands over opened; null on Windows, where the program reads them itself.
     private readonly string? _filesEndpoint;
-    private readonly FileGrants _files = new();
+    private readonly FileGrants _files;
     private readonly Task _filesServer;
     private Process _process;
     // The control connection's secret (the program's first input line) and the folders granted per renderer token (#1217);
@@ -139,8 +139,9 @@ public sealed class NetworkProcess : IAsyncDisposable
         }
     }
 
-    // The host's file socket (#1464): one request per connection, answered with the opened file or none. Listens before it
-    // returns, so the program can connect as soon as it runs.
+    // The host's file socket (#1464): each network program connects once (before its filter) and asks there for one file
+    // after another, each answered with the opened file or none. Listens before it returns, so the program can connect as
+    // soon as it runs.
     private static Task ServeFilesAsync(string endpoint, FileGrants files, string secret, CancellationToken cancellationToken)
     {
         var listening = new TaskCompletionSource();

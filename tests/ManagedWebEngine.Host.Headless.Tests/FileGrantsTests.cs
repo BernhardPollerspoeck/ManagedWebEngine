@@ -43,7 +43,9 @@ public sealed class FileGrantsTests : IDisposable
             }
         }, CancellationToken.None);
 
-        var network = new FileGrants(endpoint, Secret);
+        // The network program's one connection, made before its filter; every request goes over it.
+        var connection = Connect(endpoint);
+        var network = new FileGrants(connection, Secret);
         await using (var response = await Task.Run(() => network.Open("renderer", Url("page.html", "granted")), TestContext.Current.CancellationToken))
         {
             using var reader = new StreamReader(response.Body);
@@ -58,12 +60,22 @@ public sealed class FileGrantsTests : IDisposable
             TestContext.Current.CancellationToken));
         await Assert.ThrowsAsync<NetException>(() => Task.Run(() => network.Open("another", Url("page.html", "granted")),
             TestContext.Current.CancellationToken));
-        var impostor = new FileGrants(endpoint, "a-guessed-secret");
+        // The host serves one connection after the other here: the first one ends before the impostor's.
+        connection.Dispose();
+        using var impostorConnection = Connect(endpoint);
+        var impostor = new FileGrants(impostorConnection, "a-guessed-secret");
         await Assert.ThrowsAsync<NetException>(() => Task.Run(() => impostor.Open("renderer", Url("page.html", "granted")),
             TestContext.Current.CancellationToken));
 
         await stop.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => serve);
+    }
+
+    private static Socket Connect(string endpoint)
+    {
+        var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        socket.Connect(new UnixDomainSocketEndPoint(endpoint));
+        return socket;
     }
 
     private Primitives.Url Url(string name, params string[] folders) =>

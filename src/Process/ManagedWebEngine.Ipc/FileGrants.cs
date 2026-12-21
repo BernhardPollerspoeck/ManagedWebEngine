@@ -1,12 +1,12 @@
 using System.Collections.Concurrent;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
-using ManagedWebEngine.Sandbox.Linux;
-using Microsoft.Win32.SafeHandles;
-using System.Runtime.InteropServices;
 using ManagedWebEngine.Net;
 using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Sandbox.Linux;
+using Microsoft.Win32.SafeHandles;
 
 namespace ManagedWebEngine.Ipc;
 
@@ -15,12 +15,13 @@ namespace ManagedWebEngine.Ipc;
 /// bound the renderer's connections to) the folders of the files it opened and the files the user chose; a file: request of that renderer is read only
 /// when the file's real path (links resolved) is a granted file or lies below a granted folder. A connection without a token reads no file.
 /// On Linux the sandboxed network process sees no user files (#1464): its grants are kept by the host (NetworkProcess), which
-/// checks and opens each file itself and hands it over opened, on the host's file socket (<paramref name="hostFiles"/>, with
-/// the control secret <paramref name="secret"/>).
+/// checks and opens each file itself and hands it over opened, over the network program's connection to the host's file
+/// socket (<paramref name="hostFiles"/>, with the control secret <paramref name="secret"/>).
 /// </summary>
-internal sealed partial class FileGrants(string? hostFiles = null, string? secret = null)
+internal sealed partial class FileGrants(Socket? hostFiles = null, string? secret = null)
 {
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, bool>> _folders = new(StringComparer.Ordinal);
+    private bool _hostLost;
 
     /// <summary>
     /// Grants <paramref name="path"/> to <paramref name="token"/>'s renderer: a folder with everything below it, an existing
@@ -74,69 +75,82 @@ internal sealed partial class FileGrants(string? hostFiles = null, string? secre
     private static NetException NotGranted(string path) =>
         new(NetErrorKind.Other, $"The renderer may not read \"{path}\": it is not below a folder the host opened.");
 
-    // Asks the host for the file (#1464): one connection per file, the request as a wire message, the answer a descriptor.
-    private static FileStream OpenThroughHost(string hostFiles, string secret, string token, string path)
+    // Asks the host for the file (#1464) on the one connection to its file socket, which the network program made before its
+    // filter (it may create no Unix domain socket after it): one request at a time, the request as a wire message, the answer
+    // a descriptor. A request the host does not answer in time leaves the connection out of step, so it is not used again.
+    private FileStream OpenThroughHost(Socket host, string secret, string token, string path)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         int descriptor;
-        try
+        lock (host)
         {
-            socket.Connect(new UnixDomainSocketEndPoint(hostFiles));
-            socket.Send(NetworkWire.Message(NetworkMessageKind.OpenFile, 0, w =>
+            if (_hostLost)
             {
-                w.Write(secret);
-                w.Write(token);
-                w.Write(path);
-            }));
-            (descriptor, _) = DescriptorPassing.Receive(socket, timeout.Token);
-        }
-        catch (Exception exception) when (exception is SocketException or IOException or OperationCanceledException)
-        {
-            throw new NetException(NetErrorKind.Other, $"The file \"{path}\" cannot be read: the host did not answer ({exception.Message}).", exception);
+                throw new NetException(NetErrorKind.Other, $"The file \"{path}\" cannot be read: the connection to the host is gone.");
+            }
+
+            try
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                var request = NetworkWire.Message(NetworkMessageKind.OpenFile, 0, w =>
+                {
+                    w.Write(secret);
+                    w.Write(token);
+                    w.Write(path);
+                });
+                // A small message: the host's receive buffer takes it whole.
+                for (var sent = 0; sent < request.Length;)
+                {
+                    sent += host.Send(request.AsSpan(sent));
+                }
+
+                // Not blocking while it waits for the answer, so the time limit holds.
+                host.Blocking = false;
+                try
+                {
+                    (descriptor, _) = DescriptorPassing.Receive(host, timeout.Token);
+                }
+                finally
+                {
+                    host.Blocking = true;
+                }
+            }
+            catch (Exception exception) when (exception is SocketException or IOException or OperationCanceledException)
+            {
+                _hostLost = true;
+                throw new NetException(NetErrorKind.Other, $"The file \"{path}\" cannot be read: the host did not answer ({exception.Message}).", exception);
+            }
         }
 
-        if (descriptor < 0)
-        {
-            throw NotGranted(path);
-        }
-
-        return new FileStream(new SafeFileHandle(descriptor, ownsHandle: true), FileAccess.Read, 1);
+        return descriptor < 0 ? throw NotGranted(path) : new FileStream(new SafeFileHandle(descriptor, ownsHandle: true), FileAccess.Read, 1);
     }
 
     /// <summary>
-    /// The host's side of <see cref="OpenThroughHost"/> (#1464): answers one request on <paramref name="connection"/> with the
-    /// file opened read-only when <paramref name="secret"/> matches and the file is granted, else with no descriptor.
+    /// The host's side of <see cref="OpenThroughHost"/> (#1464): answers each request on <paramref name="connection"/> until it
+    /// closes, with the file opened read-only (without blocking, so a FIFO cannot hold the answer) when
+    /// <paramref name="secret"/> matches and the file is granted, else with no descriptor.
     /// </summary>
     public async Task ServeOpenAsync(NetworkStream connection, string secret, CancellationToken cancellationToken)
     {
-        var request = await NetworkWire.ReadAsync(connection, cancellationToken).ConfigureAwait(false);
-        SafeFileHandle? file = null;
-        try
+        while (await NetworkWire.ReadAsync(connection, cancellationToken).ConfigureAwait(false) is (NetworkMessageKind.OpenFile, _, var payload))
         {
-            if (request is (NetworkMessageKind.OpenFile, _, var payload))
+            using var reader = NetworkWire.Reader(payload);
+            var (given, token, path) = (reader.ReadString(), reader.ReadString(), reader.ReadString());
+            var descriptor = CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(given), Encoding.UTF8.GetBytes(secret))
+                && Path.IsPathFullyQualified(path) && Granted(token, path) is { } real
+                ? DescriptorPassing.OpenForReading(real)
+                : -1;
+            try
             {
-                using var reader = NetworkWire.Reader(payload);
-                var (given, token, path) = (reader.ReadString(), reader.ReadString(), reader.ReadString());
-                if (CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(given), Encoding.UTF8.GetBytes(secret))
-                    && Path.IsPathFullyQualified(path) && Granted(token, path) is { } real)
+                // Not granted, or granted but not there or not readable: no descriptor, which the network process reports.
+                DescriptorPassing.Send(connection.Socket, descriptor);
+            }
+            finally
+            {
+                if (descriptor >= 0)
                 {
-                    try
-                    {
-                        file = File.OpenHandle(real, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                    }
-                    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-                    {
-                        // Granted, but not there or not readable: the network process reports it as not readable.
-                    }
+                    DescriptorPassing.Close(descriptor);
                 }
             }
-
-            DescriptorPassing.Send(connection.Socket, file is null ? -1 : (int)file.DangerousGetHandle());
-        }
-        finally
-        {
-            file?.Dispose();
         }
     }
 

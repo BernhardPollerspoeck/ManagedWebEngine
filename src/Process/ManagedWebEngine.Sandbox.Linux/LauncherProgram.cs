@@ -206,6 +206,12 @@ public static unsafe class LauncherProgram
             Bind(view, folder, readOnly: false);
         }
 
+        // Single files of the profile (the GPU process's Vulkan driver manifests and libraries outside the system folders).
+        foreach (var file in ProfileReadOnly(arguments.Profile).Where(File.Exists).Distinct())
+        {
+            BindFile(view, file);
+        }
+
         // The folders created only as the way to a mounted one ($HOME when the app or runtime lives below it) can be passed
         // through but not listed. Mount targets keep their mode: changing it would change the host's folder.
         foreach (var folder in view.Scaffolding.Where(f => !view.Targets.Contains(f)))
@@ -330,7 +336,8 @@ public static unsafe class LauncherProgram
 
     // What a profile reads besides the system folders (#1464). The network process: the folder of the resolver's configuration
     // when /etc/resolv.conf links out of /etc (systemd-resolved's /run/systemd/resolve). The GPU process: /sys, where Mesa and
-    // libdrm find the GPUs and their PCI ids, and the folders of the Vulkan drivers' manifests named in the environment.
+    // libdrm find the GPUs and their PCI ids, and the Vulkan drivers' manifests named in the environment with the libraries
+    // they name (only these files, not their folders).
     private static IEnumerable<string> ProfileReadOnly(SandboxProfile profile)
     {
         switch (profile)
@@ -349,9 +356,13 @@ public static unsafe class LauncherProgram
                 {
                     foreach (var manifest in (Environment.GetEnvironmentVariable(name) ?? "").Split(':', StringSplitOptions.RemoveEmptyEntries))
                     {
-                        if (Path.IsPathFullyQualified(manifest) && Path.GetDirectoryName(ResolveFile(manifest) ?? manifest) is { Length: > 1 } folder)
+                        if (Path.IsPathFullyQualified(manifest) && ResolveFile(manifest) is { } file)
                         {
-                            yield return folder;
+                            yield return file;
+                            if (DriverLibrary(file) is { } library)
+                            {
+                                yield return library;
+                            }
                         }
                     }
                 }
@@ -365,6 +376,28 @@ public static unsafe class LauncherProgram
         ? []
         : [.. ((string[])["/dev/dri"]).Where(Directory.Exists),
             .. Directory.Exists("/dev") ? Directory.GetFiles("/dev", "nvidia*") : []];
+
+    // The library a Vulkan driver manifest names (ICD.library_path) as a full path; null for a bare name, which the loader
+    // finds in the system folders, or an unreadable manifest.
+    private static string? DriverLibrary(string manifest)
+    {
+        try
+        {
+            using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(manifest));
+            if (json.RootElement.TryGetProperty("ICD", out var icd) && icd.TryGetProperty("library_path", out var value)
+                && value.GetString() is { } library && library.Contains('/', StringComparison.Ordinal))
+            {
+                return ResolveFile(Path.GetFullPath(library, Path.GetDirectoryName(manifest)!));
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException
+            or InvalidOperationException)
+        {
+            // Not readable here: the GPU process will not find the driver either.
+        }
+
+        return null;
+    }
 
     private static string? ResolveFile(string path)
     {
@@ -439,6 +472,36 @@ public static unsafe class LauncherProgram
 
             Mount(null, target, null, flags);
         }
+    }
+
+    // Mirrors a single file of the host read-only at the same path in the new root (unless a mounted folder shows it already).
+    private static void BindFile(View view, string file)
+    {
+        if (view.Mounted.Any(m => file.StartsWith(m + "/", StringComparison.Ordinal)))
+        {
+            return;
+        }
+
+        var target = view.Root + file;
+        for (var parent = Path.GetDirectoryName(target); parent is not null && parent.Length > view.Root.Length && !Directory.Exists(parent);
+            parent = Path.GetDirectoryName(parent))
+        {
+            view.Scaffolding.Add(parent);
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        File.WriteAllBytes(target, []);
+        view.Targets.Add(target);
+        Mount(file, target, null, Native.MS_BIND);
+        Native.StatVfs status;
+        var flags = Native.MS_REMOUNT | Native.MS_BIND | Native.MS_RDONLY;
+        if (Native.statvfs(Native.Utf8(file), &status) == 0)
+        {
+            flags |= status.Flags & (Native.MS_NOSUID | Native.MS_NODEV | Native.MS_NOEXEC | Native.MS_NOATIME | Native.MS_NODIRATIME);
+            flags |= (status.Flags & 4096) != 0 ? Native.MS_RELATIME : 0;
+        }
+
+        Mount(null, target, null, flags);
     }
 
     /// <summary>The mount view under construction: its root, the folders mounted into it, and the folders created on the way.</summary>

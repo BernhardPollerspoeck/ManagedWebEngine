@@ -48,6 +48,7 @@ public static class SeccompFilter
     private const uint AfInet = 2;
     private const uint AfInet6 = 10;
     private const uint AfNetlink = 16;
+    private const uint NetlinkRoute = 0;
 
     /// <summary>The allowed system calls, each with why the renderer needs it (the PR's list).</summary>
     public static IReadOnlyList<(string Name, string Reason)> Allowed { get; } =
@@ -193,18 +194,20 @@ public static class SeccompFilter
     ];
 
     /// <summary>
-    /// What the network process (#1464) may call besides <see cref="Allowed"/>: it opens connections and serves the renderers'
-    /// endpoint, and keeps the cookie jar and the disk cache in their folders. It starts no program (no execve, no new process).
+    /// What the network process (#1464) may call besides <see cref="Allowed"/>: it opens Internet connections, accepts the
+    /// renderers' connections and keeps the cookie jar and the disk cache in their folders. It starts no program (no execve, no
+    /// new process). Its Unix domain sockets (the renderers' endpoint, listening, and its connection to the host's file socket)
+    /// exist before it installs the filter: it creates no new one, so it reaches no other local service (the session's D-Bus,
+    /// X11, ssh-agent, abstract sockets), and it listens on nothing else (no listen).
     /// </summary>
     public static IReadOnlyList<(string Name, string Reason)> NetworkAllowed { get; } =
     [
         .. Allowed,
-        ("socket", "only AF_UNIX, AF_INET, AF_INET6 and AF_NETLINK: the renderers' endpoint, HTTP, WebSocket and DNS connections, the host's file socket, the C library's address checks"),
-        ("connect", "connecting to web servers, the DNS resolver and the host's file socket"),
-        ("bind", "the renderers' endpoint (a Unix domain socket) and the netlink socket of the address checks"),
-        ("listen", "the renderers' endpoint"),
-        ("accept", "the renderers' connections"),
-        ("accept4", "the renderers' connections"),
+        ("socket", "only AF_INET and AF_INET6 (HTTP, WebSocket and DNS connections) and AF_NETLINK with NETLINK_ROUTE (the C library's address checks); no Unix domain socket"),
+        ("connect", "connecting to web servers and the DNS resolver (only Internet sockets can be created)"),
+        ("bind", "the netlink socket of the address checks; a bound Internet socket cannot serve, as listen is denied"),
+        ("accept", "the renderers' connections on the endpoint that listens before the filter"),
+        ("accept4", "the renderers' connections on the endpoint that listens before the filter"),
         ("mkdir", "the folders of the cookie jar and the disk cache (x86-64 only)"),
         ("rename", "replacing the cookie file and cache entries (x86-64 only)"),
         ("rmdir", "removing cache folders (x86-64 only)"),
@@ -322,7 +325,7 @@ public static class SeccompFilter
     // The argument checks of the calls that are allowed only in part; each block ends in a return.
     private static SockFilter[] Rules(string name, int processId, uint deny, SandboxProfile profile) => name switch
     {
-        "socket" when profile == SandboxProfile.Network => OneOf(0, [AfUnix, AfInet, AfInet6, AfNetlink], deny),
+        "socket" when profile == SandboxProfile.Network => NetworkSocket(deny),
         "socket" => OneOf(0, [AfUnix], deny),
         "ioctl" when profile == SandboxProfile.Gpu => OneOf(1, [Fionread, Fionbio, Fioclex, Tcgets, Tiocgwinsz], deny, [DrmType, DmaBufType, SyncFileType, NvidiaType]),
         "clone" =>
@@ -341,6 +344,19 @@ public static class SeccompFilter
         "tkill" => OneOf(0, [(uint)processId], deny),
         _ => [],
     };
+
+    // The network process's sockets: Internet ones of any type, and netlink only for routing information (protocol 0).
+    private static SockFilter[] NetworkSocket(uint deny) =>
+    [
+        LoadArgument(0),
+        Jump(Bpf.Jeq, AfInet, 5, 0),
+        Jump(Bpf.Jeq, AfInet6, 4, 0),
+        Jump(Bpf.Jeq, AfNetlink, 0, 2),
+        LoadArgument(2),
+        Jump(Bpf.Jeq, NetlinkRoute, 1, 0),
+        Return(deny),
+        Return(RetAllow),
+    ];
 
     // Allowed when the low 32 bits of the argument are one of the values, or (an ioctl request) of one of the types: the
     // request's type byte (bits 8 to 15), whatever its number, direction and size.

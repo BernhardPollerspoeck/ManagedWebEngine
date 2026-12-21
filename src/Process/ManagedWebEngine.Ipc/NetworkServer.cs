@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using System.Collections.Concurrent;
 using System.Threading.Channels;
 using ManagedWebEngine.Net;
@@ -27,13 +28,17 @@ public static class NetworkServer
     /// </param>
     /// <param name="credentials">The known HTTP credentials of every renderer (#1299); null keeps them in this server's memory.</param>
     /// <param name="hostFiles">
-    /// The host's file socket (#1464, Linux): file: requests are checked and opened by the host there, with
+    /// The connection to the host's file socket (#1464, Linux): file: requests are checked and opened by the host there, with
     /// <paramref name="controlSecret"/>; without it this server reads the files below the folders granted to it itself.
+    /// </param>
+    /// <param name="listener">
+    /// The endpoint, listening already (#1464, Linux: the sandboxed network program creates it before its filter, which allows
+    /// no Unix domain socket); without it this server creates it.
     /// </param>
     public static async Task ServeAsync(IHttpTransport http, ICookieStore cookies, IHttpCache cache, string endpoint,
         Action? listening = null, CancellationToken cancellationToken = default, string? allowedIdentity = null,
         string? controlSecret = null, IWebSocketTransport? webSockets = null, IHttpCredentialStore? credentials = null,
-        CertificateExceptionList? certificateExceptions = null, string? hostFiles = null)
+        CertificateExceptionList? certificateExceptions = null, Socket? hostFiles = null, Socket? listener = null)
     {
         credentials ??= new MemoryHttpCredentialStore();
         var grants = new FileGrants(hostFiles, controlSecret);
@@ -53,7 +58,7 @@ public static class NetworkServer
                     connections.Add(Task.Run(() => ServeConnectionAsync(http, cookies, cache, credentials, stream, grants, controlSecret, webSockets,
                         certificateExceptions, cancellationToken), CancellationToken.None));
                 }
-            }, cancellationToken, allowedIdentity).ConfigureAwait(false);
+            }, cancellationToken, allowedIdentity, listener).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

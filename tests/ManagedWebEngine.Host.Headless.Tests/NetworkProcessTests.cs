@@ -42,6 +42,33 @@ public sealed class NetworkProcessTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Refusing_the_fallback_starts_the_network_process_only_in_its_namespaces()
+    {
+        if (!ManagedWebEngine.Sandbox.Linux.SeccompFilter.IsSupported)
+        {
+            Assert.Skip("The seccomp filter exists for Linux on x86-64 and arm64 only.");
+        }
+
+        NetworkProcess network;
+        try
+        {
+            network = NetworkProcess.Start(NetworkProgram,
+                linuxSandbox: new ManagedWebEngine.Sandbox.SandboxOptions { Fallback = ManagedWebEngine.Sandbox.SandboxFallback.Refuse });
+        }
+        catch (IOException exception)
+        {
+            // Where the namespaces are not available (as in the agent container) the start fails and says why.
+            Assert.StartsWith("The network process's sandbox is not available", exception.Message, StringComparison.Ordinal);
+            return;
+        }
+
+        await using (network)
+        {
+            Assert.True(SandboxedProcess.IsFiltered(network.ProcessId), "The network program runs without its seccomp filter.");
+        }
+    }
+
+    [Fact]
     public async Task A_killed_network_process_fails_the_pending_request_with_connection_failed_and_is_started_again()
     {
         using var timeout = Timeout();
@@ -340,43 +367,5 @@ public sealed class NetworkProcessTests : IAsyncDisposable
             {
             }
         }
-    }
-}
-
-/// <summary>Reads from /proc whether a process started through the sandbox launcher runs under its seccomp filter (#1464).</summary>
-internal static class SandboxedProcess
-{
-    /// <summary>
-    /// Whether <paramref name="processId"/> or one of its descendants (the program, when the launcher started it in its
-    /// namespaces) runs under a seccomp filter ("Seccomp: 2" in its status) with no_new_privs.
-    /// </summary>
-    public static bool IsFiltered(int processId)
-    {
-        var pending = new Stack<int>([processId]);
-        while (pending.TryPop(out var current))
-        {
-            try
-            {
-                var status = File.ReadAllLines($"/proc/{current}/status");
-                if (status.Contains("Seccomp:\t2") && status.Contains("NoNewPrivs:\t1"))
-                {
-                    return true;
-                }
-
-                foreach (var task in Directory.EnumerateDirectories($"/proc/{current}/task"))
-                {
-                    foreach (var child in File.ReadAllText(Path.Combine(task, "children")).Split(' ', StringSplitOptions.RemoveEmptyEntries))
-                    {
-                        pending.Push(int.Parse(child, System.Globalization.CultureInfo.InvariantCulture));
-                    }
-                }
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                // The process ended meanwhile.
-            }
-        }
-
-        return false;
     }
 }

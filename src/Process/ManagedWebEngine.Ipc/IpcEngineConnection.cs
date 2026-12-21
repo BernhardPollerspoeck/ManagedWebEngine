@@ -836,10 +836,17 @@ public sealed class IpcEngineConnection : IEngineConnection
             return start;
         }
 
+        // The ways to the user's local services it does not need: the session's D-Bus, X11 and Wayland, the ssh agent.
+        foreach (var name in (string[])["DBUS_SESSION_BUS_ADDRESS", "DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "SSH_AUTH_SOCK"])
+        {
+            start.Environment.Remove(name);
+        }
+
         var launcher = RendererStartInfo(LauncherPath(programPath));
         NamespaceLauncher.AddRenderer(launcher, start, writable, memoryLimitBytes: null, namespaces: level == SandboxLevel.Full,
             landlock: landlock, profile: profile);
-        foreach (var (name, value) in start.Environment.Where(e => e.Key == "DOTNET_ROOT"))
+        launcher.Environment.Clear();
+        foreach (var (name, value) in start.Environment)
         {
             launcher.Environment[name] = value;
         }
