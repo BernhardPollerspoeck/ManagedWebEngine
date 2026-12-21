@@ -1,3 +1,4 @@
+using System.Globalization;
 using ManagedWebEngine.Auth;
 using ManagedWebEngine.Auth.Windows;
 using ManagedWebEngine.Auth.Fido2;
@@ -199,6 +200,9 @@ public sealed class WebViewCore
     /// wrappers set it, as they fill in <see cref="SystemPrintOptions.OwnerWindow"/>; without it the active window owns it.
     /// </summary>
     internal Func<nint>? OwnerWindow { get; set; }
+
+    /// <summary>The clock of the headers' date (#1455); tests set a fake one.</summary>
+    internal TimeProvider Clock { get; set; } = TimeProvider.System;
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<long, CancellationTokenSource> _webAuthnOperations = new();
 
@@ -780,7 +784,13 @@ public sealed class WebViewCore
         Send(new PrintToPdf(_page, id, (float)(options.PaperSize.WidthMm * PxPerMm), (float)(options.PaperSize.HeightMm * PxPerMm),
             options.Orientation == PdfOrientation.Landscape, (float?)(margins?.TopMm * PxPerMm), (float?)(margins?.RightMm * PxPerMm),
             (float?)(margins?.BottomMm * PxPerMm), (float?)(margins?.LeftMm * PxPerMm), (float)options.Scale, options.PrintBackground,
-            options.PageRanges) { RasterScale = rasterScale, PreviewPages = previewPages });
+            options.PageRanges)
+        {
+            RasterScale = rasterScale,
+            PreviewPages = previewPages,
+            HeadersAndFooters = options.HeadersAndFooters,
+            HeaderDate = options.HeadersAndFooters ? Clock.GetLocalNow().ToString("d", CultureInfo.CurrentCulture) : null,
+        });
         return done.Task;
     }
 

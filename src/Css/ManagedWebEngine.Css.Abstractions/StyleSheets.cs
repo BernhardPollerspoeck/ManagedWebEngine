@@ -130,7 +130,23 @@ public sealed record LayerStatementRule(IReadOnlyList<string> Names) : CssRule;
 /// An @page rule (CSS Paged Media 3, #1301): its page selector (none, :first, :left, :right), its size (null: auto) and its
 /// declarations (the margins).
 /// </summary>
-public sealed record PageRule(PageSelector Selector, PageSize? Size, DeclarationBlock Declarations) : CssRule;
+public sealed record PageRule(PageSelector Selector, PageSize? Size, DeclarationBlock Declarations) : CssRule
+{
+    /// <summary>The margin box rules in the @page block (@top-left { ... }, #1455), in source order.</summary>
+    public IReadOnlyList<PageMarginRule> MarginBoxes { get; init; } = [];
+}
+
+/// <summary>A margin box rule of an @page rule (CSS Paged Media 3, §4.2, #1455): which of the 16 boxes, and its declarations.</summary>
+public sealed record PageMarginRule(PageMarginBoxName Name, DeclarationBlock Declarations);
+
+/// <summary>The 16 page-margin boxes of CSS Paged Media 3, §4.2.</summary>
+public enum PageMarginBoxName : byte
+{
+    TopLeftCorner, TopLeft, TopCenter, TopRight, TopRightCorner,
+    RightTop, RightMiddle, RightBottom,
+    BottomRightCorner, BottomRight, BottomCenter, BottomLeft, BottomLeftCorner,
+    LeftBottom, LeftMiddle, LeftTop,
+}
 
 public enum PageSelector : byte { None, First, Left, Right }
 

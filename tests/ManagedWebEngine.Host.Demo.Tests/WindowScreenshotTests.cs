@@ -703,9 +703,11 @@ public sealed class WindowScreenshotTests
                 var pdfs = new List<string>();
                 // The system print dialog (#1304): a fake that has no dialog for window.print(), then prints.
                 var printed = new List<string>();
+                var headers = new List<bool>();
                 window.Printer = options =>
                 {
                     printed.Add(options!.Title);
+                    headers.Add(options.HeadersAndFooters);
                     return Task.FromResult(printed.Count == 1 ? SystemPrintResult.NotAvailable : SystemPrintResult.Printed);
                 };
                 window.ChoosePdfPath = name =>
@@ -733,6 +735,8 @@ public sealed class WindowScreenshotTests
                 // Ctrl+P and the menu entry "Drucken…" open the print dialog, "Als PDF drucken…" asks for a file: one more PDF.
                 window.KeyPressQwerty(PhysicalKey.P, RawInputModifiers.Control);
                 RunUntil(window, () => printed.Count == 2);
+                // "Kopf- und Fußzeilen" (#1455): checked, the next prints ask for headers and footers.
+                window.HeadersAndFootersMenuItem.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
                 window.PrintMenuItem.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
                 RunUntil(window, () => printed.Count == 3);
                 window.PrintToPdfMenuItem.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
@@ -740,13 +744,15 @@ public sealed class WindowScreenshotTests
                 var notice = window.Notice;
                 // "Cache leeren" (#1431) clears the engine's HTTP cache; the page stays as it is.
                 window.ClearCacheMenuItem.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
-                // The window's menu "⋮" with both print entries and "Cache leeren".
+                // The window's menu "⋮" with both print entries, "Kopf- und Fußzeilen" checked and "Cache leeren".
                 window.MenuButton.Flyout!.ShowAt(window.MenuButton);
                 RunUntil(window, () => window.MenuButton.Flyout.IsOpen);
                 var menu = Save(window, "print-menu.png");
                 window.MenuButton.Flyout.Hide();
                 window.Close();
-                return (File: file, Menu: menu, Lines: lines, Pdfs: pdfs, Printed: printed, Notice: notice, Connection: connection);
+                var headersChecked = window.HeadersAndFootersMenuItem.IsChecked;
+                return (File: file, Menu: menu, Lines: lines, Pdfs: pdfs, Printed: printed, Headers: headers, HeadersChecked: headersChecked, Notice: notice,
+                    Connection: connection);
             }, TestContext.Current.CancellationToken);
 
             await result.Connection.DisposeAsync();
@@ -755,6 +761,8 @@ public sealed class WindowScreenshotTests
             Assert.True(new FileInfo(result.Menu).Length > 0);
             Assert.Contains("confirm true", result.Lines);
             Assert.Equal(["Drafts", "Drafts", "Drafts"], result.Printed);
+            Assert.Equal([false, false, true], result.Headers);
+            Assert.True(result.HeadersChecked);
             Assert.Equal(["1-Drafts.pdf", "2-Drafts.pdf"], result.Pdfs.Select(Path.GetFileName));
             Assert.All(result.Pdfs, pdf => Assert.Equal("%PDF-"u8.ToArray(), File.ReadAllBytes(pdf)[..5]));
             Assert.Equal("Als PDF gespeichert: 2-Drafts.pdf (1 Seite)", result.Notice);

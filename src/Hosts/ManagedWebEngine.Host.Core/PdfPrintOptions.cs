@@ -22,6 +22,13 @@ public sealed record PdfPrintOptions
 
     /// <summary>The pages to print, 1-based, e.g. "1-3, 5, 8-"; empty prints all.</summary>
     public string PageRanges { get; init; } = string.Empty;
+
+    /// <summary>
+    /// Headers and footers as in Chrome (#1455): today's date in the host's culture (short date) and the page's title at the
+    /// top, its URL and "page/pages" at the bottom; off by default. Left out where a margin is too small for them, and on an
+    /// edge where the page has its own @page margin boxes.
+    /// </summary>
+    public bool HeadersAndFooters { get; init; }
 }
 
 /// <summary>A paper size in millimetres (portrait: the width is the shorter side).</summary>
