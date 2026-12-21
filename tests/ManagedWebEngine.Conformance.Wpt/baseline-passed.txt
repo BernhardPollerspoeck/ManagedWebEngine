@@ -49,7 +49,6 @@ css/CSS2/backgrounds/background-image-applies-to-014.xht
 css/CSS2/backgrounds/background-image-applies-to-015.xht
 css/CSS2/backgrounds/background-reset-001.xht
 css/CSS2/backgrounds/background-root-020.xht
-css/CSS2/backgrounds/background-root-103.xht
 css/CSS2/borders/border-001.xht
 css/CSS2/borders/border-bottom-001.xht
 css/CSS2/borders/border-bottom-006.xht
@@ -2049,6 +2048,7 @@ css/css-backgrounds/background-size/vector/wide--contain--width.html
 css/css-backgrounds/background-size/vector/wide--cover--height.html
 css/css-backgrounds/background-size/vector/wide--cover--nonpercent-width-nonpercent-height-viewbox.html
 css/css-backgrounds/background-size/vector/wide--cover--nonpercent-width-nonpercent-height.html
+css/css-backgrounds/background-size/vector/wide--cover--nonpercent-width-omitted-height-viewbox.html
 css/css-backgrounds/background-size/vector/wide--cover--nonpercent-width-percent-height-viewbox.html
 css/css-backgrounds/background-size/vector/wide--cover--omitted-width-nonpercent-height-viewbox.html
 css/css-backgrounds/background-size/vector/wide--cover--omitted-width-omitted-height-viewbox.html
@@ -2270,7 +2270,6 @@ css/css-flexbox/flexbox-anonymous-items-001.html
 css/css-flexbox/flexbox-baseline-align-self-baseline-horiz-001.html
 css/css-flexbox/flexbox-baseline-empty-001a.html
 css/css-flexbox/flexbox-baseline-empty-001b.html
-css/css-flexbox/flexbox-baseline-multi-line-horiz-003.html
 css/css-flexbox/flexbox-baseline-multi-line-horiz-004.html
 css/css-flexbox/flexbox-baseline-nested-001.html
 css/css-flexbox/flexbox-baseline-single-item-001a.html
@@ -3050,7 +3049,6 @@ css/css-lists/outside-marker-with-relpos-block-content.html
 css/css-lists/outside-marker-with-text-indent.html
 css/css-lists/pseudo-element-remove-update.html
 css/css-masking/clip-path/animations/clip-path-animation-cancel.html
-css/css-masking/clip-path/animations/clip-path-animation-circle-0-percent.html
 css/css-masking/clip-path/animations/clip-path-animation-custom-property.html
 css/css-masking/clip-path/animations/clip-path-animation-ellipse-mixed-change.html
 css/css-masking/clip-path/animations/clip-path-animation-ellipse.html
@@ -3212,6 +3210,8 @@ css/css-masking/mask-image/mask-size-percent-percent-stretch.html
 css/css-masking/mask-image/mask-size-percent-percent.html
 css/css-masking/mask-image/mask-size-percent.html
 css/css-multicol/balance-break-avoidance-002.html
+css/css-multicol/balance-grid-container.html
+css/css-multicol/baseline-000.html
 css/css-multicol/baseline-003.html
 css/css-multicol/baseline-004.html
 css/css-multicol/baseline-005.html
@@ -4186,7 +4186,6 @@ css/filter-effects/backdrop-filters-grayscale-003.html
 css/filter-effects/backdrop-filters-opacity.html
 css/filter-effects/blur-clip-border-radius.html
 css/filter-effects/blur-clip-stacking-context-001.html
-css/filter-effects/blur-clip-stacking-context-002.html
 css/filter-effects/blur-text.html
 css/filter-effects/clip-under-filter-001.html
 css/filter-effects/clip-under-filter-002.html
@@ -4237,6 +4236,7 @@ css/filter-effects/filter-contrast-002.html
 css/filter-effects/filter-contrast-003.html
 css/filter-effects/filter-degenerate-layer-plane-backdrop.html
 css/filter-effects/filter-degenerate-layer-plane.html
+css/filter-effects/filter-effect-remove-unattached.html
 css/filter-effects/filter-function/filter-function-003.html
 css/filter-effects/filter-function/filter-function-007.html
 css/filter-effects/filter-grayscale-002.html
@@ -4411,8 +4411,6 @@ css/selectors/nth-last-child-specificity-3.html
 css/selectors/nth-last-child-specificity-4.html
 css/selectors/nth-of-selector-before.html
 css/selectors/selection-image-002.html
-css/selectors/selector-placeholder-shown-type-change-001.html
-css/selectors/selector-placeholder-shown-type-change-002.html
 css/selectors/selector-placeholder-shown-type-change-003.html
 css/selectors/selector-read-write-type-change-001.html
 css/selectors/selector-read-write-type-change-002.html
