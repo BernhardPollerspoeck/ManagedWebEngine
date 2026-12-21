@@ -220,6 +220,27 @@ public sealed class ReplacedSizingTests
     }
 
     [Fact]
+    public void An_object_with_a_loaded_image_is_replaced_and_one_without_shows_its_fallback()
+    {
+        // Acid2's eyes (#1483): the outer objects fall back to their children, the innermost one shows its image.
+        var page = new LayoutHarness();
+        var outer = page.Add(page.Body, "object", BlockStyle);
+        var fallback = page.Add(outer, "div", BlockStyle with { Height = Px(30) });
+        var inner = page.Add(outer, "object", BlockStyle);
+        var hidden = page.Add(inner, "div", BlockStyle with { Height = Px(500) });
+        page.Images.MapElement(inner, page.Images.Add(96, 24, new Color(0, 0, 255, 255)));
+
+        var layout = page.Layout();
+        var image = (BoxFragment)layout.BoxOf(inner).Fragment;
+
+        Assert.Equal(new Size(96, 24), image.Size);
+        Assert.IsType<ImageFragment>(Assert.Single(image.Children));
+        Assert.Empty(layout.BoxesOf(hidden));
+        Assert.Equal(30, layout.BoxOf(fallback).Fragment.Size.Height);
+        Assert.Equal(54, layout.BoxOf(outer).Fragment.Size.Height);
+    }
+
+    [Fact]
     public void A_canvas_keeps_its_bitmap_ratio_when_css_sets_only_its_width()
     {
         // The attributes are the canvas's natural size (no hint): width: 240px makes it 240 × 80, as in Chrome.

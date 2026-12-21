@@ -755,7 +755,9 @@ internal sealed partial class BrowsingContext : IDisposable
             RemoteFrame = null;
         }
 
-        if (iframe.GetAttribute("srcdoc") is { } srcdoc)
+        // An object's nested document (#1483) comes from its data attribute; it has no srcdoc.
+        var isObject = iframe.LocalName == HtmlNames.Object;
+        if (!isObject && iframe.GetAttribute("srcdoc") is { } srcdoc)
         {
             Stop();
             var loading = new CancellationTokenSource();
@@ -765,7 +767,7 @@ internal sealed partial class BrowsingContext : IDisposable
             return;
         }
 
-        var src = iframe.GetAttribute("src")?.Trim();
+        var src = iframe.GetAttribute(isObject ? "data" : "src")?.Trim();
         var url = !string.IsNullOrEmpty(src) && Url.TryParse(src, parentBase, out var resolved) ? resolved!.Href : "about:blank";
         if (Parent?.Document is { } parentDocument && url != "about:blank" && Url.TryParse(url, null, out var frameUrl))
         {
@@ -1533,7 +1535,9 @@ internal sealed partial class BrowsingContext : IDisposable
         _imageSelectionEnvironment = (Viewport, _page.DeviceScale);
         var imageUrls = CollectImageUrls(document, baseUrl);
         var images = Task.WhenAll(imageUrls.Select(image => LoadImageAsync(document, image.Key, image.Value, cancellationToken))
-            .Concat(sheets.SelectMany(sheet => FontFaces(sheet.Rules)).Select(rule => LoadFontAsync(document, rule, cancellationToken))));
+            .Concat(sheets.SelectMany(sheet => FontFaces(sheet.Rules)).Select(rule => LoadFontAsync(document, rule, cancellationToken)))
+            .Concat(Elements(document).Where(element => element.LocalName == HtmlNames.Object).ToList()
+                .Select(element => LoadObjectAsync(document, element, baseUrl, cancellationToken))));
         document.ImageSourceChanged = img => _ = LoadChangedImageAsync(document, img, baseUrl, cancellationToken, fireEvents: true);
         _reselectImage = img => _ = LoadChangedImageAsync(document, img, baseUrl, cancellationToken, fireEvents: false);
 
@@ -3003,6 +3007,84 @@ internal sealed partial class BrowsingContext : IDisposable
         catch (NetException)
         {
             // A broken image stays broken; the load still counts as done.
+        }
+    }
+
+    /// <summary>
+    /// Loads the resource of an <c>&lt;object data&gt;</c> (HTML §4.8.6, #1483). Its type is the response's Content-Type, else
+    /// the type attribute: an image is shown as the object's image (layout finds it under the element, as an img's), an HTML,
+    /// XML or text document in a nested context (as an iframe's, navigated to the same URL). Everything else, a failed load,
+    /// an error status or an undecodable image leaves the object showing its fallback content, its children. Every object
+    /// of the document loads, also one inside another object's fallback that is not shown.
+    /// </summary>
+    private async Task LoadObjectAsync(Document document, Element element, Url baseUrl, CancellationToken cancellationToken)
+    {
+        if (element.GetAttribute("data")?.Trim() is not { Length: > 0 } data || !Url.TryParse(data, baseUrl, out var url))
+        {
+            return;
+        }
+
+        var csp = CspOf(document);
+        var requested = csp.Upgrade(url!);
+        if (Refused(csp.CheckFetch(CspFetch.Object, requested, document.Origin), document))
+        {
+            return;
+        }
+
+        try
+        {
+            var resource = await _loader.LoadAsync(requested, RequestDestination.Other, SubresourceCookies(document), cancellationToken,
+                policy: PolicyFor(document, element), initiator: document.Url.Href);
+            if (resource.Status is < 200 or >= 300 || RefusedAfterRedirect(CspFetch.Object, requested, resource, document)
+                || cancellationToken.IsCancellationRequested || Document != document)
+            {
+                return;
+            }
+
+            var type = (resource.MimeType ?? element.GetAttribute("type")?.Split(';')[0].Trim() ?? string.Empty).ToLowerInvariant();
+            if (type.StartsWith("image/", StringComparison.Ordinal))
+            {
+                var vectors = _page.Services.VectorImages;
+                if (ImageCache.IsSvg(resource.Body, resource.MimeType))
+                {
+                    var vector = vectors is null ? null : await Task.Run(() => vectors.Decode(resource.Body, resource.MimeType), cancellationToken);
+                    if (vector is null || cancellationToken.IsCancellationRequested || Document != document)
+                    {
+                        return;
+                    }
+
+                    _page.Images.Add(url!, vector);
+                }
+                else
+                {
+                    var bitmap = await Task.Run(() => _page.Services.Images.Decode(resource.Body, resource.MimeType), cancellationToken);
+                    if (bitmap is null || cancellationToken.IsCancellationRequested || Document != document)
+                    {
+                        return;
+                    }
+
+                    _page.Images.Add(url!, bitmap);
+                }
+
+                _page.Images.SetSource(element, new ImageSource(url!, 1));
+                document.MarkLayoutDirty();
+                return;
+            }
+
+            if (type is "text/html" or "application/xhtml+xml" or "text/xml" or "application/xml" or "text/plain"
+                && Depth < MaxDepth && !_children.Any(child => child.Container == element))
+            {
+                var child = new BrowsingContext(_page, this, element);
+                _children.Add(child);
+                _page.Register(element, child);
+                child.ShowInitialDocument(baseUrl);
+                child.NavigateToContainer(baseUrl, initialInsertion: true);
+                document.MarkLayoutDirty();
+            }
+        }
+        catch (NetException)
+        {
+            // A failed load: the object shows its fallback content.
         }
     }
 

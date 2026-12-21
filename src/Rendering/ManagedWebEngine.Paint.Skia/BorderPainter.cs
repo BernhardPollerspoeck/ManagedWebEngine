@@ -5,7 +5,8 @@ namespace ManagedWebEngine.Paint.Skia;
 
 /// <summary>
 /// Draws <see cref="DrawBorder"/>: the ring between the outer and the inner rounded rectangle, one side at a time,
-/// each side clipped to its trapezoid (corners split along the line from the outer to the inner corner).
+/// each side clipped to its trapezoid (corners split along the line from the outer to the inner corner); adjacent filled
+/// sides of the same colour are clipped to their trapezoids together, so their corner join has no seam.
 /// Solid, Dashed, Dotted and Double; Groove, Ridge, Inset and Outset are drawn solid.
 /// </summary>
 internal static class BorderPainter
@@ -31,12 +32,49 @@ internal static class BorderPainter
         canvas.Save();
         canvas.ClipRoundRect(outer, SKClipOperation.Intersect, true);
         canvas.ClipRoundRect(inner, SKClipOperation.Difference, true);
-        DrawSide(canvas, border, outer, inner, border.Top, w.Top, Side.Top);
-        DrawSide(canvas, border, outer, inner, border.Right, w.Right, Side.Right);
-        DrawSide(canvas, border, outer, inner, border.Bottom, w.Bottom, Side.Bottom);
-        DrawSide(canvas, border, outer, inner, border.Left, w.Left, Side.Left);
+        (BorderSide Side, float Width, Side Which)[] sides =
+            [(border.Top, w.Top, Side.Top), (border.Right, w.Right, Side.Right), (border.Bottom, w.Bottom, Side.Bottom), (border.Left, w.Left, Side.Left)];
+        var drawn = new bool[sides.Length];
+        for (var i = 0; i < sides.Length; i++)
+        {
+            var (side, width, which) = sides[i];
+            if (drawn[i] || width <= 0 || side.Color.A == 0)
+            {
+                continue;
+            }
+
+            if (!IsFilled(side, width))
+            {
+                DrawSide(canvas, border, outer, inner, side, width, which);
+                continue;
+            }
+
+            // The filled sides of one colour are one shape (#1483): drawn side by side, each anti-aliased corner join would
+            // leave a seam where the two partial coverages meet (Acid2's nose).
+            using var trapezoids = new SKPath();
+            for (var j = i; j < sides.Length; j++)
+            {
+                if (!drawn[j] && sides[j].Width > 0 && sides[j].Side.Color == side.Color && IsFilled(sides[j].Side, sides[j].Width))
+                {
+                    using var trapezoid = Trapezoid(border.Rect, w, sides[j].Which);
+                    trapezoids.AddPath(trapezoid);
+                    drawn[j] = true;
+                }
+            }
+
+            canvas.Save();
+            canvas.ClipPath(trapezoids, SKClipOperation.Intersect, true);
+            using var paint = SkiaPaintBackend.Fill(side.Color);
+            canvas.DrawRoundRectDifference(outer, inner, paint);
+            canvas.Restore();
+        }
+
         canvas.Restore();
     }
+
+    /// <summary>A side drawn as the whole ring within its trapezoid: every style but dashed, dotted and a wide enough double.</summary>
+    private static bool IsFilled(BorderSide side, float width) =>
+        side.Style is not (BorderLineStyle.Dashed or BorderLineStyle.Dotted) && !(side.Style == BorderLineStyle.Double && width >= 3);
 
     private static void DrawSide(SKCanvas canvas, DrawBorder border, SKRoundRect outer, SKRoundRect inner, BorderSide side, float width, Side which)
     {

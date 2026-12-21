@@ -47,6 +47,29 @@ public sealed class SkiaPaintBackendTests
     }
 
     [Fact]
+    public void Sides_of_one_colour_meet_without_a_seam_at_their_corner()
+    {
+        // Acid2's nose (#1483): black left, bottom and right sides under a transparent top; the bottom corners' diagonal
+        // joins must be solid black, not the grey of two half-covered pixels.
+        var transparent = new Color(0, 0, 0, 0);
+        var list = new DisplayList(
+        [
+            new FillRect(new Rect(0, 0, 60, 60), White),
+            new DrawBorder(new Rect(10, 10, 40, 40), new Edges(12, 12, 12, 12), Side(transparent), Side(Black), Side(Black), Side(Black), default),
+        ], new Size(60, 60));
+
+        using var png = RenderToPng("border-corner-seams", list, 1, new TestImages(Fonts));
+
+        for (var i = 0; i < 12; i++)
+        {
+            AssertColor(png, 10 + i, 49 - i, Black, tolerance: 0);
+            AssertColor(png, 49 - i, 49 - i, Black, tolerance: 0);
+        }
+
+        AssertColor(png, 30, 12, White, tolerance: 0);
+    }
+
+    [Fact]
     public void Clip_and_opacity()
     {
         var list = new DisplayList(

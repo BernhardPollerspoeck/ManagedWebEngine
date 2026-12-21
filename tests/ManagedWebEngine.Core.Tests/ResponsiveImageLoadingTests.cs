@@ -35,6 +35,29 @@ public sealed class ResponsiveImageLoadingTests
         <picture><source id="s" srcset="/30x30.png" media="(min-width: 400px)"><img id="p" src="/10x10.png"></picture>
         """;
 
+    // Acid2's eyes (#1483): an unknown type and a 404 fall back to their content, an image is shown as the object.
+    private const string ObjectsHtml = """
+        <!DOCTYPE html><style>body{margin:0}</style>
+        <object id="unknown" data="data:application/x-unknown,ERROR"><span id="a">fallback</span></object>
+        <object id="missing" data="/404/" type="text/html"><span id="b">fallback</span></object>
+        <object id="image" data="/40x20.png" type="text/html"><span id="c">fallback</span></object>
+        """;
+
+    [Fact]
+    public async Task An_object_shows_its_image_and_falls_back_to_its_content_for_an_unknown_type_or_an_error_status()
+    {
+        await using var session = await Session.OpenAsync(new Site(), "objects.html");
+
+        await session.SendAsync(new EvaluateScript(Page, 1, """
+            const shown = id => document.getElementById(id).getClientRects().length;
+            const image = document.getElementById('image');
+            console.log('objects', shown('a'), shown('b'), shown('c'), image.offsetWidth, image.offsetHeight);
+            """, true, false, null));
+        await session.SyncAsync();
+
+        Assert.Contains("objects 1 1 0 40 20", session.Console());
+    }
+
     [Fact]
     public async Task CurrentSrc_and_the_natural_size_follow_the_device_scale_and_the_better_image_replaces_the_old_once_loaded()
     {
@@ -89,7 +112,10 @@ public sealed class ResponsiveImageLoadingTests
         gate.SetResult();
     }
 
-    /// <summary>The page at every .html URL; an image "/WxH.png" as its size in text; responses can be held back.</summary>
+    /// <summary>
+    /// The page at every .html URL (objects.html its own), an image "/WxH.png" as its size in text, "/404/" a 404 page;
+    /// responses can be held back.
+    /// </summary>
     private sealed class Site : IHttpTransport
     {
         private readonly ConcurrentDictionary<string, TaskCompletionSource> _held = new();
@@ -108,17 +134,23 @@ public sealed class ResponsiveImageLoadingTests
                 await held.Task.WaitAsync(cancellationToken);
             }
 
-            var html = path.EndsWith(".html", StringComparison.Ordinal);
+            var html = path.EndsWith(".html", StringComparison.Ordinal) || path == "/404/";
             var headers = new HeaderList();
             headers.Add("Content-Type", html ? "text/html; charset=utf-8" : "image/png");
             return new HttpResponse
             {
                 Url = request.Url,
-                Status = 200,
-                StatusText = "OK",
+                Status = path == "/404/" ? 404 : 200,
+                StatusText = path == "/404/" ? "Not Found" : "OK",
                 Headers = headers,
                 Protocol = HttpProtocol.Http11,
-                Body = new MemoryStream(Encoding.UTF8.GetBytes(html ? Html : path.TrimStart('/').Replace(".png", string.Empty))),
+                Body = new MemoryStream(Encoding.UTF8.GetBytes(path switch
+                {
+                    "/objects.html" => ObjectsHtml,
+                    "/404/" => "<p>Not found</p>",
+                    _ when html => Html,
+                    _ => path.TrimStart('/').Replace(".png", string.Empty),
+                })),
             };
         }
     }
@@ -157,7 +189,7 @@ public sealed class ResponsiveImageLoadingTests
 
         public List<string> Console() => [.. _console];
 
-        public static async Task<Session> OpenAsync(Site site)
+        public static async Task<Session> OpenAsync(Site site, string page = "page.html")
         {
             var services = Fakes.Services() with
             {
@@ -180,7 +212,7 @@ public sealed class ResponsiveImageLoadingTests
             };
             var session = new Session(InProcessEngine.Start(services));
             await session.SendAsync(new CreatePage(Page, Width, Height, 1));
-            await session.SendAsync(new Navigate(Page, new NavigationId(1), "https://images.test/page.html"));
+            await session.SendAsync(new Navigate(Page, new NavigationId(1), "https://images.test/" + page));
             while (await session.NextAsync() is not LoadStateChanged { State: LoadState.Complete })
             {
             }
