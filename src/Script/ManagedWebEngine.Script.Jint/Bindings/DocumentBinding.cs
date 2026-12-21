@@ -142,6 +142,11 @@ internal sealed partial class DomBindings
         });
         Method(document, "createTextNode", 1, (t, args) => Wrap(This<Document>(t).CreateTextNode(Text(args, 0, "createTextNode"))));
         Method(document, "createComment", 1, (t, args) => Wrap(This<Document>(t).CreateComment(Text(args, 0, "createComment"))));
+        Method(document, "createEvent", 1, (t, args) =>
+        {
+            _ = This<Document>(t);
+            return CreateEvent(Text(args, 0, "createEvent"));
+        });
         Method(document, "createDocumentFragment", 0, (t, _) => Wrap(This<Document>(t).CreateDocumentFragment()));
         Method(document, "createProcessingInstruction", 2, (t, args) =>
             Wrap(This<Document>(t).CreateProcessingInstruction(Text(args, 0, "createProcessingInstruction"),
