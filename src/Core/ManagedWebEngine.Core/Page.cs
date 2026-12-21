@@ -1188,8 +1188,19 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     /// </summary>
     public void RenderIfNeeded()
     {
-        if (_top.Document is null || _unackedFrame is not null || Width <= 0 || Height <= 0)
+        if (_top.Document is null || Width <= 0 || Height <= 0)
         {
+            return;
+        }
+
+        if (_unackedFrame is not null)
+        {
+            // An input whose task changed nothing gets no latency sample (#1460), also while the last frame is still out.
+            if (Performance.HasPendingInput && !_needsFrame && !Canvases.HasDrawn && !Media.HasNewFrame && !DocumentsNeedUpdate())
+            {
+                Performance.DropInputs();
+            }
+
             return;
         }
 

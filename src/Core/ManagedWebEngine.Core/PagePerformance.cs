@@ -212,6 +212,9 @@ internal sealed class PagePerformance
         }
     }
 
+    /// <summary>Whether an input waits for the frame that shows it.</summary>
+    public bool HasPendingInput => _inputSince[0] != 0 || _inputSince[1] != 0 || _inputSince[2] != 0;
+
     /// <summary>The rendering update found nothing to show: the inputs since the last frame changed nothing and get no sample.</summary>
     public void DropInputs() => Array.Clear(_inputSince);
 

@@ -377,7 +377,7 @@ public sealed class WebViewTests
         Assert.Equal<HostMessage>(
         [
             new CompositionUpdate(Page, "ka", 1, 1), new CompositionUpdate(Page, "kan", 3, 3), new CompositionCommit(Page, "KAN"),
-            new CompositionUpdate(Page, "x", 1, 1), new CompositionCancel(Page), new TextInput(Page, "y"),
+            new CompositionUpdate(Page, "x", 1, 1), new CompositionCancel(Page), new TextInput(Page, "y") { Sequence = 1 },
         ], engine.Sent.Skip(sent).Where(m => m is CompositionUpdate or CompositionCommit or CompositionCancel or TextInput));
 
         // The engine's caret of the focused field is the IME's cursor rectangle.
