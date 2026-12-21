@@ -3,8 +3,9 @@
 Which bot checks and sign-in pages of everyday use pass in ManagedWebEngine, and if not, why. No fix in these tickets; each
 run ends with its prioritised follow-ups.
 
-The newest run is the Cloudflare challenge after the `nonce` IDL attribute (#1447, 2026-12-21) directly below, then the
-re-run of 2026-12-17 (#1405); the first run of 2026-12-16 (#1389) follows them as "before".
+The newest runs are those of 2026-12-21: the Cloudflare challenge after the `nonce` IDL attribute (#1447) and the hCaptcha
+run (#1448) directly below, then the re-run of 2026-12-17 (#1405); the first run of 2026-12-16 (#1389) follows them as
+"before".
 
 **Why Chromium appears in this report.** Chromium is not part of ManagedWebEngine, and the engine does not use it. It is only
 the yardstick of the measurement: the real-site tool (`tests/ManagedWebEngine.RealSites`) loads every page a second time in
@@ -42,6 +43,33 @@ the importing script's nonce) reads it instead of the content attribute.
 | ManagedWebEngine | Chromium |
 |---|---|
 | ![cloudflare-challenge in ManagedWebEngine](bot-checks/2026-12-21/cloudflare-challenge/engine.png) | ![cloudflare-challenge in Chromium](bot-checks/2026-12-21/cloudflare-challenge/chromium.png) |
+
+## hCaptcha after `style` on SVG elements (#1448, 2026-12-21)
+
+Follow-ups 2 and 8 of the re-run below: `SVGElement.style` and `dataset`, `SVGSVGElement.createSVGRect()`, `document.scripts`
+and the iframe IDL attributes `allow`, `frameBorder` and `scrolling` (an `allow` set by script reaches the frame's Permissions
+Policy). Only hCaptcha was run again.
+
+- Command: the line `hcaptcha` of [tests/bot-checks.txt](../../tests/bot-checks.txt) in a list of its own,
+  `dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- <list> artifacts/bot-checks --firefox-mask --settle-seconds 8`,
+  in the agent container on the ticket branch, Chromium 156.0.8078.4 headless. Load event, 8 s to settle; nothing clicked or typed.
+- Screens: [engine](bot-checks/2026-12-21/hcaptcha/engine.png), [firefox](bot-checks/2026-12-21/hcaptcha/engine-firefox.png),
+  [chromium](bot-checks/2026-12-21/hcaptcha/chromium.png).
+
+| | ManagedWebEngine | Firefox mask | Chromium |
+|---|---|---|---|
+| Load | 200, 4.3 s | 200, 4.1 s | 200, 0.3 s |
+| What it shows | the form, an empty space where the widget goes | same | the "I am human" checkbox |
+| Console errors | none | none | none |
+| Uncaught script errors | `ReferenceError: Image is not defined` (twice) | same | none |
+| Failed requests | `favicon.ico` 404 | same | `logo.png` aborted |
+| Script, long tasks | 5933 ms; 6 (8130 ms), longest 1844 ms in `api.js` | 5965 ms; 6 (8326 ms) | 904 ms; 6 (990 ms) |
+
+What hCaptcha shows now: the message "Your browser plugins or privacy policies are blocking the hCaptcha service" is gone,
+so `hcaptcha.render` no longer throws in the widget's constructor. The widget is still not drawn: where Chromium shows the
+checkbox, the engine leaves the space empty, and the page's script throws `ReferenceError: Image is not defined` twice. The
+`Image` constructor (HTML's legacy factory `new Image()` for `HTMLImageElement`) is missing in the engine; it is the next layer
+to look at. The long script time is unchanged.
 
 ## Re-run of 2026-12-17 after `<noscript>` and iframes in shadow trees (#1405)
 

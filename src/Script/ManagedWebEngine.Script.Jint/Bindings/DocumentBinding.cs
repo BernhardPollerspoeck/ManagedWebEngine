@@ -67,6 +67,14 @@ internal sealed partial class DomBindings
             DocumentReadyState.Interactive => "interactive",
             _ => "complete",
         });
+        // document.scripts (HTML 3.1.6): the document's script elements in tree order, live and the same object each time.
+        Accessor(document, "scripts", t =>
+        {
+            var wrapper = ThisWrapper(t);
+            _ = This<Document>(t);
+            return wrapper.Scripts ??= new HtmlCollectionWrapper(this, _prototypes["HTMLCollection"], wrapper.Node, childrenOnly: false,
+                static element => element.IsHtml && element.LocalName == "script");
+        });
         Accessor(document, "currentScript", t => Wrap(This<Document>(t).CurrentScript));
         Accessor(document, "activeElement", t => Wrap(ActiveElement(This<Document>(t))));
         // document.hasFocus() (HTML 6.6.4): the engine has no window that loses the system focus, so the document of a browsing

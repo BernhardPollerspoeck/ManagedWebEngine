@@ -249,7 +249,7 @@ public sealed class WindowApiTests
     {
         await using var session = await Session.OpenAsync("""
             <style>#a{width:100px;color:rgb(255,0,0);--gap:4px}#a::before{content:'x';color:rgb(0,0,255)}</style>
-            <div id="a"></div><span id="s"></span>
+            <div id="a"></div><span id="s"></span><svg id="g" width="20" height="10"></svg>
             <script>
               const a = document.getElementById('a');
               const style = getComputedStyle(a);
@@ -259,6 +259,12 @@ public sealed class WindowApiTests
               console.log('pseudo', getComputedStyle(a, '::before').color);
               console.log('span', getComputedStyle(document.getElementById('s')).display, style.length > 50);
               try { style.color = 'red'; } catch (e) { console.log('readonly', e.name); }
+              // An inline SVG's style (#1448): the cascade and the layout take it as an HTML element's.
+              const svg = document.getElementById('g');
+              const svgDisplay = getComputedStyle(svg).display;
+              svg.style.display = 'block';
+              svg.style.width = '30px';
+              console.log('svg', svgDisplay, getComputedStyle(svg).display, svg.getBoundingClientRect().width);
             </script>
             """);
 
@@ -269,6 +275,7 @@ public sealed class WindowApiTests
         Assert.Contains("pseudo rgb(0, 0, 255)", console);
         Assert.Contains("span inline true", console);
         Assert.Contains("readonly NoModificationAllowedError", console);
+        Assert.Contains("svg inline block 30", console);
     }
 
     [Fact]

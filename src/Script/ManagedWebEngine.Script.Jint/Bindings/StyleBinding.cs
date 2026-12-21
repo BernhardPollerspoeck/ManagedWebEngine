@@ -43,14 +43,22 @@ internal sealed partial class DomBindings
         CopyArrayIteration(style, withForEach: false);
 
         Interface("DOMStringMap", null);
+        DefineInlineStyleAndDataset(html);
+    }
 
-        Accessor(html, "style", t =>
+    /// <summary>
+    /// style (CSSOM ElementCSSInlineStyle) and dataset (HTML HTMLOrSVGElement) on HTMLElement and SVGElement (#1448): hCaptcha
+    /// sets svg.style.display.
+    /// </summary>
+    private void DefineInlineStyleAndDataset(ObjectInstance prototype)
+    {
+        Accessor(prototype, "style", t =>
         {
             var wrapper = ThisWrapper(t);
             _ = This<Element>(t);
             return wrapper.Style ??= new StyleDeclarationWrapper(this, _prototypes["CSSStyleDeclaration"], wrapper);
         }, (t, value) => This<Element>(t).SetAttribute("style", TypeConverter.ToString(value)));
-        Accessor(html, "dataset", t =>
+        Accessor(prototype, "dataset", t =>
         {
             var wrapper = ThisWrapper(t);
             _ = This<Element>(t);
