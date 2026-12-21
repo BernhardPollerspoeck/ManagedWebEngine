@@ -2303,23 +2303,35 @@ Known limits: a `file:` page outside the renderer's program folder cannot be rea
 | 5.4 | frames in memory-mapped files of the session folder | a sandboxed renderer creates no frame files: each segment is an anonymous shared memory file (memfd_create, ftruncate, mmap) whose descriptor it passes to the host over a third socket (`frames.sock`, connected before the filter is on) with the segment's buffer index, before the frame that names it; the memfd is sealed against shrinking and growing (a renderer that shrank a mapped segment would crash the host with SIGBUS), the host maps only sealed ones, read-only (it waits up to 5 s for one still on its way). Without the sandbox (Windows, or disabled) the files stay | the ticket: shared memory passed as file descriptors |
 | 4.8, 4.1 | the renderer read file: URLs from the file system itself | a sandboxed renderer (full or filter only) reads no files itself: `EngineServices.LoadFilesThroughHttp` sends its file: requests to the transport, the network process. The network process reads a file only for a connection bound to a renderer token and only when the file's real path (links resolved) lies below a folder granted to that token. The host binds: the broker writes `Bind(token)` as the first message of each connection it hands to the renderer (the renderer never sees its token). The host grants: before it forwards a `Navigate` to a file: URL, `IpcEngineConnection` grants the file's folder (with its subfolders) over its own control connection to the network process (`Control(secret)` first; the secret is the network program's first line on standard input, so no renderer can grant), and waits for the reply. `NetworkProcess` keeps the grants and sends a token's grants again with every new connection the broker hands out, so a restarted network program has them. Without the sandbox file: stays in the renderer | decided in the ticket: the network process loads file://, but only from the folder of the file the host opened, with its subfolders; local pages with their images and style sheets work, other user files stay out of reach |
 | 5.3 | in the filter-only level the renderer could open and list every file of the user (`openat`, `getdents64`), and write wherever the user may | Landlock (#1462): where the kernel has it (ABI 1 or later, Linux 5.13) a sandboxed renderer runs under a Landlock ruleset at either level. The launcher applies it, with own P/Invoke (`Landlock`, the calls `landlock_create_ruleset`, `landlock_add_rule`, `landlock_restrict_self`, 444 to 446 on x86-64 and arm64), to the thread that then executes the renderer: a Landlock domain belongs to that thread and survives execve, so the renderer and every thread it starts are under it, and the runtime's threads of the launcher never matter (`landlock_restrict_self` alone would cover only the calling thread of a .NET process). Handled are all file rights of the kernel's ABI (ABI 1: execute up to make_sym; 2: refer; 3: truncate; 5: ioctl_dev); allowed are only read file, read folder and execute below the system folders (`/usr`, `/lib*`, `/bin`, `/sbin`, `/etc`), the runtime and the renderer's folders (the same read-only folders as the mount view), the session folder (read only: a sandboxed renderer's frames and GPU segments are memfds, 5.4), `/proc` and the system's font cache `/var/cache/fontconfig` (without it fontconfig scans every font file itself, and the renderer with `--system-fonts` ended with SIGSEGV in the agent container; the full sandbox's mount view therefore has it too, read-only, where it exists), and read of `/dev/null`, `zero`, `random`, `urandom`. So the renderer reads the runtime, the app, the system fonts and its shared memory and nothing of the user's, and writes nowhere (not even the private `/tmp` of the full sandbox; the runtime's diagnostics are off, `DOTNET_EnableDiagnostics=0`, as in the full sandbox). Full level: the launcher's second launcher applies it in the mount view after `pivot_root` (`--landlock`). Filter-only level: the host starts the renderer through the launcher too, with `--no-namespaces --landlock`: no clone, no mount view, only the memory limit and the ruleset, then the launcher executes the renderer in its own place (same process, no parent-death signal). Then the renderer connects and installs its seccomp filter as before; the filter keeps denying the landlock calls (they are needed only before it, in the launcher). Where the kernel has no Landlock, or the launcher is missing, the renderer starts as before (filter-only: directly, without the launcher) and the host writes one warning on standard error. `IpcEngineConnection.Landlock` says whether the renderer got it (next to `Sandbox`, which keeps its three levels); `/proc` shows the other processes in the filter-only level, but Landlock keeps a sandboxed process from their ptrace-guarded files (`environ`, `mem`, `fd`, …); fontconfig's user folders below `$HOME` are not read, as in the full sandbox | the CEO's point 3 (check and harden the sandbox): the renderer reads only what it needs and writes nowhere, also without user namespaces |
+| 5.3 | the filter checked arguments of six calls on their lower 32 bits; `openat`, `sendto` unchecked; calls for files the renderer no longer writes still allowed | #1463: every check on all 64 bits; 17 calls removed, `open`/`openat` only for reading, `sendto` only without a target address, `prlimit64` only reading (the list and the remaining limits below) | the CEO's point 3: each allowed call reviewed |
+| 5.3 | the demo's `--no-sandbox` turned off only the Windows AppContainer | `--no-sandbox` (`DemoEngine.StartOutOfProcess(sandbox: false)`) sets `RendererProcessOptions.LinuxSandbox.Enabled` to false too, so on Linux the renderers start without namespaces, seccomp filter and Landlock (`SandboxLevel.None`); the demo writes that to its log (`mwe-demo.log` and standard error). The Avalonia and the WinForms demo use it (the WPF demo runs the engine only in its own process and has no `--out-of-process`) (#1463) | the ticket: debugging the renderer on Linux |
 | — | — | test hook: a renderer with `--test-hooks` answers the internal control message `SandboxProbeForTest` with `SandboxProbeReply` after it tried to create a TCP socket, to list `$HOME`, to write a file into `$HOME`, the temporary folder and its session folder (#1462) and to execute `/bin/true` | acceptance criterion: socket, $HOME, writing and execve fail |
 | 8 | — | `SandboxTests` (headless tests): a sandboxed renderer renders a page; a page's image in its own folder is drawn, one in the folder beside it is refused (file: through the network process) (over the brokered network connection) and the hook shows socket and execve fail; the `$HOME` test needs the full sandbox and is skipped where user namespaces are disabled (so in the agent container, named in report.md under "Left out"); with Refuse the start fails there. With Landlock (#1462; skipped where the kernel has none, and then the test writes its reason as `left-out-landlock.md` into the reports folder, which report.md lists under "Left out") a renderer at either level, in the agent container the filter-only one, renders text in a system font into its frames, cannot list `$HOME` and cannot write a file anywhere. `SeccompFilterTests` runs the BPF program for x86-64 and arm64 through a small interpreter (the landlock calls are denied too) | the ticket's tests |
 
-The filter (`SeccompFilter`, assembled in C#): another architecture's call ends the process; on x86-64 x32 calls are denied; `clone3` fails with ENOSYS (its flags are in memory, which a filter cannot read; the C library then uses `clone`); the calls below are allowed, every other one fails with EPERM. Denied in particular: socket, socketpair, connect, bind, listen, accept, accept4, execve, execveat, ptrace, process_vm_readv/writev, mount, umount2, pivot_root, chroot, unshare, setns, fork, vfork, wait4, kill, bpf, perf_event_open, keyctl, userfaultfd, io_uring and the module and kexec calls.
+The filter (`SeccompFilter`, assembled in C#): another architecture's call ends the process; on x86-64 x32 calls are denied; `clone3` fails with ENOSYS (its flags are in memory, which a filter cannot read; the C library then uses `clone`); the calls below are allowed, every other one fails with EPERM. Denied in particular: socket, socketpair, connect, bind, listen, accept, accept4, execve, execveat, ptrace, process_vm_readv/writev, mount, umount2, pivot_root, chroot, unshare, setns, fork, vfork, wait4, kill, bpf, perf_event_open, keyctl, userfaultfd, io_uring and the module and kexec calls. Every argument check covers all 64 bits of its argument (the upper half must be 0, then the lower half is checked; before #1463 only the lower 32 bits were checked).
+
+Reviewed one by one in #1463 (the CEO's point 3): of the 138 calls, 17 are gone because a sandboxed renderer needs them no more (it creates, writes, deletes, renames and copies no file since its frames are memfds, 5.4, and Landlock allows reading only, #1462; .NET sends with `send`/`sendmsg`, not the batch calls; the renderer never changes its folder): `mkdirat`, `unlink`, `unlinkat`, `renameat`, `renameat2`, `fallocate`, `fsync`, `fdatasync`, `fchmod`, `umask`, `utimensat`, `copy_file_range`, `sendfile`, `sendmmsg`, `recvmmsg`, `chdir`, `fchdir`. Narrowed: `open` and `openat` only for reading (no `O_WRONLY`, `O_RDWR`, `O_CREAT`, `O_TRUNC`, `O_APPEND`, `O_TMPFILE`), so also without Landlock and in the filter-only level the renderer opens no file for writing; `sendto` only without a target address (`dest_addr` NULL, as `send` calls it); `prlimit64` only reading (new limit NULL). `flock` only `LOCK_SH` and `LOCK_UN` (each also with `LOCK_NB`): no exclusive lock on a file of the user. RealSites runs its sites with `--out-of-process` in the sandboxed renderer too (`RunOptions.OutOfProcess`); `RunTests` renders a local page that way in every autotest run. `SeccompFilterTests` checks each of these, the upper halves too.
+
+Remaining limits (what the filter cannot close):
+
+- The JIT needs the W^X switch: `mmap` and `mprotect` must allow `PROT_EXEC`, and `memfd_create` stays for the runtime's double-mapped code pages (writable view and executable view of the same memory). A renderer that runs own machine code can therefore map executable memory; the filter cannot tell the JIT's switch from an attacker's.
+- `sendmsg`'s target address lies in memory (`msghdr.msg_name`), which a filter cannot read. It stays unchecked; what keeps it harmless is that the renderer cannot create a socket (`socket`, `socketpair`, `connect` are denied), so only its connected Unix domain sockets exist.
+- `getdents64`, `openat` (for reading), `readlinkat` and the stat calls name paths in memory; which files the renderer sees is decided by the mount view (full level) and Landlock (#1462), not by the filter.
+- `FilterOnly` runs without namespaces: the renderer shares the user's network namespace, PID namespace (it sees the other processes in `/proc`) and file system view. The filter keeps it from creating sockets, from signals to other processes and from ptrace, Landlock keeps it from the user's files where the kernel has it; without Landlock it can read every file the user may read.
+- `ioctl` is limited to its five requests, but not to particular descriptors; `tkill` is allowed only to the main thread (its id is the process id); `clone` is checked by its flags, `clone3` falls back to it.
 
 | Allowed call | Why the renderer needs it |
 |---|---|
-| `read` | files and the existing sockets and pipes |
-| `write` | files, the existing sockets, pipes and standard error |
-| `readv` | vectored reads of files and sockets |
-| `writev` | vectored writes of files and sockets |
+| `read` | files opened for reading, the existing sockets and pipes |
+| `write` | the existing sockets, pipes, eventfds and standard error (no file is open for writing, see openat) |
+| `readv` | vectored reads of files and the existing sockets |
+| `writev` | vectored writes to the existing sockets and standard error |
 | `pread64` | positioned reads (assemblies, fonts) |
-| `pwrite64` | positioned writes (frame files) |
+| `pwrite64` | positioned writes (the runtime's RandomAccess); only descriptors open for writing: memfds |
 | `preadv` | positioned vectored reads |
-| `pwritev` | positioned vectored writes |
-| `open` | opening files (x86-64 only; the runtime, the app, frame files) |
-| `openat` | opening files: the runtime, the app, the frames' shared memory files |
+| `pwritev` | positioned vectored writes; only descriptors open for writing: memfds |
+| `open` | only for reading (x86-64 only): as openat |
+| `openat` | only for reading (no O_WRONLY, O_RDWR, O_CREAT, O_TRUNC, O_APPEND, O_TMPFILE), as Landlock allows: the runtime, the app, fonts, /proc |
 | `close` | closing descriptors |
 | `close_range` | closing descriptors |
 | `stat` | file status (x86-64 only) |
@@ -2335,26 +2347,11 @@ The filter (`SeccompFilter`, assembled in C#): another architecture's call ends 
 | `faccessat2` | file checks |
 | `readlink` | resolving links (x86-64 only; /proc/self/exe) |
 | `readlinkat` | resolving links |
-| `getcwd` | the current folder |
-| `chdir` | the current folder |
-| `fchdir` | the current folder |
-| `getdents64` | listing folders (probing assemblies) |
-| `mkdirat` | folders in the private /tmp and the session folder |
-| `unlink` | deleting frame files (x86-64 only) |
-| `unlinkat` | deleting frame files |
-| `renameat` | renaming files in writable folders |
-| `renameat2` | renaming files in writable folders |
-| `ftruncate` | sizing the frames' shared memory files |
-| `fallocate` | sizing the frames' shared memory files |
-| `fsync` | flushing files |
-| `fdatasync` | flushing files |
-| `fadvise64` | read-ahead hints |
-| `flock` | file locks |
-| `fchmod` | file modes of new files |
-| `umask` | file modes of new files |
-| `utimensat` | file times |
-| `copy_file_range` | copying files |
-| `sendfile` | copying files |
+| `getcwd` | the current folder (relative paths of the runtime) |
+| `getdents64` | listing folders (probing assemblies, fontconfig); which folders: the mount view and Landlock |
+| `ftruncate` | sizing the memfds of the frames and GPU segments |
+| `fadvise64` | read-ahead hints of file reads |
+| `flock` | only LOCK_SH and LOCK_UN, each also with LOCK_NB (all 64 bits): the shared locks of the runtime's FileStream on files opened for reading |
 | `fcntl` | descriptor flags (close-on-exec, non-blocking) |
 | `dup` | duplicating descriptors |
 | `dup2` | duplicating descriptors (x86-64 only) |
@@ -2372,15 +2369,15 @@ The filter (`SeccompFilter`, assembled in C#): another architecture's call ends 
 | `ppoll` | waiting for descriptors |
 | `select` | waiting for descriptors (x86-64 only) |
 | `pselect6` | waiting for descriptors |
-| `mmap` | memory: the GC heap, the JIT's code (with exec), mapped files and the frames' shared memory |
+| `mmap` | memory: the GC heap, the JIT's code (with exec: W^X double mapping), mapped files and the frames' memfds |
 | `munmap` | memory |
-| `mprotect` | memory protection: the JIT writes code and makes it executable |
+| `mprotect` | memory protection: the JIT switches its pages between writable and executable (with exec) |
 | `mremap` | memory |
 | `madvise` | memory hints of the GC |
 | `mincore` | memory residency checks of the runtime |
-| `msync` | flushing mapped frame files |
+| `msync` | flushing mapped views (the runtime's MemoryMappedViewAccessor.Flush) |
 | `brk` | the C heap |
-| `memfd_create` | the runtime's double-mapped executable memory (W^X) |
+| `memfd_create` | the runtime's double-mapped executable memory (W^X) and the frames' and GPU segments' shared memory |
 | `membarrier` | the runtime's process-wide memory barrier (thread suspension) |
 | `get_mempolicy` | the GC's NUMA query |
 | `futex` | locks, waits and thread joins |
@@ -2429,12 +2426,10 @@ The filter (`SeccompFilter`, assembled in C#): another architecture's call ends 
 | `times` | own processor times |
 | `sysinfo` | memory size (GC limits) |
 | `uname` | system name and version |
-| `sendto` | writing to the existing sockets |
+| `sendto` | only without a target address (dest_addr NULL): writing to the existing connected sockets (send) |
 | `recvfrom` | reading from the existing sockets |
-| `sendmsg` | writing to the existing sockets |
+| `sendmsg` | writing to the existing sockets and passing frame memfds; its target is in memory, which a filter cannot read: no socket can be created, so only the connected ones exist |
 | `recvmsg` | reading from the existing sockets, and receiving the network connection's descriptor |
-| `sendmmsg` | writing to the existing sockets |
-| `recvmmsg` | reading from the existing sockets |
 | `shutdown` | closing the existing sockets |
 | `getsockopt` | options of the existing sockets |
 | `setsockopt` | options of the existing sockets |
@@ -2442,12 +2437,12 @@ The filter (`SeccompFilter`, assembled in C#): another architecture's call ends 
 | `getpeername` | addresses of the existing sockets |
 | `exit` | ending a thread |
 | `exit_group` | ending the process |
-| `clone` | only with CLONE_THREAD and without namespace flags: new threads, no processes |
-| `ioctl` | only FIONREAD, FIONBIO, FIOCLEX, TCGETS and TIOCGWINSZ: the runtime's descriptor and console queries |
-| `prctl` | only PR_SET_NAME, PR_GET_NAME, PR_SET_VMA, PR_GET_DUMPABLE and PR_SET_DUMPABLE: thread and memory names |
-| `tgkill` | only to threads of the own process: the GC suspends threads with signals |
-| `tkill` | only to threads of the own process |
-| `prlimit64` | only for the own process (pid 0): reading resource limits |
+| `clone` | only with CLONE_THREAD, without namespace flags and with the upper 32 bits clear: new threads, no processes |
+| `ioctl` | only FIONREAD, FIONBIO, FIOCLEX, TCGETS and TIOCGWINSZ (all 64 bits): the runtime's descriptor and console queries |
+| `prctl` | only PR_SET_NAME, PR_GET_NAME, PR_SET_VMA, PR_GET_DUMPABLE and PR_SET_DUMPABLE (all 64 bits): thread and memory names |
+| `tgkill` | only to threads of the own process (all 64 bits): the GC suspends threads with signals |
+| `tkill` | only to the main thread (its id is the process id; all 64 bits) |
+| `prlimit64` | only for the own process (pid 0) and only reading (new limit NULL), all 64 bits: the runtime's resource limits |
 
 Not covered here: site isolation, a GPU process, Flatpak and snap. The namespace part could not run in the agent container (unshare: Operation not permitted), only the filter part and the frames and network connections passed as descriptors did. A launcher without native code was chosen because the ticket ruled out C, and Native AOT needs a C linker on the build machine as well; bubblewrap (an installed system tool) remains the alternative if the managed clone proves unreliable on some system.
 

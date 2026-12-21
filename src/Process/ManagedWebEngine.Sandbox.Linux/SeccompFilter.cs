@@ -12,9 +12,12 @@ namespace ManagedWebEngine.Sandbox.Linux;
 /// <remarks>
 /// What the renderer needs, and so what is allowed: the .NET runtime (JIT: mmap and mprotect with exec, memfd_create for its
 /// double-mapped code; threads: clone with CLONE_THREAD; futexes, signals for the GC's thread suspension to its own threads;
-/// epoll and pipes of the thread pool), files (the runtime, the app and the frames' shared memory files in the session
-/// folder: open, read, write, mmap, ftruncate, unlink), and its existing sockets (read, write, sendmsg and recvmsg, which also
-/// receive the network process's connection as a file descriptor). Denied, besides everything not listed: creating sockets
+/// epoll and pipes of the thread pool), files for reading only (the runtime, the app, fonts: open and openat without write,
+/// create, truncate or append flags, as the Landlock ruleset allows; nothing deletes, renames or creates files or folders),
+/// memfds for the frames' shared memory (memfd_create, ftruncate, mmap), and its existing sockets (read, write, sendto without
+/// an address, sendmsg and recvmsg, which also receive the network process's connection as a file descriptor). Every argument
+/// check covers all 64 bits. Left open on purpose (contracts.md 9.38): mmap and mprotect with exec, because the JIT switches its
+/// pages between writable and executable; sendmsg's target, which lies in memory. Denied, besides everything not listed: creating sockets
 /// (socket, socketpair), connect, bind, listen, accept; execve and execveat; ptrace and process_vm_readv/writev; mount,
 /// umount2, pivot_root, chroot, unshare, setns; new processes (clone without CLONE_THREAD, fork, vfork) and namespaces;
 /// kill and signals to other processes; bpf, perf_event_open, keyctl, userfaultfd, io_uring and the module and kexec calls;
@@ -37,19 +40,32 @@ public static class SeccompFilter
     private const uint Fionbio = 0x5421;
     private const uint Fioclex = 0x5451;
 
-    /// <summary>The allowed system calls, each with why the renderer needs it (the PR's list).</summary>
+    // flock operations (include/uapi/asm-generic/fcntl.h); LOCK_EX (2) is not allowed.
+    private const uint LockSh = 1;
+    private const uint LockNb = 4;
+    private const uint LockUn = 8;
+
+    // open flags (the same values on x86-64 and arm64): everything but reading.
+    private const uint OWronly = 0x1;
+    private const uint ORdwr = 0x2;
+    private const uint OCreat = 0x40;
+    private const uint OTrunc = 0x200;
+    private const uint OAppend = 0x400;
+    private const uint OTmpfile = 0x400000;
+
+    /// <summary>The allowed system calls, each with why the renderer needs it (reviewed one by one in #1463).</summary>
     public static IReadOnlyList<(string Name, string Reason)> Allowed { get; } =
     [
-        ("read", "files and the existing sockets and pipes"),
-        ("write", "files, the existing sockets, pipes and standard error"),
-        ("readv", "vectored reads of files and sockets"),
-        ("writev", "vectored writes of files and sockets"),
+        ("read", "files opened for reading, the existing sockets and pipes"),
+        ("write", "the existing sockets, pipes, eventfds and standard error (no file is open for writing, see openat)"),
+        ("readv", "vectored reads of files and the existing sockets"),
+        ("writev", "vectored writes to the existing sockets and standard error"),
         ("pread64", "positioned reads (assemblies, fonts)"),
-        ("pwrite64", "positioned writes (frame files)"),
+        ("pwrite64", "positioned writes (the runtime's RandomAccess); only descriptors open for writing: memfds"),
         ("preadv", "positioned vectored reads"),
-        ("pwritev", "positioned vectored writes"),
-        ("open", "opening files (x86-64 only; the runtime, the app, frame files)"),
-        ("openat", "opening files: the runtime, the app, the frames' shared memory files"),
+        ("pwritev", "positioned vectored writes; only descriptors open for writing: memfds"),
+        ("open", "only for reading (x86-64 only): as openat"),
+        ("openat", "only for reading (no O_WRONLY, O_RDWR, O_CREAT, O_TRUNC, O_APPEND, O_TMPFILE), as Landlock allows: the runtime, the app, fonts, /proc"),
         ("close", "closing descriptors"),
         ("close_range", "closing descriptors"),
         ("stat", "file status (x86-64 only)"),
@@ -65,26 +81,11 @@ public static class SeccompFilter
         ("faccessat2", "file checks"),
         ("readlink", "resolving links (x86-64 only; /proc/self/exe)"),
         ("readlinkat", "resolving links"),
-        ("getcwd", "the current folder"),
-        ("chdir", "the current folder"),
-        ("fchdir", "the current folder"),
-        ("getdents64", "listing folders (probing assemblies)"),
-        ("mkdirat", "folders in the private /tmp and the session folder"),
-        ("unlink", "deleting frame files (x86-64 only)"),
-        ("unlinkat", "deleting frame files"),
-        ("renameat", "renaming files in writable folders"),
-        ("renameat2", "renaming files in writable folders"),
-        ("ftruncate", "sizing the frames' shared memory files"),
-        ("fallocate", "sizing the frames' shared memory files"),
-        ("fsync", "flushing files"),
-        ("fdatasync", "flushing files"),
-        ("fadvise64", "read-ahead hints"),
-        ("flock", "file locks"),
-        ("fchmod", "file modes of new files"),
-        ("umask", "file modes of new files"),
-        ("utimensat", "file times"),
-        ("copy_file_range", "copying files"),
-        ("sendfile", "copying files"),
+        ("getcwd", "the current folder (relative paths of the runtime)"),
+        ("getdents64", "listing folders (probing assemblies, fontconfig); which folders: the mount view and Landlock"),
+        ("ftruncate", "sizing the memfds of the frames and GPU segments"),
+        ("fadvise64", "read-ahead hints of file reads"),
+        ("flock", "only LOCK_SH and LOCK_UN, each also with LOCK_NB (all 64 bits): the shared locks of the runtime's FileStream on files opened for reading"),
         ("fcntl", "descriptor flags (close-on-exec, non-blocking)"),
         ("dup", "duplicating descriptors"),
         ("dup2", "duplicating descriptors (x86-64 only)"),
@@ -102,15 +103,15 @@ public static class SeccompFilter
         ("ppoll", "waiting for descriptors"),
         ("select", "waiting for descriptors (x86-64 only)"),
         ("pselect6", "waiting for descriptors"),
-        ("mmap", "memory: the GC heap, the JIT's code (with exec), mapped files and the frames' shared memory"),
+        ("mmap", "memory: the GC heap, the JIT's code (with exec: W^X double mapping), mapped files and the frames' memfds"),
         ("munmap", "memory"),
-        ("mprotect", "memory protection: the JIT writes code and makes it executable"),
+        ("mprotect", "memory protection: the JIT switches its pages between writable and executable (with exec)"),
         ("mremap", "memory"),
         ("madvise", "memory hints of the GC"),
         ("mincore", "memory residency checks of the runtime"),
-        ("msync", "flushing mapped frame files"),
+        ("msync", "flushing mapped views (the runtime's MemoryMappedViewAccessor.Flush)"),
         ("brk", "the C heap"),
-        ("memfd_create", "the runtime's double-mapped executable memory (W^X)"),
+        ("memfd_create", "the runtime's double-mapped executable memory (W^X) and the frames' and GPU segments' shared memory"),
         ("membarrier", "the runtime's process-wide memory barrier (thread suspension)"),
         ("get_mempolicy", "the GC's NUMA query"),
         ("futex", "locks, waits and thread joins"),
@@ -159,12 +160,10 @@ public static class SeccompFilter
         ("times", "own processor times"),
         ("sysinfo", "memory size (GC limits)"),
         ("uname", "system name and version"),
-        ("sendto", "writing to the existing sockets"),
+        ("sendto", "only without a target address (dest_addr NULL): writing to the existing connected sockets (send)"),
         ("recvfrom", "reading from the existing sockets"),
-        ("sendmsg", "writing to the existing sockets"),
+        ("sendmsg", "writing to the existing sockets and passing frame memfds; its target is in memory, which a filter cannot read: no socket can be created, so only the connected ones exist"),
         ("recvmsg", "reading from the existing sockets, and receiving the network connection's descriptor"),
-        ("sendmmsg", "writing to the existing sockets"),
-        ("recvmmsg", "reading from the existing sockets"),
         ("shutdown", "closing the existing sockets"),
         ("getsockopt", "options of the existing sockets"),
         ("setsockopt", "options of the existing sockets"),
@@ -172,12 +171,12 @@ public static class SeccompFilter
         ("getpeername", "addresses of the existing sockets"),
         ("exit", "ending a thread"),
         ("exit_group", "ending the process"),
-        ("clone", "only with CLONE_THREAD and without namespace flags: new threads, no processes"),
-        ("ioctl", "only FIONREAD, FIONBIO, FIOCLEX, TCGETS and TIOCGWINSZ: the runtime's descriptor and console queries"),
-        ("prctl", "only PR_SET_NAME, PR_GET_NAME, PR_SET_VMA, PR_GET_DUMPABLE and PR_SET_DUMPABLE: thread and memory names"),
-        ("tgkill", "only to threads of the own process: the GC suspends threads with signals"),
-        ("tkill", "only to threads of the own process"),
-        ("prlimit64", "only for the own process (pid 0): reading resource limits"),
+        ("clone", "only with CLONE_THREAD, without namespace flags and with the upper 32 bits clear: new threads, no processes"),
+        ("ioctl", "only FIONREAD, FIONBIO, FIOCLEX, TCGETS and TIOCGWINSZ (all 64 bits): the runtime's descriptor and console queries"),
+        ("prctl", "only PR_SET_NAME, PR_GET_NAME, PR_SET_VMA, PR_GET_DUMPABLE and PR_SET_DUMPABLE (all 64 bits): thread and memory names"),
+        ("tgkill", "only to threads of the own process (all 64 bits): the GC suspends threads with signals"),
+        ("tkill", "only to the main thread (its id is the process id; all 64 bits)"),
+        ("prlimit64", "only for the own process (pid 0) and only reading (new limit NULL), all 64 bits: the runtime's resource limits"),
     ];
 
     /// <summary>Whether this architecture has a filter (x86-64 and arm64 on Linux).</summary>
@@ -264,11 +263,13 @@ public static class SeccompFilter
         return [.. program];
     }
 
-    // The argument checks of the calls that are allowed only in part; each block ends in a return.
+    // The argument checks of the calls that are allowed only in part; each block ends in a return. Every check covers all 64
+    // bits of its argument: the upper half must be 0, then the lower half is checked.
     private static SockFilter[] Rules(string name, int processId, uint deny) => name switch
     {
         "clone" =>
         [
+            .. UpperHalfZero(0, deny),
             LoadArgument(0),
             Jump(Bpf.Jset, (uint)(Native.CLONE_NEWNS | Native.CLONE_NEWCGROUP | Native.CLONE_NEWUTS | Native.CLONE_NEWIPC
                 | Native.CLONE_NEWUSER | Native.CLONE_NEWPID | Native.CLONE_NEWNET), 2, 0),
@@ -276,18 +277,34 @@ public static class SeccompFilter
             Return(RetAllow),
             Return(deny),
         ],
+        "open" => ReadOnly(1, deny),
+        "openat" => ReadOnly(2, deny),
+        // send() is sendto without an address; an address would only matter for an unconnected socket, which the renderer cannot create.
+        "sendto" => [.. Zero(4, deny), Return(RetAllow)],
         "ioctl" => OneOf(1, [Fionread, Fionbio, Fioclex, Tcgets, Tiocgwinsz], deny),
         "prctl" => OneOf(0, [Native.PR_SET_NAME, Native.PR_GET_NAME, Native.PR_SET_VMA, Native.PR_GET_DUMPABLE, Native.PR_SET_DUMPABLE], deny),
+        "flock" => OneOf(1, [LockSh, LockSh | LockNb, LockUn, LockUn | LockNb], deny),
         "tgkill" => OneOf(0, [(uint)processId], deny),
-        "prlimit64" => OneOf(0, [0], deny),
+        "prlimit64" => [.. Zero(0, deny), .. Zero(2, deny), Return(RetAllow)],
         "tkill" => OneOf(0, [(uint)processId], deny),
         _ => [],
     };
 
-    // Allowed when the low 32 bits of the argument are one of the values.
+    // Allowed when the open flags (argument index) ask for nothing but reading: no write access, no new, truncated or
+    // appended file, no unnamed temporary file. This matches the Landlock ruleset, which allows reading only.
+    private static SockFilter[] ReadOnly(int argument, uint deny) =>
+    [
+        .. UpperHalfZero(argument, deny),
+        LoadArgument(argument),
+        Jump(Bpf.Jset, OWronly | ORdwr | OCreat | OTrunc | OAppend | OTmpfile, 1, 0),
+        Return(RetAllow),
+        Return(deny),
+    ];
+
+    // Allowed when the argument (all 64 bits) is one of the values.
     private static SockFilter[] OneOf(int argument, uint[] values, uint deny)
     {
-        var block = new List<SockFilter> { LoadArgument(argument) };
+        var block = new List<SockFilter>(UpperHalfZero(argument, deny)) { LoadArgument(argument) };
         for (var i = 0; i < values.Length; i++)
         {
             // Jump to the allow at the end: past the remaining checks and the deny.
@@ -299,10 +316,29 @@ public static class SeccompFilter
         return [.. block];
     }
 
+    // Falls through when the argument is 0 (all 64 bits), denies otherwise.
+    private static SockFilter[] Zero(int argument, uint deny) =>
+    [
+        LoadArgument(argument),
+        Jump(Bpf.Jeq, 0, 1, 0),
+        Return(deny),
+        .. UpperHalfZero(argument, deny),
+    ];
+
+    // Falls through when the upper 32 bits of the argument are 0, denies otherwise.
+    private static SockFilter[] UpperHalfZero(int argument, uint deny) =>
+    [
+        LoadArgumentUpperHalf(argument),
+        Jump(Bpf.Jeq, 0, 1, 0),
+        Return(deny),
+    ];
+
     private static SockFilter Load(uint offset) => new(Bpf.Ld | Bpf.W | Bpf.Abs, 0, 0, offset);
 
     // seccomp_data: nr (0), arch (4), instruction pointer (8), args at 16 + 8 * i; the low half first (little endian).
     private static SockFilter LoadArgument(int index) => Load((uint)(16 + (8 * index)));
+
+    private static SockFilter LoadArgumentUpperHalf(int index) => Load((uint)(20 + (8 * index)));
 
     private static SockFilter Jump(ushort operation, uint value, byte ifTrue, byte ifFalse) =>
         new((ushort)(Bpf.Jmp | operation | Bpf.K), ifTrue, ifFalse, value);

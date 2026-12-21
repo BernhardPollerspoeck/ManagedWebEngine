@@ -6,7 +6,7 @@ namespace ManagedWebEngine.Host.WinForms.Demo;
 /// <summary>
 /// The WinForms sample window: <c>ManagedWebEngine.Host.WinForms.Demo [--out-of-process [--no-sandbox]] [url-or-file]</c>;
 /// without a URL the built-in start page opens, with --out-of-process the engine runs in its own process (the renderer
-/// program), in the AppContainer sandbox unless --no-sandbox turns it off. The engine is the Avalonia demo's (DemoEngine.cs).
+/// program), sandboxed (AppContainer on Windows, namespaces, seccomp filter and Landlock on Linux) unless --no-sandbox turns it off. The engine is the Avalonia demo's (DemoEngine.cs).
 /// </summary>
 internal static class Program
 {
