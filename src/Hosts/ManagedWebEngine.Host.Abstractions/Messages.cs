@@ -170,18 +170,49 @@ public sealed record Resize(PageId Page, int Width, int Height, float DeviceScal
 
 /// <summary>Mouse and pen; X and Y in device px.</summary>
 public sealed record PointerInput(PageId Page, PointerAction Action, float X, float Y, MouseButton Button, MouseButtons Buttons,
-    Modifiers Modifiers, long TimestampMs) : HostMessage(Page);
+    Modifiers Modifiers, long TimestampMs) : HostMessage(Page)
+{
+    /// <summary>
+    /// The host's number of this input (#1460), increasing per page over all inputs; 0 when the host does not number its
+    /// inputs. The engine reports the last one it processed with each frame (<see cref="FrameReady.InputSequence"/>).
+    /// </summary>
+    public long Sequence { get; init; }
+}
 
-/// <summary>Scroll wheel and touchpad.</summary>
+/// <summary>
+/// Scroll wheel and touchpad. Smooth (#1459): a wheel click the engine animates in a short ease-out, as Chrome does; false
+/// for deltas that apply at once (a touchpad's precise ones, a host that turned the animation off).
+/// </summary>
 public sealed record WheelInput(PageId Page, float X, float Y, float DeltaX, float DeltaY, WheelDeltaMode Mode, Modifiers Modifiers,
-    long TimestampMs) : HostMessage(Page);
+    long TimestampMs, bool Smooth = false) : HostMessage(Page)
+{
+    /// <summary>
+    /// The host's number of this input (#1460), increasing per page over all inputs; 0 when the host does not number its
+    /// inputs. The engine reports the last one it processed with each frame (<see cref="FrameReady.InputSequence"/>).
+    /// </summary>
+    public long Sequence { get; init; }
+}
 
 /// <summary>Keys, with DOM KeyboardEvent names (key, code) so no host key enum leaks in.</summary>
 public sealed record KeyInput(PageId Page, KeyAction Action, string Key, string Code, Modifiers Modifiers, bool Repeat,
-    long TimestampMs) : HostMessage(Page);
+    long TimestampMs) : HostMessage(Page)
+{
+    /// <summary>
+    /// The host's number of this input (#1460), increasing per page over all inputs; 0 when the host does not number its
+    /// inputs. The engine reports the last one it processed with each frame (<see cref="FrameReady.InputSequence"/>).
+    /// </summary>
+    public long Sequence { get; init; }
+}
 
 /// <summary>Committed text (after IME).</summary>
-public sealed record TextInput(PageId Page, string Text) : HostMessage(Page);
+public sealed record TextInput(PageId Page, string Text) : HostMessage(Page)
+{
+    /// <summary>
+    /// The host's number of this input (#1460), increasing per page over all inputs; 0 when the host does not number its
+    /// inputs. The engine reports the last one it processed with each frame (<see cref="FrameReady.InputSequence"/>).
+    /// </summary>
+    public long Sequence { get; init; }
+}
 
 /// <summary>
 /// The user pasted (Ctrl+V): Text is the text on the host's clipboard (the engine owns no clipboard), Html its HTML (#1423;
@@ -277,6 +308,14 @@ public sealed record StopFind(PageId Page, bool KeepSelection) : HostMessage(Pag
 
 /// <summary>The host is done with the frame's buffer; the engine may reuse it and may send the next frame.</summary>
 public sealed record FrameAck(PageId Page, long FrameId) : HostMessage(Page);
+
+/// <summary>
+/// The host drew a frame that shows new input (#1460): <paramref name="InputSequence"/> is the frame's
+/// <see cref="FrameReady.InputSequence"/>, <paramref name="HostMs"/> the time from the arrival of the first frame with that
+/// input at the host to its drawing. The engine counts it into the host part of the input latency
+/// (<see cref="PerformanceMetricsReported.InputLatencies"/>). Hosts send it only for frames with new input.
+/// </summary>
+public sealed record FramePresented(PageId Page, long FrameId, long InputSequence, float HostMs) : HostMessage(Page);
 
 /// <summary>Asks for the current document as HTML; the engine answers with <see cref="DocumentSerialized"/> and the same id.</summary>
 public sealed record SerializeDocument(PageId Page, long RequestId) : HostMessage(Page);
@@ -449,7 +488,33 @@ public sealed record PrintToPdf(PageId Page, long RequestId, float PaperWidth, f
     /// <see cref="PrintData"/>, then <see cref="PrintFinished"/>.
     /// </summary>
     public float RasterScale { get; init; }
+
+    /// <summary>
+    /// Headers and footers as in Chrome (#1455): the date (<see cref="HeaderDate"/>) and the document's title at the top, its
+    /// URL and "page/pages" at the bottom of every page, in the page margins; left out where a margin is too small, and on an
+    /// edge where the page's own @page margin boxes are.
+    /// </summary>
+    public bool HeadersAndFooters { get; init; }
+
+    /// <summary>The date of the headers, formatted by the host in its culture; null or empty leaves it out.</summary>
+    public string? HeaderDate { get; init; }
+
+    /// <summary>
+    /// The print preview (#1456): null (default) prints; otherwise the pages of the preview to paint, 1-based page numbers
+    /// of the document as in PageRanges ("2-4"; empty: all), of those PageRanges selects. They are painted as for printing
+    /// and sent as <see cref="PrintBand"/>s at RasterScale (1 when 0), then <see cref="PrintFinished"/> with the document's
+    /// TotalPages; a selection without pages is no error. The first preview request of a document fires beforeprint and
+    /// opens its preview session, the next ones and printing during the session fire nothing; afterprint fires at
+    /// <see cref="EndPrintPreview"/>. matchMedia('print') matches during the session.
+    /// </summary>
+    public string? PreviewPages { get; init; }
 }
+
+/// <summary>
+/// Ends the print preview session of the page's document (#1456): the engine fires afterprint and matchMedia('print') stops
+/// matching. Nothing happens without an open session.
+/// </summary>
+public sealed record EndPrintPreview(PageId Page) : HostMessage(Page);
 
 /// <summary>
 /// Rows of a printed page as pixels (#1304), for <see cref="PrintToPdf"/> with a RasterScale: page PageIndex (0-based among
@@ -458,12 +523,22 @@ public sealed record PrintToPdf(PageId Page, long RequestId, float PaperWidth, f
 /// </summary>
 public sealed record PrintBand(PageId Page, long RequestId, int PageIndex, int Width, int Height, int Top, byte[] Pixels) : EngineMessage(Page)
 {
+    /// <summary>The page's 1-based number in the document (#1456).</summary>
+    public int PageNumber { get; init; }
+
+    /// <summary>The page's width in CSS px (#1456), its @page size or the paper; Width is it times RasterScale, rounded up.</summary>
+    public float PageWidth { get; init; }
+
+    /// <summary>The page's height in CSS px (#1456); Height is it times RasterScale, rounded up.</summary>
+    public float PageHeight { get; init; }
+
     /// <summary>The largest band: 4 MiB.</summary>
     public const int MaxBytes = 4 * 1024 * 1024;
 
     public bool Equals(PrintBand? other) =>
         other is not null && base.Equals(other) && RequestId == other.RequestId && PageIndex == other.PageIndex && Width == other.Width
-        && Height == other.Height && Top == other.Top && Pixels.AsSpan().SequenceEqual(other.Pixels);
+        && Height == other.Height && Top == other.Top && PageNumber == other.PageNumber && PageWidth == other.PageWidth
+        && PageHeight == other.PageHeight && Pixels.AsSpan().SequenceEqual(other.Pixels);
 
     public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, PageIndex, Top, Pixels.Length);
 }
@@ -484,7 +559,14 @@ public sealed record PrintData(PageId Page, long RequestId, byte[] Chunk) : Engi
 /// The end of a <see cref="PrintToPdf"/> (#1301): PageCount pages written (Error null), or Error says why nothing was
 /// (no document, invalid page ranges, a crashed renderer). Always the last message of the request.
 /// </summary>
-public sealed record PrintFinished(PageId Page, long RequestId, int PageCount, string? Error) : EngineMessage(Page);
+public sealed record PrintFinished(PageId Page, long RequestId, int PageCount, string? Error) : EngineMessage(Page)
+{
+    /// <summary>
+    /// The pages of the document in this print layout (#1456), whichever PageRanges or the preview select; 0 when it was not
+    /// laid out (no document, invalid page ranges, a crashed renderer).
+    /// </summary>
+    public int TotalPages { get; init; }
+}
 
 /// <summary>The page's script called window.print() (#1301): the host may print it, e.g. with <see cref="PrintToPdf"/>.</summary>
 public sealed record PrintRequested(PageId Page) : EngineMessage(Page);
@@ -535,9 +617,25 @@ public sealed record FrameReady(PageId Page, long FrameId, int Width, int Height
     /// </summary>
     public FrameHole[] Holes { get; init; } = [];
 
+    /// <summary>
+    /// The input latency of #1460: the <see cref="KeyInput.Sequence"/> of the last input the engine processed before this
+    /// frame (0 before the first numbered input), for every frame.
+    /// </summary>
+    public long InputSequence { get; init; }
+
+    /// <summary>
+    /// When the oldest input this frame is the first to show reached the engine, in microseconds on the engine process's
+    /// monotonic clock (Stopwatch); 0 when the frame shows no new input.
+    /// </summary>
+    public long InputReceivedUs { get; init; }
+
+    /// <summary>When the engine sent this frame, in microseconds on the same clock as <see cref="InputReceivedUs"/>.</summary>
+    public long ReadyUs { get; init; }
+
     public bool Equals(FrameReady? other) =>
         other is not null && base.Equals(other) && FrameId == other.FrameId && Width == other.Width && Height == other.Height
-        && DeviceScale.Equals(other.DeviceScale) && Buffer.Equals(other.Buffer) && Holes.AsSpan().SequenceEqual(other.Holes);
+        && DeviceScale.Equals(other.DeviceScale) && Buffer.Equals(other.Buffer) && Holes.AsSpan().SequenceEqual(other.Holes)
+        && InputSequence == other.InputSequence && InputReceivedUs == other.InputReceivedUs && ReadyUs == other.ReadyUs;
 
     public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), FrameId, Width, Height, DeviceScale, Buffer, Holes.Length);
 }
@@ -1133,7 +1231,7 @@ public sealed record RemoteFramePointer(PageId Page, int Frame, PointerAction Ac
 
 /// <summary>A <see cref="WheelInput"/> over the remote frame's content box, X and Y moved into the frame's viewport (device px).</summary>
 public sealed record RemoteFrameWheel(PageId Page, int Frame, float X, float Y, float DeltaX, float DeltaY, WheelDeltaMode Mode,
-    Modifiers Modifiers, long TimestampMs) : EngineMessage(Page);
+    Modifiers Modifiers, long TimestampMs, bool Smooth = false) : EngineMessage(Page);
 
 /// <summary>A <see cref="KeyInput"/> while the remote frame has the focus (it was clicked last).</summary>
 public sealed record RemoteFrameKey(PageId Page, int Frame, KeyAction Action, string Key, string Code, Modifiers Modifiers, bool Repeat,

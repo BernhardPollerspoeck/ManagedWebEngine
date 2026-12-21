@@ -214,7 +214,10 @@ public sealed class WebViewTests
             { RoutedEvent = TextCompositionManager.TextInputEvent });
         Assert.Equal(new CompositionCancel(Page), engine.Sent[^1]);
         surface.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, committed) { RoutedEvent = TextCompositionManager.TextInputEvent });
-        Assert.Equal(new TextInput(Page, "日本"), engine.Sent[^1]);
+        // Numbered as every input (#1460).
+        var text = Assert.IsType<TextInput>(engine.Sent[^1]);
+        Assert.Equal(new TextInput(Page, "日本"), text with { Sequence = 0 });
+        Assert.True(text.Sequence > 0);
 
         // The page's caret, in DIPs, is where the IME's windows go (placed through the window's HwndSource).
         engine.Deliver(new TextInputCaret(Page, true, 40, 12, 1, 18));

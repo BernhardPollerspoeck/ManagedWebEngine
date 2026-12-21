@@ -14,7 +14,7 @@ namespace ManagedWebEngine.Host.Demo.Tests;
 /// The demo window with the built-in start page, rendered by Avalonia's headless platform with Skia (no window opens) and
 /// saved as screenshots (screenshots/demo/start-page.png with the page's icon next to the address bar, and at 150 % zoom start-page-zoom-150.png), and with all text
 /// selected (screenshots/demo/selection.png), the inspector's Console, Network, Sources, Performance and Memory tabs (inspector-console.png,
-/// inspector-sources.png, inspector-network.png, inspector-performance.png with the long task of a click, inspector-memory.png), with its renderer killed (screenshots/demo/crashed.png, the crash page), and the WebGPU sample
+/// inspector-sources.png, inspector-network.png, inspector-performance.png with the long task of a click and its pointer latency, inspector-memory.png), with its renderer killed (screenshots/demo/crashed.png, the crash page), and the WebGPU sample
 /// the start page links (screenshots/demo/webgpu-sample.png), on a local web page the split view of "Seite funktioniert
 /// nicht?" (split-view.png), the hint after "Geht beides nicht" (identity-hint.png) and the masked tab with the menu of its
 /// indicator (masked.png), and a popup a page opened with window.open in a demo window of its own
@@ -22,7 +22,8 @@ namespace ManagedWebEngine.Host.Demo.Tests;
 /// (screenshots/demo/download.png), the context menu of a right click on a link (screenshots/demo/context-menu.png, #1296), the find bar
 /// with the page's matches highlighted (screenshots/demo/find-in-page.png, #1297), the login dialog of a page behind HTTP authentication
 /// (screenshots/demo/http-auth.png, #1299),
-/// and "Nicht sicher" at the address bar after continuing past an invalid certificate (screenshots/demo/not-secure.png, #1300).
+/// and "Nicht sicher" at the address bar after continuing past an invalid certificate (screenshots/demo/not-secure.png, #1300),
+/// and the Linux check page (screenshots/demo/linux-check.png, #1461).
 /// </summary>
 public sealed class WindowScreenshotTests
 {
@@ -372,7 +373,9 @@ public sealed class WindowScreenshotTests
                 // A click on the button: its 200 ms loop is a long task, which the tab's next snapshot brings.
                 view.Core.SendPointer(new WebViewPointerInput(PointerAction.Down, 100, 44, MouseButton.Left, MouseButtons.Left, Modifiers.None, 1000));
                 view.Core.SendPointer(new WebViewPointerInput(PointerAction.Up, 100, 44, MouseButton.Left, MouseButtons.None, Modifiers.None, 1050));
-                RunUntil(window, () => performance.LongTasks.Any(IsClickLoop) && devTools.LongTasks.Items.Count > 0);
+                // The click is numbered input: the tab shows its pointer latency too (#1460).
+                RunUntil(window, () => performance.LongTasks.Any(IsClickLoop) && devTools.LongTasks.Items.Count > 0
+                    && performance.InputLatencies.Any(l => l.Kind == InputKind.Pointer && l.Engine.Count > 0));
                 Assert.Contains(performance.LongTasks, IsClickLoop);
                 var performanceFile = Save(window, "inspector-performance.png");
 
@@ -645,6 +648,34 @@ public sealed class WindowScreenshotTests
     }
 
     [Fact]
+    public async Task The_linux_check_page_the_start_page_links_shows_the_session_and_logs_that_it_is_ready()
+    {
+        // The start page links the check page, which the demo's build puts next to it (#1461). The session comes in the address,
+        // here a fixed one: the real one is read from the environment of the machine (DemoLog.WithSession, tested in DemoLogSessionTests).
+        Assert.Contains("href=\"LinuxCheck.html\"", File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "StartPage.html")));
+        var pageUrl = new Uri(Path.Combine(AppContext.BaseDirectory, "LinuxCheck.html")).AbsoluteUri
+            + "?session=Wayland%20(%C3%BCber%20XWayland)&xdg=wayland&wayland=wayland-0&display=%3A0&scaling=1.25";
+
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, pageUrl) { Width = 1024, Height = 900 };
+            var view = window.WebView;
+            var lines = new List<string>();
+            view.ConsoleMessageReceived += (_, e) => lines.Add(e.Text);
+            window.Show();
+            RunUntil(window, () => IsDone(view, 1) && lines.Contains("linux-check: ready"));
+            Save(window, "linux-check.png");
+            window.Close();
+            return (Lines: lines, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+
+        Assert.Contains(result.Lines, line => line.StartsWith("linux-check: session Wayland (über XWayland), scaling 1.25, devicePixelRatio ", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_confirm_of_the_page_shows_the_demos_dialog_and_its_answer_goes_back_to_the_script_and_print_opens_the_print_dialog()
     {
         // The page draws first and asks after its load, so the screenshot shows the page under the dialog (#1271).
@@ -674,9 +705,11 @@ public sealed class WindowScreenshotTests
                 var pdfs = new List<string>();
                 // The system print dialog (#1304): a fake that has no dialog for window.print(), then prints.
                 var printed = new List<string>();
+                var headers = new List<bool>();
                 window.Printer = options =>
                 {
                     printed.Add(options!.Title);
+                    headers.Add(options.HeadersAndFooters);
                     return Task.FromResult(printed.Count == 1 ? SystemPrintResult.NotAvailable : SystemPrintResult.Printed);
                 };
                 window.ChoosePdfPath = name =>
@@ -704,6 +737,8 @@ public sealed class WindowScreenshotTests
                 // Ctrl+P and the menu entry "Drucken…" open the print dialog, "Als PDF drucken…" asks for a file: one more PDF.
                 window.KeyPressQwerty(PhysicalKey.P, RawInputModifiers.Control);
                 RunUntil(window, () => printed.Count == 2);
+                // "Kopf- und Fußzeilen" (#1455): checked, the next prints ask for headers and footers.
+                window.HeadersAndFootersMenuItem.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
                 window.PrintMenuItem.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
                 RunUntil(window, () => printed.Count == 3);
                 window.PrintToPdfMenuItem.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
@@ -711,13 +746,15 @@ public sealed class WindowScreenshotTests
                 var notice = window.Notice;
                 // "Cache leeren" (#1431) clears the engine's HTTP cache; the page stays as it is.
                 window.ClearCacheMenuItem.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
-                // The window's menu "⋮" with both print entries and "Cache leeren".
+                // The window's menu "⋮" with both print entries, "Kopf- und Fußzeilen" checked and "Cache leeren".
                 window.MenuButton.Flyout!.ShowAt(window.MenuButton);
                 RunUntil(window, () => window.MenuButton.Flyout.IsOpen);
                 var menu = Save(window, "print-menu.png");
                 window.MenuButton.Flyout.Hide();
                 window.Close();
-                return (File: file, Menu: menu, Lines: lines, Pdfs: pdfs, Printed: printed, Notice: notice, Connection: connection);
+                var headersChecked = window.HeadersAndFootersMenuItem.IsChecked;
+                return (File: file, Menu: menu, Lines: lines, Pdfs: pdfs, Printed: printed, Headers: headers, HeadersChecked: headersChecked, Notice: notice,
+                    Connection: connection);
             }, TestContext.Current.CancellationToken);
 
             await result.Connection.DisposeAsync();
@@ -726,6 +763,8 @@ public sealed class WindowScreenshotTests
             Assert.True(new FileInfo(result.Menu).Length > 0);
             Assert.Contains("confirm true", result.Lines);
             Assert.Equal(["Drafts", "Drafts", "Drafts"], result.Printed);
+            Assert.Equal([false, false, true], result.Headers);
+            Assert.True(result.HeadersChecked);
             Assert.Equal(["1-Drafts.pdf", "2-Drafts.pdf"], result.Pdfs.Select(Path.GetFileName));
             Assert.All(result.Pdfs, pdf => Assert.Equal("%PDF-"u8.ToArray(), File.ReadAllBytes(pdf)[..5]));
             Assert.Equal("Als PDF gespeichert: 2-Drafts.pdf (1 Seite)", result.Notice);

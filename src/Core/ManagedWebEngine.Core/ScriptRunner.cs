@@ -368,6 +368,42 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
     string IScriptHost.GetHtml(Node node, bool serializableShadowRoots, IReadOnlyCollection<ShadowRoot> shadowRoots) =>
         HtmlSerializer.SerializeChildren(node, serializableShadowRoots, shadowRoots);
 
+    bool IScriptHost.IsValidSelector(string selectors) => _cssParser.ParseSelector(selectors) is not null;
+
+    void IScriptHost.SetDocumentDomain(Document document, string value)
+    {
+        const string prefix = "Failed to set the 'domain' property on 'Document': ";
+        var origin = document.Origin;
+        if (document.DefaultView is null || origin.IsOpaque)
+        {
+            throw new DomException("SecurityError", prefix + "Assignment is forbidden for sandboxed iframes.");
+        }
+
+        var host = origin.Host;
+        var domain = value.ToLowerInvariant();
+        if (domain.Length == 0)
+        {
+            throw new DomException("SecurityError", prefix + $"'{value}' is an empty domain.");
+        }
+
+        if (domain == host)
+        {
+            return;
+        }
+
+        if (PublicSuffixes.IsIpAddress(host) || !host.EndsWith("." + domain, StringComparison.Ordinal))
+        {
+            throw new DomException("SecurityError", prefix + $"'{value}' is not a suffix of '{host}'.");
+        }
+
+        if (PublicSuffixes.IsPublicSuffix(domain))
+        {
+            throw new DomException("SecurityError", prefix + $"'{value}' is a top-level domain.");
+        }
+
+        // Chrome keys agent clusters by origin: a valid assignment changes nothing (HTML: "is origin-keyed", return).
+    }
+
     IReadOnlyList<StyleDeclaration> IScriptHost.ParseStyleDeclarations(string text)
     {
         var options = new CssParseOptions(_document.Url, CssOrigin.Author) { Mode = _document.Mode };

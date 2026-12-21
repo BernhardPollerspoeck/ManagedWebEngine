@@ -154,11 +154,11 @@ public sealed partial class BoxTreeBuilder
                     text.Append(content.Text);
                     break;
                 case CounterContent { Separator: null } counter:
-                    text.Append(FormatCounter(Find(counter.Name, element).Value, counter.Style));
+                    text.Append(CounterFormat.Format(Find(counter.Name, element).Value, counter.Style));
                     break;
                 case CounterContent counters:
                     Find(counters.Name, element);
-                    text.AppendJoin(counters.Separator, _counters[counters.Name].Select(c => FormatCounter(c.Value, counters.Style)));
+                    text.AppendJoin(counters.Separator, _counters[counters.Name].Select(c => CounterFormat.Format(c.Value, counters.Style)));
                     break;
                 case QuoteContent { Kind: QuoteKind.Open }:
                     text.Append(Quote(element, style, open: true));
@@ -225,51 +225,6 @@ public sealed partial class BoxTreeBuilder
         };
     }
 
-    // A counter value in a list style the engine knows; the alphabetic styles below 1 and roman outside 1 to 3999 fall
-    // back to decimal (CSS Counter Styles 3, §6).
-    internal static string FormatCounter(int value, ListStyleType type)
-    {
-        switch (type)
-        {
-            case ListStyleType.None:
-                return string.Empty;
-            case ListStyleType.Disc:
-                return "•";
-            case ListStyleType.Circle:
-                return "◦";
-            case ListStyleType.Square:
-                return "▪";
-            case ListStyleType.DisclosureOpen:
-                return "▾";
-            case ListStyleType.DisclosureClosed:
-                return "▸";
-            case ListStyleType.LowerAlpha or ListStyleType.UpperAlpha when value >= 1:
-                var letters = new StringBuilder();
-                for (long rest = value; rest > 0; rest = (rest - 1) / 26)
-                {
-                    letters.Insert(0, (char)((type == ListStyleType.LowerAlpha ? 'a' : 'A') + (int)((rest - 1) % 26)));
-                }
-
-                return letters.ToString();
-            case ListStyleType.LowerRoman or ListStyleType.UpperRoman when value is >= 1 and <= 3999:
-                ReadOnlySpan<int> values = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
-                string[] symbols = ["M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I"];
-                var roman = new StringBuilder();
-                var remaining = value;
-                for (var i = 0; i < values.Length; i++)
-                {
-                    for (; remaining >= values[i]; remaining -= values[i])
-                    {
-                        roman.Append(symbols[i]);
-                    }
-                }
-
-                return type == ListStyleType.LowerRoman ? roman.ToString().ToLowerInvariant() : roman.ToString();
-            default:
-                return value.ToString(CultureInfo.InvariantCulture);
-        }
-    }
-
     // The marker of a list item: the ::marker content if it has one, else list-style-image if it loaded, else the
     // list-style-type text of the list-item counter. Outside markers are a ListMarkerBox, inside markers inline content.
     private void AddListMarker(Element element, ComputedStyle style, List<Box> children)
@@ -305,7 +260,7 @@ public sealed partial class BoxTreeBuilder
         else
         {
             var bullet = style.ListStyleType is ListStyleType.Disc or ListStyleType.Circle or ListStyleType.Square;
-            text = FormatCounter(Find(ListItemCounter, element).Value, style.ListStyleType) + (bullet ? " " : ". ");
+            text = CounterFormat.Format(Find(ListItemCounter, element).Value, style.ListStyleType) + (bullet ? " " : ". ");
         }
 
         if (string.IsNullOrEmpty(text))

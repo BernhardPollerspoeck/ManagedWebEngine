@@ -36,6 +36,12 @@ public sealed class RunTests : IDisposable
                 + "<h1 style=\"font:32px sans-serif\">First page</h1><div style=\"height:1500px\"></div>"
                 + "<img src=\"/missing.png\"><script>console.error('first page error'); undefinedFunction();</script></body>",
                 ("Content-Type", "text/html; charset=utf-8")),
+            "/steps.html" => LocalHttpServer.Response("HTTP/1.1 200 OK",
+                "<!doctype html><title>Steps</title><body style=\"margin:0;background:#fff\">"
+                + "<input id=\"name\" style=\"margin:20px;width:300px;height:30px\" oninput=\"console.error('typed ' + this.value)\">"
+                + "<div style=\"height:2000px\"></div><a id=\"next\" href=\"/second.html\" style=\"display:block;height:40px\">Next</a>"
+                + "<div style=\"height:600px\"></div></body>",
+                ("Content-Type", "text/html; charset=utf-8")),
             "/second.html" => LocalHttpServer.Response("HTTP/1.1 200 OK",
                 "<!doctype html><title>Second</title><body style=\"margin:0;background:#fff\"><p>Second page</p></body>",
                 ("Content-Type", "text/html; charset=utf-8")),
@@ -72,6 +78,49 @@ public sealed class RunTests : IDisposable
 
         await runner.DisposeAsync();
         return true;
+    }
+
+    [Fact]
+    public async Task Acceptance_steps_click_type_scroll_and_follow_a_link_in_both_browsers_and_judge_the_site()
+    {
+        await using var server = Pages();
+        var site = new AcceptanceSite("steps", server.Url("/steps.html"), 0.6,
+        [
+            new Step(StepKind.Click, "#name"), new Step(StepKind.Type, "abc"), new Step(StepKind.Scroll, "300"),
+            new Step(StepKind.Click, "#next"), new Step(StepKind.Click, "#missing"),
+        ]);
+
+        var results = await Acceptance.RunAsync([site], _folder, Loading);
+
+        var result = Assert.Single(results);
+        var engine = result.Engine;
+        Assert.Equal(PageStatus.Loaded, engine.Status);
+        Assert.Null(engine.Crash);
+        Assert.Null(engine.Hang);
+        Assert.Equal(["load", "click #name", "type abc", "scroll 300", "click #next", "click #missing"], engine.Steps.Select(step => step.Label));
+        Assert.All(engine.Steps, step => Assert.True(File.Exists(Path.Combine(_folder, step.Screenshot!))));
+        Assert.All(engine.Steps.Take(5), step => Assert.Null(step.Problem));
+        // The text went into the field through the input messages: its input listener saw every key.
+        Assert.Contains("typed abc", engine.Steps[2].Errors);
+        Assert.Contains("no element matches \"#missing\"", engine.Steps[5].Problem, StringComparison.Ordinal);
+        Assert.False(result.Passed);
+        var report = await File.ReadAllTextAsync(Path.Combine(_folder, "report.md"), TestContext.Current.CancellationToken);
+        Assert.Contains("](steps/step-05-engine.png)", report, StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(_folder, "results.json")));
+        if (await ChromiumInstalledAsync())
+        {
+            Assert.Equal(6, result.Chromium.Steps.Count);
+            Assert.Contains("typed abc", result.Chromium.Steps[2].Errors);
+            Assert.All(result.Chromium.Steps.Take(5), step => Assert.Null(step.Problem));
+            Assert.All(result.Similarities, similarity => Assert.NotNull(similarity));
+            // After the link both show the second page, white with one line of text.
+            Assert.True(result.Similarities[4] > 0.9, $"similarity after the link {result.Similarities[4]}");
+            Assert.Contains(result.Reasons, reason => reason.Contains("in Chromium too: the step is out of date", StringComparison.Ordinal));
+        }
+        else
+        {
+            Assert.Contains(result.Reasons, reason => reason.StartsWith("no comparison: ", StringComparison.Ordinal));
+        }
     }
 
     [Fact]

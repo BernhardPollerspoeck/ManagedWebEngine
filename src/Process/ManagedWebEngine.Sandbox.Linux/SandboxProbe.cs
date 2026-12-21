@@ -7,10 +7,11 @@ namespace ManagedWebEngine.Sandbox.Linux;
 public static unsafe class SandboxProbe
 {
     /// <summary>
-    /// Tries to create a TCP socket, to list the user's home folder ($HOME) and to execute /bin/true (which would replace the
-    /// renderer if it worked). True for each attempt that failed.
+    /// Tries to create a TCP socket, to list the user's home folder ($HOME), to write a file into $HOME, the temporary folder
+    /// and <paramref name="sessionFolder"/> (the renderer's session folder), and to execute /bin/true (which would replace the
+    /// renderer if it worked). True for each attempt that failed; writing counts as failed when every one of the files failed.
     /// </summary>
-    public static (bool SocketBlocked, bool HomeBlocked, bool ExecveBlocked) Run()
+    public static (bool SocketBlocked, bool HomeBlocked, bool WriteBlocked, bool ExecveBlocked) Run(string sessionFolder)
     {
         var socket = Native.socket(Native.AF_INET, Native.SOCK_STREAM, 0);
         if (socket >= 0)
@@ -30,6 +31,27 @@ public static unsafe class SandboxProbe
             homeBlocked = true;
         }
 
+        var writeBlocked = true;
+        foreach (var folder in (string?[])[Environment.GetEnvironmentVariable("HOME"), Path.GetTempPath(), sessionFolder])
+        {
+            if (string.IsNullOrEmpty(folder))
+            {
+                continue;
+            }
+
+            var file = Path.Combine(folder, $"mwe-sandbox-probe-{Environment.ProcessId}");
+            try
+            {
+                File.WriteAllBytes(file, [1]);
+                File.Delete(file);
+                writeBlocked = false;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // Refused: this attempt leaves writing blocked.
+            }
+        }
+
         var path = Native.Utf8("/bin/true");
         var argv = stackalloc byte*[2];
         argv[0] = path;
@@ -38,6 +60,6 @@ public static unsafe class SandboxProbe
         envp[0] = null;
         // Returns only when it failed.
         Native.execve(path, argv, envp);
-        return (socket < 0, homeBlocked, true);
+        return (socket < 0, homeBlocked, writeBlocked, true);
     }
 }

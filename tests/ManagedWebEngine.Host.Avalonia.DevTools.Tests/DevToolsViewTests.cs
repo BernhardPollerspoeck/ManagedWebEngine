@@ -389,7 +389,13 @@ public sealed class DevToolsViewTests
         view.Tabs.SelectedIndex = 4;
         Assert.Equal(2, engine.Sent.OfType<GetPerformanceMetrics>().Count());
         var second = engine.Sent.OfType<GetPerformanceMetrics>().Last();
-        view.HandleMessage(Metrics(second.RequestId, 1500, frames: 40, scriptMs: 150, []));
+        Assert.Equal("–", view.PerformanceValue("Input latency: keys"));
+        view.HandleMessage(Metrics(second.RequestId, 1500, frames: 40, scriptMs: 150, []) with
+        {
+            InputLatencies = [new InputLatency(InputKind.Key, new LatencyStats(30, 4, 9, 12.5f), new LatencyStats(28, 1, 2, 3))],
+        });
+        Assert.Equal("engine 4.0 / 9.0 / 12.5 ms · host 1.0 / 2.0 / 3.0 ms", view.PerformanceValue("Input latency: keys"));
+        Assert.Equal("–", view.PerformanceValue("Input latency: wheel"));
         Assert.Equal("60", view.PerformanceValue("Frames per second"));
         Assert.Equal("100.0 ms/s", view.PerformanceValue("Script"));
         Assert.Equal("20.0 ms/s", view.PerformanceValue("Layout"));

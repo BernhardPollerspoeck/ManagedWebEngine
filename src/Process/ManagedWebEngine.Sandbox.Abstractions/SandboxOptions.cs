@@ -20,7 +20,10 @@ public enum SandboxFallback : byte
     Refuse,
 }
 
-/// <summary>How far a running renderer is sandboxed.</summary>
+/// <summary>
+/// How far a running renderer is sandboxed. On Linux both sandboxed levels add a Landlock file ruleset where the kernel has
+/// one; whether a renderer got it is reported on its own, next to the level (IpcEngineConnection.Landlock).
+/// </summary>
 public enum SandboxLevel : byte
 {
     /// <summary>Not sandboxed (disabled, or no sandbox on this platform).</summary>

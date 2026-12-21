@@ -124,7 +124,7 @@ internal static class EngineRunner
     /// Starts this program again: its own executable when there is one next to the assembly (also when the assembly is loaded
     /// by a test host), otherwise the dotnet host with the assembly.
     /// </summary>
-    private static ProcessStartInfo WorkerStart()
+    internal static ProcessStartInfo WorkerStart()
     {
         var assembly = typeof(EngineRunner).Assembly.Location;
         var executable = Path.Combine(Path.GetDirectoryName(assembly)!,

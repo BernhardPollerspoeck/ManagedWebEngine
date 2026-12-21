@@ -1446,7 +1446,6 @@ css/CSS2/text/letter-spacing-008.xht
 css/CSS2/text/letter-spacing-016.xht
 css/CSS2/text/letter-spacing-017.xht
 css/CSS2/text/letter-spacing-018.xht
-css/CSS2/text/letter-spacing-019.xht
 css/CSS2/text/letter-spacing-020.xht
 css/CSS2/text/letter-spacing-028.xht
 css/CSS2/text/letter-spacing-029.xht
@@ -2270,11 +2269,11 @@ css/css-flexbox/flexbox-anonymous-items-001.html
 css/css-flexbox/flexbox-baseline-align-self-baseline-horiz-001.html
 css/css-flexbox/flexbox-baseline-empty-001a.html
 css/css-flexbox/flexbox-baseline-empty-001b.html
+css/css-flexbox/flexbox-baseline-multi-line-horiz-003.html
 css/css-flexbox/flexbox-baseline-multi-line-horiz-004.html
 css/css-flexbox/flexbox-baseline-nested-001.html
 css/css-flexbox/flexbox-baseline-single-item-001a.html
 css/css-flexbox/flexbox-baseline-single-item-001b.html
-css/css-flexbox/flexbox-basic-iframe-horiz-001.xhtml
 css/css-flexbox/flexbox-basic-iframe-vert-001.xhtml
 css/css-flexbox/flexbox-basic-img-horiz-001.xhtml
 css/css-flexbox/flexbox-basic-textarea-horiz-001.xhtml
@@ -2330,6 +2329,7 @@ css/css-flexbox/flexbox-overflow-vert-002.html
 css/css-flexbox/flexbox-overflow-vert-003.html
 css/css-flexbox/flexbox-overflow-vert-004.html
 css/css-flexbox/flexbox-overflow-vert-005.html
+css/css-flexbox/flexbox-paint-ordering-003.html
 css/css-flexbox/flexbox-root-node-001a.html
 css/css-flexbox/flexbox-root-node-001b.html
 css/css-flexbox/flexbox-single-line-clamp-1.html
@@ -4095,22 +4095,6 @@ css/css-values/urls/integrity/url-font-integrity-after-load-without-integrity-ne
 css/css-values/urls/integrity/url-font-integrity-same-origin-negative.html
 css/css-values/urls/integrity/url-image-integrity-after-load-without-integrity-negative.html
 css/css-values/urls/integrity/url-image-integrity-after-load-without-integrity.html
-css/css-values/urls/referrer-policy/no-referrer-when-downgrade/url-image-referrer-policy-cross-origin.html
-css/css-values/urls/referrer-policy/no-referrer-when-downgrade/url-image-referrer-policy-same-origin.html
-css/css-values/urls/referrer-policy/no-referrer/url-image-referrer-policy-cross-origin.html
-css/css-values/urls/referrer-policy/no-referrer/url-image-referrer-policy-same-origin.html
-css/css-values/urls/referrer-policy/origin-when-cross-origin/url-image-referrer-policy-cross-origin.html
-css/css-values/urls/referrer-policy/origin-when-cross-origin/url-image-referrer-policy-same-origin.html
-css/css-values/urls/referrer-policy/origin/url-image-referrer-policy-cross-origin.html
-css/css-values/urls/referrer-policy/origin/url-image-referrer-policy-same-origin.html
-css/css-values/urls/referrer-policy/same-origin/url-image-referrer-policy-cross-origin.html
-css/css-values/urls/referrer-policy/same-origin/url-image-referrer-policy-same-origin.html
-css/css-values/urls/referrer-policy/strict-origin-when-cross-origin/url-image-referrer-policy-cross-origin.html
-css/css-values/urls/referrer-policy/strict-origin-when-cross-origin/url-image-referrer-policy-same-origin.html
-css/css-values/urls/referrer-policy/strict-origin/url-image-referrer-policy-cross-origin.html
-css/css-values/urls/referrer-policy/strict-origin/url-image-referrer-policy-same-origin.html
-css/css-values/urls/referrer-policy/unsafe-url/url-image-referrer-policy-cross-origin.html
-css/css-values/urls/referrer-policy/unsafe-url/url-image-referrer-policy-same-origin.html
 css/css-values/vh-calc-support-pct.html
 css/css-values/vh-calc-support.html
 css/css-values/vh-em-inherit.html
@@ -4186,6 +4170,7 @@ css/filter-effects/backdrop-filters-grayscale-003.html
 css/filter-effects/backdrop-filters-opacity.html
 css/filter-effects/blur-clip-border-radius.html
 css/filter-effects/blur-clip-stacking-context-001.html
+css/filter-effects/blur-clip-stacking-context-002.html
 css/filter-effects/blur-text.html
 css/filter-effects/clip-under-filter-001.html
 css/filter-effects/clip-under-filter-002.html
@@ -4244,7 +4229,6 @@ css/filter-effects/filter-grayscale-003.html
 css/filter-effects/filter-hue_rotate-001-test.html
 css/filter-effects/filter-hue_rotate-002-test.html
 css/filter-effects/filter-in-3d-transformed-ancestor.html
-css/filter-effects/filter-invert-001-test.html
 css/filter-effects/filter-invert-002-test.html
 css/filter-effects/filter-outsets-clipped-by-document-edge.html
 css/filter-effects/filter-overflow-transformed-child-001.html
@@ -4375,7 +4359,6 @@ css/selectors/has-visited.html
 css/selectors/historical-xmlid.xht
 css/selectors/invalidation/any-link-attribute-removal.html
 css/selectors/invalidation/has-sibling-propagation.html
-css/selectors/invalidation/lang-pseudo-class-in-has-multiple-document-elements.html
 css/selectors/invalidation/negated-is-always-matches-negated-first-of-type-when-ancestor-changes.html
 css/selectors/invalidation/negated-is-always-matches-negated-last-of-type-when-ancestor-changes.html
 css/selectors/invalidation/nth-child-of-attr-largedom.html
@@ -4411,9 +4394,7 @@ css/selectors/nth-last-child-specificity-3.html
 css/selectors/nth-last-child-specificity-4.html
 css/selectors/nth-of-selector-before.html
 css/selectors/selection-image-002.html
-css/selectors/selector-placeholder-shown-type-change-003.html
 css/selectors/selector-read-write-type-change-001.html
-css/selectors/selector-read-write-type-change-002.html
 css/selectors/selector-required-type-change-001.html
 css/selectors/selector-required.html
 css/selectors/selector-structural-pseudo-root.html

@@ -173,6 +173,173 @@ internal sealed class ChromiumRunner : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// A site of the acceptance check (#1490): loads it in a fresh context, as <see cref="RunAsync"/>, then does its steps with
+    /// Playwright's mouse and keyboard, the same way as the engine (the same target script, the wheel towards a target outside
+    /// the viewport), and takes the first screen after the load and after every step.
+    /// </summary>
+    public async Task<AcceptanceBrowser> RunStepsAsync(AcceptanceSite site, string resultsFolder, RunOptions options)
+    {
+        Directory.CreateDirectory(Path.Combine(resultsFolder, site.Name));
+        await using var context = await _browser.NewContextAsync(new BrowserNewContextOptions
+        {
+            ViewportSize = new ViewportSize { Width = RunOptions.Width, Height = RunOptions.Height },
+            DeviceScaleFactor = 1,
+        });
+        await context.AddInitScriptAsync(
+            "try { window.__realSitesLongTasks = []; new PerformanceObserver(list => { for (const entry of list.getEntries()) " +
+            "window.__realSitesLongTasks.push(entry.duration); }).observe({ type: 'longtask', buffered: true }); } catch (e) {}");
+        var page = await context.NewPageAsync();
+        var errorsLock = new Lock();
+        var errors = new List<string>();
+        void Error(string text)
+        {
+            lock (errorsLock)
+            {
+                errors.Add(text.Trim());
+            }
+        }
+
+        page.Console += (_, message) =>
+        {
+            if (message.Type == "error")
+            {
+                Error(message.Text);
+            }
+        };
+        page.PageError += (_, error) => Error(error);
+        string? crash = null;
+        page.Crash += (_, _) => crash = "the page crashed";
+        page.Dialog += (_, dialog) => _ = dialog.Type is "alert" or "beforeunload" ? dialog.AcceptAsync() : dialog.DismissAsync();
+        // Popups are not followed, as in the engine.
+        page.Popup += (_, popup) => _ = popup.CloseAsync();
+
+        var status = PageStatus.Loaded;
+        string? reason = null;
+        var timeout = (float)options.SiteTimeout.TotalMilliseconds;
+        try
+        {
+            await page.GotoAsync(site.Url, new PageGotoOptions { WaitUntil = WaitUntilState.Load, Timeout = timeout });
+        }
+        catch (TimeoutException)
+        {
+            status = PageStatus.TimedOut;
+            reason = $"no load event within {options.SiteTimeout.TotalSeconds:0} s";
+        }
+        catch (PlaywrightException exception)
+        {
+            var message = exception.Message.Split('\n')[0].Trim();
+            return new AcceptanceBrowser(IsUnreachable(message) ? PageStatus.NotReachable : PageStatus.Failed, message, crash, null, []);
+        }
+
+        var steps = new List<StepOutcome>();
+        var longTasksSeen = 0;
+        async Task SettleAsync()
+        {
+            await Task.Delay(options.Settle);
+            try
+            {
+                // Returns at once unless the step started a navigation.
+                await page.WaitForLoadStateAsync(LoadState.Load, new PageWaitForLoadStateOptions { Timeout = timeout });
+            }
+            catch (TimeoutException)
+            {
+            }
+        }
+
+        async Task StateAsync(string? problem)
+        {
+            var path = Acceptance.ScreenshotPath(site.Name, steps.Count, "chromium");
+            string? shot = null;
+            int? count = null;
+            double? ms = null;
+            try
+            {
+                await page.ScreenshotAsync(new PageScreenshotOptions { Path = Path.Combine(resultsFolder, path), Timeout = 30_000 });
+                shot = path;
+                var longTasks = await page.EvaluateAsync<double[]>("window.__realSitesLongTasks || []");
+                // A navigation starts a new list.
+                var fresh = longTasks.Length >= longTasksSeen ? longTasks[longTasksSeen..] : longTasks;
+                longTasksSeen = longTasks.Length;
+                (count, ms) = (fresh.Length, fresh.Sum());
+            }
+            catch (Exception exception) when (exception is PlaywrightException or TimeoutException)
+            {
+                problem ??= "screenshot failed: " + exception.Message.Split('\n')[0].Trim();
+            }
+
+            string[] stepErrors;
+            lock (errorsLock)
+            {
+                stepErrors = [.. errors];
+                errors.Clear();
+            }
+
+            steps.Add(new StepOutcome(Acceptance.Label(site, steps.Count), shot, problem, stepErrors, count, ms));
+        }
+
+        await SettleAsync();
+        await StateAsync(null);
+        foreach (var step in site.Steps)
+        {
+            string? problem = null;
+            try
+            {
+                problem = await StepAsync(page, step, options);
+            }
+            catch (Exception exception) when (exception is PlaywrightException or TimeoutException)
+            {
+                problem = "failed: " + exception.Message.Split('\n')[0].Trim();
+            }
+
+            await SettleAsync();
+            await StateAsync(problem);
+        }
+
+        return new AcceptanceBrowser(status, reason, crash, null, steps);
+    }
+
+    /// <summary>Does one step with Playwright's mouse and keyboard; the reason it could not, or null.</summary>
+    private static async Task<string?> StepAsync(IPage page, Step step, RunOptions options)
+    {
+        switch (step.Kind)
+        {
+            case StepKind.Scroll:
+                await page.Mouse.MoveAsync(RunOptions.Width / 2f, RunOptions.Height / 2f);
+                await page.Mouse.WheelAsync(0, float.Parse(step.Value, System.Globalization.CultureInfo.InvariantCulture));
+                return null;
+            case StepKind.Click:
+                var target = Acceptance.ParseTarget(await page.EvaluateAsync<string>(Acceptance.TargetScript(step.Value)));
+                if (Acceptance.OutsideViewport(target))
+                {
+                    await page.Mouse.MoveAsync(RunOptions.Width / 2f, RunOptions.Height / 2f);
+                    await page.Mouse.WheelAsync(0, (float)(target.Y - (RunOptions.Height / 2.0)));
+                    await Task.Delay(options.Settle);
+                    target = Acceptance.ParseTarget(await page.EvaluateAsync<string>(Acceptance.TargetScript(step.Value)));
+                }
+
+                if (Acceptance.TargetProblem(step.Value, target) is { } problem)
+                {
+                    return problem;
+                }
+
+                await page.Mouse.ClickAsync((float)target.X, (float)target.Y);
+                return null;
+            case StepKind.Type:
+                await page.Keyboard.TypeAsync(step.Value);
+                return null;
+            case StepKind.Key:
+                await page.Keyboard.PressAsync(step.Value);
+                return null;
+            case StepKind.Navigate:
+                await page.GotoAsync(step.Value, new PageGotoOptions { WaitUntil = WaitUntilState.Load, Timeout = (float)options.SiteTimeout.TotalMilliseconds });
+                return null;
+            default:
+                await Task.Delay(TimeSpan.FromSeconds(double.Parse(step.Value, System.Globalization.CultureInfo.InvariantCulture)));
+                return null;
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         await _browser.DisposeAsync();

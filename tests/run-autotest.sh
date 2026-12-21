@@ -758,6 +758,11 @@ report="$results/report.md"
   if ! command -v unshare > /dev/null 2>&1 || ! unshare --user --map-root-user --net --pid --fork true > /dev/null 2>&1; then
     echo "Left out by name: \`SandboxTests.Full_sandbox_hides_the_home_folder_from_the_renderer\` (skipped): this machine does not allow unprivileged user namespaces (\`unshare\` fails with \"Operation not permitted\" in the agent container), so renderers run with the seccomp filter only and the mount view that hides \`\$HOME\` cannot be tested. The filter tests (socket and execve fail) run."
   fi
+  # Tests that skip for a reason of this machine write it as a line into the reports (left-out-*.md), e.g. the renderer
+  # sandbox's Landlock test (#1462) on a kernel without Landlock.
+  if compgen -G "$results/reports/left-out-*.md" > /dev/null; then
+    cat "$results/reports"/left-out-*.md
+  fi
   if [ -n "$gstreamer_missing" ]; then
     echo "Left out by name: \`GStreamerMediaBackendContractTests\` (the media backend contract against the GStreamer backend: a clip generated with \`videotestsrc\` opens, plays, seeks and ends with red frames probed, and a clip whose codec no plugin decodes reports the missing plugin with its installation page): $gstreamer_missing. The unit tests of the bus message mapping and the installation pages run, the contract runs against the test backend, and the missing-plugin hint is shown from a simulated error (\`screenshots/media/missing-plugin.png\`)."
   fi

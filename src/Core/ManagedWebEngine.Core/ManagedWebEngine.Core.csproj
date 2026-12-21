@@ -5,6 +5,8 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="ManagedWebEngine.Core.Tests" />
+    <!-- The cost of the input latency's bookkeeping (PagePerformance) in InputLatencyRecordingBenchmarks (#1460). -->
+    <InternalsVisibleTo Include="ManagedWebEngine.Benchmarks" />
   </ItemGroup>
   <ItemGroup>
     <!-- The mask warning page of #1274, German and English, chosen by the UI culture (UserAgentMaskWarningPage). -->

@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Print: margin boxes</title>
+<!-- #1455: printed (A6 pages from @page), each page shows @page margin boxes (CSS Paged Media 3): a title top left in
+     bold green, a centred page count "Page n of N" at the bottom, a roman page number in the bottom right corner, a note
+     in the left margin, and on the first page its own top centre box. On screen the margin boxes do not show. -->
+<style>
+  @page {
+    size: 105mm 148mm;
+    margin: 18mm 14mm;
+    @top-left { content: "The Margin Gazette"; color: #2a6; font: bold 11px sans-serif; }
+    @top-right { content: "Edition " counter(page, upper-roman); font: 10px sans-serif; color: #555; }
+    @bottom-center { content: "Page " counter(page) " of " counter(pages); font: 10px sans-serif; color: #222; }
+    @bottom-right-corner { content: counter(page, lower-roman); font: italic 10px serif; color: #c63; }
+    @left-middle { content: "note"; font: 9px sans-serif; color: #36c; }
+  }
+  @page :first {
+    @top-center { content: "First page"; font: 10px sans-serif; color: #c33; vertical-align: bottom; }
+  }
+  body { margin: 0; font: 13px/1.4 sans-serif; color: #222; }
+  h1 { font-size: 20px; margin: 0 0 8px; }
+  h2 { font-size: 16px; margin: 12px 0 6px; break-before: page; }
+  p { margin: 0 0 8px; }
+</style>
+</head>
+<body>
+  <h1>Margin boxes</h1>
+  <p>The page margins hold the margin boxes of the page's @page rule: the title at the top left, the edition at the top
+  right, the page count at the bottom, a roman page number in the bottom right corner and a note in the left margin.</p>
+  <p>The first page has a box of its own at the top centre from @page :first.</p>
+  <h2>Second page</h2>
+  <p>The counters count on: counter(page) is this page's number, counter(pages) the number of all pages.</p>
+</body>
+</html>

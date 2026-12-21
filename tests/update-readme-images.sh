@@ -82,18 +82,23 @@ else
   failed=1
 fi
 # The printing gallery images (#1301): the first two pages of print/article as printed, painted from the paginated display
-# lists by the Core print test.
+# lists by the Core print test; the first page of print/margin-boxes and print/article with headers and footers (#1455).
 if MANAGEDWEBENGINE_SCREENSHOTS="$screenshots" dotnet test --project tests/ManagedWebEngine.Core.Tests -c Release \
     --no-ansi --no-progress \
     --filter-class "ManagedWebEngine.Core.Tests.PrintTests" > "$screenshots/print.log" 2>&1 \
-  && [ -f "$screenshots/print/page-1.png" ] && [ -f "$screenshots/print/page-2.png" ]; then
+  && [ -f "$screenshots/print/page-1.png" ] && [ -f "$screenshots/print/page-2.png" ] \
+  && [ -f "$screenshots/print/margin-boxes-page-1.png" ] && [ -f "$screenshots/print/headers-and-footers-page-1.png" ]; then
   cp "$screenshots/print/page-1.png" docs/images/print-page-1.png
   cp "$screenshots/print/page-2.png" docs/images/print-page-2.png
+  cp "$screenshots/print/margin-boxes-page-1.png" docs/images/print-margin-boxes.png
+  cp "$screenshots/print/headers-and-footers-page-1.png" docs/images/print-headers-and-footers.png
   echo "docs/images/print-page-1.png"
   echo "docs/images/print-page-2.png"
+  echo "docs/images/print-margin-boxes.png"
+  echo "docs/images/print-headers-and-footers.png"
 else
   cat "$screenshots/print.log" >&2
-  echo "Failed to take the printed pages (print/page-1.png, print/page-2.png)" >&2
+  echo "Failed to take the printed pages (print/page-1.png, print/page-2.png, print/margin-boxes-page-1.png, print/headers-and-footers-page-1.png)" >&2
   failed=1
 fi
 # The Acid2 image (#1332): the engine's current rendering of test.html#top, from the WPT runner's Acid2 step, which serves the
