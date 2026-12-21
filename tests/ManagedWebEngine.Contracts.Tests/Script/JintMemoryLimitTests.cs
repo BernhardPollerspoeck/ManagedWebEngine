@@ -26,6 +26,24 @@ public sealed class JintMemoryLimitTests
     }
 
     [Fact]
+    public void An_endless_allocation_of_large_blocks_stops_near_the_budget()
+    {
+        // One statement a block: the limit checks before every statement, so it stops within a block or two of the budget.
+        const long budget = 64L * 1024 * 1024;
+        var host = new ScriptEngineContract.RecordingHost();
+        using var realm = Realm(budget, host);
+
+        GC.Collect();
+        var endless = realm.Evaluate(new ScriptSource("var blocks = []; for (;;) blocks.push(new Uint8Array(16 * 1024 * 1024));", Url));
+        realm.Evaluate(new ScriptSource("console.log(blocks.length);", Url));
+
+        Assert.Equal(ScriptErrorKind.Limit, endless.Error?.Kind);
+        var kept = int.Parse(host.Console.Single().Split(' ')[1], System.Globalization.CultureInfo.InvariantCulture) * 16L * 1024 * 1024;
+        Assert.InRange(kept, budget * 3 / 4, budget + 3 * 16L * 1024 * 1024);
+        Assert.True(realm.Evaluate(new ScriptSource("blocks = null;", Url)).Succeeded);
+    }
+
+    [Fact]
     public void Short_lived_allocations_far_over_the_budget_do_not_stop()
     {
         using var realm = Realm(32L * 1024 * 1024);
@@ -44,8 +62,8 @@ public sealed class JintMemoryLimitTests
         Assert.True(allocated > 3 * 32L * 1024 * 1024, $"Only {allocated} bytes allocated.");
     }
 
-    private static IScriptRealm Realm(long budget) => new JintScriptEngine().CreateRealm(
-        new ScriptRealmOptions(Url, new ScriptEngineContract.RecordingHost())
+    private static IScriptRealm Realm(long budget, ScriptEngineContract.RecordingHost? host = null) => new JintScriptEngine().CreateRealm(
+        new ScriptRealmOptions(Url, host ?? new ScriptEngineContract.RecordingHost())
         {
             Limits = new ScriptLimits { MaxMemoryBytes = budget, Timeout = TimeSpan.FromSeconds(60) },
         });

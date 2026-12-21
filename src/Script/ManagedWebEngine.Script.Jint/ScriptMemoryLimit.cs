@@ -6,47 +6,50 @@ namespace ManagedWebEngine.Script.Jint;
 /// <summary>
 /// The realm's memory limit (#1450), in place of Jint's <c>LimitMemory</c>, which counts every byte the thread allocated since
 /// the evaluation began, garbage included, and so stopped big pages (Google's sign-in) that only churn. This one estimates the
-/// memory the script holds, as Script.IL does (contracts.md 9.102 "limits"): what was left after the last garbage collection
-/// plus what the script's thread allocated since; over the budget, a full collection confirms it before the script stops with
+/// memory the script holds: how much the managed heap grew since the evaluation began (<c>GC.GetTotalMemory(false)</c>, which
+/// counts large blocks at once), never more than the script's thread allocated itself (another thread's growth is not the
+/// realm's). Over the budget, a full collection confirms it before the script stops with
 /// <see cref="MemoryLimitExceededException"/>. Jint resets it, as its other constraints, at every evaluation and host call
-/// into script. The estimate is the same as <c>Realm.CheckMemory</c> and <c>Realm.Recount</c> of Script.IL (no shared project
-/// between the two engines): a change to one belongs in the other too.
+/// into script.
 /// </summary>
+/// <remarks>
+/// Script.IL estimates the same figure differently (<c>Realm.CheckMemory</c>, <c>Realm.Recount</c>: the heap figure of the
+/// last collection); a change of the rule belongs in both. The heap figure of a collection is not used here: a background
+/// collection's figure may describe the heap from before large blocks the script allocated while it ran, which wiped them from
+/// the estimate (an endless allocation of 16 MB blocks ran to twice its budget).
+/// </remarks>
 internal sealed class ScriptMemoryLimit(long maxBytes) : Constraint
 {
-    // The thread's allocation counter is read every so many checks only: Jint checks before every statement.
-    private const int CheckEvery = 64;
-    private long _heapBaseline;
-    private long _allocatedAtRecount;
-    private long _retained;
-    private int _collections;
+    private long _heapAtReset;
+    private long _allocatedAtReset;
+    private long _estimate;
+    private long _allocatedAtEstimate;
     private long _nextForcedCollection;
-    private int _checks;
 
     public override void Reset()
     {
-        _heapBaseline = HeapSize();
-        _collections = GC.CollectionCount(0);
-        _allocatedAtRecount = GC.GetAllocatedBytesForCurrentThread();
-        _nextForcedCollection = _allocatedAtRecount;
-        _retained = 0;
-        _checks = 0;
+        _heapAtReset = GC.GetTotalMemory(false);
+        _allocatedAtReset = GC.GetAllocatedBytesForCurrentThread();
+        _allocatedAtEstimate = _allocatedAtReset;
+        _nextForcedCollection = _allocatedAtReset;
+        _estimate = 0;
     }
 
+    /// <summary>
+    /// Before every statement, as Jint's own limit: the thread's allocation counter is cheap, and one statement may allocate a
+    /// large block (an ArrayBuffer, a typed array), so a coarser check could let an endless allocation of large blocks run far
+    /// past the budget. The heap is only read when the last estimate and the allocations since may exceed the budget.
+    /// </summary>
     public override void Check()
     {
-        if (++_checks % CheckEvery != 0)
+        var allocated = GC.GetAllocatedBytesForCurrentThread();
+        if (_estimate + (allocated - _allocatedAtEstimate) <= maxBytes)
         {
             return;
         }
 
-        var allocated = GC.GetAllocatedBytesForCurrentThread();
-        if (GC.CollectionCount(0) != _collections)
-        {
-            Recount(allocated);
-        }
-
-        if (_retained + (allocated - _allocatedAtRecount) <= maxBytes || allocated < _nextForcedCollection)
+        Estimate(allocated);
+        if (_estimate <= maxBytes || allocated < _nextForcedCollection)
         {
             return;
         }
@@ -55,35 +58,18 @@ internal sealed class ScriptMemoryLimit(long maxBytes) : Constraint
         // once per eighth of the budget the script allocates, so a realm near its budget does not collect at every check.
         GC.Collect();
         allocated = GC.GetAllocatedBytesForCurrentThread();
-        Recount(allocated);
+        Estimate(allocated);
         _nextForcedCollection = allocated + maxBytes / 8;
-        if (_retained > maxBytes)
+        if (_estimate > maxBytes)
         {
-            throw new MemoryLimitExceededException($"The script holds {_retained} bytes but is limited to {maxBytes}.");
+            throw new MemoryLimitExceededException($"The script holds about {_estimate} bytes but is limited to {maxBytes}.");
         }
     }
 
-    /// <summary>
-    /// After a garbage collection: the realm keeps at most what the heap grew by since the evaluation began, and never more
-    /// than it allocated itself (another thread's growth is not the realm's). A heap below the baseline means memory from
-    /// before the evaluation was freed: the baseline goes down by it and the realm keeps what it held at the last recount.
-    /// </summary>
-    private void Recount(long allocated)
+    private void Estimate(long allocated)
     {
-        _collections = GC.CollectionCount(0);
-        var heap = HeapSize();
-        if (heap < _heapBaseline)
-        {
-            _heapBaseline = heap - Math.Min(_retained, heap);
-        }
-
-        _retained = Math.Min(_retained + (allocated - _allocatedAtRecount), heap - _heapBaseline);
-        _allocatedAtRecount = allocated;
-    }
-
-    private static long HeapSize()
-    {
-        var info = GC.GetGCMemoryInfo(GCKind.Any);
-        return info.HeapSizeBytes - info.FragmentedBytes;
+        var growth = GC.GetTotalMemory(false) - _heapAtReset;
+        _estimate = Math.Clamp(growth, 0, allocated - _allocatedAtReset);
+        _allocatedAtEstimate = allocated;
     }
 }

@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using Acornima;
 using Jint;
 using Jint.Native;
+using Jint.Native.Error;
 using Jint.Native.Json;
 using Jint.Native.Object;
 using Jint.Runtime;
@@ -107,7 +108,7 @@ internal sealed partial class JintRealm : IScriptRealm
                 engineOptions.LimitRecursion(depth);
             }
         });
-        stackLimit.RangeError = (global::Jint.Native.Error.ErrorConstructor)_engine.Global.Get("RangeError");
+        stackLimit.RangeError = (ErrorConstructor)_engine.Global.Get("RangeError");
         if (options.Debugger is { } debugHost)
         {
             _debugger = new JintDebugger(this, debugHost);
