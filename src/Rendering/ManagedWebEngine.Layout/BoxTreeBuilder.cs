@@ -334,8 +334,9 @@ public sealed partial class BoxTreeBuilder
                 return;
             }
 
-            if (_frames is not null && _frames.TryGetFrame(element, out var objectFrame))
+            if (_frames is not null && _frames.HasFrame(element))
             {
+                FrameContent? objectFrame = _frames.TryGetFrame(element, out var objectContent) ? objectContent : null;
                 output.Add(new ReplacedBox(element, style, null, null, background) { Frame = objectFrame });
                 return;
             }

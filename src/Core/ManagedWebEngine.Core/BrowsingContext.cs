@@ -1874,12 +1874,18 @@ internal sealed partial class BrowsingContext : IDisposable
                 continue;
             }
 
-            var child = new BrowsingContext(_page, this, element);
-            _children.Add(child);
-            _page.Register(element, child);
-            child.ShowInitialDocument(baseUrl);
-            child.NavigateToContainer(baseUrl, initialInsertion: true);
+            AddChild(element, baseUrl);
         }
+    }
+
+    /// <summary>A nested context for an iframe or an object showing a document, navigated to its container's URL.</summary>
+    private void AddChild(Element element, Url baseUrl)
+    {
+        var child = new BrowsingContext(_page, this, element);
+        _children.Add(child);
+        _page.Register(element, child);
+        child.ShowInitialDocument(baseUrl);
+        child.NavigateToContainer(baseUrl, initialInsertion: true);
     }
 
     /// <summary>
@@ -2979,35 +2985,46 @@ internal sealed partial class BrowsingContext : IDisposable
                 return;
             }
 
-            if (ImageCache.IsSvg(resource.Body, resource.MimeType))
+            if (await AddImageAsync(document, url, resource, cancellationToken))
             {
-                // Parsed now, rasterised at the size it is drawn at (RenderingPipeline); broken without an SVG decoder.
-                var vectors = _page.Services.VectorImages;
-                var vector = vectors is null ? null
-                    : await Task.Run(() => vectors.Decode(resource.Body, resource.MimeType), cancellationToken);
-                if (vector is null || cancellationToken.IsCancellationRequested || Document != document)
-                {
-                    return;
-                }
-
-                _page.Images.Add(url, vector);
                 document.MarkLayoutDirty();
-                return;
             }
-
-            var bitmap = await Task.Run(() => _page.Services.Images.Decode(resource.Body, resource.MimeType), cancellationToken);
-            if (bitmap is null || cancellationToken.IsCancellationRequested || Document != document)
-            {
-                return;
-            }
-
-            _page.Images.Add(url, bitmap);
-            document.MarkLayoutDirty();
         }
         catch (NetException)
         {
             // A broken image stays broken; the load still counts as done.
         }
+    }
+
+    /// <summary>
+    /// Decodes a loaded image into the page's image cache under <paramref name="url"/>: false when it does not decode or the
+    /// load was cancelled or the document replaced meanwhile.
+    /// </summary>
+    private async Task<bool> AddImageAsync(Document document, Url url, LoadedResource resource, CancellationToken cancellationToken)
+    {
+        if (ImageCache.IsSvg(resource.Body, resource.MimeType))
+        {
+            // Parsed now, rasterised at the size it is drawn at (RenderingPipeline); broken without an SVG decoder.
+            var vectors = _page.Services.VectorImages;
+            var vector = vectors is null ? null
+                : await Task.Run(() => vectors.Decode(resource.Body, resource.MimeType), cancellationToken);
+            if (vector is null || cancellationToken.IsCancellationRequested || Document != document)
+            {
+                return false;
+            }
+
+            _page.Images.Add(url, vector);
+            return true;
+        }
+
+        var bitmap = await Task.Run(() => _page.Services.Images.Decode(resource.Body, resource.MimeType), cancellationToken);
+        if (bitmap is null || cancellationToken.IsCancellationRequested || Document != document)
+        {
+            return false;
+        }
+
+        _page.Images.Add(url, bitmap);
+        return true;
     }
 
     /// <summary>
@@ -3044,26 +3061,9 @@ internal sealed partial class BrowsingContext : IDisposable
             var type = (resource.MimeType ?? element.GetAttribute("type")?.Split(';')[0].Trim() ?? string.Empty).ToLowerInvariant();
             if (type.StartsWith("image/", StringComparison.Ordinal))
             {
-                var vectors = _page.Services.VectorImages;
-                if (ImageCache.IsSvg(resource.Body, resource.MimeType))
+                if (!await AddImageAsync(document, url!, resource, cancellationToken))
                 {
-                    var vector = vectors is null ? null : await Task.Run(() => vectors.Decode(resource.Body, resource.MimeType), cancellationToken);
-                    if (vector is null || cancellationToken.IsCancellationRequested || Document != document)
-                    {
-                        return;
-                    }
-
-                    _page.Images.Add(url!, vector);
-                }
-                else
-                {
-                    var bitmap = await Task.Run(() => _page.Services.Images.Decode(resource.Body, resource.MimeType), cancellationToken);
-                    if (bitmap is null || cancellationToken.IsCancellationRequested || Document != document)
-                    {
-                        return;
-                    }
-
-                    _page.Images.Add(url!, bitmap);
+                    return;
                 }
 
                 _page.Images.SetSource(element, new ImageSource(url!, 1));
@@ -3074,11 +3074,7 @@ internal sealed partial class BrowsingContext : IDisposable
             if (type is "text/html" or "application/xhtml+xml" or "text/xml" or "application/xml" or "text/plain"
                 && Depth < MaxDepth && !_children.Any(child => child.Container == element))
             {
-                var child = new BrowsingContext(_page, this, element);
-                _children.Add(child);
-                _page.Register(element, child);
-                child.ShowInitialDocument(baseUrl);
-                child.NavigateToContainer(baseUrl, initialInsertion: true);
+                AddChild(element, baseUrl);
                 document.MarkLayoutDirty();
             }
         }
