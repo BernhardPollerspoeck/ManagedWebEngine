@@ -117,6 +117,7 @@ public sealed class WebView : Control
         Core.StateChanged += (_, _) => SyncState();
         Core.ScrollChanged += (_, _) => _scrollBar.Value = Core.Scrollbar.Value;
         Core.FrameReceived += (_, _) => _surface.ShowFrame(Core.Frame!);
+        _surface.FrameRendered += Core.FramePresented;
         Core.CursorChanged += (_, _) => _surface.SetCursor(Core.Cursor);
         Core.CopyRequested += (_, e) => _ = CopyToClipboardAsync(e.Text, e.Html);
         Core.ClipboardReader = ReadClipboardAsync;

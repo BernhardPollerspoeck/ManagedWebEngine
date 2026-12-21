@@ -14,7 +14,7 @@ namespace ManagedWebEngine.Host.Demo.Tests;
 /// The demo window with the built-in start page, rendered by Avalonia's headless platform with Skia (no window opens) and
 /// saved as screenshots (screenshots/demo/start-page.png with the page's icon next to the address bar, and at 150 % zoom start-page-zoom-150.png), and with all text
 /// selected (screenshots/demo/selection.png), the inspector's Console, Network, Sources, Performance and Memory tabs (inspector-console.png,
-/// inspector-sources.png, inspector-network.png, inspector-performance.png with the long task of a click, inspector-memory.png), with its renderer killed (screenshots/demo/crashed.png, the crash page), and the WebGPU sample
+/// inspector-sources.png, inspector-network.png, inspector-performance.png with the long task of a click and its pointer latency, inspector-memory.png), with its renderer killed (screenshots/demo/crashed.png, the crash page), and the WebGPU sample
 /// the start page links (screenshots/demo/webgpu-sample.png), on a local web page the split view of "Seite funktioniert
 /// nicht?" (split-view.png), the hint after "Geht beides nicht" (identity-hint.png) and the masked tab with the menu of its
 /// indicator (masked.png), and a popup a page opened with window.open in a demo window of its own
@@ -373,7 +373,9 @@ public sealed class WindowScreenshotTests
                 // A click on the button: its 200 ms loop is a long task, which the tab's next snapshot brings.
                 view.Core.SendPointer(new WebViewPointerInput(PointerAction.Down, 100, 44, MouseButton.Left, MouseButtons.Left, Modifiers.None, 1000));
                 view.Core.SendPointer(new WebViewPointerInput(PointerAction.Up, 100, 44, MouseButton.Left, MouseButtons.None, Modifiers.None, 1050));
-                RunUntil(window, () => performance.LongTasks.Any(IsClickLoop) && devTools.LongTasks.Items.Count > 0);
+                // The click is numbered input: the tab shows its pointer latency too (#1460).
+                RunUntil(window, () => performance.LongTasks.Any(IsClickLoop) && devTools.LongTasks.Items.Count > 0
+                    && performance.InputLatencies.Any(l => l.Kind == InputKind.Pointer && l.Engine.Count > 0));
                 Assert.Contains(performance.LongTasks, IsClickLoop);
                 var performanceFile = Save(window, "inspector-performance.png");
 

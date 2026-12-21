@@ -1190,15 +1190,29 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     /// </summary>
     public void RenderIfNeeded()
     {
-        if (_top.Document is null || _unackedFrame is not null || Width <= 0 || Height <= 0)
+        if (_top.Document is null || Width <= 0 || Height <= 0)
         {
             return;
         }
 
         // Only documents that are laid out can ask for a frame: the document of an iframe without a content box (display:
         // none, 0×0) keeps its dirty flags until its iframe gets a size.
-        if (!_needsFrame && !Canvases.HasDrawn && !Media.HasNewFrame && !DocumentsNeedUpdate())
+        bool NothingToShow() => !_needsFrame && !Canvases.HasDrawn && !Media.HasNewFrame && !DocumentsNeedUpdate();
+        if (_unackedFrame is not null)
         {
+            // An input whose task changed nothing gets no latency sample (#1460), also while the last frame is still out.
+            if (Performance.HasPendingInput && NothingToShow())
+            {
+                Performance.DropInputs();
+            }
+
+            return;
+        }
+
+        if (NothingToShow())
+        {
+            // The inputs since the last frame changed nothing on screen: no latency for them (#1460).
+            Performance.DropInputs();
             return;
         }
 
@@ -1299,7 +1313,15 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         PublishRemoteFrames();
         _frameId++;
         _unackedFrame = handle;
-        Publish(new FrameReady(_id, _frameId, Width, Height, DeviceScale, handle) { Holes = FrameHoles(holes) });
+        var ready = Stopwatch.GetTimestamp();
+        var inputReceived = Performance.FrameInputs(ready);
+        Publish(new FrameReady(_id, _frameId, Width, Height, DeviceScale, handle)
+        {
+            Holes = FrameHoles(holes),
+            InputSequence = Performance.InputSequence,
+            InputReceivedUs = inputReceived == 0 ? 0 : PagePerformance.Microseconds(inputReceived),
+            ReadyUs = PagePerformance.Microseconds(ready),
+        });
         PublishTextInputCaret();
         UpdateAccessibilityTree(_top.Document);
 

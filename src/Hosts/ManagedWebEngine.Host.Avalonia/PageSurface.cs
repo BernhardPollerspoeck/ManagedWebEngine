@@ -164,8 +164,12 @@ internal sealed class PageSurface : Control
             var size = bitmap.PixelSize;
             var scale = Scale;
             context.DrawImage(bitmap, new Rect(0, 0, size.Width, size.Height), new Rect(0, 0, size.Width / scale, size.Height / scale));
+            FrameRendered?.Invoke();
         }
     }
+
+    /// <summary>The surface drew its frame (#1460): the end of the host part of the input latency (WebViewCore.FramePresented).</summary>
+    public event Action? FrameRendered;
 
     protected override void OnPointerMoved(PointerEventArgs e)
     {
