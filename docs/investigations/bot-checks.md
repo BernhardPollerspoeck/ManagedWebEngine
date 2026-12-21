@@ -33,8 +33,8 @@ recursion limit, `new Image()` and `document.domain` are in #1450, which was not
 `desktopSsoConfig`); the engine commits none of them and shows no error about them: the next candidate. (2) With its own identity
 the engine shows no "Sign-in options" box, with the Firefox mask it does; whether the page decides that by the user agent or by
 the missing frames is open. (3) The page's scripts take about 9.6 s in the engine against 0.4 s in Chromium (the longest task
-4.9 s in `ConvergedLogin_PCore`), so the form comes about 10 s after the start. (4) The Next button sticks out of the right edge
-of the box by about 20 px (a layout difference, not looked into).
+4.9 s in `ConvergedLogin_PCore`), so the form comes about 10 s after the start. (4) The Next button ends at the box's outer right edge
+instead of its content edge, about 44 px further right than in Chromium (a layout difference, not looked into).
 
 ## Cloudflare managed challenge after the `nonce` IDL attribute (#1447), 2026-12-21
 
