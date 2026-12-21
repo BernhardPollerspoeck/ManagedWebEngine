@@ -11047,6 +11047,8 @@ core/float_exprs.wast	1055
 core/float_exprs.wast	1056
 core/float_exprs.wast	1057
 core/float_exprs.wast	1058
+core/float_exprs.wast	106
+core/float_exprs.wast	107
 core/float_exprs.wast	1074
 core/float_exprs.wast	1075
 core/float_exprs.wast	1076
@@ -11153,6 +11155,8 @@ core/float_exprs.wast	1356
 core/float_exprs.wast	1357
 core/float_exprs.wast	1358
 core/float_exprs.wast	1359
+core/float_exprs.wast	136
+core/float_exprs.wast	137
 core/float_exprs.wast	1373
 core/float_exprs.wast	1374
 core/float_exprs.wast	1375
@@ -11225,6 +11229,8 @@ core/float_exprs.wast	1713
 core/float_exprs.wast	1714
 core/float_exprs.wast	1715
 core/float_exprs.wast	1716
+core/float_exprs.wast	172
+core/float_exprs.wast	173
 core/float_exprs.wast	1734
 core/float_exprs.wast	1735
 core/float_exprs.wast	1736
@@ -11403,11 +11409,20 @@ core/float_exprs.wast	240
 core/float_exprs.wast	2400
 core/float_exprs.wast	2401
 core/float_exprs.wast	2402
+core/float_exprs.wast	2403
 core/float_exprs.wast	2404
+core/float_exprs.wast	2405
+core/float_exprs.wast	2406
+core/float_exprs.wast	2407
 core/float_exprs.wast	2408
+core/float_exprs.wast	2409
 core/float_exprs.wast	241
 core/float_exprs.wast	2410
+core/float_exprs.wast	2411
+core/float_exprs.wast	2412
+core/float_exprs.wast	2413
 core/float_exprs.wast	2414
+core/float_exprs.wast	2415
 core/float_exprs.wast	242
 core/float_exprs.wast	243
 core/float_exprs.wast	244
@@ -11643,6 +11658,7 @@ core/float_exprs.wast	626
 core/float_exprs.wast	627
 core/float_exprs.wast	628
 core/float_exprs.wast	63
+core/float_exprs.wast	638
 core/float_exprs.wast	639
 core/float_exprs.wast	64
 core/float_exprs.wast	640
@@ -11696,6 +11712,8 @@ core/float_exprs.wast	735
 core/float_exprs.wast	736
 core/float_exprs.wast	737
 core/float_exprs.wast	738
+core/float_exprs.wast	75
+core/float_exprs.wast	76
 core/float_exprs.wast	777
 core/float_exprs.wast	778
 core/float_exprs.wast	779

@@ -210,7 +210,7 @@ phase_end
 # dotnet test has built the whole solution in Release, the console programs below included, so they run with
 # --no-build instead of checking the build again each time.
 
-# The html5lib tree-construction suite: its numbers go into report.md, its failures never change the exit code.
+# The html5lib tree-construction suite: its numbers go into report.md, its failures never change the exit code without --gate.
 # A step the changed paths of a ticket branch do not reach is left out; its status is "skipped".
 html5lib_status=skipped
 if [ "$run_html5lib" -eq 1 ]; then
@@ -232,7 +232,7 @@ wpt_budget_seconds=240
 wpt_budget_args=()
 if [ "$wpt_all" -eq 0 ]; then wpt_budget_args=(--budget "$wpt_budget_seconds"); fi
 
-# The WPT reftests (with and without scripts): rendered by the headless host, numbers into report.md, never the exit code.
+# The WPT reftests (with and without scripts): rendered by the headless host, numbers into report.md, never the exit code without --gate.
 # On a ticket branch only the changed WPT directories run (wpt_prefixes, tests/test-scope.sh), not compared with the
 # baseline ("-").
 if [ ${#wpt_prefixes[@]} -gt 0 ]; then
@@ -257,7 +257,7 @@ if [ "$run_wpt" -eq 1 ]; then
 fi
 
 # The WPT testharness.js pages: run in the headless engine, their results read from the console, passed subtests out of
-# all subtests into report.md, never the exit code. The default run takes dom/events/ (a few minutes on two cores) with
+# all subtests into report.md, never the exit code without --gate. The default run takes dom/events/ (a few minutes on two cores) with
 # its baseline; --wpt-testharness-all (nightly) runs every vendored testharness.js page against the baseline of all.
 if [ "$testharness_all" -eq 1 ]; then
   testharness_args=(tests/ManagedWebEngine.Conformance.Wpt/baseline-testharness-all.txt)
@@ -282,7 +282,7 @@ if [ "$run_wpt" -eq 1 ]; then
 fi
 
 # The WebAssembly spec tests (every .wast file of tests/data/wasm-spec) against IWasmEngine (the own compiler), in every
-# run, partial runs included (a few seconds): numbers into report.md, never the exit code.
+# run, partial runs included (a few seconds): numbers into report.md, never the exit code without --gate.
 phase_begin "WebAssembly spec tests"
 dotnet run --project tests/ManagedWebEngine.Conformance.WasmSpec -c Release --no-build -- "${gate_args[@]}" \
   tests/data/wasm-spec "$results/wasm-spec" tests/ManagedWebEngine.Conformance.WasmSpec/baseline.txt \
@@ -290,7 +290,7 @@ dotnet run --project tests/ManagedWebEngine.Conformance.WasmSpec -c Release --no
 wasmspec_status=${PIPESTATUS[0]}
 phase_end
 
-# test262 against IScriptEngine (Jint), only with --test262: numbers into report.md, never the exit code.
+# test262 against IScriptEngine (Jint), only with --test262: numbers into report.md, never the exit code without --gate.
 test262_status=0
 test262_parser_status=0
 test262_il_status=0
@@ -353,7 +353,7 @@ fi
 
 # Acid2: test.html#top and reference.html of tests/data/acid/acid2 from the WPT runner's local server, compared pixel by
 # pixel; both PNGs go to <results>/screenshots/acid/, the line "Acid2: passed" or "failed (N differing pixels)" into
-# report.md, never the exit code.
+# report.md, never the exit code without --gate.
 acid2_status=skipped
 if [ "$run_acid2" -eq 1 ]; then
   phase_begin "Acid2"
