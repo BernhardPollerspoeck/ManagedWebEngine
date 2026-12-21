@@ -96,6 +96,24 @@ public sealed class SkiaPaintBackendTests
     }
 
     [Fact]
+    public void A_side_next_to_sides_that_paint_nothing_keeps_its_anti_aliased_slopes()
+    {
+        // A disclosure triangle (#1483): a black bottom between transparent left and right sides; its slopes stay smooth.
+        var transparent = new Color(0, 0, 0, 0);
+        var list = new DisplayList(
+        [
+            new FillRect(new Rect(0, 0, 44, 32), White),
+            new DrawBorder(new Rect(10, 10, 24, 12), new Edges(0, 12, 12, 12), Side(transparent), Side(transparent), Side(Black), Side(transparent), default),
+        ], new Size(44, 32));
+
+        using var png = RenderToPng("border-triangle-slopes", list, 1, new TestImages(Fonts));
+
+        Assert.InRange(png.GetPixel(15, 16).Red, 1, 254);
+        Assert.InRange(png.GetPixel(28, 16).Red, 1, 254);
+        AssertColor(png, 22, 20, Black, tolerance: 0);
+    }
+
+    [Fact]
     public void Clip_and_opacity()
     {
         var list = new DisplayList(
