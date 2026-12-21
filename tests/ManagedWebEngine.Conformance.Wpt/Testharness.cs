@@ -146,7 +146,8 @@ internal static partial class Testharness
 
         var (gateSection, exitCode) = BaselineGate.Finish(gateOptions, baselineFile, resultsFolder, resultPerSubtest,
             id => directories.Count == 0 || directories.Any(directory => TestId.Unit(id).StartsWith(directory, StringComparison.Ordinal)),
-            complete: directories.Count == 0 && gateOptions.Only is null && notReached.IsEmpty, passed, total);
+            // The directories belong to the baseline (baseline-testharness.txt is dom/events/), so only --only and the budget make a run partial.
+            complete: gateOptions.Only is null && notReached.IsEmpty, passed, total);
         section.Append(gateSection.Length == 0 ? string.Empty : "\n" + gateSection);
         File.WriteAllText(Path.Combine(resultsFolder, "results.tsv"), results.ToString());
         File.WriteAllText(Path.Combine(resultsFolder, "per-dir.md"), table.ToString());
