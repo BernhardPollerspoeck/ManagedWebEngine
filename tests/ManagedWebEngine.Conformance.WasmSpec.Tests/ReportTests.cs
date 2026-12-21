@@ -43,4 +43,16 @@ public sealed class ReportTests
         Assert.Equal("| **all** | 2 | 9 | 6 | 15 | 60.0 |", table[^1]);
         Assert.Equal("file\tfeature\tpassed\ttotal\tnote\ncore/simd_lane.wast\tsimd\t0\t5\tline 1: ...\n", Report.ResultsTsv(files[1..]));
     }
+
+    [Fact]
+    public void Each_assertion_is_a_test_of_the_baseline_and_fails_when_it_failed_once()
+    {
+        var file = new FileResult("core/i32.wast", "core", 1, 3, 0, string.Empty)
+        {
+            Assertions = [new AssertionResult(10, "assert_return", true, null), new AssertionResult(12, "assert_trap", false, "no trap"),
+                new AssertionResult(12, "assert_trap", true, null)],
+        };
+
+        Assert.Equal(new Dictionary<string, string> { ["core/i32.wast\t10"] = "pass", ["core/i32.wast\t12"] = "fail" }, Report.PerAssertion([file]));
+    }
 }

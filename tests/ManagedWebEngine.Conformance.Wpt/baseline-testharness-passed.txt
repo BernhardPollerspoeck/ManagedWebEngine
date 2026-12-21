@@ -1,0 +1,229 @@
+dom/events/AddEventListenerOptions-once.any.html	Multiple once listeners should be invoked even if the stopImmediatePropagation is set
+dom/events/AddEventListenerOptions-once.any.html	Once listener should be added / removed like normal listeners
+dom/events/AddEventListenerOptions-once.any.html	Once listener should be invoked only once
+dom/events/AddEventListenerOptions-once.any.html	Once listener should be invoked only once even if the event is nested
+dom/events/AddEventListenerOptions-passive.any.html	Equivalence of option values
+dom/events/AddEventListenerOptions-passive.any.html	passive behavior of one listener should be unaffected by the presence of other listeners
+dom/events/AddEventListenerOptions-passive.any.html	preventDefault should be ignored if-and-only-if the passive option is true
+dom/events/AddEventListenerOptions-passive.any.html	returnValue should be ignored if-and-only-if the passive option is true
+dom/events/AddEventListenerOptions-signal.any.html	Aborting from a listener does not call future listeners
+dom/events/AddEventListenerOptions-signal.any.html	Aborting from a nested listener should remove it
+dom/events/AddEventListenerOptions-signal.any.html	Adding then aborting a listener in another listener does not call it
+dom/events/AddEventListenerOptions-signal.any.html	Passing an AbortSignal to addEventListener does not prevent removeEventListener
+dom/events/AddEventListenerOptions-signal.any.html	Passing an AbortSignal to addEventListener options should allow removing a listener
+dom/events/AddEventListenerOptions-signal.any.html	Passing an AbortSignal to addEventListener works with the capture flag
+dom/events/AddEventListenerOptions-signal.any.html	Passing an AbortSignal to addEventListener works with the once flag
+dom/events/AddEventListenerOptions-signal.any.html	Passing an AbortSignal to multiple listeners
+dom/events/AddEventListenerOptions-signal.any.html	Passing null as the signal should throw
+dom/events/AddEventListenerOptions-signal.any.html	Removing a once listener works with a passed signal
+dom/events/Body-FrameSet-Event-Handlers.html	Enumerate HTMLBodyElement.onblur
+dom/events/Body-FrameSet-Event-Handlers.html	Forward HTMLBodyElement.onblur to Window
+dom/events/Body-FrameSet-Event-Handlers.html	Reflect HTMLBodyElement.onblur
+dom/events/Body-FrameSet-Event-Handlers.html	Set HTMLBodyElement.onblur
+dom/events/Event-constructors.any.html	Event constructors
+dom/events/Event-constructors.any.html	Event constructors 1
+dom/events/Event-constructors.any.html	Event constructors 10
+dom/events/Event-constructors.any.html	Event constructors 11
+dom/events/Event-constructors.any.html	Event constructors 12
+dom/events/Event-constructors.any.html	Event constructors 13
+dom/events/Event-constructors.any.html	Event constructors 2
+dom/events/Event-constructors.any.html	Event constructors 5
+dom/events/Event-constructors.any.html	Event constructors 6
+dom/events/Event-constructors.any.html	Event constructors 7
+dom/events/Event-constructors.any.html	Event constructors 8
+dom/events/Event-constructors.any.html	Event constructors 9
+dom/events/Event-dispatch-click.html	basic with wrong event class
+dom/events/Event-dispatch-click.html	disabled checkbox should fire onclick
+dom/events/Event-dispatch-click.html	disabled checkbox should get legacy-canceled-activation behavior 2
+dom/events/Event-dispatch-click.html	disabled radio should fire onclick
+dom/events/Event-dispatch-click.html	disabled radio should get legacy-canceled-activation behavior 2
+dom/events/Event-dispatch-click.html	disabled submit button should not activate
+dom/events/Event-dispatch-click.html	submit button should not activate if the event listener disables it
+dom/events/Event-dispatch-detached-input-and-change.html	detached checkbox should not emit input or change events on dispatchEvent(new MouseEvent('click')).
+dom/events/Event-dispatch-detached-input-and-change.html	detached radio should not emit input or change events on dispatchEvent(new MouseEvent('click')).
+dom/events/Event-dispatch-listener-order.window.html	Event-dispatch-listener-order
+dom/events/Event-dispatch-on-disabled-elements.html	Can dispatch CustomEvents at disabled HTML elements.
+dom/events/Event-dispatch-on-disabled-elements.html	Can dispatch untrusted 'click' Events at disabled HTML elements.
+dom/events/Event-dispatch-on-disabled-elements.html	Can dispatch untrusted Events at disabled HTML elements.
+dom/events/Event-dispatch-order-at-target.html	Listeners are invoked in correct order (AT_TARGET phase)
+dom/events/Event-dispatch-order.html	Event phases order
+dom/events/Event-dispatch-other-document.html	Custom event on an element in another document
+dom/events/Event-dispatch-redispatch.html	Redispatching DOMContentLoaded event after being dispatched
+dom/events/Event-dispatch-redispatch.html	Synthesizing click on button...
+dom/events/Event-returnValue.html	When an event is created, returnValue should be initialized to true.
+dom/events/Event-returnValue.html	preventDefault() should change returnValue if cancelable is true.
+dom/events/Event-returnValue.html	preventDefault() should not change returnValue if cancelable is false.
+dom/events/Event-returnValue.html	returnValue should change returnValue if cancelable is true.
+dom/events/Event-returnValue.html	returnValue=false should have no effect if cancelable is false.
+dom/events/Event-returnValue.html	returnValue=true should have no effect once the canceled flag was set.
+dom/events/Event-stopImmediatePropagation.html	Event's stopImmediatePropagation
+dom/events/Event-subclasses-constructors.html	CompositionEvent constructor (argument with default values)
+dom/events/Event-subclasses-constructors.html	CompositionEvent constructor (argument with non-default values)
+dom/events/Event-subclasses-constructors.html	CompositionEvent constructor (empty argument)
+dom/events/Event-subclasses-constructors.html	CompositionEvent constructor (no argument)
+dom/events/Event-subclasses-constructors.html	CompositionEvent constructor (null argument)
+dom/events/Event-subclasses-constructors.html	CompositionEvent constructor (undefined argument)
+dom/events/Event-subclasses-constructors.html	Event constructor (argument with default values)
+dom/events/Event-subclasses-constructors.html	Event constructor (argument with non-default values)
+dom/events/Event-subclasses-constructors.html	Event constructor (empty argument)
+dom/events/Event-subclasses-constructors.html	Event constructor (no argument)
+dom/events/Event-subclasses-constructors.html	Event constructor (null argument)
+dom/events/Event-subclasses-constructors.html	Event constructor (undefined argument)
+dom/events/Event-subclasses-constructors.html	FocusEvent constructor (argument with default values)
+dom/events/Event-subclasses-constructors.html	FocusEvent constructor (argument with non-default values)
+dom/events/Event-subclasses-constructors.html	FocusEvent constructor (empty argument)
+dom/events/Event-subclasses-constructors.html	FocusEvent constructor (no argument)
+dom/events/Event-subclasses-constructors.html	FocusEvent constructor (null argument)
+dom/events/Event-subclasses-constructors.html	FocusEvent constructor (undefined argument)
+dom/events/Event-subclasses-constructors.html	MouseEvent constructor (argument with default values)
+dom/events/Event-subclasses-constructors.html	MouseEvent constructor (argument with non-default values)
+dom/events/Event-subclasses-constructors.html	MouseEvent constructor (empty argument)
+dom/events/Event-subclasses-constructors.html	MouseEvent constructor (no argument)
+dom/events/Event-subclasses-constructors.html	MouseEvent constructor (null argument)
+dom/events/Event-subclasses-constructors.html	MouseEvent constructor (undefined argument)
+dom/events/Event-subclasses-constructors.html	SubclassedEvent constructor (argument with default values)
+dom/events/Event-subclasses-constructors.html	SubclassedEvent constructor (argument with non-default values)
+dom/events/Event-subclasses-constructors.html	SubclassedEvent constructor (empty argument)
+dom/events/Event-subclasses-constructors.html	SubclassedEvent constructor (no argument)
+dom/events/Event-subclasses-constructors.html	SubclassedEvent constructor (null argument)
+dom/events/Event-subclasses-constructors.html	SubclassedEvent constructor (undefined argument)
+dom/events/Event-subclasses-constructors.html	UIEvent constructor (argument with default values)
+dom/events/Event-subclasses-constructors.html	UIEvent constructor (argument with non-default values)
+dom/events/Event-subclasses-constructors.html	UIEvent constructor (empty argument)
+dom/events/Event-subclasses-constructors.html	UIEvent constructor (no argument)
+dom/events/Event-subclasses-constructors.html	UIEvent constructor (null argument)
+dom/events/Event-subclasses-constructors.html	UIEvent constructor (undefined argument)
+dom/events/Event-subclasses-constructors.html	WheelEvent constructor (argument with default values)
+dom/events/Event-subclasses-constructors.html	WheelEvent constructor (empty argument)
+dom/events/Event-subclasses-constructors.html	WheelEvent constructor (no argument)
+dom/events/Event-subclasses-constructors.html	WheelEvent constructor (null argument)
+dom/events/Event-subclasses-constructors.html	WheelEvent constructor (undefined argument)
+dom/events/Event-timestamp-cross-realm-getter.html	event.timeStamp is initialized using event's relevant global object
+dom/events/Event-type-empty.html	Constructor
+dom/events/Event-type.html	Event.type should be initialized by the constructor
+dom/events/EventListener-handleEvent.html	calls `handleEvent` method of `EventListener`
+dom/events/EventListener-handleEvent.html	doesn't call `handleEvent` method on callable `EventListener`
+dom/events/EventListener-handleEvent.html	performs `Get` every time event is dispatched
+dom/events/EventListener-handleEvent.html	rethrows errors when getting `handleEvent`
+dom/events/EventListenerOptions-capture.html	Capture boolean should be honored correctly
+dom/events/EventListenerOptions-capture.html	Capture option should be honored correctly
+dom/events/EventListenerOptions-capture.html	Equivalence of option values
+dom/events/EventTarget-add-remove-listener.any.html	Removing an event listener without explicit capture arg should succeed
+dom/events/EventTarget-addEventListener.any.html	Adding a null event listener should succeed
+dom/events/EventTarget-constructible.any.html	A constructed EventTarget can be used as expected
+dom/events/EventTarget-constructible.any.html	EventTarget can be subclassed
+dom/events/EventTarget-dispatchEvent.html	Calling dispatchEvent(null).
+dom/events/EventTarget-dispatchEvent.html	Capturing event listeners should be called before non-capturing ones
+dom/events/EventTarget-dispatchEvent.html	Event listeners added during dispatch should be called
+dom/events/EventTarget-removeEventListener.any.html	removing a null event listener should succeed
+dom/events/EventTarget-this-of-listener.html	addEventListener should not require handleEvent to be defined on object listeners
+dom/events/EventTarget-this-of-listener.html	dispatchEvent should invoke the current handleEvent method of the object
+dom/events/EventTarget-this-of-listener.html	handleEvent properties added to a function after addEventListener are not reached
+dom/events/EventTarget-this-of-listener.html	handleEvent properties added to a function before addEventListener are not reached
+dom/events/EventTarget-this-of-listener.html	the this value inside the event listener callback should be the node
+dom/events/EventTarget-this-of-listener.html	the this value inside the event listener object handleEvent should be the object
+dom/events/EventTarget-window-constructor.html	Modifying window.constructor does not affect event dispatch
+dom/events/KeyEvent-initKeyEvent.html	KeyboardEvent.initKeyEvent shouldn't be defined (created by constructor)
+dom/events/KeyEvent-initKeyEvent.html	KeyboardEvent.prototype.initKeyEvent shouldn't be defined
+dom/events/event-global-replaceable.html	Dispatching does not affect window.event after it's been replaced
+dom/events/event-global-replaceable.html	Setting window.event replaces it
+dom/events/event-handler-attribute-replace-preserves-passive.html	Replacing a wheel event handler attribute on body via setAttribute preserves its passive flag
+dom/events/event-handler-attribute-replace-preserves-passive.html	Replacing a wheel event handler attribute on document element via setAttribute preserves its passive flag
+dom/events/event-listener-not-fully-active-adopted-node.html	Adopting the target into a fully active iframe's document during dispatch
+dom/events/event-listener-not-fully-active-adopted-node.html	Event from a node created in a removed iframe's realm still reaches listeners in this document
+dom/events/event-listener-not-fully-active-callback.html	Event handler attribute set to a function from a removed iframe
+dom/events/event-listener-not-fully-active-target.html	It is the target's global that matters, not the event's
+dom/events/event-listener-not-fully-active-target.html	dispatchEvent() on an EventTarget in a removed iframe returns true
+dom/events/event-src-element-nullable.html	Event srcElement should be nullable
+dom/events/legacy-pre-activation-behavior.window.html	Use NONE phase during legacy-pre-activation behavior
+dom/events/non-cancelable-when-passive/generic-events-stay-cancelable.html	A generic event with only passive listeners remains cancelable
+dom/events/non-cancelable-when-passive/synthetic-events-cancelable.html	Synthetic mousewheel event with interface Event is not cancelable
+dom/events/non-cancelable-when-passive/synthetic-events-cancelable.html	Synthetic mousewheel event with interface WheelEvent is not cancelable
+dom/events/non-cancelable-when-passive/synthetic-events-cancelable.html	Synthetic touchcancel event with interface Event is not cancelable
+dom/events/non-cancelable-when-passive/synthetic-events-cancelable.html	Synthetic touchend event with interface Event is not cancelable
+dom/events/non-cancelable-when-passive/synthetic-events-cancelable.html	Synthetic touchmove event with interface Event is not cancelable
+dom/events/non-cancelable-when-passive/synthetic-events-cancelable.html	Synthetic touchstart event with interface Event is not cancelable
+dom/events/non-cancelable-when-passive/synthetic-events-cancelable.html	Synthetic wheel event with interface Event is not cancelable
+dom/events/non-cancelable-when-passive/synthetic-events-cancelable.html	Synthetic wheel event with interface WheelEvent is not cancelable
+dom/events/passive-by-default-non-node.html	wheel listeners on EventTarget are not passive by default
+dom/events/passive-by-default-non-node.html	wheel listeners on Performance are not passive by default
+dom/events/passive-by-default.html	mousewheel listener is non-passive by default for HTMLDivElement
+dom/events/passive-by-default.html	mousewheel listener is non-passive with {passive:false} for HTMLBodyElement
+dom/events/passive-by-default.html	mousewheel listener is non-passive with {passive:false} for HTMLDivElement
+dom/events/passive-by-default.html	mousewheel listener is non-passive with {passive:false} for HTMLDocument
+dom/events/passive-by-default.html	mousewheel listener is non-passive with {passive:false} for HTMLHtmlElement
+dom/events/passive-by-default.html	mousewheel listener is non-passive with {passive:false} for Window
+dom/events/passive-by-default.html	mousewheel listener is non-passive with {passive:undefined} for HTMLDivElement
+dom/events/passive-by-default.html	mousewheel listener is passive with {passive:true} for HTMLBodyElement
+dom/events/passive-by-default.html	mousewheel listener is passive with {passive:true} for HTMLDivElement
+dom/events/passive-by-default.html	mousewheel listener is passive with {passive:true} for HTMLDocument
+dom/events/passive-by-default.html	mousewheel listener is passive with {passive:true} for HTMLHtmlElement
+dom/events/passive-by-default.html	mousewheel listener is passive with {passive:true} for Window
+dom/events/passive-by-default.html	touchend listener is non-passive by default for HTMLBodyElement
+dom/events/passive-by-default.html	touchend listener is non-passive by default for HTMLDivElement
+dom/events/passive-by-default.html	touchend listener is non-passive by default for HTMLDocument
+dom/events/passive-by-default.html	touchend listener is non-passive by default for HTMLHtmlElement
+dom/events/passive-by-default.html	touchend listener is non-passive by default for Window
+dom/events/passive-by-default.html	touchend listener is non-passive with {passive:false} for HTMLBodyElement
+dom/events/passive-by-default.html	touchend listener is non-passive with {passive:false} for HTMLDivElement
+dom/events/passive-by-default.html	touchend listener is non-passive with {passive:false} for HTMLDocument
+dom/events/passive-by-default.html	touchend listener is non-passive with {passive:false} for HTMLHtmlElement
+dom/events/passive-by-default.html	touchend listener is non-passive with {passive:false} for Window
+dom/events/passive-by-default.html	touchend listener is non-passive with {passive:undefined} for HTMLBodyElement
+dom/events/passive-by-default.html	touchend listener is non-passive with {passive:undefined} for HTMLDivElement
+dom/events/passive-by-default.html	touchend listener is non-passive with {passive:undefined} for HTMLDocument
+dom/events/passive-by-default.html	touchend listener is non-passive with {passive:undefined} for HTMLHtmlElement
+dom/events/passive-by-default.html	touchend listener is non-passive with {passive:undefined} for Window
+dom/events/passive-by-default.html	touchend listener is passive with {passive:true} for HTMLBodyElement
+dom/events/passive-by-default.html	touchend listener is passive with {passive:true} for HTMLDivElement
+dom/events/passive-by-default.html	touchend listener is passive with {passive:true} for HTMLDocument
+dom/events/passive-by-default.html	touchend listener is passive with {passive:true} for HTMLHtmlElement
+dom/events/passive-by-default.html	touchend listener is passive with {passive:true} for Window
+dom/events/passive-by-default.html	touchmove listener is non-passive by default for HTMLDivElement
+dom/events/passive-by-default.html	touchmove listener is non-passive with {passive:false} for HTMLBodyElement
+dom/events/passive-by-default.html	touchmove listener is non-passive with {passive:false} for HTMLDivElement
+dom/events/passive-by-default.html	touchmove listener is non-passive with {passive:false} for HTMLDocument
+dom/events/passive-by-default.html	touchmove listener is non-passive with {passive:false} for HTMLHtmlElement
+dom/events/passive-by-default.html	touchmove listener is non-passive with {passive:false} for Window
+dom/events/passive-by-default.html	touchmove listener is non-passive with {passive:undefined} for HTMLDivElement
+dom/events/passive-by-default.html	touchmove listener is passive with {passive:true} for HTMLBodyElement
+dom/events/passive-by-default.html	touchmove listener is passive with {passive:true} for HTMLDivElement
+dom/events/passive-by-default.html	touchmove listener is passive with {passive:true} for HTMLDocument
+dom/events/passive-by-default.html	touchmove listener is passive with {passive:true} for HTMLHtmlElement
+dom/events/passive-by-default.html	touchmove listener is passive with {passive:true} for Window
+dom/events/passive-by-default.html	touchstart listener is non-passive by default for HTMLDivElement
+dom/events/passive-by-default.html	touchstart listener is non-passive with {passive:false} for HTMLBodyElement
+dom/events/passive-by-default.html	touchstart listener is non-passive with {passive:false} for HTMLDivElement
+dom/events/passive-by-default.html	touchstart listener is non-passive with {passive:false} for HTMLDocument
+dom/events/passive-by-default.html	touchstart listener is non-passive with {passive:false} for HTMLHtmlElement
+dom/events/passive-by-default.html	touchstart listener is non-passive with {passive:false} for Window
+dom/events/passive-by-default.html	touchstart listener is non-passive with {passive:undefined} for HTMLDivElement
+dom/events/passive-by-default.html	touchstart listener is passive with {passive:true} for HTMLBodyElement
+dom/events/passive-by-default.html	touchstart listener is passive with {passive:true} for HTMLDivElement
+dom/events/passive-by-default.html	touchstart listener is passive with {passive:true} for HTMLDocument
+dom/events/passive-by-default.html	touchstart listener is passive with {passive:true} for HTMLHtmlElement
+dom/events/passive-by-default.html	touchstart listener is passive with {passive:true} for Window
+dom/events/passive-by-default.html	wheel listener is non-passive by default for HTMLDivElement
+dom/events/passive-by-default.html	wheel listener is non-passive with {passive:false} for HTMLBodyElement
+dom/events/passive-by-default.html	wheel listener is non-passive with {passive:false} for HTMLDivElement
+dom/events/passive-by-default.html	wheel listener is non-passive with {passive:false} for HTMLDocument
+dom/events/passive-by-default.html	wheel listener is non-passive with {passive:false} for HTMLHtmlElement
+dom/events/passive-by-default.html	wheel listener is non-passive with {passive:false} for Window
+dom/events/passive-by-default.html	wheel listener is non-passive with {passive:undefined} for HTMLDivElement
+dom/events/passive-by-default.html	wheel listener is passive with {passive:true} for HTMLBodyElement
+dom/events/passive-by-default.html	wheel listener is passive with {passive:true} for HTMLDivElement
+dom/events/passive-by-default.html	wheel listener is passive with {passive:true} for HTMLDocument
+dom/events/passive-by-default.html	wheel listener is passive with {passive:true} for HTMLHtmlElement
+dom/events/passive-by-default.html	wheel listener is passive with {passive:true} for Window
+dom/events/relatedTarget.window.html	Reset if target pointed to a shadow tree
+dom/events/relatedTarget.window.html	Retarget a shadow-tree relatedTarget, part 2
+dom/events/remove-all-listeners.html	Nested usage of once listeners should work.
+dom/events/remove-all-listeners.html	Removing all listeners and then adding a new one should work.
+dom/events/scrolling/scroll-event-fired-to-element.html	scrollTop and scrollLeft being set with invalid scroll offset.
+dom/events/scrolling/scroll-event-fired-to-element.html	scrollTop and scrollLeft being set with the same value.
+dom/events/scrolling/scroll-event-fired-to-element.html	scrollTop and scrollLeft should fire scroll event.
+dom/events/scrolling/scroll-event-fired-to-iframe.html	scrollX and scrollY being set with invalid scroll Scroll.
+dom/events/scrolling/scroll-event-fired-to-iframe.html	scrollX and scrollY being set with the same value.
+dom/events/scrolling/scroll-events-fired-once-per-frame-across-display-none.html	Only one scroll event fires when scrolling, toggling display: none, and scrolling again in the same frame
+dom/events/scrolling/scroll-events-fired-once-per-frame-across-display-none.html	Only one scrollend event fires when scrolling, toggling display: none, and scrolling again in the same frame
+dom/events/window-composed-path.html	window target has an empty path after dispatch

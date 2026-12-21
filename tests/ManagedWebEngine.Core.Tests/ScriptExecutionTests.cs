@@ -541,6 +541,27 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Deep_recursion_on_the_engine_thread_is_a_range_error_the_page_catches_at_a_browser_like_depth()
+    {
+        // #1450: the engine thread's stack (EngineThread.StackSize) gives a depth as in Chrome, and the page goes on.
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <script>
+                  var depth = 0;
+                  function f() { depth++; f(); }
+                  try { f(); } catch (e) { console.log(e instanceof RangeError, e.message, depth >= 10000); }
+                  console.log('after');
+                </script>
+                """),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is ConsoleMessage { Text: "after" });
+
+        Assert.Equal(["true Maximum call stack size exceeded true", "after"], Texts(messages));
+    }
+
+    [Fact]
     public async Task An_infinite_loop_is_stopped_by_the_limit_and_the_page_still_renders()
     {
         var site = new Site

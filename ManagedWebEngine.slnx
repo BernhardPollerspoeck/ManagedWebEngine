@@ -114,6 +114,7 @@
     <Project Path="tests/ManagedWebEngine.Net.HttpClient.Tests/ManagedWebEngine.Net.HttpClient.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Net.Cookies.Tests/ManagedWebEngine.Net.Cookies.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Html.AngleSharp.Tests/ManagedWebEngine.Html.AngleSharp.Tests.csproj" />
+    <Project Path="tests/ManagedWebEngine.Conformance.Gate/ManagedWebEngine.Conformance.Gate.csproj" />
     <Project Path="tests/ManagedWebEngine.Conformance.Html5Lib/ManagedWebEngine.Conformance.Html5Lib.csproj" />
     <Project Path="tests/ManagedWebEngine.Conformance.Wpt/ManagedWebEngine.Conformance.Wpt.csproj" />
     <Project Path="tests/ManagedWebEngine.Conformance.Wpt.Tests/ManagedWebEngine.Conformance.Wpt.Tests.csproj" />

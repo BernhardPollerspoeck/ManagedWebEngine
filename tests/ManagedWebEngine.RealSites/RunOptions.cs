@@ -6,8 +6,12 @@ namespace ManagedWebEngine.RealSites;
 /// (<c>--firefox-mask</c>, the bot-check investigation of #1389). Viewport and full-page cap are fixed, so every run is comparable.
 /// <paramref name="CacheFolder"/> (<c>--cache</c>, #1431): the engine keeps its HTTP cache on disk there, as the demo window
 /// does, across the sites and across runs; null keeps a fresh in-memory cache per site.
+/// <paramref name="OutOfProcess"/> (<c>--out-of-process</c>, #1463): the engine runs in its renderer and network processes,
+/// the renderer sandboxed as in the hosts (on Linux: namespaces where allowed, the seccomp filter and Landlock); the cache
+/// counts are not available then.
 /// </summary>
-internal sealed record RunOptions(TimeSpan SiteTimeout, TimeSpan Settle, bool FirefoxMask = false, string? CacheFolder = null)
+internal sealed record RunOptions(TimeSpan SiteTimeout, TimeSpan Settle, bool FirefoxMask = false, string? CacheFolder = null,
+    bool OutOfProcess = false)
 {
     public const int Width = 1280;
 

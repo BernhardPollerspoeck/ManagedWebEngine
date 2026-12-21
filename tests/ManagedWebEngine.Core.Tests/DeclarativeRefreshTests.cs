@@ -177,12 +177,15 @@ public sealed class DeclarativeRefreshTests
         await session.SettleAsync();
         Assert.Empty(session.Requested);
 
+        // The clock starts before the document can complete, not at the host's Complete: the engine sends that only with a
+        // rendering update after the last frame's ack, which comes later than the load (and the timer) on a busy machine.
+        var released = Stopwatch.StartNew();
         release.SetResult();
         await session.WaitForAsync(message => message is LoadStateChanged { State: LoadState.Complete });
-        var loaded = Stopwatch.StartNew();
         await session.WaitForAsync(message => message is NavigationRequested);
 
-        Assert.True(loaded.Elapsed >= TimeSpan.FromMilliseconds(800), $"The refresh came {loaded.ElapsedMilliseconds} ms after the load.");
+        // A second's timer started after the release; the margin is only for the coarser clock of the timer.
+        Assert.True(released.Elapsed >= TimeSpan.FromMilliseconds(950), $"The refresh came {released.ElapsedMilliseconds} ms after the release.");
         Assert.Equal([new NavigationRequested(Page, Dir + "next.html", true)], session.Requested);
     }
 

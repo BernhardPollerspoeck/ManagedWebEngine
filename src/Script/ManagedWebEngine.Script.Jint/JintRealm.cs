@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using Acornima;
 using Jint;
 using Jint.Native;
+using Jint.Native.Error;
 using Jint.Native.Json;
 using Jint.Native.Object;
 using Jint.Runtime;
@@ -64,8 +65,10 @@ internal sealed partial class JintRealm : IScriptRealm
         _documentUrl = options.DocumentUrl;
         var limits = options.Limits;
         _isWorker = options.Worker is not null;
-        var timeLimit = new ScriptTimeLimit(limits.Timeout);
+        // The install scripts of the bindings below are the engine's own setup, not under the page's time limit.
+        var timeLimit = new ScriptTimeLimit(limits.Timeout) { SettingUp = true };
         _timeLimit = timeLimit;
+        var stackLimit = new ScriptStackLimit();
         _wasmCallTimeout = limits.WasmCallTimeout;
         _engine = new Engine(engineOptions =>
         {
@@ -89,16 +92,24 @@ internal sealed partial class JintRealm : IScriptRealm
                 engineOptions.MaxStatements((int)Math.Min(statements, int.MaxValue));
             }
 
+            // The memory the script holds, not what it allocated (#1450, ScriptMemoryLimit).
             if (limits.MaxMemoryBytes is { } memory)
             {
-                engineOptions.LimitMemory(memory);
+                engineOptions.Constraint(new ScriptMemoryLimit(memory));
             }
 
+            // Deep recursion is a catchable RangeError when the thread's stack runs low (#1450): Jint's stack guard on calls
+            // (0: never continue on another thread's stack, throw at once) and ScriptStackLimit before every statement.
+            engineOptions.Constraints.MaxExecutionStackCount = 0;
+            engineOptions.Constraint(stackLimit);
+
+            // An explicit call depth stays Jint's hard limit, which stops the script (ScriptErrorKind.Limit).
             if (limits.MaxRecursionDepth is { } depth)
             {
                 engineOptions.LimitRecursion(depth);
             }
         });
+        stackLimit.RangeError = (ErrorConstructor)_engine.Global.Get("RangeError");
         if (options.Debugger is { } debugHost)
         {
             _debugger = new JintDebugger(this, debugHost);
@@ -160,6 +171,8 @@ internal sealed partial class JintRealm : IScriptRealm
         {
             _wasm = new WasmBindings(_engine, _host, wasm, _timeLimit, _wasmCallTimeout, CreateSharedBuffer);
         }
+
+        _timeLimit.SettingUp = false;
     }
 
     /// <summary>
