@@ -284,7 +284,7 @@ internal sealed partial class JintRealm
 
         if (value is NodeWrapper { Node: var node })
         {
-            return ("node", className, NodeDescription(node));
+            return ("node", className, ManagedWebEngine.Script.Bindings.NodeDescription.Of(node));
         }
 
         if (value.IsPromise())
@@ -342,28 +342,6 @@ internal sealed partial class JintRealm
         {
             return null;
         }
-    }
-
-    /// <summary>The node as Chrome's console names it: <c>button#send.primary</c>, <c>#document</c>, <c>#text</c>.</summary>
-    private static string NodeDescription(Node node)
-    {
-        if (node is not Element element)
-        {
-            return node.NodeName;
-        }
-
-        var text = element.LocalName;
-        if (element.GetAttribute("id") is { Length: > 0 } id)
-        {
-            text += $"#{id}";
-        }
-
-        if (element.GetAttribute("class") is { Length: > 0 } classes)
-        {
-            text += string.Concat(classes.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(c => $".{c}"));
-        }
-
-        return text;
     }
 
     private string? Serialize(JsValue value)
