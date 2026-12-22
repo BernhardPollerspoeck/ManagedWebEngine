@@ -321,6 +321,27 @@ public sealed partial class BoxTreeBuilder
             return;
         }
 
+        if (element.IsHtml && element.LocalName == HtmlNames.Object)
+        {
+            // HTML §4.8.6 (#1483): an object whose data loaded as an image is a replaced element showing it, one whose data
+            // loaded as a document shows its nested document (300×150 by default, as an iframe); otherwise, while it loads and
+            // when it failed or has an unsupported type, it represents its fallback content, its children.
+            if (_images.TryGetImage(element, out var objectSize, out var objectImage))
+            {
+                var complete = objectSize is { Width: > 0, Height: > 0 };
+                output.Add(new ReplacedBox(element, style, objectImage, complete ? objectSize : null, background,
+                    complete ? null : _images.GetNaturalRatio(objectImage)));
+                return;
+            }
+
+            if (_frames is not null && _frames.HasFrame(element))
+            {
+                FrameContent? objectFrame = _frames.TryGetFrame(element, out var objectContent) ? objectContent : null;
+                output.Add(new ReplacedBox(element, style, null, null, background) { Frame = objectFrame });
+                return;
+            }
+        }
+
         if (BuildFormControl(element, style, background, output))
         {
             return;

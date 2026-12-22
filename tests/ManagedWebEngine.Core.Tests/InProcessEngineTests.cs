@@ -20,6 +20,26 @@ public sealed class InProcessEngineTests
     }
 
     [Fact]
+    public async Task Running_out_of_memory_on_the_engine_thread_reaches_the_out_of_memory_hook_before_the_fault()
+    {
+        // The renderer program ends its process in the hook (#1466); here the page's layout runs out of memory as it is made.
+        var reached = new TaskCompletionSource<OutOfMemoryException>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var services = Fakes.Services() with
+        {
+            Layout = _ => throw new OutOfMemoryException("No memory for the layout."),
+            OutOfMemory = exception => reached.TrySetResult(exception),
+        };
+        await using var connection = InProcessEngine.Start(services);
+
+        await connection.SendAsync(new CreatePage(new PageId(1), 800, 600, 1), TestContext.Current.CancellationToken);
+
+        var fault = Assert.IsType<EngineFault>(await ReadOneAsync(connection));
+        Assert.Equal("No memory for the layout.", fault.Message);
+        Assert.True(reached.Task.IsCompleted);
+        Assert.Equal("No memory for the layout.", (await reached.Task).Message);
+    }
+
+    [Fact]
     public async Task Navigate_to_an_unsupported_scheme_fails_and_shows_the_error_page()
     {
         await using var connection = InProcessEngine.Start(Fakes.Services());

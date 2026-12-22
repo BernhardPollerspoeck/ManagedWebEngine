@@ -127,6 +127,13 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
     public BlobUrls? Blobs { get; set; }
 
     /// <summary>
+    /// The host's inline resources (#1458): a cid: URL (an embedded part of a mail) of an image, a style sheet or a font is asked
+    /// from the host, never from the network. A null result (the host had none or the document may not ask) or no host fails
+    /// the load, so an image stays empty; any other destination fails at once.
+    /// </summary>
+    public Func<Url, CancellationToken, Task<LoadedResource?>>? InlineResources { get; set; }
+
+    /// <summary>
     /// The site of the top-level page that embeds this loader's page when that page is a frame page in a renderer of its own
     /// (#1431): it replaces the top-level site of the HTTP cache's partition, which this page alone would take for its own.
     /// </summary>
@@ -321,6 +328,16 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
                 return new LoadedResource(url, 200, "text/html", "utf-8", []);
             case "blob":
                 return LoadBlob(url);
+            case "cid":
+                // Only what the host's HTML shows (images, style sheets, fonts): never a document, a script's fetch or XHR,
+                // which could read the part's bytes.
+                if (destination is not (RequestDestination.Image or RequestDestination.Style or RequestDestination.Font))
+                {
+                    throw new NetException(NetErrorKind.UnsupportedScheme, $"{url.Href}: cid: URLs load only as images, style sheets and fonts.");
+                }
+
+                return (InlineResources is { } inline ? await inline(url, cancellationToken) : null)
+                    ?? throw new NetException(NetErrorKind.Other, $"The host has no inline resource {url.Href}.");
             default:
                 throw new NetException(NetErrorKind.UnsupportedScheme, $"The scheme \"{url.Scheme}\" is not supported.");
         }

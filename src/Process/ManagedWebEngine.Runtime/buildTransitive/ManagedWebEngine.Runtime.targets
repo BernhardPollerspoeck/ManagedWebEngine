@@ -1,0 +1,41 @@
+<Project>
+  <!--
+    ManagedWebEngine.Runtime (#1480): copies the process programs (renderer, network program, GPU program, Linux sandbox
+    launcher) next to the host's output and into its publish folder, where RendererProcessManager and IpcEngineConnection
+    look for them (next to ManagedWebEngine.Renderer.dll). The programs of the host's runtime identifier; without one, the
+    portable programs with the apphosts of the operating system it builds on. The libraries they run on come with the package's dependencies.
+  -->
+  <PropertyGroup>
+    <ManagedWebEngineProgramsRid Condition="'$(ManagedWebEngineProgramsRid)' == '' and '$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</ManagedWebEngineProgramsRid>
+    <ManagedWebEngineProgramsRid Condition="'$(ManagedWebEngineProgramsRid)' == '' and $([MSBuild]::IsOSPlatform('Windows'))">win-x64</ManagedWebEngineProgramsRid>
+    <ManagedWebEngineProgramsRid Condition="'$(ManagedWebEngineProgramsRid)' == ''">linux-x64</ManagedWebEngineProgramsRid>
+    <_ManagedWebEngineProgramsDir>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', 'programs'))</_ManagedWebEngineProgramsDir>
+  </PropertyGroup>
+
+  <!-- A host with a runtime identifier (its native assets lie flat in its output): the programs of that identifier. -->
+  <ItemGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <None Include="$(_ManagedWebEngineProgramsDir)$(ManagedWebEngineProgramsRid)/*" Link="%(Filename)%(Extension)" Visible="false"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <!--
+    A portable host (its native assets under runtimes/<rid>/native): the portable programs, whose .deps.json finds them
+    there, and the apphosts of the operating system.
+  -->
+  <ItemGroup Condition="'$(RuntimeIdentifier)' == ''">
+    <None Include="$(_ManagedWebEngineProgramsDir)portable/*" Link="%(Filename)%(Extension)" Visible="false"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(_ManagedWebEngineProgramsDir)$(ManagedWebEngineProgramsRid)/*"
+          Exclude="$(_ManagedWebEngineProgramsDir)$(ManagedWebEngineProgramsRid)/*.dll;$(_ManagedWebEngineProgramsDir)$(ManagedWebEngineProgramsRid)/*.json"
+          Link="%(Filename)%(Extension)" Visible="false" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- A package does not keep the executable bit: the Linux apphosts get it back after the copy. -->
+  <Target Name="_ManagedWebEngineProgramsExecutable" AfterTargets="CopyFilesToOutputDirectory"
+          Condition="'$(ManagedWebEngineProgramsRid)' == 'linux-x64' and !$([MSBuild]::IsOSPlatform('Windows'))">
+    <Exec Command="chmod +x &quot;$(OutDir)ManagedWebEngine.Renderer&quot; &quot;$(OutDir)ManagedWebEngine.Network&quot; &quot;$(OutDir)ManagedWebEngine.GpuProcess&quot; &quot;$(OutDir)ManagedWebEngine.Sandbox.Linux.Launcher&quot;" />
+  </Target>
+  <Target Name="_ManagedWebEngineProgramsExecutableOnPublish" AfterTargets="Publish"
+          Condition="'$(ManagedWebEngineProgramsRid)' == 'linux-x64' and !$([MSBuild]::IsOSPlatform('Windows'))">
+    <Exec Command="chmod +x &quot;$(PublishDir)ManagedWebEngine.Renderer&quot; &quot;$(PublishDir)ManagedWebEngine.Network&quot; &quot;$(PublishDir)ManagedWebEngine.GpuProcess&quot; &quot;$(PublishDir)ManagedWebEngine.Sandbox.Linux.Launcher&quot;" />
+  </Target>
+</Project>

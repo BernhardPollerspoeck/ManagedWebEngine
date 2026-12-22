@@ -92,13 +92,16 @@ public sealed class MessageSerializabilityTests
     public void Page_crashed_travels_with_its_reason_over_the_wire()
     {
         Assert.Equal(typeof(byte), Enum.GetUnderlyingType(typeof(PageCrashReason)));
-        Assert.Equal(["Exited", "Unresponsive"], Enum.GetNames<PageCrashReason>());
+        // OutOfMemory (#1466) comes last, so the earlier values keep their numbers.
+        Assert.Equal(["Exited", "Unresponsive", "OutOfMemory"], Enum.GetNames<PageCrashReason>());
         var crash = new PageCrashed(new PageId(3), PageCrashReason.Unresponsive, "The renderer process did not respond for 10 s and was ended.");
 
         var json = ManagedWebEngine.Ipc.IpcSerializer.Serialize(crash);
 
         Assert.Contains("\"$type\":\"PageCrashed\"", System.Text.Encoding.UTF8.GetString(json), StringComparison.Ordinal);
         Assert.Equal(crash, ManagedWebEngine.Ipc.IpcSerializer.DeserializeEngineMessage(json));
+        var outOfMemory = new PageCrashed(new PageId(3), PageCrashReason.OutOfMemory, "The renderer process ran out of memory and ended.");
+        Assert.Equal(outOfMemory, ManagedWebEngine.Ipc.IpcSerializer.DeserializeEngineMessage(ManagedWebEngine.Ipc.IpcSerializer.Serialize(outOfMemory)));
     }
 
     [Fact]

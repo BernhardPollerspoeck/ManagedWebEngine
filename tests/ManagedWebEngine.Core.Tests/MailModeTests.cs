@@ -92,6 +92,32 @@ public sealed class MailModeTests
     }
 
     [Fact]
+    public async Task The_hosts_html_ends_the_release_and_blocks_its_remote_images_until_the_next_one()
+    {
+        await using var server = Server();
+        await using var session = await Session.OpenAsync("<p>first</p>", new HttpClientTransport(), scripts: true,
+            content: ContentPolicy.Mail);
+        await session.SendAsync(new AllowRemoteContent(Page));
+        await session.SyncAsync();
+
+        // The host's HTML (#1458), as a mail client shows a mail: the release of the page before does not hold for it.
+        await session.SendAsync(new LoadHtml(Page, new NavigationId(2), $"<img src=\"{server.Url("/logo.png")}\" alt=logo>"));
+        await session.ReadUntilAsync<LoadStateChanged>(m => m.State == LoadState.Complete && m.Navigation == new NavigationId(2));
+        await session.SyncAsync();
+
+        Assert.Empty(server.Received);
+        Assert.Equal(1, Assert.Single(session.Received.OfType<RemoteContentBlocked>()).Count);
+
+        await session.SendAsync(new AllowRemoteContent(Page));
+        await session.ReadUntilAsync<LoadStateChanged>(m => m.State == LoadState.Complete);
+        await session.SyncAsync();
+        lock (server.Received)
+        {
+            Assert.Contains(server.Received, request => request.Target == "/logo.png");
+        }
+    }
+
+    [Fact]
     public async Task Links_targets_frames_forms_and_refreshes_only_reach_the_host()
     {
         const string html = """

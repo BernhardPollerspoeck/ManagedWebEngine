@@ -61,6 +61,12 @@ internal sealed partial class Page
         }
         catch (Exception exception)
         {
+            if (exception is OutOfMemoryException outOfMemory)
+            {
+                // The renderer ends here (#1466), as for a task out of memory.
+                Services.OutOfMemory?.Invoke(outOfMemory);
+            }
+
             evaluation = Task.FromException<ScriptEvaluation>(exception);
         }
 

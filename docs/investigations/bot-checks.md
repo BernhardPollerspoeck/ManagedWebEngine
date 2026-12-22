@@ -3,7 +3,7 @@
 Which bot checks and sign-in pages of everyday use pass in ManagedWebEngine, and if not, why. No fix in these tickets; each
 run ends with its prioritised follow-ups.
 
-The newest runs are those of 2026-12-21: Microsoft's sign-in after `document.createEvent` and the URL parts of links (#1517),
+The newest runs are those of 2026-12-21: Turnstile and the Cloudflare challenge after Jint 4.11.0 (#1449), Microsoft's sign-in after `document.createEvent` and the URL parts of links (#1517),
 the partial re-run for Google and Microsoft after the script limits (#1450), the Cloudflare challenge after the `nonce` IDL
 attribute (#1447), the hCaptcha run (#1448), Google's lite sign-in form (#1451) and GitHub's sign-in after the CSSOM core (#1452)
 directly below, then the re-run of 2026-12-17 (#1405); the first run of 2026-12-16 (#1389) follows them as "before".
@@ -17,6 +17,85 @@ the reason is in the engine, and the side-by-side screenshots and errors show wh
 expected result, not a second product under test. Chromium is used only by this test tool, which runs locally and in the
 nightly workflow; it is in no package and no host of the engine.
 
+## Turnstile's BigInt error located (#1449, 2026-12-21)
+
+Uncaught errors now carry their stack in the console line (Core's `ScriptRunner`, the host's `ConsoleMessage`, the inspector's
+console and the RealSites results). With it, the run of `cloudflare-turnstile` shows where the challenge frame stops:
+
+```
+Uncaught TypeError: Cannot convert a BigInt value to a number
+    at (anonymous) (https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/rch/…/normal?lang=auto:1:83718)
+    at (anonymous) (…/normal?lang=auto:1:49467)
+    at …/normal?lang=auto:1:7499
+```
+
+The top frame is the page's own code, so the throw comes from the script engine, not from a binding. A temporary first-chance
+trace of the .NET stack (not committed) showed `JintAssignmentExpression.EvaluateInternal` → `TypeConverter.ToInt32`: a
+**compound bitwise or shift assignment on BigInts** in Jint itself. Reduced case (no Cloudflare code):
+
+```js
+let x = 6n; x &= 3n;   // spec: 2n; Jint 4.6.2: TypeError: Cannot convert a BigInt value to a number
+```
+
+`&=`, `|=`, `^=`, `<<=` and `>>=` throw on BigInts in Jint 4.6.2 (variables, properties and elements alike); the plain
+operators (`6n & 3n`) work. Checked against the published Jint packages: 4.6.3, 4.6.4, 4.7.1, 4.9.0 and 4.9.3 still throw, 4.10.0,
+4.11.0, 4.12.0, 4.15.0 and 4.18.2 give the spec's results. Our bindings cannot work around it (the operator never reaches them).
+
+**Fix: Jint 4.11.0.** The CEO chose the smallest upgrade with the fix, 4.10.0. 4.10.0 and 4.10.1 have a regression of their own:
+an arrow function made in a setter that is defined inside a `for (const name of …)` loop sees the last iteration's `name`, so
+the `on…` handler properties of WebSocket and XMLHttpRequest called the wrong handler (`onclose` for `open`; nine Core tests
+failed). 4.11.0 fixes both and is the engine's Jint now. 4.11.0 no longer fills `import.meta.url` itself (it leaves
+HTML's "HostGetImportMetaProperties" to the host; the Blazor app's `dotnet.js` stopped on it), so the engine's Jint host gives it. The reduced case is the Core test
+`ScriptExecutionTests.Compound_bitwise_and_shift_assignments_work_on_BigInts`: its BigInts come from a `DataView` and the
+script has no BigInt literal and no "BigInt", so #1447's rewrite (below) leaves it alone and it checks Jint itself (red on
+4.6.2 also with that rewrite in place, green on 4.11.0); no upstream issue
+is needed, as Jint has fixed it. Meanwhile #1447 worked around the same bug on Jint 4.6.2 with `BigIntAssignmentRewriter` (a
+rewrite in scripts that mention BigInt); with Jint 4.11.0 it is no longer needed and can go in a ticket of its own.
+
+The Jint 4.6.2 workarounds on 4.11.0 (checked with their smallest examples): the async resume bug and the self-delegating
+`yield*` of #1258 (`AsyncResumeRewriter`) no longer occur, so that rewrite can go in a ticket of its own; `bind` of a bound
+function (`BoundFunctionBind`) still throws "Bind must be called on a function" and stays.
+
+test262 (Jint, same data, same skip lists: 1234 by feature, 121 Atomics/agent): Jint 4.6.2 44815 of 46342, Jint 4.11.0
+**46244 of 46342** (+1429; `baseline.txt` was still 44859 of 46373 from #1188). 1434 tests pass that failed before; 5 pass on 4.6.2
+and fail on 4.11.0: `built-ins/Array/S15.4_A1.1_T10.js` (non-strict mode hits the runner's memory limit) and the four
+`built-ins/TypedArray/prototype/with/{,BigInt/}{index,value}-coercion-shrinks.js` (an `ArgumentException` inside Jint when the
+array shrinks during the coercion). After merging main with the script limits of #1450, the per-test baseline (#1499) on Jint 4.11.0 is
+**46251 of 46342**: `S15.4_A1.1_T10.js` passes again, the four `TypedArray.prototype.with` tests stay the only ones that
+leave `baseline-passed.txt`, 1440 join it.
+
+### Re-run after Jint 4.11.0 (2026-12-21)
+
+`cloudflare-turnstile` and `cloudflare-challenge` of `tests/bot-checks.txt`, same command and settings as on 2026-12-17
+(`--firefox-mask --settle-seconds 8`, Chromium for comparison), on this branch merged with main (so with the `nonce` IDL
+attribute of #1447, next section). First screens and `results.json` in [bot-checks/2026-12-21-jint/](bot-checks/2026-12-21-jint/).
+
+| Site | ManagedWebEngine | Firefox mask | Chromium |
+|---|---|---|---|
+| Cloudflare Turnstile | [loaded](bot-checks/2026-12-21-jint/cloudflare-turnstile/engine.png), 0 errors; no widget box | [loaded](bot-checks/2026-12-21-jint/cloudflare-turnstile/engine-firefox.png), 0 errors; no widget box | [loaded](bot-checks/2026-12-21-jint/cloudflare-turnstile/chromium.png), "Success!" |
+| Cloudflare challenge | [HTTP 403, "Performing security verification"](bot-checks/2026-12-21-jint/cloudflare-challenge/engine.png), 1 uncaught error, 1 console error | [same](bot-checks/2026-12-21-jint/cloudflare-challenge/engine-firefox.png) | [HTTP 403](bot-checks/2026-12-21-jint/cloudflare-challenge/chromium.png) |
+
+Console of the engine (both identities): Turnstile none (before: the uncaught BigInt `TypeError`). The challenge: the
+`TypeError` without a message of #1447's run, now with its stack (the frames' names change per request), and "The worker
+blob:https://www.scrapingcourse.com/… failed: The script execution was canceled.":
+
+```
+Uncaught TypeError: 
+    at tr (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=…:1:484531)
+    at sob (…/orchestrate/chl_page/v1?ray=…:3:104846)
+    at a5 (…/orchestrate/chl_page/v1?ray=…:1:527933)
+```
+
+What comes next:
+- **Turnstile**: the challenge frame's script now runs to its end without an error (about 2.1 s of script, the longest task
+  3.2–3.8 s), but the widget's box is still not drawn and nothing says "Success!". The next layer has no console message; a
+  diagnostic of the widget frame (its box, `postMessage` between the frame and `api.js`, which APIs the challenge script
+  reads) is the follow-up.
+- **Cloudflare challenge**: "Performing security verification" as in #1447's run; the next causes are the message-less
+  `TypeError`, whose position the stack now gives, and the cancelled `blob:` worker.
+- **Stack of an uncaught promise rejection**: only errors of scripts, listeners, timers, microtasks and observers carry a
+  stack now. "Uncaught (in promise)" (the console's evaluation of a promise that rejects) still has none, and the engine does
+  not yet report a page's unhandled rejections to the console at all; asynchronous challenge code would need both.
 ## Microsoft after `document.createEvent` and the URL parts of links (#1517), 2026-12-21
 
 The open layer (4) of Microsoft's sign-in in #1450's re-run: `document.createEvent` with `Event.prototype.initEvent` (Knockout's

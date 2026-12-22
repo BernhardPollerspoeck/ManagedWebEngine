@@ -342,6 +342,14 @@ internal static class SelectorMapper
         public void PseudoClass(string text)
         {
             var open = text.IndexOf('(', StringComparison.Ordinal);
+            if (open < 0 && text.ToLowerInvariant() is "before" or "after")
+            {
+                // The CSS 2.1 single-colon syntax of ::before and ::after, which Selectors 4 keeps (3.6.1); AngleSharp hands
+                // it in as a pseudo-class (Acid2's nose, #1483).
+                PseudoElement(text);
+                return;
+            }
+
             if (open < 0)
             {
                 var kind = text.ToLowerInvariant() switch

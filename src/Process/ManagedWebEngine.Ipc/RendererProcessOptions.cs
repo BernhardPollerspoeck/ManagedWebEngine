@@ -59,6 +59,13 @@ public sealed record RendererProcessOptions
     public bool GpuInProcess { get; init; }
 
     /// <summary>
+    /// Keeps the media backend (GStreamer, Media Foundation) in each renderer's own process instead of the engine's media
+    /// process (#1486): for debugging, and where a media process is not wanted. A sandboxed renderer has no media backend of its
+    /// own, so its media elements do not play then. Off by default: the renderers play media only through the media process.
+    /// </summary>
+    public bool MediaInProcess { get; init; }
+
+    /// <summary>
     /// How the engine names itself (#1274): the renderer gets it as its engine's identity (<c>--user-agent</c>), and the network
     /// process the connection starts as its transports' fallback.
     /// </summary>

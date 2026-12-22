@@ -117,6 +117,50 @@ public abstract class LayoutEngineContract
     }
 
     [Fact]
+    public void An_object_with_a_nested_context_whose_document_is_not_laid_out_yet_is_a_300_by_150_replaced_box()
+    {
+        // HTML §4.8.6 (#1483): from the moment an object's document has a context it is a replaced element, so that document
+        // gets a viewport to be laid out in; its fallback content is no longer rendered.
+        var (document, body) = CreateDocument();
+        var loading = Append(body, "object", BlockStyle);
+        loading.AppendChild(document.CreateTextNode("fallback"));
+        var services = Services() with { Frames = new ContextWithoutLayout(loading) };
+
+        var fragments = Walk(CreateEngine(services).Layout(document, new LayoutEnvironment(new Size(640, 480), 1)).Root).ToList();
+
+        var box = (BoxFragment)fragments.Single(f => f.Node == loading && f is BoxFragment);
+        Assert.IsType<ReplacedBox>(box.Box);
+        Assert.Equal(new Size(300, 150), box.Size);
+        Assert.Empty(box.Children);
+        Assert.DoesNotContain(fragments, f => f is TextFragment);
+    }
+
+    [Fact]
+    public void An_object_without_a_nested_context_or_image_renders_its_fallback_content()
+    {
+        var (document, body) = CreateDocument();
+        var failed = Append(body, "object", BlockStyle);
+        failed.AppendChild(document.CreateTextNode("fallback"));
+
+        var fragments = Walk(Layout(document, new Size(640, 480)).Root).ToList();
+
+        Assert.DoesNotContain(fragments, f => f.Node == failed && f is BoxFragment { Box: ReplacedBox });
+        Assert.Contains(fragments, f => f is TextFragment);
+    }
+
+    // A nested context that exists but whose document has no layout yet: HasFrame true, TryGetFrame false.
+    private sealed class ContextWithoutLayout(Element element) : IFrameLookup
+    {
+        public bool TryGetFrame(Element candidate, out FrameContent found)
+        {
+            found = null!;
+            return false;
+        }
+
+        public bool HasFrame(Element candidate) => candidate == element;
+    }
+
+    [Fact]
     public void Unknown_display_lays_out_as_block_without_throwing()
     {
         var (document, body) = CreateDocument();

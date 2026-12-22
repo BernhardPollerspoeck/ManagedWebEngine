@@ -1,6 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <ProjectReference Include="..\..\src\Hosts\ManagedWebEngine.Host.Headless\ManagedWebEngine.Host.Headless.csproj" />
+    <!-- The process programs of the out-of-process tests: the headless host keeps them to itself (#1480). -->
+    <ProjectReference Include="..\..\src\Process\ManagedWebEngine.Renderer\ManagedWebEngine.Renderer.csproj" />
+    <ProjectReference Include="..\..\src\Process\ManagedWebEngine.Network\ManagedWebEngine.Network.csproj" />
+    <ProjectReference Include="..\..\src\Process\ManagedWebEngine.GpuProcess\ManagedWebEngine.GpuProcess.csproj" />
+    <ProjectReference Include="..\..\src\Process\ManagedWebEngine.Sandbox.Linux.Launcher\ManagedWebEngine.Sandbox.Linux.Launcher.csproj" />
     <!-- The renderer's Windows sandbox (WindowsSandboxTests, Windows CI only). -->
     <ProjectReference Include="..\..\src\Process\ManagedWebEngine.Sandbox.Windows\ManagedWebEngine.Sandbox.Windows.csproj" />
     <!-- The WebAssembly text format: the modules of the WebAssembly tests (WasmTests) are written as text. -->

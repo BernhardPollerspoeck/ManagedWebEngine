@@ -48,7 +48,9 @@ internal sealed partial class BrowsingContext : IDisposable
     private string? _currentUrl;
 
     // The URL and request of the shown document while a navigation runs: a download keeps them (#1272), so a reload reloads it.
-    private (string? Url, DocumentRequest? Request) _shown;
+    // What the shown document came from, for a navigation that ends as a download and keeps it: its URL and request, or the
+    // host's HTML and the document parsed from it (#1458).
+    private (string? Url, DocumentRequest? Request, (string Html, Url Base)? Html, Document? HtmlDocument) _shown;
     private bool _scriptsReady;
     private ScriptRunner? _scripts;
 
@@ -111,7 +113,12 @@ internal sealed partial class BrowsingContext : IDisposable
         _loader.Blobs = page.BlobUrls;
         // Mail mode (#1457): all remote loads but the top-level document the host navigates to wait for the host's release.
         _loader.Blocks = (url, destination) => !(parent is null && destination == RequestDestination.Document) && page.BlocksRemote(url);
+        // cid: parts (#1458) only for the top-level document of the host's HTML; every other document gets none.
+        _loader.InlineResources = parent is null ? InlineResourceAsync : null;
         _loader.Auth = page.HttpAuth;
+        // #1481: a nested context's initial about:blank document (an iframe without src, or with about:blank) never navigates,
+        // so what a script loads into it goes through the proxy of the document around it from the start.
+        _loader.Proxy = parent is null ? page.Proxy : parent._loader.Proxy;
         if (parent is null && page.ServiceWorkers is not null)
         {
             _loader.Intercept = InterceptAsync;
@@ -495,6 +502,10 @@ internal sealed partial class BrowsingContext : IDisposable
         {
             created.InstallServiceWorkerContainer(serviceWorkers, client);
         }
+        else if (IsTop && _loader.Proxy is not null && _page.ServiceWorkers is not null && ServiceWorkers.IsSecure(document.Url))
+        {
+            created.InstallCacheStorage(_page.Services.CacheStore, document.Url);
+        }
 
         if (IsTop)
         {
@@ -579,6 +590,19 @@ internal sealed partial class BrowsingContext : IDisposable
 
     /// <summary>The method and body of the current document's navigation (null for GET); a reload sends them again.</summary>
     public DocumentRequest? CurrentRequest { get; private set; }
+
+    /// <summary>The host's HTML the top-level context shows or loads (<see cref="LoadHtml"/>, #1458); null for a URL's document.</summary>
+    public (string Html, Url Base)? CurrentHtml { get; private set; }
+
+    // The document parsed from the host's HTML (#1458) until the next navigation starts: only its loads may ask the host for cid: parts.
+    private Document? _htmlDocument;
+
+    /// <summary>
+    /// A cid: part for the top-level context's loader (#1458): asked from the host only while the context loads or shows the
+    /// host's HTML, so a page navigated to afterwards (or the one before) gets none.
+    /// </summary>
+    private Task<LoadedResource?> InlineResourceAsync(Url url, CancellationToken cancellationToken) =>
+        _htmlDocument is not null ? _page.RequestInlineResourceAsync(url, cancellationToken) : Task.FromResult<LoadedResource?>(null);
 
     private (string Url, UrlThreat Threat, Document Document)? _urlWarning;
 
@@ -674,7 +698,7 @@ internal sealed partial class BrowsingContext : IDisposable
     public void Navigate(NavigationId navigation, string url, bool revalidate, DocumentRequest? request = null, bool skipUrlCheck = false)
     {
         Stop();
-        _shown = (_currentUrl, CurrentRequest);
+        _shown = (_currentUrl, CurrentRequest, CurrentHtml, _htmlDocument);
         CurrentRequest = request;
         _loader.Revalidate = revalidate;
         // Every request of this navigation (document, style sheets, images) goes through the page's proxy of now.
@@ -684,7 +708,30 @@ internal sealed partial class BrowsingContext : IDisposable
         _loading = loading;
         _navigation = navigation;
         _currentUrl = url;
+        CurrentHtml = null;
+        _htmlDocument = null;
         _ = NavigateAsync(navigation, url, null, loading.Token, request, skipUrlCheck);
+    }
+
+    /// <summary>
+    /// Shows the host's <paramref name="html"/> in the top-level context (#1458): the document about:blank with an opaque origin,
+    /// its relative URLs resolved against <paramref name="baseUrl"/>, through the srcdoc path of the iframes.
+    /// </summary>
+    public void LoadHtml(NavigationId navigation, string html, Url baseUrl)
+    {
+        Stop();
+        _shown = (_currentUrl, CurrentRequest, CurrentHtml, _htmlDocument);
+        CurrentRequest = null;
+        _loader.Revalidate = false;
+        _loader.Proxy = _page.Proxy;
+        _loader.EmbedderTopLevelSite = _page.EmbedderTopLevelSite;
+        var loading = new CancellationTokenSource();
+        _loading = loading;
+        _navigation = navigation;
+        _currentUrl = "about:blank";
+        CurrentHtml = (html, baseUrl);
+        _htmlDocument = null;
+        _ = NavigateAsync(navigation, "about:blank", (html, baseUrl), loading.Token);
     }
 
     /// <summary>
@@ -757,17 +804,21 @@ internal sealed partial class BrowsingContext : IDisposable
             RemoteFrame = null;
         }
 
-        if (iframe.GetAttribute("srcdoc") is { } srcdoc)
+        // An object's nested document (#1483) comes from its data attribute; it has no srcdoc.
+        var isObject = iframe.LocalName == HtmlNames.Object;
+        if (!isObject && iframe.GetAttribute("srcdoc") is { } srcdoc)
         {
             Stop();
             var loading = new CancellationTokenSource();
             _loading = loading;
             _currentUrl = "about:srcdoc";
+            // The srcdoc document's own requests (images, style sheets, scripts, fetch) go through the page's proxy too (#1481).
+            _loader.Proxy = _page.Proxy;
             _ = NavigateAsync(default, "about:srcdoc", (srcdoc, parentBase), loading.Token);
             return;
         }
 
-        var src = iframe.GetAttribute("src")?.Trim();
+        var src = iframe.GetAttribute(isObject ? "data" : "src")?.Trim();
         var url = !string.IsNullOrEmpty(src) && Url.TryParse(src, parentBase, out var resolved) ? resolved!.Href : "about:blank";
         if (Parent?.Document is { } parentDocument && url != "about:blank" && Url.TryParse(url, null, out var frameUrl))
         {
@@ -1049,12 +1100,25 @@ internal sealed partial class BrowsingContext : IDisposable
 
             if (srcdoc is { } inline)
             {
-                // The document of an iframe's srcdoc: about:srcdoc, with the base URL of the iframe's document.
-                Url.TryParse("about:srcdoc", null, out var srcdocUrl);
+                // The document of an iframe's srcdoc: about:srcdoc, with the base URL of the iframe's document. At the top level
+                // the host's HTML (LoadHtml, #1458): about:blank with an opaque origin (as Chrome's for such content) and the
+                // host's base URL; the host's history entry commits as about:blank.
+                Url.TryParse(IsTop ? "about:blank" : "about:srcdoc", null, out var srcdocUrl);
                 var bytes = Encoding.UTF8.GetBytes(inline.Html);
                 var (inlineParsed, inlineTime) = await Task.Run(() => TimedParse(bytes,
                     new HtmlParseOptions(srcdocUrl!) { TransportEncoding = "utf-8", ScriptingEnabled = ScriptingEnabledFor([]) }), cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
+                if (IsTop)
+                {
+                    inlineParsed.Document.Origin = Origin.CreateOpaque();
+                    Publish(new NavigationCommitted(_page.Id, navigation, srcdocUrl!.Href, 200));
+                    _page.TopDocumentCommitted(srcdocUrl);
+                    _page.ResetBlockedContent();
+                    // An opaque document has no service worker; the one before stops being a client.
+                    DropServiceWorkerClient();
+                    _htmlDocument = inlineParsed.Document;
+                }
+
                 _page.AddParseTime(inlineTime);
                 _responseReferrerPolicy = null;
                 _responseCsp = [];
@@ -1083,7 +1147,8 @@ internal sealed partial class BrowsingContext : IDisposable
             LoadedResource resource;
             // A navigation in the scope of a service worker registration is handled by its active worker (#1199). The old
             // document stays a client until the new one replaces it, so a waiting worker keeps waiting through a reload.
-            var controller = IsTop && request is null ? _page.ServiceWorkers?.ControllerForNavigation(url!) : null;
+            // A page with a proxy uses no service workers (#1481): they are shared by the engine's pages and load directly.
+            var controller = IsTop && request is null && _loader.Proxy is null ? _page.ServiceWorkers?.ControllerForNavigation(url!) : null;
             try
             {
                 // Every redirect target is checked too, before it is requested (skipUrlCheck covers only the first URL).
@@ -1116,7 +1181,7 @@ internal sealed partial class BrowsingContext : IDisposable
             if (DownloadFileName.IsAttachment(resource.Headers.Get("Content-Disposition")) || IsDownloadType(resource.MimeType))
             {
                 StartDownload(resource, null);
-                (_currentUrl, CurrentRequest) = _shown;
+                (_currentUrl, CurrentRequest, CurrentHtml, _htmlDocument) = _shown;
                 LoadsDone |= !IsTop;
                 Parent?.CheckFramesLoaded();
                 if (IsTop)
@@ -1206,6 +1271,12 @@ internal sealed partial class BrowsingContext : IDisposable
         }
         catch (Exception exception)
         {
+            if (exception is OutOfMemoryException outOfMemory)
+            {
+                // The renderer ends here (#1466): a navigation out of memory is no failed navigation it could go on from.
+                _page.Services.OutOfMemory?.Invoke(outOfMemory);
+            }
+
             // A nested context that broke counts as loaded, so the top-level Complete does not wait for it forever.
             LoadsDone = !IsTop;
             Parent?.CheckFramesLoaded();
@@ -1542,7 +1613,9 @@ internal sealed partial class BrowsingContext : IDisposable
         _imageSelectionEnvironment = (Viewport, _page.DeviceScale);
         var imageUrls = CollectImageUrls(document, baseUrl);
         var images = Task.WhenAll(imageUrls.Select(image => LoadImageAsync(document, image.Key, image.Value, cancellationToken))
-            .Concat(sheets.SelectMany(sheet => FontFaces(sheet.Rules)).Select(rule => LoadFontAsync(document, rule, cancellationToken))));
+            .Concat(sheets.SelectMany(sheet => FontFaces(sheet.Rules)).Select(rule => LoadFontAsync(document, rule, cancellationToken)))
+            .Concat(Elements(document).Where(element => element.LocalName == HtmlNames.Object).ToList()
+                .Select(element => LoadObjectAsync(document, element, baseUrl, cancellationToken))));
         document.ImageSourceChanged = img => _ = LoadChangedImageAsync(document, img, baseUrl, cancellationToken, fireEvents: true);
         _reselectImage = img => _ = LoadChangedImageAsync(document, img, baseUrl, cancellationToken, fireEvents: false);
 
@@ -1880,12 +1953,18 @@ internal sealed partial class BrowsingContext : IDisposable
                 continue;
             }
 
-            var child = new BrowsingContext(_page, this, element);
-            _children.Add(child);
-            _page.Register(element, child);
-            child.ShowInitialDocument(baseUrl);
-            child.NavigateToContainer(baseUrl, initialInsertion: true);
+            AddChild(element, baseUrl);
         }
+    }
+
+    /// <summary>A nested context for an iframe or an object showing a document, navigated to its container's URL.</summary>
+    private void AddChild(Element element, Url baseUrl)
+    {
+        var child = new BrowsingContext(_page, this, element);
+        _children.Add(child);
+        _page.Register(element, child);
+        child.ShowInitialDocument(baseUrl);
+        child.NavigateToContainer(baseUrl, initialInsertion: true);
     }
 
     /// <summary>
@@ -2990,34 +3069,102 @@ internal sealed partial class BrowsingContext : IDisposable
                 return;
             }
 
-            if (ImageCache.IsSvg(resource.Body, resource.MimeType))
+            if (await AddImageAsync(document, url, resource, cancellationToken))
             {
-                // Parsed now, rasterised at the size it is drawn at (RenderingPipeline); broken without an SVG decoder.
-                var vectors = _page.Services.VectorImages;
-                var vector = vectors is null ? null
-                    : await Task.Run(() => vectors.Decode(resource.Body, resource.MimeType), cancellationToken);
-                if (vector is null || cancellationToken.IsCancellationRequested || Document != document)
-                {
-                    return;
-                }
-
-                _page.Images.Add(url, vector);
                 document.MarkLayoutDirty();
-                return;
             }
-
-            var bitmap = await Task.Run(() => _page.Services.Images.Decode(resource.Body, resource.MimeType), cancellationToken);
-            if (bitmap is null || cancellationToken.IsCancellationRequested || Document != document)
-            {
-                return;
-            }
-
-            _page.Images.Add(url, bitmap);
-            document.MarkLayoutDirty();
         }
         catch (NetException)
         {
             // A broken image stays broken; the load still counts as done.
+        }
+    }
+
+    /// <summary>
+    /// Decodes a loaded image into the page's image cache under <paramref name="url"/>: false when it does not decode or the
+    /// load was cancelled or the document replaced meanwhile.
+    /// </summary>
+    private async Task<bool> AddImageAsync(Document document, Url url, LoadedResource resource, CancellationToken cancellationToken)
+    {
+        if (ImageCache.IsSvg(resource.Body, resource.MimeType))
+        {
+            // Parsed now, rasterised at the size it is drawn at (RenderingPipeline); broken without an SVG decoder.
+            var vectors = _page.Services.VectorImages;
+            var vector = vectors is null ? null
+                : await Task.Run(() => vectors.Decode(resource.Body, resource.MimeType), cancellationToken);
+            if (vector is null || cancellationToken.IsCancellationRequested || Document != document)
+            {
+                return false;
+            }
+
+            _page.Images.Add(url, vector);
+            return true;
+        }
+
+        var bitmap = await Task.Run(() => _page.Services.Images.Decode(resource.Body, resource.MimeType), cancellationToken);
+        if (bitmap is null || cancellationToken.IsCancellationRequested || Document != document)
+        {
+            return false;
+        }
+
+        _page.Images.Add(url, bitmap, resource.Body, resource.MimeType);
+        return true;
+    }
+
+    /// <summary>
+    /// Loads the resource of an <c>&lt;object data&gt;</c> (HTML §4.8.6, #1483). Its type is the response's Content-Type, else
+    /// the type attribute: an image is shown as the object's image (layout finds it under the element, as an img's), an HTML,
+    /// XML or text document in a nested context (as an iframe's, navigated to the same URL). Everything else, a failed load,
+    /// an error status or an undecodable image leaves the object showing its fallback content, its children. Every object
+    /// of the document loads, also one inside another object's fallback that is not shown.
+    /// </summary>
+    private async Task LoadObjectAsync(Document document, Element element, Url baseUrl, CancellationToken cancellationToken)
+    {
+        if (element.GetAttribute("data")?.Trim() is not { Length: > 0 } data || !Url.TryParse(data, baseUrl, out var url))
+        {
+            return;
+        }
+
+        var csp = CspOf(document);
+        var requested = csp.Upgrade(url!);
+        if (Refused(csp.CheckFetch(CspFetch.Object, requested, document.Origin), document))
+        {
+            return;
+        }
+
+        try
+        {
+            var resource = await _loader.LoadAsync(requested, RequestDestination.Other, SubresourceCookies(document), cancellationToken,
+                policy: PolicyFor(document, element), initiator: document.Url.Href);
+            if (resource.Status is < 200 or >= 300 || RefusedAfterRedirect(CspFetch.Object, requested, resource, document)
+                || cancellationToken.IsCancellationRequested || Document != document)
+            {
+                return;
+            }
+
+            var type = (resource.MimeType ?? element.GetAttribute("type")?.Split(';')[0].Trim() ?? string.Empty).ToLowerInvariant();
+            if (type.StartsWith("image/", StringComparison.Ordinal))
+            {
+                if (!await AddImageAsync(document, url!, resource, cancellationToken))
+                {
+                    return;
+                }
+
+                _page.Images.SetSource(element, new ImageSource(url!, 1));
+                document.MarkLayoutDirty();
+                return;
+            }
+
+            if (type is "text/html" or "application/xhtml+xml" or "text/xml" or "application/xml" or "text/plain"
+                && Depth < MaxDepth && !_children.Any(child => child.Container == element))
+            {
+                AddChild(element, baseUrl);
+                document.MarkLayoutDirty();
+            }
+        }
+        catch (NetException)
+        {
+            // A failed load: the object shows its fallback content.
         }
     }
 
@@ -3570,7 +3717,8 @@ internal sealed partial class BrowsingContext : IDisposable
     {
         var previous = _serviceWorkerClient;
         _serviceWorkerClient = null;
-        if (IsTop && _page.ServiceWorkers is { } workers && ServiceWorkers.IsSecure(url))
+        // A document loaded through a proxy is no client (#1481): no navigator.serviceWorker, no controller, no interception.
+        if (IsTop && _loader.Proxy is null && _page.ServiceWorkers is { } workers && ServiceWorkers.IsSecure(url))
         {
             var client = new ServiceWorkerClient(SynchronizationContext.Current!, url, controller)
             {

@@ -302,6 +302,24 @@ public sealed class FloatLayoutTests
     }
 
     [Fact]
+    public void Intrinsic_sizes_put_a_float_beside_a_formatting_context_root_but_not_beside_a_block_that_flows_around_it()
+    {
+        // Acid2's eyes (#1483): a shrink-to-fit box with a float and a plain block after it is as wide as the wider of the two.
+        var page = new LayoutHarness();
+        var plain = page.Add(page.Body, "div", BlockStyle with { Float = Float.Left });
+        page.Add(plain, "div", FloatStyle(Float.Left, 120, 20));
+        page.Add(plain, "div", BlockStyle with { Width = Px(100), Height = Px(20) });
+        var root = page.Add(page.Body, "div", BlockStyle with { Float = Float.Left, Clear = Clear.Both });
+        page.Add(root, "div", FloatStyle(Float.Left, 120, 20));
+        page.Add(root, "div", BlockStyle with { Width = Px(100), Height = Px(20), OverflowX = Overflow.Hidden, OverflowY = Overflow.Hidden });
+
+        var tree = page.Layout();
+
+        Assert.Equal(120, tree.BoxOf(plain).Width);
+        Assert.Equal(220, tree.BoxOf(root).Width);
+    }
+
+    [Fact]
     public void Hit_testing_and_the_scrollable_size_include_floats()
     {
         var page = new LayoutHarness();

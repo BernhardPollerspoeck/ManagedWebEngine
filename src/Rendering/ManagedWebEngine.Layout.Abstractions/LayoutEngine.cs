@@ -100,6 +100,12 @@ public interface IFrameLookup
 {
     /// <summary>The laid-out document of the iframe <paramref name="element"/>; false while it has none (loading, no context).</summary>
     bool TryGetFrame(Element element, out FrameContent content);
+
+    /// <summary>
+    /// Whether <paramref name="element"/> has a nested context, laid out or not yet: an object showing a document is a
+    /// replaced element from then on, so its document gets a viewport to be laid out in (#1483).
+    /// </summary>
+    bool HasFrame(Element element) => TryGetFrame(element, out _);
 }
 
 /// <summary>

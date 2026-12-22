@@ -330,6 +330,9 @@ public sealed class WebViewClipboardEventArgs(string text, string html = "") : E
     public string Html { get; } = html;
 }
 
+/// <summary>The part a cid: URL names (#1458): its MIME type (e.g. "image/png"; null lets the engine sniff it) and its bytes.</summary>
+public sealed record WebViewInlineResource(string? MimeType, byte[] Data);
+
 /// <summary>What is on the window's clipboard (#1423): text, HTML (the fragment only, without CF_HTML's header) and files.</summary>
 public sealed record WebViewClipboardContent(string Text, string Html, IReadOnlyList<ClipboardFile> Files);
 

@@ -642,6 +642,18 @@ public sealed class WebViewCoreTests
     }
 
     [Fact]
+    public async Task A_page_ended_by_its_memory_limit_names_that_on_the_crash_page()
+    {
+        await using var harness = CoreHarness.Start(startUrl: null);
+        var core = harness.Core;
+        harness.Deliver(new PageCrashed(Page, PageCrashReason.OutOfMemory, "The renderer process ran out of memory and ended."));
+
+        Assert.Equal((true, PageCrashReason.OutOfMemory), (core.IsCrashed, core.CrashReason));
+        Assert.Equal("This page ran out of memory", core.CrashHeading);
+        Assert.StartsWith("The renderer process ran out of memory and ended.", core.CrashDetails, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Reload_of_a_crashed_page_without_url_restarts_it_without_loading()
     {
         await using var harness = CoreHarness.Start(startUrl: null);
