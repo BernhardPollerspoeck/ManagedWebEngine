@@ -37,7 +37,7 @@ internal sealed partial class Compiler
             var usingDeclaration = IsUsing(loop.Left) ? (VariableDeclaration)loop.Left : null;
             var assign = loop.Left switch
             {
-                VariableDeclaration { Declarations: [var declarator] } declaration when usingDeclaration is not null => E.Empty(),
+                _ when usingDeclaration is not null => E.Empty(),
                 VariableDeclaration { Declarations: [var declarator] } declaration =>
                     Bind(declarator.Id, value, declaration.Kind == VariableKind.Var ? BindingMode.Var : BindingMode.Initialize),
                 JsExpression target => Bind(target, value, BindingMode.Assign),
@@ -45,11 +45,7 @@ internal sealed partial class Compiler
             };
             _fn.Jumps.Add(entry);
             // A using declaration in the head: each iteration's value is disposed at the end of that iteration.
-            var body = usingDeclaration is null
-                ? Statement(loop.Body)
-                : DisposalScope(usingDeclaration.Kind == VariableKind.AwaitUsing, () => E.Block(typeof(void),
-                    WriteName(((Identifier)usingDeclaration.Declarations[0].Id).Name, UsingValue(value, usingDeclaration.Kind), initialize: true),
-                    Statement(loop.Body)));
+            var body = usingDeclaration is null ? Statement(loop.Body) : UsingIteration(usingDeclaration, value, loop.Body);
             _fn.Jumps.Remove(entry);
             var top = E.Label("top");
             var iteration = E.Block(typeof(void),

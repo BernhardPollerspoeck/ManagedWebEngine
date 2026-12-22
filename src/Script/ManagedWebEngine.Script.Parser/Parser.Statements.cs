@@ -278,14 +278,7 @@ internal sealed partial class Parser
                 var decorators = ParseDecorators();
                 if (type == TokenType.Export && inModule && topLevel)
                 {
-                    pendingDecorators = decorators;
-                    var exported = ParseExport(s);
-                    if (pendingDecorators is not null)
-                    {
-                        throw Raise(s.Offset, "Decorators are not valid here");
-                    }
-
-                    return exported;
+                    return ParseExport(s, decorators);
                 }
 
                 if (type != TokenType.Class)
@@ -1274,9 +1267,15 @@ internal sealed partial class Parser
 
     // ----- Modules -----
 
-    private Statement ParseExport(SourcePosition s)
+    /// <summary><paramref name="decorators"/>: those before <c>export</c>, valid only when <c>class</c> or <c>default class</c> follows.</summary>
+    private Statement ParseExport(SourcePosition s, IReadOnlyList<Expression>? decorators = null)
     {
         Next();
+        if (decorators is not null && type is not (TokenType.Class or TokenType.Default))
+        {
+            throw Raise(s.Offset, "Decorators are not valid here");
+        }
+
         if (Eat(TokenType.Star))
         {
             Expression? exported = null;
@@ -1301,6 +1300,11 @@ internal sealed partial class Parser
         if (Eat(TokenType.Default))
         {
             CheckExportName("default", lastTokStart);
+            if (decorators is not null && type != TokenType.Class)
+            {
+                throw Raise(s.Offset, "Decorators are not valid here");
+            }
+
             Node declaration;
             var isAsync = false;
             if (type == TokenType.Function || (isAsync = IsAsyncFunction()))
@@ -1314,9 +1318,10 @@ internal sealed partial class Parser
 
                 declaration = ParseFunction(fs, FuncStatement | FuncNullableId, false, isAsync);
             }
-            else if (type == TokenType.Class || type == TokenType.At && pendingDecorators is null)
+            else if (type == TokenType.Class || type == TokenType.At && decorators is null)
             {
                 var cs = startLoc;
+                pendingDecorators = decorators;
                 if (type == TokenType.At)
                 {
                     pendingDecorators = ParseDecorators();
@@ -1338,8 +1343,10 @@ internal sealed partial class Parser
         }
 
         if (type is TokenType.Var or TokenType.Const or TokenType.Class or TokenType.Function || IsLet() || IsAsyncFunction() ||
-            type == TokenType.At && pendingDecorators is null)
+            type == TokenType.At && decorators is null)
         {
+            // Decorators before export: type is class here (checked above), so the class takes them at once.
+            pendingDecorators = decorators;
             var declaration = ParseStatement(null);
             if (declaration is VariableDeclaration variables)
             {

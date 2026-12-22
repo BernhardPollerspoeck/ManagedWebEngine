@@ -321,5 +321,18 @@ public class ParserTests
         ScriptError("class C { @x static {} }");
         ScriptError("@x let y = 1;");
         ScriptError("class C { accessor m() {} }");
+
+        // Decorators before export belong to the class right after it, never to a class further on.
+        foreach (var source in new[]
+        {
+            "@dec export const x = class {};", "@dec export function f() { return class {}; }", "@a export const x = @b class {};",
+            "@dec export default function () { return class {}; }", "@dec export default (class {});", "@dec export { x }; var x;",
+            "@a export @b class D {}",
+        })
+        {
+            Assert.False(JavaScriptParser.ParseModule(source).Success, $"expected a SyntaxError for: {source}");
+        }
+
+        Assert.Single(((ClassDeclaration)((ExportDefaultDeclaration)Module("@x export default class {}").Body[0]).Declaration).Decorators);
     }
 }

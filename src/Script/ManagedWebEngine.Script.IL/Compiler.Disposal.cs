@@ -47,6 +47,15 @@ internal sealed partial class Compiler
         E.Call(Rt(nameof(Runtime.AddDisposable)), _disposables!, value, E.Constant(kind == VariableKind.AwaitUsing));
 
     /// <summary>
+    /// One iteration of a for-of or for await whose head declares a using binding: the value is added to the iteration's
+    /// resources and bound, the body runs, and the value is disposed at the end of the iteration.
+    /// </summary>
+    private E UsingIteration(VariableDeclaration declaration, E value, Statement body) =>
+        DisposalScope(declaration.Kind == VariableKind.AwaitUsing, () => E.Block(typeof(void),
+            WriteName(((Identifier)declaration.Declarations[0].Id).Name, UsingValue(value, declaration.Kind), initialize: true),
+            Statement(body)));
+
+    /// <summary>
     /// The code <paramref name="compileBody"/> compiles, in a disposal scope (as <see cref="Try"/> does a finally block).
     /// With <paramref name="async"/> (an <c>await using</c> in it) each disposal's result is awaited.
     /// </summary>
