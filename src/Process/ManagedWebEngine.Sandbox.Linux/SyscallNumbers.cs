@@ -18,7 +18,7 @@ internal static class SyscallNumbers
         ["socketpair"] = 53, ["setsockopt"] = 54, ["getsockopt"] = 55, ["clone"] = 56, ["fork"] = 57, ["vfork"] = 58,
         ["execve"] = 59, ["exit"] = 60, ["wait4"] = 61, ["kill"] = 62, ["uname"] = 63, ["fcntl"] = 72, ["flock"] = 73,
         ["fsync"] = 74, ["fdatasync"] = 75, ["ftruncate"] = 77, ["getcwd"] = 79, ["chdir"] = 80, ["fchdir"] = 81,
-        ["unlink"] = 87, ["readlink"] = 89, ["fchmod"] = 91, ["umask"] = 95, ["gettimeofday"] = 96, ["getrlimit"] = 97,
+        ["rename"] = 82, ["mkdir"] = 83, ["rmdir"] = 84, ["unlink"] = 87, ["readlink"] = 89, ["fchmod"] = 91, ["umask"] = 95, ["gettimeofday"] = 96, ["getrlimit"] = 97,
         ["getrusage"] = 98, ["sysinfo"] = 99, ["times"] = 100, ["ptrace"] = 101, ["getuid"] = 102, ["getgid"] = 104,
         ["geteuid"] = 107, ["getegid"] = 108, ["getppid"] = 110, ["getpgrp"] = 111, ["getgroups"] = 115, ["getresuid"] = 118,
         ["getresgid"] = 120, ["getpgid"] = 121, ["getsid"] = 124, ["rt_sigtimedwait"] = 128, ["sigaltstack"] = 131,

@@ -2,20 +2,21 @@ using System.Globalization;
 using ManagedWebEngine.RealSites;
 
 // The real-site check: every site of the list in ManagedWebEngine and in Playwright's Chromium, side by side.
-// Usage: <site-list> <results-folder> [--site-seconds 30] [--settle-seconds 2] [--firefox-mask] [--cache <folder>]
+// Usage: <site-list> <results-folder> [--site-seconds 30] [--settle-seconds 2] [--firefox-mask] [--cache <folder>] [--out-of-process]
 //        <acceptance-list> <results-folder> --acceptance [--site-seconds 30] [--settle-seconds 2]
 //                           the acceptance check (#1490): tests/acceptance-sites.txt, the steps of every site in both browsers,
 //                           report.md with a verdict per site; exit code 1 when a site fails
 //        [--firefox-mask]   each site once more in the engine with the Firefox mask for its site (tests/bot-checks.txt, #1389)
 //        [--cache <folder>] the engine's HTTP cache on disk in that folder, kept across sites and runs, as in the demo window
 //                           (#1431); the summary counts the requests that went to the network and those served from the cache
-//        --engine-worker <url> <viewport-png> <full-page-png> <timeout-s> <settle-s> <mask-site or -> <cache-folder or ->
+//        [--out-of-process] the engine in its renderer and network processes, the renderer sandboxed (#1463)
+//        --engine-worker <url> <viewport-png> <full-page-png> <timeout-s> <settle-s> <mask-site or -> <cache-folder or -> <in-process|out-of-process>
 //                           (the child process of one site)
-if (args is ["--engine-worker", var url, var viewportPng, var fullPagePng, var timeoutSeconds, var settleSeconds, var maskSite, var cacheFolder])
+if (args is ["--engine-worker", var url, var viewportPng, var fullPagePng, var timeoutSeconds, var settleSeconds, var maskSite, var cacheFolder, var mode])
 {
     return await EngineRunner.RunWorkerAsync(url, viewportPng, fullPagePng,
         TimeSpan.FromSeconds(double.Parse(timeoutSeconds, CultureInfo.InvariantCulture)),
-        TimeSpan.FromSeconds(double.Parse(settleSeconds, CultureInfo.InvariantCulture)), maskSite, cacheFolder);
+        TimeSpan.FromSeconds(double.Parse(settleSeconds, CultureInfo.InvariantCulture)), maskSite, cacheFolder, mode == "out-of-process");
 }
 
 // The acceptance check's child process of one site (#1490): <url> <site-folder> <timeout-s> <settle-s> [<step kind> <value>]...
@@ -46,6 +47,9 @@ for (var i = 0; i < args.Length; i++)
         case "--firefox-mask":
             options = options with { FirefoxMask = true };
             break;
+        case "--out-of-process":
+            options = options with { OutOfProcess = true };
+            break;
         case "--cache" when i + 1 < args.Length:
             options = options with { CacheFolder = Path.GetFullPath(args[++i]) };
             break;
@@ -57,7 +61,7 @@ for (var i = 0; i < args.Length; i++)
 
 if (positional.Count != 2)
 {
-    Console.Error.WriteLine("Usage: <site-list> <results-folder> [--site-seconds 30] [--settle-seconds 2] [--firefox-mask] [--cache <folder>]");
+    Console.Error.WriteLine("Usage: <site-list> <results-folder> [--site-seconds 30] [--settle-seconds 2] [--firefox-mask] [--cache <folder>] [--out-of-process]");
     Console.Error.WriteLine("       <acceptance-list> <results-folder> --acceptance [--site-seconds 30] [--settle-seconds 2]");
     return 2;
 }

@@ -2,16 +2,21 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using ManagedWebEngine.Conformance.Gate;
 using ManagedWebEngine.Conformance.Wpt;
 
 // Runs every vendored WPT reftest (with or without scripts) through the headless host and writes the results; never
 // fails on a failing test.
 // Usage: ManagedWebEngine.Conformance.Wpt [--budget <seconds>] <wpt folder> <results folder> <baseline file> [directory prefix...]
 //    or: ManagedWebEngine.Conformance.Wpt [--budget <seconds>] --testharness <wpt folder> <results folder> <baseline file> [directory prefix...]
-//    or: ManagedWebEngine.Conformance.Wpt --acid2 <acid2 folder> <results folder> <screenshots folder>
+//    or: ManagedWebEngine.Conformance.Wpt --acid2 <acid2 folder> <results folder> <screenshots folder> [baseline file]
 // Directory prefixes (e.g. css/css-masking/) run only the tests below them; the baseline file "-" compares with none.
 // --budget: once the step has run that many seconds it starts no further page (WptBudget, #1433).
+// Anywhere in the arguments (#1499): --gate compares each test (testharness: each subtest) with the baseline's list of passed
+// tests (<baseline>-passed.txt) and exits with 3 on a regression; --update-baseline writes that list and the count line;
+// --only <file> runs only the listed tests (pages). Acid2 takes --gate and --update-baseline with its baseline file.
 const int Width = 800, Height = 600;
+(var gateOptions, args) = GateOptions.Take(args);
 (var budget, args) = WptBudget.Take(args);
 if (args is ["--worker", var workerFolder])
 {
@@ -25,19 +30,21 @@ if (args is ["--testharness-worker"])
 
 if (args is ["--testharness", var harnessFolder, var harnessResults, var harnessBaseline, .. var directories])
 {
-    return await Testharness.RunAsync(harnessFolder, harnessResults, harnessBaseline, directories, Width, Height, TimeSpan.FromSeconds(10), budget);
+    return await Testharness.RunAsync(harnessFolder, harnessResults, harnessBaseline, directories, Width, Height, TimeSpan.FromSeconds(10), budget,
+        gateOptions);
 }
 
-if (args is ["--acid2", var acid2Folder, var acid2Results, var acid2Screenshots])
+if (args is ["--acid2", var acid2Folder, var acid2Results, var acid2Screenshots, .. var acid2Baseline] && acid2Baseline.Length <= 1)
 {
-    return await Acid2.RunAsync(acid2Folder, acid2Results, acid2Screenshots, Width, Height, TimeSpan.FromSeconds(30));
+    return await Acid2.RunAsync(acid2Folder, acid2Results, acid2Screenshots, Width, Height, TimeSpan.FromSeconds(30),
+        acid2Baseline.Length == 1 ? acid2Baseline[0] : "-", gateOptions);
 }
 
 if (args.Length < 3)
 {
     Console.Error.WriteLine("Usage: ManagedWebEngine.Conformance.Wpt <wpt folder> <results folder> <baseline file> [directory prefix...]");
     Console.Error.WriteLine("   or: ManagedWebEngine.Conformance.Wpt --testharness <wpt folder> <results folder> <baseline file> [directory prefix...]");
-    Console.Error.WriteLine("   or: ManagedWebEngine.Conformance.Wpt --acid2 <acid2 folder> <results folder> <screenshots folder>");
+    Console.Error.WriteLine("   or: ManagedWebEngine.Conformance.Wpt --acid2 <acid2 folder> <results folder> <screenshots folder> [baseline file]");
     return 2;
 }
 
@@ -72,6 +79,7 @@ var tests = testDirectories
     .Select(path => Path.GetRelativePath(wptFolder, path).Replace('\\', '/'))
     .Where(relative => !WptFiles.IsSupportFile(relative) && !WptFiles.IsLeftOut(relative))
     .Where(relative => prefixes.Length == 0 || prefixes.Any(prefix => relative.StartsWith(prefix, StringComparison.Ordinal)))
+    .Where(gateOptions.Runs)
     .Where(relative => Load(server.BaseUrl + relative) is { IsReftest: true })
     .Order(StringComparer.Ordinal)
     .ToList();
@@ -135,11 +143,13 @@ Directory.Delete(renderFolder, recursive: true);
 var reached = tests.Where(outcomes.ContainsKey).ToList();
 
 var results = new StringBuilder("test\tresult\tnote\n");
+var resultPerTest = new Dictionary<string, string>(StringComparer.Ordinal);
 var perDirectory = new SortedDictionary<string, (int Passed, int Failed)>(StringComparer.Ordinal);
 int passed = 0, timedOut = 0;
 foreach (var test in reached)
 {
     var (result, note) = outcomes[test];
+    resultPerTest[test] = result;
     results.Append(test).Append('\t').Append(result).Append('\t').Append(note.ReplaceLineEndings(" ").Replace('\t', ' ')).Append('\n');
     var directory = WptFiles.Area(test);
     var counts = perDirectory.GetValueOrDefault(directory);
@@ -161,6 +171,7 @@ var baseline = File.Exists(baselineFile) && int.TryParse(File.ReadAllText(baseli
 var change = baseline switch
 {
     _ when !notReached.IsEmpty => WptBudget.NotComparedNote(notReached.Count),
+    _ when gateOptions.Only is not null => "not compared with a baseline (only the tests of the --only list ran)",
     null when baselineFile == "-" => "not compared with a baseline (only some directories ran)",
     null => "no baseline",
     var value when passed == value => $"no change against the baseline ({value} passed)",
@@ -191,11 +202,15 @@ var section = new StringBuilder()
     .Append("Failing conformance tests do not fail the run. Per test: `wpt/results.tsv`, per directory: `wpt/per-dir.md`.\n")
     .Append(budget is { } given ? WptBudget.NotReachedSection(notReached.ToList(), given) : string.Empty);
 
+var (gateSection, exitCode) = BaselineGate.Finish(gateOptions, baselineFile, resultsFolder, resultPerTest,
+    test => prefixes.Length == 0 || prefixes.Any(prefix => test.StartsWith(prefix, StringComparison.Ordinal)),
+    complete: prefixes.Length == 0 && gateOptions.Only is null && notReached.IsEmpty, passed, run);
+section.Append(gateSection.Length == 0 ? string.Empty : "\n" + gateSection);
 File.WriteAllText(Path.Combine(resultsFolder, "results.tsv"), results.ToString());
 File.WriteAllText(Path.Combine(resultsFolder, "per-dir.md"), table.ToString());
 File.WriteAllText(Path.Combine(resultsFolder, "report-section.md"), section.ToString());
 Console.WriteLine($"WPT reftests: {passed} of {run} passed, {timedOut} timed out, {notReached.Count} not reached within the budget, {leftOutJavaScript} JavaScript tests left out, {seconds} s");
-return 0;
+return exitCode;
 
 ReftestPage Load(string url) => pages.GetOrAdd(url, key =>
 {

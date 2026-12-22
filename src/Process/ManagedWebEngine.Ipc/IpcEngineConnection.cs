@@ -45,8 +45,9 @@ public sealed class IpcEngineConnection : IEngineConnection
     // The renderer's way to the GPU process (#1222): null with the GPU in the renderer's own process.
     private readonly Stream? _gpuBroker;
     private readonly Task _gpuBrokering;
-    private static int _warned;
-    private static int _landlockWarned;
+    // Whether the fallback warnings were written, per sandbox profile (the renderer's, the network's and the GPU process's).
+    private static readonly int[] _warned = new int[3];
+    private static readonly int[] _landlockWarned = new int[3];
     private long _lastReply = Stopwatch.GetTimestamp();
     private volatile bool _serving;
     private string? _lost;
@@ -132,7 +133,8 @@ public sealed class IpcEngineConnection : IEngineConnection
         var processSandbox = options?.Sandbox;
         var ownedNetwork = network is null
             ? NetworkProcess.Start(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.Network.dll"), connectTimeout,
-                processSandbox?.ChannelIdentity, options?.CookieFolder, options?.UserAgent, options?.CacheFolder, options?.CacheMaxBytes)
+                processSandbox?.ChannelIdentity, options?.CookieFolder, options?.UserAgent, options?.CacheFolder, options?.CacheMaxBytes,
+                options?.LinuxSandbox)
             : null;
         var sessionDirectory = CreateSessionDirectory();
         var endpoint = IpcTransport.NewEndpoint(sessionDirectory);
@@ -746,8 +748,10 @@ public sealed class IpcEngineConnection : IEngineConnection
         throw new IOException($"The renderer ended before it connected (exit code {process.ExitCode}).");
     }
 
-    // The sandbox this renderer gets: the full one where the system allows it, else the fallback the host chose.
-    private static SandboxLevel ChooseSandbox(string rendererPath, ProcessStartInfo renderer, SandboxOptions options)
+    // The sandbox this renderer (or the network or GPU process, by profile) gets: the full one where the system allows it,
+    // else the fallback the host chose.
+    private static SandboxLevel ChooseSandbox(string rendererPath, ProcessStartInfo renderer, SandboxOptions options,
+        SandboxProfile profile = SandboxProfile.Renderer)
     {
         if (!options.Enabled || !SeccompFilter.IsSupported)
         {
@@ -758,25 +762,29 @@ public sealed class IpcEngineConnection : IEngineConnection
         string reason;
         if (!File.Exists(launcher))
         {
-            reason = $"the sandbox launcher {NamespaceLauncher.FileName} is missing next to the renderer";
+            reason = $"the sandbox launcher {NamespaceLauncher.FileName} is missing next to the {Who(profile)}";
         }
-        else if (NamespaceLauncher.IsAvailable(RendererStartInfo(launcher), renderer))
+        else if (NamespaceLauncher.IsAvailable(RendererStartInfo(launcher), renderer, profile))
         {
             return SandboxLevel.Full;
         }
         else
         {
-            reason = "this system does not allow the renderer its own user namespace and mount view (unprivileged user namespaces disabled or restricted)";
+            reason = $"this system does not allow the {Who(profile)} its own user namespace and mount view (unprivileged user namespaces disabled or restricted)";
         }
 
         if (options.Fallback == SandboxFallback.Refuse)
         {
-            throw new IOException($"The renderer's sandbox is not available ({reason}), and the host refuses to run renderers without it.");
+            throw new IOException(profile == SandboxProfile.Renderer
+                ? $"The renderer's sandbox is not available ({reason}), and the host refuses to run renderers without it."
+                : $"The {Who(profile)}'s sandbox is not available ({reason}), and the host refuses to run it without it.");
         }
 
-        if (Interlocked.Exchange(ref _warned, 1) == 0)
+        if (Interlocked.Exchange(ref _warned[(int)profile], 1) == 0)
         {
-            Console.Error.WriteLine($"ManagedWebEngine warning: the renderer's namespace sandbox is not available ({reason}); renderers run with the seccomp filter only.");
+            Console.Error.WriteLine(profile == SandboxProfile.Renderer
+                ? $"ManagedWebEngine warning: the renderer's namespace sandbox is not available ({reason}); renderers run with the seccomp filter only."
+                : $"ManagedWebEngine warning: the {Who(profile)}'s namespace sandbox is not available ({reason}); it runs with the seccomp filter only.");
         }
 
         return SandboxLevel.FilterOnly;
@@ -784,7 +792,7 @@ public sealed class IpcEngineConnection : IEngineConnection
 
     // Whether the sandboxed renderer gets its Landlock ruleset: where the kernel has Landlock and the launcher, which applies
     // it, is there. Otherwise it runs as before, and the host says so once on standard error.
-    private static bool ChooseLandlock(string rendererPath)
+    private static bool ChooseLandlock(string rendererPath, SandboxProfile profile = SandboxProfile.Renderer)
     {
         string reason;
         if (ManagedWebEngine.Sandbox.Linux.Landlock.Abi < 1)
@@ -793,19 +801,70 @@ public sealed class IpcEngineConnection : IEngineConnection
         }
         else if (!File.Exists(LauncherPath(rendererPath)))
         {
-            reason = $"the sandbox launcher {NamespaceLauncher.FileName} is missing next to the renderer";
+            reason = $"the sandbox launcher {NamespaceLauncher.FileName} is missing next to the {Who(profile)}";
         }
         else
         {
             return true;
         }
 
-        if (Interlocked.Exchange(ref _landlockWarned, 1) == 0)
+        if (Interlocked.Exchange(ref _landlockWarned[(int)profile], 1) == 0)
         {
-            Console.Error.WriteLine($"ManagedWebEngine warning: Landlock is not available ({reason}); renderers run without restricted file access.");
+            Console.Error.WriteLine(profile == SandboxProfile.Renderer
+                ? $"ManagedWebEngine warning: Landlock is not available ({reason}); renderers run without restricted file access."
+                : $"ManagedWebEngine warning: Landlock is not available ({reason}); the {Who(profile)} runs without restricted file access.");
         }
 
         return false;
+    }
+
+    private static string Who(SandboxProfile profile) => profile switch
+    {
+        SandboxProfile.Network => "network process",
+        SandboxProfile.Gpu => "GPU process",
+        _ => "renderer",
+    };
+
+    /// <summary>
+    /// The start of the network or GPU program (#1464) in its Linux sandbox, chosen as the renderer's (<paramref name="options"/>,
+    /// with the same fallback): the program gets <c>--sandbox full|filter</c> and installs its seccomp filter; the launcher
+    /// starts it in its namespaces, or without them under its Landlock ruleset only, with <paramref name="writable"/> as the
+    /// folders it may write (the first one holds its mount view). Unchanged without a sandbox (disabled, not Linux).
+    /// Throws <see cref="IOException"/> where the host refuses to run it without its namespaces.
+    /// </summary>
+    internal static ProcessStartInfo SandboxedStart(string programPath, ProcessStartInfo start, SandboxProfile profile, SandboxOptions options,
+        IReadOnlyList<string> writable)
+    {
+        var level = ChooseSandbox(programPath, start, options, profile);
+        if (level == SandboxLevel.None)
+        {
+            return start;
+        }
+
+        start.ArgumentList.Add("--sandbox");
+        start.ArgumentList.Add(level == SandboxLevel.Full ? "full" : "filter");
+        var landlock = ChooseLandlock(programPath, profile);
+        if (level != SandboxLevel.Full && !landlock)
+        {
+            return start;
+        }
+
+        // The ways to the user's local services it does not need: the session's D-Bus, X11 and Wayland, the ssh agent.
+        foreach (var name in (string[])["DBUS_SESSION_BUS_ADDRESS", "DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "SSH_AUTH_SOCK"])
+        {
+            start.Environment.Remove(name);
+        }
+
+        var launcher = RendererStartInfo(LauncherPath(programPath));
+        NamespaceLauncher.AddRenderer(launcher, start, writable, memoryLimitBytes: null, namespaces: level == SandboxLevel.Full,
+            landlock: landlock, profile: profile);
+        launcher.Environment.Clear();
+        foreach (var (name, value) in start.Environment)
+        {
+            launcher.Environment[name] = value;
+        }
+
+        return launcher;
     }
 
     private static string LauncherPath(string rendererPath) =>

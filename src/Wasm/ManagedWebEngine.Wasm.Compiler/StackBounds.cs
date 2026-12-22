@@ -9,13 +9,18 @@ namespace ManagedWebEngine.Wasm.Compiler;
 /// </summary>
 internal static unsafe partial class StackBounds
 {
-    public static nuint QueryLowestAddress()
+    public static nuint QueryLowestAddress() => QueryLowestAddress(out _);
+
+    /// <summary>The lowest address and the size of the calling thread's stack (0 and 0 when unknown).</summary>
+    public static nuint QueryLowestAddress(out nuint size)
     {
+        size = 0;
         try
         {
             if (OperatingSystem.IsWindows())
             {
-                GetCurrentThreadStackLimits(out var low, out _);
+                GetCurrentThreadStackLimits(out var low, out var high);
+                size = high - low;
                 return low;
             }
 
@@ -30,7 +35,13 @@ internal static unsafe partial class StackBounds
 
                 try
                 {
-                    return pthread_attr_getstack(attributes, out var address, out _) == 0 ? (nuint)address : 0;
+                    if (pthread_attr_getstack(attributes, out var address, out var length) != 0)
+                    {
+                        return 0;
+                    }
+
+                    size = length;
+                    return (nuint)address;
                 }
                 finally
                 {

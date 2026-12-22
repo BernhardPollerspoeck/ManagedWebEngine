@@ -741,14 +741,16 @@ public sealed class WebViewCore
     }
 
     /// <summary>
-    /// Prints the page through the operating system's print dialog (#1304): the person picks the printer, copies, pages and
-    /// the printer's settings, and the page is printed with the same print layout and pagination as
-    /// <see cref="PrintToPdfAsync"/> on the paper and orientation chosen there. On Windows the dialog is PrintDlgEx and the
+    /// Prints the page through the operating system's print dialog (#1304): the dialog opens with the paper, orientation and
+    /// pages of <paramref name="options"/> (the print preview's, #1484), the person picks the printer, copies, duplex, colour
+    /// and may change paper, orientation and pages, and the page is printed with the same print layout and pagination as
+    /// <see cref="PrintToPdfAsync"/> on the paper and orientation chosen there, with the margins, scale, backgrounds and
+    /// headers and footers of <paramref name="options"/>. On Windows the dialog is PrintDlgEx and the
     /// pages go to the printer through GDI at its resolution; on Linux it is xdg-desktop-portal's Print portal, which gets the
     /// PDF. Call it on the UI thread; <see cref="SystemPrintOptions.OwnerWindow"/> owns the dialog (the wrappers fill it in).
     /// Returns <see cref="SystemPrintResult.NotAvailable"/> without a dialog (no portal, no printer, another system), so the
     /// host can offer printing to PDF instead. Fails with <see cref="InvalidOperationException"/> when the page cannot be
-    /// printed (no page yet, crashed) or the printer fails.
+    /// printed (no page yet, crashed, invalid page ranges) or the printer fails.
     /// </summary>
     public Task<SystemPrintResult> PrintAsync(SystemPrintOptions? options = null)
     {

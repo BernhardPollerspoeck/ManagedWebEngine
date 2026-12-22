@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net.Sockets;
+using ManagedWebEngine.Sandbox;
 using ManagedWebEngine.Sandbox.Linux;
 
 namespace ManagedWebEngine.Ipc;
@@ -15,6 +16,7 @@ public sealed class GpuProcess : IAsyncDisposable
     private readonly string _programPath;
     private readonly string? _allowedIdentity;
     private readonly TimeSpan _startTimeout;
+    private readonly SandboxOptions _linuxSandbox;
     private readonly SemaphoreSlim _lock = new(1, 1);
     private string? _sessionDirectory;
     private Process? _process;
@@ -24,9 +26,14 @@ public sealed class GpuProcess : IAsyncDisposable
     /// <summary>
     /// The GPU process of the program at <paramref name="programPath"/> (its .dll or executable), not started yet.
     /// <paramref name="allowedIdentity"/> is the sandboxed renderers' identity, which may connect to its pipe too (Windows).
+    /// On Linux it runs in its sandbox (#1464, <paramref name="linuxSandbox"/>, by default on with the fallback
+    /// <see cref="SandboxFallback.Warn"/>): its own seccomp list, and through the sandbox launcher its namespaces (no network),
+    /// /dev/dri and Landlock, writing only its session folder. With <see cref="SandboxFallback.Refuse"/> and no namespaces
+    /// it does not start, and the renderers get no GPU.
     /// </summary>
-    public GpuProcess(string programPath, string? allowedIdentity = null, TimeSpan? startTimeout = null)
+    public GpuProcess(string programPath, string? allowedIdentity = null, TimeSpan? startTimeout = null, SandboxOptions? linuxSandbox = null)
     {
+        _linuxSandbox = linuxSandbox ?? new SandboxOptions();
         ArgumentException.ThrowIfNullOrEmpty(programPath);
         _programPath = programPath;
         _allowedIdentity = allowedIdentity;
@@ -55,7 +62,7 @@ public sealed class GpuProcess : IAsyncDisposable
             _process = null;
             _sessionDirectory ??= IpcEngineConnection.CreateSessionDirectory();
             var endpoint = IpcTransport.NewEndpoint(_sessionDirectory, $"gpu-{Starts}.sock");
-            _process = Start(endpoint);
+            _process = Start(endpoint, _sessionDirectory);
             _endpoint = endpoint;
             Starts++;
             return endpoint;
@@ -66,7 +73,7 @@ public sealed class GpuProcess : IAsyncDisposable
         }
     }
 
-    private Process Start(string endpoint)
+    private Process Start(string endpoint, string sessionDirectory)
     {
         var start = IpcEngineConnection.RendererStartInfo(_programPath);
         start.ArgumentList.Add("--endpoint");
@@ -77,6 +84,7 @@ public sealed class GpuProcess : IAsyncDisposable
             start.ArgumentList.Add(_allowedIdentity);
         }
 
+        start = IpcEngineConnection.SandboxedStart(_programPath, start, SandboxProfile.Gpu, _linuxSandbox, [sessionDirectory]);
         start.RedirectStandardInput = true;
         start.RedirectStandardOutput = true;
         var process = Process.Start(start) ?? throw new IOException("The GPU process could not be started.");
