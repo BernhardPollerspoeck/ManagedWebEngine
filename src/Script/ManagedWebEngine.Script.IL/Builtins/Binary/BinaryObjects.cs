@@ -25,11 +25,14 @@ internal sealed class JsArrayBuffer(JsObject? prototype, int byteLength, double?
 
     private int _byteLength = byteLength;
 
-    /// <summary>The length in bytes; a SharedArrayBuffer's is its block's, which a grow in another realm changes too.</summary>
+    /// <summary>
+    /// The length in bytes; a SharedArrayBuffer's is its block's, which a grow in another realm changes too, so only the
+    /// length of an ArrayBuffer is set here.
+    /// </summary>
     public int ByteLength
     {
         get => Shared is { } shared ? Volatile.Read(ref shared.ByteLength) : _byteLength;
-        set => _byteLength = value;
+        set => _byteLength = Shared is null ? value : throw new InvalidOperationException("A SharedArrayBuffer's length changes only through its block.");
     }
 
     /// <summary>[[ArrayBufferMaxByteLength]] of a resizable buffer; null for a fixed-length one.</summary>

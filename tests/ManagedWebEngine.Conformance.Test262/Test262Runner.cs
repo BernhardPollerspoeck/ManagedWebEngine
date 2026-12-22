@@ -34,7 +34,8 @@ internal enum TestResult
 /// </summary>
 /// <param name="sharedMemory">
 /// The engine has SharedArrayBuffer and Atomics (#1469): its realms are cross-origin isolated, and as their agent can block
-/// (no document), the tests with the flag CanBlockIsTrue run and only those with CanBlockIsFalse are skipped.
+/// (no document), the tests with the flag CanBlockIsTrue run, and so do the agent tests (<c>$262.agent</c>, <see cref="Agents"/>);
+/// only those with CanBlockIsFalse are skipped.
 /// </param>
 internal sealed class Test262Runner(IScriptEngine engine, string harnessFolder, IReadOnlyDictionary<string, string>? skipFeatures = null,
     bool sharedMemory = false)
@@ -66,6 +67,10 @@ internal sealed class Test262Runner(IScriptEngine engine, string harnessFolder, 
         (function (global) {
           var evalScriptIn = global.__test262EvalScript, newRealm = global.__test262CreateRealm, hostPrint = global.__test262Print;
           var self = global.__test262Self;
+          var agentStart = global.__test262AgentStart, agentBroadcast = global.__test262AgentBroadcast;
+          var agentGetReport = global.__test262AgentGetReport, agentSleep = global.__test262AgentSleep, agentNow = global.__test262AgentNow;
+          delete global.__test262AgentStart; delete global.__test262AgentBroadcast; delete global.__test262AgentGetReport;
+          delete global.__test262AgentSleep; delete global.__test262AgentNow;
           delete global.__test262Self; delete global.__test262EvalScript; delete global.__test262CreateRealm; delete global.__test262Print;
           function check(result) {
             if (typeof result === 'string' && result.indexOf('{{ErrorMarker}}') === 0) {
@@ -86,7 +91,16 @@ internal sealed class Test262Runner(IScriptEngine engine, string harnessFolder, 
                 buffer.transfer();
                 return null;
               },
-              agent: {}
+              agent: agentStart ? {
+                start: function (source) { check(agentStart(String(source))); },
+                broadcast: function (buffer, id) {
+                  global.__test262Broadcast = buffer;
+                  try { check(agentBroadcast(id === undefined ? 0 : Number(id))); } finally { delete global.__test262Broadcast; }
+                },
+                getReport: function () { return agentGetReport(); },
+                sleep: function (ms) { agentSleep(Number(ms)); },
+                monotonicNow: function () { return agentNow(); }
+              } : {}
             };
           }
           var $262 = makeRealm(self);
@@ -107,8 +121,9 @@ internal sealed class Test262Runner(IScriptEngine engine, string harnessFolder, 
     public TestOutcome Run(string source, string url)
     {
         var meta = Frontmatter.Parse(source);
-        var blockSkipped = sharedMemory ? meta.Flags.Contains("CanBlockIsFalse") : meta.CanBlock;
-        if (blockSkipped || meta.Includes.Contains("atomicsHelper.js"))
+        // With shared memory the agents run (Agents); without it, every test that uses them or blocking is skipped.
+        var agentSkipped = sharedMemory ? meta.Flags.Contains("CanBlockIsFalse") : meta.CanBlock || meta.Includes.Contains("atomicsHelper.js");
+        if (agentSkipped)
         {
             return new TestOutcome(TestResult.SkipAgent, "Atomics/agent test (CanBlock flag or $262.agent)");
         }
@@ -154,9 +169,10 @@ internal sealed class Test262Runner(IScriptEngine engine, string harnessFolder, 
         };
         var host = new RunnerHost();
         var realms = new List<IScriptRealm>();
+        using var agents = sharedMemory ? new Agents(engine, Limits, url) : null;
         try
         {
-            var realm = CreateRealm(host, realms, url);
+            var realm = CreateRealm(host, realms, url, agents);
             if (!meta.Raw)
             {
                 var includes = new List<string> { "assert.js", "sta.js" };
@@ -207,7 +223,11 @@ internal sealed class Test262Runner(IScriptEngine engine, string harnessFolder, 
                 return new TestOutcome(TestResult.Fail, $"{mode}: {OneLine(thrown.Message)}");
             }
 
-            if (RunEventLoop(realm, host) is { } loopError)
+            // An async test with agents waits for $DONE even while its queues are empty: an agent's notify may still settle
+            // one of its waitAsync promises.
+            var waitForAgents = meta.Async && agents is { Any: true };
+            if (RunEventLoop(realm, host, () => waitForAgents && !host.Printed.Any(line => line == AsyncComplete
+                    || line.StartsWith(AsyncFailure, StringComparison.Ordinal))) is { } loopError)
             {
                 return new TestOutcome(TestResult.Fail, $"{mode}: {loopError}");
             }
@@ -236,14 +256,25 @@ internal sealed class Test262Runner(IScriptEngine engine, string harnessFolder, 
     }
 
     /// <summary>Runs the queued microtasks and timers; returns the error of the first callback that throws.</summary>
-    private static string? RunEventLoop(IScriptRealm realm, RunnerHost host)
+    private static string? RunEventLoop(IScriptRealm realm, RunnerHost host, Func<bool> keepWaiting)
     {
         var clock = Stopwatch.StartNew();
-        while (host.Next() is { } callback)
+        while (true)
         {
             if (clock.Elapsed > EventLoopTimeout)
             {
                 return "the microtasks and timers did not finish within 10 s";
+            }
+
+            if (host.Next() is not { } callback)
+            {
+                if (!keepWaiting())
+                {
+                    return null;
+                }
+
+                Thread.Sleep(1);
+                continue;
             }
 
             if (realm.Invoke(callback).Error is { } error)
@@ -251,17 +282,20 @@ internal sealed class Test262Runner(IScriptEngine engine, string harnessFolder, 
                 return OneLine(error.Message);
             }
         }
-
-        return null;
     }
 
     /// <summary>A realm with the prelude; realm number n of a run is <c>$262.createRealm()</c> number n.</summary>
-    private IScriptRealm CreateRealm(RunnerHost host, List<IScriptRealm> realms, string url)
+    private IScriptRealm CreateRealm(RunnerHost host, List<IScriptRealm> realms, string url, Agents? agents)
     {
         var realm = engine.CreateRealm(new ScriptRealmOptions(url, host) { Limits = Limits, CrossOriginIsolated = sharedMemory });
         realm.DefineGlobal("__test262Self", realms.Count);
         realms.Add(realm);
-        DefineHostFunctions(realm, host, realms, url);
+        DefineHostFunctions(realm, host, realms, url, agents);
+        if (agents is not null)
+        {
+            DefineAgentFunctions(realm, agents);
+        }
+
         var prelude = realm.Evaluate(new ScriptSource(Prelude, "test262-prelude.js"));
         if (prelude.Error is { } error)
         {
@@ -271,7 +305,7 @@ internal sealed class Test262Runner(IScriptEngine engine, string harnessFolder, 
         return realm;
     }
 
-    private void DefineHostFunctions(IScriptRealm realm, RunnerHost host, List<IScriptRealm> realms, string url)
+    private void DefineHostFunctions(IScriptRealm realm, RunnerHost host, List<IScriptRealm> realms, string url, Agents? agents)
     {
         realm.DefineGlobal("__test262Print", new ScriptFunction(arguments =>
         {
@@ -280,7 +314,7 @@ internal sealed class Test262Runner(IScriptEngine engine, string harnessFolder, 
         }));
         realm.DefineGlobal("__test262CreateRealm", new ScriptFunction(_ =>
         {
-            CreateRealm(host, realms, url);
+            CreateRealm(host, realms, url, agents);
             return realms.Count - 1;
         }));
         // evalScript runs the code as a global script of the target realm; its completion value does not cross the
@@ -294,6 +328,48 @@ internal sealed class Test262Runner(IScriptEngine engine, string harnessFolder, 
                 ? ErrorMarker + (error.Name ?? "Error") + ":" + MessageOnly(error)
                 : null;
         }));
+    }
+
+    /// <summary>
+    /// The host side of <c>$262.agent</c> in the main realm (#1469): broadcast takes the buffer the prelude left in
+    /// <c>__test262Broadcast</c> by its handle and hands its structured clone to the agents.
+    /// </summary>
+    private static void DefineAgentFunctions(IScriptRealm realm, Agents agents)
+    {
+        realm.DefineGlobal("__test262AgentStart", new ScriptFunction(arguments =>
+        {
+            agents.Start(arguments.Count > 0 ? arguments[0]?.ToString() ?? string.Empty : string.Empty);
+            return null;
+        }));
+        realm.DefineGlobal("__test262AgentBroadcast", new ScriptFunction(arguments =>
+        {
+            var handle = realm.EvaluateValue("globalThis.__test262Broadcast", new ScriptValueOptions()).Result;
+            if (handle.Value?.ObjectId is not { } id)
+            {
+                return ErrorMarker + "TypeError:" + (handle.Exception?.Message ?? "broadcast needs a SharedArrayBuffer");
+            }
+
+            try
+            {
+                agents.Broadcast(realm.Serialize(new ScriptArgument(ObjectId: id)), arguments.Count > 0 && arguments[0] is double n ? n : 0);
+                return null;
+            }
+            catch (Dom.DomException error)
+            {
+                return ErrorMarker + "TypeError:" + error.Message;
+            }
+            finally
+            {
+                realm.ReleaseObject(id);
+            }
+        }));
+        realm.DefineGlobal("__test262AgentGetReport", new ScriptFunction(_ => agents.GetReport()));
+        realm.DefineGlobal("__test262AgentSleep", new ScriptFunction(arguments =>
+        {
+            Agents.Sleep(arguments.Count > 0 && arguments[0] is double ms ? ms : 0);
+            return null;
+        }));
+        realm.DefineGlobal("__test262AgentNow", new ScriptFunction(_ => Agents.MonotonicNow()));
     }
 
     private string Harness(string name)

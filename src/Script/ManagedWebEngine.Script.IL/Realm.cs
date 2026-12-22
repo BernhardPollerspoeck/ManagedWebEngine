@@ -310,28 +310,15 @@ internal sealed partial class Realm : IScriptRealm
         }
     }
 
-    public Task<ScriptEvaluation> EvaluateValue(string expression, ScriptValueOptions options) =>
-        Task.FromResult(new ScriptEvaluation(null, NotSupported("Evaluating values for tools")));
-
     public Task<ScriptEvaluation> CallFunction(string functionDeclaration, ScriptArgument thisValue, IReadOnlyList<ScriptArgument> arguments,
         ScriptValueOptions options) =>
         Task.FromResult(new ScriptEvaluation(null, NotSupported("Calling functions for tools")));
 
     public IReadOnlyList<ScriptProperty>? GetProperties(string objectId, bool ownProperties, string? objectGroup) => null;
 
-    public void ReleaseObject(string objectId)
-    {
-    }
-
     public void ReleaseObjectGroup(string objectGroup)
     {
     }
-
-    public StructuredData Serialize(ScriptArgument value, IReadOnlyList<ScriptArgument>? transfer = null) =>
-        throw new DomException("DataCloneError", "Structured clone is not supported yet by the own engine (Script.IL).");
-
-    public ScriptValue Deserialize(StructuredData data, ScriptValueOptions options) =>
-        throw new DomException("DataCloneError", "Structured clone is not supported yet by the own engine (Script.IL).");
 
     public void Dispose()
     {
@@ -459,6 +446,8 @@ internal sealed partial class Realm : IScriptRealm
         string s => s,
         ScriptFunction function => new NativeFunction(this, string.Empty, 0, (_, args) => FromHost(function(args.Select(ToHost).ToArray()))),
         Callback callback => callback.Function,
+        // A message callback's argument (IScriptRealm.Invoke): the structured clone's value in this realm.
+        StructuredData data => DeserializeValue(data),
         _ => Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty,
     };
 

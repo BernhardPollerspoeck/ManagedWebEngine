@@ -98,23 +98,69 @@ public sealed class SharedMemoryTests
         var (main, mainHost) = NewRealm();
         var (agent, agentHost) = NewRealm();
         Run(main, mainHost, "var i32 = new Int32Array(new SharedArrayBuffer(8));");
-        // The engine's own types: the agent's SharedArrayBuffer over the same memory, as a worker's would be.
-        var slot = ((Realm)main).GlobalObject.GetOwn("i32") ?? throw new InvalidOperationException("No i32 on the global");
-        var buffer = ((JsTypedArray)slot.Value).Buffer;
-        var shared = new JsArrayBuffer(((Realm)agent).SharedArrayBufferPrototype, buffer.Shared!);
-        ((Realm)agent).GlobalObject.DefineOwn("sab", new PropertySlot(shared, PropertyFlags.All));
-
-        var waiting = Task.Run(() => Run(agent, agentHost, "console.log(Atomics.wait(new Int32Array(sab), 0, 0))"),
-            TestContext.Current.CancellationToken);
-        // Waits for the state (the agent is on the waiter list), never for a fixed time.
-        SpinWait.SpinUntil(() =>
+        // As a worker gets it: the structured clone of the buffer, received by a message callback.
+        var data = main.Serialize(new ScriptArgument(ObjectId: Handle(main, "i32.buffer")));
+        ScriptCallback? onMessage = null;
+        agent.DefineGlobal("listen", new ScriptFunction(arguments =>
         {
-            lock (buffer.Shared!.Gate)
-            {
-                return buffer.Shared.Waiters.Count == 1;
-            }
-        }, TimeSpan.FromSeconds(30));
-        Assert.Equal("1", Run(main, mainHost, "console.log(Atomics.notify(i32, 0, 1))"));
-        Assert.Equal("ok", await waiting.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+            onMessage = arguments[0] as ScriptCallback;
+            return null;
+        }));
+        Run(agent, agentHost, "var sab; listen(function (data) { sab = data; });");
+        Assert.True(agent.Invoke(onMessage!, [data]).Succeeded);
+
+        var waiting = Task.Run(() => Run(agent, agentHost, "console.log(sab instanceof SharedArrayBuffer, Atomics.wait(new Int32Array(sab), 0, 0))"),
+            TestContext.Current.CancellationToken);
+        // Waits for the state: notify wakes nobody (0) until the agent waits on the same memory.
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            mainHost.Lines.Clear();
+            Assert.True(main.Evaluate(new ScriptSource("console.log(Atomics.notify(i32, 0, 1))", "notify.js")).Succeeded);
+            return mainHost.Lines.SequenceEqual(["1"]);
+        }, TimeSpan.FromSeconds(30)));
+        Assert.Equal("true ok", await waiting.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
     }
+
+    [Fact]
+    public void TheStructuredCloneCopiesGraphsMovesTransferredBuffersAndRefusesWhatItCannotClone()
+    {
+        var (from, fromHost) = NewRealm();
+        var (to, toHost) = NewRealm();
+        Run(from, fromHost, """
+            var moved = new ArrayBuffer(4);
+            new Uint8Array(moved)[0] = 7;
+            var graph = { date: new Date(5), re: /a+/gi, map: new Map([[1, 'one']]), set: new Set(['x']), list: [1, , 'b'],
+              bytes: new Uint8Array(moved, 1, 2), big: 10n, nothing: undefined };
+            graph.self = graph;
+            """);
+        var data = from.Serialize(new ScriptArgument(ObjectId: Handle(from, "graph")), [new ScriptArgument(ObjectId: Handle(from, "moved"))]);
+        Assert.Equal("0 true", Run(from, fromHost, "console.log(moved.byteLength, moved.detached)"));
+
+        ScriptCallback? onMessage = null;
+        to.DefineGlobal("listen", new ScriptFunction(arguments =>
+        {
+            onMessage = arguments[0] as ScriptCallback;
+            return null;
+        }));
+        Run(to, toHost, """
+            listen(function (g) {
+              console.log(g.self === g, g.date.getTime(), String(g.re), g.map.get(1), g.set.has('x'), g.list.length, 1 in g.list,
+                g.bytes.length, g.bytes.byteOffset, new Uint8Array(g.bytes.buffer)[0], g.big === 10n, 'nothing' in g);
+            });
+            """);
+        toHost.Lines.Clear();
+        Assert.True(to.Invoke(onMessage!, [data]).Succeeded);
+        Assert.Equal("true 5 /a+/gi one true 3 false 2 1 7 true true", string.Join("\n", toHost.Lines));
+
+        Run(from, fromHost, "var fn = function () {}; var shared = new SharedArrayBuffer(1);");
+        Assert.Equal("DataCloneError", Assert.Throws<ManagedWebEngine.Dom.DomException>(
+            () => from.Serialize(new ScriptArgument(ObjectId: Handle(from, "({ fn: fn })")))).Name);
+        var (open, _) = NewRealm(isolated: false);
+        Assert.Equal("DataCloneError", Assert.Throws<ManagedWebEngine.Dom.DomException>(
+            () => open.Deserialize(from.Serialize(new ScriptArgument(ObjectId: Handle(from, "shared"))), new ScriptValueOptions())).Name);
+    }
+
+    /// <summary>The handle of the object an expression gives.</summary>
+    private static string Handle(IScriptRealm realm, string expression) =>
+        realm.EvaluateValue(expression, new ScriptValueOptions()).Result.Value?.ObjectId ?? throw new InvalidOperationException(expression);
 }

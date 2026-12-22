@@ -104,7 +104,7 @@ public sealed class Test262RunnerTests : IDisposable
     }
 
     [Fact]
-    public void With_shared_memory_only_CanBlockIsFalse_and_agent_tests_are_skipped()
+    public void With_shared_memory_agents_run_and_only_CanBlockIsFalse_is_skipped()
     {
         var own = new Test262Runner(new ILScriptEngine(), HarnessFolder(), FeatureSkipList.For("il"), sharedMemory: true);
         var path = Path.Combine(_folder, "blocking.js");
@@ -113,15 +113,22 @@ public sealed class Test262RunnerTests : IDisposable
             "/*---\nflags: [CanBlockIsTrue]\nfeatures: [SharedArrayBuffer, Atomics]\n---*/\n" +
             "assert.sameValue(Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 0), 'timed-out');",
             "/*---\nflags: [CanBlockIsFalse]\n---*/\n",
-            "/*---\nincludes: [atomicsHelper.js]\n---*/\n",
+            // An agent waits on the broadcast buffer; the main realm notifies until it wakes it (a state, no fixed time).
+            "/*---\nincludes: [atomicsHelper.js]\nfeatures: [SharedArrayBuffer, Atomics]\n---*/\n" +
+            "$262.agent.start('$262.agent.receiveBroadcast(function (sab, id) { var i32 = new Int32Array(sab);' +\n" +
+            "  ' $262.agent.report(id + \\':\\' + Atomics.wait(i32, 0, 0)); $262.agent.leaving(); });');\n" +
+            "var i32 = new Int32Array(new SharedArrayBuffer(8));\n" +
+            "$262.agent.broadcast(i32.buffer, 7);\n" +
+            "while (Atomics.notify(i32, 0, 1) === 0) {}\n" +
+            "assert.sameValue($262.agent.getReport(), '7:ok');",
         ];
         var outcomes = sources.Select(source =>
         {
             File.WriteAllText(path, source);
-            return own.Run(source, new Uri(path).AbsoluteUri).Result;
+            return own.Run(source, new Uri(path).AbsoluteUri);
         }).ToArray();
 
-        Assert.Equal([TestResult.Pass, TestResult.SkipAgent, TestResult.SkipAgent], outcomes);
+        Assert.Equal([TestResult.Pass, TestResult.SkipAgent, TestResult.Pass], outcomes.Select(outcome => outcome.Result));
     }
 
     [Fact]

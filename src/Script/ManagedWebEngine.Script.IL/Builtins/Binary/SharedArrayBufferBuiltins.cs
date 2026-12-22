@@ -72,12 +72,7 @@ internal sealed partial class Realm
             var block = buffer.Shared!;
             lock (block.Gate)
             {
-                if (newLength > max)
-                {
-                    throw RangeError("SharedArrayBuffer.prototype.grow: Invalid length parameter");
-                }
-
-                if (newLength < block.ByteLength)
+                if (newLength > max || newLength < block.ByteLength)
                 {
                     throw RangeError("SharedArrayBuffer.prototype.grow: Invalid length parameter");
                 }
