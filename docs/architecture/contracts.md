@@ -3959,3 +3959,24 @@ Not in #1483: an object a script inserts later, or whose `data` a script changes
 | Hosts | — | the headless host and the Avalonia, WPF and WinForms demos reference the media program, so it lands next to the renderer and the GPU program (also in their publish output) | the ticket's publish path |
 | tests | — | `MediaBackendContract` runs through the wire against the test backend (`TestMediaBackendThroughProcessContractTests`, in-test server) and behind the real program against GStreamer and Media Foundation (`...ThroughProcessContractTests`, skipping themselves off Windows or without GStreamer and the elements `tests/run-autotest.sh` asks for), plus a test whose backend reads inside `Load` from a source of unknown length; Host.Headless.Tests `MediaProcessTests`: a video plays out of process, killing the media process gives MEDIA_ERR_DECODE, a new playback starts it again | the ticket |
 | — | — | not done: a sandbox of the media process, camera and microphone, WebRTC, hosts out of process by default (out of scope) | the ticket |
+
+### 9.130 Script.IL: the library proposals RegExp.escape, Math.sumPrecise, Uint8Array Base64, Error.isError, upsert, JSON.parse with source, Iterator.concat and zip (#1468)
+
+| Where | What it has |
+|---|---|
+| RegExp (`RegExpBuiltins.cs`) | `RegExp.escape`: a leading ASCII letter or digit as `\xNN`, the syntax characters and `/` with a backslash, the control escapes `\t \n \v \f \r`, the other punctuators, white space, line terminators and lone surrogates as `\xNN` or `\uNNNN`; a non-string is a TypeError. |
+| Math (`MathBuiltins.cs`) | `Math.sumPrecise`: the iterable's Numbers summed exactly as a `BigInteger` in units of 2^-1074 and rounded once (ties to even); -0 for no value or only -0, NaN and the infinities as the proposal has them; a non-Number closes the iterator with a TypeError. |
+| Uint8Array (`Binary/Uint8ArrayBase64.cs`) | `Uint8Array.fromBase64`, `fromHex`, `prototype.toBase64` (`alphabet`, `omitPadding`), `toHex`, `setFromBase64` and `setFromHex` (answer `{ read, written }`, the bytes before an error are written); the options `alphabet` (`base64`, `base64url`) and `lastChunkHandling` (`loose`, `strict`, `stop-before-partial`), ASCII white space skipped; a bad encoding is a SyntaxError. |
+| Error (`ErrorBuiltins.cs`) | `Error.isError`: true for an object with [[ErrorData]] (every native error, not an object that only inherits from `Error.prototype`). |
+| Map, WeakMap (`Collections/`) | `getOrInsert` and `getOrInsertComputed` (upsert): the callback gets the key (−0 as +0 for Map) and its value is set even when the callback added the key itself. |
+| JSON (`JsonBuiltins.cs`) | `JSON.parse` keeps a parse record per value when it has a reviver; the reviver gets a third argument, the context, with `source` (the value's source text) for a primitive that is still the parsed one. `JSON.rawJSON` (a frozen null-prototype object with `rawJSON`; no object or array, no leading or trailing white space) and `JSON.isRawJSON`; `JSON.stringify` writes a raw JSON object's text as it is. |
+| Iterator (`IteratorBuiltins.cs`) | `Iterator.concat` (iterator sequencing) and `Iterator.zip`, `Iterator.zipKeyed` (joint iteration, modes `shortest`, `longest` with `padding`, `strict`): Iterator Helper objects whose `return()` closes the open iterators, last first (IteratorCloseAll). |
+
+Off the own engine's skip list: `RegExp.escape`, `Math.sumPrecise`, `uint8array-base64`, `Error.isError`, `upsert`,
+`json-parse-with-source`, `iterator-sequencing`, `joint-iteration`. test262 (`--engine il`, baseline-il.txt): **40039 of 40761**
+passed (was 39691 of 40437), no test that passed before fails (348 newly passed), 21.9 min on 2 cores. The folders of the ticket
+(passed of run): `built-ins/Uint8Array` 68 of 70 (the two failures need immutable ArrayBuffers, a later proposal),
+`RegExp/escape` 19 of 19, `Math/sumPrecise` 10 of 10, `Error/isError` 10 of 10, `Map/prototype/getOrInsert*` 33 of 33,
+`WeakMap/prototype/getOrInsert*` 39 of 39, `built-ins/JSON` 163 of 164 (`JSON[Symbol.toStringTag]` failed before),
+`Iterator/concat` 40 of 40, `Iterator/zip` and `zipKeyed` 82 of 82. Not in this ticket: Intl.DurationFormat, Intl.Locale info,
+Temporal, SharedArrayBuffer.
