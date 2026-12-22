@@ -299,7 +299,10 @@ public sealed class BlockFormattingContext : IFormattingContext
         ArgumentNullException.ThrowIfNull(context);
         var min = 0f;
         var max = 0f;
-        // At max-content the floats of a row sit beside each other and beside the blocks after them; clear starts a new row.
+        // At max-content the floats of a row sit beside each other and beside what follows them that avoids floats (a new
+        // formatting context) or is the anonymous block of inline content (whose lines are beside them, as in one inline
+        // formatting context); an element's block that flows around them only overlaps them, and the next floats start below
+        // it, as in Chrome (Acid2's eyes, #1483). Clear starts a new row.
         var floatRow = 0f;
         foreach (var child in box.Children)
         {
@@ -320,6 +323,13 @@ public sealed class BlockFormattingContext : IFormattingContext
             {
                 floatRow += sizes.MaxContent + margins;
                 max = Math.Max(max, floatRow);
+                continue;
+            }
+
+            if (child is BlockContainerBox { EstablishesBfc: false, Node: not null })
+            {
+                max = Math.Max(max, sizes.MaxContent + margins);
+                floatRow = 0;
                 continue;
             }
 

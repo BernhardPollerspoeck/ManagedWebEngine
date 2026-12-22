@@ -37,6 +37,18 @@ public sealed class SelectorMapperTests
     }
 
     [Fact]
+    public void Single_colon_before_and_after_are_the_pseudo_elements()
+    {
+        // CSS 2.1 syntax, kept by Selectors 4 (3.6.1) for the four legacy pseudo-elements: Acid2's nose (#1483).
+        var list = Assert.IsType<SelectorList>(SelectorMapper.Parse(".b:before, .b:AFTER, .a::before"));
+
+        Assert.Equal(PseudoElement.Before, list.Selectors[0].PseudoElement);
+        Assert.Equal(PseudoElement.After, list.Selectors[1].PseudoElement);
+        Assert.Equal(PseudoElement.Before, list.Selectors[2].PseudoElement);
+        Assert.Equal([new ClassSelector("b")], Assert.Single(list.Selectors[0].Compounds).Simple);
+    }
+
+    [Fact]
     public void Is_and_where_carry_their_argument()
     {
         var list = Assert.IsType<SelectorList>(SelectorMapper.Parse(":is(h1, h2), :where(.a)"));

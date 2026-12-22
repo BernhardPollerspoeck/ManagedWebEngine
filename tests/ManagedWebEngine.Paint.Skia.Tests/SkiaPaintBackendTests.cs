@@ -47,6 +47,92 @@ public sealed class SkiaPaintBackendTests
     }
 
     [Fact]
+    public void Sides_of_one_colour_meet_without_a_seam_at_their_corner()
+    {
+        // Acid2's nose (#1483): black left, bottom and right sides under a transparent top; the bottom corners' diagonal
+        // joins must be solid black, not the grey of two half-covered pixels.
+        var transparent = new Color(0, 0, 0, 0);
+        var list = new DisplayList(
+        [
+            new FillRect(new Rect(0, 0, 60, 60), White),
+            new DrawBorder(new Rect(10, 10, 40, 40), new Edges(12, 12, 12, 12), Side(transparent), Side(Black), Side(Black), Side(Black), default),
+        ], new Size(60, 60));
+
+        using var png = RenderToPng("border-corner-seams", list, 1, new TestImages(Fonts));
+
+        for (var i = 0; i < 12; i++)
+        {
+            AssertColor(png, 10 + i, 49 - i, Black, tolerance: 0);
+            AssertColor(png, 49 - i, 49 - i, Black, tolerance: 0);
+        }
+
+        AssertColor(png, 30, 12, White, tolerance: 0);
+    }
+
+    [Fact]
+    public void A_pixel_on_the_diagonal_join_of_two_colours_takes_the_colour_of_the_side_above()
+    {
+        // Acid2's nose (#1483): yellow left and right sides over a black bottom, then a black top over yellow sides, each
+        // 12 px wide around an empty content box. The joins run through pixel corners; Acid2's reference gives each such
+        // pixel wholly to the side above it, never a blend.
+        var yellow = new Color(255, 255, 0, 255);
+        var transparent = new Color(0, 0, 0, 0);
+        var list = new DisplayList(
+        [
+            new FillRect(new Rect(0, 0, 44, 44), White),
+            new DrawBorder(new Rect(10, 10, 24, 12), new Edges(0, 12, 12, 12), Side(transparent), Side(yellow), Side(Black), Side(yellow), default),
+            new DrawBorder(new Rect(10, 22, 24, 12), new Edges(12, 12, 0, 12), Side(Black), Side(yellow), Side(transparent), Side(yellow), default),
+        ], new Size(44, 44));
+
+        using var png = RenderToPng("border-diagonal-joins", list, 1, new TestImages(Fonts));
+
+        for (var i = 0; i < 12; i++)
+        {
+            AssertColor(png, 21 - i, 10 + i, yellow, tolerance: 0);
+            AssertColor(png, 22 + i, 10 + i, yellow, tolerance: 0);
+            AssertColor(png, 10 + i, 22 + i, Black, tolerance: 0);
+            AssertColor(png, 33 - i, 22 + i, Black, tolerance: 0);
+        }
+    }
+
+    [Fact]
+    public void A_crisp_border_keeps_its_full_width_at_a_large_scale()
+    {
+        // At scale 10 a 2px bottom side next to a yellow left side is 20 device rows high, from the first to the last (#1483).
+        var yellow = new Color(255, 255, 0, 255);
+        var list = new DisplayList(
+        [
+            new FillRect(new Rect(0, 0, 6, 6), White),
+            new DrawBorder(new Rect(1, 1, 4, 4), new Edges(0, 0, 2, 2), Side(Black), Side(Black), Side(Black), Side(yellow), default),
+        ], new Size(6, 6));
+
+        using var png = RenderToPng("border-crisp-scale-10", list, 10, new TestImages(Fonts));
+
+        AssertColor(png, 45, 29, White, tolerance: 0);
+        AssertColor(png, 45, 30, Black, tolerance: 0);
+        AssertColor(png, 45, 49, Black, tolerance: 0);
+        AssertColor(png, 45, 50, White, tolerance: 0);
+    }
+
+    [Fact]
+    public void A_side_next_to_sides_that_paint_nothing_keeps_its_anti_aliased_slopes()
+    {
+        // A disclosure triangle (#1483): a black bottom between transparent left and right sides; its slopes stay smooth.
+        var transparent = new Color(0, 0, 0, 0);
+        var list = new DisplayList(
+        [
+            new FillRect(new Rect(0, 0, 44, 32), White),
+            new DrawBorder(new Rect(10, 10, 24, 12), new Edges(0, 12, 12, 12), Side(transparent), Side(transparent), Side(Black), Side(transparent), default),
+        ], new Size(44, 32));
+
+        using var png = RenderToPng("border-triangle-slopes", list, 1, new TestImages(Fonts));
+
+        Assert.InRange(png.GetPixel(15, 16).Red, 1, 254);
+        Assert.InRange(png.GetPixel(28, 16).Red, 1, 254);
+        AssertColor(png, 22, 20, Black, tolerance: 0);
+    }
+
+    [Fact]
     public void Clip_and_opacity()
     {
         var list = new DisplayList(
