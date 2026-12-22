@@ -1,0 +1,6 @@
+<Project>
+  <!--
+    The package consumer of #1480: a host outside the solution that knows ManagedWebEngine only by its packages. It stops the
+    repository's build settings here (tests/ and the root Directory.Build.props), as a host of a customer would build.
+  -->
+</Project>

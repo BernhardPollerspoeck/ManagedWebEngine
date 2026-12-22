@@ -1,0 +1,89 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The runtime package of ManagedWebEngine (#1480): the process programs (renderer, network program, GPU program and the
+    Linux sandbox's launcher) for linux-x64 and win-x64, which its buildTransitive targets copy next to the host's output,
+    where RendererProcessManager and IpcEngineConnection look for them. Its dependencies are the packages the programs run
+    on. No assembly of its own: it is built only to be packed.
+  -->
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Runtime</RootNamespace>
+    <Description>The process programs of ManagedWebEngine for linux-x64 and win-x64 (the renderer, the network program, the GPU program and the Linux sandbox's launcher), copied next to the host's output, so a host on the packages can run the engine out of process.</Description>
+    <PackageTags>browser;web-engine;out-of-process;sandbox</PackageTags>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <!--
+      On purpose: NU5128, dependencies for net11.0 but no lib/net11.0 (programs and build targets only); NU5100, the
+      programs' assemblies outside lib/ (they are programs to start, not references).
+    -->
+    <NoWarn>$(NoWarn);NU5128;NU5100</NoWarn>
+    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);AddProcessPrograms</TargetsForTfmSpecificContentInPackage>
+    <ProcessProgramsDir>$(MSBuildProjectDirectory)/$(BaseIntermediateOutputPath)$(Configuration)/programs/</ProcessProgramsDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="buildTransitive\ManagedWebEngine.Runtime.targets" Pack="true" PackagePath="buildTransitive\" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The programs, published per runtime identifier when the package is packed (AddProcessPrograms). -->
+    <ProcessProgram Include="..\ManagedWebEngine.Renderer\ManagedWebEngine.Renderer.csproj" />
+    <ProcessProgram Include="..\ManagedWebEngine.Network\ManagedWebEngine.Network.csproj" />
+    <ProcessProgram Include="..\ManagedWebEngine.GpuProcess\ManagedWebEngine.GpuProcess.csproj" />
+    <ProcessProgram Include="..\ManagedWebEngine.Sandbox.Linux.Launcher\ManagedWebEngine.Sandbox.Linux.Launcher.csproj" />
+    <ProcessProgramRid Include="linux-x64;win-x64" />
+    <!-- So that restore and build reach the programs; no dependency of the package (PrivateAssets) and no reference. -->
+    <ProjectReference Include="@(ProcessProgram)" ReferenceOutputAssembly="false" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The libraries the programs run on: package dependencies, so they land in the host's output with the programs. -->
+    <ProjectReference Include="..\ManagedWebEngine.Ipc\ManagedWebEngine.Ipc.csproj" />
+    <ProjectReference Include="..\ManagedWebEngine.Sandbox.Linux\ManagedWebEngine.Sandbox.Linux.csproj" />
+    <ProjectReference Include="..\..\Hosts\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
+    <ProjectReference Include="..\..\Core\ManagedWebEngine.Core\ManagedWebEngine.Core.csproj" />
+    <ProjectReference Include="..\..\Net\ManagedWebEngine.Net.Abstractions\ManagedWebEngine.Net.Abstractions.csproj" />
+    <ProjectReference Include="..\..\Net\ManagedWebEngine.Net.HttpClient\ManagedWebEngine.Net.HttpClient.csproj" />
+    <ProjectReference Include="..\..\Net\ManagedWebEngine.Net.Cookies\ManagedWebEngine.Net.Cookies.csproj" />
+    <ProjectReference Include="..\..\Net\ManagedWebEngine.Net.Cache\ManagedWebEngine.Net.Cache.csproj" />
+    <ProjectReference Include="..\..\Html\ManagedWebEngine.Html.AngleSharp\ManagedWebEngine.Html.AngleSharp.csproj" />
+    <ProjectReference Include="..\..\Css\ManagedWebEngine.Css.AngleSharp\ManagedWebEngine.Css.AngleSharp.csproj" />
+    <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Text.HarfBuzz\ManagedWebEngine.Text.HarfBuzz.csproj" />
+    <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Text.Unicode\ManagedWebEngine.Text.Unicode.csproj" />
+    <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Images.Skia\ManagedWebEngine.Images.Skia.csproj" />
+    <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Images.Svg\ManagedWebEngine.Images.Svg.csproj" />
+    <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Paint.Skia\ManagedWebEngine.Paint.Skia.csproj" />
+    <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Compositor\ManagedWebEngine.Compositor.csproj" />
+    <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Layout\ManagedWebEngine.Layout.csproj" />
+    <ProjectReference Include="..\..\Script\ManagedWebEngine.Script.Jint\ManagedWebEngine.Script.Jint.csproj" />
+    <ProjectReference Include="..\..\Wasm\ManagedWebEngine.Wasm.Compiler\ManagedWebEngine.Wasm.Compiler.csproj" />
+    <ProjectReference Include="..\..\Gpu\ManagedWebEngine.Gpu.Abstractions\ManagedWebEngine.Gpu.Abstractions.csproj" />
+    <ProjectReference Include="..\..\Gpu\ManagedWebEngine.Gpu.WebGl\ManagedWebEngine.Gpu.WebGl.csproj" />
+    <ProjectReference Include="..\..\Gpu\ManagedWebEngine.Gpu.WebGpu\ManagedWebEngine.Gpu.WebGpu.csproj" />
+    <ProjectReference Include="..\..\WebApi\ManagedWebEngine.WebApi.Storage\ManagedWebEngine.WebApi.Storage.csproj" />
+  </ItemGroup>
+
+  <!--
+    Publishes every program framework-dependent for every runtime identifier and packs its own files (the .dll, the
+    .deps.json, the .runtimeconfig.json and the apphost) into programs/<rid>/; and once without one (portable), whose
+    .dll, .deps.json and .runtimeconfig.json go into programs/portable/ for hosts built without a runtime identifier (their
+    native assets stay under runtimes/<rid>/native, where only a portable .deps.json finds them). The libraries come as
+    dependencies.
+  -->
+  <Target Name="AddProcessPrograms">
+    <ItemGroup>
+      <_ProcessProgramPublish Include="@(ProcessProgram)">
+        <Rid>%(ProcessProgramRid.Identity)</Rid>
+      </_ProcessProgramPublish>
+      <_ProcessProgramPublish Update="@(_ProcessProgramPublish)"
+        AdditionalProperties="RuntimeIdentifier=%(Rid);SelfContained=false;PublishDir=$(ProcessProgramsDir)%(Rid)/%(Filename)/" />
+      <_ProcessProgramPublish Include="@(ProcessProgram)" Rid="portable"
+        AdditionalProperties="SelfContained=false;PublishDir=$(ProcessProgramsDir)portable/%(Filename)/" />
+    </ItemGroup>
+    <MSBuild Projects="@(_ProcessProgramPublish)" Targets="Publish" Properties="Configuration=$(Configuration)" />
+    <ItemGroup>
+      <_ProcessProgramFile Include="$(ProcessProgramsDir)%(_ProcessProgramPublish.Rid)/%(_ProcessProgramPublish.Filename)/%(_ProcessProgramPublish.Filename)*"
+                           Exclude="$(ProcessProgramsDir)%(_ProcessProgramPublish.Rid)/%(_ProcessProgramPublish.Filename)/*.pdb">
+        <Rid>%(_ProcessProgramPublish.Rid)</Rid>
+      </_ProcessProgramFile>
+      <!-- The portable publish's apphost is the one of the machine that packs: the targets take the apphost of programs/<rid>/. -->
+      <_ProcessProgramFile Remove="@(_ProcessProgramFile)" Condition="'%(Rid)' == 'portable' and '%(Extension)' != '.dll' and '%(Extension)' != '.json'" />
+      <TfmSpecificPackageFile Include="@(_ProcessProgramFile)" PackagePath="programs/%(Rid)/" />
+    </ItemGroup>
+  </Target>
+</Project>
