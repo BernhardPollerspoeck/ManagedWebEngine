@@ -52,7 +52,7 @@ public static class IpcSerializer
         typeof(WebAuthnRequested), typeof(WebAuthnCancelled), typeof(WebAuthnFieldFocused),
         typeof(PrintData), typeof(PrintBand), typeof(PrintFinished), typeof(PrintRequested),
         typeof(LoginFormsFound), typeof(LoginFieldFocused), typeof(LoginSubmitted), typeof(InlineResourceRequested),
-        typeof(UrlCheckRequest), typeof(BroadcastPosted),
+        typeof(UrlCheckRequest), typeof(BroadcastPosted), typeof(NavigationTimingsReported),
     ];
 
     private static readonly JsonSerializerOptions Options = new()
@@ -242,6 +242,7 @@ public static class IpcSerializer
 [JsonSerializable(typeof(NetworkRequestFinished))]
 [JsonSerializable(typeof(NetworkRequestFailed))]
 [JsonSerializable(typeof(ResponseBody))]
+[JsonSerializable(typeof(NavigationTimingsReported))]
 [JsonSerializable(typeof(PerformanceMetricsReported))]
 [JsonSerializable(typeof(RemoteProperties))]
 [JsonSerializable(typeof(CopyToClipboard))]

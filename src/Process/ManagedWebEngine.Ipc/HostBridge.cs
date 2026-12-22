@@ -5,7 +5,8 @@ namespace ManagedWebEngine.Ipc;
 
 /// <summary>
 /// The renderer's end of what the engine in the host's process gets from the host directly (#1487): the host's URL check,
-/// asked over the connection (<see cref="IUrlCheck"/>), and the BroadcastChannel messages of the engine's other renderers.
+/// asked over the connection (<see cref="IUrlCheck"/>), the BroadcastChannel messages of the engine's other renderers, and
+/// the pages' phase timings for the host.
 /// The renderer's composition root passes it to its engine and to <see cref="IpcEngineServer.ServeAsync"/>, which connects
 /// it to the host.
 /// </summary>
@@ -14,6 +15,7 @@ public sealed class HostBridge : IUrlCheck
     private readonly ConcurrentDictionary<long, TaskCompletionSource<UrlVerdict>> _checks = [];
     private long _nextCheck;
     private Func<Host.EngineMessage, CancellationToken, Task>? _write;
+    private readonly ConcurrentDictionary<Host.PageId, Host.NavigationTimingsReported> _timings = [];
 
     /// <summary>
     /// A BroadcastChannel message of another renderer: the origin that keys storage, the channel's name and the encoded
@@ -52,6 +54,18 @@ public sealed class HostBridge : IUrlCheck
             _ = write(new BroadcastPosted(origin, name, data), CancellationToken.None);
         }
     }
+
+    /// <summary>
+    /// The page's latest phase timings (the engine's timings callback, on the engine thread before the frame goes out): they go
+    /// to the host right before the page's next frame.
+    /// </summary>
+    public void ReportTimings(Host.NavigationTimingsReported timings)
+    {
+        ArgumentNullException.ThrowIfNull(timings);
+        _timings[timings.Page] = timings;
+    }
+
+    internal Host.NavigationTimingsReported? TakeTimings(Host.PageId page) => _timings.TryRemove(page, out var timings) ? timings : null;
 
     internal void Connect(Func<Host.EngineMessage, CancellationToken, Task>? write) => Volatile.Write(ref _write, write);
 

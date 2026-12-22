@@ -5,7 +5,7 @@ using ManagedWebEngine.Renderer;
 
 // ManagedWebEngine.Renderer (--endpoint <pipe-name-or-socket-path> | --endpoint-handle <handle>) --frames <directory>
 //   --network <pipe-name-or-socket-path> [--broker <socket-path> --frames-socket <socket-path> --sandbox full|filter]
-//   [--process-broker <socket-path-or-pipe-name> | --process-broker-handle <handle>] [--gpu-in-process] [--media-process] [--system-fonts] [--no-caret-blink] [--animation-time <ms>] [--site-isolation] [--url-check] [--test-hooks]
+//   [--process-broker <socket-path-or-pipe-name> | --process-broker-handle <handle>] [--gpu-in-process] [--media-process] [--system-fonts] [--no-caret-blink] [--animation-time <ms>] [--site-isolation] [--url-check] [--timings] [--test-hooks]
 //   [--user-agent <json>]
 // Started by the host (IpcEngineConnection.Start), not by people: connects to the host's endpoint, serves one connection
 // and ends when the host closes it. It has no network of its own: requests, cookies and cache go to the engine's network
@@ -37,6 +37,7 @@ TimeSpan? animationTime = null;
 var siteIsolation = false;
 var testHooks = false;
 var urlCheck = false;
+var timings = false;
 ManagedWebEngine.Host.UserAgentOptions? userAgent = null;
 for (var i = 0; i < args.Length; i++)
 {
@@ -96,6 +97,10 @@ for (var i = 0; i < args.Length; i++)
         case "--user-agent" when hasValue:
             // The host's identity options (#1274, RendererProcessOptions.UserAgent).
             userAgent = IpcSerializer.DeserializeUserAgent(args[++i]);
+            break;
+        case "--timings":
+            // The host wants the pages' phase timings (#1487): they go to it before each frame (NavigationTimingsReported).
+            timings = true;
             break;
         case "--url-check":
             // The host has a URL check (#1487, RendererProcessOptions.UrlCheck): this engine asks it over the connection.
@@ -171,7 +176,7 @@ await using (processBrokerStream)
 
     await using var engine = RendererEngine.Start(networkClient, systemFonts, caretBlinks, animationTime, filesThroughNetwork: sandbox is not null,
         siteIsolation: siteIsolation, gpu: gpuClient, userAgent: userAgent, media: mediaClient, urlCheck: urlCheck ? bridge : null,
-        broadcasts: broadcasts);
+        broadcasts: broadcasts, timings: timings ? bridge.ReportTimings : null);
     if (sandbox is not null)
     {
         // From here on: no new socket, no program, no ptrace, no mount (and in the full sandbox no network, no other files).

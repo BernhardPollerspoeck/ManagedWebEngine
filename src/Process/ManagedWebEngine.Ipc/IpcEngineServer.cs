@@ -88,7 +88,7 @@ public static class IpcEngineServer
         using var frames = new SharedFrameWriter(framesDirectory, (frameDescriptors as System.Net.Sockets.NetworkStream)?.Socket);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         using var writeLock = new SemaphoreSlim(1, 1);
-        var toHost = Task.Run(() => ForwardToHostAsync(engine, stream, frames, writeLock, stop), CancellationToken.None);
+        var toHost = Task.Run(() => ForwardToHostAsync(engine, stream, frames, writeLock, stop, bridge), CancellationToken.None);
         bridge?.Connect(async (message, token) =>
         {
             try
@@ -197,13 +197,19 @@ public static class IpcEngineServer
     // If this direction stops (the host is gone, a frame cannot be copied), the other one stops too, so the renderer ends and
     // the host sees the end of the connection instead of waiting for messages that never come.
     private static async Task ForwardToHostAsync(IEngineConnection engine, Stream stream, SharedFrameWriter frames,
-        SemaphoreSlim writeLock, CancellationTokenSource stop)
+        SemaphoreSlim writeLock, CancellationTokenSource stop, HostBridge? bridge)
     {
         var cancellationToken = stop.Token;
         try
         {
             await foreach (var message in engine.ReadMessagesAsync(cancellationToken).ConfigureAwait(false))
             {
+                // The page's phase timings go before its frame, as the engine's callback runs before the frame goes out.
+                if (message is FrameReady && bridge?.TakeTimings(message.Page) is { } timings)
+                {
+                    await WriteAsync(stream, writeLock, IpcSerializer.Serialize(timings), cancellationToken).ConfigureAwait(false);
+                }
+
                 var outgoing = message is FrameReady frame
                     ? frame with { Buffer = frames.Write(frame.Page, frame.FrameId, engine.Frames.GetPixels(frame.Buffer), frame.Buffer.Stride) }
                     : message;
