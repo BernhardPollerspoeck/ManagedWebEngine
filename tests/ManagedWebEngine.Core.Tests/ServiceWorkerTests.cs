@@ -116,6 +116,32 @@ public sealed class ServiceWorkerTests
     }
 
     [Fact]
+    public async Task The_hosts_html_after_a_controlled_page_loads_from_the_network_and_not_through_its_worker()
+    {
+        await using var site = new Site();
+        site.Files["/sw.js"] = OfflineWorker;
+        site.Files["/page.js"] = """
+            window.run = async () => {
+              const container = navigator.serviceWorker;
+              const claimed = new Promise((resolve) => container.addEventListener('controllerchange', resolve));
+              const registration = await container.register('/sw.js');
+              await claimed;
+              while (registration.active.state !== 'activated') await sleep(20);
+              log('controlled');
+            };
+            """;
+        await using var session = await Session.StartAsync(site);
+        Assert.Equal(["controlled"], await session.NavigateAsync(site.Url("/page")));
+        Assert.Equal(1, site.Count("/data.txt"));
+
+        // The host's HTML (LoadHtml, #1458) has an opaque origin and no worker: its style sheet of the worker's site, which the
+        // worker would answer from its cache, comes from the network.
+        await session.LoadHtmlAsync("<link rel=stylesheet href='data.txt'><script>onload = () => console.log('done');</script>", site.Url("/"));
+
+        Assert.Equal(2, site.Count("/data.txt"));
+    }
+
+    [Fact]
     public async Task A_changed_script_installs_on_navigation_waits_and_activates_with_skip_waiting()
     {
         await using var site = new Site();
@@ -375,6 +401,16 @@ public sealed class ServiceWorkerTests
         }
 
         public Task<List<string>> NavigateAsync(string url) => ReadUntilDoneAsync(_connection, new NavigationId(++_navigation), url);
+
+        /// <summary>Shows the host's HTML (#1458) and collects its console lines until it logs "done".</summary>
+        public async Task<List<string>> LoadHtmlAsync(string html, string baseUrl)
+        {
+            var navigation = new NavigationId(++_navigation);
+            await _connection.SendAsync(new LoadHtml(Page, navigation, html, baseUrl), TestContext.Current.CancellationToken);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(60));
+            return await ReadAsync(_connection, navigation, [], timeout.Token);
+        }
 
         public static async Task<List<string>> ReadUntilDoneAsync(IEngineConnection connection, NavigationId navigation, string url)
         {

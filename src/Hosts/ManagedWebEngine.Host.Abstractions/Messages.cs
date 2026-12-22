@@ -68,6 +68,28 @@ public sealed record Navigate(PageId Page, NavigationId Navigation, string Url, 
 }
 
 /// <summary>
+/// Shows Html as the page's document (#1458), without a URL to load it from; the host picks the id so it can match replies, as
+/// for <see cref="Navigate"/>. The document's URL is about:blank and its origin is opaque (as Chrome's for such content);
+/// relative URLs resolve against BaseUrl (a &lt;base&gt; element of Html wins), without one against about:blank, so they load
+/// nothing. The navigation reports NavigationCommitted with the URL about:blank; a Reload shows the same Html again.
+/// </summary>
+public sealed record LoadHtml(PageId Page, NavigationId Navigation, string Html, string? BaseUrl = null) : HostMessage(Page);
+
+/// <summary>
+/// The host's answer to <see cref="InlineResourceRequested"/> with the same RequestId (#1458): the resource's MimeType (a
+/// Content-Type, e.g. "image/png"; null leaves the decoder to sniff) and its bytes; Data null when the host has none, then the
+/// load fails and an image stays empty. An unknown RequestId is ignored.
+/// </summary>
+public sealed record InlineResourceAnswered(PageId Page, long RequestId, string? MimeType, byte[]? Data) : HostMessage(Page)
+{
+    public bool Equals(InlineResourceAnswered? other) =>
+        other is not null && base.Equals(other) && RequestId == other.RequestId && MimeType == other.MimeType
+        && (Data is null ? other.Data is null : other.Data is not null && Data.AsSpan().SequenceEqual(other.Data));
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, MimeType, Data?.Length);
+}
+
+/// <summary>
 /// The host's answer to <see cref="UnsafeUrlContinueRequested"/>: the person goes on to Url although the host's URL check
 /// (EngineServices.UrlCheck) flagged it. The engine loads Url, without asking the check again, in every frame of the page that
 /// shows its warning page for Url; for the top-level frame under the navigation that was blocked, so the host's history
@@ -979,6 +1001,15 @@ public sealed record DropEffectChanged(PageId Page, DragEffects Effect) : Engine
 /// Windows, text/html on Linux). A copy or cut listener that canceled the event decides both with clipboardData.setData.
 /// </summary>
 public sealed record CopyToClipboard(PageId Page, string Text, string Html = "") : EngineMessage(Page);
+
+/// <summary>
+/// The top-level document of the host's HTML (<see cref="LoadHtml"/>) loads a cid: URL (#1458; RFC 2392, an embedded part of a
+/// mail) as an image, a style sheet or a font. The host answers with <see cref="InlineResourceAnswered"/> and the same
+/// RequestId, with the part's bytes or none; the load waits for the answer (a host that sends LoadHtml must answer every
+/// request). Any other document, a frame, a script's fetch or XHR and a navigation get no part without asking. cid: never
+/// goes to the network, so it is no external content.
+/// </summary>
+public sealed record InlineResourceRequested(PageId Page, long RequestId, string Url) : EngineMessage(Page);
 
 /// <summary>
 /// A page called <c>navigator.clipboard.readText()</c> or <c>read()</c> with user activation (#1423): the host asks the person

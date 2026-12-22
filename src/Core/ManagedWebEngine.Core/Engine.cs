@@ -194,6 +194,14 @@ internal sealed class Engine : IAsyncDisposable
                         : null);
                 break;
 
+            case LoadHtml load when _pages.TryGetValue(load.Page, out var page):
+                page.LoadHtml(load.Navigation, load.Html, load.BaseUrl);
+                break;
+
+            case InlineResourceAnswered answer when _pages.TryGetValue(answer.Page, out var page):
+                page.AnswerInlineResource(answer);
+                break;
+
             case Reload reload when _pages.TryGetValue(reload.Page, out var page):
                 page.Reload(reload.Navigation);
                 break;
@@ -490,6 +498,9 @@ internal sealed class Engine : IAsyncDisposable
 
     /// <summary>See <see cref="Page.LayoutsSkipped"/>; for tests.</summary>
     internal int LayoutsSkipped(PageId page) => _pages.TryGetValue(page, out var found) ? found.LayoutsSkipped : 0;
+
+    /// <summary>The origin of the page's top-level document, for the tests of LoadHtml (#1458).</summary>
+    internal Origin? TopOrigin(PageId page) => _pages.TryGetValue(page, out var found) ? found.TopOrigin : null;
 
     /// <summary>
     /// The rendering update after every task, and the end of the task for each page's task timing: a page that worked in the

@@ -144,7 +144,14 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                     UpdateFrameMasks(page);
                     break;
                 case Navigate navigate:
+                    // A navigation that ends as a download keeps the shown document: then the HTML comes back (#1458).
+                    page.Shown = (page.Url, page.Html);
                     page.Url = navigate.Url;
+                    page.Html = null;
+                    break;
+                case LoadHtml html:
+                    page.Url = "about:blank";
+                    page.Html = html;
                     break;
                 case SetInspectorEnabled inspector:
                     page.InspectorEnabled = inspector.Enabled;
@@ -226,10 +233,12 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
             {
                 case Reload reload:
                     // Without a URL there is nothing to load: the page comes back empty, as it was.
-                    Start(page, page.Url is { } url ? [new Navigate(page.Create.Page, reload.Navigation, url)] : []);
+                    // The host's HTML (#1458) comes back as it was; it has no URL to load.
+                    Start(page, page.Html is { } shown ? [shown with { Navigation = reload.Navigation }]
+                        : page.Url is { } url ? [new Navigate(page.Create.Page, reload.Navigation, url)] : []);
                     break;
-                case Navigate navigate:
-                    Start(page, [navigate]);
+                case Navigate or LoadHtml:
+                    Start(page, [message]);
                     break;
                 case GetPageText or SerializeDocument or GetAccessibilityTree or GetDomChildren or GetNodeStyles or GetBoxModel
                     or SelectOptions or EvaluateScript or CallScriptFunction or GetRemoteProperties or EvaluateOnCallFrame
@@ -418,6 +427,12 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
 
                 switch (message)
                 {
+                    case InlineResourceRequested inline when !inline.Url.StartsWith("cid:", StringComparison.OrdinalIgnoreCase)
+                        || (page.Owner is null && page.Html is null):
+                        // A renderer is not trusted (#1458): only cid: URLs of a page that shows the host's HTML reach the host's
+                        // resolver; anything else has no part.
+                        renderer.Outgoing.Writer.TryWrite(new InlineResourceAnswered(page.Create.Page, inline.RequestId, null, null));
+                        continue;
                     case RemoteFrameChanged changed:
                         FrameChanged(page, changed);
                         continue;
@@ -447,8 +462,13 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                         page.HostFrameId = frame.FrameId;
                         _toHost.Writer.TryWrite(frame with { Buffer = frame.Buffer with { BufferIndex = index } });
                         continue;
+                    case NavigationFailed { Error: NavigationError.Download }:
+                        (page.Url, page.Html) = page.Shown;
+                        break;
                     case NavigationCommitted committed:
                         page.Url = committed.Url;
+                        // A document of another URL replaced the host's HTML (#1458).
+                        page.Html = committed.Url == "about:blank" ? page.Html : null;
                         break;
                     case UserAgentMaskActive or UserAgentMaskEnded:
                         // The page's mask goes on to its remote frames (#1274); the host hears it too.
@@ -734,6 +754,10 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                     _ => message with { Page = topPage.Create.Page },
                 });
                 break;
+            case InlineResourceRequested inline:
+                // The host's cid: parts belong to the documents of its own pages (#1458): a cross-site frame's have none.
+                Send(framePage, new InlineResourceAnswered(framePage.Create.Page, inline.RequestId, null, null));
+                break;
             case ConsoleMessage or CursorChanged or MediaFullscreenRequested:
                 var top = framePage;
                 while (top.Owner is { } around)
@@ -927,6 +951,12 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
 
         /// <summary>The last URL navigated to (committed URL after redirects).</summary>
         public string? Url { get; set; }
+
+        /// <summary>The host's HTML the page shows (#1458), loaded again after a crash; null for a URL's document.</summary>
+        public LoadHtml? Html { get; set; }
+
+        /// <summary>The URL and HTML before the host's last Navigate, back in place when that navigation was a download (#1458).</summary>
+        public (string? Url, LoadHtml? Html) Shown { get; set; }
 
         /// <summary>
         /// For a frame page: the URL the manager itself last sent it to (not what its renderer says), whose site the login

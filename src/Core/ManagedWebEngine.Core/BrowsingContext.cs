@@ -48,7 +48,9 @@ internal sealed partial class BrowsingContext : IDisposable
     private string? _currentUrl;
 
     // The URL and request of the shown document while a navigation runs: a download keeps them (#1272), so a reload reloads it.
-    private (string? Url, DocumentRequest? Request) _shown;
+    // What the shown document came from, for a navigation that ends as a download and keeps it: its URL and request, or the
+    // host's HTML and the document parsed from it (#1458).
+    private (string? Url, DocumentRequest? Request, (string Html, Url Base)? Html, Document? HtmlDocument) _shown;
     private bool _scriptsReady;
     private ScriptRunner? _scripts;
 
@@ -109,6 +111,8 @@ internal sealed partial class BrowsingContext : IDisposable
             ? page.AcceptLanguageForNavigation(url)
             : page.AcceptLanguage;
         _loader.Blobs = page.BlobUrls;
+        // cid: parts (#1458) only for the top-level document of the host's HTML; every other document gets none.
+        _loader.InlineResources = parent is null ? InlineResourceAsync : null;
         _loader.Auth = page.HttpAuth;
         if (parent is null && page.ServiceWorkers is not null)
         {
@@ -578,6 +582,19 @@ internal sealed partial class BrowsingContext : IDisposable
     /// <summary>The method and body of the current document's navigation (null for GET); a reload sends them again.</summary>
     public DocumentRequest? CurrentRequest { get; private set; }
 
+    /// <summary>The host's HTML the top-level context shows or loads (<see cref="LoadHtml"/>, #1458); null for a URL's document.</summary>
+    public (string Html, Url Base)? CurrentHtml { get; private set; }
+
+    // The document parsed from the host's HTML (#1458) until the next navigation starts: only its loads may ask the host for cid: parts.
+    private Document? _htmlDocument;
+
+    /// <summary>
+    /// A cid: part for the top-level context's loader (#1458): asked from the host only while the context loads or shows the
+    /// host's HTML, so a page navigated to afterwards (or the one before) gets none.
+    /// </summary>
+    private Task<LoadedResource?> InlineResourceAsync(Url url, CancellationToken cancellationToken) =>
+        _htmlDocument is not null ? _page.RequestInlineResourceAsync(url, cancellationToken) : Task.FromResult<LoadedResource?>(null);
+
     private (string Url, UrlThreat Threat, Document Document)? _urlWarning;
 
     /// <summary>The URL and threat of the URL check's warning page while the context shows it; null otherwise.</summary>
@@ -672,7 +689,7 @@ internal sealed partial class BrowsingContext : IDisposable
     public void Navigate(NavigationId navigation, string url, bool revalidate, DocumentRequest? request = null, bool skipUrlCheck = false)
     {
         Stop();
-        _shown = (_currentUrl, CurrentRequest);
+        _shown = (_currentUrl, CurrentRequest, CurrentHtml, _htmlDocument);
         CurrentRequest = request;
         _loader.Revalidate = revalidate;
         // Every request of this navigation (document, style sheets, images) goes through the page's proxy of now.
@@ -682,7 +699,30 @@ internal sealed partial class BrowsingContext : IDisposable
         _loading = loading;
         _navigation = navigation;
         _currentUrl = url;
+        CurrentHtml = null;
+        _htmlDocument = null;
         _ = NavigateAsync(navigation, url, null, loading.Token, request, skipUrlCheck);
+    }
+
+    /// <summary>
+    /// Shows the host's <paramref name="html"/> in the top-level context (#1458): the document about:blank with an opaque origin,
+    /// its relative URLs resolved against <paramref name="baseUrl"/>, through the srcdoc path of the iframes.
+    /// </summary>
+    public void LoadHtml(NavigationId navigation, string html, Url baseUrl)
+    {
+        Stop();
+        _shown = (_currentUrl, CurrentRequest, CurrentHtml, _htmlDocument);
+        CurrentRequest = null;
+        _loader.Revalidate = false;
+        _loader.Proxy = _page.Proxy;
+        _loader.EmbedderTopLevelSite = _page.EmbedderTopLevelSite;
+        var loading = new CancellationTokenSource();
+        _loading = loading;
+        _navigation = navigation;
+        _currentUrl = "about:blank";
+        CurrentHtml = (html, baseUrl);
+        _htmlDocument = null;
+        _ = NavigateAsync(navigation, "about:blank", (html, baseUrl), loading.Token);
     }
 
     /// <summary>
@@ -1041,12 +1081,24 @@ internal sealed partial class BrowsingContext : IDisposable
 
             if (srcdoc is { } inline)
             {
-                // The document of an iframe's srcdoc: about:srcdoc, with the base URL of the iframe's document.
-                Url.TryParse("about:srcdoc", null, out var srcdocUrl);
+                // The document of an iframe's srcdoc: about:srcdoc, with the base URL of the iframe's document. At the top level
+                // the host's HTML (LoadHtml, #1458): about:blank with an opaque origin (as Chrome's for such content) and the
+                // host's base URL; the host's history entry commits as about:blank.
+                Url.TryParse(IsTop ? "about:blank" : "about:srcdoc", null, out var srcdocUrl);
                 var bytes = Encoding.UTF8.GetBytes(inline.Html);
                 var (inlineParsed, inlineTime) = await Task.Run(() => TimedParse(bytes,
                     new HtmlParseOptions(srcdocUrl!) { TransportEncoding = "utf-8", ScriptingEnabled = ScriptingEnabledFor([]) }), cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
+                if (IsTop)
+                {
+                    inlineParsed.Document.Origin = Origin.CreateOpaque();
+                    Publish(new NavigationCommitted(_page.Id, navigation, srcdocUrl!.Href, 200));
+                    _page.TopDocumentCommitted(srcdocUrl);
+                    // An opaque document has no service worker; the one before stops being a client.
+                    DropServiceWorkerClient();
+                    _htmlDocument = inlineParsed.Document;
+                }
+
                 _page.AddParseTime(inlineTime);
                 _responseReferrerPolicy = null;
                 _responseCsp = [];
@@ -1108,7 +1160,7 @@ internal sealed partial class BrowsingContext : IDisposable
             if (DownloadFileName.IsAttachment(resource.Headers.Get("Content-Disposition")) || IsDownloadType(resource.MimeType))
             {
                 StartDownload(resource, null);
-                (_currentUrl, CurrentRequest) = _shown;
+                (_currentUrl, CurrentRequest, CurrentHtml, _htmlDocument) = _shown;
                 LoadsDone |= !IsTop;
                 Parent?.CheckFramesLoaded();
                 if (IsTop)
