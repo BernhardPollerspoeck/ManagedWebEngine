@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Image cache sample</title>
+<style>
+  body { margin: 16px; font-family: sans-serif; color: #222; }
+  #stage { width: 400px; height: 280px; border: 1px solid #ccd; margin-top: 12px; }
+  #stage img { width: 400px; height: 280px; display: block; }
+  #status { font: 14px monospace; margin-top: 8px; }
+</style>
+</head>
+<body>
+<h1>Image cache sample</h1>
+<p>Shows 500 different images of 1200 × 840 pixels one after another, each removed again for the next (about 4 MB each
+once decoded, about 2 GB together). Open F12 and its Memory tab while it runs: the bytes of the decoded images stay at
+128 MiB (134.2 MB, as the tab counts) or below (#1466), only their count grows.</p>
+<button id="start">Start</button>
+<div id="status">Not started.</div>
+<div id="stage"></div>
+<script>
+  // ?start starts at once and ?count=N shows N images instead of 500 (the demo's screenshot test).
+  const query = new URLSearchParams(location.search);
+  const total = Number(query.get('count')) || 500;
+  const canvas = document.createElement('canvas');
+  canvas.width = 1200;
+  canvas.height = 840;
+  const context = canvas.getContext('2d');
+
+  // A different image each time: its own colour and number, so every data URL differs.
+  function makeImage(i) {
+    context.fillStyle = 'hsl(' + (i * 37 % 360) + ', 70%, 55%)';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.fillStyle = '#fff';
+    context.font = '200px sans-serif';
+    context.fillText(String(i + 1), 80, 500);
+    return canvas.toDataURL('image/png');
+  }
+
+  // Shows image i in place of the one before; the next follows once it has loaded, the last one stays.
+  function show(i) {
+    const stage = document.getElementById('stage');
+    stage.textContent = '';
+    const img = document.createElement('img');
+    img.alt = 'Image ' + (i + 1);
+    img.onload = () => {
+      console.log('image-cache-sample: loaded ' + (i + 1));
+      next(i);
+    };
+    img.onerror = () => {
+      console.log('image-cache-sample: error ' + (i + 1));
+      next(i);
+    };
+    img.src = makeImage(i);
+    stage.appendChild(img);
+    document.getElementById('status').textContent = 'Image ' + (i + 1) + ' of ' + total;
+  }
+
+  function next(i) {
+    if (i + 1 < total) {
+      setTimeout(() => show(i + 1), 20);
+      return;
+    }
+
+    document.getElementById('status').textContent = 'Done: ' + total + ' images shown, each removed for the next; the last one stays.';
+    document.getElementById('start').disabled = false;
+    console.log('image-cache-sample: done');
+  }
+
+  function start() {
+    document.getElementById('start').disabled = true;
+    show(0);
+  }
+
+  document.getElementById('start').addEventListener('click', start);
+  if (query.has('start')) {
+    start();
+  }
+</script>
+</body>
+</html>

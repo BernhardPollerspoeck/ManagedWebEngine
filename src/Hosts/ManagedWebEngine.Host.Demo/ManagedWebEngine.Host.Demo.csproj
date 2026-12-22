@@ -69,5 +69,7 @@
     <None Include="DragAndDropSample.html" CopyToOutputDirectory="PreserveNewest" />
     <!-- The Linux check page (#1461), linked from the start page. -->
     <None Include="LinuxCheck.html" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The image cache sample (#1466), linked from the start page. -->
+    <None Include="ImageCacheSample.html" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

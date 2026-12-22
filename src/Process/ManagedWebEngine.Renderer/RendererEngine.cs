@@ -91,6 +91,8 @@ internal static class RendererEngine
             PopupsWithoutOpener = true,
             // The host's identity options (#1274), from --user-agent.
             UserAgent = userAgent ?? new UserAgentOptions(),
+            // Out of memory on the engine thread (#1466): the process ends with the exit code its host reads as such.
+            OutOfMemory = _ => IpcEngineServer.ExitOutOfMemory(),
         };
         return InProcessEngine.Start(caretBlinks ? engine : engine with { CaretBlinkInterval = null });
     }

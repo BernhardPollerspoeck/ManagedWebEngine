@@ -102,6 +102,32 @@ public sealed class SkiaPaintBackendTests
     }
 
     [Fact]
+    public void An_image_keeps_its_copy_only_while_renders_draw_it()
+    {
+        var resources = new TestImages(Fonts);
+        var first = resources.Add(4, 4, Green);
+        var second = resources.Add(4, 4, Orange);
+        using var backend = new SkiaPaintBackend();
+        using var surface = backend.CreateSurface(new PixelSize(40, 20));
+        DisplayList Draw(params ManagedWebEngine.Images.ImageId[] images) =>
+            new([.. images.Select((image, i) => new DrawImage(image, new Rect(0, 0, 4, 4), new Rect(i * 20, 0, 20, 20), ImageSampling.Pixelated))],
+                new Size(40, 20));
+
+        backend.Render(Draw(first, second), surface, 1, resources);
+        Assert.Equal(2, backend.ImagesKept);
+
+        // The first is no longer drawn (removed, or its pixels dropped by the page's image cache): its copy goes.
+        backend.Render(Draw(second), surface, 1, resources);
+        Assert.Equal(1, backend.ImagesKept);
+        backend.Render(Draw(), surface, 1, resources);
+        Assert.Equal(0, backend.ImagesKept);
+
+        // Drawn again, it is copied again and drawn as before.
+        backend.Render(Draw(first), surface, 1, resources);
+        Assert.Equal(1, backend.ImagesKept);
+    }
+
+    [Fact]
     public void Glyph_clip_paints_only_inside_the_letters()
     {
         var glyphs = GlyphIds("HH");

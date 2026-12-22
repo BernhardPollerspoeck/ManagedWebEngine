@@ -14,6 +14,9 @@ using ManagedWebEngine.Renderer;
 // host over the broker, and the frames' shared memory goes to the host as descriptors over the frames socket. With --gpu-broker
 // (or, in the Windows sandbox, the inherited pipe of --gpu-broker-handle) WebGPU and WebGL run in the engine's GPU process
 // (#1222), reached through the host; without it in this process.
+// An allocation that fails under the memory limit ends the renderer with the exit code the host reads as out of memory (#1466).
+IpcEngineServer.EndOnOutOfMemory();
+
 string? endpoint = null;
 long? endpointHandle = null;
 string? frames = null;
