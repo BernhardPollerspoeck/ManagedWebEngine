@@ -4,12 +4,33 @@ using static ManagedWebEngine.Script.IL.Operations;
 
 namespace ManagedWebEngine.Script.IL;
 
-/// <summary>An ArrayBuffer: its bytes, fixed-length or resizable up to <see cref="MaxByteLength"/>, and detached after a transfer.</summary>
+/// <summary>
+/// An ArrayBuffer: its bytes, fixed-length or resizable up to <see cref="MaxByteLength"/>, and detached after a transfer. A
+/// SharedArrayBuffer (#1469) is one over a <see cref="SharedBlock"/>: its bytes and length live in the block, which the
+/// SharedArrayBuffers of other realms and threads over the same memory share.
+/// </summary>
 internal sealed class JsArrayBuffer(JsObject? prototype, int byteLength, double? maxByteLength) : JsObject(prototype)
 {
+    /// <summary>A SharedArrayBuffer of this realm over <paramref name="block"/>.</summary>
+    public JsArrayBuffer(JsObject? prototype, SharedBlock block) : this(prototype, 0, block.MaxByteLength)
+    {
+        Data = block.Data;
+        Shared = block;
+    }
+
     public byte[] Data = new byte[byteLength];
 
-    public int ByteLength = byteLength;
+    /// <summary>The shared memory of a SharedArrayBuffer; null for an ArrayBuffer.</summary>
+    public SharedBlock? Shared { get; }
+
+    private int _byteLength = byteLength;
+
+    /// <summary>The length in bytes; a SharedArrayBuffer's is its block's, which a grow in another realm changes too.</summary>
+    public int ByteLength
+    {
+        get => Shared is { } shared ? Volatile.Read(ref shared.ByteLength) : _byteLength;
+        set => _byteLength = value;
+    }
 
     /// <summary>[[ArrayBufferMaxByteLength]] of a resizable buffer; null for a fixed-length one.</summary>
     public double? MaxByteLength { get; } = maxByteLength;
@@ -36,6 +57,40 @@ internal sealed class JsArrayBuffer(JsObject? prototype, int byteLength, double?
 
         ByteLength = newByteLength;
     }
+}
+
+/// <summary>
+/// The memory of a SharedArrayBuffer (#1469), shared by every SharedArrayBuffer over it in any realm or thread: the bytes
+/// (a growable one's allocated up to its maximum at once, so the array never moves while other threads use it), the length,
+/// the lock of the Atomics operations and the waiter list of Atomics.wait, waitAsync and notify (ECMA-262 25.4.1).
+/// </summary>
+internal sealed class SharedBlock(byte[] data, int byteLength, double? maxByteLength)
+{
+    public byte[] Data { get; } = data;
+
+    public int ByteLength = byteLength;
+
+    /// <summary>The maximum of a growable buffer; null for a fixed-length one.</summary>
+    public double? MaxByteLength { get; } = maxByteLength;
+
+    /// <summary>The lock of the atomic operations, the length's growth and the waiter list; sync waiters wait on it.</summary>
+    public object Gate { get; } = new();
+
+    /// <summary>The waiters in the order they started to wait (the WaiterList of every byte index).</summary>
+    public List<AtomicsWaiter> Waiters { get; } = [];
+}
+
+/// <summary>
+/// A waiter of Atomics.wait (<see cref="Resolve"/> null: a blocked thread, woken through the block's lock) or
+/// Atomics.waitAsync (<see cref="Resolve"/> settles its promise in its own realm).
+/// </summary>
+internal sealed class AtomicsWaiter(int byteIndex, Action<string>? resolve)
+{
+    public int ByteIndex { get; } = byteIndex;
+
+    public Action<string>? Resolve { get; } = resolve;
+
+    public bool Notified;
 }
 
 /// <summary>The element types of the typed arrays (ECMA-262 Table 71).</summary>

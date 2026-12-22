@@ -32,7 +32,12 @@ internal enum TestResult
 /// The test's URL is its file URL, so its module imports and <c>import()</c> load the files next to it (the fixtures).
 /// A negative test passes when the error's constructor name is the expected type.
 /// </summary>
-internal sealed class Test262Runner(IScriptEngine engine, string harnessFolder, IReadOnlyDictionary<string, string>? skipFeatures = null)
+/// <param name="sharedMemory">
+/// The engine has SharedArrayBuffer and Atomics (#1469): its realms are cross-origin isolated, and as their agent can block
+/// (no document), the tests with the flag CanBlockIsTrue run and only those with CanBlockIsFalse are skipped.
+/// </param>
+internal sealed class Test262Runner(IScriptEngine engine, string harnessFolder, IReadOnlyDictionary<string, string>? skipFeatures = null,
+    bool sharedMemory = false)
 {
     /// <summary>The features this run skips: the engine's list of <see cref="FeatureSkipList"/>, Jint's by default.</summary>
     private readonly IReadOnlyDictionary<string, string> _skipFeatures = skipFeatures ?? FeatureSkipList.Features;
@@ -102,7 +107,8 @@ internal sealed class Test262Runner(IScriptEngine engine, string harnessFolder, 
     public TestOutcome Run(string source, string url)
     {
         var meta = Frontmatter.Parse(source);
-        if (meta.CanBlock || meta.Includes.Contains("atomicsHelper.js"))
+        var blockSkipped = sharedMemory ? meta.Flags.Contains("CanBlockIsFalse") : meta.CanBlock;
+        if (blockSkipped || meta.Includes.Contains("atomicsHelper.js"))
         {
             return new TestOutcome(TestResult.SkipAgent, "Atomics/agent test (CanBlock flag or $262.agent)");
         }
@@ -252,7 +258,7 @@ internal sealed class Test262Runner(IScriptEngine engine, string harnessFolder, 
     /// <summary>A realm with the prelude; realm number n of a run is <c>$262.createRealm()</c> number n.</summary>
     private IScriptRealm CreateRealm(RunnerHost host, List<IScriptRealm> realms, string url)
     {
-        var realm = engine.CreateRealm(new ScriptRealmOptions(url, host) { Limits = Limits });
+        var realm = engine.CreateRealm(new ScriptRealmOptions(url, host) { Limits = Limits, CrossOriginIsolated = sharedMemory });
         realm.DefineGlobal("__test262Self", realms.Count);
         realms.Add(realm);
         DefineHostFunctions(realm, host, realms, url);

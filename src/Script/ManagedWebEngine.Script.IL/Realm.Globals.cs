@@ -74,6 +74,11 @@ internal sealed partial class Realm
         SetUpProxy();
         SetUpReflect();
         SetUpHost();
+        // As in Chrome and the Jint realm: only a cross-origin isolated realm has SharedArrayBuffer on its global (#1469).
+        if (!_options.CrossOriginIsolated)
+        {
+            g.DeleteOwn("SharedArrayBuffer");
+        }
     }
 
     private double LengthOf(JsObject o) => o is JsArray array ? array.Items.Count : Math.Max(0, Math.Min(ToIntegerOrInfinity(Get(o, "length")), 9007199254740991));

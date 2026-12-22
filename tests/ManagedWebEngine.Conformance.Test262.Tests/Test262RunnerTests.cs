@@ -104,6 +104,27 @@ public sealed class Test262RunnerTests : IDisposable
     }
 
     [Fact]
+    public void With_shared_memory_only_CanBlockIsFalse_and_agent_tests_are_skipped()
+    {
+        var own = new Test262Runner(new ILScriptEngine(), HarnessFolder(), FeatureSkipList.For("il"), sharedMemory: true);
+        var path = Path.Combine(_folder, "blocking.js");
+        string[] sources =
+        [
+            "/*---\nflags: [CanBlockIsTrue]\nfeatures: [SharedArrayBuffer, Atomics]\n---*/\n" +
+            "assert.sameValue(Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 0), 'timed-out');",
+            "/*---\nflags: [CanBlockIsFalse]\n---*/\n",
+            "/*---\nincludes: [atomicsHelper.js]\n---*/\n",
+        ];
+        var outcomes = sources.Select(source =>
+        {
+            File.WriteAllText(path, source);
+            return own.Run(source, new Uri(path).AbsoluteUri).Result;
+        }).ToArray();
+
+        Assert.Equal([TestResult.Pass, TestResult.SkipAgent, TestResult.SkipAgent], outcomes);
+    }
+
+    [Fact]
     public void A_module_test_runs_as_module_and_imports_the_files_next_to_it()
     {
         File.WriteAllText(Path.Combine(_folder, "answer_FIXTURE.js"), "export var answer = 42;");

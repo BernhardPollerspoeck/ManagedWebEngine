@@ -54,7 +54,7 @@ var prefix = args.Length == 4 ? args[3] : string.Empty;
 var testFolder = Path.Combine(dataFolder, "test");
 Directory.CreateDirectory(resultsFolder);
 IScriptEngine engine = engineName == "il" ? new ILScriptEngine() : new JintScriptEngine();
-var runner = new Test262Runner(engine, Path.Combine(dataFolder, "harness"), FeatureSkipList.For(engineName));
+var runner = new Test262Runner(engine, Path.Combine(dataFolder, "harness"), FeatureSkipList.For(engineName), sharedMemory: engineName == "il");
 var ownEngine = engineName == "il";
 
 var tests = Directory.EnumerateFiles(testFolder, "*.js", SearchOption.AllDirectories)
