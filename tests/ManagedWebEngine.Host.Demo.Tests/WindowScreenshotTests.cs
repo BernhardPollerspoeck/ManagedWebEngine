@@ -304,7 +304,7 @@ public sealed class WindowScreenshotTests
         var result = await Session.Dispatch(() =>
         {
             var connection = DemoEngine.Start();
-            var window = new MainWindow(connection, Program.StartPageUrl) { Width = 1024, Height = 768 };
+            var window = new MainWindow(connection, Program.StartPageUrl) { Width = 1024, Height = 1200 };
             var view = window.WebView;
             var devTools = window.DevTools;
             window.Show();
@@ -312,8 +312,14 @@ public sealed class WindowScreenshotTests
             window.ToggleDevTools();
             RunUntil(window, () => IsDone(view, 1));
 
-            // Console: a primitive and an object, expanded into its properties.
             devTools.Tabs.SelectedIndex = 1;
+            // An uncaught error of a timer: its console line shows the stack below the message (#1449).
+            devTools.ConsoleInput.Text = "setTimeout(function fromTimer() { null.answer; })";
+            devTools.SubmitConsoleInput();
+            RunUntil(window, () => devTools.ConsoleLines.GetLogicalDescendants().OfType<global::Avalonia.Controls.TextBlock>()
+                .Any(t => t.Text is { } text && text.StartsWith("Uncaught TypeError", StringComparison.Ordinal) && text.Contains("at fromTimer", StringComparison.Ordinal)));
+
+            // Console: a primitive and an object, expanded into its properties.
             devTools.ConsoleInput.Text = "document.title";
             devTools.SubmitConsoleInput();
             RunUntil(window, () => devTools.ConsoleLines.GetLogicalDescendants().OfType<global::Avalonia.Controls.TextBlock>().Any(t => t.Text == "\"Start\""));

@@ -132,7 +132,8 @@ public sealed class MutationObserverBindingTests
             main.title = 'x';
             """);
 
-        Assert.Equal(["Error: Uncaught Error: boom", "second ran"], log);
+        Assert.Equal(["Error: Uncaught Error: boom\n    at https://dom.test/page.html:3:36\n    at notifyMutationObservers (https://dom.test/page.html:3:22)",
+            "second ran"], log);
     }
 
     private static List<string> Run(string script)
