@@ -132,6 +132,8 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                     break;
                 case SetProxy proxy:
                     page.Create = page.Create with { Proxy = proxy.Proxy };
+                    // Its remote frames (cross-site iframes) go through the same proxy (#1481).
+                    UpdateFrameProxies(page, proxy.Proxy);
                     break;
                 case SetInitScripts scripts:
                     page.InitScripts = scripts;
@@ -582,6 +584,18 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         }
 
         Compose(page);
+    }
+
+    // Called under _lock: the page's remote frames, and theirs, take over a changed proxy; a restart replays it from Create.
+    private static void UpdateFrameProxies(PageState page, ProxySettings? proxy)
+    {
+        foreach (var frame in page.Frames.Values)
+        {
+            var child = frame.Child;
+            child.Create = child.Create with { Proxy = proxy };
+            Send(child, new SetProxy(child.Create.Page, proxy));
+            UpdateFrameProxies(child, proxy);
+        }
     }
 
     // Called under _lock: the frame pages of a masked page (the test page, or one whose site is on the mask list) are masked

@@ -141,6 +141,16 @@ internal sealed partial class ScriptRunner
         Run(new ScriptSource(ServiceWorkerScripts.Worker, version.ScriptUrl.Href));
     }
 
+    /// <summary>
+    /// <c>caches</c> alone, without <c>navigator.serviceWorker</c>, for a top-level document loaded through a proxy (#1481): its
+    /// page uses no service workers, but the Cache API stays.
+    /// </summary>
+    internal void InstallCacheStorage(ICacheStore? store, Url documentUrl)
+    {
+        DefineCacheGlobal(store, documentUrl.Origin.Serialize());
+        Run(new ScriptSource(ServiceWorkerScripts.Cache, documentUrl.Href));
+    }
+
     /// <summary><c>__swCache</c> of the Cache API script on the origin's caches in <paramref name="store"/>; nothing without a store.</summary>
     private void DefineCacheGlobal(ICacheStore? store, string origin)
     {
