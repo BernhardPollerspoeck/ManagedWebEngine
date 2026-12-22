@@ -90,10 +90,12 @@
     <Project Path="src/Process/ManagedWebEngine.Renderer/ManagedWebEngine.Renderer.csproj" />
     <Project Path="src/Process/ManagedWebEngine.Network/ManagedWebEngine.Network.csproj" />
     <Project Path="src/Process/ManagedWebEngine.GpuProcess/ManagedWebEngine.GpuProcess.csproj" />
+    <Project Path="src/Process/ManagedWebEngine.MediaProcess/ManagedWebEngine.MediaProcess.csproj" />
     <Project Path="src/Process/ManagedWebEngine.Sandbox.Abstractions/ManagedWebEngine.Sandbox.Abstractions.csproj" />
     <Project Path="src/Process/ManagedWebEngine.Sandbox.Windows/ManagedWebEngine.Sandbox.Windows.csproj" />
     <Project Path="src/Process/ManagedWebEngine.Sandbox.Linux/ManagedWebEngine.Sandbox.Linux.csproj" />
     <Project Path="src/Process/ManagedWebEngine.Sandbox.Linux.Launcher/ManagedWebEngine.Sandbox.Linux.Launcher.csproj" />
+    <Project Path="src/Process/ManagedWebEngine.Runtime/ManagedWebEngine.Runtime.csproj" />
   </Folder>
   <Folder Name="/src/Tooling/">
     <Project Path="src/Tooling/ManagedWebEngine.Cdp/ManagedWebEngine.Cdp.csproj" />

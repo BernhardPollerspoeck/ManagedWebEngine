@@ -1858,23 +1858,8 @@ public sealed class PaintPhase : IPaintPhase
                 return;
             }
 
-            var borderBox = new Rect(position.X, position.Y, image.Size.Width, image.Size.Height);
-            var border = new Edges(
-                HasLine(style.BorderTopStyle) ? style.BorderTopWidth : 0,
-                HasLine(style.BorderRightStyle) ? style.BorderRightWidth : 0,
-                HasLine(style.BorderBottomStyle) ? style.BorderBottomWidth : 0,
-                HasLine(style.BorderLeftStyle) ? style.BorderLeftWidth : 0);
-            var radii = Radii(style, image.Size);
-            // The fragment carries no used padding: lengths come from the style, percentages are taken of the box's own width.
-            var padding = new Edges(
-                style.PaddingTop.Resolve(image.Size.Width), style.PaddingRight.Resolve(image.Size.Width),
-                style.PaddingBottom.Resolve(image.Size.Width), style.PaddingLeft.Resolve(image.Size.Width));
-            PaintShadows(style, borderBox, border, radii, inset: false);
-            PaintBackground(style, [], borderBox, border, padding, radii, null, position);
-            PaintShadows(style, borderBox, border, radii, inset: true);
-            PaintBorder(style, borderBox, border, radii);
-            AddOutline(style, borderBox, radii);
-
+            // The fragment is the content box of its replaced box (LayoutDispatcher): that box's fragment paints the shadows,
+            // background, border and outline over its border box; painted here again they would land on the content box (#1483).
             var content = image.ContentRect;
             if (content.Width <= 0 || content.Height <= 0)
             {

@@ -184,9 +184,9 @@ public sealed class CustomElementTests
             "constructor 3",
             "constructor 3",
             "clone true",
-            "Error: Uncaught Error: broken",
+            "Error: Uncaught Error: broken\n    at XBroken (https://dom.test/page.html:12:34)\n    at createElement (https://dom.test/page.html:12:14)\n    at https://dom.test/page.html:15:16",
             "broken false true false true",
-            "Error: Uncaught Error: broken",
+            "Error: Uncaught Error: broken\n    at XBroken (https://dom.test/page.html:12:34)\n    at set innerHTML (https://dom.test/page.html:12:14)",
             "still running false",
         ], log);
     }

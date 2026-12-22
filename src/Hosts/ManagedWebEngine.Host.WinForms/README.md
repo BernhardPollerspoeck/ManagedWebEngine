@@ -23,6 +23,8 @@ view.ZoomFactor = 1.5;                                // 0.25 to 5
 
 Every member must be used on the UI thread; the control reads the connection's messages there while its handle exists.
 
+Proxy (#1481): the plain property `Proxy` (a `ProxySettings?`, null connects directly) sets the view's own proxy for all requests of its page; a change applies from the next navigation or reload on (see `ManagedWebEngine.Host.Core`).
+
 Printing (#1304): `PrintAsync()` opens the operating system's print dialog owned by its form and prints the page with the same pages as `PrintToPdfAsync`; without a dialog it returns `NotAvailable`. See `WebViewCore.PrintAsync` in ManagedWebEngine.Host.Core.
 
 ## What the control does

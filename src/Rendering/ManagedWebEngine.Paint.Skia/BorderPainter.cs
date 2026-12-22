@@ -5,7 +5,8 @@ namespace ManagedWebEngine.Paint.Skia;
 
 /// <summary>
 /// Draws <see cref="DrawBorder"/>: the ring between the outer and the inner rounded rectangle, one side at a time,
-/// each side clipped to its trapezoid (corners split along the line from the outer to the inner corner).
+/// each side clipped to its trapezoid (corners split along the line from the outer to the inner corner); adjacent filled
+/// sides of the same colour are clipped to their trapezoids together, so their corner join has no seam.
 /// Solid, Dashed, Dotted and Double; Groove, Ridge, Inset and Outset are drawn solid.
 /// </summary>
 internal static class BorderPainter
@@ -31,12 +32,104 @@ internal static class BorderPainter
         canvas.Save();
         canvas.ClipRoundRect(outer, SKClipOperation.Intersect, true);
         canvas.ClipRoundRect(inner, SKClipOperation.Difference, true);
-        DrawSide(canvas, border, outer, inner, border.Top, w.Top, Side.Top);
-        DrawSide(canvas, border, outer, inner, border.Right, w.Right, Side.Right);
-        DrawSide(canvas, border, outer, inner, border.Bottom, w.Bottom, Side.Bottom);
-        DrawSide(canvas, border, outer, inner, border.Left, w.Left, Side.Left);
+        (BorderSide Side, float Width, Side Which)[] sides =
+            [(border.Top, w.Top, Side.Top), (border.Right, w.Right, Side.Right), (border.Bottom, w.Bottom, Side.Bottom), (border.Left, w.Left, Side.Left)];
+        var drawn = new bool[sides.Length];
+        // On whole device pixels and without radii, the join of two painted sides is drawn crisp (#1483); the sides that
+        // paint nothing keep their anti-aliased joins (a disclosure triangle's slopes).
+        var crisp = IsOnWholePixels(canvas, border);
+        using var unpainted = new SKPath();
+        if (crisp)
+        {
+            foreach (var (side, width, which) in sides)
+            {
+                if (width > 0 && side.Color.A == 0)
+                {
+                    using var trapezoid = Trapezoid(border.Rect, w, which);
+                    unpainted.AddPath(trapezoid);
+                }
+            }
+        }
+
+        for (var i = 0; i < sides.Length; i++)
+        {
+            var (side, width, which) = sides[i];
+            if (drawn[i] || width <= 0 || side.Color.A == 0)
+            {
+                continue;
+            }
+
+            if (!IsFilled(side, width))
+            {
+                DrawSide(canvas, border, outer, inner, side, width, which);
+                continue;
+            }
+
+            // The filled sides of one colour are one shape (#1483): drawn side by side, each anti-aliased corner join would
+            // leave a seam where the two partial coverages meet (Acid2's nose). When crisp, the trapezoids (with those of the
+            // sides that paint nothing, whose joins the anti-aliased clip below draws) clip without anti-aliasing, so a pixel
+            // on the join of two painted colours takes one of them, not a blend; moved down by a sixteenth of a device pixel,
+            // a pixel whose centre lies exactly on a diagonal join takes the colour of the side above it (Acid2's nose, as its
+            // reference).
+            using var trapezoids = new SKPath();
+            for (var j = i; j < sides.Length; j++)
+            {
+                if (!drawn[j] && sides[j].Width > 0 && sides[j].Side.Color == side.Color && IsFilled(sides[j].Side, sides[j].Width))
+                {
+                    using var trapezoid = Trapezoid(border.Rect, w, sides[j].Which);
+                    trapezoids.AddPath(trapezoid);
+                    drawn[j] = true;
+                }
+            }
+
+            canvas.Save();
+            if (crisp)
+            {
+                if (!unpainted.IsEmpty)
+                {
+                    canvas.ClipPath(unpainted, SKClipOperation.Difference, true);
+                    trapezoids.AddPath(unpainted);
+                }
+
+                trapezoids.Offset(0, 1f / 16 / canvas.TotalMatrix.ScaleY);
+                canvas.ClipPath(trapezoids, SKClipOperation.Intersect, false);
+            }
+            else
+            {
+                canvas.ClipPath(trapezoids, SKClipOperation.Intersect, true);
+            }
+
+            using var paint = SkiaPaintBackend.Fill(side.Color);
+            canvas.DrawRoundRectDifference(outer, inner, paint);
+            canvas.Restore();
+        }
+
         canvas.Restore();
     }
+
+    /// <summary>
+    /// Whether the border box and its inner edges lie on whole device pixels under a matrix that only scales (not mirrored) and moves,
+    /// with square corners: then only the diagonal joins differ between anti-aliased and crisp drawing.
+    /// </summary>
+    private static bool IsOnWholePixels(SKCanvas canvas, DrawBorder border)
+    {
+        var m = canvas.TotalMatrix;
+        if (m.SkewX != 0 || m.SkewY != 0 || m.Persp0 != 0 || m.Persp1 != 0 || m.ScaleX <= 0 || m.ScaleY <= 0 || border.Radii != default)
+        {
+            return false;
+        }
+
+        var (rect, w) = (border.Rect, border.Widths);
+        float[] xs = [rect.X, rect.X + w.Left, rect.X + rect.Width - w.Right, rect.X + rect.Width];
+        float[] ys = [rect.Y, rect.Y + w.Top, rect.Y + rect.Height - w.Bottom, rect.Y + rect.Height];
+        return xs.All(x => IsWhole(x * m.ScaleX + m.TransX)) && ys.All(y => IsWhole(y * m.ScaleY + m.TransY));
+    }
+
+    private static bool IsWhole(float value) => Math.Abs(value - MathF.Round(value)) < 0.001f;
+
+    /// <summary>A side drawn as the whole ring within its trapezoid: every style but dashed, dotted and a wide enough double.</summary>
+    private static bool IsFilled(BorderSide side, float width) =>
+        side.Style is not (BorderLineStyle.Dashed or BorderLineStyle.Dotted) && !(side.Style == BorderLineStyle.Double && width >= 3);
 
     private static void DrawSide(SKCanvas canvas, DrawBorder border, SKRoundRect outer, SKRoundRect inner, BorderSide side, float width, Side which)
     {

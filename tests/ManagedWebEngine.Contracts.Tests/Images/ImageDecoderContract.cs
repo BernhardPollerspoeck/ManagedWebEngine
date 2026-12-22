@@ -78,4 +78,18 @@ public abstract class ImageDecoderContract
 public sealed class SkiaImageDecoderContract : ImageDecoderContract
 {
     protected override IImageDecoder CreateDecoder() => new ManagedWebEngine.Images.Skia.SkiaImageDecoder();
+
+    [Fact]
+    public void Premultiplication_rounds_down()
+    {
+        // Acid2's eyes (#1483): a dark grey at alpha 254 premultiplies to 32.87, which its reference takes as 32, not 33.
+        using var source = new SkiaSharp.SKBitmap(new SkiaSharp.SKImageInfo(1, 1, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Unpremul));
+        source.SetPixel(0, 0, new SkiaSharp.SKColor(33, 33, 33, 254));
+        using var png = source.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+
+        var bitmap = CreateDecoder().Decode(png.ToArray(), "image/png");
+
+        Assert.NotNull(bitmap);
+        Assert.Equal((byte[])[32, 32, 32, 254], bitmap.Pixels[..4].ToArray());
+    }
 }

@@ -32,6 +32,9 @@ internal sealed class ServiceWorkers : IDisposable
     /// <summary>How long a worker without events keeps running before it is stopped; the next event starts it again.</summary>
     public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>The clock of the idle timer (<see cref="IdleTimeout"/>); tests pass one they move themselves.</summary>
+    public TimeProvider Time { get; init; } = TimeProvider.System;
+
     /// <summary>
     /// A secure context in the sense of this engine (the ticket's rule): https, or http on localhost (<c>localhost</c>,
     /// <c>*.localhost</c>) or a loopback address, by the potentially trustworthy rule of mixed content (#1193).

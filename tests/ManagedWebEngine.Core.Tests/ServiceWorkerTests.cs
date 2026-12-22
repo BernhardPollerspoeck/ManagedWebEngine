@@ -116,6 +116,65 @@ public sealed class ServiceWorkerTests
     }
 
     [Fact]
+    public async Task The_hosts_html_after_a_controlled_page_loads_from_the_network_and_not_through_its_worker()
+    {
+        await using var site = new Site();
+        site.Files["/sw.js"] = OfflineWorker;
+        site.Files["/page.js"] = """
+            window.run = async () => {
+              const container = navigator.serviceWorker;
+              const claimed = new Promise((resolve) => container.addEventListener('controllerchange', resolve));
+              const registration = await container.register('/sw.js');
+              await claimed;
+              while (registration.active.state !== 'activated') await sleep(20);
+              log('controlled');
+            };
+            """;
+        await using var session = await Session.StartAsync(site);
+        Assert.Equal(["controlled"], await session.NavigateAsync(site.Url("/page")));
+        Assert.Equal(1, site.Count("/data.txt"));
+
+        // The host's HTML (LoadHtml, #1458) has an opaque origin and no worker: its style sheet of the worker's site, which the
+        // worker would answer from its cache, comes from the network.
+        await session.LoadHtmlAsync("<link rel=stylesheet href='data.txt'><script>onload = () => console.log('done');</script>", site.Url("/"));
+
+        Assert.Equal(2, site.Count("/data.txt"));
+    }
+
+    [Fact]
+    public async Task A_page_with_a_proxy_uses_no_service_worker_but_keeps_the_cache_api()
+    {
+        // #1481: the workers belong to the whole engine and load directly, so a page with a proxy has none. The proxy is on
+        // localhost, which connects directly anyway: only the page's having a proxy counts.
+        await using var site = new Site();
+        site.Files["/sw.js"] = OfflineWorker;
+        site.Files["/page.js"] = """
+            window.run = async () => {
+              log('worker', typeof navigator.serviceWorker, 'caches', typeof caches);
+              if (!navigator.serviceWorker) return;
+              if (navigator.serviceWorker.controller) { log('controlled'); return; }
+              const claimed = new Promise((resolve) => navigator.serviceWorker.addEventListener('controllerchange', resolve));
+              await navigator.serviceWorker.register('/sw.js');
+              await claimed;
+              log('registered');
+            };
+            """;
+        await using var session = await Session.StartAsync(site);
+
+        Assert.Equal(["worker object caches object", "registered"], await session.NavigateAsync(site.Url("/page")));
+        var pageLoads = site.Count("/page");
+
+        await session.SendAsync(new SetProxy(Page, new ProxySettings(ProxyScheme.Http, "127.0.0.1", 1)));
+        Assert.Equal(["worker undefined caches object"], await session.NavigateAsync(site.Url("/page")));
+        // The worker caches the page and answers its navigations; with the proxy the page came from the server.
+        Assert.Equal(pageLoads + 1, site.Count("/page"));
+
+        await session.SendAsync(new SetProxy(Page, null));
+        Assert.Equal(["worker object caches object", "controlled"], await session.NavigateAsync(site.Url("/page")));
+        Assert.Equal(pageLoads + 1, site.Count("/page"));
+    }
+
+    [Fact]
     public async Task A_changed_script_installs_on_navigation_waits_and_activates_with_skip_waiting()
     {
         await using var site = new Site();
@@ -228,9 +287,13 @@ public sealed class ServiceWorkerTests
     {
         await using var site = new Site();
         site.Files["/sw.js"] = "let starts = 0; self.onfetch = (e) => e.respondWith(new Response('fresh ' + (++starts)));";
-        using var workers = new ServiceWorkers(Services(new HttpClientTransport())) { IdleTimeout = TimeSpan.FromMilliseconds(100) };
+        // The idle timer runs on a clock the test moves: the worker stops exactly when the test lets the idle time pass, never
+        // in between because the machine is busy.
+        var time = new ManualTime();
+        using var workers = new ServiceWorkers(Services(new HttpClientTransport())) { IdleTimeout = TimeSpan.FromSeconds(30), Time = time };
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        // Each worker start creates a realm with all bindings: on a busy machine a step can take several seconds.
+        timeout.CancelAfter(TimeSpan.FromSeconds(60));
         var token = timeout.Token;
         var registration = await workers.RegisterAsync(Url(site.Url("/")), Url(site.Url("/sw.js")), Url(site.Url("/"))).WaitAsync(token);
         while (workers.Workers(registration).Active is not { State: ServiceWorkerState.Activated })
@@ -242,6 +305,10 @@ public sealed class ServiceWorkerTests
         var active = workers.Workers(registration).Active!;
         var first = await active.FetchAsync(Url(site.Url("/x")), "GET", [], "cors", string.Empty, null, "same-origin", token).WaitAsync(token);
         var second = await active.FetchAsync(Url(site.Url("/x")), "GET", [], "cors", string.Empty, null, "same-origin", token).WaitAsync(token);
+        Assert.True(active.IsRunning);
+        time.Advance(TimeSpan.FromSeconds(29));
+        Assert.True(active.IsRunning);
+        time.Advance(TimeSpan.FromSeconds(1));
         while (active.IsRunning)
         {
             token.ThrowIfCancellationRequested();
@@ -299,6 +366,74 @@ public sealed class ServiceWorkerTests
         Script = new JintScriptEngine(),
         CacheStore = new MemoryCacheStore(),
     };
+
+    /// <summary>A clock the test moves: its timers fire on <see cref="Advance"/>, on the test's thread; timers may be created
+    /// and disposed on any thread.</summary>
+    private sealed class ManualTime : TimeProvider
+    {
+        private readonly Lock _lock = new();
+        private readonly List<ManualTimer> _timers = [];
+        private DateTimeOffset _now = DateTimeOffset.UnixEpoch;
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            lock (_lock)
+            {
+                return _now;
+            }
+        }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Assert.Equal(Timeout.InfiniteTimeSpan, period);
+            lock (_lock)
+            {
+                var timer = new ManualTimer(this, callback, state, _now + dueTime);
+                _timers.Add(timer);
+                return timer;
+            }
+        }
+
+        /// <summary>Moves the clock and fires the one-shot timers that are due, outside the clock's lock.</summary>
+        public void Advance(TimeSpan time)
+        {
+            List<ManualTimer> due;
+            lock (_lock)
+            {
+                _now += time;
+                due = _timers.Where(t => t.Due <= _now).ToList();
+                _timers.RemoveAll(due.Contains);
+            }
+
+            foreach (var timer in due)
+            {
+                timer.Fire();
+            }
+        }
+
+        private sealed class ManualTimer(ManualTime owner, TimerCallback callback, object? state, DateTimeOffset due) : ITimer
+        {
+            public DateTimeOffset Due { get; } = due;
+
+            public void Fire() => callback(state);
+
+            public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
+
+            public void Dispose()
+            {
+                lock (owner._lock)
+                {
+                    owner._timers.Remove(this);
+                }
+            }
+
+            public ValueTask DisposeAsync()
+            {
+                Dispose();
+                return ValueTask.CompletedTask;
+            }
+        }
+    }
 
     /// <summary>The local server: its files by path (changeable), "data" and "other" text files, and /live with a counter.</summary>
     private sealed class Site : IAsyncDisposable
@@ -374,7 +509,19 @@ public sealed class ServiceWorkerTests
             return new Session(connection);
         }
 
+        public ValueTask SendAsync(HostMessage message) => _connection.SendAsync(message, TestContext.Current.CancellationToken);
+
         public Task<List<string>> NavigateAsync(string url) => ReadUntilDoneAsync(_connection, new NavigationId(++_navigation), url);
+
+        /// <summary>Shows the host's HTML (#1458) and collects its console lines until it logs "done".</summary>
+        public async Task<List<string>> LoadHtmlAsync(string html, string baseUrl)
+        {
+            var navigation = new NavigationId(++_navigation);
+            await _connection.SendAsync(new LoadHtml(Page, navigation, html, baseUrl), TestContext.Current.CancellationToken);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(60));
+            return await ReadAsync(_connection, navigation, [], timeout.Token);
+        }
 
         public static async Task<List<string>> ReadUntilDoneAsync(IEngineConnection connection, NavigationId navigation, string url)
         {

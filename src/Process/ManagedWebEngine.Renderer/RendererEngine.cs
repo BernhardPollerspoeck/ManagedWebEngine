@@ -8,6 +8,8 @@ using ManagedWebEngine.Html.AngleSharp;
 using ManagedWebEngine.Images.Skia;
 using ManagedWebEngine.Images.Svg;
 using ManagedWebEngine.Ipc;
+using ManagedWebEngine.Media.GStreamer;
+using ManagedWebEngine.Media.MediaFoundation;
 using ManagedWebEngine.Wasm.Compiler;
 using ManagedWebEngine.Layout;
 using ManagedWebEngine.Layout.Block;
@@ -40,9 +42,14 @@ internal static class RendererEngine
     /// </summary>
     /// <param name="gpu">The proxies of the engine's GPU process (#1222); null keeps WebGPU and WebGL in this process.</param>
     /// <param name="userAgent">How the engine names itself (#1274); null takes the default options.</param>
+    /// <param name="media">
+    /// The proxies of the engine's media process (#1486); null keeps the media backend in this process (Media Foundation on
+    /// Windows, GStreamer elsewhere), which a sandboxed renderer does not have.
+    /// </param>
     /// <param name="filesThroughNetwork">The sandboxed renderer: file: URLs are read by the network process, not here.</param>
     public static IEngineConnection Start(NetworkClient network, bool useSystemFonts, bool caretBlinks = true, TimeSpan? animationTime = null,
-        bool filesThroughNetwork = false, bool siteIsolation = false, GpuClient? gpu = null, UserAgentOptions? userAgent = null)
+        bool filesThroughNetwork = false, bool siteIsolation = false, GpuClient? gpu = null, UserAgentOptions? userAgent = null,
+        MediaClient? media = null)
     {
         var fonts = new HarfBuzzFontSystem(useSystemFonts);
         var paint = new SkiaPaintBackend();
@@ -82,6 +89,11 @@ internal static class RendererEngine
             Wasm = new WasmCompilerEngine(),
             // A sandboxed renderer keeps no driver of its own: without the GPU process it has no WebGPU.
             Gpu = gpu is not null ? gpu : filesThroughNetwork ? null : new WgpuGpu(),
+            // <video>, <audio> and Media Source Extensions (#1486): through the media process; a sandboxed renderer has no codecs
+            // and no audio device of its own.
+            Media = media is not null ? media
+                : filesThroughNetwork ? null
+                : OperatingSystem.IsWindows() ? new MediaFoundationBackend() : GStreamerMediaBackend.TryCreate(),
             Images = new SkiaImageDecoder(),
             VectorImages = new SvgImageDecoder(),
             Script = new JintScriptEngine(),
@@ -91,6 +103,8 @@ internal static class RendererEngine
             PopupsWithoutOpener = true,
             // The host's identity options (#1274), from --user-agent.
             UserAgent = userAgent ?? new UserAgentOptions(),
+            // Out of memory on the engine thread (#1466): the process ends with the exit code its host reads as such.
+            OutOfMemory = _ => IpcEngineServer.ExitOutOfMemory(),
         };
         return InProcessEngine.Start(caretBlinks ? engine : engine with { CaretBlinkInterval = null });
     }

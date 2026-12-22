@@ -127,6 +127,22 @@ public sealed class BackgroundTests
     }
 
     [Fact]
+    public void Shorthand_with_comments_in_the_value_keeps_its_parts()
+    {
+        // Acid2's chin (#1483): comments between the parts, and a "/*" inside a string or url() that is no comment.
+        var style = StyledDocument.Declarations(
+            "background: yellow url(a.png) /* a 64x64 red square */ no-repeat fixed /* shouldn't be visible */");
+
+        Assert.Equal(new Color(255, 255, 0, 255), style.BackgroundColor);
+        var layer = Assert.Single(style.BackgroundLayers);
+        Assert.Equal("https://example.test/a.png", Assert.IsType<UrlImage>(layer.Image).Url.Href);
+        Assert.Equal((BackgroundRepeat.NoRepeat, BackgroundAttachment.Fixed), (layer.Repeat, layer.Attachment));
+
+        var quoted = Assert.Single(StyledDocument.Declarations("background: url(\"b/*c*/.png\")").BackgroundLayers);
+        Assert.Equal("https://example.test/b/*c*/.png", Assert.IsType<UrlImage>(quoted.Image).Url.Href);
+    }
+
+    [Fact]
     public void Shorthand_positions_belong_to_their_own_layer()
     {
         var style = StyledDocument.Declarations("background: url(a.png) left top no-repeat, url(b.png) right bottom / 20px auto no-repeat");

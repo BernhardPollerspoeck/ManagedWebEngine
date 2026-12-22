@@ -342,6 +342,16 @@ public sealed class WebView : FrameworkElement
         set => SetValue(ZoomFactorProperty, value);
     }
 
+    /// <summary>
+    /// The view's own proxy (null: direct, the default); see <see cref="WebViewCore.Proxy"/>. Set before the first navigation
+    /// or later: a change applies from the next navigation or reload on. A popup starts with its opener's proxy.
+    /// </summary>
+    public ProxySettings? Proxy
+    {
+        get => Core.Proxy;
+        set => Core.Proxy = value;
+    }
+
     /// <summary>The page surface (the view without its scrollbar): the frames have its size in device pixels.</summary>
     internal PageSurface Surface => _surface;
 

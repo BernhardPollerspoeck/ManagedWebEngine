@@ -68,6 +68,28 @@ public sealed record Navigate(PageId Page, NavigationId Navigation, string Url, 
 }
 
 /// <summary>
+/// Shows Html as the page's document (#1458), without a URL to load it from; the host picks the id so it can match replies, as
+/// for <see cref="Navigate"/>. The document's URL is about:blank and its origin is opaque (as Chrome's for such content);
+/// relative URLs resolve against BaseUrl (a &lt;base&gt; element of Html wins), without one against about:blank, so they load
+/// nothing. The navigation reports NavigationCommitted with the URL about:blank; a Reload shows the same Html again.
+/// </summary>
+public sealed record LoadHtml(PageId Page, NavigationId Navigation, string Html, string? BaseUrl = null) : HostMessage(Page);
+
+/// <summary>
+/// The host's answer to <see cref="InlineResourceRequested"/> with the same RequestId (#1458): the resource's MimeType (a
+/// Content-Type, e.g. "image/png"; null leaves the decoder to sniff) and its bytes; Data null when the host has none, then the
+/// load fails and an image stays empty. An unknown RequestId is ignored.
+/// </summary>
+public sealed record InlineResourceAnswered(PageId Page, long RequestId, string? MimeType, byte[]? Data) : HostMessage(Page)
+{
+    public bool Equals(InlineResourceAnswered? other) =>
+        other is not null && base.Equals(other) && RequestId == other.RequestId && MimeType == other.MimeType
+        && (Data is null ? other.Data is null : other.Data is not null && Data.AsSpan().SequenceEqual(other.Data));
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, MimeType, Data?.Length);
+}
+
+/// <summary>
 /// The host's answer to <see cref="UnsafeUrlContinueRequested"/>: the person goes on to Url although the host's URL check
 /// (EngineServices.UrlCheck) flagged it. The engine loads Url, without asking the check again, in every frame of the page that
 /// shows its warning page for Url; for the top-level frame under the navigation that was blocked, so the host's history
@@ -981,6 +1003,15 @@ public sealed record DropEffectChanged(PageId Page, DragEffects Effect) : Engine
 public sealed record CopyToClipboard(PageId Page, string Text, string Html = "") : EngineMessage(Page);
 
 /// <summary>
+/// The top-level document of the host's HTML (<see cref="LoadHtml"/>) loads a cid: URL (#1458; RFC 2392, an embedded part of a
+/// mail) as an image, a style sheet or a font. The host answers with <see cref="InlineResourceAnswered"/> and the same
+/// RequestId, with the part's bytes or none; the load waits for the answer (a host that sends LoadHtml must answer every
+/// request). Any other document, a frame, a script's fetch or XHR and a navigation get no part without asking. cid: never
+/// goes to the network, so it is no external content.
+/// </summary>
+public sealed record InlineResourceRequested(PageId Page, long RequestId, string Url) : EngineMessage(Page);
+
+/// <summary>
 /// A page called <c>navigator.clipboard.readText()</c> or <c>read()</c> with user activation (#1423): the host asks the person
 /// whether Origin (the calling document's serialized origin) may read the clipboard, every time (no stored permission), and
 /// answers with <see cref="ClipboardReadAnswered"/> and the same RequestId; the page's promise waits. A host that does not
@@ -1195,15 +1226,18 @@ public enum AccessibilityAction : byte { Focus, Click, ScrollIntoView }
 public sealed record EngineFault(PageId Page, string Message) : EngineMessage(Page);
 
 /// <summary>
-/// The renderer process of the page died (Exited) or stopped answering its heartbeat (Unresponsive, then the process is
-/// ended). Other pages keep running. The page is gone until the host sends Reload (or Navigate): that starts a new renderer
+/// The renderer process of the page died (Exited), stopped answering its heartbeat (Unresponsive, then the process is
+/// ended) or ran out of memory under its memory limit (OutOfMemory, #1466). Other pages keep running. The page is gone until the host sends Reload (or Navigate): that starts a new renderer
 /// process for the page, recreates it with its last viewport and proxy, and navigates to its last URL (or the new one).
 /// Only a connection with a process per page (the IPC process manager) sends it.
 /// </summary>
 public sealed record PageCrashed(PageId Page, PageCrashReason Reason, string Message) : EngineMessage(Page);
 
-/// <summary>Why a page's renderer is gone: the process ended, or it did not answer the heartbeat in time.</summary>
-public enum PageCrashReason : byte { Exited, Unresponsive }
+/// <summary>
+/// Why a page's renderer is gone: the process ended, it did not answer the heartbeat in time, or it ran out of memory under
+/// its memory limit (<c>RendererProcessOptions.MemoryLimitBytes</c>) and ended (#1466).
+/// </summary>
+public enum PageCrashReason : byte { Exited, Unresponsive, OutOfMemory }
 
 // Site isolation (#1218): a cross-site iframe runs in its own renderer process. Only an engine with site isolation on (the
 // renderer program behind the IPC process manager) sends these, and only the process manager answers them; a host never

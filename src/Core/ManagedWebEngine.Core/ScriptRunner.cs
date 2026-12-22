@@ -660,14 +660,22 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
         if (result.Error is { } error)
         {
             var text = error.Kind == ScriptErrorKind.Limit ? error.Message : $"Uncaught {error.Message}";
-            // A WebAssembly trap shows the stack of the call that trapped (#1253).
-            if (error.Name == "RuntimeError" && error.Stack is { Length: > 0 } stack)
-            {
-                text += "\n" + stack.TrimEnd();
-            }
-
-            _console(ConsoleLevel.Error, text, error.Url, error.Line);
-            _worker?.ReportError(error with { Message = text });
+            // The console line shows the error's stack below the message, as Chrome's does (#1449); a WebAssembly trap's
+            // stack is the call that trapped (#1253) and also goes into the worker's error event, other errors' do not.
+            // Frames of the engine's own binding scripts and frames without a position are left out, as Chrome shows none;
+            // code without a URL (the console's input, eval) is <anonymous>, as in Chrome.
+            var frames = error.Kind == ScriptErrorKind.Limit || error.Stack is not { Length: > 0 } stack
+                ? []
+                : stack.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                    .Where(frame => !frame.Contains("managedwebengine:", StringComparison.Ordinal) && !frame.EndsWith(" :0:1", StringComparison.Ordinal)
+                        && !frame.EndsWith("(:0:1)", StringComparison.Ordinal))
+                    .Select(frame => frame.StartsWith("at :", StringComparison.Ordinal)
+                        ? "at <anonymous>:" + frame[4..]
+                        : frame.Replace(" (:", " (<anonymous>:", StringComparison.Ordinal))
+                    .ToList();
+            var line = frames.Count == 0 ? text : text + "\n    " + string.Join("\n    ", frames);
+            _console(ConsoleLevel.Error, line, error.Url, error.Line);
+            _worker?.ReportError(error with { Message = error.Name == "RuntimeError" ? line : text });
         }
     }
 

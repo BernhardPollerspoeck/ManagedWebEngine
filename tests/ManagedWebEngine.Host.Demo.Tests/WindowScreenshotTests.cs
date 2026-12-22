@@ -304,7 +304,7 @@ public sealed class WindowScreenshotTests
         var result = await Session.Dispatch(() =>
         {
             var connection = DemoEngine.Start();
-            var window = new MainWindow(connection, Program.StartPageUrl) { Width = 1024, Height = 768 };
+            var window = new MainWindow(connection, Program.StartPageUrl) { Width = 1024, Height = 1200 };
             var view = window.WebView;
             var devTools = window.DevTools;
             window.Show();
@@ -312,8 +312,14 @@ public sealed class WindowScreenshotTests
             window.ToggleDevTools();
             RunUntil(window, () => IsDone(view, 1));
 
-            // Console: a primitive and an object, expanded into its properties.
             devTools.Tabs.SelectedIndex = 1;
+            // An uncaught error of a timer: its console line shows the stack below the message (#1449).
+            devTools.ConsoleInput.Text = "setTimeout(function fromTimer() { null.answer; })";
+            devTools.SubmitConsoleInput();
+            RunUntil(window, () => devTools.ConsoleLines.GetLogicalDescendants().OfType<global::Avalonia.Controls.TextBlock>()
+                .Any(t => t.Text is { } text && text.StartsWith("Uncaught TypeError", StringComparison.Ordinal) && text.Contains("at fromTimer", StringComparison.Ordinal)));
+
+            // Console: a primitive and an object, expanded into its properties.
             devTools.ConsoleInput.Text = "document.title";
             devTools.SubmitConsoleInput();
             RunUntil(window, () => devTools.ConsoleLines.GetLogicalDescendants().OfType<global::Avalonia.Controls.TextBlock>().Any(t => t.Text == "\"Start\""));
@@ -590,6 +596,56 @@ public sealed class WindowScreenshotTests
         Assert.True(new FileInfo(result.File).Length > 0);
         Assert.True(result.Lines.Contains("webgl2-sample: drawn") || result.Lines.Contains("webgl2-sample: not available"),
             string.Join("\n", result.Lines));
+    }
+
+    [Fact]
+    public async Task The_image_cache_sample_of_the_start_page_shows_its_images_one_after_another()
+    {
+        // The start page links the sample (#1466). Forty images of 1200 x 840 pixels (about 4 MB each once decoded, about 160 MB
+        // together, more than the image cache's 128 MiB) are shown one after another, each removed for the next; the last one
+        // stays. The Memory tab of F12 shows the decoded images: all forty, their bytes under the limit.
+        Assert.Contains("href=\"ImageCacheSample.html\"", File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "StartPage.html")));
+        var sampleUrl = new Uri(Path.Combine(AppContext.BaseDirectory, "ImageCacheSample.html")).AbsoluteUri + "?start&count=40";
+
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, sampleUrl) { Width = 1024, Height = 900 };
+            var view = window.WebView;
+            var devTools = window.DevTools;
+            var memory = devTools.Inspector.Memory;
+            var lines = new List<string>();
+            // The frame shown when the last image had loaded: only a later frame shows it.
+            long? doneAfter = null;
+            view.ConsoleMessageReceived += (_, e) =>
+            {
+                if (e.Text.StartsWith("image-cache-sample: ", StringComparison.Ordinal))
+                {
+                    lines.Add(e.Text);
+                    if (e.Text == "image-cache-sample: done")
+                    {
+                        doneAfter = view.LastFrame?.FrameId ?? 0;
+                    }
+                }
+            };
+            window.Show();
+            RunUntil(window, () => doneAfter is { } after && view.LastFrame!.FrameId > after && IsDone(view, 1));
+
+            // The Memory tab: its next snapshot counts the forty images.
+            window.ToggleDevTools();
+            devTools.Tabs.SelectedIndex = 5;
+            RunUntil(window, () => memory.Content is { DecodedImages: 40 } && IsDone(view, 1));
+            var bytes = memory.Content!.Value.DecodedImageBytes;
+            var file = Save(window, "image-cache-sample.png");
+            window.Close();
+            return (Lines: lines, Bytes: bytes, File: file, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+        // Every image loaded, none failed; the Memory tab counted all forty as decoded.
+        Assert.Equal(Enumerable.Range(1, 40).Select(i => $"image-cache-sample: loaded {i}").Append("image-cache-sample: done"), result.Lines);
+        Assert.InRange(result.Bytes ?? 0, 1200L * 840 * 4, 128L * 1024 * 1024);
+        Assert.True(new FileInfo(result.File).Length > 0);
     }
 
     [Fact]

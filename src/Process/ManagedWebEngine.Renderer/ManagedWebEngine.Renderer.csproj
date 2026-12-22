@@ -4,6 +4,8 @@
     <RootNamespace>ManagedWebEngine.Renderer</RootNamespace>
     <Description>The renderer program of ManagedWebEngine: the engine in its own process, built like the headless host's engine, serving one host connection (ManagedWebEngine.Ipc); its network goes through the engine's network process.</Description>
     <IsPackable>false</IsPackable>
+    <!-- Packed by ManagedWebEngine.Runtime, published per runtime identifier (#1480). -->
+    <RuntimeIdentifiers>linux-x64;win-x64</RuntimeIdentifiers>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.Ipc\ManagedWebEngine.Ipc.csproj" />
@@ -28,5 +30,8 @@
     <!-- WebGPU in the renderer's own process: only without the GPU process (RendererProcessOptions.GpuInProcess, #1222). -->
     <ProjectReference Include="..\..\Gpu\ManagedWebEngine.Gpu.WebGpu\ManagedWebEngine.Gpu.WebGpu.csproj" />
     <ProjectReference Include="..\..\WebApi\ManagedWebEngine.WebApi.Storage\ManagedWebEngine.WebApi.Storage.csproj" />
+    <!-- The media backends in the renderer's own process: only without the media process (RendererProcessOptions.MediaInProcess, #1486). -->
+    <ProjectReference Include="..\..\Media\ManagedWebEngine.Media.GStreamer\ManagedWebEngine.Media.GStreamer.csproj" />
+    <ProjectReference Include="..\..\Media\ManagedWebEngine.Media.MediaFoundation\ManagedWebEngine.Media.MediaFoundation.csproj" />
   </ItemGroup>
 </Project>
