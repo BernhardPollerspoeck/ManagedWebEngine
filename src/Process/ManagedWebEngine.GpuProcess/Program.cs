@@ -6,9 +6,11 @@ using ManagedWebEngine.Ipc;
 // Started by the host (GpuProcess, on the first use of WebGPU or WebGL), not by people, and the composition root of the GPU
 // process: one WebGPU backend and one WebGL backend for every renderer of the engine. Prints "listening" once renderers can
 // connect and ends when its standard input closes (the host disposed it or ended). With --allow the renderers' sandbox
-// identity (their AppContainer SID on Windows) may connect to the pipe too.
+// identity (their AppContainer SID on Windows) may connect to the pipe too. With --sandbox (Linux, #1464; the host starts it
+// through the sandbox launcher where it can) it installs its seccomp filter first, before any driver is loaded.
 string? endpoint = null;
 string? allowed = null;
+var sandboxed = false;
 for (var i = 0; i < args.Length; i++)
 {
     if (args[i] == "--endpoint" && i + 1 < args.Length)
@@ -23,14 +25,26 @@ for (var i = 0; i < args.Length; i++)
         continue;
     }
 
+    if (args[i] == "--sandbox" && i + 1 < args.Length && args[i + 1] is "full" or "filter")
+    {
+        sandboxed = true;
+        i++;
+        continue;
+    }
+
     Console.Error.WriteLine($"Invalid argument \"{args[i]}\".");
     return 2;
 }
 
 if (endpoint is null)
 {
-    Console.Error.WriteLine("Usage: ManagedWebEngine.GpuProcess --endpoint <name> [--allow <sid>]");
+    Console.Error.WriteLine("Usage: ManagedWebEngine.GpuProcess --endpoint <name> [--allow <sid>] [--sandbox full|filter]");
     return 2;
+}
+
+if (sandboxed)
+{
+    ManagedWebEngine.Sandbox.Linux.SeccompFilter.Install(ManagedWebEngine.Sandbox.Linux.SandboxProfile.Gpu);
 }
 
 using var stop = new CancellationTokenSource();

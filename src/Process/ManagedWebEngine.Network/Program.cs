@@ -13,8 +13,12 @@ using ManagedWebEngine.Net.HttpClient;
 // AppContainer SID on Windows) may connect to the pipe too. With --cookies the persistent cookies are kept in that folder
 // (FileCookieStore); without, the cookie jar is in memory. With --cache the HTTP cache is kept on disk in that folder
 // (FileHttpCache, #1431, at most --cache-size bytes, 256 MB by default); without, it is in memory. Its first input line is the host's control secret. --user-agent
-// carries the host's identity options (#1274): the transports send the own identity when a request names none.
+// carries the host's identity options (#1274): the transports send the own identity when a request names none. With --files
+// (Linux, #1464) file: requests are checked and opened by the host on that socket. With --sandbox (Linux, #1464; the host
+// starts it through the sandbox launcher where it can) it installs its seccomp filter first: no program, no ptrace, no mount.
 string? endpoint = null;
+string? hostFiles = null;
+var sandboxed = false;
 string? allowed = null;
 string? cookieFolder = null;
 string? cacheFolder = null;
@@ -54,6 +58,19 @@ for (var i = 0; i < args.Length; i++)
         continue;
     }
 
+    if (args[i] == "--files" && i + 1 < args.Length)
+    {
+        hostFiles = args[++i];
+        continue;
+    }
+
+    if (args[i] == "--sandbox" && i + 1 < args.Length && args[i + 1] is "full" or "filter")
+    {
+        sandboxed = true;
+        i++;
+        continue;
+    }
+
     if (args[i] == "--user-agent" && i + 1 < args.Length)
     {
         userAgent = IpcSerializer.DeserializeUserAgent(args[++i]);
@@ -66,8 +83,17 @@ for (var i = 0; i < args.Length; i++)
 
 if (endpoint is null)
 {
-    Console.Error.WriteLine("Usage: ManagedWebEngine.Network --endpoint <name> [--allow <sid>] [--cookies <folder>] [--cache <folder>] [--cache-size <bytes>]");
+    Console.Error.WriteLine("Usage: ManagedWebEngine.Network --endpoint <name> [--allow <sid>] [--cookies <folder>] [--cache <folder>] [--cache-size <bytes>] [--files <path>] [--sandbox full|filter]");
     return 2;
+}
+
+// Its Unix domain sockets come first (#1464): its filter allows none to be created, so it reaches no other local service.
+// The endpoint listens before the renderers connect, the connection to the host's file socket serves every file: request.
+var sockets = OperatingSystem.IsWindows() ? null : NetworkSockets.Open(endpoint, hostFiles);
+
+if (sandboxed)
+{
+    ManagedWebEngine.Sandbox.Linux.SeccompFilter.Install(ManagedWebEngine.Sandbox.Linux.SandboxProfile.Network);
 }
 
 // The host's first line on standard input: the secret of its control connection (it grants sandboxed renderers the folders
@@ -92,7 +118,7 @@ var serve = NetworkServer.ServeAsync(http, (ICookieStore?)fileCookies ?? new InM
 }, stop.Token, allowed, controlSecret is { Length: > 0 } ? controlSecret : null,
     new ClientWebSocketTransport { UserAgent = ownUserAgent, AcceptLanguage = acceptLanguage, CertificateExceptions = certificateExceptions },
     // The known HTTP credentials of every renderer (#1299): in memory for the network process's lifetime, never on disk.
-    new MemoryHttpCredentialStore(), certificateExceptions);
+    new MemoryHttpCredentialStore(), certificateExceptions, sockets);
 
 // The host's end of standard input closes when it disposes the network process or ends in any way.
 var hostGone = Task.Run(async () =>

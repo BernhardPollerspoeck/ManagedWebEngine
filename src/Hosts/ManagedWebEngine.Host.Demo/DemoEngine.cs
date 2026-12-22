@@ -16,6 +16,7 @@ using ManagedWebEngine.Layout.Inline;
 using ManagedWebEngine.Layout.Paint;
 using ManagedWebEngine.Media.GStreamer;
 using ManagedWebEngine.Media.MediaFoundation;
+using ManagedWebEngine.Sandbox;
 using ManagedWebEngine.Sandbox.Windows;
 using ManagedWebEngine.Layout.Table;
 using ManagedWebEngine.Net;
@@ -207,16 +208,32 @@ internal static class DemoEngine
     /// <summary>
     /// Starts the engine out of process: a renderer program (next to the demo, with the system fonts like <see cref="Start"/>)
     /// per page, so a crashed page shows its crash page and the others keep running; see <see cref="RendererProcessManager"/>.
-    /// On Windows the renderers run in the AppContainer sandbox unless <paramref name="sandbox"/> is false (to debug them).
+    /// The renderers run sandboxed (on Windows in the AppContainer, on Linux in the namespaces with the seccomp filter and
+    /// Landlock) unless <paramref name="sandbox"/> is false (--no-sandbox, to debug them); that goes to the log.
     /// Throws <see cref="FileNotFoundException"/> when the renderer program is missing.
     /// </summary>
-    public static RendererProcessManager StartOutOfProcess(bool sandbox = true) =>
-        new(Path.Combine(AppContext.BaseDirectory, "ManagedWebEngine.Renderer.dll"), ["--system-fonts"], new RendererProcessOptions
+    public static RendererProcessManager StartOutOfProcess(bool sandbox = true)
+    {
+        if (!sandbox)
         {
-            HeartbeatInterval = TimeSpan.FromSeconds(1),
-            UserAgent = UserAgent,
-            Sandbox = sandbox && OperatingSystem.IsWindowsVersionAtLeast(10) ? new AppContainerSandbox() : null,
-            CookieFolder = CookieFolder,
-            CacheFolder = CacheFolder,
-        });
+            DemoLog.Info(NoSandboxLine);
+        }
+
+        return new(Path.Combine(AppContext.BaseDirectory, "ManagedWebEngine.Renderer.dll"), ["--system-fonts"], OutOfProcessOptions(sandbox));
+    }
+
+    /// <summary>The log line of --no-sandbox.</summary>
+    internal const string NoSandboxLine =
+        "Renderer-Sandbox abgeschaltet (--no-sandbox): die Renderer laufen ohne Sandbox (Windows ohne AppContainer, Linux ohne Namespaces, seccomp-Filter und Landlock).";
+
+    /// <summary>The renderer process options of <see cref="StartOutOfProcess"/>: both sandboxes on or both off.</summary>
+    internal static RendererProcessOptions OutOfProcessOptions(bool sandbox) => new()
+    {
+        HeartbeatInterval = TimeSpan.FromSeconds(1),
+        UserAgent = UserAgent,
+        Sandbox = sandbox && OperatingSystem.IsWindowsVersionAtLeast(10) ? new AppContainerSandbox() : null,
+        LinuxSandbox = new SandboxOptions { Enabled = sandbox },
+        CookieFolder = CookieFolder,
+        CacheFolder = CacheFolder,
+    };
 }

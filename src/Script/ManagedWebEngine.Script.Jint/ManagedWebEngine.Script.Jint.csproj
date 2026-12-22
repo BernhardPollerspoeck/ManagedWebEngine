@@ -3,6 +3,14 @@
     <RootNamespace>ManagedWebEngine.Script.Jint</RootNamespace>
     <Description>The script engine of ManagedWebEngine on Jint (BSD-2-Clause): classic scripts with statement, time, memory and recursion limits, the DOM and web API bindings and the WebAssembly JavaScript API.</Description>
   </PropertyGroup>
+  <PropertyGroup>
+    <!-- The stack check (ScriptStackLimit, #1450) compares the address of a local with the thread's stack bounds. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The thread's stack bounds from the operating system, shared as source with the WebAssembly compiler (#1450). -->
+    <Compile Include="..\..\Wasm\ManagedWebEngine.Wasm.Compiler\StackBounds.cs" Link="StackBounds.cs" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Core\ManagedWebEngine.Dom\ManagedWebEngine.Dom.csproj" />
     <ProjectReference Include="..\ManagedWebEngine.Script.Abstractions\ManagedWebEngine.Script.Abstractions.csproj" />

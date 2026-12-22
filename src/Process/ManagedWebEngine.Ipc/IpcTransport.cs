@@ -96,7 +96,7 @@ public static partial class IpcTransport
     /// process was restarted.
     /// </summary>
     internal static async Task AcceptManyAsync(string endpoint, Action listening, Action<Stream> accepted, CancellationToken cancellationToken,
-        string? allowedIdentity = null)
+        string? allowedIdentity = null, Socket? listeningSocket = null)
     {
         if (OperatingSystem.IsWindows())
         {
@@ -127,15 +127,31 @@ public static partial class IpcTransport
             }
         }
 
-        File.Delete(endpoint);
-        using var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
-        listener.Bind(new UnixDomainSocketEndPoint(endpoint));
-        listener.Listen(64);
+        // A sandboxed network process gets its endpoint listening already (#1464): it may create no Unix domain socket itself.
+        using var listener = listeningSocket ?? Listen(endpoint);
         listening();
         while (true)
         {
             var socket = await listener.AcceptAsync(cancellationToken).ConfigureAwait(false);
             accepted(new NetworkStream(socket, ownsSocket: true));
+        }
+    }
+
+    /// <summary>A Unix domain socket listening on <paramref name="endpoint"/> (a path; an old socket file there is replaced).</summary>
+    internal static Socket Listen(string endpoint)
+    {
+        File.Delete(endpoint);
+        var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        try
+        {
+            listener.Bind(new UnixDomainSocketEndPoint(endpoint));
+            listener.Listen(64);
+            return listener;
+        }
+        catch
+        {
+            listener.Dispose();
+            throw;
         }
     }
 

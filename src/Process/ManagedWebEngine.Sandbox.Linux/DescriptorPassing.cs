@@ -67,6 +67,46 @@ public static unsafe class DescriptorPassing
     public static void Close(int descriptor) => Native.close(descriptor);
 
     /// <summary>
+    /// Opens the regular file <paramref name="path"/> read-only, without blocking (a FIFO does not wait for a writer),
+    /// without following a link at its end and close-on-exec: the host's open of a file it hands to the network process
+    /// (#1464). Returns the descriptor, or -1 when it cannot be opened or is no regular file: a folder's descriptor would let
+    /// its receiver walk up the host's file system with openat("..") past its mount view.
+    /// </summary>
+    public static int OpenForReading(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        var native = Native.Utf8(path);
+        int descriptor;
+        try
+        {
+            // O_RDONLY | O_NONBLOCK | O_CLOEXEC (the same on both) | O_NOFOLLOW (x86-64 0x20000, arm64 0x8000).
+            var noFollow = NamespaceLauncher.Architecture == System.Runtime.InteropServices.Architecture.Arm64 ? 0x8000 : 0x20000;
+            descriptor = Native.open(native, 0x800 | 0x80000 | noFollow);
+        }
+        finally
+        {
+            Marshal.FreeCoTaskMem((nint)native);
+        }
+
+        if (descriptor < 0)
+        {
+            return -1;
+        }
+
+        // statx of the descriptor itself (AT_EMPTY_PATH, STATX_TYPE): only S_IFREG goes on.
+        var status = stackalloc byte[256];
+        var empty = stackalloc byte[1];
+        empty[0] = 0;
+        if (Native.statx(descriptor, empty, 0x1000, 1, status) != 0 || (*(ushort*)(status + 28) & 0xF000) != 0x8000)
+        {
+            Native.close(descriptor);
+            return -1;
+        }
+
+        return descriptor;
+    }
+
+    /// <summary>
     /// Waits for a record on <paramref name="socket"/>: the received descriptor (-1 when the other side sent none) and its
     /// value. Throws <see cref="IOException"/> when the socket closed or failed, <see cref="OperationCanceledException"/> when
     /// <paramref name="cancellationToken"/> is cancelled while it waits.
