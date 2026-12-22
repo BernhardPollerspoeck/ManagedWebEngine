@@ -204,6 +204,7 @@ public sealed class IpcEngineConnection : IEngineConnection
                 "--sandbox", sandbox == SandboxLevel.Full ? "full" : "filter"],
             .. processBrokerChannel,
             "--user-agent", IpcSerializer.SerializeUserAgent(options?.UserAgent ?? new UserAgentOptions()),
+            .. options?.ScriptEngine is { } scriptEngine ? (string[])["--script-engine", scriptEngine] : [],
             .. rendererArguments ?? []])
         {
             start.ArgumentList.Add(argument);

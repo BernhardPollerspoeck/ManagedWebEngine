@@ -15,6 +15,9 @@ internal sealed record Rendering(byte[]? Png, string? Error, bool TimedOut);
 /// </summary>
 internal sealed class RenderWorker(string folder, TimeSpan timeout, bool testharness = false) : IDisposable
 {
+    /// <summary>The pages run on the own JavaScript engine (Script.IL) instead of Jint: the runner's <c>--engine il</c> (#1473).</summary>
+    public static bool OwnScriptEngine { get; set; }
+
     private Process? _process;
 
     public async Task<Rendering> RenderAsync(string url)
@@ -135,7 +138,7 @@ internal sealed class RenderWorker(string folder, TimeSpan timeout, bool testhar
 
     internal static async Task<string> RunPageAsync(string url, int width, int height)
     {
-        await using var connection = HeadlessEngine.Start();
+        await using var connection = HeadlessEngine.Start(ownScriptEngine: OwnScriptEngine);
         var page = new PageId(1);
         var navigation = new NavigationId(1);
         await connection.SendAsync(new CreatePage(page, width, height, 1f));
@@ -210,6 +213,12 @@ internal sealed class RenderWorker(string folder, TimeSpan timeout, bool testhar
         if (Path.GetFileNameWithoutExtension(self) == "dotnet")
         {
             start.ArgumentList.Add(typeof(RenderWorker).Assembly.Location);
+            if (OwnScriptEngine)
+            {
+                start.ArgumentList.Add("--engine");
+                start.ArgumentList.Add("il");
+            }
+
         }
 
         if (testharness)

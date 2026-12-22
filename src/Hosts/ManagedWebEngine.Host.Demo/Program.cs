@@ -16,6 +16,9 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        // --script-engine il: the pages run on the own JavaScript engine (#1473); Jint stays the default.
+        var engineOption = Array.IndexOf(args, "--script-engine");
+        DemoEngine.OwnScriptEngine = engineOption >= 0 && engineOption + 1 < args.Length && args[engineOption + 1] == "il";
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
             DemoLog.Error("Unhandled exception.", e.ExceptionObject as Exception);
         TaskScheduler.UnobservedTaskException += (_, e) =>

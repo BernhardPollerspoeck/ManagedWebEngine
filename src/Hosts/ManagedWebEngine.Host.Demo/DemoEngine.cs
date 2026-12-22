@@ -24,6 +24,7 @@ using ManagedWebEngine.Net.Cookies;
 using ManagedWebEngine.Net.Cache;
 using ManagedWebEngine.Net.HttpClient;
 using ManagedWebEngine.Paint.Skia;
+using ManagedWebEngine.Script.IL;
 using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.Text.HarfBuzz;
 using ManagedWebEngine.Text.Unicode;
@@ -43,6 +44,12 @@ internal static class DemoEngine
     /// product: the demo's name ("ManagedWebEngine Demo") is no product token, and the engine token names the engine already.
     /// </summary>
     public static UserAgentOptions UserAgent { get; } = new();
+
+    /// <summary>
+    /// The pages run on the own JavaScript engine (Script.IL) instead of Jint, the default: the demo's <c>--script-engine il</c>
+    /// (#1473), in process and in the renderers. Set before the first engine starts.
+    /// </summary>
+    public static bool OwnScriptEngine { get; set; }
 
     // The transports' fallback Accept-Language (#1295): the engine sets one on every request itself, from the same languages.
     private static string FallbackAcceptLanguage => UserAgents.AcceptLanguage(UserAgents.Languages(UserAgent), false);
@@ -148,7 +155,8 @@ internal static class DemoEngine
             // it is installed (#1203); otherwise none, and the media elements say "Media not available".
             Media = OperatingSystem.IsWindows() ? new MediaFoundationBackend() : GStreamerMediaBackend.TryCreate(),
             KeySystems = [new ManagedWebEngine.Drm.ClearKey.ClearKeySystem()],
-            Script = new JintScriptEngine(),
+            // Jint, or with --script-engine il the own engine (#1473).
+            Script = OwnScriptEngine ? new ILScriptEngine() : new JintScriptEngine(),
             UrlCheck = urlCheck,
         };
     }
@@ -235,5 +243,6 @@ internal static class DemoEngine
         LinuxSandbox = new SandboxOptions { Enabled = sandbox },
         CookieFolder = CookieFolder,
         CacheFolder = CacheFolder,
+        ScriptEngine = OwnScriptEngine ? "il" : null,
     };
 }

@@ -14,10 +14,17 @@ using ManagedWebEngine.Conformance.Wpt;
 // --budget: once the step has run that many seconds it starts no further page (WptBudget, #1433).
 // Anywhere in the arguments (#1499): --gate compares each test (testharness: each subtest) with the baseline's list of passed
 // tests (<baseline>-passed.txt) and exits with 3 on a regression; --update-baseline writes that list and the count line;
-// --only <file> runs only the listed tests (pages). Acid2 takes --gate and --update-baseline with its baseline file.
+// --only <file> runs only the listed tests (pages). --engine il, first after these options, runs the pages on the own JavaScript engine. Acid2 takes --gate and --update-baseline with its baseline file.
 const int Width = 800, Height = 600;
 (var gateOptions, args) = GateOptions.Take(args);
 (var budget, args) = WptBudget.Take(args);
+// --engine il (#1473): the pages run on the own JavaScript engine (Script.IL), against its own baseline (baseline-testharness-il.txt).
+if (args is ["--engine", var engineName, .. var rest])
+{
+    RenderWorker.OwnScriptEngine = engineName == "il";
+    args = rest;
+}
+
 if (args is ["--worker", var workerFolder])
 {
     return await RenderWorker.RunAsync(workerFolder, Width, Height);

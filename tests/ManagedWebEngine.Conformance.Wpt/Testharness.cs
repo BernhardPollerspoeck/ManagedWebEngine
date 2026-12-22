@@ -157,10 +157,11 @@ internal static partial class Testharness
 
     /// <summary>
     /// Whether the directories are the whole scope of the baseline, so that <c>--update-baseline</c> may write it:
-    /// <c>baseline-testharness.txt</c> counts exactly the <c>dom/events/</c> pages, every other baseline the whole suite.
+    /// <c>baseline-testharness.txt</c> and the own engine's <c>baseline-testharness-il.txt</c> (#1473) count exactly the
+    /// <c>dom/events/</c> pages, every other baseline the whole suite.
     /// </summary>
     internal static bool WholeScope(string baselineFile, IReadOnlyList<string> directories) =>
-        Path.GetFileName(baselineFile) == "baseline-testharness.txt" ? directories is ["dom/events/"] : directories.Count == 0;
+        Path.GetFileName(baselineFile) is "baseline-testharness.txt" or "baseline-testharness-il.txt" ? directories is ["dom/events/"] : directories.Count == 0;
 
     /// <summary>
     /// The gate's ids of a page's subtests (#1499): the page, a tab and the subtest's name, with "pass" or the subtest's
