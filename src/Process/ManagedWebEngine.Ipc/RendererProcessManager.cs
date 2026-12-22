@@ -418,6 +418,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         lock (_lock)
         {
             renderer.Connection = connection;
+            connection.Broadcast = posted => Broadcast(renderer, posted);
         }
 
         var reading = Task.Run(() => ReadAsync(renderer, connection));
@@ -436,6 +437,34 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         // The page was closed, the manager disposed or the renderer crashed: closing the connection ends the process.
         await connection.DisposeAsync().ConfigureAwait(false);
         await reading.ConfigureAwait(false);
+    }
+
+    // A BroadcastChannel message of one renderer (#1487) goes to every other running renderer of the engine, pages and frame
+    // pages alike: they share the network process and so the partition; each delivers it to its channels of the origin and name.
+    private void Broadcast(Renderer from, BroadcastPosted posted)
+    {
+        var delivered = new BroadcastDelivered(posted.Origin, posted.Name, posted.Data);
+        lock (_lock)
+        {
+            foreach (var page in _pages.Values)
+            {
+                Broadcast(page, from, delivered);
+            }
+        }
+    }
+
+    // Called under _lock: the page and its frame pages, down the tree.
+    private static void Broadcast(PageState page, Renderer from, BroadcastDelivered delivered)
+    {
+        if (!page.Crashed && page.Current != from)
+        {
+            page.Current.Outgoing.Writer.TryWrite(delivered);
+        }
+
+        foreach (var frame in page.Frames.Values)
+        {
+            Broadcast(frame.Child, from, delivered);
+        }
     }
 
     private async Task ReadAsync(Renderer renderer, IpcEngineConnection connection)

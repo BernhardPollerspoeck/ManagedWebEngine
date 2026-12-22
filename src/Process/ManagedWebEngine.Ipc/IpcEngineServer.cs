@@ -74,8 +74,12 @@ public static class IpcEngineServer
     /// A sandboxed renderer's frames channel (Linux): the frames' shared memory becomes memfds passed to the host over it,
     /// instead of files in <paramref name="framesDirectory"/>.
     /// </param>
+    /// <param name="bridge">
+    /// The renderer's bridge to the host (#1487): its URL check questions and BroadcastChannel messages go over this connection,
+    /// and the host's answers and the other renderers' messages come back to it.
+    /// </param>
     public static async Task ServeAsync(IEngineConnection engine, Stream stream, string framesDirectory,
-        CancellationToken cancellationToken = default, bool testHooks = false, Stream? frameDescriptors = null)
+        CancellationToken cancellationToken = default, bool testHooks = false, Stream? frameDescriptors = null, HostBridge? bridge = null)
     {
         ArgumentNullException.ThrowIfNull(engine);
         ArgumentNullException.ThrowIfNull(stream);
@@ -85,6 +89,18 @@ public static class IpcEngineServer
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         using var writeLock = new SemaphoreSlim(1, 1);
         var toHost = Task.Run(() => ForwardToHostAsync(engine, stream, frames, writeLock, stop), CancellationToken.None);
+        bridge?.Connect(async (message, token) =>
+        {
+            try
+            {
+                using var both = CancellationTokenSource.CreateLinkedTokenSource(token, stop.Token);
+                await WriteAsync(stream, writeLock, IpcSerializer.Serialize(message), both.Token).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is IOException or OperationCanceledException or ObjectDisposedException)
+            {
+                // The host is gone or the server stops: a URL check waits for the engine's time limit (fail open).
+            }
+        });
         try
         {
             while (await MessageFraming.ReadAsync(stream, stop.Token).ConfigureAwait(false) is { } json)
@@ -142,6 +158,18 @@ public static class IpcEngineServer
                     continue;
                 }
 
+                if (message is UrlCheckReply reply)
+                {
+                    bridge?.Answer(reply);
+                    continue;
+                }
+
+                if (message is BroadcastDelivered broadcast)
+                {
+                    bridge?.Deliver(broadcast);
+                    continue;
+                }
+
                 if (message is FrameAck ack)
                 {
                     frames.Release(ack.Page, ack.FrameId);
@@ -160,6 +188,7 @@ public static class IpcEngineServer
         }
         finally
         {
+            bridge?.Connect(null);
             await stop.CancelAsync().ConfigureAwait(false);
             await toHost.ConfigureAwait(false);
         }
