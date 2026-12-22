@@ -14,7 +14,7 @@ namespace ManagedWebEngine.Contracts.Tests.Media;
 /// missing, and ci.yml leaves it out on Windows (no GStreamer backend there). The segment mode (#1205) plays a fragmented
 /// QuickTime file of qtmux, so the class also needs qtmux and qtdemux (the good plugins' isomp4).
 /// </summary>
-public sealed class GStreamerMediaBackendContractTests : MediaBackendContract
+public class GStreamerMediaBackendContractTests : MediaBackendContract
 {
     private static readonly Lazy<byte[]> Clip = new(() => Generate(
         "videotestsrc num-buffers=60 pattern=red ! video/x-raw,width=64,height=48,framerate=30/1 ! jpegenc ! avimux", "avi"));

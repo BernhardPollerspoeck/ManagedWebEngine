@@ -26,6 +26,8 @@
     <ProjectReference Include="..\..\Process\ManagedWebEngine.Network\ManagedWebEngine.Network.csproj" PrivateAssets="all" />
     <!-- The GPU program (#1222), started by the process manager on the first use of WebGPU or WebGL. -->
     <ProjectReference Include="..\..\Process\ManagedWebEngine.GpuProcess\ManagedWebEngine.GpuProcess.csproj" PrivateAssets="all" />
+    <!-- The media program (#1486), started by the process manager on the first use of a media element. -->
+    <ProjectReference Include="..\..\Process\ManagedWebEngine.MediaProcess\ManagedWebEngine.MediaProcess.csproj" PrivateAssets="all" />
     <!-- The Linux sandbox's launcher, which starts each renderer in its namespaces (#1217); it lands next to the renderer. -->
     <ProjectReference Include="..\..\Process\ManagedWebEngine.Sandbox.Linux.Launcher\ManagedWebEngine.Sandbox.Linux.Launcher.csproj" PrivateAssets="all" />
     <ProjectReference Include="..\..\Process\ManagedWebEngine.Runtime\ManagedWebEngine.Runtime.csproj" />
