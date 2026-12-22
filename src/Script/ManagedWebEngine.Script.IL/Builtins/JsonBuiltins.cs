@@ -34,12 +34,8 @@ internal sealed partial class Realm
         Method(json, "rawJSON", 1, (_, a) =>
         {
             var text = Operations.ToString(A(a, 0));
-            if (text.Length == 0 || text[0] is '\t' or '\n' or '\r' or ' ' || text[^1] is '\t' or '\n' or '\r' or ' ')
-            {
-                throw new JsThrow(MakeError("SyntaxError", $"Invalid value for JSON.rawJSON: \"{text}\""));
-            }
-
-            if (text[0] is '{' or '[')
+            // No white space at either end, and a primitive: an object or array is not raw JSON.
+            if (text.Length == 0 || text[0] is '\t' or '\n' or '\r' or ' ' or '{' or '[' || text[^1] is '\t' or '\n' or '\r' or ' ')
             {
                 throw new JsThrow(MakeError("SyntaxError", $"Invalid value for JSON.rawJSON: \"{text}\""));
             }

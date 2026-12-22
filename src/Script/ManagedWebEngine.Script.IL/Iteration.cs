@@ -39,7 +39,12 @@ internal static class Iteration
     }
 
     /// <summary>IteratorStepValue: false when the iterator is done; else the value is in <see cref="IteratorRecord.Value"/>.</summary>
-    public static bool Step(IteratorRecord record)
+    public static bool Step(IteratorRecord record) => StepCore(record, readValue: true);
+
+    /// <summary>IteratorStep: as <see cref="Step"/>, but the result's value is not read.</summary>
+    public static bool StepWithoutValue(IteratorRecord record) => StepCore(record, readValue: false);
+
+    private static bool StepCore(IteratorRecord record, bool readValue)
     {
         if (record.Done)
         {
@@ -65,7 +70,7 @@ internal static class Iteration
                 return false;
             }
 
-            record.Value = Operations.Get(result, "value");
+            record.Value = readValue ? Operations.Get(result, "value") : Undefined.Value;
             return true;
         }
         catch

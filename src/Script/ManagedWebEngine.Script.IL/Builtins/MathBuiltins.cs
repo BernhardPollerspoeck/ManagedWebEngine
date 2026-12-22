@@ -1,3 +1,4 @@
+using System.Numerics;
 using static ManagedWebEngine.Script.IL.Operations;
 
 namespace ManagedWebEngine.Script.IL;
@@ -151,7 +152,7 @@ internal sealed partial class Realm
 
         var record = Iteration.GetIterator(items);
         var state = "minus-zero";
-        var sum = System.Numerics.BigInteger.Zero;
+        var sum = BigInteger.Zero;
         var count = 0L;
         while (Iteration.Step(record))
         {
@@ -203,7 +204,7 @@ internal sealed partial class Realm
     }
 
     /// <summary>A finite double as a whole number of 2^-1074 units.</summary>
-    private static System.Numerics.BigInteger ExactUnits(double d)
+    private static BigInteger ExactUnits(double d)
     {
         var bits = BitConverter.DoubleToInt64Bits(d);
         var exponent = (int)((bits >> 52) & 0x7FF);
@@ -213,12 +214,12 @@ internal sealed partial class Realm
             mantissa |= 1L << 52;
         }
 
-        var units = new System.Numerics.BigInteger(mantissa) << Math.Max(exponent - 1, 0);
+        var units = new BigInteger(mantissa) << Math.Max(exponent - 1, 0);
         return bits < 0 ? -units : units;
     }
 
     /// <summary>A number of 2^-1074 units rounded to the nearest double, ties to even.</summary>
-    private static double UnitsToDouble(System.Numerics.BigInteger units)
+    private static double UnitsToDouble(BigInteger units)
     {
         if (units.IsZero)
         {
@@ -226,7 +227,7 @@ internal sealed partial class Realm
         }
 
         var negative = units.Sign < 0;
-        var magnitude = System.Numerics.BigInteger.Abs(units);
+        var magnitude = BigInteger.Abs(units);
         var length = (int)magnitude.GetBitLength();
         double result;
         if (length <= 53)
@@ -238,7 +239,7 @@ internal sealed partial class Realm
             var shift = length - 53;
             var top = magnitude >> shift;
             var rest = magnitude - (top << shift);
-            var half = System.Numerics.BigInteger.One << (shift - 1);
+            var half = BigInteger.One << (shift - 1);
             if (rest > half || (rest == half && !top.IsEven))
             {
                 top += 1;

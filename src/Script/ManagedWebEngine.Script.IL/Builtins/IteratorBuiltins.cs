@@ -321,7 +321,7 @@ internal sealed partial class Realm
                             bool otherStepped;
                             try
                             {
-                                otherStepped = Iteration.Step(other);
+                                otherStepped = Iteration.StepWithoutValue(other);
                             }
                             catch (JsThrow)
                             {

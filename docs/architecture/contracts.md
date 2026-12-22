@@ -3973,10 +3973,17 @@ Not in #1483: an object a script inserts later, or whose `data` a script changes
 | Iterator (`IteratorBuiltins.cs`) | `Iterator.concat` (iterator sequencing) and `Iterator.zip`, `Iterator.zipKeyed` (joint iteration, modes `shortest`, `longest` with `padding`, `strict`): Iterator Helper objects whose `return()` closes the open iterators, last first (IteratorCloseAll). |
 
 Off the own engine's skip list: `RegExp.escape`, `Math.sumPrecise`, `uint8array-base64`, `Error.isError`, `upsert`,
-`json-parse-with-source`, `iterator-sequencing`, `joint-iteration`. test262 (`--engine il`, baseline-il.txt): **40039 of 40761**
-passed (was 39691 of 40437), no test that passed before fails (348 newly passed), 21.9 min on 2 cores. The folders of the ticket
+`json-parse-with-source`, `iterator-sequencing`, `joint-iteration`. test262 (`--engine il`, baseline-il.txt): **40013 of 40761**
+passed (was 39691 of 40437), no test that passed before fails (322 newly passed, all of them in the folders below), 21.9 min on
+2 cores. The full run passed 26 more, all `RegExp/property-escapes/generated` (12 `General_Category_-_*`, 14
+`Script_Extensions_-_*`), which this ticket does not touch: their large patterns run close to the realm's 10 s limit, and run on
+their own (`--only`) one of them still timed out (`General_Category_-_Cased_Letter`), so they stay out of the list of the passed
+tests, as a slower run would count them as regressions. The folders of the ticket
 (passed of run): `built-ins/Uint8Array` 68 of 70 (the two failures need immutable ArrayBuffers, a later proposal),
 `RegExp/escape` 19 of 19, `Math/sumPrecise` 10 of 10, `Error/isError` 10 of 10, `Map/prototype/getOrInsert*` 33 of 33,
 `WeakMap/prototype/getOrInsert*` 39 of 39, `built-ins/JSON` 163 of 164 (`JSON[Symbol.toStringTag]` failed before),
-`Iterator/concat` 40 of 40, `Iterator/zip` and `zipKeyed` 82 of 82. Not in this ticket: Intl.DurationFormat, Intl.Locale info,
+`Iterator/concat` 40 of 40, `Iterator/zip` and `zipKeyed` 82 of 82. `toBase64` and `toHex` check the length of the string
+before they copy (beyond the longest string a RangeError "Invalid string length", as `String.prototype.repeat`) and charge the
+copy and the string to the realm's memory budget; the strict mode of `Iterator.zip` checks the other iterators with IteratorStep,
+without reading `value`. Not in this ticket: Intl.DurationFormat, Intl.Locale info,
 Temporal, SharedArrayBuffer.

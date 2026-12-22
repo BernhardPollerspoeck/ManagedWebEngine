@@ -123,6 +123,9 @@ public sealed class LibraryProposalTests
             console.log(JSON.stringify(Iterator.zip([[1, 2, 3], ['a']], { mode: 'longest', padding: [0, 'z'] }).toArray()));
             console.log(JSON.stringify(Iterator.zipKeyed({ x: [1, 2], y: [3, 4] }).toArray()));
             try { Iterator.zip([[1], [1, 2]], { mode: 'strict' }).toArray(); } catch (e) { console.log(e.name); }
+            var reads = 0;
+            var longer = { [Symbol.iterator]() { return this; }, next() { return { done: false, get value() { reads++; return 0; } }; }, return() { return {}; } };
+            try { Iterator.zip([[1], longer], { mode: 'strict' }).toArray(); } catch (e) { console.log(e.name, reads); }
             var closed = [];
             function track(name) {
               return { [Symbol.iterator]() { return this; }, next() { return { value: name, done: false }; }, return() { closed.push(name); return {}; } };
@@ -138,6 +141,7 @@ public sealed class LibraryProposalTests
             [[1,"a"],[2,"z"],[3,"z"]]
             [{"x":1,"y":3},{"x":2,"y":4}]
             TypeError
+            TypeError 1
             q,p
             """, output);
     }
