@@ -40,6 +40,8 @@
     <ProjectReference Include="..\..\Process\ManagedWebEngine.Renderer\ManagedWebEngine.Renderer.csproj" />
     <ProjectReference Include="..\..\Process\ManagedWebEngine.Network\ManagedWebEngine.Network.csproj" />
     <ProjectReference Include="..\..\Process\ManagedWebEngine.GpuProcess\ManagedWebEngine.GpuProcess.csproj" />
+    <!-- The media program (#1486), started by the process manager on the first use of a media element. -->
+    <ProjectReference Include="..\..\Process\ManagedWebEngine.MediaProcess\ManagedWebEngine.MediaProcess.csproj" />
     <ProjectReference Include="..\..\Process\ManagedWebEngine.Sandbox.Windows\ManagedWebEngine.Sandbox.Windows.csproj" />
     <ProjectReference Include="..\..\Process\ManagedWebEngine.Sandbox.Linux.Launcher\ManagedWebEngine.Sandbox.Linux.Launcher.csproj" />
     <ProjectReference Include="..\..\Net\ManagedWebEngine.Net.HttpClient\ManagedWebEngine.Net.HttpClient.csproj" />
