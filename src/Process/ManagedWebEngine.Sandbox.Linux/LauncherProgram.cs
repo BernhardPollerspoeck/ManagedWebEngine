@@ -21,6 +21,9 @@ namespace ManagedWebEngine.Sandbox.Linux;
 ///   container with a masked /proc) falls back instead of failing every start.
 /// ManagedWebEngine.Sandbox.Linux.Launcher [--writable folder]... [--read-only folder]... [--memory-limit bytes] [--landlock] -- program [args]...
 ///   runs program in the sandbox and exits with its exit code (128 + signal when it was killed).
+/// --profile network|gpu (#1464), with either form: the network process keeps the host's network namespace and reads the
+///   resolver's configuration; the GPU process gets /dev/dri (and NVIDIA's device files) read-write and /sys read-only. Both
+///   may write their writable folders under Landlock, where a renderer writes nowhere.
 /// ManagedWebEngine.Sandbox.Linux.Launcher --no-namespaces --landlock [--writable folder]... [--read-only folder]... [--memory-limit bytes] -- program [args]...
 ///   where the namespaces are not available (the filter-only level): no namespaces and no mount view, only the memory limit
 ///   and the Landlock ruleset, then it executes program in its own place (same process).
@@ -73,9 +76,9 @@ public static unsafe class LauncherProgram
 
     private static int Outside(string[] args, bool probe)
     {
-        _ = Parse(args);
+        var flags = Parse(args).Profile == SandboxProfile.Network ? NamespaceFlags & ~Native.CLONE_NEWNET : NamespaceFlags;
         string[] self = [Environment.ProcessPath!, .. IsDotnetHost() ? [System.Reflection.Assembly.GetEntryAssembly()!.Location] : Array.Empty<string>()];
-        var child = Clone([.. self, "--inside", .. probe ? ["--probe"] : Array.Empty<string>(), .. args]);
+        var child = Clone([.. self, "--inside", .. probe ? ["--probe"] : Array.Empty<string>(), .. args], flags);
         if (child <= 0)
         {
             throw new InvalidOperationException("The namespaces could not be created (unprivileged user namespaces are disabled).");
@@ -86,7 +89,7 @@ public static unsafe class LauncherProgram
 
     // Clones a child into the new namespaces, maps the user to root in it and lets it execute argv. Returns the child's id,
     // or a value below 1 when the clone failed.
-    private static int Clone(string[] argv)
+    private static int Clone(string[] argv, ulong namespaces)
     {
         var path = Native.Utf8(argv[0]);
         var arguments = Strings(argv);
@@ -108,7 +111,7 @@ public static unsafe class LauncherProgram
         long pid;
         try
         {
-            pid = ChildCalls.Clone(Native.CloneSyscall, NamespaceFlags | Native.SIGCHLD, 0, 0);
+            pid = ChildCalls.Clone(Native.CloneSyscall, namespaces | Native.SIGCHLD, 0, 0);
             if (pid == 0)
             {
                 // Dies with the launcher; without the write end, a launcher that died before it wrote makes read see the end.
@@ -193,7 +196,7 @@ public static unsafe class LauncherProgram
         var view = new View(root);
         // Parents before children: a folder inside one already mounted is visible through it.
         foreach (var folder in SystemFolders.Append(FontCache).Where(Path.Exists)
-            .Concat(arguments.ReadOnly.Where(Directory.Exists).OrderBy(f => f.Length)))
+            .Concat(arguments.ReadOnly.Concat(ProfileReadOnly(arguments.Profile)).Where(Directory.Exists).Distinct().OrderBy(f => f.Length)))
         {
             Bind(view, folder, readOnly: true);
         }
@@ -201,6 +204,12 @@ public static unsafe class LauncherProgram
         foreach (var folder in arguments.Writable)
         {
             Bind(view, folder, readOnly: false);
+        }
+
+        // Single files of the profile (the GPU process's Vulkan driver manifests and libraries outside the system folders).
+        foreach (var file in ProfileReadOnly(arguments.Profile).Where(File.Exists).Distinct())
+        {
+            BindFile(view, file);
         }
 
         // The folders created only as the way to a mounted one ($HOME when the app or runtime lives below it) can be passed
@@ -215,6 +224,21 @@ public static unsafe class LauncherProgram
         {
             File.WriteAllBytes($"{root}/dev/{device}", []);
             Mount($"/dev/{device}", $"{root}/dev/{device}", null, Native.MS_BIND);
+        }
+
+        // The GPU process's devices (#1464): /dev/dri read-write, as the host has it, and NVIDIA's device files.
+        foreach (var device in ProfileDevices(arguments.Profile))
+        {
+            if (Directory.Exists(device))
+            {
+                Directory.CreateDirectory(root + device);
+                Mount(device, root + device, null, Native.MS_BIND | Native.MS_REC);
+            }
+            else
+            {
+                File.WriteAllBytes(root + device, []);
+                Mount(device, root + device, null, Native.MS_BIND);
+            }
         }
 
         Directory.CreateDirectory(root + "/proc");
@@ -250,7 +274,7 @@ public static unsafe class LauncherProgram
         // The same thread executes the renderer: the ruleset and the settings below belong to it.
         if (arguments.Landlock)
         {
-            Landlock.RestrictThread(Readable(arguments));
+            RestrictThread(arguments);
         }
 
         if (probe)
@@ -281,7 +305,7 @@ public static unsafe class LauncherProgram
         SetMemoryLimit(arguments);
         // The same thread executes the renderer: the ruleset belongs to it. The runtime's diagnostics socket could not be
         // created under the ruleset anyway.
-        Landlock.RestrictThread(Readable(arguments));
+        RestrictThread(arguments);
         return Execute(arguments.Program, "DOTNET_EnableDiagnostics=0");
     }
 
@@ -301,7 +325,107 @@ public static unsafe class LauncherProgram
     // /proc, the four devices and the system's font cache (without it fontconfig scans every font file itself, which ends the
     // renderer with SIGSEGV); inside the namespaces these are the same paths in the mount view.
     private static IEnumerable<string> Readable(Arguments arguments) =>
-        [.. SystemFolders, .. arguments.ReadOnly, .. arguments.Writable, "/proc", .. Devices.Select(d => "/dev/" + d), FontCache];
+        [.. SystemFolders, .. arguments.ReadOnly, .. ProfileReadOnly(arguments.Profile), .. arguments.Writable, "/proc",
+            .. Devices.Select(d => "/dev/" + d), FontCache];
+
+    // The renderer writes nowhere; the network process writes its cookie, cache and session folders and the GPU process its
+    // session folder, where they listen for the renderers (#1464).
+    private static void RestrictThread(Arguments arguments) =>
+        Landlock.RestrictThread(Readable(arguments), arguments.Profile == SandboxProfile.Renderer ? [] : arguments.Writable,
+            ProfileDevices(arguments.Profile));
+
+    // What a profile reads besides the system folders (#1464). The network process: the folder of the resolver's configuration
+    // when /etc/resolv.conf links out of /etc (systemd-resolved's /run/systemd/resolve). The GPU process: /sys, where Mesa and
+    // libdrm find the GPUs and their PCI ids, the Vulkan drivers' manifests named in the environment with the libraries
+    // they name, and the Vulkan loaders (libvulkan.so*) in the folders of LD_LIBRARY_PATH (as tests/webgpu-probe.sh makes
+    // Chromium's SwiftShader visible): only these files, not their folders. A link is given as itself (the path the
+    // program opens, bound with its target's content in the mount view) and as its target (for Landlock, whose rules
+    // hold for the file reached).
+    private static IEnumerable<string> ProfileReadOnly(SandboxProfile profile)
+    {
+        switch (profile)
+        {
+            case SandboxProfile.Network:
+                var resolver = ResolveFile("/etc/resolv.conf");
+                if (resolver is not null && !SystemFolders.Any(f => resolver.StartsWith(f + "/", StringComparison.Ordinal)))
+                {
+                    yield return Path.GetDirectoryName(resolver)!;
+                }
+
+                break;
+            case SandboxProfile.Gpu:
+                yield return "/sys";
+                foreach (var name in (string[])["VK_ICD_FILENAMES", "VK_DRIVER_FILES", "VK_ADD_DRIVER_FILES"])
+                {
+                    foreach (var manifest in (Environment.GetEnvironmentVariable(name) ?? "").Split(':', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        if (Path.IsPathFullyQualified(manifest) && ResolveFile(manifest) is { } file)
+                        {
+                            yield return file;
+                            if (DriverLibrary(file) is { } library)
+                            {
+                                yield return library;
+                            }
+                        }
+                    }
+                }
+
+                foreach (var folder in (Environment.GetEnvironmentVariable("LD_LIBRARY_PATH") ?? "").Split(':', StringSplitOptions.RemoveEmptyEntries)
+                    .Where(f => Path.IsPathFullyQualified(f) && Directory.Exists(f)))
+                {
+                    foreach (var loader in Directory.GetFiles(folder, "libvulkan.so*").Order(StringComparer.Ordinal))
+                    {
+                        if (ResolveFile(loader) is { } target)
+                        {
+                            yield return loader;
+                            yield return target;
+                        }
+                    }
+                }
+
+                break;
+        }
+    }
+
+    // The GPU process's device files (#1464): /dev/dri (DRM render and card nodes) and NVIDIA's, where they exist.
+    private static IEnumerable<string> ProfileDevices(SandboxProfile profile) => profile != SandboxProfile.Gpu
+        ? []
+        : [.. ((string[])["/dev/dri"]).Where(Directory.Exists),
+            .. Directory.Exists("/dev") ? Directory.GetFiles("/dev", "nvidia*") : []];
+
+    // The library a Vulkan driver manifest names (ICD.library_path) as a full path; null for a bare name, which the loader
+    // finds in the system folders, or an unreadable manifest.
+    private static string? DriverLibrary(string manifest)
+    {
+        try
+        {
+            using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(manifest));
+            if (json.RootElement.TryGetProperty("ICD", out var icd) && icd.TryGetProperty("library_path", out var value)
+                && value.GetString() is { } library && library.Contains('/', StringComparison.Ordinal))
+            {
+                return ResolveFile(Path.GetFullPath(library, Path.GetDirectoryName(manifest)!));
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException
+            or InvalidOperationException)
+        {
+            // Not readable here: the GPU process will not find the driver either.
+        }
+
+        return null;
+    }
+
+    private static string? ResolveFile(string path)
+    {
+        try
+        {
+            return File.Exists(path) ? File.ResolveLinkTarget(path, returnFinalTarget: true)?.FullName ?? path : null;
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+    }
 
     private static void SetMemoryLimit(Arguments arguments)
     {
@@ -353,17 +477,45 @@ public static unsafe class LauncherProgram
         Mount(folder, target, null, Native.MS_BIND | Native.MS_REC);
         if (readOnly)
         {
-            // A remount in a user namespace must keep the flags the mount had (they are locked).
-            Native.StatVfs status;
-            var flags = Native.MS_REMOUNT | Native.MS_BIND | Native.MS_RDONLY;
-            if (Native.statvfs(Native.Utf8(folder), &status) == 0)
-            {
-                flags |= status.Flags & (Native.MS_NOSUID | Native.MS_NODEV | Native.MS_NOEXEC | Native.MS_NOATIME | Native.MS_NODIRATIME);
-                flags |= (status.Flags & 4096) != 0 ? Native.MS_RELATIME : 0;
-            }
-
-            Mount(null, target, null, flags);
+            RemountReadOnly(folder, target);
         }
+    }
+
+    // Makes the bind mount at target read-only. A remount in a user namespace must keep the flags the mount of source had
+    // (they are locked); 4096 is ST_RELATIME of statvfs.
+    private static void RemountReadOnly(string source, string target)
+    {
+        Native.StatVfs status;
+        var flags = Native.MS_REMOUNT | Native.MS_BIND | Native.MS_RDONLY;
+        if (Native.statvfs(Native.Utf8(source), &status) == 0)
+        {
+            flags |= status.Flags & (Native.MS_NOSUID | Native.MS_NODEV | Native.MS_NOEXEC | Native.MS_NOATIME | Native.MS_NODIRATIME);
+            flags |= (status.Flags & 4096) != 0 ? Native.MS_RELATIME : 0;
+        }
+
+        Mount(null, target, null, flags);
+    }
+
+    // Mirrors a single file of the host read-only at the same path in the new root (unless a mounted folder shows it already).
+    private static void BindFile(View view, string file)
+    {
+        if (view.Mounted.Any(m => file.StartsWith(m + "/", StringComparison.Ordinal)))
+        {
+            return;
+        }
+
+        var target = view.Root + file;
+        for (var parent = Path.GetDirectoryName(target); parent is not null && parent.Length > view.Root.Length && !Directory.Exists(parent);
+            parent = Path.GetDirectoryName(parent))
+        {
+            view.Scaffolding.Add(parent);
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        File.WriteAllBytes(target, []);
+        view.Targets.Add(target);
+        Mount(file, target, null, Native.MS_BIND);
+        RemountReadOnly(file, target);
     }
 
     /// <summary>The mount view under construction: its root, the folders mounted into it, and the folders created on the way.</summary>
@@ -424,6 +576,10 @@ public static unsafe class LauncherProgram
                 case "--no-namespaces":
                     result.NoNamespaces = true;
                     break;
+                case "--profile" when i + 1 < args.Length && Enum.TryParse<SandboxProfile>(args[i + 1], ignoreCase: true, out var profile):
+                    result.Profile = profile;
+                    i++;
+                    break;
                 case "--" when i + 1 < args.Length:
                     result.Program = args[(i + 1)..];
                     return result;
@@ -449,6 +605,8 @@ public static unsafe class LauncherProgram
         public bool Landlock { get; set; }
 
         public bool NoNamespaces { get; set; }
+
+        public SandboxProfile Profile { get; set; }
 
         public string[] Program { get; set; } = [];
     }

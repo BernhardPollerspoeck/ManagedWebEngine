@@ -4,9 +4,10 @@ using System.Runtime.Versioning;
 namespace ManagedWebEngine.Host.Printing;
 
 /// <summary>
-/// The Windows print dialog (#1304): PrintDlgEx (P/Invoke, no UI framework) with page ranges and copies; the pages are printed
-/// from the engine's paginated display lists at the printer's resolution and sent through GDI (StartDoc, StartPage,
-/// StretchDIBits).
+/// The Windows print dialog (#1304): PrintDlgEx (P/Invoke, no UI framework) with page ranges and copies, opened with the
+/// preview's paper, orientation (a DEVMODE) and pages (#1484); the pages are printed from the engine's paginated display lists
+/// at the printer's resolution and sent through GDI (StartDoc, StartPage, StretchDIBits). The returned DEVMODE tells the
+/// copies the driver makes, duplex and colour (<see cref="WindowsPrintJob"/>).
 /// </summary>
 [SupportedOSPlatform("windows")]
 internal static partial class WindowsPrinter
@@ -15,38 +16,53 @@ internal static partial class WindowsPrinter
     private const uint PD_NOSELECTION = 0x4;
     private const uint PD_COLLATE = 0x10;
     private const uint PD_RETURNDC = 0x100;
+    private const uint PD_RETURNDEFAULT = 0x400;
     private const uint PD_NOCURRENTPAGE = 0x00800000;
     private const uint START_PAGE_GENERAL = 0xFFFFFFFF;
     private const uint PD_RESULT_PRINT = 1;
     private const uint PDERR_NODEFAULTPRN = 0x1008;
+    // The dialog's page ranges; more ranges of the preview than this are left out.
     private const int MaxRanges = 32;
 
     public static async Task<SystemPrintResult> PrintAsync(WebViewCore core, SystemPrintOptions options)
     {
+        var preset = PrintRanges.Parse(options.PageRanges).Take(MaxRanges).ToList();
+        // First the default printer's DEVMODE and DEVNAMES (PD_RETURNDEFAULT, no dialog): the dialog takes a DEVMODE only with
+        // its printer's name, so the preview's paper and orientation go into that one.
         var dialog = new PRINTDLGEX
         {
             lStructSize = (uint)Marshal.SizeOf<PRINTDLGEX>(),
             hwndOwner = options.OwnerWindow != 0 ? options.OwnerWindow : GetActiveWindow(),
-            Flags = PD_RETURNDC | PD_NOSELECTION | PD_NOCURRENTPAGE,
+            Flags = PD_RETURNDEFAULT,
             nMaxPageRanges = MaxRanges,
             lpPageRanges = Marshal.AllocHGlobal(MaxRanges * Marshal.SizeOf<PRINTPAGERANGE>()),
             // The page count is known only after the print layout: every page number is allowed, pages past the end are none.
             nMinPage = 1,
-            nMaxPage = 9999,
+            nMaxPage = (uint)PrintRanges.LastPage,
             nCopies = 1,
             nStartPage = START_PAGE_GENERAL,
         };
         try
         {
             var result = PrintDlgExW(ref dialog);
+            if (result != 0 || dialog.hDevMode == 0)
+            {
+                return NotAvailableOrThrow(result);
+            }
+
+            PresetDevMode(dialog.hDevMode, options);
+            dialog.Flags = PD_RETURNDC | PD_NOSELECTION | PD_NOCURRENTPAGE | (preset.Count > 0 ? PD_PAGENUMS : 0);
+            dialog.nPageRanges = (uint)preset.Count;
+            for (var i = 0; i < preset.Count; i++)
+            {
+                Marshal.StructureToPtr(new PRINTPAGERANGE { nFromPage = (uint)preset[i].From, nToPage = (uint)preset[i].To },
+                    dialog.lpPageRanges + (i * Marshal.SizeOf<PRINTPAGERANGE>()), false);
+            }
+
+            result = PrintDlgExW(ref dialog);
             if (result != 0)
             {
-                if (CommDlgExtendedError() == PDERR_NODEFAULTPRN)
-                {
-                    return SystemPrintResult.NotAvailable;
-                }
-
-                throw new InvalidOperationException($"The print dialog failed (HRESULT 0x{result:X8}).");
+                return NotAvailableOrThrow(result);
             }
 
             if (dialog.dwResultAction != PD_RESULT_PRINT || dialog.hDC == 0)
@@ -64,18 +80,37 @@ internal static partial class WindowsPrinter
                 }
             }
 
-            var dc = dialog.hDC;
-            var choice = new WindowsPrintChoice(GetDeviceCaps(dc, PHYSICALWIDTH), GetDeviceCaps(dc, PHYSICALHEIGHT), GetDeviceCaps(dc, LOGPIXELSX),
-                GetDeviceCaps(dc, LOGPIXELSY), GetDeviceCaps(dc, PHYSICALOFFSETX), GetDeviceCaps(dc, PHYSICALOFFSETY), ranges,
-                (int)dialog.nCopies, (dialog.Flags & PD_COLLATE) != 0);
-            var job = WindowsPrintJob.From(choice, options.PrintBackground, options.HeadersAndFooters);
-            var device = new GdiPrintDevice(dc, choice);
+            var (deviceCopies, duplex, monochrome) = ReadDevMode(dialog.hDevMode);
+            var choice = new WindowsPrintChoice(GetDeviceCaps(dialog.hDC, PHYSICALWIDTH), GetDeviceCaps(dialog.hDC, PHYSICALHEIGHT),
+                GetDeviceCaps(dialog.hDC, LOGPIXELSX), GetDeviceCaps(dialog.hDC, LOGPIXELSY), GetDeviceCaps(dialog.hDC, PHYSICALOFFSETX),
+                GetDeviceCaps(dialog.hDC, PHYSICALOFFSETY), ranges, (int)dialog.nCopies, (dialog.Flags & PD_COLLATE) != 0, deviceCopies, duplex,
+                monochrome);
+            var job = WindowsPrintJob.From(choice, options);
+            if (job.DeviceCopies > 0 && dialog.hDevMode != 0)
+            {
+                // Duplex with copies: the driver makes them, so each copy starts on a new sheet.
+                var devMode = GlobalLock(dialog.hDevMode);
+                try
+                {
+                    WriteCopies(devMode, job.DeviceCopies, job.DeviceCollate);
+                    if (ResetDCW(dialog.hDC, devMode) == 0)
+                    {
+                        throw new InvalidOperationException($"Printing failed: ResetDC returned an error ({Marshal.GetLastPInvokeError()}).");
+                    }
+                }
+                finally
+                {
+                    GlobalUnlock(dialog.hDevMode);
+                }
+            }
+
+            var device = new GdiPrintDevice(dialog.hDC, choice);
             device.StartDoc(options.Title.Length > 0 ? options.Title : "Page");
             try
             {
                 for (var run = 0; run < job.Runs; run++)
                 {
-                    await core.PrintToRasterAsync(job.Layout, job.RasterScale, new PrintPageWriter(device, job.PageRepeat).Write);
+                    await core.PrintToRasterAsync(job.Layout, job.RasterScale, new PrintPageWriter(device, job.PageRepeat, job.Grayscale).Write);
                 }
 
                 device.EndDoc();
@@ -108,6 +143,38 @@ internal static partial class WindowsPrinter
             Marshal.FreeHGlobal(dialog.lpPageRanges);
         }
     }
+
+    private static SystemPrintResult NotAvailableOrThrow(int result) =>
+        CommDlgExtendedError() == PDERR_NODEFAULTPRN
+            ? SystemPrintResult.NotAvailable
+            : throw new InvalidOperationException($"The print dialog failed (HRESULT 0x{result:X8}, error 0x{CommDlgExtendedError():X}).");
+
+    private static unsafe void PresetDevMode(nint handle, SystemPrintOptions options)
+    {
+        var devMode = (DEVMODEW*)GlobalLock(handle);
+        if (devMode is null)
+        {
+            return;
+        }
+
+        WindowsDevMode.Preset(ref *devMode, options.PaperSize, options.Orientation);
+        GlobalUnlock(handle);
+    }
+
+    private static unsafe (int Copies, bool Duplex, bool Monochrome) ReadDevMode(nint handle)
+    {
+        var devMode = handle != 0 ? (DEVMODEW*)GlobalLock(handle) : null;
+        if (devMode is null)
+        {
+            return (0, false, false);
+        }
+
+        var read = WindowsDevMode.Read(in *devMode);
+        GlobalUnlock(handle);
+        return read;
+    }
+
+    private static unsafe void WriteCopies(nint locked, int copies, bool collate) => WindowsDevMode.WriteCopies(ref *(DEVMODEW*)locked, copies, collate);
 
     /// <summary>A printer's DC: the page image covers the whole paper, so it is drawn from the printable area's offset back.</summary>
     private sealed class GdiPrintDevice(nint dc, WindowsPrintChoice choice) : IPrintDevice
@@ -266,4 +333,14 @@ internal static partial class WindowsPrinter
 
     [LibraryImport("kernel32.dll")]
     private static partial nint GlobalFree(nint memory);
+
+    [LibraryImport("kernel32.dll")]
+    private static partial nint GlobalLock(nint memory);
+
+    [LibraryImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GlobalUnlock(nint memory);
+
+    [LibraryImport("gdi32.dll", SetLastError = true)]
+    private static partial nint ResetDCW(nint dc, nint devMode);
 }

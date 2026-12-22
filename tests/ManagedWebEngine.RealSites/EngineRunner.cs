@@ -37,6 +37,7 @@ internal static class EngineRunner
         start.ArgumentList.Add(options.Settle.TotalSeconds.ToString(CultureInfo.InvariantCulture));
         start.ArgumentList.Add(masked ? MaskSite(site.Url) : "-");
         start.ArgumentList.Add(options.CacheFolder ?? "-");
+        start.ArgumentList.Add(options.OutOfProcess ? "out-of-process" : "in-process");
 
         var capture = new PageCapture();
         double? loadSeconds = null;
@@ -164,13 +165,15 @@ internal static class EngineRunner
     /// screenshots go to the two paths. <paramref name="maskSite"/>: the site of the mask list, "-" for the own identity.
     /// <paramref name="cacheFolder"/>: the folder of the HTTP cache on disk (#1431), "-" for one in memory; with it, the cache is
     /// closed (its bodies and index written) and "requests\t&lt;to the network&gt;\t&lt;from the cache&gt;" sent before "done".
+    /// <paramref name="outOfProcess"/> (#1463): the engine in its renderer and network processes, the renderer sandboxed; the
+    /// network process keeps the cache in <paramref name="cacheFolder"/> then, and no counts are sent.
     /// </summary>
     public static async Task<int> RunWorkerAsync(string url, string viewportPath, string fullPagePath, TimeSpan timeout, TimeSpan settle,
-        string maskSite = "-", string cacheFolder = "-")
+        string maskSite = "-", string cacheFolder = "-", bool outOfProcess = false)
     {
         var output = Console.Out;
         Console.SetOut(Console.Error);
-        var cache = cacheFolder == "-" ? null : new CountingHttpCache(new FileHttpCache(cacheFolder));
+        var cache = cacheFolder == "-" || outOfProcess ? null : new CountingHttpCache(new FileHttpCache(cacheFolder));
         async Task Write(string[] fields)
         {
             await output.WriteLineAsync(string.Join('\t', fields.Select(field => field.ReplaceLineEndings(" ").Replace('\t', ' '))));
@@ -190,7 +193,10 @@ internal static class EngineRunner
 
         try
         {
-            await new EngineWorker(url, viewportPath, fullPagePath, timeout, settle, maskSite == "-" ? null : maskSite, cache, Send).RunAsync();
+            var start = outOfProcess
+                ? () => HeadlessEngine.StartOutOfProcess(useSystemFonts: true, cacheFolder: cacheFolder == "-" ? null : cacheFolder)
+                : (Func<IEngineConnection>)(() => HeadlessEngine.Start(useSystemFonts: true, httpCache: cache));
+            await new EngineWorker(url, viewportPath, fullPagePath, timeout, settle, maskSite == "-" ? null : maskSite, start, Send).RunAsync();
         }
         catch (Exception exception)
         {
@@ -207,7 +213,7 @@ internal static class EngineRunner
     /// title, text, iframes) and its performance figures.
     /// </summary>
     private sealed class EngineWorker(string url, string viewportPath, string fullPagePath, TimeSpan timeout, TimeSpan settle,
-        string? maskSite, IHttpCache? httpCache, Func<string[], Task> send)
+        string? maskSite, Func<IEngineConnection> startEngine, Func<string[], Task> send)
     {
         private enum Phase { Loading, Settling, Evidence, WaitingForFrame, FullPage }
 
@@ -246,7 +252,7 @@ internal static class EngineRunner
 
         public async Task RunAsync()
         {
-            await using var connection = HeadlessEngine.Start(useSystemFonts: true, httpCache: httpCache);
+            await using var connection = startEngine();
             _connection = connection;
             var stopwatch = Stopwatch.StartNew();
             await connection.SendAsync(new CreatePage(_page, RunOptions.Width, RunOptions.Height, 1f));

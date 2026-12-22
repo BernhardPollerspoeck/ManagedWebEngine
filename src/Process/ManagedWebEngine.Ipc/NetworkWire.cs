@@ -43,6 +43,10 @@ internal enum NetworkMessageKind : byte
     // the transports accept it.
     AllowCertificate = 27,
 
+    // Network process to host, on the host's file socket only (#1464): the control secret, the renderer's token and a local
+    // path; the host answers with the opened file as a descriptor (SCM_RIGHTS), or none when it is not granted.
+    OpenFile = 29,
+
     // Network process to renderer.
     ResponseHead = 20,
     BodyChunk = 21,

@@ -11,7 +11,6 @@ namespace ManagedWebEngine.Ipc;
 public abstract class HelperProcess : IAsyncDisposable
 {
     private readonly string _name;
-    private readonly string _programPath;
     private readonly string? _allowedIdentity;
     private readonly TimeSpan _startTimeout;
     private readonly SemaphoreSlim _lock = new(1, 1);
@@ -29,10 +28,13 @@ public abstract class HelperProcess : IAsyncDisposable
     {
         ArgumentException.ThrowIfNullOrEmpty(programPath);
         _name = name;
-        _programPath = programPath;
+        ProgramPath = programPath;
         _allowedIdentity = allowedIdentity;
         _startTimeout = startTimeout ?? TimeSpan.FromSeconds(30);
     }
+
+    /// <summary>The program (its .dll or executable).</summary>
+    protected string ProgramPath { get; }
 
     /// <summary>The running process's id, or null before the first use and after it ended.</summary>
     public int? ProcessId => _process is { HasExited: false } process ? process.Id : null;
@@ -56,7 +58,7 @@ public abstract class HelperProcess : IAsyncDisposable
             _process = null;
             _sessionDirectory ??= IpcEngineConnection.CreateSessionDirectory();
             var endpoint = IpcTransport.NewEndpoint(_sessionDirectory, $"{_name}-{Starts}.sock");
-            _process = Start(endpoint);
+            _process = Start(endpoint, _sessionDirectory);
             _endpoint = endpoint;
             Starts++;
             return endpoint;
@@ -67,9 +69,9 @@ public abstract class HelperProcess : IAsyncDisposable
         }
     }
 
-    private Process Start(string endpoint)
+    private Process Start(string endpoint, string sessionDirectory)
     {
-        var start = IpcEngineConnection.RendererStartInfo(_programPath);
+        var start = IpcEngineConnection.RendererStartInfo(ProgramPath);
         start.ArgumentList.Add("--endpoint");
         start.ArgumentList.Add(endpoint);
         if (_allowedIdentity is not null)
@@ -78,6 +80,7 @@ public abstract class HelperProcess : IAsyncDisposable
             start.ArgumentList.Add(_allowedIdentity);
         }
 
+        start = Confine(start, sessionDirectory);
         start.RedirectStandardInput = true;
         start.RedirectStandardOutput = true;
         var process = Process.Start(start) ?? throw new IOException($"The {_name} process could not be started.");
@@ -104,6 +107,12 @@ public abstract class HelperProcess : IAsyncDisposable
             throw;
         }
     }
+
+    /// <summary>
+    /// How the program starts confined: <paramref name="start"/> itself without a sandbox, else the start of the sandbox launcher
+    /// around it; <paramref name="sessionDirectory"/> holds the endpoint, the one folder it may write.
+    /// </summary>
+    protected virtual ProcessStartInfo Confine(ProcessStartInfo start, string sessionDirectory) => start;
 
     public async ValueTask DisposeAsync()
     {

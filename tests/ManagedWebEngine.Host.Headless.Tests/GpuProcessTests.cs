@@ -50,6 +50,46 @@ public sealed class GpuProcessTests : IDisposable
         """;
 
     [Fact]
+    public async Task The_GPU_process_runs_under_its_own_seccomp_filter()
+    {
+        if (!ManagedWebEngine.Sandbox.Linux.SeccompFilter.IsSupported)
+        {
+            Assert.Skip("The seccomp filter exists for Linux on x86-64 and arm64 only.");
+        }
+
+        await using var gpu = new GpuProcess(Path.Combine(AppContext.BaseDirectory, "ManagedWebEngine.GpuProcess.dll"));
+        await gpu.EnsureStartedAsync(TestContext.Current.CancellationToken);
+        Assert.True(SandboxedProcess.IsFiltered(gpu.ProcessId!.Value), "The GPU program runs without its seccomp filter.");
+    }
+
+    [Fact]
+    public async Task Refusing_the_fallback_starts_the_GPU_process_only_in_its_namespaces()
+    {
+        if (!ManagedWebEngine.Sandbox.Linux.SeccompFilter.IsSupported)
+        {
+            Assert.Skip("The seccomp filter exists for Linux on x86-64 and arm64 only.");
+        }
+
+        await using var gpu = new GpuProcess(Path.Combine(AppContext.BaseDirectory, "ManagedWebEngine.GpuProcess.dll"),
+            linuxSandbox: new ManagedWebEngine.Sandbox.SandboxOptions { Fallback = ManagedWebEngine.Sandbox.SandboxFallback.Refuse });
+        try
+        {
+            await gpu.EnsureStartedAsync(TestContext.Current.CancellationToken);
+        }
+        catch (IOException exception)
+        {
+            // Where the namespaces are not available (as in the agent container) it does not start, and the renderers' GPU
+            // broker answers with no GPU.
+            Assert.StartsWith("The GPU process's sandbox is not available", exception.Message, StringComparison.Ordinal);
+            Assert.Null(gpu.ProcessId);
+            Assert.Equal(0, gpu.Starts);
+            return;
+        }
+
+        Assert.True(SandboxedProcess.IsFiltered(gpu.ProcessId!.Value), "The GPU program runs without its seccomp filter.");
+    }
+
+    [Fact]
     public async Task Killing_the_GPU_process_loses_the_device_on_the_page_which_keeps_running_and_gets_a_new_one()
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
@@ -64,7 +104,15 @@ public sealed class GpuProcessTests : IDisposable
         await manager.SendAsync(new Navigate(Page, new NavigationId(1), new Uri(path).AbsoluteUri), timeout.Token);
 
         var first = await states.UntilAsync(s => s is "ready" or "no-adapter" || s.StartsWith("failed", StringComparison.Ordinal));
-        Assert.SkipWhen(first == "no-adapter", "The engine finds no WebGPU adapter on this machine (see tests/webgpu-probe.sh).");
+        if (first == "no-adapter")
+        {
+            // Only where this process itself finds none: a sandboxed GPU process that loses the machine's adapter (#1464) fails.
+            using var unsandboxed = new ManagedWebEngine.Gpu.WebGpu.WgpuGpu();
+            using var adapter = unsandboxed.RequestAdapter(new ManagedWebEngine.Gpu.GpuRequestAdapterOptions());
+            Assert.Null(adapter);
+            Assert.Skip("The engine finds no WebGPU adapter on this machine (see tests/webgpu-probe.sh).");
+        }
+
         Assert.Equal("ready", first);
         var gpu = manager.Gpu.ProcessId;
         Assert.NotNull(gpu);

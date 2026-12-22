@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using ManagedWebEngine.Conformance.Gate;
 using ManagedWebEngine.Conformance.Test262;
 using ManagedWebEngine.Script;
 using ManagedWebEngine.Script.IL;
@@ -14,6 +15,9 @@ using ManagedWebEngine.Script.Jint;
 // With --engine il (before the folders) it runs against the own engine Script.IL (#1391) with its own skip list; the default
 // is --engine jint. With --intl402 after it, it runs test/intl402 instead (the own engine's Intl row, #1410); every other
 // run leaves test/intl402 out.
+// Anywhere in the arguments (#1499): --gate compares each test with the baseline's list of passed tests (<baseline>-passed.txt)
+// and exits with 3 on a regression; --update-baseline writes that list and the count line; --only <file> runs only the listed tests.
+(var gateOptions, args) = GateOptions.Take(args);
 var parserMode = args.Length > 0 && args[0] == "--parser";
 if (parserMode)
 {
@@ -56,7 +60,7 @@ var ownEngine = engineName == "il";
 var tests = Directory.EnumerateFiles(testFolder, "*.js", SearchOption.AllDirectories)
     .Select(path => Path.GetRelativePath(testFolder, path).Replace('\\', '/'))
     .Where(path => !path.Contains("_FIXTURE", StringComparison.Ordinal) && path.StartsWith(prefix, StringComparison.Ordinal)
-        && path.StartsWith("intl402/", StringComparison.Ordinal) == intl402)
+        && path.StartsWith("intl402/", StringComparison.Ordinal) == intl402 && gateOptions.Runs(path))
     .Order(StringComparer.Ordinal)
     .ToArray();
 
@@ -108,6 +112,7 @@ foreach (var worker in workers)
 clock.Stop();
 
 var results = new StringBuilder("test\tresult\tnote\n");
+var resultPerTest = new Dictionary<string, string>(StringComparer.Ordinal);
 var perDirectory = new SortedDictionary<string, int[]>(StringComparer.Ordinal);
 var totals = new int[4];
 for (var i = 0; i < tests.Length; i++)
@@ -129,6 +134,7 @@ for (var i = 0; i < tests.Length; i++)
         TestResult.Fail => "fail",
         _ => "skip",
     };
+    resultPerTest[tests[i]] = label;
     results.Append(tests[i]).Append('\t').Append(label).Append('\t').Append(outcome.Note).Append('\n');
 }
 
@@ -138,8 +144,8 @@ int skipAgent = totals[(int)TestResult.SkipAgent];
 var run = passed + failed;
 var percent = run == 0 ? 0 : 100.0 * passed / run;
 var baseline = File.Exists(baselineFile) && int.TryParse(File.ReadAllText(baselineFile).Trim().Split(" of ")[0], CultureInfo.InvariantCulture, out var b) ? b : (int?)null;
-var change = prefix.Length > 0
-    ? $"only the tests below {prefix}, no comparison with the baseline"
+var change = prefix.Length > 0 || gateOptions.Only is not null
+    ? prefix.Length > 0 ? $"only the tests below {prefix}, no comparison with the baseline" : "only the tests of the --only list, no comparison with the baseline"
     : baseline switch
     {
         null => "no baseline",
@@ -169,12 +175,16 @@ var section = parserMode ? ParserSection() : intl402 ? Intl402Section() : ownEng
     .Append("Per test: `test262/results.tsv`, per directory: `test262/per-dir.md`.\n\n")
     .Append(table);
 
+var (gateSection, exitCode) = BaselineGate.Finish(gateOptions, baselineFile, resultsFolder, resultPerTest,
+    test => test.StartsWith(prefix, StringComparison.Ordinal), complete: prefix.Length == 0 && gateOptions.Only is null, passed, run);
+section.Append(gateSection.Length == 0 ? string.Empty : "\n" + gateSection);
+
 // A note may quote a pattern with a lone surrogate (RegExp, #1412): written as U+FFFD, the file stays UTF-8.
 File.WriteAllText(Path.Combine(resultsFolder, "results.tsv"), WellFormed(results.ToString()));
 File.WriteAllText(Path.Combine(resultsFolder, "per-dir.md"), table.ToString());
 File.WriteAllText(Path.Combine(resultsFolder, "report-section.md"), section.ToString());
 Console.WriteLine($"test262{(parserMode ? " syntax (own parser)" : intl402 ? " intl402" + (ownEngine ? " (own engine)" : string.Empty) : ownEngine ? " (own engine)" : string.Empty)}: {passed} of {run} passed, skipped {skipFeature} feature, {skipAgent} Atomics/agent, {minutes} min");
-return 0;
+return exitCode;
 
 StringBuilder ParserSection() => new StringBuilder()
     .Append("## test262 syntax (own parser)\n\n")

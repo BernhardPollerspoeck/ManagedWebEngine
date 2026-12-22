@@ -31,6 +31,12 @@ internal sealed class ScriptTimeLimit(TimeSpan? limit) : Constraint
     /// </summary>
     public int Nested { get; set; }
 
+    /// <summary>
+    /// The realm sets itself up (its bindings' install scripts): that is the engine's own work, not the page's, and is never
+    /// stopped; on a busy machine it could otherwise run past a short limit and fail the navigation that creates the realm.
+    /// </summary>
+    public bool SettingUp { get; set; }
+
     public override void Reset()
     {
         if (Nested > 0)
@@ -45,7 +51,7 @@ internal sealed class ScriptTimeLimit(TimeSpan? limit) : Constraint
 
     public override void Check()
     {
-        if (_limitTicks == long.MaxValue || ++_checks % CheckEvery != 0)
+        if (SettingUp || _limitTicks == long.MaxValue || ++_checks % CheckEvery != 0)
         {
             return;
         }
