@@ -37,6 +37,17 @@ internal static class FeatureSkipList
     };
 
     /// <summary>
+    /// Whether a test of <paramref name="url"/> runs although <paramref name="list"/> holds its <paramref name="feature"/>:
+    /// the own engine has Temporal part 1 (#1471), so Temporal stays skipped only for the tests of part 2 (ZonedDateTime,
+    /// Temporal.Now.zonedDateTimeISO and everything outside built-ins/Temporal, such as intl402's calendars and time zones).
+    /// </summary>
+    public static bool RunsAnyway(IReadOnlyDictionary<string, string> list, string feature, string url) =>
+        ReferenceEquals(list, OwnEngine) && feature == "Temporal"
+        && url.Contains("/built-ins/Temporal/", StringComparison.Ordinal)
+        && !url.Contains("/built-ins/Temporal/ZonedDateTime/", StringComparison.Ordinal)
+        && !url.Contains("/built-ins/Temporal/Now/zonedDateTimeISO/", StringComparison.Ordinal);
+
+    /// <summary>
     /// The own engine's list (Script.IL, #1391): what no runner of the contract can give, as for Jint, and the language
     /// and library the walking skeleton does not have yet; later tickets of the epic take entries off (#1406: Symbol, the
     /// well-known symbols the language core uses, destructuring, spread, rest, for-of and Object.groupBy; #1411: Promise and
@@ -55,13 +66,15 @@ internal static class FeatureSkipList
                 "SharedArrayBuffer", "Atomics",
                 "tail-call-optimization",
                 "RegExp.escape",
-                "json-superset", "json-parse-with-source", "Temporal",
+                "json-superset", "json-parse-with-source",
                 "Math.sumPrecise", "uint8array-base64",
                 "explicit-resource-management", "decorators", "iterator-sequencing",
                 "Error.isError", "upsert", "canonical-tz", "legacy-regexp", "error-stack-accessor", "Atomics.waitAsync",
                 "import-defer", "source-phase-imports", "source-phase-imports-module-source", "iterator-chunking",
                 "iterator-includes", "Iterator.prototype.join",
             }.Select(feature => new KeyValuePair<string, string>(feature, "not in the own engine's walking skeleton yet")))
+            // Temporal part 2 (ZonedDateTime, time zones, other calendars); part 1 runs by path (RunsAnyway, #1471).
+            .Append(new KeyValuePair<string, string>("Temporal", "Temporal part 2 is not in the own engine yet"))
             // Iterator.zip and zipKeyed (#1418): joint iteration is not in ECMAScript 2025, as Iterator.concat is not.
             .Append(new KeyValuePair<string, string>("joint-iteration", "not in ECMAScript 2025"))
             // Intl (#1410): what the ticket does not name (#1418 brought Segmenter and supportedValuesOf).

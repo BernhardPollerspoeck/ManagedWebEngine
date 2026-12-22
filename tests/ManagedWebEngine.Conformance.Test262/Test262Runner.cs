@@ -107,7 +107,7 @@ internal sealed class Test262Runner(IScriptEngine engine, string harnessFolder, 
             return new TestOutcome(TestResult.SkipAgent, "Atomics/agent test (CanBlock flag or $262.agent)");
         }
 
-        if (meta.Features.FirstOrDefault(_skipFeatures.ContainsKey) is { } feature)
+        if (meta.Features.FirstOrDefault(f => _skipFeatures.ContainsKey(f) && !FeatureSkipList.RunsAnyway(_skipFeatures, f, url)) is { } feature)
         {
             return new TestOutcome(TestResult.SkipFeature, $"feature {feature}");
         }

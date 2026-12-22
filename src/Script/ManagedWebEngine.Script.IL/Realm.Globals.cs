@@ -73,6 +73,7 @@ internal sealed partial class Realm
         SetUpBinaryData();
         SetUpProxy();
         SetUpReflect();
+        SetUpTemporal();
         SetUpHost();
     }
 
