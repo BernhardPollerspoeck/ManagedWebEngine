@@ -112,7 +112,7 @@ public sealed class IncrementalBoxTreeTests
         list.InsertBefore(inserted, list.FirstChild);
         var (root, _) = Build(page);
 
-        var markers = BodyBox(root).Children[0].Children.Select(box => ((ListMarkerBox)box.Children[0]).Text).ToList();
+        var markers = Markers(root);
         Assert.Equal(Markers(FullBuild(page)), markers);
         Assert.Equal(4, markers.Distinct().Count());
 
@@ -155,7 +155,7 @@ public sealed class IncrementalBoxTreeTests
         page.AddText(span, "inline");
         var block = page.Add(page.Body, "div", BlockStyle);
         var text = page.AddText(block, "block");
-        Build(page);
+        var (first, _) = Build(page);
 
         text.Data = "changed";
         var (root, _) = Build(page);
@@ -165,6 +165,8 @@ public sealed class IncrementalBoxTreeTests
         var anonymous = Assert.IsType<BlockContainerBox>(body.Children[0]);
         Assert.Null(anonymous.Node);
         Assert.Same(span, Assert.Single(anonymous.Children).Node);
+        Assert.Same(FirstBoxOf(first, span), anonymous.Children[0]);
+        Assert.NotSame(first.Children[0].Children[0].Children[0], anonymous);
         Assert.Same(anonymous, anonymous.Children[0].Parent);
     }
 
@@ -174,15 +176,14 @@ public sealed class IncrementalBoxTreeTests
         var page = new LayoutHarness();
         var input = page.Add(page.Body, "input", InlineBlockStyle);
         input.SetAttribute("value", "abc");
-        var other = page.AddText(page.Add(page.Body, "p", BlockStyle), "other");
+        page.AddText(page.Add(page.Body, "p", BlockStyle), "other");
         var (first, _) = Build(page);
 
         // Its state changes without a change to the DOM; the box shows it on the next build anyway.
         var (second, _) = Build(page);
 
-        Assert.NotSame(Boxes(first, input), Boxes(second, input));
+        Assert.NotSame(FirstBoxOf(first, input), FirstBoxOf(second, input));
         Assert.Same(BodyBox(first).Children[^1], BodyBox(second).Children[^1]);
-        Assert.Equal("other", other.Data);
     }
 
     [Fact]
@@ -217,20 +218,86 @@ public sealed class IncrementalBoxTreeTests
         other.Data = "changed";
         var after = page.Layout().BoxOf(vertical);
 
+        // The same box, kept from the first layout, laid out again.
+        Assert.Same(((BoxFragment)before.Fragment).Box, ((BoxFragment)after.Fragment).Box);
         Assert.Equal((before.X, before.Y, before.Width, before.Height), (after.X, after.Y, after.Width, after.Height));
         Assert.Equal(WritingMode.VerticalRl, after.Fragment is BoxFragment box ? box.Box.Style.WritingMode : default);
     }
 
-    private static (BlockContainerBox Root, int Built) Build(LayoutHarness page)
+    [Fact]
+    public void Counters_and_quotes_in_generated_content_count_again_after_an_insertion_before_them()
+    {
+        var page = new LayoutHarness();
+        var counted = BlockStyle with { CounterIncrement = [new CounterChange("n", 1)] };
+        var before = ComputedStyle.Initial with
+        {
+            Content = [new QuoteContent(QuoteKind.Open), new CounterContent("n", null, ListStyleType.Decimal), new QuoteContent(QuoteKind.Close)],
+        };
+        page.AddText(page.Add(page.Body, "p", BlockStyle), "plain");
+        for (var i = 0; i < 3; i++)
+        {
+            var heading = page.Add(page.Body, "h2", counted);
+            heading.StyleData = new ElementStyle(counted, before);
+        }
+
+        Build(page);
+        var inserted = page.Element("h2", counted);
+        inserted.StyleData = new ElementStyle(counted, before with { Content = [new QuoteContent(QuoteKind.Open)] });
+        page.Body.InsertBefore(inserted, page.Body.FirstChild);
+        var (root, _) = Build(page);
+
+        var texts = GeneratedTexts(root);
+        Assert.Equal(GeneratedTexts(FullBuild(page)), texts);
+        // The inserted heading opens a quote and counts: the others' numbers and quote levels follow it.
+        Assert.Equal(4, texts.Count);
+        Assert.Contains("2", texts[1]);
+        Assert.Equal(3, texts.Skip(1).Distinct().Count());
+
+        static List<string> GeneratedTexts(Box root) =>
+            [.. Walk(root).OfType<InlineBox>().Where(box => box.Node is null).SelectMany(box => box.Children.OfType<TextBox>()).Select(text => text.Text)];
+    }
+
+    [Fact]
+    public void The_kept_boxes_of_a_hidden_element_let_go_of_the_old_tree()
+    {
+        var page = new LayoutHarness();
+        var section = page.Add(page.Body, "div", BlockStyle);
+        var hidden = page.Add(section, "p", BlockStyle);
+        page.AddText(hidden, "hidden later");
+        var (first, _) = Build(page);
+        var kept = FirstBoxOf(first, hidden);
+
+        // As the style engine does when the section becomes display: none.
+        section.StyleData = new ElementStyle(BlockStyle with { Display = Display.None });
+        section.MarkSelfLayoutDirty();
+        Build(page);
+
+        // The paragraph is not built, its boxes stay for later, but no longer point into the first tree.
+        Assert.Null(kept.Parent);
+        Assert.Equal("hidden later", ((TextBox)kept.Children[0]).Text);
+
+        section.StyleData = new ElementStyle(BlockStyle);
+        section.MarkSelfLayoutDirty();
+        // Shown again, the section gets the paragraph's kept box back.
+        var (shown, _) = Build(page);
+        Assert.Same(kept, FirstBoxOf(shown, hidden));
+        Assert.Same(FirstBoxOf(shown, section), kept.Parent);
+    }
+
+    // The last build's tree: a box of the new tree that is not in it was built new.
+    private BlockContainerBox? _previous;
+
+    private (BlockContainerBox Root, int Built) Build(LayoutHarness page)
     {
         var fonts = new FixedAdvanceFontSystem();
-        var builder = new BoxTreeBuilder(page.Images, fonts, new FixedAdvanceShaper(fonts));
-        var root = builder.Build(page.Document);
-        return (root, builder.CountBuiltBoxes(root));
+        var root = new BoxTreeBuilder(page.Images, fonts, new FixedAdvanceShaper(fonts)).Build(page.Document);
+        var previous = new HashSet<Box>(_previous is null ? [] : Walk(_previous), ReferenceEqualityComparer.Instance);
+        _previous = root;
+        return (root, Walk(root).Count(box => !previous.Contains(box)));
     }
 
     // The tree a build without kept boxes gives.
-    private static BlockContainerBox FullBuild(LayoutHarness page)
+    private BlockContainerBox FullBuild(LayoutHarness page)
     {
         Forget(page.Document);
         return Build(page).Root;
@@ -247,7 +314,7 @@ public sealed class IncrementalBoxTreeTests
 
     private static Box BodyBox(BlockContainerBox root) => root.Children[0].Children[0];
 
-    private static Box Boxes(BlockContainerBox root, Node node) => Walk(root).First(box => box.Node == node);
+    private static Box FirstBoxOf(BlockContainerBox root, Node node) => Walk(root).First(box => box.Node == node);
 
     private static IEnumerable<Box> Walk(Box box) => box.Children.SelectMany(Walk).Prepend(box);
 }

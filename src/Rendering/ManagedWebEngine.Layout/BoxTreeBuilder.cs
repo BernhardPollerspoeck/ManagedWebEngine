@@ -21,13 +21,13 @@ public sealed partial class BoxTreeBuilder
     // Incremental box tree (#1478). Each element keeps the boxes it generated in its LayoutData slot; an element without layout
     // flags whose style and parent style are the same objects as then gets them again instead of new ones. A subtree that
     // reads state outside itself (counters and quotes, images, nested documents, media, form controls with their state and
-    // measured text, the flat tree of shadow hosts and slots) counts a volatile use and keeps nothing, so it and its ancestors
+    // measured text, the flat tree of shadow hosts and slots) counts a volatile use and is not reused, so it and its ancestors
     // are always built new: these are the non-local cases, built as before. With a top layer the whole tree is built new.
     private bool _reuse;
     private int _volatileUses;
-    private readonly HashSet<Box> _reused = [];
 
-    private sealed record CachedBoxes(ElementStyle? Style, ComputedStyle ParentStyle, Box[] Boxes);
+    // Reusable is false for a subtree with a volatile use: its boxes are kept only to be released on the next build.
+    private sealed record CachedBoxes(ElementStyle? Style, ComputedStyle ParentStyle, Box[] Boxes, bool Reusable);
 
     /// <summary>The ::backdrop boxes of the top layer and the element each belongs to (#1236).</summary>
     internal static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Box, Element> Backdrops = new();
@@ -57,7 +57,6 @@ public sealed partial class BoxTreeBuilder
         var icbStyle = ComputedStyle.CreateAnonymous(ComputedStyle.Initial, new Display(DisplayOutside.Block, DisplayInside.Flow, false));
         var children = new List<Box>();
         ResetCounters();
-        _reused.Clear();
         // The top layer moves elements out of their place and changes their style: no element keeps its boxes then.
         _reuse = document.TopLayer.Count == 0;
         if (document.DocumentElement is { } root)
@@ -90,28 +89,34 @@ public sealed partial class BoxTreeBuilder
         return CreateBlockContainer(document, icbStyle, children, establishesBfc: true);
     }
 
-    /// <summary>The boxes of the tree under <paramref name="root"/> that the last <see cref="Build"/> built new, not kept (#1478).</summary>
-    internal int CountBuiltBoxes(Box root)
+    // The old boxes of an element built again are dropped. The boxes of other elements still in them (those the builder did
+    // not visit this time: under display: none, in a closed details, removed from the tree) keep their own boxes in their
+    // LayoutData; they let go of their old parent here, so that a kept cache never holds a whole old box tree alive. Boxes
+    // that moved into the new tree (another parent) and the inside of other elements' boxes are not touched.
+    private static void Release(Box box, Element owner)
     {
-        if (_reused.Contains(root))
+        foreach (var child in box.Children)
         {
-            return 0;
-        }
+            if (child.Parent != box)
+            {
+                continue;
+            }
 
-        var count = 1;
-        foreach (var child in root.Children)
-        {
-            count += CountBuiltBoxes(child);
-        }
+            if (child.Node is Element other && other != owner)
+            {
+                child.DetachFromParent();
+                continue;
+            }
 
-        return count;
+            Release(child, owner);
+        }
     }
 
     // The boxes of an element that has not changed since the last build, moved into the new boxes of its parent.
     private bool TryReuse(Element element, ComputedStyle parentStyle, List<Box> output)
     {
         if (!_reuse || (element.Flags & (NodeFlags.SelfLayoutDirty | NodeFlags.ChildLayoutDirty)) != 0
-            || element.LayoutData is not CachedBoxes cached || !ReferenceEquals(cached.Style, ElementStyle.Of(element))
+            || element.LayoutData is not CachedBoxes { Reusable: true } cached || !ReferenceEquals(cached.Style, ElementStyle.Of(element))
             || !(ReferenceEquals(cached.ParentStyle, parentStyle) || cached.ParentStyle.Equals(parentStyle)))
         {
             return false;
@@ -120,7 +125,6 @@ public sealed partial class BoxTreeBuilder
         foreach (var box in cached.Boxes)
         {
             box.DetachFromParent();
-            _reused.Add(box);
             output.Add(box);
         }
 
@@ -147,6 +151,9 @@ public sealed partial class BoxTreeBuilder
 
                 var first = output.Count;
                 var volatileUses = _volatileUses;
+                // Dropped before the build, so a build that throws leaves nothing stale behind.
+                var old = element.LayoutData as CachedBoxes;
+                element.LayoutData = null;
                 element.ClearLayoutFlags();
                 BuildElement(element, parentStyle, output, isRoot);
                 if (ElementStyle.Of(element)?.Style is { HasMask: true } masked && ResolveMask(masked) is { } mask)
@@ -157,9 +164,18 @@ public sealed partial class BoxTreeBuilder
                     }
                 }
 
-                element.LayoutData = _reuse && _volatileUses == volatileUses
-                    ? new CachedBoxes(ElementStyle.Of(element), parentStyle, [.. output.Skip(first)])
+                // With a top layer nothing is kept: its boxes are built outside their elements' places.
+                element.LayoutData = _reuse
+                    ? new CachedBoxes(ElementStyle.Of(element), parentStyle, [.. output.Skip(first)], _volatileUses == volatileUses)
                     : null;
+                if (old is not null)
+                {
+                    foreach (var box in old.Boxes)
+                    {
+                        Release(box, element);
+                    }
+                }
+
                 break;
         }
     }

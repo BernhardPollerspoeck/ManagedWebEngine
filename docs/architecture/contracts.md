@@ -264,7 +264,10 @@ public enum NodeFlags : ushort
     StyleDirty      = 1 << 0,   // this element's computed style must be recomputed
     ChildStyleDirty = 1 << 1,   // some descendant has StyleDirty (set on all ancestors up to the document)
     SubtreeStyleDirty = 1 << 2, // whole subtree must be recomputed (e.g. inherited property, class change with descendant selectors)
-    LayoutDirty     = 1 << 3,   // M1: set on the Document only ("layout everything")
+    LayoutDirty     = 1 << 3,   // on the Document only: the document must be laid out again
+    StateStyleDirty = 1 << 4,   // an ElementState flag changed; the style engine decides what to recompute
+    SelfLayoutDirty = 1 << 5,   // this node's boxes are built again (#1478)
+    ChildLayoutDirty = 1 << 6,  // some flat-tree descendant has SelfLayoutDirty
 }
 
 public abstract partial class Node
@@ -272,10 +275,13 @@ public abstract partial class Node
     public void MarkStyleDirty();            // sets StyleDirty and ChildStyleDirty on ancestors
     public void MarkSubtreeStyleDirty();
     public void ClearStyleFlags();           // called by the style engine after recomputing
+    public void MarkSelfLayoutDirty(bool layout = true); // SelfLayoutDirty, ChildLayoutDirty on flat-tree ancestors, LayoutDirty on the document unless layout is false
+    public void ClearLayoutFlags();          // called by the layout when it built the node's boxes
+    public object? LayoutData { get; set; } // the boxes the node generated in the last layout (only the layout uses it)
 }
 ```
 
-   Rules the DOM applies: inserting or removing a child marks the parent `SubtreeStyleDirty` (conservative: covers `:empty`, `:first-child`, sibling combinators); changing `id`, `class` or `style` marks the element `SubtreeStyleDirty`; changing any other attribute marks it `StyleDirty`; changing text data marks the document `LayoutDirty`. Every mutation marks the document `LayoutDirty`. These rules are deliberately coarse in M1; finer invalidation (selector-based invalidation sets) is a later refinement of the style engine, not of the DOM contract.
+   Rules the DOM applies: inserting or removing a child marks the parent `SubtreeStyleDirty` (conservative: covers `:empty`, `:first-child`, sibling combinators); changing `id`, `class` or `style` marks the element `SubtreeStyleDirty`; changing any other attribute marks it `StyleDirty`; changing text data marks the text node `SelfLayoutDirty`. Every mutation marks its node `SelfLayoutDirty` (the parent for an insertion or removal, and the inserted node), which marks the document `LayoutDirty`; a new computed style marks its element (#1478, 9.130). These rules are deliberately coarse in M1; finer invalidation (selector-based invalidation sets) is a later refinement of the style engine, not of the DOM contract.
 
 2. **One mutation listener per document**, for Core (to schedule a rendering update) and later for `MutationObserver`, the inspector and the accessibility tree:
 
@@ -340,7 +346,7 @@ Reasoning:
 - **Swappability is not lost.** The DOM is the core, not a swappable module (principle 3). The swappable parts are the producers of the DOM (parser) and its consumers' algorithms (style engine, layout), and they all speak the same concrete DOM.
 - **Allocation-free traversal.** Child enumeration uses struct enumerators; `ClassList` and `AttributeList` index into arrays; names are interned so comparisons are reference compares in the hot path.
 
-What style and layout must not do: mutate the DOM, keep references to nodes beyond the next rendering update without the DOM's knowledge (the box tree is rebuilt in M1), or rely on `IDomMutationListener` (that is Core's).
+What style and layout must not do: mutate the DOM, keep references to nodes beyond the next rendering update without the DOM's knowledge (the layout keeps an element's boxes only in that element's own `LayoutData`, #1478), or rely on `IDomMutationListener` (that is Core's).
 
 ### 3.2 DOM to style to layout
 
@@ -1226,7 +1232,7 @@ public sealed class TextFragment : Fragment
 public sealed class ImageFragment : Fragment { public ComputedStyle Style { get; } public ImageId Image { get; } public Rect ContentRect { get; } }
 ```
 
-Every fragment type has a public constructor taking all its properties, so the paint phase's tests (WP 13) build fragment trees by hand. Fragments are immutable once produced. M1 throws the box and fragment trees away and rebuilds them on every layout.
+Every fragment type has a public constructor taking all its properties, so the paint phase's tests (WP 13) build fragment trees by hand. Fragments are immutable once produced. Every layout produces a new fragment tree; the box tree is built again only for the changed subtrees (#1478), so boxes are shared between layouts and an older fragment tree (the last frame's, a print layout's) points to the same boxes, whose `Parent` may lead into the newer tree. The boxes an element no longer shows (under `display: none`, removed) let go of their old parent when their ancestor is built again, so a kept box never holds an old tree alive.
 
 #### 4.5.4 Paint phase (fragments to display list)
 
