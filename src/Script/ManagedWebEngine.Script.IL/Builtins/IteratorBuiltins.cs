@@ -51,6 +51,353 @@ internal sealed partial class Realm
         SetUpIteratorHelperPrototype(p);
         SetUpLazyHelpers(p);
         SetUpEagerHelpers(p);
+        SetUpIteratorSequencing(ctor);
+    }
+
+    /// <summary>Iterator.concat (iterator sequencing) and Iterator.zip and zipKeyed (joint iteration), TC39 proposals at stage 3 and later.</summary>
+    private void SetUpIteratorSequencing(JsFunction ctor)
+    {
+        Method(ctor, "concat", 0, (_, a) =>
+        {
+            var iterables = new List<(object Iterable, JsFunction Open)>();
+            foreach (var item in a)
+            {
+                if (item is not JsObject)
+                {
+                    throw TypeError($"{ToDisplay(item)} is not an object");
+                }
+
+                iterables.Add((item, GetMethod(item, JsSymbol.Iterator) ?? throw TypeError($"{ToDisplay(item)} is not iterable")));
+            }
+
+            // The helper's open iterators: none before the first value, then the one it reads from.
+            var open = new List<IteratorRecord>();
+            var index = 0;
+            return NewSequenceHelper(open, _ =>
+            {
+                while (true)
+                {
+                    Tick();
+                    if (open.Count == 1)
+                    {
+                        if (Iteration.Step(open[0]))
+                        {
+                            return open[0].Value;
+                        }
+
+                        open.Clear();
+                    }
+
+                    if (index == iterables.Count)
+                    {
+                        return HelperFinished;
+                    }
+
+                    var (iterable, method) = iterables[index++];
+                    open.Add(method.Call(iterable, []) is JsObject iterator
+                        ? GetIteratorDirect(iterator)
+                        : throw TypeError("Result of the Symbol.iterator method is not an object"));
+                }
+            });
+        });
+        Method(ctor, "zip", 1, (_, a) =>
+        {
+            if (A(a, 0) is not JsObject iterables)
+            {
+                throw TypeError($"{ToDisplay(A(a, 0))} is not an object");
+            }
+
+            var (mode, paddingOption) = ZipOptions(A(a, 1));
+            var iters = new List<IteratorRecord>();
+            var input = Iteration.GetIterator(iterables);
+            while (true)
+            {
+                bool stepped;
+                try
+                {
+                    stepped = Iteration.Step(input);
+                }
+                catch (JsThrow)
+                {
+                    CloseAllOnThrow(iters);
+                    throw;
+                }
+
+                if (!stepped)
+                {
+                    break;
+                }
+
+                try
+                {
+                    iters.Add(GetIteratorFlattenable(input.Value, false));
+                }
+                catch (JsThrow)
+                {
+                    CloseAllOnThrow(iters);
+                    Iteration.CloseOnThrow(input);
+                    throw;
+                }
+            }
+
+            var padding = new List<object>();
+            if (mode == "longest")
+            {
+                if (paddingOption is Undefined)
+                {
+                    padding.AddRange(iters.Select(_ => (object)Undefined.Value));
+                }
+                else
+                {
+                    try
+                    {
+                        var paddingIter = Iteration.GetIterator(paddingOption);
+                        var usingIterator = true;
+                        for (var i = 0; i < iters.Count; i++)
+                        {
+                            if (usingIterator && !Iteration.Step(paddingIter))
+                            {
+                                usingIterator = false;
+                            }
+
+                            padding.Add(usingIterator ? paddingIter.Value : Undefined.Value);
+                        }
+
+                        if (usingIterator)
+                        {
+                            Iteration.Close(paddingIter);
+                        }
+                    }
+                    catch (JsThrow)
+                    {
+                        CloseAllOnThrow(iters);
+                        throw;
+                    }
+                }
+            }
+
+            return IteratorZip(iters, mode, padding, results => MakeArray(results));
+        });
+        Method(ctor, "zipKeyed", 1, (_, a) =>
+        {
+            if (A(a, 0) is not JsObject iterables)
+            {
+                throw TypeError($"{ToDisplay(A(a, 0))} is not an object");
+            }
+
+            var (mode, paddingOption) = ZipOptions(A(a, 1));
+            var iters = new List<IteratorRecord>();
+            var keys = new List<object>();
+            var padding = new List<object>();
+            try
+            {
+                foreach (var key in iterables.OwnPropertyKeys())
+                {
+                    if (iterables.GetOwnProperty(key) is not { } slot || (slot.Flags & PropertyFlags.Enumerable) == 0)
+                    {
+                        continue;
+                    }
+
+                    var value = Get(iterables, key);
+                    if (value is not Undefined)
+                    {
+                        iters.Add(GetIteratorFlattenable(value, false));
+                        keys.Add(key);
+                    }
+                }
+
+                if (mode == "longest")
+                {
+                    foreach (var key in keys)
+                    {
+                        padding.Add(paddingOption is Undefined ? Undefined.Value : Get(paddingOption, key));
+                    }
+                }
+            }
+            catch (JsThrow)
+            {
+                CloseAllOnThrow(iters);
+                throw;
+            }
+
+            return IteratorZip(iters, mode, padding, results =>
+            {
+                var result = new JsObject(null);
+                for (var i = 0; i < results.Count; i++)
+                {
+                    CreateDataPropertyOrThrow(result, keys[i], results[i]);
+                }
+
+                return result;
+            });
+        });
+    }
+
+    /// <summary>The options of zip and zipKeyed: the mode ("shortest" by default) and, for "longest", the padding.</summary>
+    private static (string Mode, object Padding) ZipOptions(object options)
+    {
+        if (options is Undefined)
+        {
+            return ("shortest", Undefined.Value);
+        }
+
+        if (options is not JsObject o)
+        {
+            throw TypeError($"{ToDisplay(options)} is not an object");
+        }
+
+        var mode = Get(o, "mode") switch
+        {
+            Undefined => "shortest",
+            "shortest" => "shortest",
+            "longest" => "longest",
+            "strict" => "strict",
+            var other => throw TypeError($"{ToDisplay(other)} is not a valid mode"),
+        };
+        if (mode != "longest")
+        {
+            return (mode, Undefined.Value);
+        }
+
+        var padding = Get(o, "padding");
+        return padding is Undefined or JsObject ? (mode, padding) : throw TypeError($"{ToDisplay(padding)} is not an object");
+    }
+
+    /// <summary>IteratorZip: the helper that steps every open iterator once per value and finishes the results.</summary>
+    private IteratorHelper IteratorZip(List<IteratorRecord> iters, string mode, List<object> padding, Func<List<object>, object> finish)
+    {
+        var slots = new List<IteratorRecord?>(iters);
+        var open = new List<IteratorRecord>(iters);
+        return NewSequenceHelper(open, _ =>
+        {
+            if (slots.Count == 0)
+            {
+                return HelperFinished;
+            }
+
+            var results = new List<object>(slots.Count);
+            for (var i = 0; i < slots.Count; i++)
+            {
+                if (slots[i] is not { } iter)
+                {
+                    results.Add(padding[i]);
+                    continue;
+                }
+
+                bool stepped;
+                try
+                {
+                    stepped = Iteration.Step(iter);
+                }
+                catch (JsThrow)
+                {
+                    open.Remove(iter);
+                    CloseAllOnThrow(open);
+                    throw;
+                }
+
+                if (stepped)
+                {
+                    results.Add(iter.Value);
+                    continue;
+                }
+
+                open.Remove(iter);
+                switch (mode)
+                {
+                    case "shortest":
+                        CloseAll(open);
+                        return HelperFinished;
+                    case "strict":
+                        if (i != 0)
+                        {
+                            CloseAllOnThrow(open);
+                            throw TypeError("Iterators passed to Iterator.zip with mode 'strict' have different lengths");
+                        }
+
+                        for (var k = 1; k < slots.Count; k++)
+                        {
+                            var other = slots[k]!;
+                            bool otherStepped;
+                            try
+                            {
+                                otherStepped = Iteration.Step(other);
+                            }
+                            catch (JsThrow)
+                            {
+                                open.Remove(other);
+                                CloseAllOnThrow(open);
+                                throw;
+                            }
+
+                            if (otherStepped)
+                            {
+                                CloseAllOnThrow(open);
+                                throw TypeError("Iterators passed to Iterator.zip with mode 'strict' have different lengths");
+                            }
+
+                            open.Remove(other);
+                        }
+
+                        return HelperFinished;
+                    default:
+                        if (open.Count == 0)
+                        {
+                            return HelperFinished;
+                        }
+
+                        slots[i] = null;
+                        results.Add(padding[i]);
+                        break;
+                }
+            }
+
+            return finish(results);
+        });
+    }
+
+    /// <summary>A helper of concat or zip: its return() closes the open iterators of the list (IteratorCloseAll), last first.</summary>
+    private IteratorHelper NewSequenceHelper(List<IteratorRecord> open, Func<IteratorHelper, object> step) =>
+        new(_iteratorHelperPrototype, new IteratorRecord(new JsObject(null), Undefined.Value) { Done = true }) { Step = step, OpenIterators = open };
+
+    /// <summary>IteratorCloseAll with a normal (return) completion: the first error of a return() wins, the others still close.</summary>
+    private static void CloseAll(List<IteratorRecord> iterators)
+    {
+        JsThrow? error = null;
+        for (var i = iterators.Count - 1; i >= 0; i--)
+        {
+            if (error is not null)
+            {
+                Iteration.CloseOnThrow(iterators[i]);
+                continue;
+            }
+
+            try
+            {
+                Iteration.Close(iterators[i]);
+            }
+            catch (JsThrow thrown)
+            {
+                error = thrown;
+            }
+        }
+
+        iterators.Clear();
+        if (error is not null)
+        {
+            throw error;
+        }
+    }
+
+    /// <summary>IteratorCloseAll with a throw completion: errors of return() are dropped.</summary>
+    private static void CloseAllOnThrow(List<IteratorRecord> iterators)
+    {
+        for (var i = iterators.Count - 1; i >= 0; i--)
+        {
+            Iteration.CloseOnThrow(iterators[i]);
+        }
+
+        iterators.Clear();
     }
 
     private void IgnoringAccessor(JsObject home, object key, string name, object value)
@@ -176,8 +523,31 @@ internal sealed partial class Realm
                     return IterResult(Undefined.Value, true);
                 case HelperState.Start:
                     helper.State = HelperState.Done;
-                    Iteration.Close(helper.Underlying);
+                    if (helper.OpenIterators is { } startOpen)
+                    {
+                        CloseAll(startOpen);
+                    }
+                    else
+                    {
+                        Iteration.Close(helper.Underlying);
+                    }
+
                     return IterResult(Undefined.Value, true);
+            }
+
+            if (helper.OpenIterators is { } open)
+            {
+                helper.State = HelperState.Running;
+                try
+                {
+                    CloseAll(open);
+                }
+                finally
+                {
+                    helper.State = HelperState.Done;
+                }
+
+                return IterResult(Undefined.Value, true);
             }
 
             // Suspended at a yield: the return completion closes the inner iterator of flatMap first, then the underlying one.
@@ -471,6 +841,9 @@ internal sealed partial class Realm
         public HelperState State;
 
         public Func<IteratorHelper, object> Step = null!;
+
+        /// <summary>The open iterators of a helper of Iterator.concat or zip, which its return() closes; null for the others.</summary>
+        public List<IteratorRecord>? OpenIterators;
     }
 
     /// <summary>An object of %WrapForValidIteratorPrototype%: Iterator.from's wrapper of an iterator that does not inherit from Iterator.prototype.</summary>

@@ -92,6 +92,7 @@ internal sealed partial class Realm
             var x = ToInt32(A(a, 0));
             return (double)unchecked(x * ToInt32(A(a, 1)));
         });
+        Method(m, "sumPrecise", 1, (_, a) => SumPrecise(A(a, 0)));
         Method(m, "random", 0, (_, _) => Random.Shared.NextDouble());
         Method(m, "hypot", 2, (_, a) =>
         {
@@ -135,5 +136,117 @@ internal sealed partial class Realm
 
             return result;
         });
+    }
+
+    /// <summary>
+    /// Math.sumPrecise (TC39 proposal, stage 4): the exact sum of the iterable's numbers, rounded once. Every finite
+    /// double is an integer multiple of 2^-1074, so the sum is kept exactly as a BigInteger in those units.
+    /// </summary>
+    private object SumPrecise(object items)
+    {
+        if (items is Undefined or null)
+        {
+            throw TypeError($"{ToDisplay(items)} is not iterable");
+        }
+
+        var record = Iteration.GetIterator(items);
+        var state = "minus-zero";
+        var sum = System.Numerics.BigInteger.Zero;
+        var count = 0L;
+        while (Iteration.Step(record))
+        {
+            Tick();
+            if (++count >= 9007199254740992L)
+            {
+                Iteration.CloseOnThrow(record);
+                throw RangeError("Too many values for Math.sumPrecise");
+            }
+
+            if (record.Value is not double n)
+            {
+                Iteration.CloseOnThrow(record);
+                throw TypeError($"{ToDisplay(record.Value)} is not a number");
+            }
+
+            if (state == "nan")
+            {
+                continue;
+            }
+
+            if (double.IsNaN(n))
+            {
+                state = "nan";
+            }
+            else if (double.IsPositiveInfinity(n))
+            {
+                state = state == "minus-infinity" ? "nan" : "plus-infinity";
+            }
+            else if (double.IsNegativeInfinity(n))
+            {
+                state = state == "plus-infinity" ? "nan" : "minus-infinity";
+            }
+            else if (!(n == 0 && double.IsNegative(n)) && state is "minus-zero" or "finite")
+            {
+                state = "finite";
+                sum += ExactUnits(n);
+            }
+        }
+
+        return state switch
+        {
+            "nan" => double.NaN,
+            "plus-infinity" => double.PositiveInfinity,
+            "minus-infinity" => double.NegativeInfinity,
+            "minus-zero" => -0.0,
+            _ => UnitsToDouble(sum),
+        };
+    }
+
+    /// <summary>A finite double as a whole number of 2^-1074 units.</summary>
+    private static System.Numerics.BigInteger ExactUnits(double d)
+    {
+        var bits = BitConverter.DoubleToInt64Bits(d);
+        var exponent = (int)((bits >> 52) & 0x7FF);
+        var mantissa = bits & 0xFFFFFFFFFFFFFL;
+        if (exponent != 0)
+        {
+            mantissa |= 1L << 52;
+        }
+
+        var units = new System.Numerics.BigInteger(mantissa) << Math.Max(exponent - 1, 0);
+        return bits < 0 ? -units : units;
+    }
+
+    /// <summary>A number of 2^-1074 units rounded to the nearest double, ties to even.</summary>
+    private static double UnitsToDouble(System.Numerics.BigInteger units)
+    {
+        if (units.IsZero)
+        {
+            return 0.0;
+        }
+
+        var negative = units.Sign < 0;
+        var magnitude = System.Numerics.BigInteger.Abs(units);
+        var length = (int)magnitude.GetBitLength();
+        double result;
+        if (length <= 53)
+        {
+            result = Math.ScaleB((double)(long)magnitude, -1074);
+        }
+        else
+        {
+            var shift = length - 53;
+            var top = magnitude >> shift;
+            var rest = magnitude - (top << shift);
+            var half = System.Numerics.BigInteger.One << (shift - 1);
+            if (rest > half || (rest == half && !top.IsEven))
+            {
+                top += 1;
+            }
+
+            result = Math.ScaleB((double)(long)top, shift - 1074);
+        }
+
+        return negative ? -result : result;
     }
 }
