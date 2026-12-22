@@ -43,22 +43,21 @@ internal static class FeatureSkipList
     /// async functions; #1413: the keyed collections, ArrayBuffer, typed arrays, DataView and BigInt; #1415: Proxy and Reflect; #1412: the regexp-*
     /// features, String.prototype.matchAll and the well-known symbols of the RegExp protocol;
     /// #1416: modules with dynamic import, import.meta, top-level await and JSON modules through import attributes;
-    /// #1418: the iterator helpers).
+    /// #1418: the iterator helpers; #1467: Symbol.species, Symbol.unscopables, Symbol.isConcatSpreadable, legacy-regexp and
+    /// json-superset).
     /// </summary>
     public static IReadOnlyDictionary<string, string> OwnEngine { get; } = new Dictionary<string, string>(
         Features.Where(feature => !feature.Value.StartsWith("Jint", StringComparison.Ordinal)
                 && feature.Key is not ("import-attributes" or "json-modules"))
             .Concat(new[]
             {
-                "Symbol.species", "Symbol.unscopables",
-                "Symbol.isConcatSpreadable",
                 "SharedArrayBuffer", "Atomics",
                 "tail-call-optimization",
                 "RegExp.escape",
-                "json-superset", "json-parse-with-source", "Temporal",
+                "json-parse-with-source", "Temporal",
                 "Math.sumPrecise", "uint8array-base64",
                 "explicit-resource-management", "decorators", "iterator-sequencing",
-                "Error.isError", "upsert", "canonical-tz", "legacy-regexp", "error-stack-accessor", "Atomics.waitAsync",
+                "Error.isError", "upsert", "canonical-tz", "error-stack-accessor", "Atomics.waitAsync",
                 "import-defer", "source-phase-imports", "source-phase-imports-module-source", "iterator-chunking",
                 "iterator-includes", "Iterator.prototype.join",
             }.Select(feature => new KeyValuePair<string, string>(feature, "not in the own engine's walking skeleton yet")))

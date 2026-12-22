@@ -17,6 +17,9 @@ internal sealed class JsRegExp : JsObject
 
     public string Source = string.Empty;
     public string Flags = string.Empty;
+
+    /// <summary>[[LegacyFeaturesEnabled]] (RegExp legacy features proposal): made by %RegExp% itself, not by a subclass.</summary>
+    public bool LegacyFeaturesEnabled = true;
     public RegExpProgram Program = null!;
 }
 
@@ -92,6 +95,7 @@ internal sealed partial class Realm
             (a, nt) => ConstructRegExp(A(a, 0), A(a, 1), nt, ctor));
         RegExpConstructor = ctor;
         Getter(ctor, JsSymbol.Species, "[Symbol.species]", t => t);
+        SetUpLegacyRegExpStatics(ctor);
 
         RegExpExecFunction = Method(p, "exec", 1, (t, a) => RegExpBuiltinExec(t as JsRegExp ?? throw TypeError("RegExp.prototype.exec called on incompatible receiver " + ToDisplay(t)), Operations.ToString(A(a, 0))));
         Method(p, "test", 1, (t, a) => RegExpExec(ThisObject(t, "test"), Operations.ToString(A(a, 0))) is not null);
@@ -103,6 +107,11 @@ internal sealed partial class Realm
         Method(p, "compile", 2, (t, a) =>
         {
             var r = t as JsRegExp ?? throw TypeError("RegExp.prototype.compile called on incompatible receiver " + ToDisplay(t));
+            if (!r.LegacyFeaturesEnabled)
+            {
+                throw TypeError("RegExp.prototype.compile called on a RegExp subclass instance");
+            }
+
             if (A(a, 0) is JsRegExp pattern)
             {
                 if (A(a, 1) is not Undefined)
@@ -228,7 +237,7 @@ internal sealed partial class Realm
             (p, f) = (pattern, flags);
         }
 
-        var o = new JsRegExp(PrototypeFrom(newTarget, RegExpPrototype));
+        var o = new JsRegExp(PrototypeFrom(newTarget, RegExpPrototype)) { LegacyFeaturesEnabled = ReferenceEquals(newTarget, ctor) };
         return RegExpInitialize(o, p, f);
     }
 
@@ -467,7 +476,80 @@ internal sealed partial class Realm
             Set(r, "lastIndex", (double)(match.Index + match.Length), true);
         }
 
+        // UpdateLegacyRegExpStaticProperties or InvalidateLegacyRegExpStaticProperties, kept lazily: the match is read on access.
+        (_legacyInput, _legacySubject, _legacyMatch, _legacyProgram) = r.LegacyFeaturesEnabled ? (s, s, match, r.Program) : (null, null, null, null);
+
         return MatchResult(r.Program, match, s, flags.Contains('d', StringComparison.Ordinal));
+    }
+
+    // ----- The legacy static properties (RegExp legacy features proposal, Annex B) -----
+
+    /// <summary>[[RegExpInput]]; null ("empty") after a match of a subclass instance until input is set.</summary>
+    private string? _legacyInput = string.Empty;
+
+    /// <summary>The string of the last match, null ("empty") after a match of a subclass instance.</summary>
+    private string? _legacySubject = string.Empty;
+
+    /// <summary>The last match of an instance with legacy features, null before any; the other slots are read from it.</summary>
+    private Match? _legacyMatch;
+
+    private RegExpProgram? _legacyProgram;
+
+    /// <summary>RegExp.input ($_), lastMatch ($&amp;), lastParen ($+), leftContext ($`), rightContext ($') and $1 to $9.</summary>
+    private void SetUpLegacyRegExpStatics(JsFunction ctor)
+    {
+        var input = new NativeFunction(this, "get input", 0, (t, _) => LegacyStatic(t, _legacyInput is null, () => _legacyInput!));
+        var setInput = new NativeFunction(this, "set input", 1, (t, a) =>
+        {
+            CheckLegacyReceiver(t);
+            _legacyInput = Operations.ToString(A(a, 0));
+            return Undefined.Value;
+        });
+        foreach (var name in (string[])["input", "$_"])
+        {
+            ctor.DefineOwn(name, new PropertySlot(Undefined.Value, PropertyFlags.Configurable | PropertyFlags.Accessor) { Getter = input, Setter = setInput });
+        }
+
+        foreach (var (name, alias, value) in new (string, string, Func<string>)[]
+        {
+            ("lastMatch", "$&", () => _legacyMatch?.Value ?? string.Empty),
+            ("lastParen", "$+", () => _legacyProgram is { Translated.GroupCount: > 0 } program ? LegacyParen(program.Translated.GroupCount) : string.Empty),
+            ("leftContext", "$`", () => _legacyMatch is { } m ? _legacySubject![..m.Index] : string.Empty),
+            ("rightContext", "$'", () => _legacyMatch is { } m ? _legacySubject![(m.Index + m.Length)..] : string.Empty),
+        })
+        {
+            var getter = new NativeFunction(this, "get " + name, 0, (t, _) => LegacyStatic(t, _legacySubject is null, value));
+            ctor.DefineOwn(name, new PropertySlot(Undefined.Value, PropertyFlags.Configurable | PropertyFlags.Accessor) { Getter = getter });
+            ctor.DefineOwn(alias, new PropertySlot(Undefined.Value, PropertyFlags.Configurable | PropertyFlags.Accessor) { Getter = getter });
+        }
+
+        for (var i = 1; i <= 9; i++)
+        {
+            var index = i;
+            var getter = new NativeFunction(this, "get $" + i, 0, (t, _) => LegacyStatic(t, _legacySubject is null, () => LegacyParen(index)));
+            ctor.DefineOwn("$" + i, new PropertySlot(Undefined.Value, PropertyFlags.Configurable | PropertyFlags.Accessor) { Getter = getter });
+        }
+    }
+
+    /// <summary>The nth capture of the last match, the empty string for a group that did not take part or does not exist.</summary>
+    private string LegacyParen(int n) =>
+        _legacyMatch is { } m && _legacyProgram is { } program && n <= program.Translated.GroupCount && m.Groups[program.GroupNumbers[n]] is { Success: true } group
+            ? group.Value
+            : string.Empty;
+
+    /// <summary>GetLegacyRegExpStaticProperty: only on %RegExp% itself, and a TypeError while the properties are invalidated.</summary>
+    private object LegacyStatic(object thisValue, bool empty, Func<string> value)
+    {
+        CheckLegacyReceiver(thisValue);
+        return empty ? throw TypeError("The RegExp legacy static properties are not available after a match of a RegExp subclass") : value();
+    }
+
+    private void CheckLegacyReceiver(object thisValue)
+    {
+        if (!ReferenceEquals(thisValue, RegExpConstructor))
+        {
+            throw TypeError("The RegExp legacy static accessors work only on RegExp itself");
+        }
     }
 
     /// <summary>The match array: the match and the captures (undefined for groups that did not take part), index, input, groups, indices.</summary>
