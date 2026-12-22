@@ -27,6 +27,7 @@ internal sealed class TemporalParseResult
     public IsoTime Time;
     public bool Z;
     public long? OffsetNs;
+    public string? OffsetText;
     public string? TimeZone;
     public string? Calendar;
 }
@@ -299,12 +300,14 @@ internal ref struct TemporalParser(string text)
 
         if (Peek() is '+' or '-')
         {
+            var start = _i;
             if (!Offset(out var ns, true))
             {
                 return false;
             }
 
             r.OffsetNs = ns;
+            r.OffsetText = _s[start.._i];
         }
 
         return true;

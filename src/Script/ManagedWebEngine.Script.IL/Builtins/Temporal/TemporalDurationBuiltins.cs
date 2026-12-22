@@ -453,8 +453,11 @@ internal sealed partial class Realm
         {
             var ns = Self(t, "toString");
             var options = OptionsObject(A(a, 0));
-            var (precision, mode) = ToStringPrecision(options);
+            var digits = FractionalSecondDigitsOption(options);
+            var mode = RoundingModeOption(options, RoundingMode.Trunc);
+            var smallest = UnitOption(options, "smallestUnit");
             var timeZoneValue = Get(options, "timeZone");
+            var precision = CheckToStringUnit(smallest, digits);
             var timeZone = timeZoneValue is Undefined ? null : ToTimeZoneIdentifier(timeZoneValue);
             var rounded = RoundToIncrementAsIfPositive(ns, new BigInteger(precision.Increment) * UnitNanoseconds(precision.Unit), mode);
             return InstantString(rounded, timeZone, precision.Precision);

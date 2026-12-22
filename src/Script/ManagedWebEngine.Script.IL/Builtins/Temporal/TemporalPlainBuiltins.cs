@@ -520,19 +520,20 @@ internal sealed partial class Realm
                     duration = Negated(duration);
                 }
 
-                var reject = OverflowReject(OptionsObject(A(a, 1)));
-                var sign = DurationSign(duration);
-                var fields = DateToFields(self.Date, "year-month");
-                fields["day"] = 1.0;
-                var date = DateFromFields(fields, false);
-                if (sign < 0)
+                OverflowReject(OptionsObject(A(a, 1)));
+                if (DurationSign(duration) != 0 && DefaultLargestUnit(duration) > TemporalUnit.Month)
                 {
-                    var nextMonth = AddDate(date, new DateDuration(0, 1, 0, 0), false);
-                    date = BalanceDate(nextMonth.Year, nextMonth.Month, nextMonth.Day - 1);
+                    throw RangeError("a PlainYearMonth can only add or subtract years and months");
                 }
 
-                var added = AddDate(date, DateDurationWithoutTime(duration), reject);
-                return NewPlainYearMonth(YearMonthFromFields(DateToFields(added, "year-month"), reject), self.Calendar);
+                var fields = DateToFields(self.Date, "year-month");
+                fields["day"] = 1.0;
+                DateFromFields(fields, false);
+
+                // The ISO calendar: years and months move the year and month; the overflow option has nothing to constrain.
+                var dateDuration = DateDurationWithoutTime(duration);
+                var added = BalanceYearMonth(self.Date.Year + (long)dateDuration.Years, self.Date.Month + (long)dateDuration.Months);
+                return NewPlainYearMonth(new IsoDate(added.Year, added.Month, 1), self.Calendar);
             });
         }
 

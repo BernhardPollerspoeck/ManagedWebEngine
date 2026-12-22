@@ -553,10 +553,10 @@ internal static class TemporalMath
 
         // Scale so the quotient has more than 53 significant bits, then let decimal parsing round once.
         var scale = BigInteger.Pow(10, 30);
-        var scaled = BigInteger.Divide(num * scale, den);
+        var scaled = BigInteger.DivRem(num * scale, den, out var rest);
         var text = BigInteger.Abs(scaled).ToString(CultureInfo.InvariantCulture).PadLeft(31, '0');
         var s = (scaled.Sign < 0 || (scaled.IsZero && num.Sign * den.Sign < 0) ? "-" : string.Empty)
-            + text[..^30] + "." + text[^30..] + "1";
+            + text[..^30] + "." + text[^30..] + (rest.IsZero ? string.Empty : "1");
         return double.Parse(s, CultureInfo.InvariantCulture);
     }
 
@@ -612,6 +612,26 @@ internal static class TemporalMath
         CheckDateDuration(end);
         var startNs = EpochNanoseconds(AddDate(date, start, false), time);
         var endNs = EpochNanoseconds(AddDate(date, end, false), time);
+
+        // A constrained end of month can leave the destination just past the window (the rounding window of
+        // years and months, test262 Duration/prototype/round/rounding-window.js): move the window one step on.
+        for (var step = 0; step < 2 && (destEpochNs - endNs).Sign == sign; step++)
+        {
+            r1 = r2;
+            r2 = r1 + increment * sign;
+            start = end;
+            end = unit switch
+            {
+                TemporalUnit.Year => new DateDuration(r2, 0, 0, 0),
+                TemporalUnit.Month => Adjust(duration.Date, 0, 0, r2),
+                TemporalUnit.Week => Adjust(duration.Date, 0, r2),
+                _ => Adjust(duration.Date, r2),
+            };
+            CheckDateDuration(end);
+            startNs = endNs;
+            endNs = EpochNanoseconds(AddDate(date, end, false), time);
+        }
+
         if (sign == 1 ? !(startNs <= destEpochNs && destEpochNs <= endNs) : !(endNs <= destEpochNs && destEpochNs <= startNs))
         {
             throw RangeError("rounding relative date outside the range");
@@ -619,7 +639,7 @@ internal static class TemporalMath
 
         var num = destEpochNs - startNs;
         var den = endNs - startNs;
-        var total = r1 + Divide(num * (long)increment * sign, den);
+        var total = Divide(new BigInteger(r1) * den + num * (long)increment * sign, den);
         bool expand;
         if (num == den)
         {
@@ -736,7 +756,7 @@ internal static class TemporalMath
     {
         BigInteger time = t2.TotalNanoseconds - t1.TotalNanoseconds;
         var timeSign = time.Sign;
-        var dateSign = CompareDate(d2, d1);
+        var dateSign = CompareDate(d1, d2);
         var adjusted = d2;
         if (timeSign == dateSign)
         {

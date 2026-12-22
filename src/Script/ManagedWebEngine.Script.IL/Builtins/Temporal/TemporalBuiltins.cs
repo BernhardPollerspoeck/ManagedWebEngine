@@ -404,9 +404,11 @@ internal sealed partial class Realm
             {
                 return "UTC";
             }
-            else if (parsed.OffsetNs is { } ns)
+            else if (parsed.OffsetText is { } offsetText)
             {
-                return ns % 60_000_000_000L == 0 ? FormatOffsetIdentifier(ns) : throw RangeError("offset time zone must be in minutes");
+                return TemporalParser.TryOffsetOnly(offsetText, false, out var ns)
+                    ? FormatOffsetIdentifier(ns)
+                    : throw RangeError("an offset time zone must not have seconds");
             }
             else
             {
@@ -585,7 +587,10 @@ internal sealed partial class Realm
     private static IsoDate MonthDayFromFields(Dictionary<string, object> fields, bool reject)
     {
         var month = ResolveMonth(fields, "month-day");
-        var date = RegulateDate(Field(fields, "year") ?? 1972, month, Field(fields, "day")!.Value, reject);
+        // The year only decides whether February has 29 days; it is not range-checked.
+        var year = Field(fields, "year") ?? 1972;
+        var leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+        var date = RegulateDate(leap ? 1972 : 1971, month, Field(fields, "day")!.Value, reject);
         return new IsoDate(1972, date.Month, date.Day);
     }
 
@@ -766,10 +771,6 @@ internal sealed partial class Realm
 
         var s = RequireString(item);
         var parsed = ParseOrThrow(s, TemporalStringKind.Instant);
-        if (parsed.Calendar is { } calendar)
-        {
-            CanonicalizeCalendar(calendar);
-        }
 
         var date = new IsoDate(parsed.Year, parsed.Month, parsed.Day);
         if (Math.Abs(EpochDays(date)) > 100_000_001)
@@ -857,10 +858,6 @@ internal sealed partial class Realm
         }
 
         var parsed = ParseOrThrow(RequireString(item), TemporalStringKind.Time);
-        if (parsed.Calendar is { } calendar)
-        {
-            CanonicalizeCalendar(calendar);
-        }
 
         OverflowReject(OptionsObject(options));
         return NewPlainTime(parsed.Time);
