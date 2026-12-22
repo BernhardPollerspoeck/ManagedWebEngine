@@ -3,7 +3,7 @@
 Which bot checks and sign-in pages of everyday use pass in ManagedWebEngine, and if not, why. No fix in these tickets; each
 run ends with its prioritised follow-ups.
 
-The newest runs are those of 2026-12-21: Turnstile and the Cloudflare challenge after Jint 4.11.0 (#1449), Microsoft's sign-in after `document.createEvent` and the URL parts of links (#1517),
+The newest run is reCAPTCHA's anchor frame of 2026-12-22 (#1453); before it, those of 2026-12-21: Turnstile and the Cloudflare challenge after Jint 4.11.0 (#1449), Microsoft's sign-in after `document.createEvent` and the URL parts of links (#1517),
 the partial re-run for Google and Microsoft after the script limits (#1450), the Cloudflare challenge after the `nonce` IDL
 attribute (#1447), the hCaptcha run (#1448), Google's lite sign-in form (#1451) and GitHub's sign-in after the CSSOM core (#1452)
 directly below, then the re-run of 2026-12-17 (#1405); the first run of 2026-12-16 (#1389) follows them as "before".
@@ -16,6 +16,68 @@ environment is the reason (for example a headless browser in a data centre); if 
 the reason is in the engine, and the side-by-side screenshots and errors show where. The "Chromium" columns are therefore the
 expected result, not a second product under test. Chromium is used only by this test tool, which runs locally and in the
 nightly workflow; it is in no package and no host of the engine.
+
+## reCAPTCHA's `'r3' of undefined` located (#1453, 2026-12-22)
+
+`recaptcha-v2` of `tests/bot-checks.txt` (`--firefox-mask --settle-seconds 8`, Chromium for comparison), same release of
+reCAPTCHA as on 2026-12-17 (`HzvUlBBhftrPtgXS-eyBM8Au`). Screens and `results.json` in
+[bot-checks/2026-12-22-1453/](bot-checks/2026-12-22-1453/). Two causes, one after the other, both in Jint:
+
+**1. Since Jint 4.11.0 `recaptcha__en.js` does not run at all.** On main before this ticket the page showed the form without
+the widget frame, with **no** console message (on 2026-12-17, on Jint 4.6.2, the anchor frame was there). `grecaptcha` had
+only `ready`; the script element got neither `load` nor `error`. The .NET exception: `ScriptPreparationException: Script
+nesting exceeds maximum depth of 256 levels.` from `Jint.HoistingScope.ScriptWalker.Visit`, thrown by `Engine.PrepareScript`
+(which prepares every function of the script eagerly, `AstAnalyzer` → `JintFunctionDefinition.BuildState`). The walker's
+limit is a constant (`ScriptWalker.MaxDepth = 256`, no option) in every published Jint from 4.7.0 to 4.18.2; 4.6.2 has none.
+Reduced case (no Google code): an expression of 300 nested additions, `var deep = ((((…1+1)+1)…+1);`. Plain parentheses or
+300 nested functions are fine; binary, comma and call nesting count. Chrome runs such code.
+- **Fixed in the engine (general)**: the realm turned the exception into no script error, so it left the script element's
+  task unreported, and the element never fired `load`. It is now an uncaught error in the console (`Uncaught RangeError:
+  Script nesting exceeds maximum depth of 256 levels.`, as V8 reports nesting too deep), and `load` fires as for any script
+  that threw. Test: Core `ScriptExecutionTests.A_script_Jint_cannot_prepare_reports_an_error_and_still_fires_load`.
+- **Not fixed**: the script still does not run. Jint has no option for the limit. A temporary experiment (not committed)
+  ran a script that fails preparation unprepared (`Engine.Execute` on the text, functions prepared lazily when first
+  called): then `recaptcha__en.js` runs, `grecaptcha.render` inserts the anchor frame, and the anchor frame stops at the
+  second cause. Unprepared, a function nested deeper than 256 levels would still fail when it is first called, and the
+  script's functions would lose their source text (`Function.prototype.toString`). The way out (fallback, a patched Jint, a
+  fork, an upstream issue) is a decision for the CEO (ticket's open point).
+
+**2. `'r3' of undefined`: a labeled `break` out of `try … finally` in Jint.** With the experiment above, the anchor frame
+reports the old error, now with its stack (#1449):
+
+```
+Uncaught TypeError: Cannot read properties of undefined (reading 'r3')
+    at E.22 (https://www.gstatic.com/recaptcha/releases/HzvUlBBhftrPtgXS-eyBM8Au/recaptcha__en.js:324:236)
+    at call (…/recaptcha__en.js:717:309)
+    at X6 (…/recaptcha__en.js:996:112)
+    at u.init (…/recaptcha__en.js:1313:232)
+    at call (…/recaptcha__en.js:66:108)
+    at (anonymous) (…/recaptcha__en.js:1035:31)
+    at recaptcha.anchor.Main.init (…/recaptcha__en.js:1564:498)
+    at https://www.google.com/recaptcha/api2/anchor?…:2:7
+```
+
+At 717 the anchor decodes its configuration with the jspb deserializer `AK` (`J[0](42,100,SH,du)`) and hands the message to
+`E[22]`, which reads `.r3` of it. `AK` returned `undefined`. Its body is
+`a:{a=reader(u);try{Z=(e=new S,decode(e.r3,a),e);break a}catch(p){…}finally{free(b,a)}Z=void 0}return Z`. In Jint 4.6.2 to
+4.15.3 the `break a` out of a `try` with a non-empty `finally` inside a labeled **block** (not a loop) leaves the whole
+function with `undefined` instead of continuing after the block. Reduced case (no Google code):
+
+```js
+function f() { var z; a: { try { z = 1; break a; } finally { 0; } z = 'fell through'; } return 'end ' + z; }
+f();   // spec and Chrome: "end 1"; Jint 4.6.2, 4.11.0, 4.12.0, 4.15.0, 4.15.3: undefined; Jint 4.16.0, 4.16.4, 4.17.0, 4.18.2: "end 1"
+```
+
+An empty `finally`, a `catch` without `finally` and a labeled loop are not affected. The bindings cannot work around it (no
+binding is involved); a source rewrite of every labeled block with `try … finally` would be the only way short of Jint, and
+it changes `break` and `continue` semantics around it. Jint 4.16.0 fixes it (checked against the published packages); the
+upgrade is the CEO's decision (as for #1449). Ruled out again: user agent (same with the Firefox mask), network, frames,
+bindings.
+
+Result of the run (this branch, with the fix of 1. and without the experiment): the page shows the form without the widget
+([engine](bot-checks/2026-12-22-1453/recaptcha-v2/engine.png), [Firefox mask](bot-checks/2026-12-22-1453/recaptcha-v2/engine-firefox.png),
+[Chromium](bot-checks/2026-12-22-1453/recaptcha-v2/chromium.png); 0 iframes against Chromium's 3), the engine's console now names the cause (`Uncaught RangeError: Script nesting exceeds maximum depth of 256 levels.`),
+Chromium shows the checkbox. The checkbox appears in the engine once both Jint causes are gone.
 
 ## Turnstile's BigInt error located (#1449, 2026-12-21)
 
