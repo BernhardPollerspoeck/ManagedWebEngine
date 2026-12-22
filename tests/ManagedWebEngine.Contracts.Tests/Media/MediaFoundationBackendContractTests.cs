@@ -13,7 +13,7 @@ namespace ManagedWebEngine.Contracts.Tests.Media;
 /// name on Linux, the Windows CI job runs it.
 /// </summary>
 [SupportedOSPlatform("windows")]
-public sealed class MediaFoundationBackendContractTests : MediaBackendContract
+public class MediaFoundationBackendContractTests : MediaBackendContract
 {
     protected override IMediaBackend CreateBackend() => new MediaFoundationBackend();
 

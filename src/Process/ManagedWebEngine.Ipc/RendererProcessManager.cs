@@ -36,6 +36,9 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
 
     // The engine's GPU process (#1222), started on the first use of WebGPU or WebGL; null with RendererProcessOptions.GpuInProcess.
     private readonly GpuProcess? _gpu;
+
+    // The engine's media process (#1486), started on the first use of a media element; null with RendererProcessOptions.MediaInProcess.
+    private readonly MediaProcess? _media;
     private int _nextBuffer;
     private int _nextFramePage;
     private bool _disposed;
@@ -66,10 +69,17 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
             ? null
             : new GpuProcess(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.GpuProcess.dll"),
                 _options.Sandbox?.ChannelIdentity, linuxSandbox: _options.LinuxSandbox);
+        _media = _options.MediaInProcess
+            ? null
+            : new MediaProcess(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.MediaProcess.dll"),
+                _options.Sandbox?.ChannelIdentity);
     }
 
     /// <summary>The engine's GPU process: null when the options keep the GPU in the renderers' own processes.</summary>
     public GpuProcess? Gpu => _gpu;
+
+    /// <summary>The engine's media process (#1486): null when the options keep media in the renderers' own processes.</summary>
+    public MediaProcess? Media => _media;
 
     public IFrameBuffers Frames => this;
 
@@ -132,6 +142,8 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                     break;
                 case SetProxy proxy:
                     page.Create = page.Create with { Proxy = proxy.Proxy };
+                    // Its remote frames (cross-site iframes) go through the same proxy (#1481).
+                    UpdateFrameProxies(page, proxy.Proxy);
                     break;
                 case SetInitScripts scripts:
                     page.InitScripts = scripts;
@@ -144,7 +156,14 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                     UpdateFrameMasks(page);
                     break;
                 case Navigate navigate:
+                    // A navigation that ends as a download keeps the shown document: then the HTML comes back (#1458).
+                    page.Shown = (page.Url, page.Html);
                     page.Url = navigate.Url;
+                    page.Html = null;
+                    break;
+                case LoadHtml html:
+                    page.Url = "about:blank";
+                    page.Html = html;
                     break;
                 case SetInspectorEnabled inspector:
                     page.InspectorEnabled = inspector.Enabled;
@@ -226,10 +245,12 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
             {
                 case Reload reload:
                     // Without a URL there is nothing to load: the page comes back empty, as it was.
-                    Start(page, page.Url is { } url ? [new Navigate(page.Create.Page, reload.Navigation, url)] : []);
+                    // The host's HTML (#1458) comes back as it was; it has no URL to load.
+                    Start(page, page.Html is { } shown ? [shown with { Navigation = reload.Navigation }]
+                        : page.Url is { } url ? [new Navigate(page.Create.Page, reload.Navigation, url)] : []);
                     break;
-                case Navigate navigate:
-                    Start(page, [navigate]);
+                case Navigate or LoadHtml:
+                    Start(page, [message]);
                     break;
                 case GetPageText or SerializeDocument or GetAccessibilityTree or GetDomChildren or GetNodeStyles or GetBoxModel
                     or SelectOptions or EvaluateScript or CallScriptFunction or GetRemoteProperties or EvaluateOnCallFrame
@@ -295,6 +316,11 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         {
             await _gpu.DisposeAsync().ConfigureAwait(false);
         }
+
+        if (_media is not null)
+        {
+            await _media.DisposeAsync().ConfigureAwait(false);
+        }
         _toHost.Writer.TryComplete();
     }
 
@@ -308,6 +334,19 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         }
 
         await (connection ?? throw new InvalidOperationException($"Page {page.Value} has no running renderer.")).HangForTestAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>The test hook of the memory limit (the renderer must run with --test-hooks and a limit).</summary>
+    internal async Task ExhaustMemoryForTestAsync(PageId page)
+    {
+        IpcEngineConnection? connection;
+        lock (_lock)
+        {
+            connection = _pages.TryGetValue(page, out var state) ? state.Current.Connection : null;
+        }
+
+        await (connection ?? throw new InvalidOperationException($"Page {page.Value} has no running renderer.")).ExhaustMemoryForTestAsync()
+            .ConfigureAwait(false);
     }
 
     // Called under _lock: a new renderer process for the page, which gets CreatePage first and then the queued messages. After
@@ -368,7 +407,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         try
         {
             connection = await Task.Run(() => IpcEngineConnection.Start(_rendererPath, _rendererArguments, options: _options, network: _network,
-                gpu: _gpu)).ConfigureAwait(false);
+                gpu: _gpu, media: _media)).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is IOException or Win32Exception or InvalidOperationException)
         {
@@ -405,7 +444,9 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         {
             if (message is EngineFault fault && connection.LostReason == fault.Message)
             {
-                Crash(renderer, connection.IsUnresponsive ? PageCrashReason.Unresponsive : PageCrashReason.Exited, fault.Message);
+                Crash(renderer, connection.IsUnresponsive ? PageCrashReason.Unresponsive
+                    : connection.IsOutOfMemory ? PageCrashReason.OutOfMemory
+                    : PageCrashReason.Exited, fault.Message);
                 continue;
             }
 
@@ -418,6 +459,12 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
 
                 switch (message)
                 {
+                    case InlineResourceRequested inline when !inline.Url.StartsWith("cid:", StringComparison.OrdinalIgnoreCase)
+                        || (page.Owner is null && page.Html is null):
+                        // A renderer is not trusted (#1458): only cid: URLs of a page that shows the host's HTML reach the host's
+                        // resolver; anything else has no part.
+                        renderer.Outgoing.Writer.TryWrite(new InlineResourceAnswered(page.Create.Page, inline.RequestId, null, null));
+                        continue;
                     case RemoteFrameChanged changed:
                         FrameChanged(page, changed);
                         continue;
@@ -447,8 +494,13 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                         page.HostFrameId = frame.FrameId;
                         _toHost.Writer.TryWrite(frame with { Buffer = frame.Buffer with { BufferIndex = index } });
                         continue;
+                    case NavigationFailed { Error: NavigationError.Download }:
+                        (page.Url, page.Html) = page.Shown;
+                        break;
                     case NavigationCommitted committed:
                         page.Url = committed.Url;
+                        // A document of another URL replaced the host's HTML (#1458).
+                        page.Html = committed.Url == "about:blank" ? page.Html : null;
                         break;
                     case UserAgentMaskActive or UserAgentMaskEnded:
                         // The page's mask goes on to its remote frames (#1274); the host hears it too.
@@ -547,6 +599,18 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         }
 
         Compose(page);
+    }
+
+    // Called under _lock: the page's remote frames, and theirs, take over a changed proxy; a restart replays it from Create.
+    private static void UpdateFrameProxies(PageState page, ProxySettings? proxy)
+    {
+        foreach (var frame in page.Frames.Values)
+        {
+            var child = frame.Child;
+            child.Create = child.Create with { Proxy = proxy };
+            Send(child, new SetProxy(child.Create.Page, proxy));
+            UpdateFrameProxies(child, proxy);
+        }
     }
 
     // Called under _lock: the frame pages of a masked page (the test page, or one whose site is on the mask list) are masked
@@ -733,6 +797,10 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                     LoginFieldFocused focused => focused with { Page = topPage.Create.Page, FormId = prefix + focused.FormId, Field = Move(focused.Field) },
                     _ => message with { Page = topPage.Create.Page },
                 });
+                break;
+            case InlineResourceRequested inline:
+                // The host's cid: parts belong to the documents of its own pages (#1458): a cross-site frame's have none.
+                Send(framePage, new InlineResourceAnswered(framePage.Create.Page, inline.RequestId, null, null));
                 break;
             case ConsoleMessage or CursorChanged or MediaFullscreenRequested:
                 var top = framePage;
@@ -927,6 +995,12 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
 
         /// <summary>The last URL navigated to (committed URL after redirects).</summary>
         public string? Url { get; set; }
+
+        /// <summary>The host's HTML the page shows (#1458), loaded again after a crash; null for a URL's document.</summary>
+        public LoadHtml? Html { get; set; }
+
+        /// <summary>The URL and HTML before the host's last Navigate, back in place when that navigation was a download (#1458).</summary>
+        public (string? Url, LoadHtml? Html) Shown { get; set; }
 
         /// <summary>
         /// For a frame page: the URL the manager itself last sent it to (not what its renderer says), whose site the login

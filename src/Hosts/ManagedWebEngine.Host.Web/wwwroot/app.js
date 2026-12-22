@@ -280,7 +280,8 @@
   // The page's renderer process is gone: its crash page covers the frame until Reload starts it again.
   function showCrash(message) {
     setLoading(false);
-    $('crash-title').textContent = message.reason === 'unresponsive' ? 'This page is not responding' : 'This page crashed';
+    $('crash-title').textContent = message.reason === 'unresponsive' ? 'This page is not responding'
+      : message.reason === 'outofmemory' ? 'This page ran out of memory' : 'This page crashed';
     $('crash-text').textContent = message.message + ' Reload starts the page again.';
     $('crash').hidden = false;
   }

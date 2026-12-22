@@ -12,7 +12,7 @@
     <PackageVersion Include="SkiaSharp.NativeAssets.Linux" Version="3.119.4" />
     <PackageVersion Include="ModelContextProtocol" Version="2.4.0" />
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="11.0.0" />
-    <PackageVersion Include="Jint" Version="4.6.2" />
+    <PackageVersion Include="Jint" Version="4.11.0" />
     <!-- The Linux print dialog (#1304): xdg-desktop-portal over D-Bus; the version Avalonia 12.1.3 brings itself (MIT). -->
     <PackageVersion Include="Tmds.DBus.Protocol" Version="0.94.1" />
     <!-- Playwright for .NET (Apache-2.0): the connectOverCDP test of the CDP server; its driver brings its own Node. -->

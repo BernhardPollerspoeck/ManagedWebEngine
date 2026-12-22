@@ -112,6 +112,13 @@ public sealed record EngineServices
     public IVectorImageDecoder? VectorImages { get; init; }
 
     /// <summary>
+    /// Optional (#1466): called on the engine thread when a task or a rendering update ran out of memory, before it is
+    /// reported as an <see cref="EngineFault"/>. The renderer program ends its process there, so its host reports the page as
+    /// crashed for lack of memory; without it the engine reports the fault and goes on.
+    /// </summary>
+    public Action<OutOfMemoryException>? OutOfMemory { get; init; }
+
+    /// <summary>
     /// Optional: the host's URL check (#1194, e.g. Safe Browsing). Before the engine requests the document of a top-level or an
     /// iframe navigation to an http or https URL, and of each of its redirect targets, it waits for the check's verdict, at most two seconds (then it loads the
     /// document anyway: fail open, as for Unknown and for a check that throws). A dangerous verdict commits the engine's warning

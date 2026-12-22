@@ -66,7 +66,9 @@ public sealed class WorkerTests
                 case ConsoleMessage console:
                     // A worker's line names the worker's script.
                     var source = Url.TryParse(console.Source, null, out var url) ? url!.Path : console.Source;
-                    lines.Add(source.EndsWith(".js", StringComparison.Ordinal) ? $"{console.Text} [{source}]" : console.Text);
+                    // The frames of an uncaught error's stack name the scripts by path, without the server's port.
+                    var text = console.Text.Replace(server.Url("/"), "/", StringComparison.Ordinal);
+                    lines.Add(source.EndsWith(".js", StringComparison.Ordinal) ? $"{text} [{source}]" : text);
                     break;
             }
         }
@@ -239,9 +241,9 @@ public sealed class WorkerTests
 
         Assert.Equal([
             "about to throw [/throw.js]",
-            "Uncaught Error: boom [/throw.js]",
+            "Uncaught Error: boom\n    at /throw.js:3:7 [/throw.js]",
             "error event true Uncaught Error: boom /throw.js 3 true",
-            "Uncaught TypeError: in handler [/throw.js]",
+            "Uncaught TypeError: in handler\n    at call (/throw.js:2:27) [/throw.js]",
             "error event true Uncaught TypeError: in handler /throw.js 2 true",
         ], lines);
     }
@@ -263,7 +265,7 @@ public sealed class WorkerTests
 
         Assert.Equal([
             "true true Uncaught Error: x /report.js 3 x [/report.js]",
-            "Uncaught Error: x [/report.js]",
+            "Uncaught Error: x\n    at /report.js:3:13 [/report.js]",
             "true true Uncaught Error: canceled /report.js 4 canceled [/report.js]",
         ], lines.Where(line => line.EndsWith("[/report.js]", StringComparison.Ordinal)));
         Assert.Equal(["error event at the worker Uncaught Error: x /report.js 3"],

@@ -37,7 +37,7 @@ public sealed class WebViewCore
     private NavigationId _currentNavigation;
     // The current navigation's certificate error (#1300): its navigation and the URL the engine's warning page stands for.
     private (NavigationId Navigation, string Url)? _certificateFailure;
-    private (string Url, string? Method, byte[]? Body, string? ContentType)? _pendingNavigation;
+    private (string Url, string? Method, byte[]? Body, string? ContentType, HistoryHtml? Html)? _pendingNavigation;
     private readonly List<WebViewCore> _popups = [];
     private WebViewCore? _openerCore;
     private (PageId Page, long Request)? _opener;
@@ -53,6 +53,8 @@ public sealed class WebViewCore
     private long _nextAccessibilityRequest;
     private UserAgentMaskList _userAgentMasks = UserAgentMaskList.Default;
     private bool _userAgentMaskTest;
+    private ProxySettings? _proxy;
+    private bool _proxySet;
     private string[]? _sentUserAgentMasks;
     private string _maskUserAgent = string.Empty;
 
@@ -483,6 +485,37 @@ public sealed class WebViewCore
         }
     }
 
+    /// <summary>
+    /// The proxy of this view's page (#1481), null for a direct connection (the default). Every request of the page goes through
+    /// it: the documents, their sub-resources, fetch and XMLHttpRequest, WebSocket connections and the iframes (also those of
+    /// another site in a renderer of their own); only loopback hosts connect directly. A page with a proxy uses no service
+    /// workers (they belong to the whole engine and load directly): it has no <c>navigator.serviceWorker</c> and no worker
+    /// answers its requests; the Cache API (<c>caches</c>) stays. A popup the page opens starts with the proxy its opener has at
+    /// that moment, unless the host set the popup core's own <see cref="Proxy"/> before setting it as
+    /// <see cref="WebViewNewWindowRequestedEventArgs.NewWindow"/>; afterwards it keeps its own.
+    /// Set before the first navigation, the page is created with it; set later (also while the page shows a document), it applies
+    /// from the page's next navigation or reload on, the requests of a navigation that is already running and of the document
+    /// it shows keep the old proxy. The proxy survives a restart of the page's renderer process.
+    /// </summary>
+    public ProxySettings? Proxy
+    {
+        get => _proxy;
+        set
+        {
+            _proxySet = true;
+            if (value.Equals(_proxy))
+            {
+                return;
+            }
+
+            _proxy = value;
+            if (IsPageCreated)
+            {
+                Send(new SetProxy(_page, value));
+            }
+        }
+    }
+
     /// <summary>The page sends the masked (Firefox) identity for <see cref="MaskedSite"/> (#1275).</summary>
     public bool IsUserAgentMasked { get; private set; }
 
@@ -613,6 +646,29 @@ public sealed class WebViewCore
         OnHistoryChanged();
         SendNavigate(url, before: before);
     }
+
+    /// <summary>
+    /// Shows <paramref name="html"/> without a URL to load it from (#1458), a new history entry. The document's URL (and
+    /// <see cref="Source"/>) is about:blank and its origin opaque; relative URLs resolve against <paramref name="baseUrl"/>, without
+    /// one against about:blank. The history entry is about:blank and keeps the HTML: going back or forward to it, and Reload,
+    /// show the same HTML again. Every call is a new entry. Before the page exists it waits for it.
+    /// </summary>
+    public void LoadHtml(string html, string? baseUrl = null)
+    {
+        ArgumentNullException.ThrowIfNull(html);
+        RememberHistory();
+        var before = _history.Save();
+        _history.PushHtml(html, baseUrl);
+        OnHistoryChanged();
+        SendNavigate("about:blank", before: before, html: new HistoryHtml(html, baseUrl));
+    }
+
+    /// <summary>
+    /// Answers the page's cid: URLs (#1458; an embedded part of a mail, RFC 2392): called on the view's context with the URL
+    /// (e.g. "cid:part1@mail"), it returns the part's MIME type and bytes, or null when there is none (the image stays empty).
+    /// Without it every cid: URL has none. cid: never goes to the network.
+    /// </summary>
+    public Func<string, Task<WebViewInlineResource?>>? InlineResourceResolver { get; set; }
 
     public void GoBack() => Go(-1);
 
@@ -909,6 +965,26 @@ public sealed class WebViewCore
         {
             Send(new PasteText(_page, content.Text, content.Html, content.Files.Count > 0 ? [.. content.Files] : null));
         }
+    }
+
+    // The answer to a cid: request: the resolver's bytes, or none without a resolver or when it fails.
+    private async Task AnswerInlineResourceAsync(long request, string url)
+    {
+        WebViewInlineResource? resource = null;
+        // The resolver hears only cid: URLs, whatever a renderer sends.
+        if (InlineResourceResolver is { } resolver && url.StartsWith("cid:", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                resource = await resolver(url);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                // A resolver that fails has no part: the image stays empty.
+            }
+        }
+
+        Send(new InlineResourceAnswered(_page, request, resource?.MimeType, resource?.Data));
     }
 
     // The answer to a clipboard read: the clipboard's content when the person allowed it and the wrapper can read it.
@@ -1212,6 +1288,10 @@ public sealed class WebViewCore
                 CopyRequested?.Invoke(this, new WebViewClipboardEventArgs(copy.Text, copy.Html));
                 break;
 
+            case InlineResourceRequested inline:
+                _ = AnswerInlineResourceAsync(inline.RequestId, inline.Url);
+                break;
+
             case ClipboardReadRequested read:
                 var readRequest = read.RequestId;
                 var readArgs = new WebViewClipboardReadEventArgs(read.Origin, allowed => _ = AnswerClipboardReadAsync(readRequest, allowed));
@@ -1342,9 +1422,14 @@ public sealed class WebViewCore
                 RememberHistory();
                 // A script set location: a new entry, or with Replace the current one replaced (location.replace, reload).
                 var beforeRequested = _history.Save();
+                // The host's HTML reloaded by its own script or refresh (location.reload, a refresh to its own URL) shows
+                // that HTML again (#1458).
+                var reloadedHtml = requested.Replace && _history.CurrentEntry is { Html: { } kept } current && current.Url == requested.Url
+                    ? kept
+                    : null;
                 if (requested.Replace)
                 {
-                    _history.Replace(requested.Url);
+                    _history.Replace(requested.Url, reloadedHtml);
                 }
                 else
                 {
@@ -1352,7 +1437,7 @@ public sealed class WebViewCore
                 }
 
                 OnHistoryChanged();
-                SendNavigate(requested.Url, before: beforeRequested);
+                SendNavigate(requested.Url, before: beforeRequested, html: reloadedHtml);
                 break;
 
             case HistoryEntryChanged entry:
@@ -1469,7 +1554,12 @@ public sealed class WebViewCore
                 IsLoading = false;
                 IsCrashed = true;
                 CrashReason = crashed.Reason;
-                CrashHeading = crashed.Reason == PageCrashReason.Unresponsive ? "This page is not responding" : "This page crashed";
+                CrashHeading = crashed.Reason switch
+                {
+                    PageCrashReason.Unresponsive => "This page is not responding",
+                    PageCrashReason.OutOfMemory => "This page ran out of memory",
+                    _ => "This page crashed",
+                };
                 CrashDetails = $"{crashed.Message} Other pages keep running. Reload starts the page again.";
                 OnStateChanged();
                 Crashed?.Invoke(this, new WebViewCrashedEventArgs(crashed.Reason, crashed.Message));
@@ -1492,6 +1582,12 @@ public sealed class WebViewCore
         _page = new PageId(Interlocked.Increment(ref s_lastPopupPage));
         _openerCore = opener;
         _opener = (opener._page, request.RequestId);
+        // A popup goes through the proxy its opener has now (#1481), unless the host already gave it one of its own.
+        if (!_proxySet)
+        {
+            _proxy = opener._proxy;
+        }
+
         _context ??= opener._context;
         opener._popups.Add(this);
         _history.Push(request.Url);
@@ -1520,7 +1616,7 @@ public sealed class WebViewCore
         }
 
         _historyBefore = before;
-        SendNavigate(target.Entry.Url);
+        SendNavigate(target.Entry.Url, html: target.Entry.Html);
     }
 
     /// <summary>Copies the frame out of the engine's buffer, lets the wrapper show it and acks it.</summary>
@@ -1657,7 +1753,7 @@ public sealed class WebViewCore
         }
 
         IsPageCreated = true;
-        Send(new CreatePage(_page, width, height, viewport.Item3, null, _opener?.Page, _opener?.Request));
+        Send(new CreatePage(_page, width, height, viewport.Item3, _proxy, _opener?.Page, _opener?.Request));
         SendHistoryLength();
         SendUserAgentMasks();
         if (_userAgentMaskTest)
@@ -1673,18 +1769,18 @@ public sealed class WebViewCore
         if (_pendingNavigation is { } pending)
         {
             _pendingNavigation = null;
-            SendNavigate(pending.Url, pending.Method, pending.Body, pending.ContentType);
+            SendNavigate(pending.Url, pending.Method, pending.Body, pending.ContentType, html: pending.Html);
         }
     }
 
     private void SendNavigate(string url, string? method = null, byte[]? body = null, string? contentType = null,
-        NavigationHistory.Snapshot? before = null)
+        NavigationHistory.Snapshot? before = null, HistoryHtml? html = null)
     {
         var source = Source;
         SetSource(url);
         if (!IsPageCreated)
         {
-            _pendingNavigation = (url, method, body, contentType);
+            _pendingNavigation = (url, method, body, contentType, html);
             return;
         }
 
@@ -1697,7 +1793,9 @@ public sealed class WebViewCore
         _historyBefore = null;
         _beforeNavigation = before is { } snapshot ? (_currentNavigation, snapshot, source) : null;
         SetLoading(true);
-        Send(new Navigate(_page, _currentNavigation, url, method, body, contentType));
+        Send(html is { } content
+            ? new LoadHtml(_page, _currentNavigation, content.Html, content.BaseUrl)
+            : new Navigate(_page, _currentNavigation, url, method, body, contentType));
         if (crashed)
         {
             // The navigation starts a new renderer whose page knows no history yet.

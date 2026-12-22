@@ -150,7 +150,13 @@ internal static class Summary
 
         foreach (var error in result.ScriptErrors.Take(FirstFew))
         {
-            text.Append("- script: `").Append(Code(error)).Append("`\n");
+            // The first line is the message; the first frames of its stack (#1449) follow as a nested list.
+            var lines = error.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            text.Append("- script: `").Append(Code(lines.Length > 0 ? lines[0] : error)).Append("`\n");
+            foreach (var frame in lines.Skip(1).Take(FirstFew))
+            {
+                text.Append("  - `").Append(Code(frame)).Append("`\n");
+            }
         }
 
         foreach (var error in result.ConsoleErrors.Take(FirstFew))
