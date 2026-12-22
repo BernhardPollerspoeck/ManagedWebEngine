@@ -27,7 +27,7 @@ public sealed class ChangeNotificationTests
         ClearAll(document);
 
         p.SetAttribute("title", "x");
-        Assert.Equal(NodeFlags.StyleDirty, p.Flags);
+        Assert.Equal(NodeFlags.StyleDirty | NodeFlags.SelfLayoutDirty, p.Flags);
         Assert.True(body.Flags.HasFlag(NodeFlags.ChildStyleDirty));
         Assert.True(document.Flags.HasFlag(NodeFlags.LayoutDirty));
 
@@ -35,7 +35,7 @@ public sealed class ChangeNotificationTests
         {
             ClearAll(document);
             p.SetAttribute(name, "v");
-            Assert.Equal(NodeFlags.SubtreeStyleDirty, p.Flags);
+            Assert.Equal(NodeFlags.SubtreeStyleDirty | NodeFlags.SelfLayoutDirty, p.Flags);
         }
     }
 
@@ -48,8 +48,10 @@ public sealed class ChangeNotificationTests
 
         text.Data = "b";
 
-        Assert.Equal(NodeFlags.None, body.Flags);
-        Assert.Equal(NodeFlags.LayoutDirty, document.Flags);
+        // No style flags: the text node's boxes are built again, and the boxes of its ancestors around them (#1478).
+        Assert.Equal(NodeFlags.SelfLayoutDirty, text.Flags);
+        Assert.Equal(NodeFlags.ChildLayoutDirty, body.Flags);
+        Assert.Equal(NodeFlags.LayoutDirty | NodeFlags.ChildLayoutDirty, document.Flags);
     }
 
     [Fact]
@@ -58,8 +60,10 @@ public sealed class ChangeNotificationTests
         var (document, _, _, body) = TestDocuments.CreateHtml();
         body.MarkStyleDirty();
         body.ClearStyleFlags();
+        body.ClearLayoutFlags();
         document.ClearLayoutDirty();
         document.ClearStyleFlags();
+        document.ClearLayoutFlags();
 
         Assert.Equal(NodeFlags.None, body.Flags);
         Assert.Equal(NodeFlags.None, document.Flags);
@@ -152,6 +156,7 @@ public sealed class ChangeNotificationTests
     private static void ClearAll(Node node)
     {
         node.ClearStyleFlags();
+        node.ClearLayoutFlags();
         if (node is Document document)
         {
             document.ClearLayoutDirty();
