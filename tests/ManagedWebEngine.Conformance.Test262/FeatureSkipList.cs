@@ -57,7 +57,7 @@ internal static class FeatureSkipList
                 "RegExp.escape",
                 "json-superset", "json-parse-with-source", "Temporal",
                 "Math.sumPrecise", "uint8array-base64",
-                "explicit-resource-management", "decorators", "iterator-sequencing",
+                "iterator-sequencing",
                 "Error.isError", "upsert", "canonical-tz", "legacy-regexp", "error-stack-accessor", "Atomics.waitAsync",
                 "import-defer", "source-phase-imports", "source-phase-imports-module-source", "iterator-chunking",
                 "iterator-includes", "Iterator.prototype.join",
