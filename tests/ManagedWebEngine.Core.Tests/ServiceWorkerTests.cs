@@ -142,6 +142,39 @@ public sealed class ServiceWorkerTests
     }
 
     [Fact]
+    public async Task A_page_with_a_proxy_uses_no_service_worker_but_keeps_the_cache_api()
+    {
+        // #1481: the workers belong to the whole engine and load directly, so a page with a proxy has none. The proxy is on
+        // localhost, which connects directly anyway: only the page's having a proxy counts.
+        await using var site = new Site();
+        site.Files["/sw.js"] = OfflineWorker;
+        site.Files["/page.js"] = """
+            window.run = async () => {
+              log('worker', typeof navigator.serviceWorker, 'caches', typeof caches);
+              if (!navigator.serviceWorker) return;
+              if (navigator.serviceWorker.controller) { log('controlled'); return; }
+              const claimed = new Promise((resolve) => navigator.serviceWorker.addEventListener('controllerchange', resolve));
+              await navigator.serviceWorker.register('/sw.js');
+              await claimed;
+              log('registered');
+            };
+            """;
+        await using var session = await Session.StartAsync(site);
+
+        Assert.Equal(["worker object caches object", "registered"], await session.NavigateAsync(site.Url("/page")));
+        var pageLoads = site.Count("/page");
+
+        await session.SendAsync(new SetProxy(Page, new ProxySettings(ProxyScheme.Http, "127.0.0.1", 1)));
+        Assert.Equal(["worker undefined caches object"], await session.NavigateAsync(site.Url("/page")));
+        // The worker caches the page and answers its navigations; with the proxy the page came from the server.
+        Assert.Equal(pageLoads + 1, site.Count("/page"));
+
+        await session.SendAsync(new SetProxy(Page, null));
+        Assert.Equal(["worker object caches object", "controlled"], await session.NavigateAsync(site.Url("/page")));
+        Assert.Equal(pageLoads + 1, site.Count("/page"));
+    }
+
+    [Fact]
     public async Task A_changed_script_installs_on_navigation_waits_and_activates_with_skip_waiting()
     {
         await using var site = new Site();
@@ -399,6 +432,8 @@ public sealed class ServiceWorkerTests
             await connection.SendAsync(new CreatePage(Page, 400, 300, 1), TestContext.Current.CancellationToken);
             return new Session(connection);
         }
+
+        public ValueTask SendAsync(HostMessage message) => _connection.SendAsync(message, TestContext.Current.CancellationToken);
 
         public Task<List<string>> NavigateAsync(string url) => ReadUntilDoneAsync(_connection, new NavigationId(++_navigation), url);
 

@@ -114,6 +114,9 @@ internal sealed partial class BrowsingContext : IDisposable
         // cid: parts (#1458) only for the top-level document of the host's HTML; every other document gets none.
         _loader.InlineResources = parent is null ? InlineResourceAsync : null;
         _loader.Auth = page.HttpAuth;
+        // #1481: a nested context's initial about:blank document (an iframe without src, or with about:blank) never navigates,
+        // so what a script loads into it goes through the proxy of the document around it from the start.
+        _loader.Proxy = parent is null ? page.Proxy : parent._loader.Proxy;
         if (parent is null && page.ServiceWorkers is not null)
         {
             _loader.Intercept = InterceptAsync;
@@ -497,6 +500,10 @@ internal sealed partial class BrowsingContext : IDisposable
         {
             created.InstallServiceWorkerContainer(serviceWorkers, client);
         }
+        else if (IsTop && _loader.Proxy is not null && _page.ServiceWorkers is not null && ServiceWorkers.IsSecure(document.Url))
+        {
+            created.InstallCacheStorage(_page.Services.CacheStore, document.Url);
+        }
 
         if (IsTop)
         {
@@ -801,6 +808,8 @@ internal sealed partial class BrowsingContext : IDisposable
             var loading = new CancellationTokenSource();
             _loading = loading;
             _currentUrl = "about:srcdoc";
+            // The srcdoc document's own requests (images, style sheets, scripts, fetch) go through the page's proxy too (#1481).
+            _loader.Proxy = _page.Proxy;
             _ = NavigateAsync(default, "about:srcdoc", (srcdoc, parentBase), loading.Token);
             return;
         }
@@ -1127,7 +1136,8 @@ internal sealed partial class BrowsingContext : IDisposable
             LoadedResource resource;
             // A navigation in the scope of a service worker registration is handled by its active worker (#1199). The old
             // document stays a client until the new one replaces it, so a waiting worker keeps waiting through a reload.
-            var controller = IsTop && request is null ? _page.ServiceWorkers?.ControllerForNavigation(url!) : null;
+            // A page with a proxy uses no service workers (#1481): they are shared by the engine's pages and load directly.
+            var controller = IsTop && request is null && _loader.Proxy is null ? _page.ServiceWorkers?.ControllerForNavigation(url!) : null;
             try
             {
                 // Every redirect target is checked too, before it is requested (skipUrlCheck covers only the first URL).
@@ -3613,7 +3623,8 @@ internal sealed partial class BrowsingContext : IDisposable
     {
         var previous = _serviceWorkerClient;
         _serviceWorkerClient = null;
-        if (IsTop && _page.ServiceWorkers is { } workers && ServiceWorkers.IsSecure(url))
+        // A document loaded through a proxy is no client (#1481): no navigator.serviceWorker, no controller, no interception.
+        if (IsTop && _loader.Proxy is null && _page.ServiceWorkers is { } workers && ServiceWorkers.IsSecure(url))
         {
             var client = new ServiceWorkerClient(SynchronizationContext.Current!, url, controller)
             {
