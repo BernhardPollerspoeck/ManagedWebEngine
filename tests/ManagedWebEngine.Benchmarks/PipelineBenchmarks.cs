@@ -49,7 +49,7 @@ public class PipelineBenchmarks
     private IRenderSurface _surface = null!;
     private byte[] _pixels = [];
     private NoImages _resources = null!;
-    private Text? _changingText;
+    private Dom.Text? _changingText;
     private bool _changed;
 
     public static IEnumerable<string> PageNames => Pages.Names;
@@ -76,7 +76,7 @@ public class PipelineBenchmarks
         _layoutEngine = new LayoutEngine(new LayoutServices(_fonts, new HarfBuzzTextShaper(_fonts), new UnicodeLineBreaker(), _resources,
             new FormattingContextSet(block, inline, new FlexFormattingContext(), new TableFormattingContext(), new GridFormattingContext())));
         _fragments = _layoutEngine.Layout(_document, new LayoutEnvironment(Viewport, 1));
-        var texts = new List<Text>();
+        var texts = new List<Dom.Text>();
         CollectTexts(_document.Body, texts);
         _changingText = texts.Count > 0 ? texts[texts.Count / 2] : null;
 
@@ -123,11 +123,11 @@ public class PipelineBenchmarks
         return _layoutEngine.Layout(_document, new LayoutEnvironment(Viewport, 1));
     }
 
-    private static void CollectTexts(Node? node, List<Text> texts)
+    private static void CollectTexts(Node? node, List<Dom.Text> texts)
     {
         for (var child = node?.FirstChild; child is not null; child = child.NextSibling)
         {
-            if (child is Text { Data.Length: > 0 } text && !string.IsNullOrWhiteSpace(text.Data))
+            if (child is Dom.Text { Data.Length: > 0 } text && !string.IsNullOrWhiteSpace(text.Data))
             {
                 texts.Add(text);
             }
