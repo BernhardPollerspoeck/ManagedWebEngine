@@ -1,0 +1,105 @@
+namespace ManagedWebEngine.Script.IL.Tests;
+
+/// <summary>Temporal part 1 (#1471): Duration, Instant, the Plain types and Now in the ISO 8601 calendar.</summary>
+public sealed class TemporalTests
+{
+    private readonly TestHost _host = new();
+    private readonly IScriptRealm _realm;
+
+    public TemporalTests() => _realm = new ILScriptEngine().CreateRealm(new ScriptRealmOptions("about:blank", _host));
+
+    private string Run(string script)
+    {
+        _host.Lines.Clear();
+        var result = _realm.Evaluate(new ScriptSource(script, "test.js"));
+        Assert.True(result.Succeeded, result.Error?.Message);
+        return string.Join("\n", _host.Lines);
+    }
+
+    private string? ErrorName(string script) => _realm.Evaluate(new ScriptSource(script, "error.js")).Error?.Name;
+
+    [Fact]
+    public void PlainDateArithmeticConstrainsTheMonthEndAndDifferencesBalanceToTheLargestUnit()
+    {
+        Assert.Equal("""
+            2024-02-29 2023-02-28
+            P1Y1M3D P399D
+            -P1Y1M5D
+            2024-02-29T13:45:00.5[u-ca=iso8601]
+            2024-02 03-31
+            4 60 9 true
+            """, Run("""
+            var d = Temporal.PlainDate.from('2024-01-31');
+            console.log(d.add({ months: 1 }).toString(), d.subtract({ years: 1 }).add({ months: 1 }).toString());
+            var a = new Temporal.PlainDate(2023, 1, 28), b = new Temporal.PlainDate(2024, 3, 2);
+            console.log(a.until(b, { largestUnit: 'years' }).toString(), a.until(b).toString());
+            console.log(b.since(a, { largestUnit: 'year' }).negated().toString());
+            console.log(Temporal.PlainDateTime.from({ year: 2024, month: 2, day: 29, hour: 13, minute: 45, second: 0, millisecond: 500 }).toString({ calendarName: 'always' }));
+            console.log(d.toPlainYearMonth().add({ months: 1 }).toString(), Temporal.PlainMonthDay.from('--03-31').toString());
+            var date = new Temporal.PlainDate(2024, 2, 29);
+            console.log(date.dayOfWeek, date.dayOfYear, date.weekOfYear, date.inLeapYear);
+            """));
+    }
+
+    [Fact]
+    public void DurationsRoundAndTotalRelativeToAPlainDateAndBalanceTimeWithoutOne()
+    {
+        Assert.Equal("""
+            PT1H30M P1DT1H
+            P2Y
+            P1M 1.5
+            PT1.235S
+            2 -1
+            """, Run("""
+            console.log(Temporal.Duration.from('PT1.5H').toString(), Temporal.Duration.from({ hours: 25 }).round({ largestUnit: 'day' }).toString());
+            console.log(Temporal.Duration.from({ years: 1, months: 7 }).round({ smallestUnit: 'years', relativeTo: '2020-01-01' }).toString());
+            console.log(Temporal.Duration.from({ days: 31 }).round({ largestUnit: 'months', relativeTo: '2024-01-01' }).toString(),
+              Temporal.Duration.from({ hours: 36 }).total('days'));
+            console.log(Temporal.Duration.from({ seconds: 1, milliseconds: 234, microseconds: 567 }).toString({ fractionalSecondDigits: 3, roundingMode: 'halfExpand' }));
+            console.log(Temporal.Duration.compare({ days: 2 }, { hours: 47 }) + 1, Temporal.Duration.from('-P1D').sign);
+            """));
+    }
+
+    [Fact]
+    public void InstantsParseOffsetsRoundAndPrintInAnOffsetTimeZone()
+    {
+        Assert.Equal("""
+            2020-01-01T10:00:00Z 1577872800000
+            2020-01-01T11:30:00+01:30
+            2020-01-01T10:00:01Z PT1H
+            """, Run("""
+            var i = Temporal.Instant.from('2020-01-01T12:00+02:00');
+            console.log(i.toString(), i.epochMilliseconds);
+            console.log(i.toString({ timeZone: '+01:30', smallestUnit: 'second' }));
+            console.log(i.add({ nanoseconds: 999999999 }).round({ smallestUnit: 'second', roundingMode: 'ceil' }).toString(),
+              i.until(Temporal.Instant.fromEpochMilliseconds(1577876400000), { largestUnit: 'hours' }).toString());
+            """));
+    }
+
+    [Fact]
+    public void InvalidInputThrowsTheSpecifiedErrors()
+    {
+        Assert.Equal("RangeError", ErrorName("Temporal.PlainDate.from('2021-02-29')"));
+        Assert.Equal("RangeError", ErrorName("Temporal.PlainDate.from({ year: 2021, month: 2, day: 29 }, { overflow: 'reject' })"));
+        Assert.Equal("TypeError", ErrorName("Temporal.PlainDate.from({ year: 2021, day: 1 })"));
+        Assert.Equal("RangeError", ErrorName("Temporal.PlainTime.from('2021-01-01T10:00Z')"));
+        Assert.Equal("RangeError", ErrorName("new Temporal.Duration(1, -1)"));
+        Assert.Equal("RangeError", ErrorName("Temporal.Duration.from({ years: 1 }).round({ smallestUnit: 'days' })"));
+        Assert.Equal("TypeError", ErrorName("Temporal.PlainDate.prototype.toString.call({})"));
+        Assert.Equal("TypeError", ErrorName("Temporal.PlainDate(2020, 1, 1)"));
+        Assert.Equal("TypeError", ErrorName("new Temporal.Instant(0n) < 1"));
+    }
+
+    [Fact]
+    public void NowGivesTheCurrentTimeInUtcAndOffsetTimeZones()
+    {
+        Assert.Equal("true true true", Run("""
+            var before = Date.now();
+            var now = Temporal.Now.instant().epochMilliseconds;
+            var utc = Temporal.Now.plainDateTimeISO('UTC');
+            var shifted = Temporal.Now.plainDateTimeISO('+05:00');
+            var hours = utc.until(shifted).total('hours');
+            console.log(now >= before && now - before < 60000, hours > 4.9 && hours < 5.1, Temporal.Now.plainDateISO('UTC') instanceof Temporal.PlainDate);
+            """));
+    }
+}

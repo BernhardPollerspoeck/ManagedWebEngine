@@ -206,6 +206,7 @@ StringBuilder OwnEngineSection() => new StringBuilder()
     .Append("Engine: the own engine `ManagedWebEngine.Script.IL` (walking skeleton, #1391) through `IScriptEngine`, with the same runner as Jint; ")
     .Append("`test/language` and `test/built-ins`. Skipped: the features on the own engine's skip list (`FeatureSkipList.OwnEngine`: what the skeleton ")
     .Append("does not have yet, and what no runner of the contract can give) and Atomics/agent tests; module tests fail (no modules yet). ")
+    .Append("Temporal runs only below `built-ins/Temporal/` without `ZonedDateTime/` and `Now/zonedDateTimeISO/` (part 1, #1471); its other tests stay skipped. ")
     .Append(CultureInfo.InvariantCulture, $"Run time: {minutes} min on {Environment.ProcessorCount} threads. ")
     .Append("Per test: `test262-il/results.tsv`, per directory: `test262-il/per-dir.md`.\n\n")
     .Append(table);
