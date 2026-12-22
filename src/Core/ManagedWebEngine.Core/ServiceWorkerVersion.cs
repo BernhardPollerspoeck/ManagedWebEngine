@@ -21,7 +21,7 @@ internal sealed class ServiceWorkerVersion
     private readonly Dictionary<int, TaskCompletionSource<EventOutcome>> _events = [];
     private DedicatedWorker? _worker;
     private bool _ready;
-    private Timer? _idle;
+    private ITimer? _idle;
     private int _lastEvent;
     private int _starts;
 
@@ -341,7 +341,7 @@ internal sealed class ServiceWorkerVersion
     private void ArmIdleTimer()
     {
         _idle?.Dispose();
-        _idle = _worker is null ? null : new Timer(_ =>
+        _idle = _worker is null ? null : _owner.Time.CreateTimer(_ =>
         {
             DedicatedWorker? idle = null;
             lock (_lock)
