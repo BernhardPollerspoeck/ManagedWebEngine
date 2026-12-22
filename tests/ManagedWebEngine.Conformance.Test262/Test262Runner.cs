@@ -44,7 +44,9 @@ internal sealed class Test262Runner(IScriptEngine engine, string harnessFolder, 
     private const string ErrorMarker = "\u0001test262-error:";
 
     /// <summary>
-    /// The limits per test: a recursion depth far above the default of 256, which many tests exceed, and 10 s per script.
+    /// The limits per test: an explicit call depth of 2000, a hard stop in Jint (the default since #1450 is no counted depth, only
+    /// the thread's stack, whose RangeError a test can catch), so a runaway recursion ends the same way on every worker
+    /// thread, and 10 s per script.
     /// </summary>
     public static ScriptLimits Limits { get; } = new() { Timeout = TimeSpan.FromSeconds(10), MaxRecursionDepth = 2000 };
 

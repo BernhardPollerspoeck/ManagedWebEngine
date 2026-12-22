@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The per-test baselines of the conformance runners (#1499): the options gate, update-baseline and only, the list of the
+    passed tests next to each baseline, and the comparison that names the regressions. A library like
+    ManagedWebEngine.TestDoubles, not a test project; its logic is tested in the Conformance.*.Tests projects.
+  -->
+  <PropertyGroup>
+    <IsTestProject>false</IsTestProject>
+    <OutputType>Library</OutputType>
+    <RootNamespace>ManagedWebEngine.Conformance.Gate</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Remove="xunit.v3.mtp-v2" />
+    <Using Remove="Xunit" />
+  </ItemGroup>
+</Project>

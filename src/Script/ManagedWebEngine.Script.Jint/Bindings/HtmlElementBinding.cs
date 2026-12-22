@@ -128,10 +128,12 @@ internal sealed partial class DomBindings
             HtmlInterface(name, "HTMLElement", localNames);
         }
 
-        Reflected(HtmlInterface("HTMLAnchorElement", "HTMLElement", "a"),
-            ("href", Reflect.Url), ("target", Reflect.Text), ("rel", Reflect.Text), ("type", Reflect.Text));
-        Reflected(HtmlInterface("HTMLAreaElement", "HTMLElement", "area"),
-            ("href", Reflect.Url), ("alt", Reflect.Text), ("target", Reflect.Text), ("rel", Reflect.Text));
+        var anchor = HtmlInterface("HTMLAnchorElement", "HTMLElement", "a");
+        Reflected(anchor, ("href", Reflect.Url), ("target", Reflect.Text), ("rel", Reflect.Text), ("type", Reflect.Text));
+        DefineHyperlinkUtils(anchor);
+        var area = HtmlInterface("HTMLAreaElement", "HTMLElement", "area");
+        Reflected(area, ("href", Reflect.Url), ("alt", Reflect.Text), ("target", Reflect.Text), ("rel", Reflect.Text));
+        DefineHyperlinkUtils(area);
         Reflected(HtmlInterface("HTMLLinkElement", "HTMLElement", "link"),
             ("href", Reflect.Url), ("rel", Reflect.Text), ("type", Reflect.Text));
         var image = HtmlInterface("HTMLImageElement", "HTMLElement", "img");
@@ -820,6 +822,188 @@ internal sealed partial class DomBindings
                 : defaultValue;
         }, (t, value) => This<Element>(t).SetAttribute(name,
             Math.Min(TypeConverter.ToUint32(value), (uint)int.MaxValue).ToString(CultureInfo.InvariantCulture)));
+
+    /// <summary>
+    /// The URL parts of HTMLHyperlinkElementUtils (HTML 4.6.6; #1517) on a and area: origin, protocol, username, password, host,
+    /// hostname, port, pathname, search and hash of the element's href, read and written, and the href stringifier. Without
+    /// an href or with one that does not parse, the parts are empty (protocol ":") and the setters change nothing.
+    /// </summary>
+    private void DefineHyperlinkUtils(ObjectInstance prototype)
+    {
+        Accessor(prototype, "origin", t => HyperlinkUrl(This<Element>(t)) is { } url ? HyperlinkOrigin(url) : string.Empty);
+        foreach (var part in new[] { "protocol", "username", "password", "host", "hostname", "port", "pathname", "search", "hash" })
+        {
+            Accessor(prototype, part, t => HyperlinkPart(HyperlinkUrl(This<Element>(t)), part),
+                (t, value) => SetHyperlinkPart(This<Element>(t), part, TypeConverter.ToString(value)));
+        }
+
+        Method(prototype, "toString", 0, (t, _) => ResolveUrl(This<Element>(t), "href"));
+    }
+
+    // The element's url: its href parsed as the href getter does; null without one or if it does not parse.
+    private static Url? HyperlinkUrl(Element element) =>
+        element.GetAttribute("href") is { } href && Url.TryParse(href, element.NodeDocument.Url, out var url) ? url : null;
+
+    // The origin's serialization; a blob: URL has the origin of the URL in its path (URL standard, "origin").
+    private static string HyperlinkOrigin(Url url) =>
+        url.Scheme == "blob" && Url.TryParse(url.Path, null, out var inner) && inner is { Scheme: "http" or "https" }
+            ? inner.Origin.Serialize()
+            : url.Origin.Serialize();
+
+    private static string HyperlinkPart(Url? url, string part)
+    {
+        if (url is null)
+        {
+            return part == "protocol" ? ":" : string.Empty;
+        }
+
+        if (!HasAuthority(url))
+        {
+            // A URL without an authority (mailto:, javascript:, data:): System.Uri reads mailto:'s user and host into it, so
+            // the path, query and fragment come from the serialization.
+            var rest = url.Href[(url.Scheme.Length + 1)..];
+            var hashAt = rest.IndexOf('#');
+            var hash = hashAt < 0 ? string.Empty : rest[hashAt..];
+            rest = hashAt < 0 ? rest : rest[..hashAt];
+            var queryAt = rest.IndexOf('?');
+            return part switch
+            {
+                "protocol" => url.Scheme + ":",
+                "pathname" => queryAt < 0 ? rest : rest[..queryAt],
+                "search" => queryAt < 0 || queryAt == rest.Length - 1 ? string.Empty : rest[queryAt..],
+                "hash" => hash.Length > 1 ? hash : string.Empty,
+                _ => string.Empty,
+            };
+        }
+
+        var separator = url.UserInfo.IndexOf(':');
+        return part switch
+        {
+            "protocol" => url.Scheme + ":",
+            "username" => separator < 0 ? url.UserInfo : url.UserInfo[..separator],
+            "password" => separator < 0 ? string.Empty : url.UserInfo[(separator + 1)..],
+            "host" => url.Port is { } port ? url.Host + ":" + port.ToString(CultureInfo.InvariantCulture) : url.Host,
+            "hostname" => url.Host,
+            "port" => url.Port?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
+            "pathname" => url.Path,
+            "search" => url.Query.Length > 0 ? "?" + url.Query : string.Empty,
+            _ => url.Fragment.Length > 0 ? "#" + url.Fragment : string.Empty,
+        };
+    }
+
+    private static bool HasAuthority(Url url) => url.Href.StartsWith(url.Scheme + "://", StringComparison.OrdinalIgnoreCase);
+
+    // The schemes the URL standard calls special: a setter of protocol cannot change a URL from special to not or back.
+    private static bool IsSpecialScheme(string scheme) => scheme is "http" or "https" or "ws" or "wss" or "ftp" or "file";
+
+    /// <summary>
+    /// A setter of HTMLHyperlinkElementUtils: the element's url with the one part changed, parsed again; if that parses, the
+    /// href attribute becomes its serialization ("update href"), otherwise nothing changes.
+    /// </summary>
+    private static void SetHyperlinkPart(Element element, string part, string value)
+    {
+        if (HyperlinkUrl(element) is not { } url)
+        {
+            return;
+        }
+
+        var hasAuthority = HasAuthority(url);
+        var special = IsSpecialScheme(url.Scheme);
+        var scheme = url.Scheme;
+        var username = HyperlinkPart(url, "username");
+        var password = HyperlinkPart(url, "password");
+        var hostname = url.Host;
+        var port = HyperlinkPart(url, "port");
+        var path = HyperlinkPart(url, "pathname");
+        var search = HyperlinkPart(url, "search");
+        var hash = HyperlinkPart(url, "hash");
+        switch (part)
+        {
+            case "protocol":
+                var newScheme = value.Split(':')[0].ToLowerInvariant();
+                if (newScheme.Length == 0 || IsSpecialScheme(newScheme) != special)
+                {
+                    return;
+                }
+
+                scheme = newScheme;
+                break;
+            case "username" or "password":
+                if (!hasAuthority || hostname.Length == 0 || url.Scheme == "file")
+                {
+                    return;
+                }
+
+                if (part == "username")
+                {
+                    username = Uri.EscapeDataString(value);
+                }
+                else
+                {
+                    password = Uri.EscapeDataString(value);
+                }
+
+                break;
+            case "host" or "hostname":
+                var match = System.Text.RegularExpressions.Regex.Match(value, @"^(\[[^\]]*\]|[^:/?#\\]*)(?::(\d*))?");
+                if (!hasAuthority || (special && match.Groups[1].Length == 0))
+                {
+                    return;
+                }
+
+                hostname = match.Groups[1].Value;
+                if (part == "host" && match.Groups[2].Success)
+                {
+                    port = match.Groups[2].Value;
+                }
+
+                break;
+            case "port":
+                var digits = new string([.. value.TakeWhile(char.IsAsciiDigit)]);
+                if (!hasAuthority || hostname.Length == 0 || url.Scheme == "file" || (value.Length > 0 && digits.Length == 0))
+                {
+                    return;
+                }
+
+                port = digits;
+                break;
+            case "pathname":
+                if (!hasAuthority)
+                {
+                    return;
+                }
+
+                path = value.Replace("?", "%3F", StringComparison.Ordinal).Replace("#", "%23", StringComparison.Ordinal);
+                path = path.StartsWith('/') ? path : "/" + path;
+                break;
+            case "search":
+                var query = value.StartsWith('?') ? value[1..] : value;
+                search = query.Length == 0 ? string.Empty : "?" + query.Replace("#", "%23", StringComparison.Ordinal);
+                break;
+            default:
+                var fragment = value.StartsWith('#') ? value[1..] : value;
+                hash = fragment.Length == 0 ? string.Empty : "#" + fragment;
+                break;
+        }
+
+        var href = new System.Text.StringBuilder(scheme).Append(':');
+        if (hasAuthority)
+        {
+            href.Append("//");
+            if (username.Length > 0 || password.Length > 0)
+            {
+                href.Append(username).Append(password.Length > 0 ? ":" + password : string.Empty).Append('@');
+            }
+
+            href.Append(hostname).Append(port.Length > 0 ? ":" + port : string.Empty);
+        }
+
+        href.Append(path).Append(search).Append(hash);
+        if (Url.TryParse(href.ToString(), null, out var changed) && changed is not null)
+        {
+            element.SetAttribute("href", changed.Href);
+        }
+    }
 
     private static string ResolveUrl(Element element, string name)
     {

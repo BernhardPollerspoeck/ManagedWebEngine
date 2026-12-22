@@ -123,6 +123,11 @@ internal sealed partial class DomBindings
                 throw DomError("InvalidStateError", "The event is already being dispatched.");
             }
 
+            if (!@event.Initialized)
+            {
+                throw DomError("InvalidStateError", "Failed to execute 'dispatchEvent' on 'EventTarget': The event provided is uninitialized.");
+            }
+
             @event.IsTrusted = false;
             return eventTarget.DispatchEvent(@event);
         });
@@ -186,6 +191,13 @@ internal sealed partial class DomBindings
         Method(@event, "preventDefault", 0, (t, _) =>
         {
             ThisEvent<Event>(t).PreventDefault();
+            return JsValue.Undefined;
+        });
+        // The legacy initEvent (#1517) of an event document.createEvent made; Knockout's triggerEvent passes more arguments.
+        Method(@event, "initEvent", 1, (t, args) =>
+        {
+            ThisEvent<Event>(t).InitEvent(Text(args, 0, "initEvent"), args.Length > 1 && TypeConverter.ToBoolean(args[1]),
+                args.Length > 2 && TypeConverter.ToBoolean(args[2]));
             return JsValue.Undefined;
         });
         Method(@event, "composedPath", 0, (t, _) =>
@@ -450,6 +462,43 @@ internal sealed partial class DomBindings
                 RelatedTarget = TargetMember(args, "relatedTarget"),
             },
         };
+    }
+
+    /// <summary>
+    /// document.createEvent (DOM standard 4.5, #1517): an uninitialized event of the interface the legacy name (ASCII case-
+    /// insensitive) stands for, of the interfaces the engine has; any other name throws NotSupportedError.
+    /// </summary>
+    private EventWrapper CreateEvent(string name)
+    {
+        var @interface = new string([.. name.Select(c => char.IsAsciiLetterUpper(c) ? (char)(c | 0x20) : c)]) switch
+        {
+            "event" or "events" or "htmlevents" or "svgevents" => "Event",
+            "customevent" => "CustomEvent",
+            "uievent" or "uievents" => "UIEvent",
+            "mouseevent" or "mouseevents" => "MouseEvent",
+            "keyboardevent" => "KeyboardEvent",
+            "focusevent" => "FocusEvent",
+            "compositionevent" => "CompositionEvent",
+            "dragevent" => "DragEvent",
+            "hashchangeevent" => "HashChangeEvent",
+            "beforeunloadevent" when _prototypes.ContainsKey("BeforeUnloadEvent") => "BeforeUnloadEvent",
+            _ => throw DomError("NotSupportedError",
+                $"Failed to execute 'createEvent' on 'Document': The provided event type ('{name}') is invalid."),
+        };
+        Event @event = @interface switch
+        {
+            "CustomEvent" => new CustomEvent(string.Empty) { Initialized = false, Detail = JsValue.Null },
+            "UIEvent" => new UIEvent(string.Empty) { Initialized = false },
+            "MouseEvent" => new MouseEvent(string.Empty) { Initialized = false },
+            "KeyboardEvent" => new KeyboardEvent(string.Empty) { Initialized = false },
+            "FocusEvent" => new FocusEvent(string.Empty) { Initialized = false },
+            "CompositionEvent" => new CompositionEvent(string.Empty) { Initialized = false },
+            "DragEvent" => new DragEvent(string.Empty) { Initialized = false },
+            "HashChangeEvent" => new HashChangeEvent(string.Empty) { Initialized = false },
+            "BeforeUnloadEvent" => new BeforeUnloadEvent(string.Empty) { Initialized = false },
+            _ => new Event(string.Empty) { Initialized = false },
+        };
+        return NewEvent(_prototypes[@interface], @event);
     }
 
     private EventWrapper NewEvent(ObjectInstance prototype, Event @event)
