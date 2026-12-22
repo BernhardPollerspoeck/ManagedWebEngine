@@ -284,6 +284,73 @@ public sealed class IncrementalBoxTreeTests
         Assert.Same(FirstBoxOf(shown, section), kept.Parent);
     }
 
+    [Fact]
+    public void A_rebuilt_contents_element_keeps_the_tree_of_its_kept_child_intact()
+    {
+        var page = new LayoutHarness();
+        var contents = page.Add(page.Body, "div", BlockStyle with { Display = Display.Contents });
+        var child = page.Add(contents, "section", BlockStyle);
+        var grandchild = page.Add(child, "p", BlockStyle);
+        page.AddText(grandchild, "kept");
+        var (first, _) = Build(page);
+
+        // Text directly in the contents element: it is built again, its child is kept.
+        page.AddText(contents, "new");
+        AssertParents(Build(page).Root);
+        page.AddText(contents, "newer");
+        var (third, _) = Build(page);
+
+        Assert.Same(FirstBoxOf(first, child), FirstBoxOf(third, child));
+        Assert.Same(FirstBoxOf(third, child), FirstBoxOf(third, grandchild).Parent);
+        AssertParents(third);
+        Assert.Equal(Shape(FullBuild(page)), Shape(third));
+    }
+
+    [Fact]
+    public void A_slotted_element_keeps_the_parents_of_its_boxes()
+    {
+        var page = new LayoutHarness();
+        var host = page.Add(page.Body, "div", BlockStyle);
+        var slotted = page.Add(host, "section", BlockStyle);
+        var inner = page.Add(slotted, "p", BlockStyle);
+        page.AddText(inner, "slotted");
+        var shadow = host.AttachShadow(ShadowRootMode.Open);
+        var wrapper = page.Add(shadow, "div", BlockStyle);
+        page.Add(wrapper, "slot", ComputedStyle.Initial with { Display = Display.Contents });
+        var other = page.AddText(page.Add(page.Body, "p", BlockStyle), "other");
+        Build(page);
+
+        // The host and its slot are built again on every build; the slotted element keeps its boxes.
+        other.Data = "changed";
+        var (second, _) = Build(page);
+        AssertParents(second);
+        var keptBox = FirstBoxOf(second, slotted);
+        other.Data = "changed again";
+        var (third, _) = Build(page);
+
+        Assert.Equal("slot", slotted.AssignedSlot?.LocalName);
+        Assert.Same(keptBox, FirstBoxOf(third, slotted));
+        Assert.Same(FirstBoxOf(third, slotted), FirstBoxOf(third, inner).Parent);
+        AssertParents(third);
+        Assert.Equal(Shape(FullBuild(page)), Shape(third));
+    }
+
+    // Every box is the parent of the boxes in its list.
+    private static void AssertParents(Box root)
+    {
+        foreach (var box in Walk(root))
+        {
+            foreach (var child in box.Children)
+            {
+                Assert.Same(box, child.Parent);
+            }
+        }
+    }
+
+    // The tree as text: box types, nodes and texts in tree order.
+    private static List<string> Shape(Box root) =>
+        [.. Walk(root).Select(box => $"{box.GetType().Name} {box.Node?.NodeName} {(box as TextBox)?.Text}")];
+
     // The last build's tree: a box of the new tree that is not in it was built new.
     private BlockContainerBox? _previous;
 

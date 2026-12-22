@@ -172,7 +172,12 @@ public sealed partial class BoxTreeBuilder
                 {
                     foreach (var box in old.Boxes)
                     {
-                        Release(box, element);
+                        // Only the element's own boxes: with display: contents (a slot, for example) its list holds its
+                        // children's boxes, which belong to them and may be in the new tree again.
+                        if (box.Node == element)
+                        {
+                            Release(box, element);
+                        }
                     }
                 }
 
