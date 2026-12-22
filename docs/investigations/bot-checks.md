@@ -79,6 +79,11 @@ Result of the run (this branch, with the fix of 1. and without the experiment): 
 [Chromium](bot-checks/2026-12-22-1453/recaptcha-v2/chromium.png); 0 iframes against Chromium's 3), the engine's console now names the cause (`Uncaught RangeError: Script nesting exceeds maximum depth of 256 levels.`),
 Chromium shows the checkbox. The checkbox appears in the engine once both Jint causes are gone.
 
+The own JavaScript engine (Script.IL, which is to replace Jint) has neither bug: both reduced cases (the labeled `break` and
+an expression of 1000 nested additions) give the spec's results there, test
+`LanguageTests.The_two_Jint_bugs_of_recaptchas_anchor_frame_do_not_occur` of Script.IL. It does not run pages yet (no host
+uses it), so reCAPTCHA in the engine waits for that or for a bridge on Jint.
+
 ## Turnstile's BigInt error located (#1449, 2026-12-21)
 
 Uncaught errors now carry their stack in the console line (Core's `ScriptRunner`, the host's `ConsoleMessage`, the inspector's

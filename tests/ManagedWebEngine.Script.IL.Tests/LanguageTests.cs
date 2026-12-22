@@ -200,6 +200,20 @@ public sealed class LanguageTests
     }
 
     [Fact]
+    public void The_two_Jint_bugs_of_recaptchas_anchor_frame_do_not_occur()
+    {
+        // reCAPTCHA's recaptcha__en.js (#1453) on Jint: a labeled break out of try/finally in a labeled block left the whole
+        // function with undefined (Jint 4.6.2 to 4.15.3), and code nested deeper than 256 levels is refused (Jint 4.7 on).
+        var deep = string.Concat(Enumerable.Repeat("(", 1000)) + "1" + string.Concat(Enumerable.Repeat("+1)", 1000));
+        var output = Run($$"""
+            function f() { var z; a: { try { z = 1; break a; } finally { 0; } z = 'fell through'; } return 'end ' + z; }
+            var deep = {{deep}};
+            console.log(f(), deep);
+            """);
+        Assert.Equal("end 1 1001", output);
+    }
+
+    [Fact]
     public void OptionalChaining()
     {
         var output = Run("""
