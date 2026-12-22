@@ -49,6 +49,8 @@ public class PipelineBenchmarks
     private IRenderSurface _surface = null!;
     private byte[] _pixels = [];
     private NoImages _resources = null!;
+    private Text? _changingText;
+    private bool _changed;
 
     public static IEnumerable<string> PageNames => Pages.Names;
 
@@ -74,6 +76,9 @@ public class PipelineBenchmarks
         _layoutEngine = new LayoutEngine(new LayoutServices(_fonts, new HarfBuzzTextShaper(_fonts), new UnicodeLineBreaker(), _resources,
             new FormattingContextSet(block, inline, new FlexFormattingContext(), new TableFormattingContext(), new GridFormattingContext())));
         _fragments = _layoutEngine.Layout(_document, new LayoutEnvironment(Viewport, 1));
+        var texts = new List<Text>();
+        CollectTexts(_document.Body, texts);
+        _changingText = texts.Count > 0 ? texts[texts.Count / 2] : null;
 
         var size = new PixelSize((int)Viewport.Width, (int)Viewport.Height);
         _surface = _paintBackend.CreateSurface(size);
@@ -98,8 +103,38 @@ public class PipelineBenchmarks
         _styleEngine.UpdateStyles(_document, new StyleEnvironment(Viewport, 1));
     }
 
+    /// <summary>Lays out the unchanged document again (since #1478 with the boxes the last layout built).</summary>
     [Benchmark]
     public FragmentTree Layout() => _layoutEngine.Layout(_document, new LayoutEnvironment(Viewport, 1));
+
+    /// <summary>
+    /// One text in the middle of the page changes (a character more, then less), then the page is laid out again (#1478):
+    /// the box tree is built again only for the changed text's subtree and its ancestors.
+    /// </summary>
+    [Benchmark]
+    public FragmentTree LayoutAfterTextChange()
+    {
+        if (_changingText is { } text)
+        {
+            _changed = !_changed;
+            text.Data = _changed ? text.Data + "x" : text.Data[..^1];
+        }
+
+        return _layoutEngine.Layout(_document, new LayoutEnvironment(Viewport, 1));
+    }
+
+    private static void CollectTexts(Node? node, List<Text> texts)
+    {
+        for (var child = node?.FirstChild; child is not null; child = child.NextSibling)
+        {
+            if (child is Text { Data.Length: > 0 } text && !string.IsNullOrWhiteSpace(text.Data))
+            {
+                texts.Add(text);
+            }
+
+            CollectTexts(child, texts);
+        }
+    }
 
     [Benchmark]
     public void PaintAndRaster()
