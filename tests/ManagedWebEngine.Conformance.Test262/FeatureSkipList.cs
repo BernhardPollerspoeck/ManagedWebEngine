@@ -43,7 +43,7 @@ internal static class FeatureSkipList
     /// async functions; #1413: the keyed collections, ArrayBuffer, typed arrays, DataView and BigInt; #1415: Proxy and Reflect; #1412: the regexp-*
     /// features, String.prototype.matchAll and the well-known symbols of the RegExp protocol;
     /// #1416: modules with dynamic import, import.meta, top-level await and JSON modules through import attributes;
-    /// #1418: the iterator helpers).
+    /// #1418: the iterator helpers; #1470: explicit-resource-management and decorators).
     /// </summary>
     public static IReadOnlyDictionary<string, string> OwnEngine { get; } = new Dictionary<string, string>(
         Features.Where(feature => !feature.Value.StartsWith("Jint", StringComparison.Ordinal)

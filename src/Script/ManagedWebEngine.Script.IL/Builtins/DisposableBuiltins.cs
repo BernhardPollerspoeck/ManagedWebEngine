@@ -53,7 +53,7 @@ internal sealed partial class Realm
                     return promise;
                 }
 
-                var wrapper = PromiseResolveIntrinsic(method.Call(t, [Undefined.Value]));
+                var wrapper = PromiseResolveIntrinsic(method.Call(t, []));
                 PerformPromiseThen(wrapper, _ => ResolvePromise(promise, Undefined.Value), reason => RejectPromise(promise, reason));
             }
             catch (JsThrow thrown)
