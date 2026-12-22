@@ -63,8 +63,10 @@ internal sealed class ChromiumRunner : IAsyncDisposable
             var handle = await page.WaitForFunctionAsync(Workloads.ResultScript(workload), null,
                 new PageWaitForFunctionOptions { Timeout = (float)Math.Max(1, left.TotalMilliseconds), PollingInterval = 500 });
             var total = Workloads.ParseTotal(await handle.JsonValueAsync<string>());
+            // The time of each step part, for the comparison per step (#1476).
+            var steps = Workloads.ParseStepMeasures(await page.EvaluateAsync<string>(Workloads.StepsScript(workload)));
             return total is { } value
-                ? new WorkloadResult(workload, WorkloadStatus.Passed, value, stopwatch.Elapsed.TotalSeconds, null)
+                ? new WorkloadResult(workload, WorkloadStatus.Passed, value, stopwatch.Elapsed.TotalSeconds, null) { Steps = steps }
                 : new WorkloadResult(workload, WorkloadStatus.Failed, null, stopwatch.Elapsed.TotalSeconds,
                     firstError ?? "Speedometer stopped without a result and without a console error");
         }

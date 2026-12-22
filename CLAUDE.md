@@ -117,7 +117,7 @@ tests/ManagedWebEngine.Html.AngleSharp.Tests   unit tests of the AngleSharp HTML
 tests/ManagedWebEngine.Conformance.Html5Lib   html5lib tree-construction runner (a console program) and its baseline.txt
 tests/ManagedWebEngine.Benchmarks     BenchmarkDotNet suite of the pipeline phases, the raster of a long page with many opacity groups (RasterBenchmarks) and the WebAssembly compiler (a console program, not part of the autotest run)
 tests/ManagedWebEngine.Benchmarks.Speedometer   Speedometer 3 in the engine and in Playwright's Chromium (a console program; only with --speedometer, nightly)
-tests/ManagedWebEngine.Benchmarks.Speedometer.Tests   unit tests of the Speedometer program (default workloads, score, result, page URL)
+tests/ManagedWebEngine.Benchmarks.Speedometer.Tests   unit tests of the Speedometer program (default workloads, score, result, page URL, step marks, script timeout option, step log)
 tests/ManagedWebEngine.RealSites     the real-site check: the sites of tests/real-sites.txt in the engine and in Playwright's Chromium, side by side (a console program; only with --real-sites, nightly); with --acceptance the acceptance check of tests/acceptance-sites.txt (steps, verdict, exit code)
 tests/ManagedWebEngine.RealSites.Tests   unit tests of the real-site check (site list, summary table, similarity) and whole runs against a local server (two pages, a page that never loads, a closed port), and of the acceptance check (its list, verdict rules, report, a run with steps)
 tests/real-sites.txt                  the site list of the real-site check: a short name and a URL per line
@@ -375,6 +375,11 @@ dotnet run --project tests/ManagedWebEngine.Benchmarks.Speedometer -c Release --
 - Score: Speedometer's formula, 1000 / geometric mean of the workload times, over the workloads that passed; the ratio compares both browsers on the workloads that passed in both.
 - Output: `results.json` (every number) and `summary.md` (the section "Speedometer 3": both scores, the ratio and per workload passed/failed/timed out/not run with Speedometer's ms, the wall time and the first console error or other reason).
 - `tests/run-autotest.sh --speedometer` runs it into `artifacts/autotest/speedometer/` and puts `summary.md` into `report.md`; only the nightly workflow passes the flag. It never changes the exit code.
+- Profiling one workload (#1476): `--workload <name>` (repeatable) runs only the named default workloads; `--script-timeout <seconds>|off` gives the engine another time limit per script or callback than `ScriptLimits.Default` (5 s); `--step-log <seconds>` writes `<workload>.steps.tsv` (every N s the page's cumulative ScriptMs, StyleMs, LayoutMs, PaintMs, RasterMs and TaskMs, style recalcs, layouts, frames, garbage collections and heap from `GetPerformanceMetrics`, plus a line per new long task, per finished Speedometer step part with its ms, per console error, a script stopped by a limit among them, the step being the page's latest Speedometer mark); `--trace` runs the engine's child process with an EventPipe trace (the runtime's `DOTNET_EnableEventPipe` variables, no tool needed: the sample profiler and GC events) into `<workload>.nettrace`. At its timeout the child stops itself and ends, so the trace is complete. `summary.md` then also compares the time of each step part (Chromium's; the engine's are in the step log). Read the trace with `dotnet-trace report <file> topN -n 30` (`dotnet tool install --tool-path <folder> dotnet-trace`), PerfView or `dotnet-trace convert --format speedscope`. Example, the analysis of `docs/investigations/speedometer-todomvc-es5.md`:
+
+```
+dotnet run --project tests/ManagedWebEngine.Benchmarks.Speedometer -c Release -- tests/data/speedometer artifacts/speedometer-profile --workload TodoMVC-JavaScript-ES5 --workload-seconds 90 --trace --step-log 2
+```
 
 ### Real sites
 
