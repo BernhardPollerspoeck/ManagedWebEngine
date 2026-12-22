@@ -51,6 +51,150 @@ internal sealed partial class Parser
         return false;
     }
 
+    /// <summary>The next statement list item is a <c>using</c> declaration: <c>using</c>, no line break, a binding identifier.</summary>
+    private bool IsUsingDeclaration(bool isForHead)
+    {
+        if (!IsContextual("using"))
+        {
+            return false;
+        }
+
+        var next = SkipWhiteSpaceFrom(pos, out var newline);
+        return !newline && IsUsingBindingAt(next, isForHead);
+    }
+
+    /// <summary>The next statement list item is an <c>await using</c> declaration (only where <c>await</c> is an operator).</summary>
+    private bool IsAwaitUsingDeclaration()
+    {
+        if (!CanAwait || !IsContextual("await"))
+        {
+            return false;
+        }
+
+        var next = SkipWhiteSpaceFrom(pos, out var newline);
+        if (newline || string.CompareOrdinal(input, next, "using", 0, 5) != 0 ||
+            next + 5 < input.Length && IsIdentifierChar(FullCharCodeAt(next + 5)))
+        {
+            return false;
+        }
+
+        var after = SkipWhiteSpaceFrom(next + 5, out newline);
+        return !newline && IsUsingBindingAt(after, isForHead: false);
+    }
+
+    /// <summary>
+    /// A binding identifier of a using declaration starts at <paramref name="p"/>: not <c>in</c> or <c>instanceof</c>
+    /// (then <c>using</c> is an operand), and in a for head not <c>of</c> unless an initializer follows
+    /// (<c>for (using of of [])</c> is a for-of over <c>of[...]</c> with the target <c>using</c>).
+    /// </summary>
+    private bool IsUsingBindingAt(int p, bool isForHead)
+    {
+        var ch = FullCharCodeAt(p);
+        if (ch == '\\')
+        {
+            return true;
+        }
+
+        if (ch < 0 || !IsIdentifierStart(ch))
+        {
+            return false;
+        }
+
+        var end = p;
+        while (end < input.Length && IsIdentifierChar(ch = FullCharCodeAt(end)))
+        {
+            end += ch > 0xFFFF ? 2 : 1;
+        }
+
+        if (CharAt(end) == '\\')
+        {
+            return true;
+        }
+
+        var ident = input[p..end];
+        if (ident is "in" or "instanceof")
+        {
+            return false;
+        }
+
+        return !isForHead || ident != "of" || CharAt(SkipWhiteSpaceFrom(end, out _)) == '=';
+    }
+
+    /// <summary><c>using</c> or <c>await using</c> as a statement list item.</summary>
+    private Statement ParseUsingDeclaration(SourcePosition s, string? context, bool topLevel, bool switchCaseItem)
+    {
+        var isAwait = IsContextual("await");
+        if (context is not null)
+        {
+            throw Unexpected();
+        }
+
+        if (switchCaseItem)
+        {
+            throw Raise(start, "Using declarations are not allowed directly in a switch case clause");
+        }
+
+        if (topLevel && !inModule)
+        {
+            throw Raise(start, "Using declarations are not allowed at the top level of a script");
+        }
+
+        Next();
+        if (isAwait)
+        {
+            CurrentVarScope.Info.ContainsAwait = true;
+            Next();
+        }
+
+        var declaration = ParseVar(s, isFor: false, isAwait ? VariableKind.AwaitUsing : VariableKind.Using);
+        Semicolon();
+        return Done(declaration, s);
+    }
+
+    /// <summary>The decorators before a class or class element: <c>@a.b</c>, <c>@a.b(args)</c>, <c>@(expression)</c>.</summary>
+    private IReadOnlyList<Expression> ParseDecorators()
+    {
+        var decorators = new List<Expression>();
+        while (type == TokenType.At)
+        {
+            var s = startLoc;
+            Next();
+            Expression expression;
+            if (type == TokenType.ParenL)
+            {
+                Next();
+                var inner = ParseExpression();
+                Expect(TokenType.ParenR);
+                expression = Done(new ParenthesizedExpression(inner), s);
+            }
+            else
+            {
+                expression = ParseIdent(false);
+                while (Eat(TokenType.Dot))
+                {
+                    Expression property = type == TokenType.PrivateId ? ParsePrivateIdent(declaring: false) : ParseIdent(true);
+                    expression = Done(new MemberExpression(expression, property, false, false), s);
+                }
+
+                if (Eat(TokenType.ParenL))
+                {
+                    var arguments = NonNull(ParseExprList(TokenType.ParenR, allowTrailingComma: true, allowEmpty: false, null));
+                    expression = Done(new CallExpression(expression, arguments, false), s);
+                }
+            }
+
+            decorators.Add(expression);
+        }
+
+        return decorators.ToArray();
+    }
+
+    /// <summary>The decorators parsed before <c>class</c> (or <c>export</c>), for the class <see cref="ParseClass"/> parses next.</summary>
+    private IReadOnlyList<Expression>? pendingDecorators;
+
+    /// <summary>The statement <see cref="ParseStatement"/> parses next is directly in a case or default clause.</summary>
+    private bool switchCaseItem;
+
     private bool IsAsyncFunction()
     {
         if (!IsContextual("async"))
@@ -69,6 +213,13 @@ internal sealed partial class Parser
         var startType = type;
         var s = startLoc;
         var kind = VariableKind.Var;
+        var inSwitchCase = switchCaseItem;
+        switchCaseItem = false;
+        if (IsUsingDeclaration(isForHead: false) || IsAwaitUsingDeclaration())
+        {
+            return ParseUsingDeclaration(s, context, topLevel, inSwitchCase);
+        }
+
         if (IsLet(context))
         {
             startType = TokenType.Var;
@@ -117,6 +268,34 @@ internal sealed partial class Parser
                 }
 
                 return (Statement)ParseClass(s, isStatement: true, nullableId: false);
+            case TokenType.At:
+            {
+                if (context is not null || pendingDecorators is not null)
+                {
+                    throw Unexpected();
+                }
+
+                var decorators = ParseDecorators();
+                if (type == TokenType.Export && inModule && topLevel)
+                {
+                    pendingDecorators = decorators;
+                    var exported = ParseExport(s);
+                    if (pendingDecorators is not null)
+                    {
+                        throw Raise(s.Offset, "Decorators are not valid here");
+                    }
+
+                    return exported;
+                }
+
+                if (type != TokenType.Class)
+                {
+                    throw Unexpected();
+                }
+
+                pendingDecorators = decorators;
+                return (Statement)ParseClass(s, isStatement: true, nullableId: false);
+            }
             case TokenType.If:
             {
                 Next();
@@ -316,6 +495,37 @@ internal sealed partial class Parser
             return ParseFor(s, null, scope);
         }
 
+        var usingKind = IsUsingDeclaration(isForHead: true) ? VariableKind.Using
+            : IsAwaitUsingDeclaration() ? VariableKind.AwaitUsing : (VariableKind?)null;
+        if (usingKind is { } declaredUsing)
+        {
+            var initStart = startLoc;
+            Next();
+            if (declaredUsing == VariableKind.AwaitUsing)
+            {
+                CurrentVarScope.Info.ContainsAwait = true;
+                Next();
+            }
+
+            var init = Done(ParseVar(initStart, isFor: true, declaredUsing), initStart);
+            if (type == TokenType.In)
+            {
+                throw Raise(init.Start.Offset, "The left-hand side of a for-in loop may not be a using declaration.");
+            }
+
+            if (IsContextual("of") && init.Declarations.Count == 1)
+            {
+                return ParseForIn(s, init, awaitAt > -1, scope);
+            }
+
+            if (awaitAt > -1)
+            {
+                throw Unexpected(awaitAt);
+            }
+
+            return ParseFor(s, init, scope);
+        }
+
         var isLet = IsLet();
         if (type is TokenType.Var or TokenType.Const || isLet)
         {
@@ -430,6 +640,12 @@ internal sealed partial class Parser
         while (true)
         {
             var ds = startLoc;
+            var isUsing = kind is VariableKind.Using or VariableKind.AwaitUsing;
+            if (isUsing && type != TokenType.Name)
+            {
+                throw Unexpected();
+            }
+
             var id = ParseBindingAtom();
             CheckLValPattern(id, kind == VariableKind.Var ? BindVar : BindLexical, null,
                 kind switch { VariableKind.Var => DeclarationKind.Var, VariableKind.Let => DeclarationKind.Let, _ => DeclarationKind.Const });
@@ -441,6 +657,10 @@ internal sealed partial class Parser
             else if (kind == VariableKind.Const && !(type == TokenType.In || IsContextual("of")))
             {
                 throw Raise(lastTokEnd, "Missing initializer in const declaration");
+            }
+            else if (isUsing && !(isFor && IsContextual("of")))
+            {
+                throw Raise(lastTokEnd, "Missing initializer in using declaration");
             }
             else if (id is not Identifier && !(isFor && (type == TokenType.In || IsContextual("of"))))
             {
@@ -495,6 +715,7 @@ internal sealed partial class Parser
             var consequent = new List<Statement>();
             while (type is not (TokenType.Case or TokenType.Default or TokenType.BraceR))
             {
+                switchCaseItem = true;
                 consequent.Add(ParseStatement(null));
             }
 
@@ -755,6 +976,8 @@ internal sealed partial class Parser
     private Node ParseClass(SourcePosition s, bool isStatement, bool nullableId)
     {
         CheckStack();
+        var classDecorators = pendingDecorators ?? [];
+        pendingDecorators = null;
         Next();
         var oldStrict = strict;
         strict = true;
@@ -816,7 +1039,9 @@ internal sealed partial class Parser
         }
 
         ExitClassBody();
-        return isStatement ? Done(new ClassDeclaration(id, superClass, classBody), s) : Done(new ClassExpression(id, superClass, classBody), s);
+        return isStatement
+            ? Done(new ClassDeclaration(id, superClass, classBody) { Decorators = classDecorators }, s)
+            : Done(new ClassExpression(id, superClass, classBody) { Decorators = classDecorators }, s);
     }
 
     private void CheckPrivateConflict(Dictionary<string, string> map, PrivateIdentifier key, string next)
@@ -847,6 +1072,7 @@ internal sealed partial class Parser
         }
 
         var s = startLoc;
+        var decorators = type == TokenType.At ? ParseDecorators() : [];
         string? keyName = null;
         var isGenerator = false;
         var isAsync = false;
@@ -854,6 +1080,11 @@ internal sealed partial class Parser
         var isStatic = false;
         if (EatContextual("static"))
         {
+            if (type == TokenType.BraceL && decorators.Count > 0)
+            {
+                throw Raise(start, "Decorators are not valid here");
+            }
+
             if (Eat(TokenType.BraceL))
             {
                 return ParseClassStaticBlock(s);
@@ -869,7 +1100,20 @@ internal sealed partial class Parser
             }
         }
 
-        if (keyName is null && EatContextual("async"))
+        var isAccessor = false;
+        if (keyName is null && EatContextual("accessor"))
+        {
+            if (IsClassElementNameStart() && !CanInsertSemicolon())
+            {
+                isAccessor = true;
+            }
+            else
+            {
+                keyName = "accessor";
+            }
+        }
+
+        if (keyName is null && !isAccessor && EatContextual("async"))
         {
             if ((IsClassElementNameStart() || type == TokenType.Star) && !CanInsertSemicolon())
             {
@@ -881,12 +1125,12 @@ internal sealed partial class Parser
             }
         }
 
-        if (keyName is null && Eat(TokenType.Star))
+        if (keyName is null && !isAccessor && Eat(TokenType.Star))
         {
             isGenerator = true;
         }
 
-        if (keyName is null && !isAsync && !isGenerator)
+        if (keyName is null && !isAsync && !isGenerator && !isAccessor)
         {
             var lastValue = value;
             if (EatContextual("get") || EatContextual("set"))
@@ -924,9 +1168,19 @@ internal sealed partial class Parser
             (key, computed) = ParsePropertyName();
         }
 
+        if (isAccessor && type == TokenType.ParenL)
+        {
+            throw Unexpected();
+        }
+
         if (type == TokenType.ParenL || kind != MethodKind.Method || isGenerator || isAsync)
         {
             var isConstructor = !isStatic && CheckKeyName(key, computed, "constructor");
+            if (isConstructor && decorators.Count > 0)
+            {
+                throw Raise(s.Offset, "Decorators are not valid here");
+            }
+
             var allowsDirectSuper = isConstructor && constructorAllowsSuper;
             if (isConstructor && kind != MethodKind.Method)
             {
@@ -954,7 +1208,7 @@ internal sealed partial class Parser
 
             var methodValue = ParseMethod(isGenerator, isAsync, allowsDirectSuper);
             CheckAccessorParams(kind == MethodKind.Get ? PropertyKind.Get : kind == MethodKind.Set ? PropertyKind.Set : PropertyKind.Init, methodValue);
-            return Done(new MethodDefinition(key, methodValue, kind, computed, isStatic), s);
+            return Done(new MethodDefinition(key, methodValue, kind, computed, isStatic) { Decorators = decorators }, s);
         }
 
         if (CheckKeyName(key, computed, "constructor"))
@@ -977,7 +1231,7 @@ internal sealed partial class Parser
         }
 
         Semicolon();
-        return Done(new PropertyDefinition(key, fieldValue, computed, isStatic, valueScope), s);
+        return Done(new PropertyDefinition(key, fieldValue, computed, isStatic, valueScope) { Decorators = decorators, Accessor = isAccessor }, s);
     }
 
     private void CheckAccessorParams(PropertyKind kind, FunctionExpression function)
@@ -1060,9 +1314,19 @@ internal sealed partial class Parser
 
                 declaration = ParseFunction(fs, FuncStatement | FuncNullableId, false, isAsync);
             }
-            else if (type == TokenType.Class)
+            else if (type == TokenType.Class || type == TokenType.At && pendingDecorators is null)
             {
-                declaration = ParseClass(startLoc, isStatement: true, nullableId: true);
+                var cs = startLoc;
+                if (type == TokenType.At)
+                {
+                    pendingDecorators = ParseDecorators();
+                    if (type != TokenType.Class)
+                    {
+                        throw Unexpected();
+                    }
+                }
+
+                declaration = ParseClass(cs, isStatement: true, nullableId: true);
             }
             else
             {
@@ -1073,7 +1337,8 @@ internal sealed partial class Parser
             return Done(new ExportDefaultDeclaration(declaration), s);
         }
 
-        if (type is TokenType.Var or TokenType.Const or TokenType.Class or TokenType.Function || IsLet() || IsAsyncFunction())
+        if (type is TokenType.Var or TokenType.Const or TokenType.Class or TokenType.Function || IsLet() || IsAsyncFunction() ||
+            type == TokenType.At && pendingDecorators is null)
         {
             var declaration = ParseStatement(null);
             if (declaration is VariableDeclaration variables)
