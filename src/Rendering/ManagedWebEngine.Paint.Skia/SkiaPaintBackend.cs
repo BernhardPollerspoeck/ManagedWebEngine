@@ -7,7 +7,8 @@ namespace ManagedWebEngine.Paint.Skia;
 
 /// <summary>
 /// Rasterizes display lists with Skia on the CPU. Typefaces and images are created once per id and cached
-/// for as long as the same <see cref="IPaintResources"/> is passed in. Not thread-safe: one per engine thread.
+/// for as long as the same <see cref="IPaintResources"/> is passed in; an image keeps its Skia copy only while each render
+/// draws it (#1466), so pixels the page's image cache dropped are not kept alive here. Not thread-safe: one per engine thread.
 /// On a raster surface only what can reach the frame is drawn (#1344): items and whole groups whose bounds miss the
 /// current clip are skipped, and the layers of opacity, filter, blend and mask groups are bounded to their content.
 /// A PDF page draws every item as it is.
@@ -18,6 +19,8 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
     private readonly DisplayListBounds _bounds;
     // Keyed by id and checked against the bitmap: a canvas's id gets a new bitmap whenever its script drew (#1200).
     private readonly Dictionary<ImageId, (Bitmap Bitmap, SKImage Image)> _images = [];
+    // The images the current render drew; the others' copies are let go at its end.
+    private readonly HashSet<ImageId> _drawnImages = [];
     private IPaintResources? _cachedFor;
 
     public SkiaPaintBackend() => _bounds = new DisplayListBounds(EmBox);
@@ -27,6 +30,9 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
 
     /// <summary>Test hook: the layers the last <see cref="Render"/> saved for groups and backdrops.</summary>
     internal int LayersSaved { get; private set; }
+
+    /// <summary>Test hook: the images whose Skia copy is kept after the last <see cref="Render"/>.</summary>
+    internal int ImagesKept => _images.Count;
 
     public IRenderSurface CreateSurface(PixelSize size) => new SkiaRenderSurface(size);
 
@@ -195,7 +201,24 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
         {
             canvas.RestoreToCount(baseCount);
             canvas.Flush();
+            ReleaseUndrawnImages();
         }
+    }
+
+    // An image this render did not draw (off screen, removed, or dropped by the page's image cache) lets its bitmap and its
+    // Skia copy go; drawn again, it is copied again.
+    private void ReleaseUndrawnImages()
+    {
+        if (_images.Count > _drawnImages.Count)
+        {
+            foreach (var id in _images.Keys.Where(id => !_drawnImages.Contains(id)).ToList())
+            {
+                _images.Remove(id, out var gone);
+                gone.Image.Dispose();
+            }
+        }
+
+        _drawnImages.Clear();
     }
 
     public void Dispose() => ClearCaches();
@@ -424,6 +447,7 @@ public sealed class SkiaPaintBackend : IPaintBackend, IDisposable
     private SKImage GetImage(ImageId id, IPaintResources resources)
     {
         var bitmap = resources.GetImage(id);
+        _drawnImages.Add(id);
         if (_images.TryGetValue(id, out var cached))
         {
             if (ReferenceEquals(cached.Bitmap, bitmap))

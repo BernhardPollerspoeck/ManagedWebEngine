@@ -1249,6 +1249,12 @@ internal sealed partial class BrowsingContext : IDisposable
         }
         catch (Exception exception)
         {
+            if (exception is OutOfMemoryException outOfMemory)
+            {
+                // The renderer ends here (#1466): a navigation out of memory is no failed navigation it could go on from.
+                _page.Services.OutOfMemory?.Invoke(outOfMemory);
+            }
+
             // A nested context that broke counts as loaded, so the top-level Complete does not wait for it forever.
             LoadsDone = !IsTop;
             Parent?.CheckFramesLoaded();
@@ -3049,7 +3055,7 @@ internal sealed partial class BrowsingContext : IDisposable
                 return;
             }
 
-            _page.Images.Add(url, bitmap);
+            _page.Images.Add(url, bitmap, resource.Body, resource.MimeType);
             document.MarkLayoutDirty();
         }
         catch (NetException)

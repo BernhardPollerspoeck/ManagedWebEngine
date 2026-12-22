@@ -18,9 +18,24 @@ namespace ManagedWebEngine.Core;
 /// An inline &lt;svg&gt; (#1267) gets an id under its element; at each frame it is serialised (<see cref="InlineSvgSerializer"/>) at
 /// its drawn size and, when that markup changed (subtree, computed styles or size), parsed again by
 /// <paramref name="vectorDecoder"/>; its rasters are kept per device size until then.
+/// The pixels of the images loaded by URL and of the vector rasters are kept under <paramref name="limitBytes"/> (#1466), least
+/// recently drawn first out: an image loaded by URL keeps its encoded data and is decoded again by <paramref name="decoder"/>
+/// when it is drawn (or read) after that, a raster is rasterised again. What a frame draws is never dropped for that frame.
 /// </remarks>
-internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorDecoder = null) : IImageLookup, IPaintResources
+internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorDecoder = null, IImageDecoder? decoder = null,
+    long limitBytes = ImageCache.DefaultLimitBytes) : IImageLookup, IPaintResources
 {
+    /// <summary>
+    /// The default limit of the decoded pixels per page, 128 MiB: about 16 full-HD images or 128 images of a megapixel at
+    /// once (BGRA, 4 bytes a pixel), far more than a screen shows, and the order of Chromium's budget for decoded software
+    /// images; well below the renderer's memory limit, so a long-lived page (an SPA, a gallery, zooming) cannot fill it with
+    /// pixels it no longer draws.
+    /// </summary>
+    public const long DefaultLimitBytes = 128L * 1024 * 1024;
+
+    // What GetImage draws for data that no longer decodes: one transparent pixel.
+    private static readonly Bitmap Nothing = new(1, 1, 4, new byte[4]);
+
     // A raster larger than this per side is drawn scaled up by the paint backend instead.
     private const int MaxRasterSide = 8192;
 
@@ -51,6 +66,24 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
 
     // The base URLs of the documents of nested browsing contexts (iframes), which share the page's image cache.
     private readonly Dictionary<Document, Url> _documentBases = [];
+
+    // The encoded data of the images loaded by URL, to decode them again once their pixels were dropped (#1466).
+    private readonly Dictionary<ImageId, EncodedImage> _encoded = [];
+
+    // The pixels under the limit, most recently drawn first: decoded images with their encoded data, and vector rasters.
+    private readonly LinkedList<ImageId> _recent = new();
+    private readonly Dictionary<ImageId, LinkedListNode<ImageId>> _recentNodes = [];
+    private long _recentBytes;
+
+    // The images the paint backend drew in the current frame (GetImage), spared by the limit until the next frame.
+    private readonly HashSet<ImageId> _frameDrawn = [];
+
+    // Which vector and size each raster id is, and the slots of forgotten rasters, taken again before the list grows.
+    private readonly Dictionary<ImageId, (ImageId Image, int Width, int Height)> _rasterKeys = [];
+    private readonly Stack<ImageId> _freeRasterSlots = [];
+
+    /// <summary>The bytes of the pixels the limit applies to (decoded images that can be decoded again, vector rasters).</summary>
+    internal long LimitedBytes => _recentBytes;
 
     /// <summary>
     /// The decoded images loaded by URL and their pixel bytes (a vector image: those of its rasters), for the Memory tab
@@ -91,6 +124,24 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
     {
         _byUrl[url] = new ImageId(_bitmaps.Count);
         _bitmaps.Add(bitmap);
+    }
+
+    /// <summary>
+    /// A decoded image with its <paramref name="encoded"/> data: its pixels count against the limit and are decoded again from
+    /// the data when they were dropped and the image is drawn again.
+    /// </summary>
+    public void Add(Url url, Bitmap bitmap, byte[] encoded, string? mimeType)
+    {
+        Add(url, bitmap);
+        var id = _byUrl[url];
+        if (decoder is null)
+        {
+            return;
+        }
+
+        _encoded[id] = new EncodedImage(encoded, mimeType, bitmap.Width, bitmap.Height);
+        Track(id, bitmap);
+        Trim(id);
     }
 
     public void Add(Url url, IVectorImage image)
@@ -170,6 +221,12 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
         _inlineSvgs.Clear();
         _freeInlineSvgSlots.Clear();
         _documentBases.Clear();
+        _encoded.Clear();
+        _recent.Clear();
+        _recentNodes.Clear();
+        _recentBytes = 0;
+        _rasterKeys.Clear();
+        _freeRasterSlots.Clear();
     }
 
     /// <summary>
@@ -239,8 +296,10 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
             return true;
         }
 
-        var bitmap = _bitmaps[image.Value]!;
-        naturalSize = new Size(bitmap.Width, bitmap.Height);
+        // The pixels may have been dropped under the limit: the size stays known.
+        naturalSize = _encoded.TryGetValue(image, out var encoded)
+            ? new Size(encoded.Width, encoded.Height)
+            : new Size(_bitmaps[image.Value]!.Width, _bitmaps[image.Value]!.Height);
         return true;
     }
 
@@ -257,10 +316,10 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
 
         if (_vectors.ContainsKey(image))
         {
-            return Raster(image, new Rect(0, 0, naturalSize.Width, naturalSize.Height), 1) is { } raster ? _bitmaps[raster.Value] : null;
+            return Raster(image, new Rect(0, 0, naturalSize.Width, naturalSize.Height), 1) is { } raster ? Decoded(raster) : null;
         }
 
-        return _bitmaps[image.Value];
+        return Decoded(image);
     }
 
     public float? GetNaturalRatio(ImageId image) =>
@@ -270,35 +329,78 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
 
     public FontFace GetFont(FontFaceId id) => fonts.Get(id);
 
-    public Bitmap GetImage(ImageId id) =>
-        id.Value >= 0 && id.Value < _bitmaps.Count && _bitmaps[id.Value] is { } bitmap
-            ? bitmap
-            : throw new KeyNotFoundException($"No image {id.Value}.");
+    /// <summary>
+    /// The pixels the paint backend draws (#1466): those kept, or decoded (rasterised) again when the limit dropped them; then
+    /// the limit holds again, sparing what the current frame drew. The backend asks only for what reaches the frame, so the
+    /// images of the rest of the document can go. Should data no longer decode, a transparent pixel is drawn.
+    /// </summary>
+    public Bitmap GetImage(ImageId id)
+    {
+        if (id.Value < 0 || id.Value >= _bitmaps.Count)
+        {
+            throw new KeyNotFoundException($"No image {id.Value}.");
+        }
+
+        if (Decoded(id) is not { } bitmap)
+        {
+            return _encoded.ContainsKey(id) || _rasterKeys.ContainsKey(id) ? Nothing : throw new KeyNotFoundException($"No image {id.Value}.");
+        }
+
+        if (_recentNodes.ContainsKey(id) && _frameDrawn.Add(id))
+        {
+            Trim(_frameDrawn);
+        }
+
+        return bitmap;
+    }
 
     /// <summary>
     /// The display list with every vector image replaced by a raster of it at its destination (or tile) size times
     /// <paramref name="devicePixelRatio"/>, so it stays sharp at every scale. Rasters are kept per size until the next
-    /// document; an image that cannot be rasterised is left out. The items of the layers are rasterised the same way.
+    /// document or until the limit drops them; an image that cannot be rasterised is left out. The items of the layers are
+    /// rasterised the same way. It starts a frame: the rasters of its vector images at other sizes (an earlier zoom) go,
+    /// and the pixels are trimmed to the limit, least recently drawn first; the backend's <see cref="GetImage"/> decodes or
+    /// rasterises again what it draws. The list holds the whole document, so it decides nothing about what is drawn.
     /// </summary>
     public DisplayList RasterizeVectorImages(DisplayList list, float devicePixelRatio)
     {
-        if (_vectors.Count == 0 && _inlineSvgs.Count == 0)
+        if (_vectors.Count == 0 && _inlineSvgs.Count == 0 && _encoded.Count == 0)
         {
             return list;
         }
 
         ForgetRemovedInlineSvgs();
+        _frameDrawn.Clear();
 
-        return list with
+        var drawn = new HashSet<ImageId>();
+        var rasterized = list with
         {
-            Items = RasterizeVectorImages(list.Items, devicePixelRatio),
+            Items = RasterizeVectorImages(list.Items, devicePixelRatio, drawn),
             Layers = list.Layers.Count == 0
                 ? list.Layers
-                : [.. list.Layers.Select(layer => layer with { Items = RasterizeVectorImages(layer.Items, devicePixelRatio) })],
+                : [.. list.Layers.Select(layer => layer with { Items = RasterizeVectorImages(layer.Items, devicePixelRatio, drawn) })],
         };
+
+        // A vector drawn at a new size (a zoom step) no longer needs its rasters at the other sizes.
+        List<ImageId>? stale = null;
+        foreach (var (raster, key) in _rasterKeys)
+        {
+            if (drawn.Contains(key.Image) && !drawn.Contains(raster))
+            {
+                (stale ??= []).Add(raster);
+            }
+        }
+
+        foreach (var raster in stale ?? [])
+        {
+            Forget(raster);
+        }
+
+        Trim(static _ => false);
+        return rasterized;
     }
 
-    private List<DisplayItem> RasterizeVectorImages(IReadOnlyList<DisplayItem> list, float devicePixelRatio)
+    private List<DisplayItem> RasterizeVectorImages(IReadOnlyList<DisplayItem> list, float devicePixelRatio, HashSet<ImageId> drawn)
     {
         var items = new List<DisplayItem>(list.Count);
         foreach (var item in list)
@@ -313,15 +415,19 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
 
                     break;
                 case DrawImage draw when _vectors.ContainsKey(draw.Image):
-                    if (Raster(draw.Image, draw.Destination, devicePixelRatio) is { } drawn)
+                    drawn.Add(draw.Image);
+                    if (Raster(draw.Image, draw.Destination, devicePixelRatio) is { } raster)
                     {
-                        items.Add(draw with { Image = drawn });
+                        drawn.Add(raster);
+                        items.Add(draw with { Image = raster });
                     }
 
                     break;
                 case DrawImageTiled tiled when _vectors.ContainsKey(tiled.Image):
+                    drawn.Add(tiled.Image);
                     if (Raster(tiled.Image, tiled.Tile, devicePixelRatio) is { } tile)
                     {
+                        drawn.Add(tile);
                         items.Add(tiled with { Image = tile });
                     }
 
@@ -331,7 +437,7 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
                     items.Add(mask with
                     {
                         Layers = [.. mask.Layers.Select(layer => layer.Image is null ? layer
-                            : layer with { Image = RasterizeVectorImages([layer.Image], devicePixelRatio).FirstOrDefault() })],
+                            : layer with { Image = RasterizeVectorImages([layer.Image], devicePixelRatio, drawn).FirstOrDefault() })],
                     });
                     break;
                 default:
@@ -356,14 +462,110 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
         {
             if (_vectors[image].Rasterize(width, height) is { } bitmap)
             {
-                raster = new ImageId(_bitmaps.Count);
-                _bitmaps.Add(bitmap);
+                if (_freeRasterSlots.TryPop(out var slot))
+                {
+                    _bitmaps[slot.Value] = bitmap;
+                }
+                else
+                {
+                    slot = new ImageId(_bitmaps.Count);
+                    _bitmaps.Add(bitmap);
+                }
+
+                raster = slot;
+                _rasterKeys[slot] = (image, width, height);
+                Track(slot, bitmap);
             }
 
             _rasters[(image, width, height)] = raster;
         }
+        else if (raster is { } kept && _bitmaps[kept.Value] is not null)
+        {
+            // A raster the limit dropped keeps its id: GetImage rasterises it again if the backend draws it.
+            Touch(kept);
+        }
 
         return raster;
+    }
+
+    // The pixels of an image: those kept, or decoded (a raster: rasterised) again after the limit dropped them; null if none.
+    private Bitmap? Decoded(ImageId id)
+    {
+        if (_bitmaps[id.Value] is { } bitmap)
+        {
+            Touch(id);
+            return bitmap;
+        }
+
+        var decoded = _encoded.TryGetValue(id, out var encoded) ? decoder?.Decode(encoded.Data, encoded.MimeType)
+            : _rasterKeys.TryGetValue(id, out var key) && _vectors.TryGetValue(key.Image, out var vector) ? vector.Rasterize(key.Width, key.Height)
+            : null;
+        if (decoded is null)
+        {
+            return null;
+        }
+
+        _bitmaps[id.Value] = decoded;
+        Track(id, decoded);
+        return decoded;
+    }
+
+    private void Track(ImageId id, Bitmap bitmap)
+    {
+        _recentNodes[id] = _recent.AddFirst(id);
+        _recentBytes += bitmap.Pixels.Length;
+    }
+
+    private void Touch(ImageId id)
+    {
+        if (_recentNodes.TryGetValue(id, out var node) && node != _recent.First)
+        {
+            _recent.Remove(node);
+            _recent.AddFirst(node);
+        }
+    }
+
+    // Drops the least recently drawn pixels until the limit holds, never those of the current frame (or the image just added).
+    private void Trim(ImageId keep) => Trim(id => id == keep);
+
+    private void Trim(HashSet<ImageId> keep) => Trim(keep.Contains);
+
+    private void Trim(Func<ImageId, bool> keep)
+    {
+        var node = _recent.Last;
+        while (_recentBytes > limitBytes && node is not null)
+        {
+            var previous = node.Previous;
+            if (!keep(node.Value))
+            {
+                Drop(node);
+            }
+
+            node = previous;
+        }
+    }
+
+    // Drops the pixels; the id stays with its data (a raster: its vector and size), decoded or rasterised again when drawn.
+    private void Drop(LinkedListNode<ImageId> node)
+    {
+        var id = node.Value;
+        _recent.Remove(node);
+        _recentNodes.Remove(id);
+        _recentBytes -= _bitmaps[id.Value]!.Pixels.Length;
+        _bitmaps[id.Value] = null;
+    }
+
+    // A raster of a size no longer drawn: forgotten with its pixels, its slot taken again.
+    private void Forget(ImageId raster)
+    {
+        if (_recentNodes.TryGetValue(raster, out var node))
+        {
+            Drop(node);
+        }
+
+        _rasterKeys.Remove(raster, out var key);
+        _rasters.Remove(key);
+        _freeRasterSlots.Push(raster);
     }
 
     // The raster of an inline <svg> at its drawn size: serialised again each frame, parsed again when the markup changed.
@@ -479,6 +681,8 @@ internal sealed class ImageCache(IFontSystem fonts, IVectorImageDecoder? vectorD
     /// </summary>
     public static Url? ResolveSource(Element element, Url? baseUrl) =>
         element.GetAttribute(element.LocalName == HtmlNames.Video ? "poster" : "src") is { Length: > 0 } src && Url.TryParse(src, baseUrl, out var url) ? url : null;
+
+    private sealed record EncodedImage(byte[] Data, string? MimeType, int Width, int Height);
 
     private sealed class InlineSvg(Element element)
     {

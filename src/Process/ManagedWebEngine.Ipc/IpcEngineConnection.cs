@@ -103,6 +103,12 @@ public sealed class IpcEngineConnection : IEngineConnection
     /// <summary>The renderer was ended because it did not answer its heartbeat in time.</summary>
     public bool IsUnresponsive { get; private set; }
 
+    /// <summary>
+    /// The renderer ran out of memory and ended (#1466): its exit code is <see cref="IpcEngineServer.OutOfMemoryExitCode"/>,
+    /// which the renderer program gives when an allocation fails under its memory limit (job object or RLIMIT_DATA).
+    /// </summary>
+    public bool IsOutOfMemory { get; private set; }
+
     public IFrameBuffers Frames => _frames;
 
     /// <summary>The renderer's process id.</summary>
@@ -568,7 +574,10 @@ public sealed class IpcEngineConnection : IEngineConnection
             try
             {
                 await _process.WaitForExitAsync(exit.Token).ConfigureAwait(false);
-                reason = $"The renderer process ended unexpectedly (exit code {_process.ExitCode}).";
+                IsOutOfMemory = _process.ExitCode == IpcEngineServer.OutOfMemoryExitCode;
+                reason = IsOutOfMemory
+                    ? "The renderer process ran out of memory and ended."
+                    : $"The renderer process ended unexpectedly (exit code {_process.ExitCode}).";
             }
             catch (OperationCanceledException)
             {
@@ -585,6 +594,10 @@ public sealed class IpcEngineConnection : IEngineConnection
 
     /// <summary>The test hook of a hung renderer: a renderer started with --test-hooks stops reading and answering.</summary>
     internal ValueTask HangForTestAsync(CancellationToken cancellationToken = default) => WriteControlAsync(new HangForTest(), cancellationToken);
+
+    /// <summary>The test hook of the memory limit: a renderer started with --test-hooks allocates until the limit ends it.</summary>
+    internal ValueTask ExhaustMemoryForTestAsync(CancellationToken cancellationToken = default) =>
+        WriteControlAsync(new ExhaustMemoryForTest(), cancellationToken);
 
     private TaskCompletionSource<SandboxProbeResult>? _probe;
 
