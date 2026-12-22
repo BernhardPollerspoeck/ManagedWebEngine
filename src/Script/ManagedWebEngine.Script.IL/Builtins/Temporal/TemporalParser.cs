@@ -21,8 +21,6 @@ internal sealed class TemporalParseResult
     public long Year;
     public int Month;
     public int Day = 1;
-    public bool HasYear = true;
-    public bool HasDay = true;
     public bool HasTime;
     public IsoTime Time;
     public bool Z;
@@ -532,13 +530,11 @@ internal ref struct TemporalParser(string text)
 
     private bool YearMonthOnly(TemporalParseResult r)
     {
-        r.HasDay = false;
         return YearMonthSpec(r) && Annotations(r);
     }
 
     private bool MonthDayOnly(TemporalParseResult r)
     {
-        r.HasYear = false;
         return MonthDaySpec(r) && Annotations(r);
     }
 

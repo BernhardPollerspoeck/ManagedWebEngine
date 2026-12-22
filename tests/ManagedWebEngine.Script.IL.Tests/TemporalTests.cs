@@ -50,6 +50,7 @@ public sealed class TemporalTests
             P1M 1.5
             PT1.235S
             2 -1
+            true true
             """, Run("""
             console.log(Temporal.Duration.from('PT1.5H').toString(), Temporal.Duration.from({ hours: 25 }).round({ largestUnit: 'day' }).toString());
             console.log(Temporal.Duration.from({ years: 1, months: 7 }).round({ smallestUnit: 'years', relativeTo: '2020-01-01' }).toString());
@@ -57,6 +58,9 @@ public sealed class TemporalTests
               Temporal.Duration.from({ hours: 36 }).total('days'));
             console.log(Temporal.Duration.from({ seconds: 1, milliseconds: 234, microseconds: 567 }).toString({ fractionalSecondDigits: 3, roundingMode: 'halfExpand' }));
             console.log(Temporal.Duration.compare({ days: 2 }, { hours: 47 }) + 1, Temporal.Duration.from('-P1D').sign);
+            // total divides exactly and rounds once, also for tiny quotients.
+            console.log(Temporal.Duration.from({ nanoseconds: 1 }).total('days') === 1 / 86400e9,
+              Temporal.Duration.from({ seconds: 2 ** 51, milliseconds: 250 }).total('seconds') === 2 ** 51);
             """));
     }
 
@@ -67,12 +71,15 @@ public sealed class TemporalTests
             2020-01-01T10:00:00Z 1577872800000
             2020-01-01T11:30:00+01:30
             2020-01-01T10:00:01Z PT1H
+            2020-01-01T11:00:00+01:00 2020-01-01T10:00:00+00:00
             """, Run("""
             var i = Temporal.Instant.from('2020-01-01T12:00+02:00');
             console.log(i.toString(), i.epochMilliseconds);
             console.log(i.toString({ timeZone: '+01:30', smallestUnit: 'second' }));
             console.log(i.add({ nanoseconds: 999999999 }).round({ smallestUnit: 'second', roundingMode: 'ceil' }).toString(),
               i.until(Temporal.Instant.fromEpochMilliseconds(1577876400000), { largestUnit: 'hours' }).toString());
+            // A time zone may also be given as a time, month-day or year-month string with an offset or annotation.
+            console.log(i.toString({ timeZone: '12:00+01:00' }), i.toString({ timeZone: '2020-01[UTC]' }));
             """));
     }
 
@@ -88,8 +95,15 @@ public sealed class TemporalTests
         Assert.Equal("TypeError", ErrorName("Temporal.PlainDate.prototype.toString.call({})"));
         Assert.Equal("TypeError", ErrorName("Temporal.PlainDate(2020, 1, 1)"));
         Assert.Equal("TypeError", ErrorName("new Temporal.Instant(0n) < 1"));
+        // A PlainYearMonth adds years and months only: any smaller unit is a RangeError, also next to months.
+        Assert.Equal("RangeError", ErrorName("Temporal.PlainYearMonth.from('2019-11').add({ months: 1, days: 31 })"));
+        Assert.Equal("RangeError", ErrorName("Temporal.PlainYearMonth.from('2019-11').subtract({ years: 1, hours: 5 })"));
     }
 
+    /// <summary>
+    /// Temporal.Now is the clock itself and the engine has no clock to inject (it reads the system clock as Date.now
+    /// does), so this test checks ranges around the real time, never fixed instants.
+    /// </summary>
     [Fact]
     public void NowGivesTheCurrentTimeInUtcAndOffsetTimeZones()
     {
@@ -99,7 +113,7 @@ public sealed class TemporalTests
             var utc = Temporal.Now.plainDateTimeISO('UTC');
             var shifted = Temporal.Now.plainDateTimeISO('+05:00');
             var hours = utc.until(shifted).total('hours');
-            console.log(now >= before && now - before < 60000, hours > 4.9 && hours < 5.1, Temporal.Now.plainDateISO('UTC') instanceof Temporal.PlainDate);
+            console.log(now >= before && now - before < 60000, hours > 4.9 && hours < 5.1, Temporal.Now.plainDateISO('T12:00[UTC]') instanceof Temporal.PlainDate);
             """));
     }
 }

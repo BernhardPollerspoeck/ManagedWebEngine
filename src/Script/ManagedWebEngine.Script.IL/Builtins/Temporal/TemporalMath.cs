@@ -545,19 +545,23 @@ internal static class TemporalMath
     /// <summary>The quotient of two integers as the nearest double.</summary>
     public static double Divide(BigInteger num, BigInteger den)
     {
-        var q = BigInteger.DivRem(num, den, out var r);
-        if (r.IsZero)
+        var negative = num.Sign * den.Sign < 0;
+        num = BigInteger.Abs(num);
+        den = BigInteger.Abs(den);
+
+        // Scale by a power of ten so the integer quotient keeps at least about 30 significant digits whatever the
+        // magnitudes, mark a nonzero remainder with a sticky digit, and let decimal parsing (correctly rounded) round once.
+        var exponent = Math.Max(0, 30 - (int)((num.GetBitLength() - den.GetBitLength()) * 0.30103));
+        var scaled = BigInteger.DivRem(num * BigInteger.Pow(10, exponent), den, out var rest);
+        var digits = scaled.ToString(CultureInfo.InvariantCulture);
+        if (!rest.IsZero)
         {
-            return (double)q;
+            digits += "1";
+            exponent++;
         }
 
-        // Scale so the quotient has more than 53 significant bits, then let decimal parsing round once.
-        var scale = BigInteger.Pow(10, 30);
-        var scaled = BigInteger.DivRem(num * scale, den, out var rest);
-        var text = BigInteger.Abs(scaled).ToString(CultureInfo.InvariantCulture).PadLeft(31, '0');
-        var s = (scaled.Sign < 0 || (scaled.IsZero && num.Sign * den.Sign < 0) ? "-" : string.Empty)
-            + text[..^30] + "." + text[^30..] + (rest.IsZero ? string.Empty : "1");
-        return double.Parse(s, CultureInfo.InvariantCulture);
+        var result = double.Parse(digits + "E-" + exponent.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+        return negative ? -result : result;
     }
 
     // ---- Relative rounding (RoundRelativeDuration and friends, plain date-times only) ----

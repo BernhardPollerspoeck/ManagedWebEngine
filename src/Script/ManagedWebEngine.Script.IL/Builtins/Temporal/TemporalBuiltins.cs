@@ -381,7 +381,11 @@ internal sealed partial class Realm
         else
         {
             TemporalParseResult? parsed = null;
-            foreach (var kind in new[] { TemporalStringKind.Zoned, TemporalStringKind.Instant, TemporalStringKind.DateTime })
+            foreach (var kind in new[]
+                     {
+                         TemporalStringKind.Zoned, TemporalStringKind.Instant, TemporalStringKind.DateTime, TemporalStringKind.Time,
+                         TemporalStringKind.MonthDay, TemporalStringKind.YearMonth,
+                     })
             {
                 parsed ??= TemporalParser.Parse(s, kind);
             }
@@ -924,8 +928,16 @@ internal sealed partial class Realm
         Getter(prototype, "calendarId", "calendarId", t => calendar(Self(t, "calendarId")));
         if (year)
         {
-            Getter(prototype, "era", "era", t => Self(t, "era") is var _ ? Undefined.Value : Undefined.Value);
-            Getter(prototype, "eraYear", "eraYear", t => Self(t, "eraYear") is var _ ? Undefined.Value : Undefined.Value);
+            Getter(prototype, "era", "era", t =>
+            {
+                Self(t, "era");
+                return Undefined.Value;
+            });
+            Getter(prototype, "eraYear", "eraYear", t =>
+            {
+                Self(t, "eraYear");
+                return Undefined.Value;
+            });
             Getter(prototype, "year", "year", t => (double)date(Self(t, "year")).Year);
             Getter(prototype, "month", "month", t => (double)date(Self(t, "month")).Month);
         }
@@ -947,16 +959,28 @@ internal sealed partial class Realm
             Getter(prototype, "dayOfYear", "dayOfYear", t => (double)DayOfYear(date(Self(t, "dayOfYear"))));
             Getter(prototype, "weekOfYear", "weekOfYear", t => (double)WeekOfYear(date(Self(t, "weekOfYear"))).Week);
             Getter(prototype, "yearOfWeek", "yearOfWeek", t => (double)WeekOfYear(date(Self(t, "yearOfWeek"))).Year);
-            Getter(prototype, "daysInWeek", "daysInWeek", t => Self(t, "daysInWeek") is var _ ? 7.0 : 7.0);
+            Getter(prototype, "daysInWeek", "daysInWeek", t =>
+            {
+                Self(t, "daysInWeek");
+                return 7.0;
+            });
         }
 
-        Getter(prototype, "daysInMonth", "daysInMonth", t => (double)DaysInMonth(date(Self(t, "daysInMonth")).Year, date(Self(t, "daysInMonth")).Month));
+        Getter(prototype, "daysInMonth", "daysInMonth", t =>
+        {
+            var d = date(Self(t, "daysInMonth"));
+            return (double)DaysInMonth(d.Year, d.Month);
+        });
         Getter(prototype, "daysInYear", "daysInYear", t => IsLeapYear(date(Self(t, "daysInYear")).Year) ? 366.0 : 365.0);
-        Getter(prototype, "monthsInYear", "monthsInYear", t => Self(t, "monthsInYear") is var _ ? 12.0 : 12.0);
+        Getter(prototype, "monthsInYear", "monthsInYear", t =>
+        {
+            Self(t, "monthsInYear");
+            return 12.0;
+        });
         Getter(prototype, "inLeapYear", "inLeapYear", t => IsLeapYear(date(Self(t, "inLeapYear")).Year));
     }
 
-    private static void ToLocaleStringLike(Realm realm, JsObject prototype, Func<object, string> format)
+    private static void ToLocaleStringAndJson(Realm realm, JsObject prototype, Func<object, string> format)
     {
         realm.Method(prototype, "toLocaleString", 0, (t, _) => format(t));
         realm.Method(prototype, "toJSON", 0, (t, _) => format(t));

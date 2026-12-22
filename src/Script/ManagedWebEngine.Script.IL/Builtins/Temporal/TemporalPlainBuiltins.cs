@@ -7,17 +7,9 @@ namespace ManagedWebEngine.Script.IL;
 /// <summary>Temporal.PlainDate, PlainTime, PlainDateTime, PlainYearMonth and PlainMonthDay in the ISO 8601 calendar (#1471).</summary>
 internal sealed partial class Realm
 {
-    private static IsoDate ConstructorDate(object year, object month, object day)
-    {
-        var y = ToIntegerWithTruncation(year);
-        var m = ToIntegerWithTruncation(month);
-        var d = ToIntegerWithTruncation(day);
-        return (y, m, d) switch
-        {
-            _ when !IsValidDate(y, m, d) => throw RangeError("invalid ISO date"),
-            _ => new IsoDate((long)y, (int)m, (int)d),
-        };
-    }
+    /// <summary>The date of a constructor's arguments, a RangeError when it is no ISO date.</summary>
+    private static IsoDate CheckedDate(double year, double month, double day) =>
+        IsValidDate(year, month, day) ? new IsoDate((long)year, (int)month, (int)day) : throw RangeError("invalid ISO date");
 
     private static string ConstructorCalendar(object value) =>
         value switch
@@ -27,7 +19,8 @@ internal sealed partial class Realm
             _ => throw TypeError("calendar must be a string"),
         };
 
-    private static IsoTime ConstructorTime(object[] a, int start)
+    /// <summary>The six time arguments of a constructor from <paramref name="start"/> on, each truncated (undefined is 0).</summary>
+    private static double[] TimeArguments(object[] a, int start)
     {
         var v = new double[6];
         for (var i = 0; i < 6; i++)
@@ -35,10 +28,14 @@ internal sealed partial class Realm
             v[i] = A(a, start + i) is Undefined ? 0 : ToIntegerWithTruncation(A(a, start + i));
         }
 
-        return IsValidTime(v[0], v[1], v[2], v[3], v[4], v[5])
+        return v;
+    }
+
+    /// <summary>The time of a constructor's arguments, a RangeError when it is no valid time.</summary>
+    private static IsoTime CheckedTime(double[] v) =>
+        IsValidTime(v[0], v[1], v[2], v[3], v[4], v[5])
             ? new IsoTime((int)v[0], (int)v[1], (int)v[2], (int)v[3], (int)v[4], (int)v[5])
             : throw RangeError("invalid time");
-    }
 
     private static void CheckSameCalendar(string a, string b)
     {
@@ -63,12 +60,7 @@ internal sealed partial class Realm
             var m = ToIntegerWithTruncation(A(a, 1));
             var d = ToIntegerWithTruncation(A(a, 2));
             var calendar = ConstructorCalendar(A(a, 3));
-            if (!IsValidDate(y, m, d))
-            {
-                throw RangeError("invalid ISO date");
-            }
-
-            return NewPlainDate(new IsoDate((long)y, (int)m, (int)d), calendar, PrototypeFrom(nt, _plainDatePrototype));
+            return NewPlainDate(CheckedDate(y, m, d), calendar, PrototypeFrom(nt, _plainDatePrototype));
         });
         Method(ctor, "from", 1, (_, a) => ToPlainDate(A(a, 0), A(a, 1)));
         Method(ctor, "compare", 2, (_, a) =>
@@ -168,7 +160,7 @@ internal sealed partial class Realm
             var show = ShowCalendarOption(OptionsObject(A(a, 0)));
             return DateString(self.Date) + CalendarAnnotation(self.Calendar, show);
         });
-        ToLocaleStringLike(this, p, t =>
+        ToLocaleStringAndJson(this, p, t =>
         {
             var self = Self(t, "toJSON");
             return DateString(self.Date) + CalendarAnnotation(self.Calendar, "auto");
@@ -178,7 +170,7 @@ internal sealed partial class Realm
     private void SetUpPlainTime(JsObject temporal)
     {
         var p = _plainTimePrototype = new JsObject(ObjectPrototype);
-        var ctor = TemporalConstructor(temporal, "PlainTime", 0, p, (a, nt) => NewPlainTime(ConstructorTime(a, 0), PrototypeFrom(nt, _plainTimePrototype)));
+        var ctor = TemporalConstructor(temporal, "PlainTime", 0, p, (a, nt) => NewPlainTime(CheckedTime(TimeArguments(a, 0)), PrototypeFrom(nt, _plainTimePrototype)));
         Method(ctor, "from", 1, (_, a) => ToPlainTime(A(a, 0), A(a, 1)));
         Method(ctor, "compare", 2, (_, a) =>
         {
@@ -237,12 +229,7 @@ internal sealed partial class Realm
         Method(p, "round", 1, (t, a) =>
         {
             var time = Self(t, "round");
-            var roundTo = A(a, 0) switch
-            {
-                Undefined => throw TypeError("round requires an options object or a unit"),
-                string s => StringOptions("smallestUnit", s),
-                var other => OptionsObject(other),
-            };
+            var roundTo = RoundToOptions(A(a, 0), "round", "smallestUnit");
             var increment = RoundingIncrementOption(roundTo);
             var mode = RoundingModeOption(roundTo, RoundingMode.HalfExpand);
             var smallest = UnitOption(roundTo, "smallestUnit", required: true);
@@ -257,7 +244,7 @@ internal sealed partial class Realm
             var (precision, mode) = ToStringPrecision(OptionsObject(A(a, 0)));
             return TimeString(RoundTime(time, precision.Increment, precision.Unit, mode).Time, precision.Precision);
         });
-        ToLocaleStringLike(this, p, t => TimeString(Self(t, "toJSON"), null));
+        ToLocaleStringAndJson(this, p, t => TimeString(Self(t, "toJSON"), null));
     }
 
     private void TimeGetters(JsObject p, Func<object, IsoTime> time)
@@ -286,25 +273,10 @@ internal sealed partial class Realm
             var y = ToIntegerWithTruncation(A(a, 0));
             var m = ToIntegerWithTruncation(A(a, 1));
             var d = ToIntegerWithTruncation(A(a, 2));
-            var v = new double[6];
-            for (var i = 0; i < 6; i++)
-            {
-                v[i] = A(a, 3 + i) is Undefined ? 0 : ToIntegerWithTruncation(A(a, 3 + i));
-            }
-
+            var v = TimeArguments(a, 3);
             var calendar = ConstructorCalendar(A(a, 9));
-            if (!IsValidDate(y, m, d))
-            {
-                throw RangeError("invalid ISO date");
-            }
-
-            if (!IsValidTime(v[0], v[1], v[2], v[3], v[4], v[5]))
-            {
-                throw RangeError("invalid time");
-            }
-
-            var time = new IsoTime((int)v[0], (int)v[1], (int)v[2], (int)v[3], (int)v[4], (int)v[5]);
-            return NewPlainDateTime(new IsoDate((long)y, (int)m, (int)d), time, calendar, PrototypeFrom(nt, _plainDateTimePrototype));
+            var date = CheckedDate(y, m, d);
+            return NewPlainDateTime(date, CheckedTime(v), calendar, PrototypeFrom(nt, _plainDateTimePrototype));
         });
         Method(ctor, "from", 1, (_, a) => ToPlainDateTime(A(a, 0), A(a, 1)));
         Method(ctor, "compare", 2, (_, a) =>
@@ -362,18 +334,11 @@ internal sealed partial class Realm
 
                 var reject = OverflowReject(OptionsObject(A(a, 1)));
                 var internalDuration = ToInternalWith24HourDays(duration);
-                var total = self.Time.TotalNanoseconds + internalDuration.Time;
-                var days = BigInteger.DivRem(total, NsPerDay, out var rest);
-                if (rest.Sign < 0)
-                {
-                    days -= 1;
-                    rest += NsPerDay;
-                }
-
+                var (days, time) = SplitDays(self.Time.TotalNanoseconds + internalDuration.Time);
                 var dateDuration = internalDuration.Date with { Days = (double)days };
                 CheckDateDuration(dateDuration);
                 var date = AddDate(self.Date, dateDuration, reject);
-                return NewPlainDateTime(date, IsoTime.FromNanoseconds((long)rest), self.Calendar);
+                return NewPlainDateTime(date, time, self.Calendar);
             });
         }
 
@@ -400,12 +365,7 @@ internal sealed partial class Realm
         Method(p, "round", 1, (t, a) =>
         {
             var self = Self(t, "round");
-            var roundTo = A(a, 0) switch
-            {
-                Undefined => throw TypeError("round requires an options object or a unit"),
-                string s => StringOptions("smallestUnit", s),
-                var other => OptionsObject(other),
-            };
+            var roundTo = RoundToOptions(A(a, 0), "round", "smallestUnit");
             var increment = RoundingIncrementOption(roundTo);
             var mode = RoundingModeOption(roundTo, RoundingMode.HalfExpand);
             var smallest = UnitOption(roundTo, "smallestUnit", required: true);
@@ -444,7 +404,7 @@ internal sealed partial class Realm
 
             return DateString(date) + "T" + TimeString(time, precision.Precision) + CalendarAnnotation(self.Calendar, show);
         });
-        ToLocaleStringLike(this, p, t =>
+        ToLocaleStringAndJson(this, p, t =>
         {
             var self = Self(t, "toJSON");
             return DateString(self.Date) + "T" + TimeString(self.Time, null) + CalendarAnnotation(self.Calendar, "auto");
@@ -482,12 +442,7 @@ internal sealed partial class Realm
             var m = ToIntegerWithTruncation(A(a, 1));
             var calendar = ConstructorCalendar(A(a, 2));
             var day = A(a, 3) is Undefined ? 1 : ToIntegerWithTruncation(A(a, 3));
-            if (!IsValidDate(y, m, day))
-            {
-                throw RangeError("invalid ISO date");
-            }
-
-            return NewPlainYearMonth(new IsoDate((long)y, (int)m, (int)day), calendar, PrototypeFrom(nt, _plainYearMonthPrototype));
+            return NewPlainYearMonth(CheckedDate(y, m, day), calendar, PrototypeFrom(nt, _plainYearMonthPrototype));
         });
         Method(ctor, "from", 1, (_, a) => ToPlainYearMonth(A(a, 0), A(a, 1)));
         Method(ctor, "compare", 2, (_, a) =>
@@ -521,7 +476,7 @@ internal sealed partial class Realm
                 }
 
                 OverflowReject(OptionsObject(A(a, 1)));
-                if (DurationSign(duration) != 0 && DefaultLargestUnit(duration) > TemporalUnit.Month)
+                if (duration.Skip((int)TemporalUnit.Week).Any(v => v != 0))
                 {
                     throw RangeError("a PlainYearMonth can only add or subtract years and months");
                 }
@@ -592,26 +547,20 @@ internal sealed partial class Realm
             var self = Self(t, "toString");
             return YearMonthString(self, ShowCalendarOption(OptionsObject(A(a, 0))));
         });
-        ToLocaleStringLike(this, p, t => YearMonthString(Self(t, "toJSON"), "auto"));
+        ToLocaleStringAndJson(this, p, t => YearMonthString(Self(t, "toJSON"), "auto"));
     }
 
     private void SetUpPlainMonthDay(JsObject temporal)
     {
         var p = _plainMonthDayPrototype = new JsObject(ObjectPrototype);
-        TemporalConstructor(temporal, "PlainMonthDay", 2, p, (a, nt) =>
+        var ctor = TemporalConstructor(temporal, "PlainMonthDay", 2, p, (a, nt) =>
         {
             var m = ToIntegerWithTruncation(A(a, 0));
             var d = ToIntegerWithTruncation(A(a, 1));
             var calendar = ConstructorCalendar(A(a, 2));
             var year = A(a, 3) is Undefined ? 1972 : ToIntegerWithTruncation(A(a, 3));
-            if (!IsValidDate(year, m, d))
-            {
-                throw RangeError("invalid ISO date");
-            }
-
-            return NewPlainMonthDay(new IsoDate((long)year, (int)m, (int)d), calendar, PrototypeFrom(nt, _plainMonthDayPrototype));
+            return NewPlainMonthDay(CheckedDate(year, m, d), calendar, PrototypeFrom(nt, _plainMonthDayPrototype));
         });
-        var ctor = (JsObject)Get(temporal, "PlainMonthDay");
         Method(ctor, "from", 1, (_, a) => ToPlainMonthDay(A(a, 0), A(a, 1)));
 
         JsPlainMonthDay Self(object t, string name) => This<JsPlainMonthDay>(t, $"Temporal.PlainMonthDay.prototype.{name}");
@@ -649,6 +598,6 @@ internal sealed partial class Realm
             var self = Self(t, "toString");
             return MonthDayString(self, ShowCalendarOption(OptionsObject(A(a, 0))));
         });
-        ToLocaleStringLike(this, p, t => MonthDayString(Self(t, "toJSON"), "auto"));
+        ToLocaleStringAndJson(this, p, t => MonthDayString(Self(t, "toJSON"), "auto"));
     }
 }
