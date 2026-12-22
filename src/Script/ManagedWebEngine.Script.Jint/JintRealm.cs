@@ -73,7 +73,7 @@ internal sealed partial class JintRealm : IScriptRealm
         _engine = new Engine(engineOptions =>
         {
             engineOptions.EnableModules(new HostModuleLoader(this));
-            engineOptions.UseHostFactory(_ => new CompilationCheckingHost(options.Host));
+            engineOptions.UseHostFactory(_ => new CompilationCheckingHost(options.Host, ImportMetaUrl));
             if (options.Debugger is not null)
             {
                 engineOptions.DebugMode(true);
@@ -721,6 +721,9 @@ internal sealed partial class JintRealm : IScriptRealm
 
     /// <summary>The URL to show for a script position: an inline module script's key becomes its document's URL.</summary>
     private string DisplayUrl(string location) => _inlineUrls.TryGetValue(location, out var url) ? url : location;
+
+    /// <summary>The <c>import.meta.url</c> of a module: its base URL (the response URL after a redirect, the document's for an inline module).</summary>
+    private string ImportMetaUrl(string location) => _baseUrls.TryGetValue(location, out var baseUrl) ? baseUrl : DisplayUrl(location);
 
     /// <summary>
     /// The constructor name of a thrown value: its <c>name</c>, or for an error class without its own name property (as

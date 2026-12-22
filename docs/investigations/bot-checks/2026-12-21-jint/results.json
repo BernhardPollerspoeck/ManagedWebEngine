@@ -1,0 +1,255 @@
+{
+  "date": "2026-12-21",
+  "width": 1280,
+  "height": 800,
+  "siteTimeoutSeconds": 30,
+  "settleSeconds": 8,
+  "firefoxMask": true,
+  "durationSeconds": 69.1,
+  "chromium": {
+    "version": "156.0.8078.4",
+    "notAvailable": null
+  },
+  "sites": [
+    {
+      "name": "cloudflare-turnstile",
+      "url": "https://demo.turnstile.workers.dev/",
+      "notReachable": false,
+      "similarity": 0.942,
+      "managedWebEngine": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 3.457,
+        "httpStatus": 200,
+        "consoleErrors": [],
+        "scriptErrors": [],
+        "failedRequests": [],
+        "failedFonts": [],
+        "screenshot": "cloudflare-turnstile/engine.png",
+        "fullPageScreenshot": "cloudflare-turnstile/engine-full.png",
+        "evidence": {
+          "finalUrl": "https://demo.turnstile.workers.dev/",
+          "title": "Turnstile \u2010 Dummy Login Demo",
+          "text": "Turnstile \u2010 Dummy Login Demo User name Password (dummy) Sign in See code Go to the explicit render demo",
+          "iframes": 0,
+          "documents": 1,
+          "scriptMs": 2010.4,
+          "taskMs": 4724.2,
+          "longTasks": 6,
+          "longTaskMs": 4577.5,
+          "longestTasks": [
+            "2340.7 ms Other https://demo.turnstile.workers.dev/",
+            "1874.8 ms Script https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/rch/ajoh9/1x00000000000000000000AA/light/fbE/new/normal?lang=auto",
+            "146.6 ms Script https://challenges.cloudflare.com/turnstile/v0/g/17ee31ac63b7/api.js",
+            "81.5 ms Script https://challenges.cloudflare.com/turnstile/v0/g/17ee31ac63b7/api.js",
+            "70.4 ms StyleLayout"
+          ]
+        },
+        "errorCount": 0,
+        "networkRequests": null,
+        "cacheHits": null
+      },
+      "managedWebEngineFirefoxMask": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 3.487,
+        "httpStatus": 200,
+        "consoleErrors": [],
+        "scriptErrors": [],
+        "failedRequests": [],
+        "failedFonts": [],
+        "screenshot": "cloudflare-turnstile/engine-firefox.png",
+        "fullPageScreenshot": "cloudflare-turnstile/engine-firefox-full.png",
+        "evidence": {
+          "finalUrl": "https://demo.turnstile.workers.dev/",
+          "title": "Turnstile \u2010 Dummy Login Demo",
+          "text": "Turnstile \u2010 Dummy Login Demo User name Password (dummy) Sign in See code Go to the explicit render demo",
+          "iframes": 0,
+          "documents": 1,
+          "scriptMs": 1743,
+          "taskMs": 4410.3,
+          "longTasks": 6,
+          "longTaskMs": 4267.4,
+          "longestTasks": [
+            "2305.5 ms Other https://demo.turnstile.workers.dev/",
+            "1623.3 ms Script https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/rch/fobr8/1x00000000000000000000AA/light/fbE/new/normal?lang=auto",
+            "139.2 ms Script https://challenges.cloudflare.com/turnstile/v0/g/17ee31ac63b7/api.js",
+            "82.2 ms Script https://challenges.cloudflare.com/turnstile/v0/g/17ee31ac63b7/api.js",
+            "60.0 ms Other"
+          ]
+        },
+        "errorCount": 0,
+        "networkRequests": null,
+        "cacheHits": null
+      },
+      "chromium": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 0.3894823,
+        "httpStatus": 200,
+        "consoleErrors": [],
+        "scriptErrors": [],
+        "failedRequests": [],
+        "failedFonts": [],
+        "screenshot": "cloudflare-turnstile/chromium.png",
+        "fullPageScreenshot": "cloudflare-turnstile/chromium-full.png",
+        "evidence": {
+          "finalUrl": "https://demo.turnstile.workers.dev/",
+          "title": "Turnstile \u2010 Dummy Login Demo",
+          "text": "Turnstile \u2010 Dummy Login Demo User name Password (dummy) Sign in See code Go to the explicit render demo",
+          "iframes": 0,
+          "documents": 1,
+          "scriptMs": 18.578999999999997,
+          "taskMs": 88.169,
+          "longTasks": 0,
+          "longTaskMs": 0,
+          "longestTasks": []
+        },
+        "errorCount": 0,
+        "networkRequests": null,
+        "cacheHits": null
+      }
+    },
+    {
+      "name": "cloudflare-challenge",
+      "url": "https://www.scrapingcourse.com/cloudflare-challenge",
+      "notReachable": false,
+      "similarity": 0.98525,
+      "managedWebEngine": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 4.372,
+        "httpStatus": 403,
+        "consoleErrors": [
+          "The worker blob:https://www.scrapingcourse.com/45a193f3-60d3-4798-a987-b0ae33fc7721 failed: The script execution was canceled."
+        ],
+        "scriptErrors": [
+          "Uncaught TypeError: \n    at tr (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d79698cedf5315:1:484531)\n    at sob (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d79698cedf5315:3:104846)\n    at a5 (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d79698cedf5315:1:527933)\n    at M8 (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d79698cedf5315:1:502609)\n    at FB. (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d79698cedf5315:1:456508)\n    at wl (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d79698cedf5315:1:294096)\n    at i (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d79698cedf5315:3:104140)\n    at (anonymous) (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d79698cedf5315:1:205091)\n    at Fg (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d79698cedf5315:1:205803)\n    at (anonymous) (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d79698cedf5315:1:206662)\n    at Qn (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d79698cedf5315:1:312553)\n    at X (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d79698cedf5315:3:103892)\n    at Qt (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d79698cedf5315:1:313593)\n    at X (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d79698cedf5315:3:103854)\n    at k7 (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d79698cedf5315:1:362118)\n    at X (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d79698cedf5315:3:103854)\n    at apply (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d79698cedf5315:1:365441)\n    at sob (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d79698cedf5315:3:104534)\n    at aw (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d79698cedf5315:1:412777)\n    at ax (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d79698cedf5315:1:482207)\n    at apply (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d79698cedf5315:1:412742)\n    at sob (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d79698cedf5315:3:104534)\n    at (anonymous) (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d79698cedf5315:1:405056)\n    at l (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d79698cedf5315:3:103605)\n    at xib (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d79698cedf5315:2:16788)\n    at OZ (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d79698cedf5315:3:12149)\n    at https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d79698cedf5315:3:9893"
+        ],
+        "failedRequests": [
+          {
+            "url": "https://www.scrapingcourse.com/cloudflare-challenge",
+            "reason": "HTTP 403"
+          }
+        ],
+        "failedFonts": [],
+        "screenshot": "cloudflare-challenge/engine.png",
+        "fullPageScreenshot": "cloudflare-challenge/engine-full.png",
+        "evidence": {
+          "finalUrl": "https://www.scrapingcourse.com/cloudflare-challenge",
+          "title": "Just a moment...",
+          "text": "www.scrapingcourse.com Performing security verification This website uses a security service to protect against malicious bots. This page is displayed while the website verifies you are not a bot. \u003Cdiv class=\u0022h2\u0022\u003E\u003Cspan id=\u0022challenge-error-text\u0022\u003EEnable JavaScript and cookies to continue\u003C/span\u003E\u003C/div\u003E ",
+          "iframes": 0,
+          "documents": 1,
+          "scriptMs": 4248.5,
+          "taskMs": 7852.3,
+          "longTasks": 5,
+          "longTaskMs": 6730.9,
+          "longestTasks": [
+            "2460.6 ms Script https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d79698cedf5315",
+            "2100.9 ms Other https://www.scrapingcourse.com/cloudflare-challenge",
+            "1621.8 ms Script https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d79698cedf5315",
+            "400.3 ms StyleLayout",
+            "147.2 ms Script https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d79698cedf5315"
+          ]
+        },
+        "errorCount": 2,
+        "networkRequests": null,
+        "cacheHits": null
+      },
+      "managedWebEngineFirefoxMask": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 3.99,
+        "httpStatus": 403,
+        "consoleErrors": [
+          "The worker blob:https://www.scrapingcourse.com/aa9a769d-dd2b-49a1-80f1-f36903887fd6 failed: The script execution was canceled."
+        ],
+        "scriptErrors": [
+          "Uncaught TypeError: \n    at DJ (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d796e97d3133a5:1:537049)\n    at cQ (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d796e97d3133a5:1:517589)\n    at K (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d796e97d3133a5:1:20651)\n    at TM (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d796e97d3133a5:1:471096)\n    at Qj. (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d796e97d3133a5:1:461038)\n    at nw (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d796e97d3133a5:1:418275)\n    at (anonymous) (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d796e97d3133a5:1:207064)\n    at cn (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d796e97d3133a5:1:323511)\n    at Z (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d796e97d3133a5:1:20277)\n    at cu (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d796e97d3133a5:1:329111)\n    at Z (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d796e97d3133a5:1:20185)\n    at R3 (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d796e97d3133a5:1:302507)\n    at OO (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d796e97d3133a5:1:347587)\n    at cB (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d796e97d3133a5:1:331943)\n    at ck (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d796e97d3133a5:1:535820)\n    at sw (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d796e97d3133a5:1:331906)\n    at bkb (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d796e97d3133a5:1:387649)\n    at ekb (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d796e97d3133a5:2:120486)\n    at vC (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d796e97d3133a5:2:146060)\n    at https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d796e97d3133a5:2:137106"
+        ],
+        "failedRequests": [
+          {
+            "url": "https://www.scrapingcourse.com/cloudflare-challenge",
+            "reason": "HTTP 403"
+          }
+        ],
+        "failedFonts": [],
+        "screenshot": "cloudflare-challenge/engine-firefox.png",
+        "fullPageScreenshot": "cloudflare-challenge/engine-firefox-full.png",
+        "evidence": {
+          "finalUrl": "https://www.scrapingcourse.com/cloudflare-challenge",
+          "title": "Just a moment...",
+          "text": "www.scrapingcourse.com Performing security verification This website uses a security service to protect against malicious bots. This page is displayed while the website verifies you are not a bot. \u003Cdiv class=\u0022h2\u0022\u003E\u003Cspan id=\u0022challenge-error-text\u0022\u003EEnable JavaScript and cookies to continue\u003C/span\u003E\u003C/div\u003E ",
+          "iframes": 0,
+          "documents": 1,
+          "scriptMs": 3789.2,
+          "taskMs": 7156.6,
+          "longTasks": 5,
+          "longTaskMs": 6056.4,
+          "longestTasks": [
+            "2207.8 ms Script https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d796e97d3133a5",
+            "1939.2 ms Other https://www.scrapingcourse.com/cloudflare-challenge",
+            "1436.7 ms Script https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d796e97d3133a5",
+            "355.6 ms StyleLayout",
+            "117.2 ms Script https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6d796e97d3133a5"
+          ]
+        },
+        "errorCount": 2,
+        "networkRequests": null,
+        "cacheHits": null
+      },
+      "chromium": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 0.678086,
+        "httpStatus": 403,
+        "consoleErrors": [
+          "Failed to load resource: the server responded with a status of 403 ()",
+          "%c%d font-size:0;color:transparent NaN",
+          "%c%d font-size:0;color:transparent NaN",
+          "%c%o font-size:0;color:transparent {}",
+          "%c%o font-size:0;color:transparent {}"
+        ],
+        "scriptErrors": [],
+        "failedRequests": [
+          {
+            "url": "https://www.scrapingcourse.com/cloudflare-challenge",
+            "reason": "HTTP 403"
+          },
+          {
+            "url": "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/pat/a6d79738fddc1eca/1797863490140/7e9c796e2317d79577d405b015476c155e5759a648f89c2c91755f8f8723b6a1/CkG9NKUVz2UkGooSOC_eeVIX6CMvdI4LpVsmnJigFI_GFIJLOws7OKkP9_vpDMt7L77HRfZB5ouuXmPgurikx6Tja0lHLh52KsEV3PrRyBxc4eSuXfRvrLoyDLGMmuJMpTnWsl6t0nRrqclabHGCTbkl6Ajni7_pOmQ_mUYYsyobf03K56qMehduCbBp92Q5lQzyO7ZbnougEWAXJIcfL_Ykc5vP_YT0_1aHIl0hZ6HC1ohUzhQB90J1o3SXASadvogew5-N0WT-L0AmgTPBgdqieR0uYe4jojdILvFpOfNrBUngOwKlgtnqZ2nADUzWYdyeY39qz4ZKtz3ZpigG5MrtAAfUbHPBinme8kWNhz3tH8R4JN0O6SWfiUiB8Ush__1B9R_mET2LMJ4TDw4oNcvftd78U2R28dihE7MSP6lf9QCVMr1wBQAfd8waT8hn1_J6Zf-0bUUwG-oPzmb-UgkplXs6xY1Ogs8aEzlvfW0rWqk_c81xEKIqfUm23eLdHoyg93tH_gnV6B4ujnf83Zx_-2N4JsN7JI8yC_DwY1Zt4zL5gTJp7MMUrHuP_7fQ7tr1CT0CAdaazM8qTDGDELhzDhP2AufjkxB5kVy0iJDBNdaMSAhl1kdsWqtPfJEqvgn-42TNkFSczcUDPJcd2rQ",
+            "reason": "HTTP 401"
+          },
+          {
+            "url": "https://brunhild.challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/i/a6d79738fddc1eca/ClI64fAhYoc2SnZrel3_PKlKLmJ_DPdFJadF2zoPZqgb-7X-eQQorpQxVC4sYsrqdnigf09p4GlD4_ZS2PX3RdEI_WhMzezLw_G0JhB6Sg_Pzeb96ZXhprB9WE95vlOhrg",
+            "reason": "net::ERR_NAME_NOT_RESOLVED"
+          }
+        ],
+        "failedFonts": [],
+        "screenshot": "cloudflare-challenge/chromium.png",
+        "fullPageScreenshot": "cloudflare-challenge/chromium-full.png",
+        "evidence": {
+          "finalUrl": "https://www.scrapingcourse.com/cloudflare-challenge",
+          "title": "Just a moment...",
+          "text": "www.scrapingcourse.com Performing security verification This website uses a security service to protect against malicious bots. This page is displayed while the website verifies you are not a bot. Ray ID: a6d797342f57f564 Performance and Security by Cloudflare Privacy",
+          "iframes": 0,
+          "documents": 3,
+          "scriptMs": 735.235,
+          "taskMs": 811.404,
+          "longTasks": 4,
+          "longTaskMs": 588,
+          "longestTasks": [
+            "195.0 ms",
+            "145.0 ms",
+            "138.0 ms",
+            "110.0 ms"
+          ]
+        },
+        "errorCount": 5,
+        "networkRequests": null,
+        "cacheHits": null
+      }
+    }
+  ]
+}
