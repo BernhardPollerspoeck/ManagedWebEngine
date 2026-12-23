@@ -102,21 +102,55 @@ because each of them restyles and lays out the whole document of about 4,600 ele
 
 ## After the layout cache (#1479)
 
-One run each of `tests/run-benchmarks.sh <folder> --filter '*DomChange*'` on 2026-12-23 in the agent container, nothing else
-running: `main` at `237b28826` (with the incremental box tree of #1478) and the ticket branch of #1479 on top of it.
+Measured on 2026-12-23 in the agent container: `main` at `237b28826` (with the incremental box tree of #1478) against the
+ticket branch of #1479 on top of it. One run each, not three: read the numbers as a direction, not as a median.
+
+### Micro-benchmarks
+
+`tests/run-benchmarks.sh <folder> --filter '*DomChange*'`, nothing else running.
 
 | Change | main: mean | main: allocated | #1479: mean | #1479: allocated |
 |---|---:|---:|---:|---:|
-| Typing | 178.5 ms | 227 MB | 2.8 ms | 0.16 MB |
-| ListInsert | 188.5 ms | 287 MB | 134.0 ms | 166 MB |
-| ClassToggle | 220.5 ms | 254 MB | 152.3 ms | 29 MB |
+| Typing | 178.5 ms | 227 MB | 3.3 ms | 0.18 MB |
+| ListInsert | 188.5 ms | 287 MB | 141.3 ms | 166 MB |
+| ClassToggle | 220.5 ms | 254 MB | 151.1 ms | 29 MB |
 
-Two parts of #1479 make these: the layout cache (a box the box tree builder kept, laid out again under the same constraints,
-gets its last result) and the box tree keeping subtrees that use counters or quotes where they begin with the same counter
-state (before, every list item was a volatile use, so the list and its 2000 items were built and laid out again on every
-change). Typing now lays out only the text field and its ancestors; a class change builds and lays out the one item and the
-list, whose other items come from the cache; an insert in the middle of the list builds the items after it again (their
-markers count one more).
+Three parts of #1479 make these: the layout cache (a box the box tree builder kept, laid out again under the same constraints,
+gets its last result); the box tree keeping subtrees that use counters or quotes where they begin with the same counter state
+(before, every list item was a volatile use, so the list and its 2000 items were built and laid out again on every change);
+and layout roots (a box built again around a changed child takes its predecessor's fragments where the child, a clipping box,
+keeps its size). Typing lays out only the text field and its line, a factor of about 50. ClassToggle and ListInsert gain a
+third and allocate far less (ClassToggle a ninth); what is left is mostly not layout: the style update of the changed element
+and its siblings, and for ListInsert the 1000 items after the insert, which are built and laid out again because their
+markers count one more (the list is not a layout root: its height follows its items).
+
+### Real sites (`tests/real-sites.txt`)
+
+`dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- tests/real-sites.txt <folder> --layout-metrics`, main
+then the branch. The run of main overlapped with builds on the same 2 cores, the branch's only partly: its times are a bit
+too high, the branch's a bit too low. Before → after:
+
+| Site | Layouts | Layout ms | Style ms | StyleLayout tasks | their ms | longest ms |
+|---|---:|---:|---:|---:|---:|---:|
+| wikipedia | 5 → 5 | 15352 → 4900 | 7591 → 7944 | 5 → 5 | 28607 → 18430 | 16291 → 12015 |
+| github | - → 7 | - → 1631 | - → 7709 | - → 5 | - → 12068 | - → 8353 |
+| microsoft-learn | 4 → 4 | 4724 → 560 | 1704 → 1150 | 4 → 1 | 9558 → 191 | 5449 → 191 |
+| heise | 5 → 10 | 8183 → 2963 | 9544 → 6109 | 4 → 9 | 20954 → 11390 | 14043 → 6766 |
+| orf | 14 → 14 | 3096 → 1009 | 5647 → 4907 | 6 → 5 | 6796 → 4313 | 1674 → 1212 |
+| wordpress-news | 17 → 22 | 12227 → 1046 | 5875 → 3961 | 6 → 5 | 12069 → 6025 | 7516 → 4416 |
+| hacker-news | 2 → 2 | 533 → 402 | 334 → 236 | 1 → 0 | 180 → 0 | 180 → 0 |
+| reddit | 2 → 2 | 279 → 207 | 144 → 144 | 1 → 1 | 760 → 697 | 760 → 697 |
+| timelane | 3 → 3 | 6736 → 919 | 1565 → 902 | 2 → 1 | 13388 → 841 | 12022 → 841 |
+| proxypass | 8 → 8 | 1836 → 635 | 1267 → 1164 | 2 → 2 | 883 → 485 | 468 → 297 |
+| nodus | 35 → 79 | 5437 → 904 | 1000 → 541 | 15 → 4 | 5102 → 373 | 643 → 111 |
+| qsp | 3 → 3 | 995 → 710 | 907 → 607 | 1 → 0 | 519 → 0 | 519 → 0 |
+| vandle | 4 → 4 | 4698 → 1332 | 1102 → 509 | 3 → 1 | 3384 → 824 | 1710 → 824 |
+| anvil | 4 → 6 | 2430 → 494 | 518 → 329 | 0 → 0 | 0 → 0 | 0 → 0 |
+
+The long style and layout tasks shrink on most sites: wikipedia's layout time from 15.4 to 4.9 s (longest task 16.3 → 12.0 s,
+now mostly style), microsoft-learn's longest task from 5.4 to 0.2 s, timelane's from 12.0 to 0.8 s, heise's from 14.0 to
+6.8 s. github loaded with the branch (it timed out on main); heise and nodus lay out more often in the same settle time,
+since each layout is cheaper. Style time is not part of this ticket and stays as it was.
 
 ## Measure again
 
