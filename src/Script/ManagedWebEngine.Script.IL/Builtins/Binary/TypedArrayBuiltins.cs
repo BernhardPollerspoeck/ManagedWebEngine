@@ -697,6 +697,8 @@ internal sealed partial class Realm
             prototype.DefineOwn("BYTES_PER_ELEMENT", new PropertySlot((double)size, PropertyFlags.None));
             _typedArrays[kind] = (ctor, prototype);
         }
+
+        SetUpUint8ArrayBase64();
     }
 
     /// <summary>The typed array constructors' [[Construct]] (ECMAScript 2025, 23.2.5.1).</summary>

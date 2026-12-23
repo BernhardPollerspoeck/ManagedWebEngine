@@ -35,6 +35,13 @@ public sealed partial class BoxTreeBuilder
     // increment of a list item, §4.6) and counter-set, in this order (§4.5). Scope is the parent of the element.
     private void EnterCounters(Element? element, ComputedStyle style, Node scope)
     {
+        if (style.CounterReset.Count > 0 || style.CounterIncrement.Count > 0 || style.CounterSet.Count > 0
+            || (element is not null && style.Display.ListItem))
+        {
+            // Counters follow document order: the element's values depend on the elements before it.
+            _volatileUses++;
+        }
+
         foreach (var reset in style.CounterReset)
         {
             var value = reset.Value ?? (element is not null ? ReversedStart(element, reset.Name) : 0);
@@ -148,6 +155,12 @@ public sealed partial class BoxTreeBuilder
         var text = new StringBuilder();
         foreach (var item in items)
         {
+            if (item is not ContentString)
+            {
+                // Counters and quotes depend on the elements before this one in document order.
+                _volatileUses++;
+            }
+
             switch (item)
             {
                 case ContentString content:
@@ -229,6 +242,8 @@ public sealed partial class BoxTreeBuilder
     // list-style-type text of the list-item counter. Outside markers are a ListMarkerBox, inside markers inline content.
     private void AddListMarker(Element element, ComputedStyle style, List<Box> children)
     {
+        // The marker shows the list-item counter (or a list-style-image that may load later).
+        _volatileUses++;
         if (style.ListStyleType is ListStyleType.DisclosureOpen or ListStyleType.DisclosureClosed)
         {
             // The summary of a details element (#1235): its triangle, not a counter.

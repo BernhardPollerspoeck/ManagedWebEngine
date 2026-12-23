@@ -1,0 +1,791 @@
+{
+  "date": "2026-12-22",
+  "width": 1280,
+  "height": 800,
+  "siteTimeoutSeconds": 30,
+  "settleSeconds": 8,
+  "firefoxMask": true,
+  "durationSeconds": 289.6,
+  "chromium": {
+    "version": "156.0.8078.4",
+    "notAvailable": null
+  },
+  "sites": [
+    {
+      "name": "cloudflare-turnstile",
+      "url": "https://demo.turnstile.workers.dev/",
+      "notReachable": false,
+      "similarity": 0.942,
+      "managedWebEngine": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 3.356,
+        "httpStatus": 200,
+        "consoleErrors": [],
+        "scriptErrors": [],
+        "failedRequests": [],
+        "failedFonts": [],
+        "screenshot": "cloudflare-turnstile/engine.png",
+        "fullPageScreenshot": "cloudflare-turnstile/engine-full.png",
+        "evidence": {
+          "finalUrl": "https://demo.turnstile.workers.dev/",
+          "title": "Turnstile \u2010 Dummy Login Demo",
+          "text": "Turnstile \u2010 Dummy Login Demo User name Password (dummy) Sign in See code Go to the explicit render demo",
+          "iframes": 0,
+          "documents": 1,
+          "scriptMs": 1776.6,
+          "taskMs": 4092.7,
+          "longTasks": 5,
+          "longTaskMs": 3922.4,
+          "longestTasks": [
+            "2007.6 ms Other https://demo.turnstile.workers.dev/",
+            "1569.6 ms Script https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/rch/td4pl/1x00000000000000000000AA/light/fbE/new/normal?lang=auto",
+            "195.5 ms Script https://challenges.cloudflare.com/turnstile/v0/g/17ee31ac63b7/api.js",
+            "84.2 ms Script https://challenges.cloudflare.com/turnstile/v0/g/17ee31ac63b7/api.js",
+            "65.4 ms StyleLayout"
+          ]
+        },
+        "errorCount": 0,
+        "networkRequests": null,
+        "cacheHits": null
+      },
+      "managedWebEngineFirefoxMask": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 3.064,
+        "httpStatus": 200,
+        "consoleErrors": [],
+        "scriptErrors": [],
+        "failedRequests": [],
+        "failedFonts": [],
+        "screenshot": "cloudflare-turnstile/engine-firefox.png",
+        "fullPageScreenshot": "cloudflare-turnstile/engine-firefox-full.png",
+        "evidence": {
+          "finalUrl": "https://demo.turnstile.workers.dev/",
+          "title": "Turnstile \u2010 Dummy Login Demo",
+          "text": "Turnstile \u2010 Dummy Login Demo User name Password (dummy) Sign in See code Go to the explicit render demo",
+          "iframes": 0,
+          "documents": 1,
+          "scriptMs": 1721.5,
+          "taskMs": 4143.9,
+          "longTasks": 5,
+          "longTaskMs": 3981.4,
+          "longestTasks": [
+            "2092.0 ms Other https://demo.turnstile.workers.dev/",
+            "1621.0 ms Script https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/rch/u4tun/1x00000000000000000000AA/light/fbE/new/normal?lang=auto",
+            "121.2 ms Script https://challenges.cloudflare.com/turnstile/v0/g/17ee31ac63b7/api.js",
+            "92.2 ms Script https://challenges.cloudflare.com/turnstile/v0/g/17ee31ac63b7/api.js",
+            "55.0 ms StyleLayout"
+          ]
+        },
+        "errorCount": 0,
+        "networkRequests": null,
+        "cacheHits": null
+      },
+      "chromium": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 0.3228984,
+        "httpStatus": 200,
+        "consoleErrors": [],
+        "scriptErrors": [],
+        "failedRequests": [],
+        "failedFonts": [],
+        "screenshot": "cloudflare-turnstile/chromium.png",
+        "fullPageScreenshot": "cloudflare-turnstile/chromium-full.png",
+        "evidence": {
+          "finalUrl": "https://demo.turnstile.workers.dev/",
+          "title": "Turnstile \u2010 Dummy Login Demo",
+          "text": "Turnstile \u2010 Dummy Login Demo User name Password (dummy) Sign in See code Go to the explicit render demo",
+          "iframes": 0,
+          "documents": 1,
+          "scriptMs": 31.575,
+          "taskMs": 99.94200000000001,
+          "longTasks": 0,
+          "longTaskMs": 0,
+          "longestTasks": []
+        },
+        "errorCount": 0,
+        "networkRequests": null,
+        "cacheHits": null
+      }
+    },
+    {
+      "name": "cloudflare-challenge",
+      "url": "https://www.scrapingcourse.com/cloudflare-challenge",
+      "notReachable": false,
+      "similarity": 0.98525,
+      "managedWebEngine": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 3.772,
+        "httpStatus": 403,
+        "consoleErrors": [
+          "The worker blob:https://www.scrapingcourse.com/6036a3f5-3b93-4f5b-8d11-60fb54aab873 failed: The script execution was canceled."
+        ],
+        "scriptErrors": [
+          "Uncaught TypeError: \n    at Bnb (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6af2b9401fcc:1:525986)\n    at GR (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6af2b9401fcc:1:550850)\n    at W (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6af2b9401fcc:1:20240)\n    at Ad (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6af2b9401fcc:1:527637)\n    at r (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6af2b9401fcc:1:19787)\n    at Fo. (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6af2b9401fcc:1:464049)\n    at YK (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6af2b9401fcc:1:240251)\n    at u9 (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6af2b9401fcc:1:345086)\n    at TI (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6af2b9401fcc:1:345671)\n    at m (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6af2b9401fcc:1:19213)\n    at Ekb (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6af2b9401fcc:1:323786)\n    at G2 (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6af2b9401fcc:1:265738)\n    at vl (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6af2b9401fcc:1:152181)\n    at Ekb (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6af2b9401fcc:1:321294)\n    at HK (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6af2b9401fcc:1:418552)\n    at N6 (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6af2b9401fcc:1:403856)\n    at N1 (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6af2b9401fcc:1:480001)\n    at zl (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6af2b9401fcc:1:403793)\n    at WM (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6af2b9401fcc:1:321075)\n    at WH (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6af2b9401fcc:1:46926)\n    at XV (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6af2b9401fcc:3:173482)\n    at qu (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6af2b9401fcc:1:39272)\n    at cl (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6af2b9401fcc:3:155854)\n    at https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6af2b9401fcc:3:144513"
+        ],
+        "failedRequests": [
+          {
+            "url": "https://www.scrapingcourse.com/cloudflare-challenge",
+            "reason": "HTTP 403"
+          }
+        ],
+        "failedFonts": [],
+        "screenshot": "cloudflare-challenge/engine.png",
+        "fullPageScreenshot": "cloudflare-challenge/engine-full.png",
+        "evidence": {
+          "finalUrl": "https://www.scrapingcourse.com/cloudflare-challenge",
+          "title": "Just a moment...",
+          "text": "www.scrapingcourse.com Performing security verification This website uses a security service to protect against malicious bots. This page is displayed while the website verifies you are not a bot. \u003Cdiv class=\u0022h2\u0022\u003E\u003Cspan id=\u0022challenge-error-text\u0022\u003EEnable JavaScript and cookies to continue\u003C/span\u003E\u003C/div\u003E ",
+          "iframes": 0,
+          "documents": 1,
+          "scriptMs": 3268.9,
+          "taskMs": 6464.8,
+          "longTasks": 5,
+          "longTaskMs": 5341.7,
+          "longestTasks": [
+            "1821.1 ms Other https://www.scrapingcourse.com/cloudflare-challenge",
+            "1811.4 ms Script https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6af2b9401fcc",
+            "1357.6 ms Script https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6af2b9401fcc",
+            "275.4 ms StyleLayout",
+            "76.2 ms Script https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6af2b9401fcc"
+          ]
+        },
+        "errorCount": 2,
+        "networkRequests": null,
+        "cacheHits": null
+      },
+      "managedWebEngineFirefoxMask": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 4.185,
+        "httpStatus": 403,
+        "consoleErrors": [
+          "The worker blob:https://www.scrapingcourse.com/49510a7e-9db6-47a1-af66-2b1a4d049300 failed: The script execution was canceled."
+        ],
+        "scriptErrors": [
+          "Uncaught TypeError: \n    at PC (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6b414ed48131:1:586588)\n    at mBb (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6b414ed48131:3:178534)\n    at QX (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6b414ed48131:1:527964)\n    at z (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6b414ed48131:3:178989)\n    at wS (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6b414ed48131:1:527013)\n    at B (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6b414ed48131:3:177785)\n    at WS. (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6b414ed48131:1:492846)\n    at T7 (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6b414ed48131:1:303893)\n    at l$ (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6b414ed48131:1:200807)\n    at qlb (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6b414ed48131:1:244547)\n    at QY (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6b414ed48131:1:388883)\n    at s (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6b414ed48131:3:177987)\n    at qlb (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6b414ed48131:1:250150)\n    at xB (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6b414ed48131:1:436964)\n    at QE (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6b414ed48131:1:349989)\n    at Em (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6b414ed48131:1:476910)\n    at Qx (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6b414ed48131:1:580397)\n    at w4 (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6b414ed48131:1:349954)\n    at zC (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6b414ed48131:1:227771)\n    at Y7 (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6b414ed48131:1:27012)\n    at Fwb (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6b414ed48131:3:116088)\n    at Xs (https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6b414ed48131:3:75325)\n    at https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6b414ed48131:3:66577"
+        ],
+        "failedRequests": [
+          {
+            "url": "https://www.scrapingcourse.com/cloudflare-challenge",
+            "reason": "HTTP 403"
+          }
+        ],
+        "failedFonts": [],
+        "screenshot": "cloudflare-challenge/engine-firefox.png",
+        "fullPageScreenshot": "cloudflare-challenge/engine-firefox-full.png",
+        "evidence": {
+          "finalUrl": "https://www.scrapingcourse.com/cloudflare-challenge",
+          "title": "Just a moment...",
+          "text": "www.scrapingcourse.com Performing security verification This website uses a security service to protect against malicious bots. This page is displayed while the website verifies you are not a bot. \u003Cdiv class=\u0022h2\u0022\u003E\u003Cspan id=\u0022challenge-error-text\u0022\u003EEnable JavaScript and cookies to continue\u003C/span\u003E\u003C/div\u003E ",
+          "iframes": 0,
+          "documents": 1,
+          "scriptMs": 3882.5,
+          "taskMs": 7547.7,
+          "longTasks": 6,
+          "longTaskMs": 6264.2,
+          "longestTasks": [
+            "2214.6 ms Script https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6b414ed48131",
+            "2007.2 ms Other https://www.scrapingcourse.com/cloudflare-challenge",
+            "1510.9 ms Script https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6b414ed48131",
+            "362.8 ms StyleLayout",
+            "118.2 ms Script https://www.scrapingcourse.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a6dd6b414ed48131"
+          ]
+        },
+        "errorCount": 2,
+        "networkRequests": null,
+        "cacheHits": null
+      },
+      "chromium": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 0.6444288,
+        "httpStatus": 403,
+        "consoleErrors": [
+          "Failed to load resource: the server responded with a status of 403 ()",
+          "%c%d font-size:0;color:transparent NaN",
+          "%c%d font-size:0;color:transparent NaN",
+          "%c%o font-size:0;color:transparent {}",
+          "%c%o font-size:0;color:transparent {}"
+        ],
+        "scriptErrors": [],
+        "failedRequests": [
+          {
+            "url": "https://www.scrapingcourse.com/cloudflare-challenge",
+            "reason": "HTTP 403"
+          },
+          {
+            "url": "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/pat/a6dd6b915a8b359e/1797924616392/c6d9f64ecf3b734c500812e810db1254b85bd494c27a0e22302ecc7d36dd4cbd/CqQ8fJFs3UWSUk57o_Ejewi4ow5b4Cj5RuuwwW0RIz0eyl5hjIBgugcalfkOj6RX6A1VoXrrBnUEtSy2Q4V65XlhZlWIRTxb5dTadQ6hIRlfKOkXaxda66F6zKG6HMJL87RRRJ-GlJw1TVL2kLfBevYdmx60w8ZEVrQ9_zm0DpIwKTARaGATN_1ZufLl7GhmH2y4H0Qsk1bLOaLo9NlMdRFrtAVZdWvXbjkZpLJEBdM8pe9DLPrpsWahmahqooCt9h5fdzIxutvigFqmswdyQ7mlOrXATuoiPLbvZee-g9uvysEMYwbF2Hd9XOQgO31nNG39J6buooluMOYL3L57u48F_9NCjlsE8ols8QpxOjBf_1FefMOX1wNuF7BOrt5IaV0ja_6rfI0CbMOrqGhrtwWs0UMgXd4lY8BG7Vm0sLRLdTcemEtoXE93wVIoYke7QPN8o_VF33VhPTsxCWFfevzt3ujm6Fh6Lb3B5yxy_QqEWG1zM_9F6P80jZ-zyX-KbXTvpTRerub_k_qcuxKKntxNhJ1WF3DmZSxPAPGIRTl92YIpzr828qrlEEEzsOQ9nvqb3UJhPZarV49hYJMp8XUxao3iqFokI6PPY4je_iBw5fafASGdSv9O1Hq1RESFHlD40sf2UzPmP3VPU7Q7ItQ",
+            "reason": "HTTP 401"
+          },
+          {
+            "url": "https://brunhild.challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/i/a6dd6b915a8b359e/CvRbC9QyU6ZZTqXgAJM4OlBbfwkBGOnIIZOW7HdM1qGKdm5tgmmIoJZepOq20fTUUEYZ5RAnbzLOV7r53cb_VaICv2OJ2QcSXgWGaMdM0fEHOj3c2JR1xUfaAYZ2oKmCkA",
+            "reason": "net::ERR_NAME_NOT_RESOLVED"
+          }
+        ],
+        "failedFonts": [],
+        "screenshot": "cloudflare-challenge/chromium.png",
+        "fullPageScreenshot": "cloudflare-challenge/chromium-full.png",
+        "evidence": {
+          "finalUrl": "https://www.scrapingcourse.com/cloudflare-challenge",
+          "title": "Just a moment...",
+          "text": "www.scrapingcourse.com Performing security verification This website uses a security service to protect against malicious bots. This page is displayed while the website verifies you are not a bot. Ray ID: a6dd6b8cceb7e52f Performance and Security by Cloudflare Privacy",
+          "iframes": 0,
+          "documents": 3,
+          "scriptMs": 710.69,
+          "taskMs": 794.219,
+          "longTasks": 4,
+          "longTaskMs": 545,
+          "longestTasks": [
+            "168.0 ms",
+            "150.0 ms",
+            "122.0 ms",
+            "105.0 ms"
+          ]
+        },
+        "errorCount": 5,
+        "networkRequests": null,
+        "cacheHits": null
+      }
+    },
+    {
+      "name": "recaptcha-v2",
+      "url": "https://www.google.com/recaptcha/api2/demo",
+      "notReachable": false,
+      "similarity": 0.994,
+      "managedWebEngine": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 4.155,
+        "httpStatus": 200,
+        "consoleErrors": [],
+        "scriptErrors": [],
+        "failedRequests": [],
+        "failedFonts": [],
+        "screenshot": "recaptcha-v2/engine.png",
+        "fullPageScreenshot": "recaptcha-v2/engine-full.png",
+        "evidence": {
+          "finalUrl": "https://www.google.com/recaptcha/api2/demo",
+          "title": "ReCAPTCHA demo",
+          "text": "Sample Form with ReCAPTCHA First Name Last Name Email Pick your favorite color: Red Green \u003Cdiv style=\u0022width: 302px; height: 462px;\u0022\u003E\u003Ciframe src=\u0022/recaptcha/api/fallback?k=6Le-wvkSAAAAAPBMRTvw0Q4Muexq9bi0DJwx_mJ-\u0022 frameborder=\u00220\u0022 scrolling=\u0022no\u0022\u003E\u003C/iframe\u003E\u003Cdiv\u003E\u003Ctextarea id=\u0022g-recaptcha-response\u0022 name=\u0022",
+          "iframes": 0,
+          "documents": 1,
+          "scriptMs": 1295.9,
+          "taskMs": 3367.2,
+          "longTasks": 4,
+          "longTaskMs": 3248.4,
+          "longestTasks": [
+            "1847.7 ms Other https://www.google.com/recaptcha/api2/demo",
+            "1260.0 ms Script https://www.gstatic.com/recaptcha/releases/HzvUlBBhftrPtgXS-eyBM8Au/recaptcha__en.js",
+            "85.6 ms StyleLayout",
+            "55.1 ms Other"
+          ]
+        },
+        "errorCount": 0,
+        "networkRequests": null,
+        "cacheHits": null
+      },
+      "managedWebEngineFirefoxMask": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 3.905,
+        "httpStatus": 200,
+        "consoleErrors": [],
+        "scriptErrors": [],
+        "failedRequests": [],
+        "failedFonts": [],
+        "screenshot": "recaptcha-v2/engine-firefox.png",
+        "fullPageScreenshot": "recaptcha-v2/engine-firefox-full.png",
+        "evidence": {
+          "finalUrl": "https://www.google.com/recaptcha/api2/demo",
+          "title": "ReCAPTCHA demo",
+          "text": "Sample Form with ReCAPTCHA First Name Last Name Email Pick your favorite color: Red Green \u003Cdiv style=\u0022width: 302px; height: 462px;\u0022\u003E\u003Ciframe src=\u0022/recaptcha/api/fallback?k=6Le-wvkSAAAAAPBMRTvw0Q4Muexq9bi0DJwx_mJ-\u0022 frameborder=\u00220\u0022 scrolling=\u0022no\u0022\u003E\u003C/iframe\u003E\u003Cdiv\u003E\u003Ctextarea id=\u0022g-recaptcha-response\u0022 name=\u0022",
+          "iframes": 0,
+          "documents": 1,
+          "scriptMs": 1233.1,
+          "taskMs": 3158.7,
+          "longTasks": 4,
+          "longTaskMs": 3068.3,
+          "longestTasks": [
+            "1707.8 ms Other https://www.google.com/recaptcha/api2/demo",
+            "1208.3 ms Script https://www.gstatic.com/recaptcha/releases/HzvUlBBhftrPtgXS-eyBM8Au/recaptcha__en.js",
+            "77.6 ms StyleLayout",
+            "74.5 ms Other"
+          ]
+        },
+        "errorCount": 0,
+        "networkRequests": null,
+        "cacheHits": null
+      },
+      "chromium": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 0.5814057,
+        "httpStatus": 200,
+        "consoleErrors": [
+          "requestStorageAccess: Permission denied.",
+          "requestStorageAccess: Permission denied."
+        ],
+        "scriptErrors": [],
+        "failedRequests": [],
+        "failedFonts": [],
+        "screenshot": "recaptcha-v2/chromium.png",
+        "fullPageScreenshot": "recaptcha-v2/chromium-full.png",
+        "evidence": {
+          "finalUrl": "https://www.google.com/recaptcha/api2/demo",
+          "title": "ReCAPTCHA demo",
+          "text": "Sample Form with ReCAPTCHA First Name Last Name Email Pick your favorite color: Red Green",
+          "iframes": 3,
+          "documents": 1,
+          "scriptMs": 574.874,
+          "taskMs": 880.776,
+          "longTasks": 3,
+          "longTaskMs": 373,
+          "longestTasks": [
+            "175.0 ms",
+            "110.0 ms",
+            "88.0 ms"
+          ]
+        },
+        "errorCount": 2,
+        "networkRequests": null,
+        "cacheHits": null
+      }
+    },
+    {
+      "name": "hcaptcha",
+      "url": "https://accounts.hcaptcha.com/demo",
+      "notReachable": false,
+      "similarity": 0.9985,
+      "managedWebEngine": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 3.846,
+        "httpStatus": 200,
+        "consoleErrors": [],
+        "scriptErrors": [],
+        "failedRequests": [
+          {
+            "url": "https://accounts.hcaptcha.com/favicon.ico",
+            "reason": "HTTP 404"
+          }
+        ],
+        "failedFonts": [],
+        "screenshot": "hcaptcha/engine.png",
+        "fullPageScreenshot": "hcaptcha/engine-full.png",
+        "evidence": {
+          "finalUrl": "https://accounts.hcaptcha.com/demo",
+          "title": "hCAPTCHA Demo",
+          "text": "?hl=XXX Use this to change hl JS API parameter. ?sitekey=XXX Use this to change sitekey. ?secret=XXX Use this to change siteverify secret. ?sitekey=XXX\u0026secret=XXX Use this to change both. Sample Form with hCAPTCHA Form Field (optional)",
+          "iframes": 2,
+          "documents": 1,
+          "scriptMs": 9553.6,
+          "taskMs": 12201.7,
+          "longTasks": 12,
+          "longTaskMs": 12006.8,
+          "longestTasks": [
+            "2593.2 ms Script https://js.hcaptcha.com/1/api.js?reportapi=https%3A%2F%2Faccounts.hcaptcha.com\u0026custom=False\u0026pstissuer=https://pst-issuer.hcaptcha.com",
+            "2132.0 ms Script https://js.hcaptcha.com/1/api.js?reportapi=https%3A%2F%2Faccounts.hcaptcha.com\u0026custom=False\u0026pstissuer=https://pst-issuer.hcaptcha.com",
+            "1828.6 ms Other https://accounts.hcaptcha.com/demo",
+            "1601.1 ms Script https://newassets.hcaptcha.com/c/f23b42c46850acbd7cc86715b3cf27bbb3849cde1046daaef164687128bec571/hsw.js",
+            "1502.0 ms Script https://js.hcaptcha.com/1/api.js?reportapi=https%3A%2F%2Faccounts.hcaptcha.com\u0026custom=False\u0026pstissuer=https://pst-issuer.hcaptcha.com"
+          ]
+        },
+        "errorCount": 0,
+        "networkRequests": null,
+        "cacheHits": null
+      },
+      "managedWebEngineFirefoxMask": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 3.852,
+        "httpStatus": 200,
+        "consoleErrors": [],
+        "scriptErrors": [],
+        "failedRequests": [
+          {
+            "url": "https://accounts.hcaptcha.com/favicon.ico",
+            "reason": "HTTP 404"
+          }
+        ],
+        "failedFonts": [],
+        "screenshot": "hcaptcha/engine-firefox.png",
+        "fullPageScreenshot": "hcaptcha/engine-firefox-full.png",
+        "evidence": {
+          "finalUrl": "https://accounts.hcaptcha.com/demo",
+          "title": "hCAPTCHA Demo",
+          "text": "?hl=XXX Use this to change hl JS API parameter. ?sitekey=XXX Use this to change sitekey. ?secret=XXX Use this to change siteverify secret. ?sitekey=XXX\u0026secret=XXX Use this to change both. Sample Form with hCAPTCHA Form Field (optional)",
+          "iframes": 2,
+          "documents": 1,
+          "scriptMs": 9255,
+          "taskMs": 11858.1,
+          "longTasks": 12,
+          "longTaskMs": 11667.1,
+          "longestTasks": [
+            "2492.8 ms Script https://js.hcaptcha.com/1/api.js?reportapi=https%3A%2F%2Faccounts.hcaptcha.com\u0026custom=False\u0026pstissuer=https://pst-issuer.hcaptcha.com",
+            "2272.2 ms Script https://js.hcaptcha.com/1/api.js?reportapi=https%3A%2F%2Faccounts.hcaptcha.com\u0026custom=False\u0026pstissuer=https://pst-issuer.hcaptcha.com",
+            "1865.0 ms Other https://accounts.hcaptcha.com/demo",
+            "1486.1 ms Script https://newassets.hcaptcha.com/c/f23b42c46850acbd7cc86715b3cf27bbb3849cde1046daaef164687128bec571/hsw.js",
+            "1328.4 ms Script https://js.hcaptcha.com/1/api.js?reportapi=https%3A%2F%2Faccounts.hcaptcha.com\u0026custom=False\u0026pstissuer=https://pst-issuer.hcaptcha.com"
+          ]
+        },
+        "errorCount": 0,
+        "networkRequests": null,
+        "cacheHits": null
+      },
+      "chromium": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 0.2691676,
+        "httpStatus": 200,
+        "consoleErrors": [],
+        "scriptErrors": [],
+        "failedRequests": [
+          {
+            "url": "https://9d1ff9e3578d.w.hcaptcha.com/logo.png",
+            "reason": "net::ERR_ABORTED"
+          }
+        ],
+        "failedFonts": [],
+        "screenshot": "hcaptcha/chromium.png",
+        "fullPageScreenshot": "hcaptcha/chromium-full.png",
+        "evidence": {
+          "finalUrl": "https://accounts.hcaptcha.com/demo",
+          "title": "hCAPTCHA Demo",
+          "text": "?hl=XXX Use this to change hl JS API parameter. ?sitekey=XXX Use this to change sitekey. ?secret=XXX Use this to change siteverify secret. ?sitekey=XXX\u0026secret=XXX Use this to change both. Sample Form with hCAPTCHA Form Field (optional)",
+          "iframes": 2,
+          "documents": 1,
+          "scriptMs": 738.9010000000001,
+          "taskMs": 1032.4189999999999,
+          "longTasks": 5,
+          "longTaskMs": 752,
+          "longestTasks": [
+            "321.0 ms",
+            "134.0 ms",
+            "125.0 ms",
+            "114.0 ms",
+            "58.0 ms"
+          ]
+        },
+        "errorCount": 0,
+        "networkRequests": null,
+        "cacheHits": null
+      }
+    },
+    {
+      "name": "google-signin",
+      "url": "https://accounts.google.com/ServiceLogin",
+      "notReachable": false,
+      "similarity": 1,
+      "managedWebEngine": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 5.636,
+        "httpStatus": 200,
+        "consoleErrors": [],
+        "scriptErrors": [],
+        "failedRequests": [],
+        "failedFonts": [],
+        "screenshot": "google-signin/engine.png",
+        "fullPageScreenshot": "google-signin/engine-full.png",
+        "evidence": {
+          "finalUrl": "https://accounts.google.com/v3/signin/identifier?flowName=WebLiteSignIn\u0026flowEntry=ServiceLogin\u0026dsh=S-1021722523:1797924694291189",
+          "title": "Sign in - Google Accounts",
+          "text": "Sign in Use your Google Account Email or phone Forgot email? Not your computer? Use a private browsing window to sign in. Learn more about using Guest mode Next Create account Afrikaans az\u0259rbaycan bosanski catal\u00E0 \u010Ce\u0161tina Cymraeg Dansk Deutsch eesti English (United Kingdom) English (United States) Es",
+          "iframes": 1,
+          "documents": 1,
+          "scriptMs": 1812.2,
+          "taskMs": 4937.8,
+          "longTasks": 6,
+          "longTaskMs": 4801.3,
+          "longestTasks": [
+            "2964.7 ms Other https://accounts.google.com/v3/signin/identifier?flowName=WebLiteSignIn\u0026flowEntry=ServiceLogin\u0026dsh=S-1021722523:1797924694291189",
+            "1381.2 ms Script https://accounts.google.com/v3/signin/identifier?flowName=WebLiteSignIn\u0026flowEntry=ServiceLogin\u0026dsh=S-1021722523:1797924694291189",
+            "212.4 ms Paint",
+            "96.3 ms StyleLayout",
+            "77.8 ms Script https://accounts.google.com/v3/signin/identifier?flowName=WebLiteSignIn\u0026flowEntry=ServiceLogin\u0026dsh=S-1021722523:1797924694291189"
+          ]
+        },
+        "errorCount": 0,
+        "networkRequests": null,
+        "cacheHits": null
+      },
+      "managedWebEngineFirefoxMask": {
+        "status": "timedOut",
+        "reason": "no load event within 30 s",
+        "loadSeconds": null,
+        "httpStatus": 200,
+        "consoleErrors": [],
+        "scriptErrors": [],
+        "failedRequests": [],
+        "failedFonts": [],
+        "screenshot": "google-signin/engine-firefox.png",
+        "fullPageScreenshot": "google-signin/engine-firefox-full.png",
+        "evidence": {
+          "finalUrl": "https://accounts.google.com/v3/signin/identifier?flowName=GlifWebSignIn\u0026flowEntry=ServiceLogin\u0026dsh=S-47245113:1797924708502206",
+          "title": "Sign in - Google Accounts",
+          "text": "Loading Sign in Use your Google Account Email or phone Forgot email? Not your computer? Use a Private Window to sign in. Learn more about using Guest mode Next Create account English (United States) Help Privacy Terms",
+          "iframes": 0,
+          "documents": 1,
+          "scriptMs": 16195.7,
+          "taskMs": 32538.2,
+          "longTasks": 12,
+          "longTaskMs": 32354.5,
+          "longestTasks": [
+            "8453.0 ms StyleLayout https://accounts.google.com/v3/signin/identifier?flowName=GlifWebSignIn\u0026flowEntry=ServiceLogin\u0026dsh=S-47245113:1797924708502206",
+            "8156.3 ms Script https://www.gstatic.com/_/mss/boq-identity/_/js/k=boq-identity.AccountsSignInUi.en_US.tyslKbVys5I.es5.O/ck=boq-identity.AccountsSignInUi.XeFsj9-5DVI.L.F4.O/am=D_xRAgAAAAAAOOIJAQCACAAa-A0AIIBgDbinBbAChAwAAAAAAAAAAHAFAACpEoA/d=1/exm=LEikZe,_b,_tp,byfTOb,lsjVmc/excm=_b,_tp,identifierview/ed=1/wt=2/ujg=1/rs=AOaEmlHK8VqHKW4IrPX8VlxXryEQ5MhpJw/ee=ASJRFf:DAnQ7e;Al0B8:kibjWe;BcQPH:lOY4De;DaIJ8c:iAskyc;EVNhjf:pw70Gc;EkYFhd:GwYlN;EmZ2Bf:zr1jrb;F0p8ed:zkxOHd;Itn51b:BL8wqd;JsbNhc:Xd8iUd;K5nYTd:ZDZcre;LBgRLc:XVMNvd;Me32dd:MEeYgc;NJ1rfe:qTnoBf;NPKaK:PVlQOd;NSEoX:lazG7b;Pjplud:EEDORb;QGR0gd:Mlhmy;Qi0VDf:Z8tw0d;QmdKjc:F43khe;RXZJ9:NlLKQc;SMDL4c:K0PMbc;SNUn3:ZwDk9d;ScI3Yc:e7Hzgb;UpnZUd:nnwwYc;Uvc8o:VDovNc;UyjXyd:qXkWrc;VlRiDf:j7ZRif;XdiAjb:NLiXbe;YIZmRd:A1yn5d;a56pNe:JEfCwb;cEt90b:ws9Tlc;dIoSBb:SpsfSb;dowIGb:ebZ3mb;eBAeSb:zbML3c;iFQyKf:QIhFr;j9c1Cc:xywqXb;lGvXed:Gtn19d;lOO0Vd:OTA3Ae;nTuGK:JKNPM;oGtAuc:sOXFj;oSUNyd:K0PMbc;oXZmbc:tUnxGc;pXdRYb:L9OGUe;qQEoOc:KUM7Z;qafBPd:yDVVkb;qddgKe:xQtZb;sHdTOe:nSePib;tNTPZc:bCwP4c;twueg:ouk7y;vNjB7d:YTxL4;wPl4gf:eRWIQd;wR5FRb:siKnQd;wc73nd:kqeOEd;wtUFaf:tcbpC;yxTchf:KUM7Z/dti=1/m=SCuOPb,IZT63,YYmHzb,pw70Gc,ws9Tlc,KUM7Z,siKnQd,L1AAkb,qTnoBf,gJzDyc,cciGGe,m9oV,vjKJJ,y5vRwf,DqMihc,K1ZKnb,ZSzced,lkFgGf,SD8Jgb,mvkUhe,CMcBD,Fndnac,t2srLd,EN3i8d,z0u0L,xiZRqc,L9OGUe,PrPYRd,cYShmd,QIhFr,eWuMIe,inNHtf,oLggrd,WpP9Yc,lwddkf,xQtZb,jNpgbe,tUnxGc,EFQ78c,hc6Ubd,kqeOEd,SpsfSb,zbML3c,zr1jrb,OVRNMb,vHEMJe,YTxL4,YHI3We,shdUjf,Uas9Hd,zy0vNb,OgOVNe,K0PMbc,MY7mZe,qmdT9,GwYlN,NLiXbe,LDQI",
+            "3238.1 ms StyleLayout",
+            "2050.6 ms StyleLayout",
+            "1855.5 ms Script https://www.gstatic.com/_/mss/boq-identity/_/js/k=boq-identity.AccountsSignInUi.en_US.tyslKbVys5I.es5.O/am=D_xRAgAAAAAAOOIJAQCACAAa-A0AIIBgDbinBbAChAwAAAAAAAAAAHAFAACpEoA/d=1/excm=_b,_tp,identifierview/ed=1/dg=0/wt=2/ujg=1/rs=AOaEmlH4hoydh_zszzHFRfGzB4F2VDdQ5g/dti=1/m=_b,_tp"
+          ]
+        },
+        "errorCount": 0,
+        "networkRequests": null,
+        "cacheHits": null
+      },
+      "chromium": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 0.2781619,
+        "httpStatus": 200,
+        "consoleErrors": [],
+        "scriptErrors": [],
+        "failedRequests": [],
+        "failedFonts": [],
+        "screenshot": "google-signin/chromium.png",
+        "fullPageScreenshot": "google-signin/chromium-full.png",
+        "evidence": {
+          "finalUrl": "https://accounts.google.com/v3/signin/identifier?flowName=WebLiteSignIn\u0026flowEntry=ServiceLogin\u0026dsh=S1627727116:1797924744222449",
+          "title": "Sign in - Google Accounts",
+          "text": "Sign in Use your Google Account Email or phone Forgot email? Not your computer? Use a private browsing window to sign in. Learn more about using Guest mode Next Create account Afrikaans az\u0259rbaycan bosanski catal\u00E0 \u010Ce\u0161tina Cymraeg Dansk Deutsch eesti English (United Kingdom) English (United States) Es",
+          "iframes": 1,
+          "documents": 1,
+          "scriptMs": 118.863,
+          "taskMs": 271.072,
+          "longTasks": 2,
+          "longTaskMs": 136,
+          "longestTasks": [
+            "83.0 ms",
+            "53.0 ms"
+          ]
+        },
+        "errorCount": 0,
+        "networkRequests": null,
+        "cacheHits": null
+      }
+    },
+    {
+      "name": "microsoft-signin",
+      "url": "https://login.microsoftonline.com/",
+      "notReachable": false,
+      "similarity": 0.9625,
+      "managedWebEngine": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 9.355,
+        "httpStatus": 200,
+        "consoleErrors": [],
+        "scriptErrors": [],
+        "failedRequests": [],
+        "failedFonts": [],
+        "screenshot": "microsoft-signin/engine.png",
+        "fullPageScreenshot": "microsoft-signin/engine-full.png",
+        "evidence": {
+          "finalUrl": "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=4765445b-32c6-49b0-83e6-1d93765276ca\u0026redirect_uri=https%3A%2F%2Fwww.office.com%2Flandingv2\u0026response_type=code%20id_token\u0026scope=openid%20profile%20https%3A%2F%2Fwww.office.com%2Fv2%2FOfficeHome.All\u0026response_mode=form_post\u0026nonce=639335215536503616.ZTY4ZGY1ZWEtOWUyMS00NGZjLWE4MzItZDMwYjRhNmZkZmEyODFhNzdmNzgtYzZjOS00YWE1LThkYjQtYWRhZmQxNTgyNWY1\u0026ui_locales=en\u0026mkt=en\u0026client-request-id=7c948283-e4d9-42ae-aef2-06a78b45e014\u0026siwa=1\u0026siwg=1\u0026state=7_D49xScf9zaDBNa6GFBlg127Ipi8Xym_XGHPgRYDljvDJSsSBnweVXWQpdf66DRJEar6iJBjDbOZPjJjNCvTdcsYBH5HJqDQhRigTpcekQ70aSiCii3GQyb6pfrOBxRfJujbCgKdlCyR0yYfuzU0_rA0neiCaVUTHBW_ZM6myKBJsmXhv0HkY0GSoUl5aOsziT0jSABbZIrfVTwS0q62JlcqjY2Zvnwh3SM0rwXedr1cv_VJywkiW-_0Swp7CY0JtzA2s6cSZVxgpAbjMR0cQzlW3a6FCpJA_z1H2bVpkS9v2rAUf6-ge0FmTTxQH0iDFaqz0bNyQjbYhBos6dYs9x7tZHHjXF8T1KIjjuDcwPkfn4wslCIvsGoj4xUyhegmye2eP9MW8jgGJxBOIHWas0cX9jXfkSQCrLmf9RMZ9W1wYpbpcSa8bKauhIdM1Hj\u0026x-client-SKU=ID_NET8_0\u0026x-client-ver=8.16.0.0",
+          "title": "Sign in to your account",
+          "text": "Sign in Email, phone, or Skype No account? Create one! Can\u2019t access your account? Sign-in options For personal accounts Continue with Google Continue with Apple Terms of use Privacy \u0026 cookies ...",
+          "iframes": 0,
+          "documents": 1,
+          "scriptMs": 7599.8,
+          "taskMs": 11712.6,
+          "longTasks": 25,
+          "longTaskMs": 11437.5,
+          "longestTasks": [
+            "3697.7 ms Script https://aadcdn.msauth.net/shared/1.0/content/js/ConvergedLogin_PCore_eH01-q5tRnWA22EbYH3Xig2.js",
+            "2376.6 ms Script https://aadcdn.msauth.net/shared/1.0/content/js/ConvergedLogin_PCore_eH01-q5tRnWA22EbYH3Xig2.js",
+            "2022.8 ms Other https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=4765445b-32c6-49b0-83e6-1d93765276ca\u0026redirect_uri=https%3A%2F%2Fwww.office.com%2Flandingv2\u0026response_type=code%20id_token\u0026scope=openid%20profile%20https%3A%2F%2Fwww.office.com%2Fv2%2FOfficeHome.All\u0026response_mode=form_post\u0026nonce=639335215536503616.ZTY4ZGY1ZWEtOWUyMS00NGZjLWE4MzItZDMwYjRhNmZkZmEyODFhNzdmNzgtYzZjOS00YWE1LThkYjQtYWRhZmQxNTgyNWY1\u0026ui_locales=en\u0026mkt=en\u0026client-request-id=7c948283-e4d9-42ae-aef2-06a78b45e014\u0026siwa=1\u0026siwg=1\u0026state=7_D49xScf9zaDBNa6GFBlg127Ipi8Xym_XGHPgRYDljvDJSsSBnweVXWQpdf66DRJEar6iJBjDbOZPjJjNCvTdcsYBH5HJqDQhRigTpcekQ70aSiCii3GQyb6pfrOBxRfJujbCgKdlCyR0yYfuzU0_rA0neiCaVUTHBW_ZM6myKBJsmXhv0HkY0GSoUl5aOsziT0jSABbZIrfVTwS0q62JlcqjY2Zvnwh3SM0rwXedr1cv_VJywkiW-_0Swp7CY0JtzA2s6cSZVxgpAbjMR0cQzlW3a6FCpJA_z1H2bVpkS9v2rAUf6-ge0FmTTxQH0iDFaqz0bNyQjbYhBos6dYs9x7tZHHjXF8T1KIjjuDcwPkfn4wslCIvsGoj4xUyhegmye2eP9MW8jgGJxBOIHWas0cX9jXfkSQCrLmf9RMZ9W1wYpbpcSa8bKauhIdM1Hj\u0026x-client-SKU=ID_NET8_0\u0026x-client-ver=8.16.0.0",
+            "504.6 ms Paint",
+            "496.8 ms Script https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=4765445b-32c6-49b0-83e6-1d93765276ca\u0026redirect_uri=https%3A%2F%2Fwww.office.com%2Flandingv2\u0026response_type=code%20id_token\u0026scope=openid%20profile%20https%3A%2F%2Fwww.office.com%2Fv2%2FOfficeHome.All\u0026response_mode=form_post\u0026nonce=639335215536503616.ZTY4ZGY1ZWEtOWUyMS00NGZjLWE4MzItZDMwYjRhNmZkZmEyODFhNzdmNzgtYzZjOS00YWE1LThkYjQtYWRhZmQxNTgyNWY1\u0026ui_locales=en\u0026mkt=en\u0026client-request-id=7c948283-e4d9-42ae-aef2-06a78b45e014\u0026siwa=1\u0026siwg=1\u0026state=7_D49xScf9zaDBNa6GFBlg127Ipi8Xym_XGHPgRYDljvDJSsSBnweVXWQpdf66DRJEar6iJBjDbOZPjJjNCvTdcsYBH5HJqDQhRigTpcekQ70aSiCii3GQyb6pfrOBxRfJujbCgKdlCyR0yYfuzU0_rA0neiCaVUTHBW_ZM6myKBJsmXhv0HkY0GSoUl5aOsziT0jSABbZIrfVTwS0q62JlcqjY2Zvnwh3SM0rwXedr1cv_VJywkiW-_0Swp7CY0JtzA2s6cSZVxgpAbjMR0cQzlW3a6FCpJA_z1H2bVpkS9v2rAUf6-ge0FmTTxQH0iDFaqz0bNyQjbYhBos6dYs9x7tZHHjXF8T1KIjjuDcwPkfn4wslCIvsGoj4xUyhegmye2eP9MW8jgGJxBOIHWas0cX9jXfkSQCrLmf9RMZ9W1wYpbpcSa8bKauhIdM1Hj\u0026x-client-SKU=ID_NET8_0\u0026x-client-ver=8.16.0.0"
+          ]
+        },
+        "errorCount": 0,
+        "networkRequests": null,
+        "cacheHits": null
+      },
+      "managedWebEngineFirefoxMask": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 7.434,
+        "httpStatus": 200,
+        "consoleErrors": [],
+        "scriptErrors": [],
+        "failedRequests": [],
+        "failedFonts": [],
+        "screenshot": "microsoft-signin/engine-firefox.png",
+        "fullPageScreenshot": "microsoft-signin/engine-firefox-full.png",
+        "evidence": {
+          "finalUrl": "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=4765445b-32c6-49b0-83e6-1d93765276ca\u0026redirect_uri=https%3A%2F%2Fwww.office.com%2Flandingv2\u0026response_type=code%20id_token\u0026scope=openid%20profile%20https%3A%2F%2Fwww.office.com%2Fv2%2FOfficeHome.All\u0026response_mode=form_post\u0026nonce=639335215720956728.ODkzNjk1MmYtN2E5OS00NmFlLWI4ZDMtMTRlZjQyN2JlYzFiN2NiZGE3NDAtM2NhOS00MDMyLWFmMTQtMWRmYjEwODQ2NjU1\u0026ui_locales=en\u0026mkt=en\u0026client-request-id=e16d83bd-a7c3-4b3c-979b-a0da5c836a10\u0026siwa=1\u0026siwg=1\u0026state=BBK7aLgDIS1ohXEVKjVL18t1byrJ9m1h9kWhkxG7G9no-AtqfzSK_Pa9Qg0ulVb3txrSqZXzPRmxDBXJe2PH_FB_RMhxWBqJmpmFiRSu_yWEZKZHqw5DLzNPwfIeyKmLOmMOPd9zdGAR73GGzVcGElhl2D54XNzidGX36sd6c8e2TFRraHjnY75MAGjX_mebmhoCveJmPXgovhZwTgdBVfWehrinbPYZM-yz6DI63OUPNyNG041xIJqfpIRY7d7uBDltr54vSNl9tEwSSO-UvGncqiI5fwKBfLvv3cZtg5SptSiVT0C-35P1TaLAi5IM8xVmYtjsOpA57b8N84iD_R-lmtObW-noLGUDdZMo1lfmPqxuIL6-ppfNNZV8RdsB80Rx9o3z1i5lOalGS1iy0yJA_A-tIxRKrwQtsuR7e-JjsG1USbL8x3-Vzg9Y1-6o\u0026x-client-SKU=ID_NET8_0\u0026x-client-ver=8.16.0.0",
+          "title": "Sign in to your account",
+          "text": "Sign in Email, phone, or Skype No account? Create one! Can\u2019t access your account? Terms of use Privacy \u0026 cookies ...",
+          "iframes": 0,
+          "documents": 1,
+          "scriptMs": 6520.8,
+          "taskMs": 10381.9,
+          "longTasks": 22,
+          "longTaskMs": 10061.1,
+          "longestTasks": [
+            "2601.9 ms Script https://aadcdn.msftauth.net/shared/1.0/content/js/ConvergedLogin_PCore_EaUlbVYPYpzTuiu3EdJwZg2.js",
+            "2041.7 ms Script https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=4765445b-32c6-49b0-83e6-1d93765276ca\u0026redirect_uri=https%3A%2F%2Fwww.office.com%2Flandingv2\u0026response_type=code%20id_token\u0026scope=openid%20profile%20https%3A%2F%2Fwww.office.com%2Fv2%2FOfficeHome.All\u0026response_mode=form_post\u0026nonce=639335215720956728.ODkzNjk1MmYtN2E5OS00NmFlLWI4ZDMtMTRlZjQyN2JlYzFiN2NiZGE3NDAtM2NhOS00MDMyLWFmMTQtMWRmYjEwODQ2NjU1\u0026ui_locales=en\u0026mkt=en\u0026client-request-id=e16d83bd-a7c3-4b3c-979b-a0da5c836a10\u0026siwa=1\u0026siwg=1\u0026state=BBK7aLgDIS1ohXEVKjVL18t1byrJ9m1h9kWhkxG7G9no-AtqfzSK_Pa9Qg0ulVb3txrSqZXzPRmxDBXJe2PH_FB_RMhxWBqJmpmFiRSu_yWEZKZHqw5DLzNPwfIeyKmLOmMOPd9zdGAR73GGzVcGElhl2D54XNzidGX36sd6c8e2TFRraHjnY75MAGjX_mebmhoCveJmPXgovhZwTgdBVfWehrinbPYZM-yz6DI63OUPNyNG041xIJqfpIRY7d7uBDltr54vSNl9tEwSSO-UvGncqiI5fwKBfLvv3cZtg5SptSiVT0C-35P1TaLAi5IM8xVmYtjsOpA57b8N84iD_R-lmtObW-noLGUDdZMo1lfmPqxuIL6-ppfNNZV8RdsB80Rx9o3z1i5lOalGS1iy0yJA_A-tIxRKrwQtsuR7e-JjsG1USbL8x3-Vzg9Y1-6o\u0026x-client-SKU=ID_NET8_0\u0026x-client-ver=8.16.0.0",
+            "1888.1 ms Other https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=4765445b-32c6-49b0-83e6-1d93765276ca\u0026redirect_uri=https%3A%2F%2Fwww.office.com%2Flandingv2\u0026response_type=code%20id_token\u0026scope=openid%20profile%20https%3A%2F%2Fwww.office.com%2Fv2%2FOfficeHome.All\u0026response_mode=form_post\u0026nonce=639335215720956728.ODkzNjk1MmYtN2E5OS00NmFlLWI4ZDMtMTRlZjQyN2JlYzFiN2NiZGE3NDAtM2NhOS00MDMyLWFmMTQtMWRmYjEwODQ2NjU1\u0026ui_locales=en\u0026mkt=en\u0026client-request-id=e16d83bd-a7c3-4b3c-979b-a0da5c836a10\u0026siwa=1\u0026siwg=1\u0026state=BBK7aLgDIS1ohXEVKjVL18t1byrJ9m1h9kWhkxG7G9no-AtqfzSK_Pa9Qg0ulVb3txrSqZXzPRmxDBXJe2PH_FB_RMhxWBqJmpmFiRSu_yWEZKZHqw5DLzNPwfIeyKmLOmMOPd9zdGAR73GGzVcGElhl2D54XNzidGX36sd6c8e2TFRraHjnY75MAGjX_mebmhoCveJmPXgovhZwTgdBVfWehrinbPYZM-yz6DI63OUPNyNG041xIJqfpIRY7d7uBDltr54vSNl9tEwSSO-UvGncqiI5fwKBfLvv3cZtg5SptSiVT0C-35P1TaLAi5IM8xVmYtjsOpA57b8N84iD_R-lmtObW-noLGUDdZMo1lfmPqxuIL6-ppfNNZV8RdsB80Rx9o3z1i5lOalGS1iy0yJA_A-tIxRKrwQtsuR7e-JjsG1USbL8x3-Vzg9Y1-6o\u0026x-client-SKU=ID_NET8_0\u0026x-client-ver=8.16.0.0",
+            "1001.3 ms Script https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=4765445b-32c6-49b0-83e6-1d93765276ca\u0026redirect_uri=https%3A%2F%2Fwww.office.com%2Flandingv2\u0026response_type=code%20id_token\u0026scope=openid%20profile%20https%3A%2F%2Fwww.office.com%2Fv2%2FOfficeHome.All\u0026response_mode=form_post\u0026nonce=639335215720956728.ODkzNjk1MmYtN2E5OS00NmFlLWI4ZDMtMTRlZjQyN2JlYzFiN2NiZGE3NDAtM2NhOS00MDMyLWFmMTQtMWRmYjEwODQ2NjU1\u0026ui_locales=en\u0026mkt=en\u0026client-request-id=e16d83bd-a7c3-4b3c-979b-a0da5c836a10\u0026siwa=1\u0026siwg=1\u0026state=BBK7aLgDIS1ohXEVKjVL18t1byrJ9m1h9kWhkxG7G9no-AtqfzSK_Pa9Qg0ulVb3txrSqZXzPRmxDBXJe2PH_FB_RMhxWBqJmpmFiRSu_yWEZKZHqw5DLzNPwfIeyKmLOmMOPd9zdGAR73GGzVcGElhl2D54XNzidGX36sd6c8e2TFRraHjnY75MAGjX_mebmhoCveJmPXgovhZwTgdBVfWehrinbPYZM-yz6DI63OUPNyNG041xIJqfpIRY7d7uBDltr54vSNl9tEwSSO-UvGncqiI5fwKBfLvv3cZtg5SptSiVT0C-35P1TaLAi5IM8xVmYtjsOpA57b8N84iD_R-lmtObW-noLGUDdZMo1lfmPqxuIL6-ppfNNZV8RdsB80Rx9o3z1i5lOalGS1iy0yJA_A-tIxRKrwQtsuR7e-JjsG1USbL8x3-Vzg9Y1-6o\u0026x-client-SKU=ID_NET8_0\u0026x-client-ver=8.16.0.0",
+            "483.1 ms Paint"
+          ]
+        },
+        "errorCount": 0,
+        "networkRequests": null,
+        "cacheHits": null
+      },
+      "chromium": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 0.5420925,
+        "httpStatus": 200,
+        "consoleErrors": [],
+        "scriptErrors": [],
+        "failedRequests": [],
+        "failedFonts": [],
+        "screenshot": "microsoft-signin/chromium.png",
+        "fullPageScreenshot": "microsoft-signin/chromium-full.png",
+        "evidence": {
+          "finalUrl": "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=4765445b-32c6-49b0-83e6-1d93765276ca\u0026redirect_uri=https%3A%2F%2Fwww.office.com%2Flandingv2\u0026response_type=code%20id_token\u0026scope=openid%20profile%20https%3A%2F%2Fwww.office.com%2Fv2%2FOfficeHome.All\u0026response_mode=form_post\u0026nonce=639335215880023411.OGM1ZDMwMDEtMGIxYS00NmZjLWI3Y2YtZjZmMDQ5YWIyNTllMDUyNjg3ZDMtMGZjZC00ZGU5LTg3NzAtMGI5MDQxZjNhZTFi\u0026ui_locales=en-US\u0026mkt=en-US\u0026client-request-id=9cff024b-cdf5-483f-9296-957a0d374a98\u0026siwa=1\u0026siwg=1\u0026state=rZlE4_SwTgXicnI9CUNKUrf7tLXBB7kcaYPErom99oQ_7unIslR4U7DiIW-LHLxaj8mOhZAa5BqKtd8n88SOtSMLU_HeDQ-MI8ap7Ynk9C2SKk814DR_sF8Vp75RJ0E_1bbe2iK2Wzd-5yO_Rulf4ZaEujyKZYGznXTDkKSMy5VKCL4ma-xNzrcR1CS_4_U58_xur3rH3uFO2ytmKwPnCtGXBadCDALHGQfjH8ZmEkx6a3wqjjzYSmBhUAsMMOmg0NXQKfb-DMyeskyZ43yoewRuBsBZHvlFbAyNAu7SSvEb9XTIJJvz6lZCDPOanJt_vko9iu3GbQ7_VamNu5isrxmRIEaaafSUXde7vtAD1CZDuUXWqgIDaW_GXQnRqJPbVopQy6Jzf8xKCry_-ooX5WItGy7zPxh_ltopcXPRnjh5ZpuwfDv6AyS9F6S8oDvn\u0026x-client-SKU=ID_NET8_0\u0026x-client-ver=8.16.0.0",
+          "title": "Sign in to your account",
+          "text": "Sign in No account? Create one! Can\u2019t access your account? Sign-in options For personal accounts Continue with Google Continue with Apple Terms of use Privacy \u0026 cookies ...",
+          "iframes": 0,
+          "documents": 5,
+          "scriptMs": 97.63,
+          "taskMs": 311.964,
+          "longTasks": 0,
+          "longTaskMs": 0,
+          "longestTasks": []
+        },
+        "errorCount": 0,
+        "networkRequests": null,
+        "cacheHits": null
+      }
+    },
+    {
+      "name": "github-signin",
+      "url": "https://github.com/login",
+      "notReachable": false,
+      "similarity": 0.92225,
+      "managedWebEngine": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 11.529,
+        "httpStatus": 200,
+        "consoleErrors": [],
+        "scriptErrors": [
+          "Uncaught TypeError: Property \u0027getElementsByName\u0027 of object is not a function\n    at n (https://github.githubassets.com/assets/core-31ac17485371bd22.js:150:2637)\n    at iO (https://github.githubassets.com/assets/core-31ac17485371bd22.js:31:27056)\n    at dispatchEvent (https://github.githubassets.com/assets/core-31ac17485371bd22.js:31:26907)\n    at b (https://github.githubassets.com/assets/96683-4e0d0bbb3a2d927d.js:13:17330)\n    at notifyApplicationAfterPageLoad (https://github.githubassets.com/assets/96683-4e0d0bbb3a2d927d.js:29:34785)\n    at pageBecameInteractive (https://github.githubassets.com/assets/96683-4e0d0bbb3a2d927d.js:29:33006)\n    at pageIsInteractive (https://github.githubassets.com/assets/96683-4e0d0bbb3a2d927d.js:29:20490)\n    at https://github.githubassets.com/assets/96683-4e0d0bbb3a2d927d.js:29:19898\n    at https://github.githubassets.com/assets/96683-4e0d0bbb3a2d927d.js:29:19853",
+          "Uncaught TypeError: Cannot read property \u0027indexOf\u0027 of undefined\n    at T (https://github.githubassets.com/assets/app-runtime-ee38caf2f6946ca2.js:2:70273)\n    at w (https://github.githubassets.com/assets/app-runtime-ee38caf2f6946ca2.js:2:69725)\n    at w (https://github.githubassets.com/assets/app-runtime-ee38caf2f6946ca2.js:2:7691)\n    at S (https://github.githubassets.com/assets/app-runtime-ee38caf2f6946ca2.js:2:5036)\n    at onUncaughtError (https://github.githubassets.com/assets/react-core-01137c761d65cafb.js:5:45330)\n    at oj (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:64893)\n    at call (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:65238)\n    at l8 (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:46144)\n    at l5 (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:46241)\n    at ua (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:98215)\n    at sO (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:141192)\n    at (anonymous) (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:139435)\n    at sP (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:134745)\n    at sd (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:122317)\n    at sf (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:120553)\n    at call (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:146039)",
+          "Uncaught TypeError: Cannot read property \u0027indexOf\u0027 of undefined\n    at T (https://github.githubassets.com/assets/app-runtime-ee38caf2f6946ca2.js:2:70273)\n    at w (https://github.githubassets.com/assets/app-runtime-ee38caf2f6946ca2.js:2:69725)\n    at w (https://github.githubassets.com/assets/app-runtime-ee38caf2f6946ca2.js:2:7691)\n    at S (https://github.githubassets.com/assets/app-runtime-ee38caf2f6946ca2.js:2:5036)\n    at onUncaughtError (https://github.githubassets.com/assets/react-core-01137c761d65cafb.js:5:45330)\n    at oj (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:64893)\n    at call (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:65238)\n    at l8 (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:46144)\n    at l5 (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:46241)\n    at ua (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:98215)\n    at sO (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:141192)\n    at (anonymous) (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:139435)\n    at sP (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:134745)\n    at sd (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:122317)\n    at sf (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:120553)\n    at call (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:146039)"
+        ],
+        "failedRequests": [],
+        "failedFonts": [],
+        "screenshot": "github-signin/engine.png",
+        "fullPageScreenshot": "github-signin/engine-full.png",
+        "evidence": {
+          "finalUrl": "https://github.com/login",
+          "title": "Sign in to GitHub \u00B7 GitHub",
+          "text": "Skip to content Username or email address Password Forgot password? New to GitHub? Create an account Terms Privacy Docs Contact GitHub Support Manage cookies Do not share my personal information",
+          "iframes": 0,
+          "documents": 1,
+          "scriptMs": 6209.3,
+          "taskMs": 10024.2,
+          "longTasks": 7,
+          "longTaskMs": 9612.7,
+          "longestTasks": [
+            "4049.2 ms Script https://github.githubassets.com/assets/core-31ac17485371bd22.js",
+            "2765.0 ms Other https://github.com/login",
+            "2366.6 ms Script",
+            "122.9 ms StyleLayout",
+            "119.9 ms StyleLayout"
+          ]
+        },
+        "errorCount": 3,
+        "networkRequests": null,
+        "cacheHits": null
+      },
+      "managedWebEngineFirefoxMask": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 11.602,
+        "httpStatus": 200,
+        "consoleErrors": [],
+        "scriptErrors": [
+          "Uncaught TypeError: Property \u0027getElementsByName\u0027 of object is not a function\n    at n (https://github.githubassets.com/assets/core-31ac17485371bd22.js:150:2637)\n    at iO (https://github.githubassets.com/assets/core-31ac17485371bd22.js:31:27056)\n    at dispatchEvent (https://github.githubassets.com/assets/core-31ac17485371bd22.js:31:26907)\n    at b (https://github.githubassets.com/assets/96683-4e0d0bbb3a2d927d.js:13:17330)\n    at notifyApplicationAfterPageLoad (https://github.githubassets.com/assets/96683-4e0d0bbb3a2d927d.js:29:34785)\n    at pageBecameInteractive (https://github.githubassets.com/assets/96683-4e0d0bbb3a2d927d.js:29:33006)\n    at pageIsInteractive (https://github.githubassets.com/assets/96683-4e0d0bbb3a2d927d.js:29:20490)\n    at https://github.githubassets.com/assets/96683-4e0d0bbb3a2d927d.js:29:19898\n    at https://github.githubassets.com/assets/96683-4e0d0bbb3a2d927d.js:29:19853",
+          "Uncaught TypeError: Cannot read property \u0027indexOf\u0027 of undefined\n    at T (https://github.githubassets.com/assets/app-runtime-ee38caf2f6946ca2.js:2:70273)\n    at w (https://github.githubassets.com/assets/app-runtime-ee38caf2f6946ca2.js:2:69725)\n    at w (https://github.githubassets.com/assets/app-runtime-ee38caf2f6946ca2.js:2:7691)\n    at S (https://github.githubassets.com/assets/app-runtime-ee38caf2f6946ca2.js:2:5036)\n    at onUncaughtError (https://github.githubassets.com/assets/react-core-01137c761d65cafb.js:5:45330)\n    at oj (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:64893)\n    at call (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:65238)\n    at l8 (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:46144)\n    at l5 (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:46241)\n    at ua (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:98215)\n    at sO (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:141192)\n    at (anonymous) (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:139435)\n    at sP (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:134745)\n    at sd (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:122317)\n    at sf (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:120553)\n    at call (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:146039)",
+          "Uncaught TypeError: Cannot read property \u0027indexOf\u0027 of undefined\n    at T (https://github.githubassets.com/assets/app-runtime-ee38caf2f6946ca2.js:2:70273)\n    at w (https://github.githubassets.com/assets/app-runtime-ee38caf2f6946ca2.js:2:69725)\n    at w (https://github.githubassets.com/assets/app-runtime-ee38caf2f6946ca2.js:2:7691)\n    at S (https://github.githubassets.com/assets/app-runtime-ee38caf2f6946ca2.js:2:5036)\n    at onUncaughtError (https://github.githubassets.com/assets/react-core-01137c761d65cafb.js:5:45330)\n    at oj (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:64893)\n    at call (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:65238)\n    at l8 (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:46144)\n    at l5 (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:46241)\n    at ua (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:98215)\n    at sO (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:141192)\n    at (anonymous) (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:139435)\n    at sP (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:134745)\n    at sd (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:122317)\n    at sf (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:120553)\n    at call (https://github.githubassets.com/assets/react-dom-client-1601a12e3a58714f.js:8:146039)"
+        ],
+        "failedRequests": [],
+        "failedFonts": [],
+        "screenshot": "github-signin/engine-firefox.png",
+        "fullPageScreenshot": "github-signin/engine-firefox-full.png",
+        "evidence": {
+          "finalUrl": "https://github.com/login",
+          "title": "Sign in to GitHub \u00B7 GitHub",
+          "text": "Skip to content Username or email address Password Forgot password? New to GitHub? Create an account Terms Privacy Docs Contact GitHub Support Manage cookies Do not share my personal information",
+          "iframes": 0,
+          "documents": 1,
+          "scriptMs": 6247.9,
+          "taskMs": 10259.4,
+          "longTasks": 8,
+          "longTaskMs": 9785.5,
+          "longestTasks": [
+            "3478.8 ms Script https://github.githubassets.com/assets/core-31ac17485371bd22.js",
+            "2828.5 ms Other https://github.com/login",
+            "2438.5 ms Script",
+            "570.8 ms Script https://github.githubassets.com/assets/core-31ac17485371bd22.js",
+            "139.9 ms StyleLayout"
+          ]
+        },
+        "errorCount": 3,
+        "networkRequests": null,
+        "cacheHits": null
+      },
+      "chromium": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 0.4136865,
+        "httpStatus": 200,
+        "consoleErrors": [],
+        "scriptErrors": [],
+        "failedRequests": [],
+        "failedFonts": [],
+        "screenshot": "github-signin/chromium.png",
+        "fullPageScreenshot": "github-signin/chromium-full.png",
+        "evidence": {
+          "finalUrl": "https://github.com/login",
+          "title": "Sign in to GitHub \u00B7 GitHub",
+          "text": "Skip to content Sign in to GitHub Username or email address Password Forgot password? or Continue with Google Continue with Apple New to GitHub? Create an account Sign in with a passkey Terms Privacy Docs Contact GitHub Support Manage cookies Do not share my personal information",
+          "iframes": 0,
+          "documents": 3,
+          "scriptMs": 205.827,
+          "taskMs": 463.746,
+          "longTasks": 3,
+          "longTaskMs": 237,
+          "longestTasks": [
+            "105.0 ms",
+            "75.0 ms",
+            "57.0 ms"
+          ]
+        },
+        "errorCount": 0,
+        "networkRequests": null,
+        "cacheHits": null
+      }
+    }
+  ]
+}

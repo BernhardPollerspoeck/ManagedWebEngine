@@ -59,6 +59,7 @@ public sealed class ElementStateTests
     public void Clearing_the_style_flags_clears_the_state_flag()
     {
         var (document, _, _, body) = TestDocuments.CreateHtml();
+        body.ClearLayoutFlags();
         body.SetState(ElementState.Hover, on: true);
 
         body.ClearStyleFlags();
@@ -70,6 +71,7 @@ public sealed class ElementStateTests
     private static void ClearAll(Node node)
     {
         node.ClearStyleFlags();
+        node.ClearLayoutFlags();
         if (node is Document document)
         {
             document.ClearLayoutDirty();

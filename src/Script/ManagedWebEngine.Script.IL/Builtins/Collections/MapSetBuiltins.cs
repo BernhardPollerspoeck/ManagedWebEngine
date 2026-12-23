@@ -8,12 +8,16 @@ namespace ManagedWebEngine.Script.IL;
 /// </summary>
 internal sealed partial class Realm
 {
+    public JsObject MapPrototype { get; private set; } = null!;
+
+    public JsObject SetObjectPrototype { get; private set; } = null!;
+
     private const PropertyFlags Hidden = PropertyFlags.Writable | PropertyFlags.Configurable;
 
     private void SetUpMapAndSet()
     {
         // ----- Map -----
-        var mp = new JsObject(ObjectPrototype);
+        var mp = MapPrototype = new JsObject(ObjectPrototype);
         var mapCtor = Constructor("Map", 0, mp, (_, _) => throw TypeError("Constructor Map requires 'new'"), (a, nt) =>
         {
             var map = new JsCollection(PrototypeFrom(nt, mp), isMap: true);
@@ -52,6 +56,33 @@ internal sealed partial class Realm
             ThisMap(t, "set").Table.Set(A(a, 0), A(a, 1));
             return t;
         });
+        // Upsert (TC39 proposal, stage 3): the value under the key, set first when it is missing.
+        Method(mp, "getOrInsert", 2, (t, a) =>
+        {
+            var table = ThisMap(t, "getOrInsert").Table;
+            var key = OrderedTable.Normalize(A(a, 0));
+            if (table.TryGet(key, out var existing))
+            {
+                return existing;
+            }
+
+            table.Set(key, A(a, 1));
+            return A(a, 1);
+        });
+        Method(mp, "getOrInsertComputed", 2, (t, a) =>
+        {
+            var table = ThisMap(t, "getOrInsertComputed").Table;
+            var callback = A(a, 1) as JsFunction ?? throw TypeError($"{ToDisplay(A(a, 1))} is not a function");
+            var key = OrderedTable.Normalize(A(a, 0));
+            if (table.TryGet(key, out var existing))
+            {
+                return existing;
+            }
+
+            var value = callback.Call(Undefined.Value, [key]);
+            table.Set(key, value);
+            return value;
+        });
         Method(mp, "forEach", 1, (t, a) =>
         {
             var map = ThisMap(t, "forEach");
@@ -69,7 +100,7 @@ internal sealed partial class Realm
         SetUpCollectionIterator(mapIteratorPrototype, "Map Iterator");
 
         // ----- Set -----
-        var sp = new JsObject(ObjectPrototype);
+        var sp = SetObjectPrototype = new JsObject(ObjectPrototype);
         var setCtor = Constructor("Set", 0, sp, (_, _) => throw TypeError("Constructor Set requires 'new'"), (a, nt) =>
         {
             var set = new JsCollection(PrototypeFrom(nt, sp), isMap: false);

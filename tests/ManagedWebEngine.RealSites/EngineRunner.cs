@@ -51,6 +51,7 @@ internal static class EngineRunner
         (int Network, int Cache)? cacheCounts = null;
         (string? Url, string? Title, string? Text, int? Iframes) page = (null, null, null, null);
         (double? ScriptMs, double? TaskMs, int? LongTasks, double? LongTaskMs) metrics = (null, null, null, null);
+        LayoutFigures? layout = null;
         var longest = new List<string>();
         using var process = Process.Start(start)!;
         process.ErrorDataReceived += (_, _) => { };
@@ -90,6 +91,12 @@ internal static class EngineRunner
                     case ["longtask", var text]:
                         longest.Add(text);
                         break;
+                    case ["layout", var recalcs, var styleMs, var layouts, var layoutMs, var tasks, var tasksMs, var longestMs]:
+                        layout = new LayoutFigures(long.Parse(recalcs, CultureInfo.InvariantCulture), double.Parse(styleMs, CultureInfo.InvariantCulture),
+                            long.Parse(layouts, CultureInfo.InvariantCulture), double.Parse(layoutMs, CultureInfo.InvariantCulture),
+                            int.Parse(tasks, CultureInfo.InvariantCulture), double.Parse(tasksMs, CultureInfo.InvariantCulture),
+                            double.Parse(longestMs, CultureInfo.InvariantCulture));
+                        break;
                     case ["requests", var network, var cached]:
                         cacheCounts = (int.Parse(network, CultureInfo.InvariantCulture), int.Parse(cached, CultureInfo.InvariantCulture));
                         break;
@@ -114,7 +121,7 @@ internal static class EngineRunner
             File.Exists(Path.Combine(resultsFolder, viewport)) ? viewport : null,
             File.Exists(Path.Combine(resultsFolder, fullPage)) ? fullPage : null,
             new PageEvidence(page.Url, page.Title, page.Text, page.Iframes, documents, metrics.ScriptMs, metrics.TaskMs, metrics.LongTasks,
-                metrics.LongTaskMs, longest)) with { NetworkRequests = cacheCounts?.Network, CacheHits = cacheCounts?.Cache };
+                metrics.LongTaskMs, longest) { Layout = layout }) with { NetworkRequests = cacheCounts?.Network, CacheHits = cacheCounts?.Cache };
     }
 
     /// <summary>The site of the mask list for a URL: its host's registrable domain, the host itself without one.</summary>
@@ -164,7 +171,7 @@ internal static class EngineRunner
 
     /// <summary>
     /// The child side: loads the site, writes what it finds to stdout ("console", "script", "request", "loaded", "http", and the
-    /// evidence before the screenshots: "page", "metrics", "longtask") and ends with "done\t&lt;status&gt;\t&lt;reason&gt;". The
+    /// evidence before the screenshots: "page", "metrics", "longtask", "layout") and ends with "done\t&lt;status&gt;\t&lt;reason&gt;". The
     /// screenshots go to the two paths. <paramref name="maskSite"/>: the site of the mask list, "-" for the own identity.
     /// <paramref name="cacheFolder"/>: the folder of the HTTP cache on disk (#1431), "-" for one in memory; with it, the cache is
     /// closed (its bodies and index written) and "requests\t&lt;to the network&gt;\t&lt;from the cache&gt;" sent before "done".
@@ -370,6 +377,13 @@ internal static class EngineRunner
                         {
                             await send(["longtask", $"{F(task.DurationMs)} ms {task.Kind} {task.Source}".Trim()]);
                         }
+
+                        // The style and layout figures (#1477): the page's counters and its long tasks of kind StyleLayout.
+                        var styleLayout = metrics.LongTasks.Where(task => task.Kind == LongTaskKind.StyleLayout).ToList();
+                        await send(["layout", metrics.Counters.StyleRecalcs.ToString(CultureInfo.InvariantCulture), F(metrics.Counters.StyleMs),
+                            metrics.Counters.Layouts.ToString(CultureInfo.InvariantCulture), F(metrics.Counters.LayoutMs),
+                            styleLayout.Count.ToString(CultureInfo.InvariantCulture), F(styleLayout.Sum(task => task.DurationMs)),
+                            F(styleLayout.Count == 0 ? 0 : styleLayout.Max(task => task.DurationMs))]);
 
                         if (await EvidenceAnsweredAsync())
                         {

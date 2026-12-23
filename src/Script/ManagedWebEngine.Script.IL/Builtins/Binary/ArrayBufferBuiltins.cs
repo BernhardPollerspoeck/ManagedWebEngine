@@ -31,7 +31,7 @@ internal sealed partial class Realm
     }
 
     private static JsArrayBuffer ThisBuffer(object t, string method) =>
-        t as JsArrayBuffer ?? throw TypeError($"Method ArrayBuffer.prototype.{method} called on incompatible receiver {ToDisplay(t)}");
+        t is JsArrayBuffer { Shared: null } buffer ? buffer : throw TypeError($"Method ArrayBuffer.prototype.{method} called on incompatible receiver {ToDisplay(t)}");
 
     /// <summary>SpeciesConstructor (ECMA-262 7.3.22).</summary>
     private static JsFunction SpeciesConstructor(JsObject o, JsFunction defaultConstructor)
@@ -89,7 +89,7 @@ internal sealed partial class Realm
             var final = Clamp(A(a, 1), length, length);
             var newLength = Math.Max(final - first, 0);
             var constructor = SpeciesConstructor(buffer, ArrayBufferConstructor);
-            if (constructor.Construct([newLength], constructor) is not JsArrayBuffer result)
+            if (constructor.Construct([newLength], constructor) is not JsArrayBuffer { Shared: null } result)
             {
                 throw TypeError("ArrayBuffer subclass returned this from species constructor");
             }
@@ -175,7 +175,9 @@ internal sealed partial class Realm
     private void SetUpBinaryData()
     {
         SetUpArrayBuffer();
+        SetUpSharedArrayBuffer();
         SetUpTypedArrays();
         SetUpDataView();
+        SetUpAtomics();
     }
 }

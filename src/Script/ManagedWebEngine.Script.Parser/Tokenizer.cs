@@ -28,6 +28,8 @@ internal enum TokenType : byte
     QuestionDot,
     Arrow,
     Ellipsis,
+    /// <summary>The <c>@</c> of a decorator.</summary>
+    At,
     Eq,
     Assign,
     IncDec,
@@ -597,6 +599,9 @@ internal sealed partial class Parser
                 return;
             case '~':
                 Punct(TokenType.Tilde, 1);
+                return;
+            case '@':
+                Punct(TokenType.At, 1);
                 return;
             case '#':
                 pos++;

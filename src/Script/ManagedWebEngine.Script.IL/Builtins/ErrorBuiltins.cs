@@ -32,6 +32,8 @@ internal sealed partial class Realm
         var p = ErrorPrototype;
         var errorCtor = Constructor("Error", 1, p, (_, a) => NewError(ErrorPrototype, A(a, 0), A(a, 1)),
             (a, nt) => NewError(PrototypeFrom(nt, ErrorPrototype), A(a, 0), A(a, 1)));
+        // Error.isError (TC39 proposal, stage 3): whether the value has [[ErrorData]].
+        Method(errorCtor, "isError", 1, (_, a) => A(a, 0) is JsObject { Internal: "Error" });
         p.SetHidden("name", "Error");
         p.SetHidden("message", string.Empty);
         Method(p, "toString", 0, (t, _) =>

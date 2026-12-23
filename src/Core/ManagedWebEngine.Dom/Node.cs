@@ -160,6 +160,40 @@ public abstract partial class Node : EventTarget
     public void ClearStyleFlags() =>
         _flags &= ~(NodeFlags.StyleDirty | NodeFlags.ChildStyleDirty | NodeFlags.SubtreeStyleDirty | NodeFlags.StateStyleDirty);
 
+    /// <summary>
+    /// The layout's data of this node (#1478): the boxes it generated in the last layout, which the next layout keeps while the
+    /// node and its flat-tree descendants carry no <see cref="NodeFlags.SelfLayoutDirty"/>. Only the layout reads and writes it.
+    /// </summary>
+    public object? LayoutData { get; set; }
+
+    /// <summary>
+    /// Sets SelfLayoutDirty on this node, ChildLayoutDirty on its flat-tree ancestors (as the style flags) and, unless
+    /// <paramref name="layout"/> is false, LayoutDirty on its document: the next layout builds this node's boxes again and
+    /// keeps those of unchanged subtrees. Without <paramref name="layout"/> the boxes are built again only when something else
+    /// asks for a layout (a paint-only change, which the compositor shows without one).
+    /// </summary>
+    public void MarkSelfLayoutDirty(bool layout = true)
+    {
+        _flags |= NodeFlags.SelfLayoutDirty;
+        for (var ancestor = StyleParent(this); ancestor is not null; ancestor = StyleParent(ancestor))
+        {
+            if ((ancestor._flags & NodeFlags.ChildLayoutDirty) != 0)
+            {
+                break;
+            }
+
+            ancestor._flags |= NodeFlags.ChildLayoutDirty;
+        }
+
+        if (layout)
+        {
+            NodeDocument.MarkLayoutDirty();
+        }
+    }
+
+    /// <summary>Clears SelfLayoutDirty and ChildLayoutDirty; called by the layout when it built the node's boxes.</summary>
+    public void ClearLayoutFlags() => _flags &= ~(NodeFlags.SelfLayoutDirty | NodeFlags.ChildLayoutDirty);
+
     /// <summary>Sets StateStyleDirty on this node and ChildStyleDirty on its ancestors.</summary>
     internal void MarkStateStyleDirty()
     {
@@ -749,7 +783,9 @@ public abstract partial class Node : EventTarget
         }
 
         MarkSubtreeStyleDirty();
-        _document.MarkLayoutDirty();
+        // The parent's boxes are built again; the inserted node's too, as its place, inherited style and counters are new.
+        node.MarkSelfLayoutDirty();
+        MarkSelfLayoutDirty();
         _document.MutationListener?.ChildrenChanged(this, node, null, previous, reference);
         if (!suppressObservers && _document.HasMutationObservers)
         {
@@ -863,7 +899,7 @@ public abstract partial class Node : EventTarget
         }
 
         MarkSubtreeStyleDirty();
-        _document.MarkLayoutDirty();
+        MarkSelfLayoutDirty();
         _document.MutationListener?.ChildrenChanged(this, null, child, previous, next);
         if (child is Element { IsHtml: true, LocalName: "link" } removedLink)
         {

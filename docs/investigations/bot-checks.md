@@ -3,10 +3,13 @@
 Which bot checks and sign-in pages of everyday use pass in ManagedWebEngine, and if not, why. No fix in these tickets; each
 run ends with its prioritised follow-ups.
 
-The newest runs are those of 2026-12-21: Turnstile and the Cloudflare challenge after Jint 4.11.0 (#1449), Microsoft's sign-in after `document.createEvent` and the URL parts of links (#1517),
-the partial re-run for Google and Microsoft after the script limits (#1450), the Cloudflare challenge after the `nonce` IDL
-attribute (#1447), the hCaptcha run (#1448), Google's lite sign-in form (#1451) and GitHub's sign-in after the CSSOM core (#1452)
-directly below, then the re-run of 2026-12-17 (#1405); the first run of 2026-12-16 (#1389) follows them as "before".
+The newest run is that of 2026-12-22 (#1454): the whole list after the six fixes of the epic, directly below, with an overview
+before and now, the next cause of every site that does not pass, and the prioritised follow-ups. Below it are the runs of
+2026-12-21 of the individual fixes: Turnstile and the Cloudflare challenge after Jint 4.11.0 (#1449), Microsoft's sign-in after
+`document.createEvent` and the URL parts of links (#1517), the partial re-run for Google and Microsoft after the script limits
+(#1450), the Cloudflare challenge after the `nonce` IDL attribute (#1447), the hCaptcha run (#1448), Google's lite sign-in form
+(#1451) and GitHub's sign-in after the CSSOM core (#1452); then the re-run of 2026-12-17 (#1405); the first run of 2026-12-16
+(#1389) follows them as "before".
 
 **Why Chromium appears in this report.** Chromium is not part of ManagedWebEngine, and the engine does not use it. It is only
 the yardstick of the measurement: the real-site tool (`tests/ManagedWebEngine.RealSites`) loads every page a second time in
@@ -16,6 +19,179 @@ environment is the reason (for example a headless browser in a data centre); if 
 the reason is in the engine, and the side-by-side screenshots and errors show where. The "Chromium" columns are therefore the
 expected result, not a second product under test. Chromium is used only by this test tool, which runs locally and in the
 nightly workflow; it is in no package and no host of the engine.
+
+## Re-run of 2026-12-22 after the six fixes of the epic (#1454)
+
+Follow-up 10 of the re-run of 2026-12-17: the whole list of `tests/bot-checks.txt` again, after the `nonce` IDL attribute (#1447),
+`style` on SVG elements (#1448), the BigInt fix with Jint 4.11.0 and the stack of uncaught errors (#1449), the script limits
+(#1450), the paint order in flex and grid containers for Google's lite form (#1451) and the CSSOM core (#1452), and with the
+`document.createEvent` and link URL parts of #1517 (all on main).
+
+- Command: `dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- tests/bot-checks.txt artifacts/bot-checks --firefox-mask --settle-seconds 8`,
+  in the agent container (2 cores) on this branch, Chromium 156.0.8078.4 headless; load event (timeout 30 s), 8 s to settle,
+  no cookies kept, nothing clicked or typed, no account used (the test account question stays with the CEO, as the ticket
+  says; every sign-in page was only looked at, none was filled). Took 4.8 min.
+- Screenshots (engine, Firefox mask, Chromium) and `results.json`: [bot-checks/2026-12-22/](bot-checks/2026-12-22/). The
+  Chromium columns are the yardstick only, see "Why Chromium appears in this report" above.
+- "Before" is the first run of 2026-12-16 (#1389, section "First run" below) and, where it differs, the re-run of 2026-12-17
+  (#1405); between them and today the per-fix runs of 2026-12-21 sit above.
+- Diagnostics (temporary, not committed): local pages on `http://127.0.0.1:8765/` with the widget's public test site key
+  (reCAPTCHA `6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI`, Turnstile `1x00000000000000000000AA`) and an explicit `render`, run
+  through the same tool in the engine and in Chromium; a wrapper logs with `console.error` the script and iframe insertions, the
+  `message` events, the `load` and `error` events of scripts and the state of `grecaptcha` / `___grecaptcha_cfg` after 6 and
+  10 s. A second page tests `postMessage` from the page into a cross-origin frame in a closed shadow root.
+
+### Overview: before and now
+
+States as in the first run: **passed** (the check or form works as in a browser; an interactive check only counts as passed when
+its widget is drawn, nothing was clicked), **broken** (the widget or page does not come up), **challenge shown**.
+
+| Site | Before (2026-12-16 / 2026-12-17), own | Before, Firefox mask | Now, engine (own) | Now, engine (Firefox mask) | Chromium now | Next cause (class) |
+|---|---|---|---|---|---|---|
+| [Cloudflare Turnstile](https://demo.turnstile.workers.dev/) | broken: no widget (iframe in a closed shadow root; then BigInt `TypeError`) | same | **broken**: loaded 3.4 s, 0 errors, no widget box, no "Success!" ([engine](bot-checks/2026-12-22/cloudflare-turnstile/engine.png)) | **broken**, same ([firefox](bot-checks/2026-12-22/cloudflare-turnstile/engine-firefox.png)) | passed, "Success!" ([chromium](bot-checks/2026-12-22/cloudflare-turnstile/chromium.png)) | the frame never gets to `translationInit`/`complete` after `requestExtraParams` (script error, silent) |
+| [Cloudflare challenge](https://www.scrapingcourse.com/cloudflare-challenge) | broken: `<noscript>` text; then blank (CSP) | same | **challenge shown, then stops**: HTTP 403, "Performing security verification" and Ray ID as in Chromium, 2 errors ([engine](bot-checks/2026-12-22/cloudflare-challenge/engine.png)) | same ([firefox](bot-checks/2026-12-22/cloudflare-challenge/engine-firefox.png)) | challenge shown, 403, goes on to `challenges.cloudflare.com` ([chromium](bot-checks/2026-12-22/cloudflare-challenge/chromium.png)) | `TypeError` without a message in the orchestration script, cancelled `blob:` worker (script error) |
+| [reCAPTCHA v2](https://www.google.com/recaptcha/api2/demo) | error page in the `<noscript>` fallback; then empty 308×82 frame, `'r3' of undefined` | fallback error page | **broken**: form, no checkbox, 0 errors, 0 iframes ([engine](bot-checks/2026-12-22/recaptcha-v2/engine.png)) | **broken**, same ([firefox](bot-checks/2026-12-22/recaptcha-v2/engine-firefox.png)) | passed, "I'm not a robot" ([chromium](bot-checks/2026-12-22/recaptcha-v2/chromium.png)) | `recaptcha__en.js` never finishes its start, silently (script error or limit, not visible) |
+| [hCaptcha](https://accounts.hcaptcha.com/demo) | broken: "browser plugins … blocking" | same | **passed**: the "I am human" checkbox drawn, 0 errors ([engine](bot-checks/2026-12-22/hcaptcha/engine.png)) | **passed**, same ([firefox](bot-checks/2026-12-22/hcaptcha/engine-firefox.png)) | passed ([chromium](bot-checks/2026-12-22/hcaptcha/chromium.png)) | none for the widget; script time 9.5 s against 0.7 s (limit/performance) |
+| [Google sign-in](https://accounts.google.com/ServiceLogin) | error page ("doesn't support JavaScript"); then `WebLiteSignIn` with two links painted | `GlifWebSignIn`, form drawn, memory stop | **passed**: `WebLiteSignIn`, card with logo, "Sign in", field, "Next", "Create account", 0 errors, 5.6 s ([engine](bot-checks/2026-12-22/google-signin/engine.png)) | **form drawn, load event missing**: `GlifWebSignIn`, "Loading" still in the text, no load event within 30 s, 0 errors ([firefox](bot-checks/2026-12-22/google-signin/engine-firefox.png)) | passed ([chromium](bot-checks/2026-12-22/google-signin/chromium.png)) | Firefox flow: script and style/layout time (limit/performance) |
+| [Microsoft sign-in](https://login.microsoftonline.com/) | error page `/jsdisabled`; then blank (`RangeError`) | same | **passed**: identifier form and "Sign-in options" box, 0 errors, 9.4 s ([engine](bot-checks/2026-12-22/microsoft-signin/engine.png)) | **passed**: identifier form, no "Sign-in options" box, 0 errors, 7.4 s ([firefox](bot-checks/2026-12-22/microsoft-signin/engine-firefox.png)) | passed ([chromium](bot-checks/2026-12-22/microsoft-signin/chromium.png)) | script time 7.6 s against 0.1 s (limit/performance); hidden frames (1 document against 5) |
+| [GitHub sign-in](https://github.com/login) | broken: `reportError`, `DocumentFragment`; then 7 errors (`insertRule`, …) | same | **form drawn, 3 uncaught errors**: no heading, no "Continue with Google/Apple", no passkey button, 11.5 s ([engine](bot-checks/2026-12-22/github-signin/engine.png)) | same, 3 errors, 11.6 s ([firefox](bot-checks/2026-12-22/github-signin/engine-firefox.png)) | passed ([chromium](bot-checks/2026-12-22/github-signin/chromium.png)) | `getElementsByName` missing (missing feature); `indexOf` of undefined (script error, unknown) |
+
+Of the seven sites, **hCaptcha, Google (own identity) and Microsoft pass** (their widget or form is drawn without a script
+error), Google with the Firefox mask passes except for the load event, GitHub shows its form with three script errors, and
+**Turnstile, the Cloudflare challenge and reCAPTCHA do not**. Every failure is now inside the engine; no site refused it. The
+number of passing sites (own identity) went from 0 of 7 on 2026-12-16 (all `<noscript>` error pages or broken widgets) to 3 of 7
+(4 of 7 counting GitHub's form), and the Firefox mask no longer decides anything except the "Sign-in options" box of Microsoft
+(which is now shown for the own identity and not for the mask: the reverse of 2026-12-21) and Google's flow.
+
+**User agent.** Google serves the own identity the lite flow (`WebLiteSignIn`, drawn completely now, since #1451) and the mask the
+full flow (`GlifWebSignIn`, which is also drawn, but its script and layout run 16 s and 32 s of tasks). No site's behaviour
+depends on the user agent in a way that fails the engine. **TLS fingerprint.** Still not observed: every page again answered the
+engine with the same HTTP status as Chromium (the challenge 403 to both) and the engine's request to `challenges.cloudflare.com`
+that Chromium makes (the private access token request, HTTP 401) is not seen (no failed request to it; the tool does not list
+successful ones), and the challenge script stops first, so Cloudflare has still not visibly judged the engine.
+
+### Per site (2026-12-22)
+
+Script: cumulative script time; long tasks: count (sum). Engine figures are own identity / Firefox mask.
+
+| Site | Engine HTTP, load | Errors (engine) | Script (ms) | Long tasks | Chromium: load, script, long tasks |
+|---|---|---|---|---|---|
+| Turnstile | 200, 3.4 s / 3.1 s | 0 / 0 | 1777 / 1722 | 5 (3922 ms) / 5 (3981 ms) | 0.3 s, 32 ms, 0 |
+| Cloudflare challenge | 403, 3.8 s / 4.2 s | 2 / 2 (1 uncaught, 1 console) | 3269 / 3883 | 5 (5342 ms) / 6 (6264 ms) | 0.6 s, 711 ms, 4 (545 ms); 3 documents |
+| reCAPTCHA | 200, 4.2 s / 3.9 s | 0 / 0 | 1296 / 1233 | 4 (3248 ms) / 4 (3068 ms) | 0.6 s, 575 ms, 3 (373 ms); 3 iframes |
+| hCaptcha | 200, 3.8 s / 3.9 s | 0 / 0 | 9554 / 9255 | 12 (12007 ms) / 12 (11667 ms); longest 2.6 s in `api.js` | 0.3 s, 739 ms, 5 (752 ms) |
+| Google | 200, 5.6 s / timed out (30 s) | 0 / 0 | 1812 / 16196 | 6 (4801 ms) / 12 (32355 ms); longest 8.5 s style and layout (mask) | 0.3 s, 119 ms, 2 (136 ms) |
+| Microsoft | 200, 9.4 s / 7.4 s | 0 / 0 | 7600 / 6521 | 25 (11438 ms) / 22 (10061 ms); longest 3.7 s in `ConvergedLogin_PCore` | 0.5 s, 98 ms, 0; 5 documents |
+| GitHub | 200, 11.5 s / 11.6 s | 3 / 3 | 6209 / 6248 | 7 (9613 ms) / 8 (9786 ms); longest 4.0 s in `core-*.js` | 0.4 s, 206 ms, 3 (237 ms) |
+
+### Next cause per site that does not pass, with the evidence
+
+**Cloudflare Turnstile: script error (silent), after the transport was ruled out.** The challenge frame is created in the
+widget's closed shadow root (as a child of a `DocumentFragment` first, as in Chromium), loads from `challenges.cloudflare.com`
+and runs about 1.6 s of script without an error. Messages between frame and `api.js` in the diagnostic page, engine against
+Chromium:
+
+| Engine | Chromium |
+|---|---|
+| `food` 1 (a heartbeat of the frame), `init`, `requestExtraParams`, then only `food` 2 … 14 and `overrunBegin` | `init`, `requestExtraParams`, **`translationInit`**, `food` 1, **`complete`** (token "XXXX.DUMMY.TOKEN.XXXX") |
+
+So the frame reaches `api.js` (its messages arrive), and `api.js` receives `requestExtraParams`; what is missing is the answer:
+`api.js` answers it with an `extraParams` message that carries a fingerprint of the page (`wPr`: about 30 values from the
+document, its `<meta>` and `<script>` counts, the widget's box, the viewport, `shadowRoot`, …), and the frame then sends
+`translationInit`. Either `api.js` does not send it (one of the values throws or hangs without a visible error) or the frame
+does not take it. The transport itself works: in a local test page `postMessage` from the page into a cross-origin frame in a
+closed shadow root (directly and through a `DocumentFragment`) and the echo back arrive in the engine as in Chromium, as does
+`message`'s `origin`. **Class: script error (silent).** An uncaught error in a message listener would show in the console; there
+is none, so the next step is a trace of `api.js`'s handler (a first attempt with a patched local copy failed: `api.js` refuses to run
+unless it comes from `challenges.cloudflare.com`, so the trace needs a host hook or a request rewrite, not a local copy).
+
+**Cloudflare managed challenge: script error, then a worker cancelled.** The orchestration script loads and runs (the `nonce`
+and the BigInt fixes work), the page shows "Performing security verification" with the Ray ID. Then one `Uncaught TypeError:`
+**without a message**, from an obfuscated function (the names change per request; on this run `Bnb` ← `GR` ← `W` in
+`…/orchestrate/chl_page/v1?ray=…:1:525986`, with the mask `PC` ← `mBb` ← `QX`), and "The worker blob:https://www.scrapingcourse.com/…
+failed: The script execution was canceled." (Jint's cancellation: the page's worker was stopped while it ran; most likely a
+consequence of the `TypeError`, not verified). The engine then commits 1 document and reports no failed request to
+`challenges.cloudflare.com`; Chromium commits 3 documents, gets the 401 of its private access token request and one DNS
+failure of `brunhild.challenges.cloudflare.com` (Chromium's own environment). **Class: script error.** A message-less
+`TypeError` is thrown by something that is not Jint's own "x is not a function" (those carry text), so it is most likely an
+error object created by a binding or by the page; the frame's position is in the table's stack, the next step is a first-chance
+trace of the .NET stack at that throw (as #1449 did for the BigInt). Whether Cloudflare's checks or the TLS fingerprint let the
+engine through cannot be judged before this script runs through.
+
+**reCAPTCHA v2: script error or limit, silent.** The page's `api.js` runs (`___grecaptcha_cfg` has `render`, `onload`, `anchor-ms`
+and `execute-ms` from it) and inserts `recaptcha__en.js`. In Chromium that script runs, fires its `load` event, calls the
+page's `onload` callback, adds `gor`, `es`, `count`, `clients`, … to the configuration and renders the anchor frame (`api2/anchor`)
+and the challenge frame (`api2/bframe`). In the engine the script runs for about 1.2 s of script time, but its `load` event never
+comes (nor an `error` event), `grecaptcha` has only `ready` (not `render`, `reset`, `execute`), the configuration stays at the four
+keys, the `onload` callback is never called after 10 s, and neither a console error nor an uncaught error is reported. Dynamic
+scripts' `load` events do work in the engine (checked on a local page), so the script did not end normally. The earlier `'r3' of
+undefined` is gone (it came out of the anchor frame, which is not created now). Unhandled promise rejections are not reported
+by the engine (see 2026-12-21), so a rejected promise inside the script would stay invisible. **Class: script error or limit,
+not visible.** The next step is to report unhandled rejections and, with them, find where `recaptcha__en.js` stops.
+
+**GitHub sign-in: missing feature and script errors.** The form is drawn (username, password, "Sign in", "Create an account",
+footer; similarity 0.92); the heading "Sign in to GitHub", the logo, "Continue with Google/Apple" and "Sign in with a passkey"
+(all in Chromium) are not. Three uncaught errors, in this order:
+1. `TypeError: Property 'getElementsByName' of object is not a function` at `core-*.js:150:2637`, called from an event
+   dispatch: **missing feature**, `Document.getElementsByName` does not exist in the engine (only `getElementsByTagName`,
+   `getElementsByClassName`; not in `src/`).
+2. and 3. `TypeError: Cannot read property 'indexOf' of undefined` twice at `app-runtime-*.js:2:70273` (`T` ← `w` ← `w`), as in
+   2026-12-21 (the three `indexOf` errors of 2026-12-17 became these two); the value that is undefined is not known. **Class:
+   script error, unknown cause** (the React parts that draw the missing elements are the most likely place where it breaks).
+4. Script time 6.2 s against 0.2 s and the longest task 4.0 s in `core-*.js` (**limit/performance**).
+
+**Smaller remainders of sites that pass.**
+- *Microsoft*: the Next button's right edge sits at the box's outer edge (about 44 px further right than in Chromium, see the
+  screenshot; a layout difference, unchanged from #1517). The page's script takes 7.6 s (0.1 s in Chromium), so the form comes
+  after 9.4 s. Chromium commits 4 more documents (hidden frames); the engine none, without an error. The "Sign-in options" box
+  comes up with the own identity and not with the Firefox mask now, the reverse of 2026-12-21; why the page chooses so is
+  open (user agent or a flag of the page).
+- *Google, own identity*: the card is drawn as in Chromium (similarity about 100 %).
+- *Google, Firefox mask*: 12 long tasks (32 s), the longest 8.5 s of style and layout (epic "Inkrementelles Layout") and 8.2 s
+  of script; the load event came after the 30 s limit of the tool (20.6 s on 2026-12-21; the runs share a 2-core container, so
+  the number varies). The `length` of `undefined` error of `AccountsSignInUi` is not reported in this run, most likely because
+  the script did not get as far; do not count it as fixed.
+- *hCaptcha*: the widget is drawn in both identities; the page's script runs 9.3–9.6 s (0.7 s in Chromium) in 12 long tasks, the
+  longest 2.6 s in `api.js`.
+
+### Classified causes (2026-12-22)
+
+| Cause class | Sites | Evidence |
+|---|---|---|
+| Script error, silent | Turnstile; reCAPTCHA | Turnstile: the frame's `translationInit` and `complete` never come after `requestExtraParams`, no error, transport proven; reCAPTCHA: `recaptcha__en.js` never fires `load`, `grecaptcha` has only `ready`, no error |
+| Script error with message | Cloudflare challenge; GitHub | message-less `TypeError` and a cancelled worker; `indexOf` of undefined twice |
+| Missing feature | GitHub | `Document.getElementsByName` |
+| Limit (time, not memory) | Google (mask), hCaptcha, Microsoft, GitHub | script 6–16 s against 0.1–0.7 s in Chromium; one task of 8.5 s style and layout; no memory or call stack stop in any site (#1450's limits no longer fire) |
+| User agent | none that fails the engine | Google's flow differs by identity, both are drawn |
+| TLS | none observed | same HTTP status as Chromium everywhere; Cloudflare's judgement not reached yet |
+| Fixed since 2026-12-17 | `nonce` (#1447), SVG `style` and `Image` (#1448), BigInt in compound assignments (#1449), call stack and memory (#1450), Google's lite form (#1451), `insertRule` (#1452), `createEvent`/link parts (#1517) | hCaptcha, Google and Microsoft pass; the Cloudflare challenge's orchestration script runs; Turnstile and the challenge no longer end in an error of the frame |
+
+### Proposed follow-up tickets (prioritised, 2026-12-22)
+
+1. **Report unhandled promise rejections to the console** (P1, Core/Script.Jint, diagnostics, small): the engine reports uncaught
+   errors with their stack but not "Uncaught (in promise)"; async challenge code (reCAPTCHA, Turnstile, Cloudflare) hides its
+   errors there. Also a script that is stopped by a limit or by `terminate` should say so in the console. Expected effect: the
+   three silent failures get a message, and the next causes below become findable.
+2. **reCAPTCHA: why `recaptcha__en.js` never finishes** (P1, Script.Jint/Core, M; after 1): trace what the script waits for or
+   where it stops (first-chance trace as #1449). Expected effect: the anchor and challenge frames get created and the checkbox is
+   drawn.
+3. **Turnstile: the answer to `requestExtraParams`** (P1, Script.Jint/Core, M; after 1): find why the frame never sends
+   `translationInit`/`complete` (the page's `extraParams` message with its fingerprint values, or its handling in the frame);
+   `postMessage` between page and frame in a closed shadow root works. Expected effect: Turnstile's "Success!".
+4. **Cloudflare challenge: the message-less `TypeError` and the cancelled worker** (P1, Script.Jint, M): locate the throw
+   (stack of the .NET exception), fix its cause, check that the worker survives. Expected effect: the challenge goes on to
+   `challenges.cloudflare.com`; then, and only then, Cloudflare's and the TLS fingerprint's verdict on the engine can be read.
+5. **`Document.getElementsByName`** (P2, Script.Jint bindings, small) and **GitHub's `indexOf` of undefined** (P2, M, a
+   diagnostic first: which value is undefined at `app-runtime-*.js:2:70273`). Expected effect: GitHub's heading, social
+   buttons and passkey button come up; the form's scripts run without errors.
+6. **Script time and long tasks** (P2, Script.IL epic and "Inkrementelles Layout", L): 6–16 s of script on hCaptcha, Microsoft,
+   GitHub and Google's full flow, against 0.1–0.7 s in Chromium, and an 8.5 s style and layout task; Google's full flow no
+   longer finishes within 30 s on a 2-core machine. Expected effect: sign-in pages usable in about 1 s, no load timeouts.
+7. **Microsoft: hidden frames, "Sign-in options" and the Next button's edge** (P3, Core/Layout, M): the 4 documents Chromium
+   commits (session and desktop SSO probes) are not committed in the engine without a message; the Next button ends 44 px too
+   far right. Expected effect: closer to Chromium; no blocker.
+8. **Re-run after 1 to 7** (P3, tests): the same list and diagnostics; then Cloudflare's verdict, the TLS question and, if the
+   CEO decides so and names a test account, how far a sign-in goes to the password step (not part of this ticket).
 
 ## Turnstile's BigInt error located (#1449, 2026-12-21)
 
