@@ -144,12 +144,34 @@ public sealed class DynamicStateTests
         var page = new StyledDocument();
         var a = page.Add("a");
         var (engine, _) = Styled(page, "a { color: red }");
+        a.ClearLayoutFlags();
 
         a.SetState(ElementState.Hover, on: true);
         engine.UpdateStyles(page.Document, StyledDocument.Environment);
 
         Assert.Equal(0, engine.RestyledElements);
         Assert.Equal(NodeFlags.None, a.Flags);
+    }
+
+    [Fact]
+    public void A_changed_style_marks_the_element_for_layout_and_an_unchanged_one_does_not()
+    {
+        var page = new StyledDocument();
+        var a = page.Add("a");
+        var b = page.Add("b");
+        var (engine, _) = Styled(page, "a:hover { color: green } b { color: red }");
+        a.ClearLayoutFlags();
+        b.ClearLayoutFlags();
+        page.Document.ClearLayoutFlags();
+
+        a.SetState(ElementState.Hover, on: true);
+        b.SetState(ElementState.Hover, on: true);
+        engine.UpdateStyles(page.Document, StyledDocument.Environment);
+
+        // #1478: the layout builds a's boxes again and keeps b's.
+        Assert.Equal(NodeFlags.SelfLayoutDirty, a.Flags);
+        Assert.Equal(NodeFlags.None, b.Flags);
+        Assert.True(a.ParentElement!.Flags.HasFlag(NodeFlags.ChildLayoutDirty));
     }
 
     private static (AngleSharpStyleEngine Engine, int Restyled) Styled(StyledDocument page, string css)

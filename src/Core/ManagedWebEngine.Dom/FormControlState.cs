@@ -273,7 +273,7 @@ public sealed class FormControlState
     private void Changed(bool style = false)
     {
         _owner.NodeDocument.VerifyAccess();
-        _owner.NodeDocument.MarkLayoutDirty();
+        _owner.MarkSelfLayoutDirty();
         if (style)
         {
             _owner.NoteFormStateChanged();
