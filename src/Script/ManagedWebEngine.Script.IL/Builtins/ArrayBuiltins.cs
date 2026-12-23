@@ -67,7 +67,16 @@ internal sealed partial class Realm
     private void SetUpArray()
     {
         var p = ArrayPrototype;
-        var ctor = Constructor("Array", 1, p, (_, a) => NewArray(a, ArrayPrototype), (a, nt) => NewArray(a, PrototypeFrom(nt, ArrayPrototype)));
+        var ctor = _arrayConstructor = Constructor("Array", 1, p, (_, a) => NewArray(a, ArrayPrototype), (a, nt) => NewArray(a, PrototypeFrom(nt, ArrayPrototype)));
+        Getter(ctor, JsSymbol.Species, "[Symbol.species]", t => t);
+        _arraySpeciesGetter = ctor.GetOwnKey(JsSymbol.Species)!.Getter;
+        var unscopables = new JsObject(null);
+        foreach (var name in (string[])["at", "copyWithin", "entries", "fill", "find", "findIndex", "findLast", "findLastIndex", "flat", "flatMap", "includes", "keys", "toReversed", "toSorted", "toSpliced", "values"])
+        {
+            unscopables.DefineOwn(name, new PropertySlot(true, PropertyFlags.All));
+        }
+
+        p.DefineOwnKey(JsSymbol.Unscopables, new PropertySlot(unscopables, PropertyFlags.Configurable));
         Method(ctor, "isArray", 1, (_, a) => IsArray(A(a, 0)));
         Method(ctor, "of", 0, (t, a) =>
         {
@@ -302,7 +311,7 @@ internal sealed partial class Realm
             var length = LengthOf(o);
             var start = Clamp(A(a, 0), length, 0);
             var end = Clamp(A(a, 1), length, length);
-            var result = NewArrayOfLength(0);
+            var result = ArraySpeciesCreate(o, Math.Max(end - start, 0));
             var n = 0.0;
             for (var i = start; i < end; i++, n++)
             {
@@ -329,7 +338,7 @@ internal sealed partial class Realm
                 throw TypeError("Splice would exceed the maximum array length");
             }
 
-            var removed = NewArrayOfLength(0);
+            var removed = ArraySpeciesCreate(o, deleteCount);
             for (var k = 0.0; k < deleteCount; k++)
             {
                 Tick();
@@ -580,7 +589,7 @@ internal sealed partial class Realm
         Method(p, "map", 1, (t, a) =>
         {
             var (o, length, callback) = CallbackIteration(t, a);
-            var result = NewArrayOfLength(length);
+            var result = ArraySpeciesCreate(o, length);
             for (var i = 0.0; i < length; i++)
             {
                 Tick();
@@ -596,7 +605,7 @@ internal sealed partial class Realm
         Method(p, "filter", 1, (t, a) =>
         {
             var (o, length, callback) = CallbackIteration(t, a);
-            var result = NewArrayOfLength(0);
+            var result = ArraySpeciesCreate(o, 0);
             var to = 0.0;
             for (var i = 0.0; i < length; i++)
             {
@@ -655,24 +664,25 @@ internal sealed partial class Realm
             var o = ToObject(t);
             var length = LengthOf(o);
             var depth = A(a, 0) is Undefined ? 1 : Math.Max(ToIntegerOrInfinity(A(a, 0)), 0);
-            var result = NewArrayOfLength(0);
+            var result = ArraySpeciesCreate(o, 0);
             Flatten(result, o, length, 0, depth, null, Undefined.Value);
             return result;
         });
         Method(p, "flatMap", 1, (t, a) =>
         {
             var (o, length, callback) = CallbackIteration(t, a);
-            var result = NewArrayOfLength(0);
+            var result = ArraySpeciesCreate(o, 0);
             Flatten(result, o, length, 0, 1, callback, A(a, 1));
             return result;
         });
         Method(p, "concat", 1, (t, a) =>
         {
-            var result = NewArrayOfLength(0);
+            var o = ToObject(t);
+            var result = ArraySpeciesCreate(o, 0);
             var n = 0.0;
-            foreach (var item in a.Prepend(ToObject(t)))
+            foreach (var item in a.Prepend(o))
             {
-                if (item is JsObject array && IsArray(array))
+                if (item is JsObject array && IsConcatSpreadable(array))
                 {
                     var length = LengthOf(array);
                     if (n + length > MaxSafeInteger)
@@ -692,6 +702,11 @@ internal sealed partial class Realm
                 }
                 else
                 {
+                    if (n >= MaxSafeInteger)
+                    {
+                        throw TypeError("Invalid array length");
+                    }
+
                     CreateData(result, Index(n++), item);
                 }
             }
@@ -700,6 +715,50 @@ internal sealed partial class Realm
             return result;
         });
     }
+
+    private JsFunction _arrayConstructor = null!;
+
+    private object _arraySpeciesGetter = null!;
+
+    /// <summary>
+    /// ArraySpeciesCreate (ECMA-262 10.4.2.3): a plain array unless the original is an array whose constructor names another
+    /// constructor through Symbol.species. The intrinsic Array with its own species getter takes the short way.
+    /// </summary>
+    private JsObject ArraySpeciesCreate(JsObject original, double length)
+    {
+        if (!IsArray(original))
+        {
+            return NewArrayOfLength(length);
+        }
+
+        var constructor = Get(original, "constructor");
+        if (ReferenceEquals(constructor, _arrayConstructor) && ReferenceEquals(_arrayConstructor.GetOwnKey(JsSymbol.Species)?.Getter, _arraySpeciesGetter))
+        {
+            return NewArrayOfLength(length);
+        }
+
+        if (constructor is JsObject c)
+        {
+            constructor = Get(c, JsSymbol.Species);
+            if (constructor is null)
+            {
+                constructor = Undefined.Value;
+            }
+        }
+
+        if (constructor is Undefined)
+        {
+            return NewArrayOfLength(length);
+        }
+
+        return constructor is JsFunction { IsConstructor: true } species
+            ? (JsObject)species.Construct([length], species)
+            : throw TypeError("object.constructor[Symbol.species] is not a constructor");
+    }
+
+    /// <summary>IsConcatSpreadable (ECMA-262 23.1.3.2.1): Symbol.isConcatSpreadable decides, else whether it is an array.</summary>
+    private static bool IsConcatSpreadable(JsObject o) =>
+        Get(o, JsSymbol.IsConcatSpreadable) is var spreadable && spreadable is not Undefined ? ToBoolean(spreadable) : IsArray(o);
 
     private static bool ArrayChainPlain(JsArray array) =>
         array.Prototype is { } proto && proto.OwnKeys().All(k => !JsObject.IsIndex(k)) && (proto.Prototype?.OwnKeys().All(k => !JsObject.IsIndex(k)) ?? true);

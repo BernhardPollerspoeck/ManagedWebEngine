@@ -3959,3 +3959,46 @@ Not in #1483: an object a script inserts later, or whose `data` a script changes
 | Hosts | — | the headless host and the Avalonia, WPF and WinForms demos reference the media program, so it lands next to the renderer and the GPU program (also in their publish output) | the ticket's publish path |
 | tests | — | `MediaBackendContract` runs through the wire against the test backend (`TestMediaBackendThroughProcessContractTests`, in-test server) and behind the real program against GStreamer and Media Foundation (`...ThroughProcessContractTests`, skipping themselves off Windows or without GStreamer and the elements `tests/run-autotest.sh` asks for), plus a test whose backend reads inside `Load` from a source of unknown length; Host.Headless.Tests `MediaProcessTests`: a video plays out of process, killing the media process gives MEDIA_ERR_DECODE, a new playback starts it again | the ticket |
 | — | — | not done: a sandbox of the media process, camera and microphone, WebRTC, hosts out of process by default (out of scope) | the ticket |
+
+### 9.130 Script.IL: Symbol.species, Symbol.unscopables, Symbol.isConcatSpreadable, legacy RegExp, json-superset (#1467)
+
+| Where | Was | Now | Why |
+|---|---|---|---|
+| Script (contract) | — | unchanged | the ticket: language and library of the own engine only |
+| Script.IL, `Builtins/ArrayBuiltins.cs` | `map`, `filter`, `slice`, `splice`, `concat`, `flat`, `flatMap` made a plain array; `concat` spread arrays only; no `Array[Symbol.species]`, no `Array.prototype[Symbol.unscopables]` | ArraySpeciesCreate (10.4.2.3) for these seven (the intrinsic `Array` with its own species getter takes the short way, a plain array without calling the getter); `concat` spreads by IsConcatSpreadable (`Symbol.isConcatSpreadable`, else IsArray); the `Array[Symbol.species]` getter; `Array.prototype[Symbol.unscopables]`, a null-prototype object with the sixteen names of ES2025 | Symbol.species, Symbol.isConcatSpreadable, Symbol.unscopables |
+| Script.IL, `Runtime.Dynamic.cs` | a with object bound every name it has | HasBinding of an object environment asks `Symbol.unscopables` (a truthy entry hides the name); GetBindingValue and SetMutableBinding check the binding again, a binding gone meanwhile is a ReferenceError in strict code (undefined, or a new property, in sloppy code) | Symbol.unscopables |
+| Script.IL, `Builtins/RegExpBuiltins.cs` | `compile` on every RegExp | the legacy static properties of the RegExp legacy features proposal (Annex B): `RegExp.input`/`$_` (get and set), `lastMatch`/`$&`, `lastParen`/`$+`, `leftContext`/`` $` ``, `rightContext`/`$'`, `$1` to `$9`, accessors on `RegExp` itself only (another receiver is a TypeError); every successful RegExpBuiltinExec of a RegExp made by `RegExp` itself (or a literal) updates them, kept lazily as the last match; a match of a subclass instance invalidates them (reading is a TypeError until the next match), and `compile` refuses a subclass instance ([[LegacyFeaturesEnabled]]) | legacy-regexp |
+| Script.Parser | U+2028 and U+2029 in string literals | unchanged: the parser had json-superset already | json-superset |
+| tests | five features on `FeatureSkipList.OwnEngine` | off it: `Symbol.species`, `Symbol.unscopables`, `Symbol.isConcatSpreadable`, `legacy-regexp`, `json-superset` | the ticket |
+
+test262 (`--engine il`, `baseline-il.txt`): **40077 of 40780** passed (was 39691 of 40437), 6796 skipped by feature, 22.9 min
+on 2 cores (while builds ran). The gate against the previous `baseline-il-passed.txt`: **0 regressions**, 386 newly passed
+(Array.prototype 124, TypedArray.prototype 110, RegExp.prototype 27, `language/statements/with` 11, the `Symbol.species`
+getters of every constructor and others; the diff of `baseline-il-passed.txt` lists them per test). Of the 366 vendored tests
+that name one of the five features, 343 run (23 need a second realm or SharedArrayBuffer and stay skipped) and 339 pass; the
+four failures are three tests of immutable ArrayBuffers (`transferToImmutable`, a proposal, not in the scope) and
+`language/statements/with/unscopables-inc-dec.js`: `x++` in a with block resolves the name twice (once to read, once to
+write), so the `Symbol.unscopables` getter runs twice. No vendored test names `legacy-regexp` (they are in `test/annexB`,
+which is not vendored), so the legacy static properties are covered by `RegExpTests.LegacyFeatures`; the Array protocols by
+`StandardLibraryTests.ArraySymbolProtocols`, with by `EvalAndWithTests.WithHonoursSymbolUnscopables`. Jint is unchanged.
+
+`JavaScriptBenchmarks` (`tests/run-benchmarks.sh artifacts/benchmarks --filter '*JavaScriptBenchmarks.Own*'`), the own engine
+on main and on this ticket, agent container, 2 cores, short job (3 iterations), one run each right after the other; mean time and
+allocated bytes per call. Only the tokenizer touches a changed path (every `exec` keeps its match for the legacy properties);
+the allocations are the same in every workload, and the times move within the short job's spread (its error column is
+larger than every difference):
+
+| Workload | main | #1467 |
+|---|---:|---:|
+| fib(20) | 2.47 ms, 1882 KB | 2.10 ms, 1882 KB |
+| property loop | 1.28 ms, 233 KB | 1.53 ms, 233 KB |
+| array sum | 1.32 ms, 229 KB | 1.14 ms, 229 KB |
+| string concat | 0.25 ms, 271 KB | 0.19 ms, 271 KB |
+| string `+=` | 2.92 ms, 4104 KB | 3.56 ms, 4104 KB |
+| string `join` | 7.70 ms, 3517 KB | 8.78 ms, 3517 KB |
+| polymorphic site | 1.05 ms, 219 KB | 1.01 ms, 219 KB |
+| megamorphic site | 1.14 ms, 219 KB | 1.01 ms, 219 KB |
+| object creation | 2.31 ms, 2735 KB | 2.52 ms, 2735 KB |
+| 10000 awaits | 22.5 ms, 18 283 KB | 15.6 ms, 18 283 KB |
+| generator 100000 | 32.3 ms, 46 107 KB | 33.5 ms, 46 107 KB |
+| regex tokenizer | 52.3 ms, 42 573 KB | 43.8 ms, 42 573 KB |
