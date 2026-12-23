@@ -110,7 +110,8 @@ public sealed class WebViewCore
     /// <summary>
     /// A link was clicked; unless a handler sets Handled, the view navigates to it. In <see cref="MailMode"/> (#1457) the view
     /// never navigates: every link (also in an iframe and with a target), every submitted form and every declarative refresh
-    /// of the page comes here, and Handled changes nothing.
+    /// of the page comes here, and Handled changes nothing; <see cref="WebViewLinkClickedEventArgs.Kind"/> says which, so a host
+    /// never opens a refresh, which no person asked for, as if it were a click.
     /// </summary>
     public event EventHandler<WebViewLinkClickedEventArgs>? LinkClicked;
 
@@ -532,7 +533,8 @@ public sealed class WebViewCore
     /// Mail mode (#1457), for HTML mails: the page runs no script (<c>noscript</c> shows), loads no remote content (http, https,
     /// ws, file: shares on another machine) until <see cref="AllowRemoteContent"/> and reports what it blocked
     /// (<see cref="RemoteContentBlocked"/>), and never navigates by itself: links, forms and refreshes raise
-    /// <see cref="LinkClicked"/> only. Loads, links and forms follow it at once; the scripts of a document already shown keep
+    /// <see cref="LinkClicked"/> only, with <see cref="WebViewLinkClickedEventArgs.Kind"/> telling a refresh (no action of the
+    /// person) from a clicked link or a submitted form. Loads, links and forms follow it at once; the scripts of a document already shown keep
     /// running, so set it before navigating.
     /// </summary>
     public bool MailMode
@@ -1378,12 +1380,12 @@ public sealed class WebViewCore
 
             case Host.LinkClicked or NavigationRequested or FormSubmitted when _mailMode:
                 // Mail mode (#1457): the view never navigates; links, refreshes and forms are the host's.
-                LinkClicked?.Invoke(this, new WebViewLinkClickedEventArgs(message switch
+                LinkClicked?.Invoke(this, message switch
                 {
-                    Host.LinkClicked clicked => clicked.Url,
-                    NavigationRequested requested => requested.Url,
-                    _ => ((FormSubmitted)message).Url,
-                }));
+                    Host.LinkClicked clicked => new WebViewLinkClickedEventArgs(clicked.Url),
+                    NavigationRequested requested => new WebViewLinkClickedEventArgs(requested.Url, WebViewLinkKind.Refresh),
+                    _ => new WebViewLinkClickedEventArgs(((FormSubmitted)message).Url, WebViewLinkKind.Form),
+                });
                 break;
 
             case Host.RemoteContentBlocked blocked:

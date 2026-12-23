@@ -68,8 +68,8 @@ public sealed class MailModeScreenshotTests
                 case LinkClicked link:
                     clicked = link;
                     break;
-                case NavigationStarted { Navigation.Value: not 1 } started2:
-                    Assert.Fail($"The engine navigated to {started2.Url} itself.");
+                case NavigationStarted { Navigation.Value: not 1 } navigation:
+                    Assert.Fail($"The engine navigated to {navigation.Url} itself.");
                     break;
                 case RemoteContentBlocked report:
                     blockedAfterRelease |= before is not null;

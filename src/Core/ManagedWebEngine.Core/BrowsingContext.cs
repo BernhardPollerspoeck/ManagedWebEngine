@@ -112,7 +112,7 @@ internal sealed partial class BrowsingContext : IDisposable
             : page.AcceptLanguage;
         _loader.Blobs = page.BlobUrls;
         // Mail mode (#1457): all remote loads but the top-level document the host navigates to wait for the host's release.
-        _loader.Blocks = (url, destination) => !(parent is null && destination == RequestDestination.Document) && page.BlocksRemote(url);
+        _loader.Blocks = (url, destination) => !(parent is null && destination == RequestDestination.Document) && page.BlockRemoteLoad(url);
         // cid: parts (#1458) only for the top-level document of the host's HTML; every other document gets none.
         _loader.InlineResources = parent is null ? InlineResourceAsync : null;
         _loader.Auth = page.HttpAuth;
@@ -828,7 +828,7 @@ internal sealed partial class BrowsingContext : IDisposable
             url = Refused(csp.CheckFetch(CspFetch.Frame, frameUrl, parentDocument.Origin), parentDocument) ? "about:blank" : frameUrl.Href;
         }
 
-        if (url != "about:blank" && Url.TryParse(url, null, out var remoteUrl) && _page.BlocksRemote(remoteUrl!))
+        if (url != "about:blank" && Url.TryParse(url, null, out var remoteUrl) && _page.BlockRemoteLoad(remoteUrl!))
         {
             // Mail mode (#1457): a remote iframe stays about:blank until the host allows remote content.
             url = "about:blank";
@@ -1113,7 +1113,6 @@ internal sealed partial class BrowsingContext : IDisposable
                     inlineParsed.Document.Origin = Origin.CreateOpaque();
                     Publish(new NavigationCommitted(_page.Id, navigation, srcdocUrl!.Href, 200));
                     _page.TopDocumentCommitted(srcdocUrl);
-                    _page.ResetBlockedContent();
                     // An opaque document has no service worker; the one before stops being a client.
                     DropServiceWorkerClient();
                     _htmlDocument = inlineParsed.Document;
@@ -1247,7 +1246,6 @@ internal sealed partial class BrowsingContext : IDisposable
             if (IsTop)
             {
                 _page.TopDocumentCommitted(resource.Url);
-                _page.ResetBlockedContent();
             }
 
             // The navigation may have been redirected (or answered with a response of another URL): the document keeps the
@@ -2657,9 +2655,9 @@ internal sealed partial class BrowsingContext : IDisposable
             throw new NetException(NetErrorKind.UnsupportedScheme, $"\"{href}\" is no WebSocket URL.");
         }
 
-        if (_page.BlocksRemote(url))
+        if (_page.BlockRemoteLoad(url))
         {
-            throw Page.RemoteContentBlockedError(url);
+            throw ResourceLoader.BlockedError(url);
         }
 
         if (Refused(CspOf(document).CheckFetch(CspFetch.Connect, url, document.Origin), document))

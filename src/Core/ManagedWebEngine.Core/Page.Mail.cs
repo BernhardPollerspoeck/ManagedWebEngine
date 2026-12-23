@@ -1,12 +1,11 @@
 using ManagedWebEngine.Host;
-using ManagedWebEngine.Net;
 using ManagedWebEngine.Primitives;
 
 namespace ManagedWebEngine.Core;
 
 /// <summary>
-/// The page's content policy (#1457): in <see cref="ContentPolicy.Mail"/> no script runs, remote content (http, https, ws, wss)
-/// is blocked until the host allows it (<see cref="AllowRemoteContent"/>) and reported (<see cref="RemoteContentBlocked"/>), and
+/// The page's content policy (#1457): in <see cref="ContentPolicy.Mail"/> no script runs, remote content (http, https, ws, wss
+/// and file: shares on another machine) is blocked until the host allows it (<see cref="AllowRemoteContent"/>) and reported (<see cref="RemoteContentBlocked"/>), and
 /// links, forms and refreshes go to the host instead of navigating.
 /// </summary>
 internal sealed partial class Page
@@ -24,12 +23,13 @@ internal sealed partial class Page
     public bool MailMode => ContentPolicy == ContentPolicy.Mail;
 
     /// <summary>
-    /// True if a load of <paramref name="url"/> must not happen: the page is in mail mode, the host has not allowed remote
+    /// Blocks a load and counts it: true if a load of <paramref name="url"/> must not happen (call it once per load): the page is
+    /// in mail mode, the host has not allowed remote
     /// content and the URL is remote: http, https, ws, wss, and a file: URL with a host other than localhost, which is a share
     /// on another machine (on Windows a UNC path: the connection would tell the sender the mail was opened and could hand it
     /// the user's NTLM hash). A blocked load counts for <see cref="RemoteContentBlocked"/>.
     /// </summary>
-    internal bool BlocksRemote(Url url)
+    internal bool BlockRemoteLoad(Url url)
     {
         if (!MailMode || _remoteContentAllowed || !IsRemote(url))
         {
@@ -49,10 +49,6 @@ internal sealed partial class Page
     private static bool IsRemote(Url url) =>
         url.Scheme is "http" or "https" or "ws" or "wss"
         || (url.Scheme == "file" && url.Host.Length > 0 && !url.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase));
-
-    /// <summary>The error of a load that <see cref="BlocksRemote"/> refused.</summary>
-    internal static NetException RemoteContentBlockedError(Url url) =>
-        new(NetErrorKind.Other, $"The remote content {url.Href} is blocked until the host allows it.");
 
     /// <summary>
     /// The host allowed remote content: it loads from now on (until the host's next navigation), and a document that blocked
@@ -78,11 +74,18 @@ internal sealed partial class Page
         }
     }
 
-    /// <summary>The host's own navigation (not a reload) ends the release of remote content.</summary>
-    private void ResetRemoteContent() => _remoteContentAllowed = false;
+    /// <summary>
+    /// The host's own navigation (not a reload) ends the release of remote content and starts the count again, so a release
+    /// right after it does not reload the navigation that is already on its way.
+    /// </summary>
+    private void ResetRemoteContent()
+    {
+        _remoteContentAllowed = false;
+        ResetBlockedContent();
+    }
 
     /// <summary>A new top-level document starts with nothing blocked.</summary>
-    internal void ResetBlockedContent()
+    private void ResetBlockedContent()
     {
         lock (_blockedLock)
         {

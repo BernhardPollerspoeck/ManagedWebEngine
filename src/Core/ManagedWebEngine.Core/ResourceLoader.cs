@@ -123,6 +123,10 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
     /// </summary>
     public Func<Url, RequestDestination, bool>? Blocks { get; set; }
 
+    /// <summary>The error of a load that <see cref="Blocks"/> refused (also of a WebSocket the page's mail mode refuses).</summary>
+    internal static NetException BlockedError(Url url) =>
+        new(NetErrorKind.Other, $"The remote content {url.Href} is blocked until the host allows it.");
+
     /// <summary>The page's blob URL store (#1272): blob: URLs load from it; a revoked or unknown one fails.</summary>
     public BlobUrls? Blobs { get; set; }
 
@@ -187,7 +191,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
     {
         if (Blocks?.Invoke(url, destination) == true)
         {
-            throw Page.RemoteContentBlockedError(url);
+            throw BlockedError(url);
         }
 
         var resourceType = type ?? TypeOf(destination, request);

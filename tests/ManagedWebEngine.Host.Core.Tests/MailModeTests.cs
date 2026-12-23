@@ -40,14 +40,16 @@ public sealed class MailModeTests
         var core = harness.Core;
         var sent = harness.Engine.Sent.Count;
         core.MailMode = true;
-        var clicked = new List<string>();
-        core.LinkClicked += (_, e) => clicked.Add(e.Url);
+        var clicked = new List<(string Url, WebViewLinkKind Kind)>();
+        core.LinkClicked += (_, e) => clicked.Add((e.Url, e.Kind));
 
         harness.Deliver(new LinkClicked(Page, "https://shop.test/offer"));
         harness.Deliver(new NavigationRequested(Page, "https://shop.test/refresh", true));
         harness.Deliver(new FormSubmitted(Page, "https://shop.test/subscribe", "POST", [1, 2], "application/x-www-form-urlencoded"));
 
-        Assert.Equal(["https://shop.test/offer", "https://shop.test/refresh", "https://shop.test/subscribe"], clicked);
+        // A refresh is no action of the person: the host can tell it from a click and must not open it as one.
+        Assert.Equal([("https://shop.test/offer", WebViewLinkKind.Link), ("https://shop.test/refresh", WebViewLinkKind.Refresh),
+            ("https://shop.test/subscribe", WebViewLinkKind.Form)], clicked);
         // Only the policy went out; no navigation, and the history stays.
         Assert.Equal([new SetContentPolicy(Page, ContentPolicy.Mail)], harness.Engine.Sent.Skip(sent));
         Assert.Equal(["file:///mail.html"], core.History.Entries);

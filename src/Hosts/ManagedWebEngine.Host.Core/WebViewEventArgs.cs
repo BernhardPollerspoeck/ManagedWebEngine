@@ -34,14 +34,27 @@ public sealed class WebViewFaviconChangedEventArgs(WebViewFavicon? favicon) : Ev
 
 /// <summary>
 /// A link was clicked; <see cref="Url"/> is already absolute. When a handler sets <see cref="Handled"/>, the view does not
-/// navigate, so the host can open the link elsewhere (a new tab, the system browser).
+/// navigate, so the host can open the link elsewhere (a new tab, the system browser). In mail mode (#1457) a submitted form
+/// and a declarative refresh arrive here too; <see cref="Kind"/> tells them apart, and only <see cref="WebViewLinkKind.Link"/>
+/// and <see cref="WebViewLinkKind.Form"/> come from the person.
 /// </summary>
-public sealed class WebViewLinkClickedEventArgs(string url) : EventArgs
+public sealed class WebViewLinkClickedEventArgs(string url, WebViewLinkKind kind = WebViewLinkKind.Link) : EventArgs
 {
     public string Url { get; } = url;
 
+    /// <summary>What led to the URL: a clicked link, a submitted form, or a refresh the document declared itself.</summary>
+    public WebViewLinkKind Kind { get; } = kind;
+
     public bool Handled { get; set; }
 }
+
+/// <summary>
+/// What led to a <see cref="WebViewLinkClickedEventArgs"/> (#1457). Link: the person clicked a link. Form: the person submitted
+/// a form (its method and body are in the raw <see cref="FormSubmitted"/> message). Refresh: the document's own
+/// <c>&lt;meta http-equiv="refresh"&gt;</c> or Refresh header, without any action of the person; a mail client must not open
+/// it on its own, as that would tell the sender the mail was opened.
+/// </summary>
+public enum WebViewLinkKind { Link, Form, Refresh }
 
 /// <summary>
 /// The page in mail mode blocked remote content of its current document (#1457): <see cref="Count"/> loads so far, from
