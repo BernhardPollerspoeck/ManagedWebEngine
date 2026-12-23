@@ -19,7 +19,9 @@ internal sealed class Undefined
 /// <summary>A Symbol value: identity is the reference; the well-known symbols are shared by every realm.</summary>
 internal sealed class JsSymbol(object description)
 {
+    public static readonly JsSymbol AsyncDispose = new("Symbol.asyncDispose");
     public static readonly JsSymbol AsyncIterator = new("Symbol.asyncIterator");
+    public static readonly JsSymbol Dispose = new("Symbol.dispose");
     public static readonly JsSymbol HasInstance = new("Symbol.hasInstance");
     public static readonly JsSymbol IsConcatSpreadable = new("Symbol.isConcatSpreadable");
     public static readonly JsSymbol Iterator = new("Symbol.iterator");
@@ -34,7 +36,7 @@ internal sealed class JsSymbol(object description)
     public static readonly JsSymbol Unscopables = new("Symbol.unscopables");
 
     public static readonly JsSymbol[] WellKnown =
-        [AsyncIterator, HasInstance, IsConcatSpreadable, Iterator, Match, MatchAll, Replace, Search, Species, Split, ToPrimitive, ToStringTag, Unscopables];
+        [AsyncDispose, AsyncIterator, Dispose, HasInstance, IsConcatSpreadable, Iterator, Match, MatchAll, Replace, Search, Species, Split, ToPrimitive, ToStringTag, Unscopables];
 
     /// <summary>The [[Description]]: a string or <see cref="Undefined.Value"/>.</summary>
     public object Description { get; } = description;

@@ -34,15 +34,18 @@ internal sealed partial class Compiler
 
             setup.Add(E.Assign(record, E.Call(It(nameof(Iteration.GetIterator)), Expr(loop.Right))));
             var value = E.Field(record, nameof(IteratorRecord.Value));
+            var usingDeclaration = IsUsing(loop.Left) ? (VariableDeclaration)loop.Left : null;
             var assign = loop.Left switch
             {
+                _ when usingDeclaration is not null => E.Empty(),
                 VariableDeclaration { Declarations: [var declarator] } declaration =>
                     Bind(declarator.Id, value, declaration.Kind == VariableKind.Var ? BindingMode.Var : BindingMode.Initialize),
                 JsExpression target => Bind(target, value, BindingMode.Assign),
                 _ => throw new NotSupportedSyntaxException("This for-of target"),
             };
             _fn.Jumps.Add(entry);
-            var body = Statement(loop.Body);
+            // A using declaration in the head: each iteration's value is disposed at the end of that iteration.
+            var body = usingDeclaration is null ? Statement(loop.Body) : UsingIteration(usingDeclaration, value, loop.Body);
             _fn.Jumps.Remove(entry);
             var top = E.Label("top");
             var iteration = E.Block(typeof(void),

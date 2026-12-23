@@ -151,6 +151,9 @@ internal sealed class ScriptFunctionObject : JsFunction
     /// <summary>[[PrivateMethods]] of a class constructor: the instance private methods and accessors (null while there are none).</summary>
     public List<PrivateElement>? PrivateMethods { get; set; }
 
+    /// <summary>The initializers the decorators of instance methods and accessors added (#1470), run before the fields.</summary>
+    public List<JsFunction>? ExtraInitializers { get; set; }
+
     public bool IsClassConstructor => Template.Kind is FunctionKind.BaseConstructor or FunctionKind.DerivedConstructor;
 
     public override bool IsConstructor => !Template.IsAsync && !Template.IsGenerator && Template.Kind is FunctionKind.Normal or FunctionKind.BaseConstructor or FunctionKind.DerivedConstructor;
