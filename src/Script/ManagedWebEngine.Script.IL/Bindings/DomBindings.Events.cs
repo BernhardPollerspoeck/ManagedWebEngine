@@ -54,8 +54,13 @@ internal sealed partial class DomBindings
                 throw Operations.TypeError("Failed to execute 'dispatchEvent' on 'EventTarget': parameter 1 is not of type 'Event'.");
             }
 
-            // An event a script dispatches is never trusted (DOM standard 2.9, dispatchEvent step 2).
-            @event.IsTrusted = false;
+            // An event a script dispatches is never trusted (DOM standard 2.9, dispatchEvent step 2), after the checks of step 1:
+            // a running or uninitialized event stays as it is and the DOM's dispatch throws the InvalidStateError.
+            if (!@event.Dispatching && @event.Initialized)
+            {
+                @event.IsTrusted = false;
+            }
+
             return target.DispatchEvent(@event);
         })),
     ]);

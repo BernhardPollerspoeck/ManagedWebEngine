@@ -10,7 +10,7 @@ public static class DomExceptionNames
     public static IReadOnlyList<KeyValuePair<string, int>> Codes { get; } =
     [
         new("IndexSizeError", 1), new("HierarchyRequestError", 3), new("WrongDocumentError", 4), new("InvalidCharacterError", 5),
-        new("NoModificationAllowedError", 7), new("NotFoundError", 8), new("NotSupportedError", 9), new("InvalidStateError", 11),
+        new("NoModificationAllowedError", 7), new("InUseAttributeError", 10), new("NotFoundError", 8), new("NotSupportedError", 9), new("InvalidStateError", 11),
         new("SyntaxError", 12), new("InvalidModificationError", 13), new("NamespaceError", 14), new("InvalidAccessError", 15),
         new("TypeMismatchError", 17), new("SecurityError", 18), new("NetworkError", 19), new("AbortError", 20),
         new("URLMismatchError", 21), new("QuotaExceededError", 22), new("TimeoutError", 23), new("InvalidNodeTypeError", 24),

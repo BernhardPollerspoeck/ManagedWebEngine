@@ -12,10 +12,9 @@ internal sealed class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            // ManagedWebEngine.Host.Demo [--out-of-process [--no-sandbox]] [url-or-file]
-            var args = desktop.Args ?? [];
-            var outOfProcess = args.Contains("--out-of-process");
-            var sandbox = !args.Contains("--no-sandbox");
+            // ManagedWebEngine.Host.Demo [--out-of-process [--no-sandbox]] [--script-engine il|jint] [url-or-file]
+            var (outOfProcess, sandbox, ownScriptEngine, startUrl) = ParseArguments(desktop.Args ?? []);
+            DemoEngine.OwnScriptEngine = ownScriptEngine;
             string? startError = null;
             IEngineConnection connection;
             try
@@ -32,8 +31,7 @@ internal sealed class App : Application
 
             // The engine-wide mask list every web view of the demo shares, kept in the app-data folder (#1275).
             DemoEngine.KeepUserAgentMasks(UserAgentMaskList.Default, DemoEngine.UserAgentMasksFile);
-            var startUrl = args.FirstOrDefault(a => a.Length > 0 && a is not ("--out-of-process" or "--no-sandbox")) ?? Program.StartPageUrl;
-            var window = new MainWindow(connection, startUrl);
+            var window = new MainWindow(connection, startUrl ?? Program.StartPageUrl);
             if (startError is not null)
             {
                 window.ShowStartError(startError);
@@ -46,5 +44,35 @@ internal sealed class App : Application
         }
 
         base.OnFrameworkInitializationCompleted();
+    }
+
+    /// <summary>
+    /// The demo's arguments: --out-of-process, --no-sandbox, --script-engine il|jint (#1473: il runs the pages on the own
+    /// JavaScript engine; Jint stays the default) and the start address, the first other non-empty argument (null: the start page).
+    /// </summary>
+    internal static (bool OutOfProcess, bool Sandbox, bool OwnScriptEngine, string? StartUrl) ParseArguments(IReadOnlyList<string> args)
+    {
+        bool outOfProcess = false, sandbox = true, ownScriptEngine = false;
+        string? startUrl = null;
+        for (var i = 0; i < args.Count; i++)
+        {
+            switch (args[i])
+            {
+                case "--out-of-process":
+                    outOfProcess = true;
+                    break;
+                case "--no-sandbox":
+                    sandbox = false;
+                    break;
+                case "--script-engine" when i + 1 < args.Count && args[i + 1] is "il" or "jint":
+                    ownScriptEngine = args[++i] == "il";
+                    break;
+                case { Length: > 0 } address when startUrl is null:
+                    startUrl = address;
+                    break;
+            }
+        }
+
+        return (outOfProcess, sandbox, ownScriptEngine, startUrl);
     }
 }

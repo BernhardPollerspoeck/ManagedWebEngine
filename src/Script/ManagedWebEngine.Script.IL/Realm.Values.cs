@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Script.Bindings;
 using ManagedWebEngine.Script.IL.Bindings;
 
 namespace ManagedWebEngine.Script.IL;
@@ -55,41 +56,44 @@ internal sealed partial class Realm
             return null;
         }
 
+        // The keys and slots are read as a job of the realm (a proxy's traps are page code), and each getter in a job of its own,
+        // each under fresh limits as Jint's realm does; whatever a getter throws or a limit it hits is the property's value.
         var group = objectGroup ?? handle.Group;
-        var properties = new List<ScriptProperty>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var previous = Operations.CurrentRealm;
-        Operations.CurrentRealm = this;
-        try
+        var slots = new List<(string Key, PropertySlot Slot, bool Own)>();
+        var keysError = Execute(_options.DocumentUrl, () =>
         {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
             var own = true;
             for (var current = target; current is not null; current = ownProperties ? null : current.Prototype, own = false)
             {
                 foreach (var key in current.OwnKeys().ToList())
                 {
-                    if (!seen.Add(key) || current.GetOwn(key) is not { } slot)
+                    if (seen.Add(key) && current.GetOwn(key) is { } slot)
                     {
-                        continue;
+                        slots.Add((key, slot, own));
                     }
-
-                    object value;
-                    try
-                    {
-                        value = slot.IsAccessor ? Operations.Get(target, key) : slot.Value;
-                    }
-                    catch (JsThrow thrown)
-                    {
-                        value = thrown.Value;
-                    }
-
-                    properties.Add(new ScriptProperty(key, Describe(value, false, group), own, (slot.Flags & PropertyFlags.Enumerable) != 0,
-                        (slot.Flags & PropertyFlags.Configurable) != 0, (slot.Flags & PropertyFlags.Writable) != 0));
                 }
             }
-        }
-        finally
+
+            return Undefined.Value;
+        }, out _, out _);
+        if (keysError is not null)
         {
-            Operations.CurrentRealm = previous;
+            return [];
+        }
+
+        var properties = new List<ScriptProperty>();
+        foreach (var (key, slot, own) in slots)
+        {
+            var value = slot.Value;
+            if (slot.IsAccessor)
+            {
+                var error = Execute(_options.DocumentUrl, () => Operations.Get(target, key), out var read, out var thrown);
+                value = error is null ? read! : thrown ?? error.Message;
+            }
+
+            properties.Add(new ScriptProperty(key, Describe(value, false, group), own, (slot.Flags & PropertyFlags.Enumerable) != 0,
+                (slot.Flags & PropertyFlags.Configurable) != 0, (slot.Flags & PropertyFlags.Writable) != 0));
         }
 
         return properties;
@@ -176,8 +180,30 @@ internal sealed partial class Realm
         return argument.Json is { } json ? _jsonParse.Call(Undefined.Value, [json]) : Undefined.Value;
     }
 
-    /// <summary>A value as a CDP RemoteObject: primitives by value, objects by value (JSON) or as a new handle.</summary>
+    /// <summary>
+    /// A value as a CDP RemoteObject (see <see cref="DescribeInRealm"/>), worked out as a job of the realm: its JSON, toJSON,
+    /// getters and toString are page code that needs the realm and its limits. When that ends in a limit or another failure, the
+    /// value comes back without what the failing step would have given (an object by value as "{}").
+    /// </summary>
     private ScriptValue Describe(object value, bool byValue, string? group)
+    {
+        ScriptValue? described = null;
+        if (Execute(_options.DocumentUrl, () =>
+            {
+                described = DescribeInRealm(value, byValue, group);
+                return Undefined.Value;
+            }, out _, out _) is null)
+        {
+            return described!;
+        }
+
+        return value is JsObject
+            ? new ScriptValue(value is JsFunction ? "function" : "object", Json: byValue ? "{}" : null, ObjectId: byValue ? null : NewHandle(value, group))
+            : new ScriptValue(Operations.TypeOf(value));
+    }
+
+    /// <summary>A value as a CDP RemoteObject: primitives by value, objects by value (JSON) or as a new handle. In a job of the realm only.</summary>
+    private ScriptValue DescribeInRealm(object value, bool byValue, string? group)
     {
         switch (value)
         {
@@ -188,7 +214,7 @@ internal sealed partial class Realm
             case bool b:
                 return new ScriptValue("boolean", Json: b ? "true" : "false");
             case string or JsRope:
-                return new ScriptValue("string", Json: Serialize(value.ToString()!));
+                return new ScriptValue("string", Json: ToJson(value.ToString()!));
             case double number:
                 var unserializable = double.IsNaN(number) ? "NaN"
                     : double.IsPositiveInfinity(number) ? "Infinity"
@@ -212,7 +238,7 @@ internal sealed partial class Realm
             string json;
             try
             {
-                json = isFunction || value is HostObject { Target: Node } ? "{}" : Serialize(value) ?? "{}";
+                json = isFunction || value is HostObject { Target: Node } ? "{}" : ToJson(value) ?? "{}";
             }
             catch (JsThrow)
             {
@@ -235,7 +261,7 @@ internal sealed partial class Realm
         {
             _ when isFunction => (null, "Function", SafeString(value)),
             JsArray array => ("array", "Array", $"Array({array.Items.Count.ToString(CultureInfo.InvariantCulture)})"),
-            HostObject { Target: Node node } => ("node", className, ManagedWebEngine.Script.Bindings.NodeDescription.Of(node)),
+            HostObject { Target: Node node } => ("node", className, NodeDescription.Of(node)),
             JsPromise => ("promise", "Promise", "Promise"),
             JsRegExp => ("regexp", "RegExp", SafeString(value)),
             JsDate => ("date", "Date", SafeString(value)),
@@ -244,7 +270,7 @@ internal sealed partial class Realm
         };
     }
 
-    private string? Serialize(object value)
+    private string? ToJson(object value)
     {
         var json = _jsonStringify.Call(Undefined.Value, [value]);
         return json is Undefined ? null : json.ToString();

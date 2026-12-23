@@ -5,6 +5,7 @@ using Jint.Native.Json;
 using Jint.Native.Object;
 using Jint.Runtime;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Script.Bindings;
 using ManagedWebEngine.Script.Jint.Bindings;
 
 namespace ManagedWebEngine.Script.Jint;
@@ -284,7 +285,7 @@ internal sealed partial class JintRealm
 
         if (value is NodeWrapper { Node: var node })
         {
-            return ("node", className, ManagedWebEngine.Script.Bindings.NodeDescription.Of(node));
+            return ("node", className, NodeDescription.Of(node));
         }
 
         if (value.IsPromise())

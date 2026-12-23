@@ -39,6 +39,32 @@ public abstract class ScriptToolValueContract
     }
 
     [Fact]
+    public void Objects_json_cannot_hold_come_back_by_value_as_an_empty_object()
+    {
+        var (realm, _) = CreateToolRealm();
+
+        Assert.Equal(["{}", "{}", "{}"], new[] { "const o = {}; o.o = o; o", "({a: 1n})", "({toJSON() { throw new Error('no'); }})" }
+            .Select(e => realm.EvaluateValue(e, new ScriptValueOptions(ReturnByValue: true)).Settled().Value!.Json));
+        Assert.Equal("{}", realm.CallFunction("function () { const o = {}; o.o = o; return o; }", ScriptArgument.Undefined, [],
+            new ScriptValueOptions(ReturnByValue: true)).Settled().Value!.Json);
+    }
+
+    [Fact]
+    public void Getters_run_under_fresh_limits_and_what_they_throw_is_the_propertys_value()
+    {
+        var (realm, _) = CreateToolRealm();
+        var handle = realm.EvaluateValue("""
+            ({ get counted() { let i = 0; while (i < 100000) i++; return i; }, get failing() { throw new RangeError('no'); }, plain: 1 })
+            """, new ScriptValueOptions(ObjectGroup: "g")).Settled().Value!;
+
+        var properties = realm.GetProperties(handle.ObjectId!, true, null)!.ToDictionary(p => p.Name, p => p.Value);
+
+        Assert.Equal("100000", properties["counted"].Json);
+        Assert.Equal("error", properties["failing"].Subtype);
+        Assert.Equal("1", properties["plain"].Json);
+    }
+
+    [Fact]
     public void Values_json_cannot_hold_come_back_unserializable()
     {
         var (realm, _) = CreateToolRealm();
@@ -115,10 +141,11 @@ public abstract class ScriptToolValueContract
             const plain = new DOMException();
             [e.name, e.message, e.code, e instanceof Error, e instanceof DOMException, DOMException.NOT_FOUND_ERR,
              e.INVALID_STATE_ERR, plain.name, plain.message, plain.code, new DOMException('x', 'Other').code,
+             new DOMException('', 'InUseAttributeError').code,
              Object.getPrototypeOf(DOMException.prototype) === Error.prototype]
             """, new ScriptValueOptions(ReturnByValue: true)).Settled();
 
-        Assert.Equal("[\"NotFoundError\",\"gone\",8,true,true,8,11,\"Error\",\"\",0,0,true]", values.Value!.Json);
+        Assert.Equal("[\"NotFoundError\",\"gone\",8,true,true,8,11,\"Error\",\"\",0,0,10,true]", values.Value!.Json);
     }
 
     [Fact]
@@ -193,7 +220,7 @@ public abstract class ScriptToolValueContract
         return (CreateEngine().CreateRealm(new ScriptRealmOptions(ToolUrl, host) { Document = document }), host);
     }
 
-    private static Document NewDocument() =>
+    private protected static Document NewDocument() =>
         new(Primitives.Url.TryParse(ToolUrl, null, out var url) ? url! : throw new InvalidOperationException());
 
     private static void RunMicrotasks(IScriptRealm realm, ScriptEngineContract.RecordingHost host)
@@ -214,7 +241,7 @@ public sealed class ILScriptToolValueContract : ScriptToolValueContract
     [Fact]
     public void The_wrapper_of_a_target_is_the_same_object_and_a_missing_listener_argument_is_a_type_error()
     {
-        var (realm, _) = CreateToolRealm(new Document(Primitives.Url.TryParse("https://example.test/", null, out var url) ? url! : throw new InvalidOperationException()));
+        var (realm, _) = CreateToolRealm(NewDocument());
 
         var values = realm.EvaluateValue("""
             class Custom extends EventTarget {}

@@ -48,10 +48,10 @@ internal sealed partial class Realm : IScriptRealm
             var json = (JsObject)GlobalObject.GetOwn("JSON")!.Value;
             _jsonStringify = (JsFunction)json.GetOwn("stringify")!.Value;
             _jsonParse = (JsFunction)json.GetOwn("parse")!.Value;
-            if (options.Document is { } document)
+            if (options.Document is not null)
             {
                 // The DOM bindings over the document (contracts.md 9.102): so far DOMException, EventTarget and Event.
-                Bindings = new DomBindings(this, document);
+                Bindings = new DomBindings(this);
             }
         }
         finally

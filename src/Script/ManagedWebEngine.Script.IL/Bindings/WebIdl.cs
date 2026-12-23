@@ -1,10 +1,8 @@
-using ManagedWebEngine.Script.Bindings;
-
 namespace ManagedWebEngine.Script.IL.Bindings;
 
 /// <summary>
 /// The WebIDL conversions of the bindings (WebIDL 3.2) in one place (contracts.md 9.102): JavaScript values to the types the
-/// interface tables name, with Chrome's messages for the TypeErrors. The integer conversions are the engine-neutral ones.
+/// interface tables name, with Chrome's messages for the TypeErrors.
 /// </summary>
 internal static class WebIdl
 {
@@ -35,12 +33,6 @@ internal static class WebIdl
 
     /// <summary>boolean: ToBoolean.</summary>
     public static bool Boolean(object value) => Operations.ToBoolean(value);
-
-    /// <summary>unsigned short (plain, modulo).</summary>
-    public static double UnsignedShort(object value) => WebIdlNumbers.ToUnsignedShort(Operations.ToNumber(value))!.Value;
-
-    /// <summary>unsigned long (plain, modulo).</summary>
-    public static double UnsignedLong(object value) => WebIdlNumbers.ToUnsignedLong(Operations.ToNumber(value))!.Value;
 
     /// <summary>
     /// A dictionary argument: undefined and null are the empty dictionary (null here), an object is read member by member,

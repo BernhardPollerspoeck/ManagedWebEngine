@@ -15,10 +15,9 @@ internal sealed partial class DomBindings
     private readonly Dictionary<string, JsFunction> _interfaces = new(StringComparer.Ordinal);
     private readonly WrapperCache _wrappers = new();
 
-    public DomBindings(Realm realm, Document document)
+    public DomBindings(Realm realm)
     {
         Realm = realm;
-        Document = document;
         foreach (var definition in Interfaces())
         {
             Define(definition);
@@ -27,13 +26,8 @@ internal sealed partial class DomBindings
 
     public Realm Realm { get; }
 
-    public Document Document { get; }
-
     /// <summary>The interface tables of this ticket's scope, each after the interface it inherits from.</summary>
     private IEnumerable<InterfaceDefinition> Interfaces() => [DomExceptionInterface(), EventTargetInterface(), EventInterface()];
-
-    /// <summary>The prototype of an interface of this realm.</summary>
-    public JsObject PrototypeOf(string interfaceName) => _prototypes[interfaceName];
 
     /// <summary>Builds an interface object and its prototype from the table row and defines the interface object on the global.</summary>
     private void Define(InterfaceDefinition definition)

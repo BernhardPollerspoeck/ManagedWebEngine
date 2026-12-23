@@ -213,12 +213,13 @@ internal sealed class RenderWorker(string folder, TimeSpan timeout, bool testhar
         if (Path.GetFileNameWithoutExtension(self) == "dotnet")
         {
             start.ArgumentList.Add(typeof(RenderWorker).Assembly.Location);
-            if (OwnScriptEngine)
-            {
-                start.ArgumentList.Add("--engine");
-                start.ArgumentList.Add("il");
-            }
+        }
 
+        // The worker runs its pages on the same engine as the runner, however the runner was started (apphost or dotnet).
+        if (OwnScriptEngine)
+        {
+            start.ArgumentList.Add("--engine");
+            start.ArgumentList.Add("il");
         }
 
         if (testharness)
