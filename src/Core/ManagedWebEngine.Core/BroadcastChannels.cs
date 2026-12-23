@@ -90,7 +90,17 @@ internal sealed class BroadcastChannels
             return;
         }
 
-        var data = StructuredDataCodec.Decode(bytes);
+        StructuredData data;
+        try
+        {
+            data = StructuredDataCodec.Decode(bytes);
+        }
+        catch (Exception exception) when (exception is InvalidDataException or EndOfStreamException or InsufficientExecutionStackException)
+        {
+            // Bytes another (untrusted) renderer made up: the message is dropped, this renderer goes on.
+            return;
+        }
+
         foreach (var target in targets)
         {
             target.Deliver(data);

@@ -395,6 +395,7 @@ public sealed class SiteIsolationTests
         await manager.SendAsync(new GetPageText(alone, 1), timeout.Token);
         var text = (PageText)await reader.UntilAsync(m => m is PageText);
         var link = Assert.Single(text.Links, l => l.Text == "Continue anyway");
+        var back = Assert.Single(text.Links, l => l.Text == "Back to safety");
 
         // The same URL in a cross-site iframe: its renderer shows the warning page inside the page, and the flagged site is
         // never contacted.
@@ -404,6 +405,19 @@ public sealed class SiteIsolationTests
         Assert.Single(manager.GetFrameProcessIds(CrossSite));
         Assert.Equal(Blue, reader.Color(CrossSite, 100, 560));
         Assert.Equal(0, server.Count("localhost", "/frame.html"));
+
+        // "Back to safety" in a frame shows about:blank in the frame, as in process; the page stays and the host is not asked.
+        var backPage = new PageId(6);
+        await manager.SendAsync(new CreatePage(backPage, 400, 620, 1), timeout.Token);
+        await manager.SendAsync(new Navigate(backPage, new NavigationId(1), server.Url("127.0.0.1", "/page.html?frame=localhost&height=480")), timeout.Token);
+        await reader.UntilAsync(_ => reader.Completed.Contains(backPage) && reader.Color(backPage, 5, 5) == WarningRed);
+        float backX = back.X + back.Width / 2, backY = back.Y + back.Height / 2;
+        await manager.SendAsync(new PointerInput(backPage, PointerAction.Down, backX, backY, MouseButton.Left, MouseButtons.Left, Modifiers.None, 1), timeout.Token);
+        await manager.SendAsync(new PointerInput(backPage, PointerAction.Up, backX, backY, MouseButton.Left, MouseButtons.None, Modifiers.None, 2), timeout.Token);
+        // The frame's empty document: the composite takes a remote frame's pixels as they are, so it is transparent there.
+        await reader.UntilAsync(_ => reader.Color(backPage, 5, 5) is "00000000" or "FFFFFFFF");
+        Assert.DoesNotContain(reader.Seen, m => m is UnsafeUrlBackRequested);
+        Assert.Equal(Blue, reader.Color(backPage, 100, 560));
 
         // "Continue anyway" in the frame asks the host as the page's would; the host's answer loads the frame's document.
         float x = link.X + link.Width / 2, y = link.Y + link.Height / 2;

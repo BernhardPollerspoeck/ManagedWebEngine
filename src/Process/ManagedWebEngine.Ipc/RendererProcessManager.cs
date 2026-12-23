@@ -469,20 +469,30 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         await reading.ConfigureAwait(false);
     }
 
-    // A BroadcastChannel message of one renderer (#1487) goes to every other running renderer of the engine, pages and frame
-    // pages alike: they share the network process and so the partition; each delivers it to its channels of the origin and name.
+    // A BroadcastChannel message of one renderer (#1487) goes to the other running renderers of the engine whose page or frame
+    // page shows the origin's site, pages and frame pages alike: they share the network process and so the partition; each
+    // delivers it to its channels of the origin and name. A renderer is not trusted (#1392, #1426): a message naming an
+    // origin of another site than the one its page shows is dropped, and no renderer of another site gets one.
     private void Broadcast(Renderer from, BroadcastPosted posted)
     {
         var delivered = new BroadcastDelivered(posted.Origin, posted.Name, posted.Data);
         lock (_lock)
         {
             // The frame pages are in _pages too.
-            foreach (var page in _pages.Values.Where(p => !p.Crashed && p.Current != from))
+            if (!_pages.Values.Any(p => p.Current == from && !p.Crashed && SameSite(SiteUrlOf(p), posted.Origin)))
+            {
+                return;
+            }
+
+            foreach (var page in _pages.Values.Where(p => !p.Crashed && p.Current != from && SameSite(SiteUrlOf(p), posted.Origin)))
             {
                 page.Current.Outgoing.Writer.TryWrite(delivered);
             }
         }
     }
+
+    // The URL whose site a page's renderer shows: a frame page's is the one the manager sent it to.
+    private static string? SiteUrlOf(PageState page) => page.Owner is null ? page.Url : page.FrameUrl;
 
     private async Task ReadAsync(Renderer renderer, IpcEngineConnection connection)
     {
@@ -854,9 +864,15 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 // The host's cid: parts belong to the documents of its own pages (#1458): a cross-site frame's have none.
                 Send(framePage, new InlineResourceAnswered(framePage.Create.Page, inline.RequestId, null, null));
                 break;
-            case ConsoleMessage or CursorChanged or MediaFullscreenRequested or UnsafeUrlContinueRequested or UnsafeUrlBackRequested:
-                // The warning page of the host's URL check in a cross-site frame (#1487): its buttons ask the host as the
-                // top-level page's would in process.
+            case UnsafeUrlBackRequested:
+                // "Back to safety" on a warning page in a cross-site frame (#1487): in process the frame shows about:blank and
+                // the page stays; the frame's renderer, whose document is its top-level one, would have the host leave the tab.
+                framePage.Url = "about:blank";
+                Send(framePage, new Navigate(framePage.Create.Page, default, "about:blank") { FramePolicy = framePage.FramePolicy });
+                break;
+            case ConsoleMessage or CursorChanged or MediaFullscreenRequested or UnsafeUrlContinueRequested:
+                // "Continue anyway" on the warning page of the host's URL check in a cross-site frame (#1487) asks the host as
+                // the top-level page's would in process.
                 var top = framePage;
                 while (top.Owner is { } around)
                 {
@@ -1127,7 +1143,6 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         public long HostFrameId { get; set; }
     }
 
-    /// <summary>A remote frame of a page: its frame page, its place, and the frame page's last composite.</summary>
     // Called under _lock: the running frame pages of the page, down the tree.
     private static List<PageState> FramePagesOf(PageState page)
     {
@@ -1212,6 +1227,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         public List<PerformanceMetricsReported> Parts { get; } = [];
     }
 
+    /// <summary>A remote frame of a page: its frame page, its place, and the frame page's last composite.</summary>
     private sealed class FrameState(PageState child, RemoteFrameChanged place)
     {
         public PageState Child { get; } = child;

@@ -125,6 +125,49 @@ public sealed class BroadcastChannelTests
         Assert.DoesNotContain(log, line => line.StartsWith("3: b got {\"type\"", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task A_relay_passes_messages_out_and_in_and_drops_bytes_another_process_made_up()
+    {
+        // #1487: the BroadcastChannels of the other renderer processes, as the process manager's renderers have them.
+        await using var server = LocalHttpServer.Respond(_ => LocalHttpServer.Response("HTTP/1.1 200 OK", """
+            <!DOCTYPE html><script>
+            const bc = new BroadcastChannel('news');
+            bc.onmessage = (e) => console.log('got ' + JSON.stringify(e.data));
+            console.log('ready');
+            bc.postMessage({ text: 'out', list: [1, 2] });
+            </script>
+            """, ("Content-Type", "text/html; charset=utf-8")));
+        var posted = new TaskCompletionSource<(string Origin, string Name, byte[] Data)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var relay = new BroadcastRelay((origin, name, data) => posted.TrySetResult((origin, name, data)));
+        await using var connection = InProcessEngine.Start(Services() with { BroadcastRelay = relay });
+        var token = TestContext.Current.CancellationToken;
+        var log = new List<string>();
+        await Open(connection, 1, server.Url("/"), log, token);
+
+        var (origin, name, bytes) = await posted.Task.WaitAsync(TimeSpan.FromSeconds(20), token);
+        Assert.Equal((server.Url("/").TrimEnd('/'), "news"), (origin, name));
+
+        // Bytes another renderer made up are dropped: a count beyond the bytes, a reference to nothing, cut bytes and a
+        // nesting deeper than the stack; so is a message of another origin.
+        var deep = new List<byte>();
+        for (var i = 0; i < 200_000; i++)
+        {
+            deep.AddRange([8, 1, 0, 0, 0, 0]);
+        }
+
+        deep.Add(0);
+        foreach (var madeUp in (byte[][])[[8, 255, 255, 255, 127], [7, 5, 0, 0, 0], bytes[..^1], [.. deep]])
+        {
+            relay.Deliver(origin, name, madeUp);
+        }
+
+        relay.Deliver("http://other.test", name, bytes);
+        relay.Deliver(origin, name, bytes);
+        await ReadUntil(connection, log, m => m.Text.StartsWith("got", StringComparison.Ordinal), token);
+
+        Assert.Equal(["1: ready", "1: got {\"text\":\"out\",\"list\":[1,2]}"], log);
+    }
+
     private static EngineServices Services() => Fakes.Services() with
     {
         Http = new HttpClientTransport(),

@@ -48,6 +48,10 @@ public sealed class IpcEngineConnection : IEngineConnection
 
     // The host's URL check (#1487), which the renderer asks over this connection; null when the renderer checks nothing.
     private readonly ManagedWebEngine.UrlCheck.IUrlCheck? _urlCheck;
+
+    // The renderer's URL check questions the host's check works on (#1487), at most MaxOpenUrlChecks at once.
+    private const int MaxOpenUrlChecks = 16;
+    private int _openUrlChecks;
     // Whether the fallback warnings were written, per sandbox profile (the renderer's, the network's and the GPU process's).
     private static readonly int[] _warned = new int[3];
     private static readonly int[] _landlockWarned = new int[3];
@@ -82,6 +86,12 @@ public sealed class IpcEngineConnection : IEngineConnection
             ? Task.Run(() => HeartbeatLoopAsync(interval, options.HeartbeatTimeout))
             : Task.CompletedTask;
     }
+
+    /// <summary>
+    /// What the renderer's BroadcastChannels post for the channels of other renderers (#1487); set by the process manager,
+    /// which passes it on. Called on the connection's reading thread.
+    /// </summary>
+    internal Action<BroadcastPosted>? Broadcast { get; set; }
 
     /// <summary>Why the renderer is gone (the message of the faults it caused), or null while it runs.</summary>
     public string? LostReason
@@ -647,26 +657,30 @@ public sealed class IpcEngineConnection : IEngineConnection
         return await probe.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>
-    /// What the renderer's BroadcastChannels post for the channels of other renderers (#1487); set by the process manager,
-    /// which passes it on. Called on the connection's reading thread.
-    /// </summary>
-    internal Action<BroadcastPosted>? Broadcast { get; set; }
-
     // The renderer's question to the host's URL check (#1487): the verdict, or Unknown when the check fails (fail open, as the
     // engine treats a check that throws). The engine itself stops waiting after its time limit.
+    // A renderer is not trusted: beyond MaxOpenUrlChecks questions at once it gets Unknown without the host's check being
+    // asked, so it cannot flood the check (a Safe Browsing quota, for example).
     private async Task AnswerUrlCheckAsync(UrlCheckRequest check)
     {
         var verdict = ManagedWebEngine.UrlCheck.UrlVerdict.Unknown;
         try
         {
-            if (_urlCheck is not null)
+            if (_urlCheck is not null && Interlocked.Increment(ref _openUrlChecks) <= MaxOpenUrlChecks)
             {
                 verdict = await _urlCheck.CheckAsync(check.Url, _stop.Token).ConfigureAwait(false);
             }
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
+            // A check that throws answers Unknown: the engine loads the document (fail open).
+        }
+        finally
+        {
+            if (_urlCheck is not null)
+            {
+                Interlocked.Decrement(ref _openUrlChecks);
+            }
         }
 
         try
