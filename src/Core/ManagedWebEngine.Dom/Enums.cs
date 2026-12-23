@@ -34,7 +34,7 @@ public enum NodeFlags : ushort
     /// <summary>The whole subtree must be recomputed.</summary>
     SubtreeStyleDirty = 1 << 2,
 
-    /// <summary>M1: set on the Document only ("layout everything").</summary>
+    /// <summary>Set on the Document only: the document must be laid out again (the nodes whose boxes changed carry <see cref="SelfLayoutDirty"/>).</summary>
     LayoutDirty = 1 << 3,
 
     /// <summary>
@@ -42,6 +42,15 @@ public enum NodeFlags : ushort
     /// its subtree, its following siblings), as only it knows which selectors depend on the state.
     /// </summary>
     StateStyleDirty = 1 << 4,
+
+    /// <summary>
+    /// This node's boxes must be built again (#1478): its children, its attributes, its text, its form state or its computed
+    /// style changed. The layout clears it when it builds the node's boxes.
+    /// </summary>
+    SelfLayoutDirty = 1 << 5,
+
+    /// <summary>Some flat-tree descendant has <see cref="SelfLayoutDirty"/>: the boxes of this node are built again, its clean children's are kept.</summary>
+    ChildLayoutDirty = 1 << 6,
 }
 
 /// <summary>The dynamic state of an element that the dynamic pseudo-classes match (:hover, :active, :focus, ...); set by Core from input.</summary>

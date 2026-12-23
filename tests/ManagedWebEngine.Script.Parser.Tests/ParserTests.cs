@@ -266,4 +266,73 @@ public class ParserTests
         Script("var " + new string('[', 500) + "x" + new string(']', 500) + " = y; /" + new string('(', 500) + new string(')', 500) + "/;");
         Script(new string('(', 500) + "1" + new string(')', 500));
     }
+
+    // ----- Explicit resource management and decorators (#1470) -----
+
+    [Fact]
+    public void UsingAndAwaitUsingAreDeclarationsOnlyWhereTheGrammarAllowsThem()
+    {
+        var block = (BlockStatement)Script("{ using a = f(), b = g(); }").Body[0];
+        var declaration = (VariableDeclaration)block.Body[0];
+        Assert.Equal(VariableKind.Using, declaration.Kind);
+        Assert.Equal(2, declaration.Declarations.Count);
+        var function = (FunctionDeclaration)Script("async function f() { for (await using x of y) {} await using z = w; }").Body[0];
+        var body = ((FunctionBody)function.Body).Body;
+        Assert.Equal(VariableKind.AwaitUsing, ((VariableDeclaration)((ForOfStatement)body[0]).Left).Kind);
+        Assert.Equal(VariableKind.AwaitUsing, ((VariableDeclaration)body[1]).Kind);
+        Assert.Equal(VariableKind.Using, ((VariableDeclaration)Module("using m = r;").Body[0]).Kind);
+
+        // using as an identifier stays an identifier.
+        Assert.IsType<ExpressionStatement>(((BlockStatement)Script("{ using[0] = 1; }").Body[0]).Body[0]);
+        Assert.IsType<ForOfStatement>(Script("var using, of = [[1]]; for (using of of [0]) {}").Body[1]);
+        Assert.IsType<ExpressionStatement>(((BlockStatement)Script("{ using\nlet = 1; }").Body[0]).Body[0]);
+
+        ScriptError("using x = null;");
+        ScriptError("{ using x; }");
+        ScriptError("{ using x = null, [y] = z; }");
+        ScriptError("for (using x in y) {}");
+        ScriptError("switch (1) { case 1: using x = null; }");
+        ScriptError("if (true) using x = null;");
+    }
+
+    [Fact]
+    public void DecoratorsAndAutoAccessorsAreKeptOnTheClassAndItsElements()
+    {
+        var program = Script("@a.b @(c) @d(1) class C { @e m() {} @f static accessor #x = 1; accessor\ny; }");
+        var declaration = (ClassDeclaration)program.Body[0];
+        Assert.Equal(3, declaration.Decorators.Count);
+        Assert.IsType<MemberExpression>(declaration.Decorators[0]);
+        Assert.IsType<ParenthesizedExpression>(declaration.Decorators[1]);
+        Assert.IsType<CallExpression>(declaration.Decorators[2]);
+        var method = (MethodDefinition)declaration.Body.Body[0];
+        Assert.Single(method.Decorators);
+        var accessor = (PropertyDefinition)declaration.Body.Body[1];
+        Assert.True(accessor.Accessor);
+        Assert.True(accessor.Static);
+        Assert.IsType<PrivateIdentifier>(accessor.Key);
+        Assert.False(((PropertyDefinition)declaration.Body.Body[2]).Accessor);
+        Assert.Equal("accessor", ((Identifier)((PropertyDefinition)declaration.Body.Body[2]).Key).Name);
+        var expression = ((ExpressionStatement)Script("(@x class {});").Body[0]).Expression;
+        Assert.Single((expression as ClassExpression ?? (ClassExpression)((ParenthesizedExpression)expression).Expression).Decorators);
+        Assert.Single(((ClassDeclaration)((ExportNamedDeclaration)Module("export @x class D {}").Body[0]).Declaration!).Decorators);
+        Assert.Single(((ClassDeclaration)((ExportNamedDeclaration)Module("@x export class D {}").Body[0]).Declaration!).Decorators);
+
+        ScriptError("class C { @x constructor() {} }");
+        ScriptError("class C { @x static {} }");
+        ScriptError("@x let y = 1;");
+        ScriptError("class C { accessor m() {} }");
+
+        // Decorators before export belong to the class right after it, never to a class further on.
+        foreach (var source in new[]
+        {
+            "@dec export const x = class {};", "@dec export function f() { return class {}; }", "@a export const x = @b class {};",
+            "@dec export default function () { return class {}; }", "@dec export default (class {});", "@dec export { x }; var x;",
+            "@a export @b class D {}",
+        })
+        {
+            Assert.False(JavaScriptParser.ParseModule(source).Success, $"expected a SyntaxError for: {source}");
+        }
+
+        Assert.Single(((ClassDeclaration)((ExportDefaultDeclaration)Module("@x export default class {}").Body[0]).Declaration).Decorators);
+    }
 }

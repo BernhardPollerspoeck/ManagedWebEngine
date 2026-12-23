@@ -696,6 +696,14 @@ internal sealed partial class Parser
                 return (Expression)ParseFunction(s, 0, false, false);
             case TokenType.Class:
                 return (Expression)ParseClass(s, isStatement: false, nullableId: false);
+            case TokenType.At:
+                pendingDecorators = ParseDecorators();
+                if (type != TokenType.Class)
+                {
+                    throw Unexpected();
+                }
+
+                return (Expression)ParseClass(s, isStatement: false, nullableId: false);
             case TokenType.New:
                 return ParseNew();
             case TokenType.Template:

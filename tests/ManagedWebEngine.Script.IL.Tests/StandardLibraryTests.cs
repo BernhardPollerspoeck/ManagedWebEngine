@@ -43,6 +43,17 @@ public sealed class StandardLibraryTests
     public void ArrayMethods(string expression, string expected) => Assert.Equal(expected, Eval(expression));
 
     [Theory]
+    // Symbol.species (#1467): map, filter, slice, splice, concat, flat and flatMap make their result with the species constructor.
+    [InlineData("(function () { class A extends Array {} var a = A.from([1, 2, 3]); return [a.map(function (x) { return x; }) instanceof A, a.filter(Boolean) instanceof A, a.slice(1) instanceof A, a.splice(0, 1) instanceof A, a.concat([4]) instanceof A, a.flat() instanceof A, a.flatMap(function (x) { return x; }) instanceof A]; })()", "true,true,true,true,true,true,true")]
+    [InlineData("(function () { class A extends Array { static get [Symbol.species]() { return Array; } } var a = new A(1, 2); return [Array[Symbol.species] === Array, a.map(function (x) { return x; }) instanceof A, Array.isArray(a.slice())]; })()", "true,false,true")]
+    [InlineData("(function () { var a = [1]; a.constructor = { [Symbol.species]: 5 }; try { a.map(function (x) { return x; }); } catch (e) { return e.name; } })()", "TypeError")]
+    // Symbol.isConcatSpreadable (#1467): an array-like that says so is spread, an array that says not is one element.
+    [InlineData("(function () { var o = { length: 2, 0: 'a', 1: 'b', [Symbol.isConcatSpreadable]: true }; var n = [1, 2]; n[Symbol.isConcatSpreadable] = false; var r = [0].concat(o, n); return r.length + ':' + r[1] + r[2] + ':' + (r[3] === n); })()", "4:ab:true")]
+    // Symbol.unscopables (#1467): Array.prototype's list, a null-prototype object.
+    [InlineData("(function () { var u = Array.prototype[Symbol.unscopables]; return [Object.getPrototypeOf(u) === null, u.flat, u.toSorted, u.push, Object.getOwnPropertyDescriptor(Array.prototype, Symbol.unscopables).writable]; })()", "true,true,true,,false")]
+    public void ArraySymbolProtocols(string expression, string expected) => Assert.Equal(expected, Eval(expression));
+
+    [Theory]
     [InlineData("JSON.stringify({a: [1, 'x', true, null], b: {c: undefined, d: function () {}}, e: -0})", """{"a":[1,"x",true,null],"b":{},"e":0}""")]
     [InlineData("JSON.stringify(JSON.parse('{\"a\":[1,2,{\"b\":\"\\\\u00e9\\\\n\"}],\"c\":1e3}'))", """{"a":[1,2,{"b":"é\n"}],"c":1000}""")]
     [InlineData("JSON.stringify({a: 1, b: [2]}, null, 2)", "{\n  \"a\": 1,\n  \"b\": [\n    2\n  ]\n}")]

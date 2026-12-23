@@ -11,7 +11,9 @@ public interface ILayoutEngine
 {
     /// <summary>
     /// Builds the box tree from the styled DOM and lays it out into fragments. Synchronous, engine thread.
-    /// Requires IStyleEngine.UpdateStyles to have run.
+    /// Requires IStyleEngine.UpdateStyles to have run. Incremental per document (#1478): the boxes of the subtrees whose nodes
+    /// carry no SelfLayoutDirty or ChildLayoutDirty are kept from the last call (in Node.LayoutData) and only the others are
+    /// built again; the call clears the layout flags of the nodes it built.
     /// </summary>
     FragmentTree Layout(Document document, in LayoutEnvironment environment);
 

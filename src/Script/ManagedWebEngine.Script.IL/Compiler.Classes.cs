@@ -182,13 +182,34 @@ internal sealed partial class Compiler
             scope.Add("#" + privateName, false, true);
         }
 
+        // The class's decorators are evaluated before its definition, in the scope around it (#1470).
+        var classDecorators = node switch
+        {
+            ClassDeclaration declaration => declaration.Decorators,
+            ClassExpression expression => expression.Decorators,
+            _ => [],
+        };
+        var decorated = classDecorators.Count > 0 || body.Body.Any(member => member is MethodDefinition { Decorators.Count: > 0 } or PropertyDefinition { Decorators.Count: > 0 });
+        var classDecoratorValues = E.Variable(typeof(object[]), "classDecorators");
+        E? evaluateClassDecorators = decorated ? E.Assign(classDecoratorValues, E.NewArrayInit(typeof(object), classDecorators.Select(Expr))) : null;
         scope.EnvVar = E.Variable(typeof(Env), "classEnv");
         _fn.Locals.Add(scope.EnvVar);
+        if (decorated)
+        {
+            _fn.Locals.Add(classDecoratorValues);
+        }
+
         _scope = scope;
         try
         {
             var builder = E.Variable(typeof(ClassBuilder), "classBuilder");
-            var list = new List<E> { EnterScope(scope) };
+            var list = new List<E>();
+            if (evaluateClassDecorators is not null)
+            {
+                list.Add(evaluateClassDecorators);
+            }
+
+            list.Add(EnterScope(scope));
             foreach (var privateName in privateNames)
             {
                 list.Add(Assign(scope, "#" + privateName, E.Call(Cr(nameof(ClassRuntime.NewPrivateName)), E.Constant("#" + privateName))));
@@ -209,6 +230,18 @@ internal sealed partial class Compiler
 
             foreach (var member in body.Body)
             {
+                var memberDecorators = member switch
+                {
+                    MethodDefinition method => method.Decorators,
+                    PropertyDefinition field => field.Decorators,
+                    _ => [],
+                };
+                if (memberDecorators.Count > 0)
+                {
+                    // Evaluated before the element's key; the next Define call takes them.
+                    list.Add(E.Call(builder, Cb(nameof(ClassBuilder.SetDecorators)), E.NewArrayInit(typeof(object), memberDecorators.Select(Expr))));
+                }
+
                 switch (member)
                 {
                     case MethodDefinition { Kind: MethodKind.Constructor, Static: false }:
@@ -246,8 +279,8 @@ internal sealed partial class Compiler
                                 initializer = MakeFunction(function, string.Empty, FunctionKind.Method);
                             }
 
-                            list.Add(E.Call(builder, Cb(nameof(ClassBuilder.DefineField)), E.Constant(field.Static), key, initializer,
-                                E.Constant(IsAnonymousFunctionDefinition(field.Value))));
+                            list.Add(E.Call(builder, Cb(field.Accessor ? nameof(ClassBuilder.DefineAutoAccessor) : nameof(ClassBuilder.DefineField)),
+                                E.Constant(field.Static), key, initializer, E.Constant(IsAnonymousFunctionDefinition(field.Value))));
                             break;
                         }
 
@@ -260,9 +293,14 @@ internal sealed partial class Compiler
                 }
             }
 
+            if (decorated)
+            {
+                list.Add(E.Call(builder, Cb(nameof(ClassBuilder.ApplyDecorators)), classDecoratorValues, E.Constant(name)));
+            }
+
             if (id is not null)
             {
-                list.Add(Assign(scope, id.Name, E.Convert(E.Property(builder, nameof(ClassBuilder.Constructor)), typeof(object))));
+                list.Add(Assign(scope, id.Name, E.Property(builder, nameof(ClassBuilder.Result))));
             }
 
             list.Add(E.Call(builder, Cb(nameof(ClassBuilder.Finish))));

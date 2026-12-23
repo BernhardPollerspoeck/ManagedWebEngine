@@ -34,6 +34,10 @@ public sealed class ParserConformanceTests
         Assert.Equal(TestResult.Pass, ParserConformance.Run(Test("flags: [module]", "export const a = await 1;")).Result);
         Assert.Equal(TestResult.Fail, ParserConformance.Run(Test("flags: [onlyStrict]", "var let;")).Result);
         Assert.Equal(TestResult.Pass, ParserConformance.Run(Test("flags: [raw]", "var let;")).Result);
-        Assert.Equal(TestResult.SkipFeature, ParserConformance.Run(Test("features: [decorators]", "@dec class A {}")).Result);
+        Assert.Equal(TestResult.SkipFeature, ParserConformance.Run(Test("features: [import-defer]", "import defer * as ns from './x.js';")).Result);
+
+        // Decorators and explicit resource management parse since #1470.
+        Assert.Equal(TestResult.Pass, ParserConformance.Run(Test("features: [decorators]", "@dec class A {}")).Result);
+        Assert.Equal(TestResult.Pass, ParserConformance.Run(Test("features: [explicit-resource-management]", "{ using a = null; }")).Result);
     }
 }

@@ -56,7 +56,7 @@ public abstract class CharacterData : Node
                 static (range, state) => range.DataReplaced(state.Node, state.Offset, state.Count, state.Length));
         }
 
-        NodeDocument.MarkLayoutDirty();
+        MarkSelfLayoutDirty();
         if (ParentNode is Element { IsHtml: true, LocalName: HtmlNames.Style } changedStyle)
         {
             // Its text changed: a new sheet from the text, without the CSSOM changes of the old one (#1452).
