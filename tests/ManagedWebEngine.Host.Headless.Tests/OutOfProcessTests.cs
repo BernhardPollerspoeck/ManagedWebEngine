@@ -303,6 +303,10 @@ public sealed class OutOfProcessTests : IDisposable
         {
             Assert.True(metrics.Counters.Frames >= 1);
             Assert.True(metrics.Counters.Layouts >= 1);
+            // The phase fields (#1487): the counters' and the latest frame's style, layout, paint and raster times.
+            Assert.True(metrics.Counters.StyleRecalcs >= 1 && metrics.Counters.StyleMs > 0 && metrics.Counters.LayoutMs > 0
+                && metrics.Counters.PaintMs > 0 && metrics.Counters.RasterMs > 0, metrics.Counters.ToString());
+            Assert.True(metrics.LastFrame.PaintMs > 0 && metrics.LastFrame.RasterMs > 0, metrics.LastFrame.ToString());
             Assert.True(metrics.Counters.TaskMs > 0);
             Assert.True(metrics.Process.WorkingSetBytes > 0);
             Assert.True(metrics.Process.ManagedHeapBytes > 0);

@@ -17,7 +17,7 @@ internal sealed class Engine : IAsyncDisposable
     private readonly Dictionary<PageId, Page> _pages = [];
     private readonly ServiceWorkers? _serviceWorkers;
     private readonly WebStorage _storage;
-    private readonly BroadcastChannels _broadcasts = new();
+    private readonly BroadcastChannels _broadcasts;
     private readonly Windows _windows;
 
     // The known HSTS hosts, shared by every page of the engine, in memory only (#1193).
@@ -41,6 +41,7 @@ internal sealed class Engine : IAsyncDisposable
         Services = services;
         _connection = connection;
         _storage = new WebStorage(services.Storage);
+        _broadcasts = new BroadcastChannels(services.BroadcastRelay);
         _httpAuth = services.HttpCredentials ?? new MemoryHttpCredentialStore();
         _windows = new Windows(!services.PopupsWithoutOpener);
         _serviceWorkers = services.Script is null ? null : new ServiceWorkers(services);
