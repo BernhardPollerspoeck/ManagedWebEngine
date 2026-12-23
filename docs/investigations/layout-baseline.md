@@ -100,6 +100,23 @@ One typed character costs as much as a list insert or a class change: about 0.2 
 because each of them restyles and lays out the whole document of about 4,600 elements. An incremental layout should bring
 `Typing` and `ClassToggle` down to the cost of the changed boxes and their line, `ListInsert` to the list's block.
 
+## After the layout cache (#1479)
+
+One run each of `tests/run-benchmarks.sh <folder> --filter '*DomChange*'` on 2026-12-23 in the agent container, nothing else
+running: `main` at `237b28826` (with the incremental box tree of #1478) and the ticket branch of #1479 on top of it.
+
+| Change | main: mean | main: allocated | #1479: mean | #1479: allocated |
+|---|---:|---:|---:|---:|
+| Typing | 178.5 ms | 227 MB | 163.7 ms | 203 MB |
+| ListInsert | 188.5 ms | 287 MB | 202.1 ms | 263 MB |
+| ClassToggle | 220.5 ms | 254 MB | 241.1 ms | 230 MB |
+
+The times are within the spread of the short job; about 24 MB less is allocated per change. The cache reuses the results of
+the boxes the box tree builder keeps, and on this page it keeps few: every list item counts the list-item counter, which the
+builder of #1478 treats as a volatile use, so the list and its 2000 items get new boxes, and are laid out again, on every
+build; the text field's ancestors too (form controls are volatile). What the cache saves here is the layout of the 200
+paragraphs after the list.
+
 ## Measure again
 
 ```
