@@ -5,13 +5,15 @@ namespace ManagedWebEngine.Layout;
 /// <summary>
 /// The last layout results of one box under the constraints they were laid out in, and its intrinsic sizes (#1479), kept in
 /// <see cref="Box.LayoutCache"/>. Valid for the style object, the environment and the web font generation it was made for.
-/// A few results per box, as a flex or grid container lays an item out more than once (a measure, then the final size).
+/// Two results per box, as a flex or grid container lays an item out more than once (a measure, then the final size).
 /// Each result keeps the calls its formatting context made on the box's children (<see cref="ChildCall"/>), so a box built
 /// again around a changed child can take this result when the child's calls come out as before (LayoutDispatcher).
 /// </summary>
 internal sealed class LayoutCache(ComputedStyle style, LayoutEnvironment environment, int fontGeneration)
 {
-    private const int Capacity = 4;
+    // Two: a flex or grid item's measure and its final layout. Each result holds its fragments alive, so more cost memory
+    // on every page (the WPT runner's process ran out of its container's 2 GB with four).
+    private const int Capacity = 2;
 
     private readonly Entry[] _entries = new Entry[Capacity];
     private int _count;

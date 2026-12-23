@@ -152,13 +152,41 @@ now mostly style), microsoft-learn's longest task from 5.4 to 0.2 s, timelane's 
 6.8 s. github loaded with the branch (it timed out on main); heise and nodus lay out more often in the same settle time,
 since each layout is cheaper. Style time is not part of this ticket and stays as it was.
 
+### The sample page (`IncrementalLayoutSample.html`)
+
+The demo's sample page, measured per change with the headless host (Release, `--timings`): the difference between a page
+that makes 12 changes of one kind while it loads and one that makes 2, divided by 10, so warm. Style | layout per change,
+`main` at `237b28826` → the ticket branch (commit `aa96fe55b`):
+
+| Change | main | #1479 |
+|---|---:|---:|
+| Typing | 2 \| 228 ms | 5 \| 22 ms |
+| A line added to the box of a fixed size (layout root) | 49 \| 212 ms | 62 \| 17 ms |
+| A switched class | about 30 \| 172 ms | about 80 \| 32 ms |
+
+Of typing's 22 ms, the formatting contexts take about 6 ms (seven boxes: the panel, the field and its line, body, html);
+the rest are the walks over the whole page after the layout (positioning the out-of-flow boxes, the document size), which
+the ticket leaves for later. A line added to the box lays out the box and its new line only (the layout root holds); what is
+left is the style update. The switched class restyles all 2000 items in both (the style engine counts 2001 restyled elements
+per change with and without the layout cache), but its style phase takes about 50 ms more with the cache on; garbage
+collection settings (server GC, a larger gen0 budget) do not change that. The cause is not found yet; in total a switched
+class still falls from about 200 to about 115 ms.
+
 ### Baselines
 
-On the ticket branch, run by hand as the autotest steps run them: Acid2 passes; all WPT reftests 4654 of 11367 pass, none of
-the baseline's passed list lost (three pages timed out in the full run and pass alone; `filter-effects/filter-effect-remove-unattached`
-fails alone on `main` as well, so it depends on timing); the render comparison of the reference pages: 116 of 132 match their
-reference, `webgpu/cube` and `webgpu/triangle` differ only because the shell had no WebGPU adapter (the page says so), 12
-pages have no reference yet and the two animation pages are shot per time (no reference under their own name), as on `main`.
+Run by hand as the autotest steps run them. Acid2 passes (on `aa96fe55b` and after). The render comparison of the reference
+pages (on `aa96fe55b`): 116 of 132 match their reference, `webgpu/cube` and `webgpu/triangle` differ only because the shell
+had no WebGPU adapter (the page says so), 12 pages have no reference yet and the two animation pages are shot per time (no
+reference under their own name), as on `main`.
+
+All WPT reftests: 4654 of 11367 on `aa96fe55b`'s predecessor `a302d499a` and 4655 and 4659 in two runs of `aa96fe55b` with the
+fixes of the third review round; no page of the baseline's passed list fails alone. In those runs four pages each failed with
+"the render process ended": the runner's render process was killed (exit code 137) by the container's memory limit of 2 GB.
+Its memory, sampled over css/CSS2 and css/css-flexbox: about 0.9 to 1.0 GB most of the time on `main` and on the branch, but
+on the branch a peak of about 1.5 GB in css/CSS2/text, against 1.0 GB on `main`; the same pages alone peak at 0.7 GB on both,
+so the peak builds up over the pages a process renders. Keeping two results per box instead of four and the child calls only
+for boxes that can take their predecessor's result brought the plateau back to `main`'s, not the peak. css/CSS2 and
+css/css-flexbox pass 2227 of 5520 pages on both.
 
 ## Measure again
 

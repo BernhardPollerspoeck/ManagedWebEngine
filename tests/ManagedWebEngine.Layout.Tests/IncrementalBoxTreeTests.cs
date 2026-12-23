@@ -294,8 +294,9 @@ public sealed class IncrementalBoxTreeTests
     [Fact]
     public void An_element_built_around_a_kept_counting_subtree_counts_again_when_the_counters_before_it_change()
     {
-        // A counter reset on the body; h2 A, then a section with h2 B and a paragraph, then h2 C (#1479). A change in the paragraph builds the section again
-        // around its kept h2 B; the section then depends on the counters too, so removing h2 A builds it again with B at 1.
+        // A counter reset on the body; h2 A, then a section with h2 B and a paragraph, then h2 C (#1479). A change in the
+        // paragraph builds the section again around its kept h2 B; the section then depends on the counters too, so removing
+        // h2 A builds it again with B at 1.
         var page = new LayoutHarness();
         page.Body.StyleData = new ElementStyle(BlockStyle with { CounterReset = [new CounterChange("n", 0)] });
         var counted = BlockStyle with { CounterIncrement = [new CounterChange("n", 1)] };

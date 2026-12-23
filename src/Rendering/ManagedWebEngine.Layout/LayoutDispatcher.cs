@@ -93,13 +93,15 @@ public sealed class LayoutDispatcher : ILayoutContext
         }
 
         var outer = _calls;
-        _calls = cache is null ? null : [];
+        // The calls are kept only for a box that may take its predecessor's result one day (TryTakePredecessor): they hold
+        // a box's children's results alive, and a paragraph's text never has a predecessor.
+        _calls = cache is not null && MayTakePredecessor(child) ? [] : null;
         try
         {
-            if (cache is not null && TryTakePredecessor(child, space) is { } taken)
+            if (_calls is not null && TryTakePredecessor(child, space) is { } taken)
             {
                 _taken.Add(taken);
-                cache.Add(space, taken, _calls!);
+                cache!.Add(space, taken, _calls);
                 return taken;
             }
 
@@ -108,7 +110,7 @@ public sealed class LayoutDispatcher : ILayoutContext
             // line-clamp and -webkit-line-clamp (#1291): the box ends after its Nth line.
             var result = LineClamp.Apply(child, IsScrollContainer(child) ? LayoutScrollContainer(child, space) : ContextOf(child).Layout(child, space, this),
                 space, this);
-            cache?.Add(space, result, _calls!);
+            cache?.Add(space, result, _calls ?? (IReadOnlyList<ChildCall>)[]);
             return result;
         }
         finally
@@ -126,12 +128,16 @@ public sealed class LayoutDispatcher : ILayoutContext
     // child is either a layout root or took its own predecessor's result (around a layout root further down). A layout root
     // clips its overflow (overflow other than visible), so that nothing of its content reaches its ancestors but its border
     // box (scrollable overflow, document size), and holds no absolutely positioned or fixed box, which escapes the clip: a
-    // box with a fixed size and overflow hidden or auto, or any clipping box whose size the change keeps. Only block, flex and grid containers whose children are all boxes of elements take their predecessor's result;
-    // a multi-column or line-clamped box reads its children's content and is laid out again.
+    // box with a fixed size and overflow hidden or auto, or any clipping box whose size the change keeps. Only block, flex
+    // and grid containers whose children are all boxes of elements take their predecessor's result; a multi-column or
+    // line-clamped box reads its children's content and is laid out again.
+    private static bool MayTakePredecessor(Box box) =>
+        box is BlockContainerBox { ChildrenAreInline: false } or FlexContainerBox or GridContainerBox
+        && box.Style.EffectiveLineClamp is null && !box.Style.IsMulticolContainer;
+
     private LayoutResult? TryTakePredecessor(Box box, in ConstraintSpace space)
     {
-        if (box.Predecessor is not { } predecessor || box is not (BlockContainerBox or FlexContainerBox or GridContainerBox)
-            || box.Style.EffectiveLineClamp is not null || box.Style.IsMulticolContainer
+        if (box.Predecessor is not { } predecessor || !MayTakePredecessor(box)
             || box is BlockContainerBox block && predecessor is BlockContainerBox old
                 && (block.ChildrenAreInline != old.ChildrenAreInline || block.EstablishesBfc != old.EstablishesBfc)
             || box.Children.Count != predecessor.Children.Count

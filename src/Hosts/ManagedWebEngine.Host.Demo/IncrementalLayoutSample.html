@@ -23,10 +23,13 @@
   <p>Last change, styled and laid out: <span id="timing">-</span> (from the change to its new style and layout, read with
   offsetHeight; the layout alone is the Layout figure of F12's Performance tab)</p>
   <p id="summary"></p>
-  <p>What to expect: before the incremental layout (#1479) a typed character cost about as much as an inserted item or a
-  switched class, as the whole page was laid out again each time (DomChange benchmark: 178, 188 and 220 ms). Since then typing
-  and a line added to the box are far cheaper than the others (benchmark: 3 ms against 141 and 151 ms); the numbers here are
-  higher, as they include the style update and the host's own work.</p>
+  <p>What to expect, measured on this page per change (headless host, Release build, warm), before → after the incremental
+  layout (#1479). Style and layout together, the time shown above: typing 230 → 27 ms, a line added to the box 261 → 79 ms, a
+  switched class about 200 → 115 ms. The layout alone: typing 228 → 22 ms, a line added to the box 212 → 17 ms, a switched
+  class 172 → 32 ms. What is left of a line added to the box and of a switched class is mostly the style update (about 60
+  and 80 ms; a switched class restyles all 2000 items), which is not part of the layout. An inserted item builds and lays
+  out the 1000 items after it again, as their numbers change. The times in a debug build or on a busy machine are higher.
+  F12's Performance tab shows the layout alone (Layout, ms per second).</p>
 </div>
 <div id="root"><p id="rootText">A box of a fixed size with overflow auto: a layout root. A line added to it changes only the box.</p></div>
 <ul id="list"></ul>
@@ -34,7 +37,7 @@
 <script>
   // The page of the DomChange benchmark (#1477, #1479): a text field, a list of 2000 items and 200 paragraphs, and a layout
   // root. Each button makes one change; the time of its layout shows in the panel. With ?start=N the page makes N changes of
-  // each kind by itself (10 without N), logs their mean times and "incremental-layout-sample: done" (the demo's tests).
+  // each kind by itself (10 without N), after one unmeasured change of each kind, logs their mean times and "incremental-layout-sample: done" (the demo's tests).
   const list = document.getElementById('list');
   for (let i = 0; i < 2000; i++) {
     const item = document.createElement('li');
@@ -83,6 +86,9 @@
     for (const name of ['type', 'insert', 'toggle', 'grow']) {
       for (let i = 0; i < count; i++) runs.push(name);
     }
+    // One change of each kind first, not measured: the first change of a kind also compiles its code paths.
+    runs.unshift('type', 'insert', 'toggle', 'grow');
+    const warmUps = 4;
     const totals = {};
     let next = 0;
     function step() {
@@ -98,7 +104,8 @@
         return;
       }
       const name = runs[next++];
-      totals[name] = (totals[name] || 0) + measure(changes[name]);
+      const ms = measure(changes[name]);
+      if (next > warmUps) totals[name] = (totals[name] || 0) + ms;
       setTimeout(step, 0);
     }
     setTimeout(step, 0);
