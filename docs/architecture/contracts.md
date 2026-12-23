@@ -3434,7 +3434,12 @@ zone day by day from 1700 to the end of its rules and find the change to the sec
 9999, outside them a zone keeps its edge offset. `timeZoneId` keeps the name as given (case as the system spells it, no
 canonicalisation); `equals` treats UTC's aliases and names with the same rules as one zone. The ISO 8601 calendar only:
 test262's `built-ins/Temporal` needs no other; intl402's calendars and Temporal's intl402 formatting are not in the own
-engine. test262: `Temporal` and `canonical-tz` are off the own engine's skip list (`RunsAnyway` is gone).
+engine. Where a distribution leaves out the files of the legacy links (Debian's tzdata without tzdata-legacy), the names
+and links of the system's `tzdata.zi` resolve them (`Asia/Calcutta` is `Asia/Kolkata`'s rules under its own name), as
+ICU does on Windows; `equals` compares the zones the links name. test262: `Temporal` and `canonical-tz` are off the own
+engine's skip list (`RunsAnyway` is gone); `built-ins/Temporal` passes 4626 of 4626, the own engine's run 46039 of 46784,
+intl402 1078 of 3207 (its Temporal tests fail on the non-ISO calendars and the formatting, which are not in this ticket;
+four canonical-tz tests of `Intl.DateTimeFormat` fail on Intl's own time zone handling).
 
 Round 2, #1408: **optional chaining** (`a?.b`, `a?.[k]`, `f?.()`; `Compiler.Chains.cs`): a `ChainExpression` compiles its
 links innermost first, each passing its value on to the rest of the chain, so a `?.` whose left side is null or undefined

@@ -23,7 +23,50 @@ internal sealed partial class Realm
 
     private static bool IsUtcZone(string timeZone) => timeZone is "UTC" or "Etc/UTC" or "Etc/GMT";
 
-    private static TimeZoneInfo SystemZone(string timeZone) => TimeZoneInfo.FindSystemTimeZoneById(timeZone);
+    private static TimeZoneInfo SystemZone(string timeZone) =>
+        TimeZoneInfo.TryFindSystemTimeZoneById(timeZone, out var zone)
+            ? zone
+            : TimeZoneInfo.FindSystemTimeZoneById(ZoneNames.Value.TryGetValue(timeZone, out var name) ? name.Target : timeZone);
+
+    /// <summary>
+    /// The zone and link names of the system's tzdata.zi (Linux), by name in any case: the name as the IANA data spells it
+    /// and the zone it names. Distributions that leave out the files of the legacy links (Debian's tzdata without
+    /// tzdata-legacy) still list them there; on Windows ICU knows the links itself and the table stays empty.
+    /// </summary>
+    private static readonly Lazy<Dictionary<string, (string Name, string Target)>> ZoneNames = new(() =>
+    {
+        var names = new Dictionary<string, (string Name, string Target)>(StringComparer.OrdinalIgnoreCase);
+        var file = Path.Combine(Environment.GetEnvironmentVariable("TZDIR") ?? "/usr/share/zoneinfo", "tzdata.zi");
+        if (!File.Exists(file))
+        {
+            return names;
+        }
+
+        foreach (var line in File.ReadLines(file))
+        {
+            var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2 && parts[0] == "Z")
+            {
+                names[parts[1]] = (parts[1], parts[1]);
+            }
+            else if (parts.Length >= 3 && parts[0] == "L")
+            {
+                names[parts[2]] = (parts[2], parts[1]);
+            }
+        }
+
+        return names;
+    });
+
+    /// <summary>The zone a name links to in the IANA data (itself for a zone), UTC for UTC's aliases.</summary>
+    private static string PrimaryZone(string timeZone)
+    {
+        var target = ZoneNames.Value.TryGetValue(timeZone, out var name) ? name.Target : timeZone;
+        return target.Equals("Etc/UTC", StringComparison.OrdinalIgnoreCase) || target.Equals("Etc/GMT", StringComparison.OrdinalIgnoreCase)
+            || target.Equals("UTC", StringComparison.OrdinalIgnoreCase)
+            ? "UTC"
+            : target;
+    }
 
     private static long OffsetSecondsAt(TimeZoneInfo zone, long second)
     {
@@ -269,11 +312,14 @@ internal sealed partial class Realm
             return false;
         }
 
-        if (IsUtcZone(one) || IsUtcZone(two))
+        var primaryOne = PrimaryZone(one);
+        var primaryTwo = PrimaryZone(two);
+        if (primaryOne == "UTC" || primaryTwo == "UTC" || ZoneNames.Value.Count > 0)
         {
-            return IsUtcZone(one) && IsUtcZone(two);
+            return string.Equals(primaryOne, primaryTwo, StringComparison.OrdinalIgnoreCase);
         }
 
+        // Without tzdata.zi (Windows): links have the same rules as their zone.
         return string.Equals(one, two, StringComparison.OrdinalIgnoreCase)
             || (TimeZoneInfo.TryFindSystemTimeZoneById(one, out var a) && TimeZoneInfo.TryFindSystemTimeZoneById(two, out var b)
                 && a.BaseUtcOffset == b.BaseUtcOffset && a.HasSameRules(b));
