@@ -28,7 +28,9 @@
   switched class about 200 → 115 ms. The layout alone: typing 228 → 22 ms, a line added to the box 212 → 17 ms, a switched
   class 172 → 32 ms. What is left of a line added to the box and of a switched class is mostly the style update (about 60
   and 80 ms; a switched class restyles all 2000 items), which is not part of the layout. An inserted item builds and lays
-  out the 1000 items after it again, as their numbers change. The times in a debug build or on a busy machine are higher.
+  out the 1000 items after it again, as their numbers change. The times in a debug build or on a busy machine are higher,
+  and a single change varies a lot (a garbage collection or other work of the machine can fall into it, so even the order of
+  the kinds can turn round): compare the means of ?start=10, not single values.
   F12's Performance tab shows the layout alone (Layout, ms per second).</p>
 </div>
 <div id="root"><p id="rootText">A box of a fixed size with overflow auto: a layout root. A line added to it changes only the box.</p></div>

@@ -179,14 +179,24 @@ pages (on `aa96fe55b`): 116 of 132 match their reference, `webgpu/cube` and `web
 had no WebGPU adapter (the page says so), 12 pages have no reference yet and the two animation pages are shot per time (no
 reference under their own name), as on `main`.
 
-All WPT reftests: 4654 of 11367 on `aa96fe55b`'s predecessor `a302d499a` and 4655 and 4659 in two runs of `aa96fe55b` with the
-fixes of the third review round; no page of the baseline's passed list fails alone. In those runs four pages each failed with
-"the render process ended": the runner's render process was killed (exit code 137) by the container's memory limit of 2 GB.
-Its memory, sampled over css/CSS2 and css/css-flexbox: about 0.9 to 1.0 GB most of the time on `main` and on the branch, but
-on the branch a peak of about 1.5 GB in css/CSS2/text, against 1.0 GB on `main`; the same pages alone peak at 0.7 GB on both,
-so the peak builds up over the pages a process renders. Keeping two results per box instead of four and the child calls only
-for boxes that can take their predecessor's result brought the plateau back to `main`'s, not the peak. css/CSS2 and
-css/css-flexbox pass 2227 of 5520 pages on both.
+All WPT reftests: 4654 of 11367 on `a302d499a` and 4655 and 4659 in two runs of `aa96fe55b`; no page of the baseline's
+passed list fails alone. In those runs four pages each failed with "the render process ended": the runner's render process
+was killed (exit code 137) by the container's memory limit of 2 GB.
+
+The same full run with `--gate`, one after the other on the same machine, on `48b41568e` (the branch) and on `main` at
+`237b28826`, the render process's memory sampled every 2 s:
+
+| | WPT reftests passed | Gate | Render process killed | Timed out | Highest memory of the render process |
+|---|---:|---|---:|---:|---:|
+| `main` | 4653 | 4 regressions, 25 newly passed | 3 | 8 | 1.50 GB |
+| #1479 | 4657 | 2 regressions, 27 newly passed | 4 | 0 | 1.51 GB |
+
+The memory peak and the killed render processes are there on `main` as well, so they do not come from the layout cache:
+the render process's .NET heap may take up to 75 % of the container's 2 GB, and with the runner next to it the container
+runs out. Both regressions on the branch are pages whose render process was killed (they pass alone); so are three of the
+four on `main`, the fourth timed out. An earlier comparison over css/CSS2 and css/css-flexbox alone had seemed to show a
+higher peak on the branch (1.5 against 1.0 GB); there `main`'s render process was restarted ten times after timeouts, which
+reset its memory. The gate of the nightly run is as exposed to these kills on `main` as on the branch.
 
 ## Measure again
 
