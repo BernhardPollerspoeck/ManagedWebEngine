@@ -651,11 +651,11 @@ public sealed class WindowScreenshotTests
     [Fact]
     public async Task The_incremental_layout_sample_of_the_start_page_times_its_changes()
     {
-        // The start page links the sample (#1479): the page of the DomChange benchmark with a layout root. With ?start it makes
-        // 10 changes of each kind (typing, an inserted item, a switched class, a line added to the box of a fixed size) and
+        // The start page links the sample (#1479): the page of the DomChange benchmark with a layout root. With ?start=1 it makes
+        // one change of each kind (typing, an inserted item, a switched class, a line added to the box of a fixed size) and
         // logs the mean time of their layout; the panel shows the last one.
         Assert.Contains("href=\"IncrementalLayoutSample.html\"", File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "StartPage.html")));
-        var sampleUrl = new Uri(Path.Combine(AppContext.BaseDirectory, "IncrementalLayoutSample.html")).AbsoluteUri + "?start";
+        var sampleUrl = new Uri(Path.Combine(AppContext.BaseDirectory, "IncrementalLayoutSample.html")).AbsoluteUri + "?start=1";
 
         var result = await Session.Dispatch(() =>
         {

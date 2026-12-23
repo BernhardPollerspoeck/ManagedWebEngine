@@ -36,6 +36,7 @@
     <None Include="..\ManagedWebEngine.Host.Demo\LinuxCheck.html" Link="LinuxCheck.html" CopyToOutputDirectory="PreserveNewest" />
     <!-- The demo's image cache sample (#1466), linked from the start page. -->
     <None Include="..\ManagedWebEngine.Host.Demo\ImageCacheSample.html" Link="ImageCacheSample.html" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The demo's incremental layout sample (#1479), linked from the start page. -->
     <None Include="..\ManagedWebEngine.Host.Demo\IncrementalLayoutSample.html" Link="IncrementalLayoutSample.html" CopyToOutputDirectory="PreserveNewest" />
     <!-- The client: one static page, served from the assembly. -->
     <EmbeddedResource Include="wwwroot\*" LogicalName="ManagedWebEngine.Host.Web.wwwroot.%(Filename)%(Extension)" />

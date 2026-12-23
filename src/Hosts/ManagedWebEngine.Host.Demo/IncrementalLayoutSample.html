@@ -20,16 +20,21 @@
   <button id="insert" type="button">Insert an item</button>
   <button id="toggle" type="button">Switch a class</button>
   <button id="grow" type="button">Add a line to the box</button>
-  <p>Last change, laid out: <span id="timing">-</span> (the time from the change to its new layout, read with offsetHeight)</p>
+  <p>Last change, styled and laid out: <span id="timing">-</span> (from the change to its new style and layout, read with
+  offsetHeight; the layout alone is the Layout figure of F12's Performance tab)</p>
   <p id="summary"></p>
+  <p>What to expect: before the incremental layout (#1479) a typed character cost about as much as an inserted item or a
+  switched class, as the whole page was laid out again each time (DomChange benchmark: 178, 188 and 220 ms). Since then typing
+  and a line added to the box are far cheaper than the others (benchmark: 3 ms against 141 and 151 ms); the numbers here are
+  higher, as they include the style update and the host's own work.</p>
 </div>
 <div id="root"><p id="rootText">A box of a fixed size with overflow auto: a layout root. A line added to it changes only the box.</p></div>
 <ul id="list"></ul>
 <div id="paragraphs"></div>
 <script>
   // The page of the DomChange benchmark (#1477, #1479): a text field, a list of 2000 items and 200 paragraphs, and a layout
-  // root. Each button makes one change; the time of its layout shows in the panel. With ?start the page makes 10 changes of
-  // each kind by itself and logs "incremental-layout-sample: done" (the demo's tests).
+  // root. Each button makes one change; the time of its layout shows in the panel. With ?start=N the page makes N changes of
+  // each kind by itself (10 without N), logs their mean times and "incremental-layout-sample: done" (the demo's tests).
   const list = document.getElementById('list');
   for (let i = 0; i < 2000; i++) {
     const item = document.createElement('li');
@@ -70,11 +75,13 @@
   document.getElementById('toggle').addEventListener('click', () => measure(changes.toggle));
   document.getElementById('grow').addEventListener('click', () => measure(changes.grow));
 
-  if (location.search.indexOf('start') >= 0) {
+  const start = new URLSearchParams(location.search).get('start');
+  if (start !== null) {
+    const count = parseInt(start, 10) > 0 ? parseInt(start, 10) : 10;
     // One change per task, so that no script runs long.
     const runs = [];
     for (const name of ['type', 'insert', 'toggle', 'grow']) {
-      for (let i = 0; i < 10; i++) runs.push(name);
+      for (let i = 0; i < count; i++) runs.push(name);
     }
     const totals = {};
     let next = 0;
@@ -82,11 +89,11 @@
       if (next === runs.length) {
         const means = [];
         for (const name of ['type', 'insert', 'toggle', 'grow']) {
-          const mean = (totals[name] / 10).toFixed(1) + ' ms';
+          const mean = (totals[name] / count).toFixed(1) + ' ms';
           means.push(name + ' ' + mean);
           console.log('incremental-layout-sample: ' + name + ' ' + mean);
         }
-        document.getElementById('summary').textContent = 'Mean of 10 changes each: ' + means.join(', ');
+        document.getElementById('summary').textContent = 'Mean of ' + count + ' changes each (style and layout): ' + means.join(', ');
         console.log('incremental-layout-sample: done');
         return;
       }
