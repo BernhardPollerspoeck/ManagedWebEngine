@@ -183,8 +183,27 @@ public sealed class PrintPreviewDialog : Window
     /// <summary>The page numbers whose image has been rendered for the current options.</summary>
     internal IReadOnlyList<int> RenderedPages => _slots.Where(slot => slot.Image.Source is not null).Select(slot => slot.Number).ToList();
 
-    /// <summary>The image of a page of the preview, or null while it is not rendered.</summary>
+    /// <summary>The number and size of a page's image (its pixels are in the bitmap only), or null while it is not rendered.</summary>
     internal PrintPreviewPage? PageImage(int number) => _slots.FirstOrDefault(slot => slot.Number == number)?.Page;
+
+    /// <summary>The pixels of a page's image as shown (BGRA8 premultiplied, tightly packed), or null while it is not rendered.</summary>
+    internal unsafe byte[]? PagePixels(int number)
+    {
+        if (_slots.FirstOrDefault(slot => slot.Number == number) is not { Image.Source: WriteableBitmap bitmap })
+        {
+            return null;
+        }
+
+        using var source = bitmap.Lock();
+        var rowBytes = bitmap.PixelSize.Width * 4;
+        var pixels = new byte[rowBytes * bitmap.PixelSize.Height];
+        for (var y = 0; y < bitmap.PixelSize.Height; y++)
+        {
+            new ReadOnlySpan<byte>((byte*)source.Address + (y * source.RowBytes), rowBytes).CopyTo(pixels.AsSpan(y * rowBytes));
+        }
+
+        return pixels;
+    }
 
     /// <summary>True while the preview lays out or renders, or prints or saves.</summary>
     internal bool IsBusy => _busy || _dirty || _working;
@@ -200,6 +219,12 @@ public sealed class PrintPreviewDialog : Window
 
     /// <summary>The text of the page navigation, e.g. "Seite 2 von 5".</summary>
     internal string PageLabel => _pageLabel.Text ?? string.Empty;
+
+    /// <summary>The PDF "Speichern" wrote, or null.</summary>
+    internal string? SavedPath { get; private set; }
+
+    /// <summary>The number of pages of the PDF "Speichern" wrote.</summary>
+    internal int SavedPageCount { get; private set; }
 
     /// <summary>The 0-based index of the page at the top of the preview.</summary>
     internal int CurrentPageIndex { get; private set; }
@@ -334,9 +359,21 @@ public sealed class PrintPreviewDialog : Window
                 }
 
                 var pages = missing.Count == 1 ? $"{missing[0].Number}" : $"{missing[0].Number}-{missing[^1].Number}";
-                if (await RenderAsync(Options, pages) is { } preview && !_dirty)
+                var rendered = await RenderAsync(Options, pages);
+                if (rendered is null)
                 {
-                    foreach (var page in preview.Pages)
+                    // A failed request is asked again the next time these pages are in view.
+                    foreach (var slot in missing)
+                    {
+                        slot.Requested = false;
+                    }
+
+                    break;
+                }
+
+                if (!_dirty)
+                {
+                    foreach (var page in rendered.Pages)
                     {
                         _slots.FirstOrDefault(slot => slot.Number == page.Number)?.Show(page);
                     }
@@ -363,6 +400,11 @@ public sealed class PrintPreviewDialog : Window
             _pagesError.Text = "Ungültiger Seitenbereich, z. B. 1-5, 8, 11-13";
             _pagesError.IsVisible = true;
             _print.IsEnabled = false;
+            // No pages for options that cannot be printed: nothing is shown or asked for until the range is valid again.
+            _slots.Clear();
+            _pagePanel.Children.Clear();
+            _summary.Text = "Keine Seiten";
+            UpdatePageLabel();
             return;
         }
 
@@ -462,9 +504,12 @@ public sealed class PrintPreviewDialog : Window
         {
             if (!IsPdf)
             {
+                // The preview owns the system dialog: it stays blocked while the dialog is open (the web view's window is
+                // blocked by the preview already).
+                var owner = TryGetPlatformHandle() is { HandleDescriptor: "HWND" or "XID" } handle ? handle.Handle : 0;
                 var result = await Printer(new SystemPrintOptions
                 {
-                    Title = _view.Title, PaperSize = options.PaperSize, Orientation = options.Orientation, Margins = options.Margins,
+                    OwnerWindow = owner, Title = _view.Title, PaperSize = options.PaperSize, Orientation = options.Orientation, Margins = options.Margins,
                     Scale = options.Scale, PrintBackground = options.PrintBackground, PageRanges = options.PageRanges,
                     HeadersAndFooters = options.HeadersAndFooters,
                 });
@@ -504,12 +549,6 @@ public sealed class PrintPreviewDialog : Window
             _working = false;
         }
     }
-
-    /// <summary>The PDF "Speichern" wrote, or null.</summary>
-    public string? SavedPath { get; private set; }
-
-    /// <summary>The number of pages of the PDF "Speichern" wrote.</summary>
-    public int SavedPageCount { get; private set; }
 
     private async Task<string?> AskForPdfPathAsync(string suggestedName)
     {
@@ -562,7 +601,8 @@ public sealed class PrintPreviewDialog : Window
 
         public unsafe void Show(PrintPreviewPage page)
         {
-            Page = page;
+            // The pixels live on in the bitmap only, so a page in view costs one image.
+            Page = page with { Pixels = [] };
             if (page.PixelWidth <= 0 || page.PixelHeight <= 0)
             {
                 return;

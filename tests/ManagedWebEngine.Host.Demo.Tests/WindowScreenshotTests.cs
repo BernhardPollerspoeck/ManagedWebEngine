@@ -859,12 +859,12 @@ public sealed class WindowScreenshotTests
               h1 { font-size: 40px; color: #1a5fb4 } p { font-size: 18px; line-height: 1.5 }
               .band { height: 120px; background: #e8f0fb }
             </style>
-            <section><h1>Page 1</h1><div class="band"></div><p>The print preview renders only the pages in view.</p></section>
-            <section><h1>Page 2</h1><div class="band"></div><p>Second page.</p></section>
-            <section><h1>Page 3</h1><div class="band"></div><p>Third page.</p></section>
-            <section><h1>Page 4</h1><div class="band"></div><p>Fourth page.</p></section>
-            <section><h1>Page 5</h1><div class="band"></div><p>Fifth page.</p></section>
-            <section><h1>Page 6</h1><div class="band"></div><p>Sixth page.</p></section>
+            <section><h1>Page 1</h1><div class="band"></div><p>The print preview renders only the pages in view. <a href="https://report.test/page-1">Page 1 link</a></p></section>
+            <section><h1>Page 2</h1><div class="band"></div><p>Second page. <a href="https://report.test/page-2">Page 2 link</a></p></section>
+            <section><h1>Page 3</h1><div class="band"></div><p>Third page. <a href="https://report.test/page-3">Page 3 link</a></p></section>
+            <section><h1>Page 4</h1><div class="band"></div><p>Fourth page. <a href="https://report.test/page-4">Page 4 link</a></p></section>
+            <section><h1>Page 5</h1><div class="band"></div><p>Fifth page. <a href="https://report.test/page-5">Page 5 link</a></p></section>
+            <section><h1>Page 6</h1><div class="band"></div><p>Sixth page. <a href="https://report.test/page-6">Page 6 link</a></p></section>
             """);
         var pdfFolder = Directory.CreateTempSubdirectory("mwe-demo-preview-").FullName;
         try
@@ -914,6 +914,31 @@ public sealed class WindowScreenshotTests
                 Assert.Equal(PdfOrientation.Landscape, preview.Options.Orientation);
                 var shown = preview.PageImage(2)!;
                 Assert.True(shown.WidthMm > shown.HeightMm, $"{shown.WidthMm} x {shown.HeightMm} mm");
+                // Every shown page in view once, then its image is pixel for pixel the page of the raster print (the print path of the
+                // system dialog) with the same options at the same resolution.
+                foreach (var index in new[] { 1, 2 })
+                {
+                    preview.GoToPage(index);
+                    RunUntil(preview, () => !preview.IsBusy && preview.PageImage(preview.PageNumbers[index]) is not null);
+                }
+
+                var raster = new Dictionary<int, byte[]>();
+                var rastering = view.Core.PrintToRasterAsync(preview.Options, 0.6f, band =>
+                {
+                    if (band.Top == 0)
+                    {
+                        raster[band.PageNumber] = new byte[band.Width * band.Height * 4];
+                    }
+
+                    band.Pixels.CopyTo(raster[band.PageNumber], band.Top * band.Width * 4);
+                });
+                RunUntil(preview, () => rastering.IsCompleted);
+                Assert.Equal(3, rastering.Result);
+                Assert.Equal([2, 3, 4], raster.Keys.Order());
+                foreach (var number in preview.PageNumbers)
+                {
+                    Assert.True(raster[number].AsSpan().SequenceEqual(preview.PagePixels(number)), $"Page {number} differs from the raster print.");
+                }
 
                 // "Speichern" writes the PDF of these options and closes the preview.
                 preview.PrintButton.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.Button.ClickEvent));
@@ -938,6 +963,9 @@ public sealed class WindowScreenshotTests
                 Assert.Equal(result.Width * 72 / 25.4, double.Parse(box.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), 1.0);
                 Assert.Equal(result.Height * 72 / 25.4, double.Parse(box.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture), 1.0);
             });
+            // And they are the preview's pages, 2 to 4 in order: each page's link is in the PDF.
+            Assert.Equal(["https://report.test/page-2", "https://report.test/page-3", "https://report.test/page-4"],
+                System.Text.RegularExpressions.Regex.Matches(text, @"https://report\.test/page-\d").Select(match => match.Value));
         }
         finally
         {

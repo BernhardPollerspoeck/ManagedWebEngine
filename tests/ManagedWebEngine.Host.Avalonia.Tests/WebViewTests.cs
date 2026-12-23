@@ -531,7 +531,6 @@ public sealed class WebViewTests
 
     private static Navigate LastNavigate(ScriptedEngineConnection engine) => engine.Sent.OfType<Navigate>().Last();
 
-    /// <summary>Shows a web view (navigated to https://start.test/ before it is shown) in a 400x300 window and runs the test.</summary>
     [Fact]
     public Task The_print_preview_asks_only_for_the_pages_in_view_and_greys_out_the_printer_without_a_dialog() => Run((view, engine) =>
     {
@@ -578,6 +577,102 @@ public sealed class WebViewTests
         Assert.IsType<EndPrintPreview>(engine.Sent[^1]);
     });
 
+    [Fact]
+    public Task Every_option_of_the_print_preview_reaches_the_preview_the_system_print_dialog_and_the_pdf() => Run((view, engine) =>
+    {
+        var folder = Directory.CreateTempSubdirectory("mwe-preview-options-").FullName;
+        try
+        {
+            PrintPreviewDialog? opened = null;
+            SystemPrintOptions? printed = null;
+            view.PrintPreviewOpening = dialog =>
+            {
+                opened = dialog;
+                dialog.SystemPrintAvailable = () => Task.FromResult(true);
+                dialog.Printer = options =>
+                {
+                    printed = options;
+                    return Task.FromResult(SystemPrintResult.Cancelled);
+                };
+                dialog.ChoosePdfPath = name => Task.FromResult<string?>(Path.Combine(folder, name));
+            };
+            var closed = view.ShowPrintPreviewAsync();
+            AnswerPreview(engine, NextPreview(engine, 0), 5, 1);
+            var preview = opened!;
+            Pump(() => !preview.IsBusy && preview.IsPrinterAvailable);
+            Assert.False(preview.IsPdf);
+
+            // An invalid page range shows no pages and asks the engine for nothing until it is valid again.
+            preview.PagesBox.Text = "4-2";
+            Pump(() => !preview.IsBusy);
+            Assert.Empty(preview.PageNumbers);
+            Assert.False(preview.PrintButton.IsEnabled);
+            Assert.Single(engine.Sent.OfType<PrintToPdf>());
+
+            // Letter, landscape, minimal margins (5 mm), 50 %, backgrounds, headers and footers and pages 2-3.
+            preview.PaperBox.SelectedIndex = 3;
+            preview.OrientationBox.SelectedIndex = 1;
+            preview.MarginsBox.SelectedIndex = 2;
+            preview.ScaleBox.Value = 50;
+            preview.BackgroundsBox.IsChecked = true;
+            preview.HeadersBox.IsChecked = true;
+            var answered = engine.Sent.OfType<PrintToPdf>().Count();
+            preview.PagesBox.Text = "2-3";
+            AnswerUntilIdle(engine, preview, 5, answered);
+            Assert.Equal([2, 3], preview.PageNumbers);
+            var shown = engine.Sent.OfType<PrintToPdf>().Last();
+            Assert.Equal((816f, 1056f, true), (MathF.Round(shown.PaperWidth), MathF.Round(shown.PaperHeight), shown.Landscape));
+            Assert.Equal([18.9f, 18.9f, 18.9f, 18.9f], new[] { shown.MarginTop, shown.MarginRight, shown.MarginBottom, shown.MarginLeft }
+                .Select(margin => MathF.Round(margin!.Value, 1)));
+            Assert.Equal((0.5f, true, true, "2-3"), (shown.Scale, shown.Backgrounds, shown.HeadersAndFooters, shown.PageRanges));
+
+            // "Drucken": the system print dialog gets the same options.
+            preview.PrintButton.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Pump(() => printed is not null && !preview.IsBusy);
+            Assert.Equal(new SystemPrintOptions
+            {
+                OwnerWindow = printed!.OwnerWindow, Title = view.Title, PaperSize = PdfPaperSize.Letter, Orientation = PdfOrientation.Landscape,
+                Margins = new PdfMargins(5, 5, 5, 5), Scale = 0.5, PrintBackground = true, PageRanges = "2-3", HeadersAndFooters = true,
+            }, printed);
+            // Cancelled there: the preview stays open.
+            Assert.True(preview.IsVisible);
+
+            // "Speichern": the PDF is printed with the same options (no preview pages) into the chosen file.
+            preview.IsPdf = true;
+            var before = engine.Sent.OfType<PrintToPdf>().Count();
+            preview.PrintButton.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Pump(() => engine.Sent.OfType<PrintToPdf>().Count() > before);
+            var saved = engine.Sent.OfType<PrintToPdf>().Last();
+            Assert.Equal(shown with { RequestId = saved.RequestId, RasterScale = 0, PreviewPages = null }, saved);
+            engine.Deliver(new PrintData(Page, saved.RequestId, "%PDF-"u8.ToArray()));
+            engine.Deliver(new PrintFinished(Page, saved.RequestId, 2, null) { TotalPages = 5 });
+            Pump(() => closed.IsCompleted);
+            Assert.Equal((Path.Combine(folder, preview.SavedPath is { } path ? Path.GetFileName(path) : "-"), 2), (preview.SavedPath, preview.SavedPageCount));
+            Assert.Equal("%PDF-"u8.ToArray(), File.ReadAllBytes(preview.SavedPath!));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    });
+
+    // Answers every preview request (its first page) until the preview is idle.
+    private static void AnswerUntilIdle(ScriptedEngineConnection engine, PrintPreviewDialog preview, int total, int answered)
+    {
+        while (true)
+        {
+            Pump(() => engine.Sent.OfType<PrintToPdf>().Count() > answered || !preview.IsBusy);
+            var requests = engine.Sent.OfType<PrintToPdf>().ToList();
+            if (requests.Count == answered)
+            {
+                return;
+            }
+
+            var request = requests[answered++];
+            AnswerPreview(engine, request, total, int.Parse(request.PreviewPages!.Split('-')[0], System.Globalization.CultureInfo.InvariantCulture));
+        }
+    }
+
     private static PrintToPdf NextPreview(ScriptedEngineConnection engine, int index)
     {
         Pump(() => engine.Sent.OfType<PrintToPdf>().Count() > index);
@@ -595,6 +690,7 @@ public sealed class WebViewTests
         engine.Deliver(new PrintFinished(Page, request.RequestId, 1, null) { TotalPages = total });
     }
 
+    /// <summary>Shows a web view (navigated to https://start.test/ before it is shown) in a 400x300 window and runs the test.</summary>
     private static async Task Run(Action<WebView, ScriptedEngineConnection> test, string? startUrl = "https://start.test/")
     {
         var engine = new ScriptedEngineConnection();

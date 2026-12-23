@@ -53,6 +53,7 @@ internal sealed class MainWindow : Window
     };
     private readonly Button _masked = new() { Content = "Maskiert als Firefox", Margin = new Thickness(4, 0, 0, 0), IsVisible = false };
     private bool _headersAndFooters;
+    private bool _printPreviewOpen;
     /// <summary>The menu entry "Drucken…" of the window's menu "⋮": the system print dialog, also Ctrl+P (#1304).</summary>
     internal MenuItem PrintMenuItem { get; } = new() { Header = "Drucken…", InputGesture = new KeyGesture(Key.P, KeyModifiers.Control) };
 
@@ -413,8 +414,6 @@ internal sealed class MainWindow : Window
             _printPreviewOpen = false;
         }
     }
-
-    private bool _printPreviewOpen;
 
     /// <summary>The menu entry "Als PDF drucken…" (#1301): asks for a file and prints the page into it as PDF (A4), without the preview.</summary>
     internal async Task PrintToPdfAsync()
