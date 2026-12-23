@@ -649,6 +649,46 @@ public sealed class WindowScreenshotTests
     }
 
     [Fact]
+    public async Task The_incremental_layout_sample_of_the_start_page_times_its_changes()
+    {
+        // The start page links the sample (#1479): the page of the DomChange benchmark with a layout root. With ?start it makes
+        // 10 changes of each kind (typing, an inserted item, a switched class, a line added to the box of a fixed size) and
+        // logs the mean time of their layout; the panel shows the last one.
+        Assert.Contains("href=\"IncrementalLayoutSample.html\"", File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "StartPage.html")));
+        var sampleUrl = new Uri(Path.Combine(AppContext.BaseDirectory, "IncrementalLayoutSample.html")).AbsoluteUri + "?start";
+
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, sampleUrl) { Width = 1024, Height = 768 };
+            var view = window.WebView;
+            var lines = new List<string>();
+            long? doneAfter = null;
+            view.ConsoleMessageReceived += (_, e) =>
+            {
+                if (e.Text.StartsWith("incremental-layout-sample: ", StringComparison.Ordinal))
+                {
+                    lines.Add(e.Text);
+                    if (e.Text == "incremental-layout-sample: done")
+                    {
+                        doneAfter = view.LastFrame?.FrameId ?? 0;
+                    }
+                }
+            };
+            window.Show();
+            RunUntil(window, () => doneAfter is { } after && view.LastFrame!.FrameId > after && IsDone(view, 1));
+            var file = Save(window, "incremental-layout-sample.png");
+            window.Close();
+            return (Lines: lines, File: file, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+        Assert.Equal(["type", "insert", "toggle", "grow", "done"],
+            result.Lines.Select(line => line["incremental-layout-sample: ".Length..].Split(' ')[0]));
+        Assert.True(new FileInfo(result.File).Length > 0);
+    }
+
+    [Fact]
     public async Task The_drag_and_drop_sample_of_the_start_page_lists_a_file_dropped_from_the_computer()
     {
         // The start page links the sample, which the demo's build puts next to it (#1424). A file dropped from the computer onto

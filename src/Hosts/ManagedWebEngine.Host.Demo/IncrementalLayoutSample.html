@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Incremental layout sample</title>
+<style>
+  body { font-family: sans-serif; margin: 16px; }
+  #panel { position: sticky; top: 0; background: #f4f6fa; border: 1px solid #ccd; padding: 8px 12px; }
+  #panel input { width: 300px; }
+  #timing { font-weight: bold; }
+  #root { width: 420px; height: 90px; overflow: auto; border: 1px solid #99a; padding: 4px; margin: 8px 0; }
+  li { padding: 2px 4px; border-bottom: 1px solid #ddd; }
+  .active { color: #c00; font-weight: bold; }
+</style>
+</head>
+<body>
+<h1>Incremental layout sample</h1>
+<div id="panel">
+  <label>Type here <input id="field" type="text" value=""></label>
+  <button id="insert" type="button">Insert an item</button>
+  <button id="toggle" type="button">Switch a class</button>
+  <button id="grow" type="button">Add a line to the box</button>
+  <p>Last change, laid out: <span id="timing">-</span> (the time from the change to its new layout, read with offsetHeight)</p>
+  <p id="summary"></p>
+</div>
+<div id="root"><p id="rootText">A box of a fixed size with overflow auto: a layout root. A line added to it changes only the box.</p></div>
+<ul id="list"></ul>
+<div id="paragraphs"></div>
+<script>
+  // The page of the DomChange benchmark (#1477, #1479): a text field, a list of 2000 items and 200 paragraphs, and a layout
+  // root. Each button makes one change; the time of its layout shows in the panel. With ?start the page makes 10 changes of
+  // each kind by itself and logs "incremental-layout-sample: done" (the demo's tests).
+  const list = document.getElementById('list');
+  for (let i = 0; i < 2000; i++) {
+    const item = document.createElement('li');
+    if (i === 1000) item.id = 'middle';
+    item.innerHTML = 'Item ' + i + ' with a <b>few</b> words';
+    list.appendChild(item);
+  }
+  const paragraphs = document.getElementById('paragraphs');
+  for (let i = 0; i < 200; i++) {
+    const p = document.createElement('p');
+    p.innerHTML = 'Paragraph ' + i + ' with some <b>bold</b> and <i>italic</i> words that wrap.';
+    paragraphs.appendChild(p);
+  }
+
+  const field = document.getElementById('field');
+  const middle = document.getElementById('middle');
+  const inserted = document.createElement('li');
+  inserted.textContent = 'Inserted item';
+  const timing = document.getElementById('timing');
+
+  function measure(change) {
+    const start = performance.now();
+    change();
+    void document.body.offsetHeight;
+    const ms = performance.now() - start;
+    timing.textContent = ms.toFixed(1) + ' ms';
+    return ms;
+  }
+
+  const changes = {
+    type: () => { field.value = field.value.length >= 32 ? '' : field.value + 'a'; },
+    insert: () => { if (inserted.parentNode) list.removeChild(inserted); else list.insertBefore(inserted, middle); },
+    toggle: () => { middle.classList.toggle('active'); },
+    grow: () => { const line = document.createElement('p'); line.textContent = 'One more line in the box.'; document.getElementById('root').appendChild(line); },
+  };
+  field.addEventListener('input', () => measure(() => {}));
+  document.getElementById('insert').addEventListener('click', () => measure(changes.insert));
+  document.getElementById('toggle').addEventListener('click', () => measure(changes.toggle));
+  document.getElementById('grow').addEventListener('click', () => measure(changes.grow));
+
+  if (location.search.indexOf('start') >= 0) {
+    // One change per task, so that no script runs long.
+    const runs = [];
+    for (const name of ['type', 'insert', 'toggle', 'grow']) {
+      for (let i = 0; i < 10; i++) runs.push(name);
+    }
+    const totals = {};
+    let next = 0;
+    function step() {
+      if (next === runs.length) {
+        const means = [];
+        for (const name of ['type', 'insert', 'toggle', 'grow']) {
+          const mean = (totals[name] / 10).toFixed(1) + ' ms';
+          means.push(name + ' ' + mean);
+          console.log('incremental-layout-sample: ' + name + ' ' + mean);
+        }
+        document.getElementById('summary').textContent = 'Mean of 10 changes each: ' + means.join(', ');
+        console.log('incremental-layout-sample: done');
+        return;
+      }
+      const name = runs[next++];
+      totals[name] = (totals[name] || 0) + measure(changes[name]);
+      setTimeout(step, 0);
+    }
+    setTimeout(step, 0);
+  }
+</script>
+</body>
+</html>
