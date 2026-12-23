@@ -20,9 +20,10 @@ public sealed partial class BoxTreeBuilder
 
     // Incremental box tree (#1478). Each element keeps the boxes it generated in its LayoutData slot; an element without layout
     // flags whose style and parent style are the same objects as then gets them again instead of new ones. A subtree that
-    // reads state outside itself (counters and quotes, images, nested documents, media, form controls with their state and
-    // measured text, the flat tree of shadow hosts and slots) counts a volatile use and is not reused, so it and its ancestors
-    // are always built new: these are the non-local cases, built as before. With a top layer the whole tree is built new.
+    // reads state outside itself (images, nested documents, media, form controls with their state and measured text, the flat
+    // tree of shadow hosts and slots) counts a volatile use and is not reused, so it and its ancestors are always built new:
+    // these are the non-local cases, built as before. A subtree that uses counters or quotes is reused only where it begins
+    // with the counter state it began with when it was built (#1479, CounterState). With a top layer the whole tree is built new.
     private bool _reuse;
     private int _volatileUses;
 
