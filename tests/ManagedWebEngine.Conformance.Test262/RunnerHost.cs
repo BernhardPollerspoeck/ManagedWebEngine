@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Script;
 
@@ -11,7 +12,8 @@ namespace ManagedWebEngine.Conformance.Test262;
 /// </summary>
 internal sealed class RunnerHost : IScriptHost
 {
-    private readonly Queue<ScriptCallback> _microtasks = new();
+    // Thread-safe: an agent's Atomics.notify on another thread queues the settlement of this realm's waitAsync (#1469).
+    private readonly ConcurrentQueue<ScriptCallback> _microtasks = new();
     private readonly List<(int Id, double Delay, ScriptCallback Callback, bool Repeat)> _timers = [];
     private int _nextTimer;
 
@@ -115,9 +117,9 @@ internal sealed class RunnerHost : IScriptHost
     /// <summary>The next callback to run: a microtask first, else the timer with the smallest delay; null when both are empty.</summary>
     public ScriptCallback? Next()
     {
-        if (_microtasks.Count > 0)
+        if (_microtasks.TryDequeue(out var microtask))
         {
-            return _microtasks.Dequeue();
+            return microtask;
         }
 
         if (_timers.Count == 0)
