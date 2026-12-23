@@ -42,8 +42,66 @@ public sealed class LayoutCacheTests
         var tree = engine.Layout(page.Document, Environment());
 
         var paragraph = texts[23].ParentNode!;
+        // Without a layout root between the change and the document, every ancestor is laid out again, each once.
         Node?[] expected = [page.Document, page.Html, page.Body, sections[2], paragraph.ParentNode, paragraph];
-        Assert.Equal(expected, engine.LaidOut.Select(box => box.Node));
+        Assert.Equal(expected.Length, engine.LaidOut.Count);
+        Assert.Equal(expected.ToHashSet(), engine.LaidOut.Select(box => box.Node).ToHashSet());
+        Assert.Equal(Geometry(FullLayout(page)), Geometry(tree));
+    }
+
+    [Fact]
+    public void A_change_inside_a_clipping_box_of_fixed_size_stops_at_that_box()
+    {
+        var page = new LayoutHarness();
+        var (root, inner, text) = Sections(page, BlockStyle with { Width = Px(300), Height = Px(80), OverflowX = Overflow.Hidden, OverflowY = Overflow.Hidden });
+        var engine = new LayoutEngine(page.Services()) { LaidOut = [] };
+        engine.Layout(page.Document, Environment());
+        engine.LaidOut.Clear();
+
+        text.Data = "changed, and long enough now to take more than one line in its paragraph " + new string('x', 60);
+        var tree = engine.Layout(page.Document, Environment());
+
+        // The initial containing block, the layout root, the div and the paragraph in it: html, body and the section take
+        // their last fragments with the root's new one.
+        Node?[] expected = [page.Document, root, inner, text.ParentNode];
+        Assert.Equal(expected.ToHashSet(), engine.LaidOut.Select(box => box.Node).ToHashSet());
+        Assert.Equal(Geometry(FullLayout(page)), Geometry(tree));
+        Assert.Contains(tree.All(), placed => placed.Fragment is TextFragment && FragmentQueries.TextOf(placed).StartsWith("changed", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_clipping_box_that_grows_lays_out_its_ancestors_again()
+    {
+        var page = new LayoutHarness();
+        var (root, _, text) = Sections(page, BlockStyle with { OverflowX = Overflow.Hidden, OverflowY = Overflow.Hidden });
+        var engine = new LayoutEngine(page.Services()) { LaidOut = [] };
+        engine.Layout(page.Document, Environment());
+        engine.LaidOut.Clear();
+
+        text.Data = "changed, and long enough now to take more than one line in its paragraph " + new string('x', 60);
+        var tree = engine.Layout(page.Document, Environment());
+
+        var laidOut = engine.LaidOut.Select(box => box.Node).ToHashSet();
+        Assert.Contains(page.Html, laidOut);
+        Assert.Contains(page.Body, laidOut);
+        Assert.Contains(root.ParentNode, laidOut);
+        Assert.Equal(Geometry(FullLayout(page)), Geometry(tree));
+    }
+
+    [Fact]
+    public void An_absolutely_positioned_box_in_a_layout_root_lays_out_its_ancestors_again()
+    {
+        var page = new LayoutHarness();
+        var (root, inner, text) = Sections(page, BlockStyle with { Width = Px(300), Height = Px(80), OverflowX = Overflow.Hidden, OverflowY = Overflow.Hidden });
+        page.AddText(page.Add(inner, "div", BlockStyle with { Position = Position.Absolute, Top = Px(5), Left = Px(500) }), "outside");
+        var engine = new LayoutEngine(page.Services()) { LaidOut = [] };
+        engine.Layout(page.Document, Environment());
+        engine.LaidOut.Clear();
+
+        text.Data = "changed";
+        var tree = engine.Layout(page.Document, Environment());
+
+        Assert.Contains(page.Body, engine.LaidOut.Select(box => box.Node));
         Assert.Equal(Geometry(FullLayout(page)), Geometry(tree));
     }
 
@@ -145,6 +203,34 @@ public sealed class LayoutCacheTests
         Assert.DoesNotContain(containers[1], laidOut);
         Assert.DoesNotContain(items[6].ParentNode, laidOut);
         Assert.Equal(Geometry(FullLayout(page)), Geometry(tree));
+    }
+
+    // Five sections of paragraphs; the third holds the given box around a div of paragraphs. Returns the box, the div and
+    // the text of the div's second paragraph.
+    private static (Element Root, Element Inner, Dom.Text Text) Sections(LayoutHarness page, ComputedStyle rootStyle)
+    {
+        Element? root = null;
+        Element? inner = null;
+        Dom.Text? text = null;
+        for (var i = 0; i < 5; i++)
+        {
+            var section = page.Add(page.Body, "section", BlockStyle);
+            page.AddText(page.Add(section, "p", BlockStyle), $"section {i}");
+            if (i == 2)
+            {
+                root = page.Add(section, "div", rootStyle);
+                inner = page.Add(root, "div", BlockStyle);
+                for (var j = 0; j < 3; j++)
+                {
+                    var paragraph = page.AddText(page.Add(inner, "p", BlockStyle), $"paragraph {j}");
+                    text = j == 1 ? paragraph : text;
+                }
+            }
+
+            page.AddText(page.Add(section, "p", BlockStyle), $"after {i}");
+        }
+
+        return (root!, inner!, text!);
     }
 
     private static LayoutEnvironment Environment(float width = 800) => new(new Size(width, 600), 1);

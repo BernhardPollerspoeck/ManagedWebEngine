@@ -53,6 +53,21 @@ public sealed class LayoutDispatcher : ILayoutContext
     public LayoutResult LayoutChild(Box child, in ConstraintSpace space)
     {
         ArgumentNullException.ThrowIfNull(child);
+        var result = LayoutCore(child, space);
+        _calls?.Add(new ChildCall(child, ChildCallKind.Layout, space, result, default));
+        return result;
+    }
+
+    // The calls the formatting context of the box being laid out makes on its children (#1479), kept with its result in its
+    // layout cache; null while nothing is recorded (no cache, or inside intrinsic sizing, whose results are compared as a
+    // whole).
+    private List<ChildCall>? _calls;
+
+    // The results this layout took from a predecessor: their fragments are the old ones but for layout roots inside them.
+    private readonly HashSet<LayoutResult> _taken = new(ReferenceEqualityComparer.Instance);
+
+    private LayoutResult LayoutCore(Box child, in ConstraintSpace space)
+    {
         if (VerticalFlow.IsOrthogonalRoot(child) && !_logicalRoots.Contains(child))
         {
             return LayoutOrthogonal(child, space);
@@ -68,21 +83,221 @@ public sealed class LayoutDispatcher : ILayoutContext
 
         if (SizeContained(child, space) is { } contained)
         {
-            return LayoutChild(child, contained);
+            return LayoutCore(child, contained);
         }
 
         var cache = CacheOf(child);
         if (cache?.Find(space) is { } cached)
         {
-            return cached;
+            return cached.Result;
         }
 
-        LaidOut?.Add(child);
-        // line-clamp and -webkit-line-clamp (#1291): the box ends after its Nth line.
-        var result = LineClamp.Apply(child, IsScrollContainer(child) ? LayoutScrollContainer(child, space) : ContextOf(child).Layout(child, space, this),
-            space, this);
-        cache?.Add(space, result);
-        return result;
+        var outer = _calls;
+        _calls = cache is null ? null : [];
+        try
+        {
+            if (cache is not null && TryTakePredecessor(child, space) is { } taken)
+            {
+                _taken.Add(taken);
+                cache.Add(space, taken, _calls!);
+                return taken;
+            }
+
+            _calls?.Clear();
+            LaidOut?.Add(child);
+            // line-clamp and -webkit-line-clamp (#1291): the box ends after its Nth line.
+            var result = LineClamp.Apply(child, IsScrollContainer(child) ? LayoutScrollContainer(child, space) : ContextOf(child).Layout(child, space, this),
+                space, this);
+            cache?.Add(space, result, _calls!);
+            return result;
+        }
+        finally
+        {
+            _calls = outer;
+        }
+    }
+
+    // Layout roots (#1479). A box built again only because something below it changed (it has a predecessor: the old box of
+    // its element, same style, same kind) is not laid out again where its children come out of their layout as before: its
+    // predecessor's result under the same constraints is taken, with the fragments of the changed children swapped in. The
+    // formatting context is a pure function of the box and its children's answers, so replaying the calls it made on its
+    // children is enough: a kept child answers as before, and a changed child is laid out again (or its intrinsic sizes
+    // computed) with the same constraints and must give the same size, baselines, collapsed margins and floats. A changed
+    // child is either a layout root or took its own predecessor's result (around a layout root further down). A layout root
+    // clips its overflow (overflow other than visible), so that nothing of its content reaches its ancestors but its border
+    // box (scrollable overflow, document size), and holds no absolutely positioned or fixed box, which escapes the clip: a
+    // box with a fixed size and overflow hidden or auto, or any clipping box whose size the change keeps. Only block, flex and grid containers whose children are all boxes of elements take their predecessor's result;
+    // a multi-column or line-clamped box reads its children's content and is laid out again.
+    private LayoutResult? TryTakePredecessor(Box box, in ConstraintSpace space)
+    {
+        if (box.Predecessor is not { } predecessor || box is not (BlockContainerBox or FlexContainerBox or GridContainerBox)
+            || box.Style.EffectiveLineClamp is not null || box.Style.IsMulticolContainer
+            || box is BlockContainerBox block && predecessor is BlockContainerBox old
+                && (block.ChildrenAreInline != old.ChildrenAreInline || block.EstablishesBfc != old.EstablishesBfc)
+            || box.Children.Count != predecessor.Children.Count
+            || !box.Background.SequenceEqual(predecessor.Background) || !box.Mask.SequenceEqual(predecessor.Mask)
+            || predecessor.LayoutCache is not LayoutCache cache || !cache.Matches(box.Style, Environment, FontGeneration)
+            || cache.Find(space) is not { } entry)
+        {
+            return null;
+        }
+
+        var changed = new Dictionary<Box, Box>(ReferenceEqualityComparer.Instance);
+        for (var i = 0; i < box.Children.Count; i++)
+        {
+            var child = box.Children[i];
+            if (ReferenceEquals(child, predecessor.Children[i]))
+            {
+                continue;
+            }
+
+            if (!ReferenceEquals(child.Predecessor, predecessor.Children[i]))
+            {
+                return null;
+            }
+
+            changed[predecessor.Children[i]] = child;
+        }
+
+        var replaced = new List<(BoxFragment Old, BoxFragment New)>();
+        foreach (var call in entry.Calls)
+        {
+            if (!changed.TryGetValue(call.Child, out var child))
+            {
+                // A kept child: the same box with the same subtree, so the same answer. A call on a box that is not a child
+                // of the box (a formatting context that reaches deeper) cannot be replayed.
+                if (!ReferenceEquals(call.Child.Parent, box))
+                {
+                    return null;
+                }
+
+                _calls!.Add(call);
+                continue;
+            }
+
+            switch (call.Kind)
+            {
+                case ChildCallKind.Layout:
+                    var result = LayoutChild(child, call.Space);
+                    if (!SameOutside(call.Result!, result)
+                        || !(_taken.Contains(result) || (LayoutHelpers.ClipsOverflow(child.Style) && !HoldsOutOfFlow(call.Result!.Fragment)
+                            && !HoldsOutOfFlow(result.Fragment))))
+                    {
+                        return null;
+                    }
+
+                    replaced.Add((call.Result!.Fragment, result.Fragment));
+                    break;
+                case ChildCallKind.IntrinsicSizes when GetIntrinsicSizes(child) != call.Sizes:
+                case ChildCallKind.ContentIntrinsicSizes when GetContentIntrinsicSizes(child) != call.Sizes:
+                    return null;
+            }
+        }
+
+        return Swap(entry.Result.Fragment, predecessor, box, changed, replaced) is { } fragment ? entry.Result with { Fragment = fragment } : null;
+    }
+
+    // What the parent sees of a changed child's layout: the same as before.
+    private static bool SameOutside(LayoutResult old, LayoutResult result) =>
+        old.Fragment.Size == result.Fragment.Size && old.FirstBaseline == result.FirstBaseline && old.LastBaseline == result.LastBaseline
+        && old.CollapsedMarginBefore == result.CollapsedMarginBefore && old.CollapsedMarginAfter == result.CollapsedMarginAfter
+        && LayoutCache.SameExclusions(old.Exclusions, result.Exclusions);
+
+    private static bool HoldsOutOfFlow(Fragment fragment)
+    {
+        var children = fragment switch
+        {
+            BoxFragment box => box.Children,
+            LineFragment line => line.Children,
+            _ => [],
+        };
+        foreach (var child in children)
+        {
+            if (child is BoxFragment { Style.Position: Css.Position.Absolute or Css.Position.Fixed } || HoldsOutOfFlow(child))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // The predecessor's fragment for the box: its own fragments (a box may have several) with the box instead of the
+    // predecessor, and each fragment of a changed child replaced by the child's new fragment at the same place. Null where a
+    // changed child's fragment is not one its layout gave (the context changed it).
+    private static BoxFragment? Swap(BoxFragment fragment, Box predecessor, Box box, Dictionary<Box, Box> changed,
+        List<(BoxFragment Old, BoxFragment New)> replaced)
+    {
+        if (SwapChildren(fragment.Children, predecessor, box, changed, replaced, out var children) is false)
+        {
+            return null;
+        }
+
+        return new BoxFragment(fragment.Offset, fragment.Size, ReferenceEquals(fragment.Box, predecessor) ? box : fragment.Box, fragment.Style,
+            fragment.Border, fragment.Padding, children, fragment.ClipsOverflow, fragment.Background)
+        {
+            IsScrollContainer = fragment.IsScrollContainer,
+            ScrollableOverflow = fragment.ScrollableOverflow,
+            ColumnRules = fragment.ColumnRules,
+            VerticalScrollbarWidth = fragment.VerticalScrollbarWidth,
+            HorizontalScrollbarHeight = fragment.HorizontalScrollbarHeight,
+        };
+    }
+
+    private static bool SwapChildren(IReadOnlyList<Fragment> children, Box predecessor, Box box, Dictionary<Box, Box> changed,
+        List<(BoxFragment Old, BoxFragment New)> replaced, out IReadOnlyList<Fragment> swapped)
+    {
+        Fragment[]? result = null;
+        for (var i = 0; i < children.Count; i++)
+        {
+            var child = children[i];
+            Fragment? replacement = null;
+            switch (child)
+            {
+                case BoxFragment old when changed.ContainsKey(old.Box):
+                    var match = replaced.FindLast(r => ReferenceEquals(r.Old.Box, old.Box) && ReferenceEquals(r.Old.Children, old.Children)
+                        && r.Old.Size == old.Size && ReferenceEquals(r.Old.Style, old.Style) && r.Old.ScrollableOverflow == old.ScrollableOverflow);
+                    if (match.New is null)
+                    {
+                        swapped = children;
+                        return false;
+                    }
+
+                    replacement = LayoutHelpers.MoveTo(match.New, old.Offset);
+                    break;
+                case BoxFragment own when ReferenceEquals(own.Box, predecessor):
+                    replacement = Swap(own, predecessor, box, changed, replaced);
+                    if (replacement is null)
+                    {
+                        swapped = children;
+                        return false;
+                    }
+
+                    break;
+                case LineFragment line:
+                    if (!SwapChildren(line.Children, predecessor, box, changed, replaced, out var lineChildren))
+                    {
+                        swapped = children;
+                        return false;
+                    }
+
+                    if (!ReferenceEquals(lineChildren, line.Children))
+                    {
+                        replacement = new LineFragment(line.Offset, line.Size, lineChildren, line.Baseline) { EndsWithForcedBreak = line.EndsWithForcedBreak };
+                    }
+
+                    break;
+            }
+
+            if (replacement is not null)
+            {
+                result ??= [.. children];
+                result[i] = replacement;
+            }
+        }
+
+        swapped = result ?? children;
+        return true;
     }
 
     // The layout cache of a box (#1479). Layout is a pure function of the box's subtree, its style and the constraints
@@ -90,6 +305,10 @@ public sealed class LayoutDispatcher : ILayoutContext
     // kept box laid out again under the same constraints gets its last result, fragments included (they are immutable). The
     // cache also holds for the viewport and device pixel ratio, the page's web fonts (their generation) and the box's style
     // object. While a vertical writing mode lays its subtree out in swapped, flow-relative styles nothing is cached or reused.
+    // Pages lay out with their own IPageFontSystem, whose generation changes with their web fonts. A plain IFontSystem (tests,
+    // the benchmarks) has no web fonts: its faces do not change, so its results stay valid (generation 0).
+    private int FontGeneration => (Fonts as IPageFontSystem)?.Generation ?? 0;
+
     private LayoutCache? CacheOf(Box box)
     {
         if (_logicalRoots.Count > 0)
@@ -97,7 +316,7 @@ public sealed class LayoutDispatcher : ILayoutContext
             return null;
         }
 
-        var fonts = (Fonts as IPageFontSystem)?.Generation ?? 0;
+        var fonts = FontGeneration;
         if (box.LayoutCache is LayoutCache cache && cache.Matches(box.Style, Environment, fonts))
         {
             return cache;
@@ -140,13 +359,16 @@ public sealed class LayoutDispatcher : ILayoutContext
 
         var swapped = VerticalFlow.SwapToLogical(root);
         _logicalRoots.Add(root);
+        var outer = _calls;
+        _calls = null;
         LayoutResult result;
         try
         {
-            result = LayoutChild(root, logicalSpace);
+            result = LayoutCore(root, logicalSpace);
         }
         finally
         {
+            _calls = outer;
             _logicalRoots.Remove(root);
             VerticalFlow.Restore(swapped);
         }
@@ -296,12 +518,22 @@ public sealed class LayoutDispatcher : ILayoutContext
     public IntrinsicSizes GetIntrinsicSizes(Box child)
     {
         ArgumentNullException.ThrowIfNull(child);
-        if (child is ReplacedBox or ListMarkerBox || CacheOf(child) is not { } cache)
+        var outer = _calls;
+        _calls = null;
+        IntrinsicSizes sizes;
+        try
         {
-            return ComputeIntrinsicSizes(child);
+            sizes = child is ReplacedBox or ListMarkerBox || CacheOf(child) is not { } cache
+                ? ComputeIntrinsicSizes(child)
+                : cache.IntrinsicSizes ??= ComputeIntrinsicSizes(child);
+        }
+        finally
+        {
+            _calls = outer;
         }
 
-        return cache.IntrinsicSizes ??= ComputeIntrinsicSizes(child);
+        _calls?.Add(new ChildCall(child, ChildCallKind.IntrinsicSizes, default, null, sizes));
+        return sizes;
     }
 
     private IntrinsicSizes ComputeIntrinsicSizes(Box child)
@@ -335,12 +567,22 @@ public sealed class LayoutDispatcher : ILayoutContext
     public IntrinsicSizes GetContentIntrinsicSizes(Box child)
     {
         ArgumentNullException.ThrowIfNull(child);
-        if (child is ReplacedBox or ListMarkerBox || CacheOf(child) is not { } cache)
+        var outer = _calls;
+        _calls = null;
+        IntrinsicSizes sizes;
+        try
         {
-            return ComputeContentIntrinsicSizes(child);
+            sizes = child is ReplacedBox or ListMarkerBox || CacheOf(child) is not { } cache
+                ? ComputeContentIntrinsicSizes(child)
+                : cache.ContentIntrinsicSizes ??= ComputeContentIntrinsicSizes(child);
+        }
+        finally
+        {
+            _calls = outer;
         }
 
-        return cache.ContentIntrinsicSizes ??= ComputeContentIntrinsicSizes(child);
+        _calls?.Add(new ChildCall(child, ChildCallKind.ContentIntrinsicSizes, default, null, sizes));
+        return sizes;
     }
 
     private IntrinsicSizes ComputeContentIntrinsicSizes(Box child)

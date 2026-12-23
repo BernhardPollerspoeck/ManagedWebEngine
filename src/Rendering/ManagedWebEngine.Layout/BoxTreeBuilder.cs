@@ -148,6 +148,33 @@ public sealed partial class BoxTreeBuilder
         return true;
     }
 
+    /// <summary>The boxes this build gave a predecessor; the layout engine clears their links after the layout (#1479).</summary>
+    internal List<Box> LinkedBoxes { get; } = [];
+
+    // The element was built again with the same style (#1479): each of its new boxes replaces the old box at the same place,
+    // where both are of the same kind. Only the element's own boxes; the old boxes lose their own links, so no chain of old
+    // trees stays alive.
+    private void LinkPredecessors(Element element, CachedBoxes old, List<Box> output, int first)
+    {
+        if (!_reuse || !ReferenceEquals(old.Style, ElementStyle.Of(element)) || old.Boxes.Length != output.Count - first)
+        {
+            return;
+        }
+
+        for (var i = 0; i < old.Boxes.Length; i++)
+        {
+            var previous = old.Boxes[i];
+            var box = output[first + i];
+            previous.Predecessor = null;
+            if (box.Node == element && previous.Node == element && box.GetType() == previous.GetType()
+                && ReferenceEquals(box.Style, previous.Style))
+            {
+                box.Predecessor = previous;
+                LinkedBoxes.Add(box);
+            }
+        }
+    }
+
     private CachedBoxes Cache(Element element, ComputedStyle parentStyle, Box[] boxes, bool reusable, CounterState? begin)
     {
         if (begin is null)
@@ -207,6 +234,7 @@ public sealed partial class BoxTreeBuilder
                     : null;
                 if (old is not null)
                 {
+                    LinkPredecessors(element, old, output, first);
                     foreach (var box in old.Boxes)
                     {
                         // Only the element's own boxes: with display: contents (a slot, for example) its list holds its
