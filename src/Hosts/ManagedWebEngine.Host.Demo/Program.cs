@@ -4,9 +4,10 @@ using Avalonia.Threading;
 namespace ManagedWebEngine.Host.Demo;
 
 /// <summary>
-/// The demo window: <c>ManagedWebEngine.Host.Demo [--out-of-process [--no-sandbox]] [url-or-file]</c>; without a URL the built-in
-/// start page opens, with --out-of-process the engine runs in its own process (the renderer program), sandboxed (Windows: the
-/// AppContainer; Linux: namespaces, seccomp filter and Landlock) unless --no-sandbox turns it off (to debug the renderer).
+/// The demo window: <c>ManagedWebEngine.Host.Demo [--in-process | --no-sandbox] [url-or-file]</c>; without a URL the built-in
+/// start page opens. The engine runs in renderer processes (#1488, the renderer program, one per page), sandboxed (Windows: the
+/// AppContainer; Linux: namespaces, seccomp filter and Landlock) unless --no-sandbox turns it off (to debug the renderer), and
+/// with a memory limit per renderer; with --in-process it runs in the demo's own process.
 /// </summary>
 internal static class Program
 {

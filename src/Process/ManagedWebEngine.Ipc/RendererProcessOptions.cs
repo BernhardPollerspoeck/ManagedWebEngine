@@ -22,6 +22,18 @@ public sealed record RendererProcessOptions
     public long? MemoryLimitBytes { get; init; }
 
     /// <summary>
+    /// The memory limit hosts are recommended to set (#1488): 4 GiB per renderer. It is no default of <see cref="MemoryLimitBytes"/>
+    /// (null stays "none"); the demo windows set it, and a host that starts renderers takes it as its starting point. Why this
+    /// much: one page's heap, its decoded images (128 MiB per page), the compiled scripts and, for a WebAssembly app, a linear
+    /// memory of just under 2 GiB (the largest one the engine makes) fit in it with room to spare, so no ordinary page, not even
+    /// a Blazor or game page, reaches it; and it is far below the memory of the machines the engine targets, so a page that
+    /// grows without end (a leak, a script that allocates in a loop) is ended by its limit long before the system starts to swap
+    /// and slows every other tab and the host with it. The limit is on committed memory (RLIMIT_DATA on Linux, the job object's
+    /// per-process limit on Windows): the process is ended, the page shows the out-of-memory crash page, the other pages run on.
+    /// </summary>
+    public const long RecommendedMemoryLimitBytes = 4L * 1024 * 1024 * 1024;
+
+    /// <summary>
     /// The operating system sandbox the renderer runs in on Windows, or null for none (to debug a renderer, or where no sandbox exists).
     /// With a sandbox the memory limit is the sandbox's (its job object on Windows), and the renderer can reach only its
     /// connection to the host (an inherited handle on Windows), its session folder (the frames), its program and runtime

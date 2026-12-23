@@ -4,9 +4,10 @@ using ManagedWebEngine.Host.Demo;
 namespace ManagedWebEngine.Host.WinForms.Demo;
 
 /// <summary>
-/// The WinForms sample window: <c>ManagedWebEngine.Host.WinForms.Demo [--out-of-process [--no-sandbox]] [url-or-file]</c>;
-/// without a URL the built-in start page opens, with --out-of-process the engine runs in its own process (the renderer
-/// program), sandboxed (AppContainer on Windows, namespaces, seccomp filter and Landlock on Linux) unless --no-sandbox turns it off. The engine is the Avalonia demo's (DemoEngine.cs).
+/// The WinForms sample window: <c>ManagedWebEngine.Host.WinForms.Demo [--in-process | --no-sandbox] [url-or-file]</c>;
+/// without a URL the built-in start page opens. The engine runs in renderer processes (#1488), sandboxed (AppContainer on
+/// Windows, namespaces, seccomp filter and Landlock on Linux) unless --no-sandbox turns it off, and with a memory limit per
+/// renderer; with --in-process it runs in this process. The engine is the Avalonia demo's (DemoEngine.cs).
 /// </summary>
 internal static class Program
 {
@@ -26,23 +27,9 @@ internal static class Program
         Application.ThreadException += (_, e) => DemoLog.Error("Unhandled exception on the UI thread.", e.Exception);
         ApplicationConfiguration.Initialize();
 
-        var outOfProcess = args.Contains("--out-of-process");
-        var sandbox = !args.Contains("--no-sandbox");
-        string? startError = null;
-        IEngineConnection connection;
-        try
-        {
-            connection = outOfProcess ? DemoEngine.StartOutOfProcess(sandbox) : DemoEngine.Start();
-        }
-        catch (IOException exception) when (outOfProcess)
-        {
-            // The window still opens: the engine runs in this process, and the red bar says why.
-            DemoLog.Error("The renderer process did not start.", exception);
-            startError = $"The renderer process did not start ({exception.Message}); the engine runs in this process. Details in {DemoLog.FilePath}";
-            connection = DemoEngine.Start();
-        }
+        var connection = DemoEngine.StartForWindow(args.Contains("--in-process"), !args.Contains("--no-sandbox"), out var startError);
 
-        var startUrl = args.FirstOrDefault(a => a.Length > 0 && a is not ("--out-of-process" or "--no-sandbox")) ?? StartPageUrl;
+        var startUrl = args.FirstOrDefault(a => a.Length > 0 && a is not ("--in-process" or "--out-of-process" or "--no-sandbox")) ?? StartPageUrl;
         using var form = new MainForm(connection, startUrl);
         if (startError is not null)
         {

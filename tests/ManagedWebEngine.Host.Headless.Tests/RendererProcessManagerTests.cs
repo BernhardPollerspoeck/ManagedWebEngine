@@ -166,6 +166,35 @@ public sealed class RendererProcessManagerTests : IDisposable
         Assert.Null(manager.GetProcessId(First));
     }
 
+    [Fact]
+    public async Task A_page_over_the_recommended_memory_limit_crashes_alone_and_the_other_tab_runs_on()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux() || OperatingSystem.IsWindows(), "Only Linux and Windows limit the renderer's memory.");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(120));
+        await using var manager = StartManager(new RendererProcessOptions { MemoryLimitBytes = RendererProcessOptions.RecommendedMemoryLimitBytes });
+        await using var reader = new Reader(manager, timeout.Token);
+        var blue = Page("blue.html", "#0000ff");
+        await manager.SendAsync(new CreatePage(First, 200, 100, 1), timeout.Token);
+        await manager.SendAsync(new CreatePage(Second, 200, 100, 1), timeout.Token);
+        await manager.SendAsync(new Navigate(Second, new NavigationId(1), blue), timeout.Token);
+        await reader.UntilAsync(_ => reader.Color(Second) == "FF0000FF");
+        var secondProcess = manager.GetProcessId(Second);
+
+        await manager.ExhaustMemoryForTestAsync(First);
+
+        var crash = (PageCrashed)await reader.UntilAsync(m => m is PageCrashed);
+        Assert.Equal(First, crash.Page);
+        Assert.Equal(PageCrashReason.OutOfMemory, crash.Reason);
+        Assert.Null(manager.GetProcessId(First));
+
+        // The other tab keeps rendering in its own process: a resize gives it a new frame, still blue.
+        await manager.SendAsync(new Resize(Second, 300, 150, 1), timeout.Token);
+        await reader.UntilAsync(m => m is FrameReady { Width: 300 } frame && frame.Page == Second && reader.Color(Second) == "FF0000FF");
+        Assert.Equal(secondProcess, manager.GetProcessId(Second));
+        Assert.DoesNotContain(reader.Seen, m => m is PageCrashed { Page.Value: 2 });
+    }
+
     /// <summary>The manager's one reader: keeps every message, acknowledges frames and remembers each page's middle pixel.</summary>
     private sealed class Reader : IAsyncDisposable
     {

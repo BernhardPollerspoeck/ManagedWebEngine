@@ -17,6 +17,27 @@ public sealed class DemoEngineSandboxTests
     }
 
     [Fact]
+    public void The_renderers_have_the_recommended_memory_limit_with_and_without_the_sandbox()
+    {
+        Assert.Equal(RendererProcessOptions.RecommendedMemoryLimitBytes, DemoEngine.OutOfProcessOptions(sandbox: true).MemoryLimitBytes);
+        Assert.Equal(RendererProcessOptions.RecommendedMemoryLimitBytes, DemoEngine.OutOfProcessOptions(sandbox: false).MemoryLimitBytes);
+    }
+
+    [Fact]
+    public async Task The_window_starts_with_renderer_processes_and_only_in_process_on_request()
+    {
+        await using (var standard = DemoEngine.StartForWindow(inProcess: false, sandbox: true, out var startError))
+        {
+            Assert.IsType<RendererProcessManager>(standard);
+            Assert.Null(startError);
+        }
+
+        await using var inProcess = DemoEngine.StartForWindow(inProcess: true, sandbox: true, out var inProcessError);
+        Assert.IsNotType<RendererProcessManager>(inProcess);
+        Assert.Null(inProcessError);
+    }
+
+    [Fact]
     public async Task No_sandbox_writes_its_line_to_the_log()
     {
         // The log goes to standard error and mwe-demo.log; standard error is the part a test can read without the user's file.

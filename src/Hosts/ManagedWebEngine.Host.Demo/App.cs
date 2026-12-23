@@ -12,27 +12,13 @@ internal sealed class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            // ManagedWebEngine.Host.Demo [--out-of-process [--no-sandbox]] [url-or-file]
+            // ManagedWebEngine.Host.Demo [--in-process | --no-sandbox] [url-or-file] (--out-of-process, the old option, is the default now)
             var args = desktop.Args ?? [];
-            var outOfProcess = args.Contains("--out-of-process");
-            var sandbox = !args.Contains("--no-sandbox");
-            string? startError = null;
-            IEngineConnection connection;
-            try
-            {
-                connection = outOfProcess ? DemoEngine.StartOutOfProcess(sandbox) : DemoEngine.Start();
-            }
-            catch (IOException exception) when (outOfProcess)
-            {
-                // The window still opens: the engine runs in this process, and the red bar says why.
-                DemoLog.Error("The renderer process did not start.", exception);
-                startError = $"The renderer process did not start ({exception.Message}); the engine runs in this process. Details in {DemoLog.FilePath}";
-                connection = DemoEngine.Start();
-            }
+            var connection = DemoEngine.StartForWindow(args.Contains("--in-process"), !args.Contains("--no-sandbox"), out var startError);
 
             // The engine-wide mask list every web view of the demo shares, kept in the app-data folder (#1275).
             DemoEngine.KeepUserAgentMasks(UserAgentMaskList.Default, DemoEngine.UserAgentMasksFile);
-            var startUrl = args.FirstOrDefault(a => a.Length > 0 && a is not ("--out-of-process" or "--no-sandbox")) ?? Program.StartPageUrl;
+            var startUrl = args.FirstOrDefault(a => a.Length > 0 && a is not ("--in-process" or "--out-of-process" or "--no-sandbox")) ?? Program.StartPageUrl;
             var window = new MainWindow(connection, startUrl);
             if (startError is not null)
             {

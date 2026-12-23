@@ -222,14 +222,45 @@ internal static class DemoEngine
         return new(Path.Combine(AppContext.BaseDirectory, "ManagedWebEngine.Renderer.dll"), ["--system-fonts"], OutOfProcessOptions(sandbox));
     }
 
+    /// <summary>
+    /// Starts the engine the way the demo windows do (#1488): out of process with a renderer per page and the sandbox, unless
+    /// <paramref name="inProcess"/> (--in-process) asks for the engine in this process. When the renderer does not start
+    /// (the program is missing, the sandbox cannot be set up), the engine runs in this process after all, the reason goes to the
+    /// log and <paramref name="startError"/> is the text of the window's red bar.
+    /// </summary>
+    public static IEngineConnection StartForWindow(bool inProcess, bool sandbox, out string? startError)
+    {
+        startError = null;
+        if (inProcess)
+        {
+            return Start();
+        }
+
+        try
+        {
+            return StartOutOfProcess(sandbox);
+        }
+        catch (IOException exception)
+        {
+            DemoLog.Error("The renderer process did not start.", exception);
+            startError = $"The renderer process did not start ({exception.Message}); the engine runs in this process. Details in {DemoLog.FilePath}";
+            return Start();
+        }
+    }
+
     /// <summary>The log line of --no-sandbox.</summary>
     internal const string NoSandboxLine =
         "Renderer-Sandbox abgeschaltet (--no-sandbox): die Renderer laufen ohne Sandbox (Windows ohne AppContainer, Linux ohne Namespaces, seccomp-Filter und Landlock).";
 
-    /// <summary>The renderer process options of <see cref="StartOutOfProcess"/>: both sandboxes on or both off.</summary>
+    /// <summary>
+    /// The renderer process options of <see cref="StartOutOfProcess"/>: both sandboxes on or both off, and the recommended memory
+    /// limit per renderer (<see cref="RendererProcessOptions.RecommendedMemoryLimitBytes"/>), so a page that takes too much
+    /// memory crashes alone and shows the crash page.
+    /// </summary>
     internal static RendererProcessOptions OutOfProcessOptions(bool sandbox) => new()
     {
         HeartbeatInterval = TimeSpan.FromSeconds(1),
+        MemoryLimitBytes = RendererProcessOptions.RecommendedMemoryLimitBytes,
         UserAgent = UserAgent,
         Sandbox = sandbox && OperatingSystem.IsWindowsVersionAtLeast(10) ? new AppContainerSandbox() : null,
         LinuxSandbox = new SandboxOptions { Enabled = sandbox },
