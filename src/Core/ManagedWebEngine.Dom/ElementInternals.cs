@@ -136,7 +136,7 @@ public sealed class ElementInternals
             _aria[attribute] = value;
         }
 
-        _element.NodeDocument.MarkLayoutDirty();
+        _element.MarkSelfLayoutDirty();
     }
 
     /// <summary>

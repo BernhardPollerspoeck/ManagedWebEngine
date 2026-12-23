@@ -28,6 +28,28 @@ public class SummaryTests
     }
 
     [Fact]
+    public void With_layout_metrics_the_summary_has_the_style_and_layout_figures_per_site()
+    {
+        var figures = new LayoutFigures(12, 340.4, 9, 1234.56, 2, 6120.2, 6000.1);
+        var engine = Loaded("engine", 4, 0, 0) with
+        {
+            Evidence = new PageEvidence(null, null, null, null, 1, 10, 20, 3, 6200, []) { Layout = figures },
+        };
+        var results = new[]
+        {
+            new SiteResult(Wikipedia, engine, Loaded("chromium", 1, 0, 0), 0.5, EngineMasked: Loaded("engine", 4, 0, 0)),
+        };
+
+        var summary = Summary.Build(results, "140.0", null, RunOptions.Default with { LayoutMetrics = true }, "2026-12-22", TimeSpan.FromMinutes(1));
+
+        Assert.Contains("### Style and layout\n\n| Site | Run | Style recalcs | Style ms | Layouts | Layout ms | Long tasks StyleLayout | their ms | longest ms |\n",
+            summary, StringComparison.Ordinal);
+        Assert.Contains("| wikipedia | ManagedWebEngine | 12 | 340 | 9 | 1235 | 2 | 6120 | 6000 |\n", summary, StringComparison.Ordinal);
+        Assert.Contains("| wikipedia | Firefox mask | - | - | - | - | - | - | - |\n", summary, StringComparison.Ordinal);
+        Assert.DoesNotContain("### Style and layout", Build(results), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Each_site_shows_both_first_screens_side_by_side_and_its_first_errors()
     {
         var summary = Build([new SiteResult(Wikipedia, Loaded("engine", 4, 5, 4), Loaded("chromium", 1, 0, 0), 0.5)]);

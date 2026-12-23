@@ -101,7 +101,7 @@ public sealed class ShadowRoot : DocumentFragment
     {
         NodeDocument.ShadowRootsWithDirtySheets.Add(this);
         Host.MarkSubtreeStyleDirty();
-        NodeDocument.MarkLayoutDirty();
+        Host.MarkSelfLayoutDirty();
     }
 
     private static Element? FindById(Node parent, string id)
@@ -278,7 +278,7 @@ internal static class SlotAssignment
         }
 
         host.MarkSubtreeStyleDirty();
-        host.NodeDocument.MarkLayoutDirty();
+        host.MarkSelfLayoutDirty();
     }
 
     /// <summary>A node that was a host's child and left it: it is no longer slotted.</summary>

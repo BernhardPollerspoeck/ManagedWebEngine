@@ -148,7 +148,7 @@ internal sealed partial class Compiler
         return lookup;
     }
 
-    private E DynamicGet(string name) => Dynamic(E.Call(Rt(nameof(Runtime.LookupGet)), CurrentEnv(), E.Constant(name)));
+    private E DynamicGet(string name) => Dynamic(E.Call(Rt(nameof(Runtime.LookupGet)), CurrentEnv(), E.Constant(name), E.Constant(_fn.Strict)));
 
     private E DynamicSet(string name, E value) => Dynamic(
         E.Call(Rt(nameof(Runtime.LookupSet)), CurrentEnv(), E.Constant(name), value, E.Constant(_fn.Strict)));

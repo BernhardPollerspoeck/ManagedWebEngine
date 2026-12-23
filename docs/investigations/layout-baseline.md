@@ -1,0 +1,113 @@
+# Layout baseline: layouts, long tasks and DOM changes (#1477)
+
+The "before" of the incremental style and layout (epic "Inkrementelles Layout, lange Tasks abbauen", item 7 of the CEO): how
+much time style and layout cost today on the real sites and after typical DOM changes. Today every change lays out the whole
+document again (`RenderingPipeline.LayOut`, with up to 4 more passes for container queries). No change to the layout in this
+ticket; the numbers are meant to be measured again with the same commands after each step of the epic.
+
+## What was measured
+
+- **Engine under test:** `main` at commit `10ea1e9e3` (2026-12-22, "PR 45 Review 2026-12-22 06:40: 8 tickets"). The
+  measuring tools were added on top of it on the ticket branch (`b2463019d` for the real-site option, `2589e0295` for the
+  benchmarks); they change no engine code.
+- **Machine:** the agent container, 2 cores of an AMD EPYC-Milan, 15 GB RAM, Linux, .NET 11, Release build. Numbers depend on
+  the machine and the network: compare runs on the same machine only.
+- **Real sites:** `tests/real-sites.txt` (14 sites) three times, each run
+  `dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- tests/real-sites.txt <folder> --layout-metrics`
+  (defaults: 30 s to the load event, 2 s settle). Each run took 5.5 to 6.6 min.
+- **Google:** the `google-signin` line of `tests/bot-checks.txt` (https://accounts.google.com/ServiceLogin) three times, as the
+  bot-check investigation runs it: a list with that one line and
+  `--firefox-mask --settle-seconds 8 --layout-metrics`. The own identity gets Google's lite flow (`WebLiteSignIn`), the
+  Firefox mask the full sign-in app (`GlifWebSignIn`), where the long style and layout tasks of the bot-check report came from.
+- **Figures per site** (the engine's `GetPerformanceMetrics`, read by the real-site worker after the settle time, before the
+  screenshots; over the page's whole lifetime, layouts forced by scripts included):
+  layouts and layout ms (`PerformanceCounters.Layouts/LayoutMs`), style recalcs and style ms, and among the page's long tasks
+  (over 50 ms; the engine keeps the latest 50) those of kind `StyleLayout` (the tasks that spent most of their time in style and
+  layout): their number, their total duration and the longest. A task's duration is the whole task, so "their ms" can be
+  larger than layout ms plus style ms of the counters.
+- **Spread:** every cell is the median of the three runs with the smallest and the largest value in brackets. Status per run:
+  L loaded, T timed out (no load event within 30 s).
+
+## Real sites (`tests/real-sites.txt`)
+
+| Site | Status (3 runs) | Load s | Layouts | Layout ms | Style recalcs | Style ms | StyleLayout tasks | their ms | longest ms |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| wikipedia | L/L/L | 25.1 (24.3–25.3) | 5 (5–5) | 15386 (14837–15666) | 6 (6–6) | 7288 (6817–7471) | 5 (5–5) | 28151 (27093–28603) | 16361 (15474–16424) |
+| github | T/T/T | - | - | - | - | - | - | - | - |
+| microsoft-learn | L/L/L | 14.8 (12.3–19.6) | 4 (4–4) | 3376 (2716–4436) | 5 (5–5) | 1447 (1156–2013) | 4 (3–4) | 6666 (3400–7115) | 4604 (1659–4606) |
+| heise | T/L/L | 15.9 (15.6–16.3) | 8 (8–8) | 6929 (6788–7071) | 10 (10–10) | 6215 (5933–6496) | 7 (7–7) | 15157 (14998–15316) | 8274 (8234–8313) |
+| orf | L/L/L | 13.6 (13.4–19.7) | 14 (13–14) | 3275 (3071–6760) | 16 (15–16) | 5515 (5358–5558) | 6 (5–6) | 6676 (6492–9983) | 2148 (1819–4493) |
+| wordpress-news | L/L/L | 14.5 (12.8–18.4) | 22 (22–22) | 6103 (3903–6819) | 23 (23–23) | 3462 (2871–3727) | 6 (6–6) | 6246 (6201–8763) | 4581 (4561–6690) |
+| hacker-news | L/L/L | 3.8 (3.6–4.0) | 3 (2–3) | 615 (568–668) | 4 (3–4) | 231 (206–284) | 2 (1–2) | 291 (269–316) | 172 (162–269) |
+| reddit | L/L/L | 1.4 (1.3–1.6) | 2 (2–2) | 264 (252–292) | 3 (3–3) | 144 (141–168) | 1 (1–1) | 722 (705–812) | 722 (705–812) |
+| timelane | L/L/L | 8.4 (8.0–8.7) | 3 (3–3) | 4212 (4035–4546) | 4 (4–4) | 859 (845–875) | 2 (2–2) | 6630 (6198–6910) | 4382 (4238–4595) |
+| proxypass | L/L/L | 5.9 (5.9–5.9) | 8 (8–8) | 1505 (1495–1509) | 9 (9–9) | 1008 (991–1060) | 2 (2–2) | 751 (738–765) | 398 (370–401) |
+| nodus | L/L/L | 7.0 (6.5–7.2) | 55 (52–56) | 3123 (2802–3239) | 64 (61–65) | 456 (443–516) | 29 (28–30) | 3292 (2980–3360) | 216 (196–229) |
+| qsp | L/L/L | 4.1 (4.1–4.3) | 3 (3–3) | 1125 (904–1167) | 4 (4–4) | 581 (572–583) | 2 (1–2) | 1038 (394–1038) | 527 (394–530) |
+| vandle | L/L/L | 6.5 (6.2–6.5) | 4 (4–4) | 2414 (1938–2636) | 5 (5–5) | 461 (450–541) | 3 (3–3) | 2218 (1652–2404) | 814 (667–942) |
+| anvil | L/L/L | 4.6 (4.6–5.0) | 5 (5–6) | 1615 (1591–1732) | 6 (6–7) | 339 (324–344) | 0 (0–0) | 0 (0–0) | 0 (0–0) |
+
+- **github** timed out in all three runs and gave no figures: the engine did not answer the request for its figures within
+  10 s (the worker's evidence limit) and painted no frame in 30 s, so its engine thread was busy the whole time; **heise** did
+  the same in run 1 (its cells are the median of runs 2 and 3). Both are candidates for the longest tasks of this list, but
+  the tool cannot read the counters of a thread that never comes back.
+- The longest style and layout tasks of the list: wikipedia 16.4 s (5 tasks, 28 s in total, 15.4 s layout for only 5
+  layouts: about 3 s per full layout), heise 8.3 s, wordpress-news 4.6 s, microsoft-learn 4.6 s, timelane 4.4 s.
+- nodus lays out 55 times (many small updates while it loads), each cheap (about 57 ms), 29 StyleLayout tasks of at most 0.2 s.
+- Run 1 overlapped for its first six sites (to wordpress-news) with a build and a trial run of the benchmarks on the same 2
+  cores: its values are the maxima of microsoft-learn, orf and wordpress-news; runs 2 and 3 and the Google runs ran alone.
+- Chromium 156 (Playwright's) loaded all 14 sites in every run; its long tasks are in each run's `summary.md`, not here: the
+  tool reads no layout counter from it.
+
+## Google sign-in (`tests/bot-checks.txt`, `google-signin`)
+
+Own identity (lite flow `WebLiteSignIn`):
+
+| Site | Status (3 runs) | Load s | Layouts | Layout ms | Style recalcs | Style ms | StyleLayout tasks | their ms | longest ms |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| google-signin | L/L/L | 6.6 (6.0–7.7) | 4 (4–4) | 396 (376–400) | 8 (8–8) | 274 (266–372) | 2 (1–2) | 123 (56–159) | 71 (56–105) |
+
+Firefox mask (the full sign-in app `GlifWebSignIn`):
+
+| Site | Status (3 runs) | Load s | Layouts | Layout ms | Style recalcs | Style ms | StyleLayout tasks | their ms | longest ms |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| google-signin | T/T/T | - | 15 (15–15) | 26422 (23920–26507) | 16 (16–16) | 2140 (2098–2178) | 8 (8–8) | 21916 (20587–22926) | 8023 (7805–8565) |
+
+With the Firefox mask Google's sign-in app never fires the load event within 30 s (in all three runs; the bot-check report saw
+it load after 17 to 21 s with the longer timeout of that run), but the engine answered: 15 layouts cost 26.4 s, 8 tasks went
+mostly to style and layout with 21.9 s in total, the longest 8.0 s (7.8 to 8.6 s). That is the 6 to 9 s task of the
+bot-check report (6.1 s on 2026-12-17, 8.3 s on 2026-12-21), reproduced: about 1.8 s per full layout of that document.
+
+## Micro-benchmarks: one DOM change, then style and layout
+
+`DomChangeBenchmarks` (`tests/ManagedWebEngine.Benchmarks/PipelineBenchmarks.cs`), three runs of
+`tests/run-benchmarks.sh artifacts/benchmarks --filter '*DomChange*'` (BenchmarkDotNet short job: 1 launch, 3 warm-up and
+3 measured iterations of about 100 ms, in process). The page is generated in code: a text field, a list of 2000 items
+(padding, a border) and 200 paragraphs, 1024 × 768. Each operation makes one change and runs the pipeline's style and layout
+update (`RenderingPipeline.LayOut`, container queries included), as the engine does before the next frame:
+
+- `Typing`: one character more in the text field (`FormControlState.SetValue`; back to empty every 32 characters);
+- `ListInsert`: one item inserted before the middle item of the list, the next operation removes it again;
+- `ClassToggle`: the class `active` (colour and weight) switched on and off on the middle list item.
+
+| Change | Mean per change, median of 3 runs (min–max) | Run 1 | Run 2 | Run 3 | Allocated per change |
+|---|---:|---:|---:|---:|---:|
+| Typing | 187.0 ms (179.2–238.2) | 238.2 ms | 179.2 ms | 187.0 ms | 232 MB |
+| ListInsert | 204.1 ms (198.2–204.4) | 204.1 ms | 198.2 ms | 204.4 ms | 291 MB |
+| ClassToggle | 209.3 ms (197.5–210.3) | 210.3 ms | 209.3 ms | 197.5 ms | 259 MB |
+
+One typed character costs as much as a list insert or a class change: about 0.2 s and a quarter of a gigabyte of allocations,
+because each of them restyles and lays out the whole document of about 4,600 elements. An incremental layout should bring
+`Typing` and `ClassToggle` down to the cost of the changed boxes and their line, `ListInsert` to the list's block.
+
+## Measure again
+
+```
+dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- tests/real-sites.txt artifacts/layout-1 --layout-metrics
+grep '^google-signin' tests/bot-checks.txt > artifacts/google.txt
+dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- artifacts/google.txt artifacts/google-1 --firefox-mask --settle-seconds 8 --layout-metrics
+tests/run-benchmarks.sh artifacts/benchmarks-1 --filter '*DomChange*'
+```
+
+Each three times (folders `-1` to `-3`), on the same machine, nothing else running. The figures are in each `summary.md`
+under "Style and layout" and in `results.json` (`evidence.layout` of every engine result); the benchmarks in `summary.md`.

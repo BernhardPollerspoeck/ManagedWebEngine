@@ -247,7 +247,7 @@ public sealed class DomException : Exception
 ### 2.5 How style data and layout boxes attach to nodes
 
 - **Style data attaches to elements, through one slot.** `Element.StyleData` (type `object?`) holds the computed style of that element, written only by the style engine and read through the typed accessor `ElementStyle.Of(element)` in `Css.Abstractions` (section 4.3). The slot is typed `object` because `Dom` cannot reference `Css.Abstractions` (that would be a cycle); the cast to a sealed class is one type-handle compare. Text nodes have no slot: they use their parent element's style. (See Q3 for the alternative, a side table.)
-- **Layout boxes deliberately do not attach to nodes in M1.** The box tree and the fragment tree point to their nodes (`Box.Node`, `Fragment.Node`), not the other way round. M1 lays out the whole document after every change, so it never needs node-to-box lookups. Incremental layout and later APIs such as `getBoundingClientRect` and hit-testing from script add a `LayoutData` slot on `Node`; adding a field does not change any existing signature.
+- **Layout boxes deliberately do not attach to nodes in M1.** The box tree and the fragment tree point to their nodes (`Box.Node`, `Fragment.Node`), not the other way round. M1 lays out the whole document after every change, so it never needs node-to-box lookups. Incremental layout added the `LayoutData` slot on `Node` (#1478, 9.134): it keeps the boxes an element generated for the next build; boxes still point to nodes, not the other way round for callers.
 - **The JS wrapper slot** (`Node.ScriptWrapper`) is not added in M1, see section 3.3.
 
 ### 2.6 Change notification and dirty flags
@@ -264,7 +264,10 @@ public enum NodeFlags : ushort
     StyleDirty      = 1 << 0,   // this element's computed style must be recomputed
     ChildStyleDirty = 1 << 1,   // some descendant has StyleDirty (set on all ancestors up to the document)
     SubtreeStyleDirty = 1 << 2, // whole subtree must be recomputed (e.g. inherited property, class change with descendant selectors)
-    LayoutDirty     = 1 << 3,   // M1: set on the Document only ("layout everything")
+    LayoutDirty     = 1 << 3,   // on the Document only: the document must be laid out again
+    StateStyleDirty = 1 << 4,   // an ElementState flag changed; the style engine decides what to recompute
+    SelfLayoutDirty = 1 << 5,   // this node's boxes are built again (#1478)
+    ChildLayoutDirty = 1 << 6,  // some flat-tree descendant has SelfLayoutDirty
 }
 
 public abstract partial class Node
@@ -272,10 +275,13 @@ public abstract partial class Node
     public void MarkStyleDirty();            // sets StyleDirty and ChildStyleDirty on ancestors
     public void MarkSubtreeStyleDirty();
     public void ClearStyleFlags();           // called by the style engine after recomputing
+    public void MarkSelfLayoutDirty(bool layout = true); // SelfLayoutDirty, ChildLayoutDirty on flat-tree ancestors, LayoutDirty on the document unless layout is false
+    public void ClearLayoutFlags();          // called by the layout when it built the node's boxes
+    public object? LayoutData { get; set; } // the boxes the node generated in the last layout (only the layout uses it)
 }
 ```
 
-   Rules the DOM applies: inserting or removing a child marks the parent `SubtreeStyleDirty` (conservative: covers `:empty`, `:first-child`, sibling combinators); changing `id`, `class` or `style` marks the element `SubtreeStyleDirty`; changing any other attribute marks it `StyleDirty`; changing text data marks the document `LayoutDirty`. Every mutation marks the document `LayoutDirty`. These rules are deliberately coarse in M1; finer invalidation (selector-based invalidation sets) is a later refinement of the style engine, not of the DOM contract.
+   Rules the DOM applies: inserting or removing a child marks the parent `SubtreeStyleDirty` (conservative: covers `:empty`, `:first-child`, sibling combinators); changing `id`, `class` or `style` marks the element `SubtreeStyleDirty`; changing any other attribute marks it `StyleDirty`; changing text data marks the text node `SelfLayoutDirty`. Every mutation marks its node `SelfLayoutDirty` (the parent for an insertion or removal, and the inserted node), which marks the document `LayoutDirty`; a new computed style marks its element (#1478, 9.134). These rules are deliberately coarse in M1; finer invalidation (selector-based invalidation sets) is a later refinement of the style engine, not of the DOM contract.
 
 2. **One mutation listener per document**, for Core (to schedule a rendering update) and later for `MutationObserver`, the inspector and the accessibility tree:
 
@@ -340,7 +346,7 @@ Reasoning:
 - **Swappability is not lost.** The DOM is the core, not a swappable module (principle 3). The swappable parts are the producers of the DOM (parser) and its consumers' algorithms (style engine, layout), and they all speak the same concrete DOM.
 - **Allocation-free traversal.** Child enumeration uses struct enumerators; `ClassList` and `AttributeList` index into arrays; names are interned so comparisons are reference compares in the hot path.
 
-What style and layout must not do: mutate the DOM, keep references to nodes beyond the next rendering update without the DOM's knowledge (the box tree is rebuilt in M1), or rely on `IDomMutationListener` (that is Core's).
+What style and layout must not do: mutate the DOM, keep references to nodes beyond the next rendering update without the DOM's knowledge (the layout keeps an element's boxes only in that element's own `LayoutData`, #1478), or rely on `IDomMutationListener` (that is Core's).
 
 ### 3.2 DOM to style to layout
 
@@ -1226,7 +1232,7 @@ public sealed class TextFragment : Fragment
 public sealed class ImageFragment : Fragment { public ComputedStyle Style { get; } public ImageId Image { get; } public Rect ContentRect { get; } }
 ```
 
-Every fragment type has a public constructor taking all its properties, so the paint phase's tests (WP 13) build fragment trees by hand. Fragments are immutable once produced. M1 throws the box and fragment trees away and rebuilds them on every layout.
+Every fragment type has a public constructor taking all its properties, so the paint phase's tests (WP 13) build fragment trees by hand. Fragments are immutable once produced. Every layout produces a new fragment tree; the box tree is built again only for the changed subtrees (#1478), so boxes are shared between layouts and an older fragment tree (the last frame's, a print layout's) points to the same boxes, whose `Parent` may lead into the newer tree. The boxes an element no longer shows (under `display: none`, removed) let go of their old parent when their ancestor is built again, so a kept box never holds an old tree alive; only an element's own old boxes are walked for that (with `display: contents`, a slot for example, the element's list holds its children's boxes, which may be in the new tree again).
 
 #### 4.5.4 Paint phase (fragments to display list)
 
@@ -1474,7 +1480,7 @@ public abstract record EngineMessage(PageId Page);
 | `FrameAck` | `Page`, `long FrameId` | The host is done with the frame's buffer; the engine may reuse it and may send the next frame. |
 | `SetUserAgentMasks` | `Page`, `UserAgentMaskSite[] Sites` | The host's complete mask list (scheme-less registrable domains); see 9.71 (#1274). |
 | `SetUserAgentMaskTest` | `Page`, `bool Enabled` | The page is the split view's test page: masked for all its requests, no mask events (#1274). |
-| `SetContentPolicy` | `Page`, `ContentPolicy Policy` (`Default`, `Mail`) | The page's content policy from its next document on; `CreatePage` carries the first one (`Content`, default `Default`); see 9.130 (#1457). |
+| `SetContentPolicy` | `Page`, `ContentPolicy Policy` (`Default`, `Mail`) | The page's content policy from its next document on; `CreatePage` carries the first one (`Content`, default `Default`); see 9.135 (#1457). |
 | `AllowRemoteContent` | `Page` | Releases the remote content of a page in mail mode until the host's next `Navigate` or `LoadHtml`: a document that blocked some loads again (#1457). |
 | `ShowUserAgentMaskWarning` | `Page` | Shows the mask warning page in place for the current document (#1274). |
 | `JavaScriptDialogClosed` | `Page`, `long RequestId`, `bool Accepted`, `string? Text` | The answer to `JavaScriptDialogRequested` with the same id: OK or Leave (Accepted), Cancel or Stay; Text is what an accepted prompt returns (null: its default). Delivered to the waiting page past the engine thread's queue; see 9.79 (#1271). |
@@ -3396,6 +3402,26 @@ generator syntax, as the ticket owner decided (generators are another piece of t
 in the harness; Iterator.zip (`joint-iteration`, not in ECMAScript 2025) is skipped like
 Iterator.concat.
 
+Temporal, part 1 (#1471, `Builtins/Temporal/*.cs`, `TemporalTests`): `Temporal.Duration`, `Instant`, `PlainDate`,
+`PlainTime`, `PlainDateTime`, `PlainYearMonth`, `PlainMonthDay` and `Temporal.Now` (without `zonedDateTimeISO`) in the ISO
+8601 calendar, after the current proposal text. Values are CLR objects (`JsTemporalDuration` with its ten fields as
+doubles, `JsTemporalInstant` with its epoch nanoseconds as `BigInteger`, the Plain types with an `IsoDate` and `IsoTime`
+and the calendar id); time durations and epoch nanoseconds are exact `BigInteger` arithmetic, and every rounding
+(RoundNumberToIncrement, NudgeToCalendarUnit, NudgeToDayOrTime, BubbleRelativeDuration) compares exact integer
+fractions, so no double rounding reaches a result; `total` divides exactly and rounds once (`TemporalMath.Divide`). The
+ISO calendar's date arithmetic is own code (days from civil, month and year balancing, ISO weeks); .NET is used only for
+named time zones (`TimeZoneInfo`) in `Temporal.Now` and `Instant.prototype.toString`'s `timeZone`, which accept UTC,
+offsets and the system's IANA zones. The strings are parsed by an own parser of the Temporal grammar
+(`TemporalParser.cs`: dates, times, offsets, annotations with the critical flag, the ambiguity rules of times without
+`T`, durations with fractional hours and minutes). Property bags are read in code unit order and each field converted
+right away, as PrepareCalendarFields does; options are read before any validation. A non-ISO calendar is a RangeError,
+a `relativeTo` with a time zone too (both part 2). Where the spec text and test262 disagree, test262 wins: a rounding
+window whose end is clamped to a shorter month moves on by one step (`rounding-window.js`), and `PlainYearMonth.add`
+rejects units below months. test262: `Temporal` stays on the own engine's skip list, but `FeatureSkipList.RunsAnyway`
+runs the tests below `built-ins/Temporal/` except `ZonedDateTime/` and `Now/zonedDateTimeISO/`; part 2 (ZonedDateTime,
+time zones, other calendars, intl402) stays skipped. Of those tests 3478 of 3705 pass (93.9 %); the failures use
+`Temporal.ZonedDateTime`, `toZonedDateTime`, `toZonedDateTimeISO` or a zoned `relativeTo`, which part 2 brings.
+
 Round 2, #1408: **optional chaining** (`a?.b`, `a?.[k]`, `f?.()`; `Compiler.Chains.cs`): a `ChainExpression` compiles its
 links innermost first, each passing its value on to the rest of the chain, so a `?.` whose left side is null or undefined
 skips the whole chain (a conditional, no jump out of an expression); a call keeps its member's object as `this`, also
@@ -3963,7 +3989,108 @@ Not in #1483: an object a script inserts later, or whose `data` a script changes
 | tests | — | `MediaBackendContract` runs through the wire against the test backend (`TestMediaBackendThroughProcessContractTests`, in-test server) and behind the real program against GStreamer and Media Foundation (`...ThroughProcessContractTests`, skipping themselves off Windows or without GStreamer and the elements `tests/run-autotest.sh` asks for), plus a test whose backend reads inside `Load` from a source of unknown length; Host.Headless.Tests `MediaProcessTests`: a video plays out of process, killing the media process gives MEDIA_ERR_DECODE, a new playback starts it again | the ticket |
 | — | — | not done: a sandbox of the media process, camera and microphone, WebRTC, hosts out of process by default (out of scope) | the ticket |
 
-### 9.130 Mail mode per page: no scripts, remote content after the host's release, navigations to the host (#1457)
+### 9.130 Script.IL: Symbol.species, Symbol.unscopables, Symbol.isConcatSpreadable, legacy RegExp, json-superset (#1467)
+
+| Where | Was | Now | Why |
+|---|---|---|---|
+| Script (contract) | — | unchanged | the ticket: language and library of the own engine only |
+| Script.IL, `Builtins/ArrayBuiltins.cs` | `map`, `filter`, `slice`, `splice`, `concat`, `flat`, `flatMap` made a plain array; `concat` spread arrays only; no `Array[Symbol.species]`, no `Array.prototype[Symbol.unscopables]` | ArraySpeciesCreate (10.4.2.3) for these seven (the intrinsic `Array` with its own species getter takes the short way, a plain array without calling the getter); `concat` spreads by IsConcatSpreadable (`Symbol.isConcatSpreadable`, else IsArray); the `Array[Symbol.species]` getter; `Array.prototype[Symbol.unscopables]`, a null-prototype object with the sixteen names of ES2025 | Symbol.species, Symbol.isConcatSpreadable, Symbol.unscopables |
+| Script.IL, `Runtime.Dynamic.cs` | a with object bound every name it has | HasBinding of an object environment asks `Symbol.unscopables` (a truthy entry hides the name); GetBindingValue and SetMutableBinding check the binding again, a binding gone meanwhile is a ReferenceError in strict code (undefined, or a new property, in sloppy code) | Symbol.unscopables |
+| Script.IL, `Builtins/RegExpBuiltins.cs` | `compile` on every RegExp | the legacy static properties of the RegExp legacy features proposal (Annex B): `RegExp.input`/`$_` (get and set), `lastMatch`/`$&`, `lastParen`/`$+`, `leftContext`/`` $` ``, `rightContext`/`$'`, `$1` to `$9`, accessors on `RegExp` itself only (another receiver is a TypeError); every successful RegExpBuiltinExec of a RegExp made by `RegExp` itself (or a literal) updates them, kept lazily as the last match; a match of a subclass instance invalidates them (reading is a TypeError until the next match), and `compile` refuses a subclass instance ([[LegacyFeaturesEnabled]]) | legacy-regexp |
+| Script.Parser | U+2028 and U+2029 in string literals | unchanged: the parser had json-superset already | json-superset |
+| tests | five features on `FeatureSkipList.OwnEngine` | off it: `Symbol.species`, `Symbol.unscopables`, `Symbol.isConcatSpreadable`, `legacy-regexp`, `json-superset` | the ticket |
+
+test262 (`--engine il`, `baseline-il.txt`): **40077 of 40780** passed (was 39691 of 40437), 6796 skipped by feature, 22.9 min
+on 2 cores (while builds ran). The gate against the previous `baseline-il-passed.txt`: **0 regressions**, 386 newly passed
+(Array.prototype 124, TypedArray.prototype 110, RegExp.prototype 27, `language/statements/with` 11, the `Symbol.species`
+getters of every constructor and others; the diff of `baseline-il-passed.txt` lists them per test). Of the 366 vendored tests
+that name one of the five features, 343 run (23 need a second realm or SharedArrayBuffer and stay skipped) and 339 pass; the
+four failures are three tests of immutable ArrayBuffers (`transferToImmutable`, a proposal, not in the scope) and
+`language/statements/with/unscopables-inc-dec.js`: `x++` in a with block resolves the name twice (once to read, once to
+write), so the `Symbol.unscopables` getter runs twice. No vendored test names `legacy-regexp` (they are in `test/annexB`,
+which is not vendored), so the legacy static properties are covered by `RegExpTests.LegacyFeatures`; the Array protocols by
+`StandardLibraryTests.ArraySymbolProtocols`, with by `EvalAndWithTests.WithHonoursSymbolUnscopables`. Jint is unchanged.
+
+`JavaScriptBenchmarks` (`tests/run-benchmarks.sh artifacts/benchmarks --filter '*JavaScriptBenchmarks.Own*'`), the own engine
+on main and on this ticket, agent container, 2 cores, short job (3 iterations), one run each right after the other; mean time and
+allocated bytes per call. Only the tokenizer touches a changed path (every `exec` keeps its match for the legacy properties);
+the allocations are the same in every workload, and the times move within the short job's spread (its error column is
+larger than every difference):
+
+| Workload | main | #1467 |
+|---|---:|---:|
+| fib(20) | 2.47 ms, 1882 KB | 2.10 ms, 1882 KB |
+| property loop | 1.28 ms, 233 KB | 1.53 ms, 233 KB |
+| array sum | 1.32 ms, 229 KB | 1.14 ms, 229 KB |
+| string concat | 0.25 ms, 271 KB | 0.19 ms, 271 KB |
+| string `+=` | 2.92 ms, 4104 KB | 3.56 ms, 4104 KB |
+| string `join` | 7.70 ms, 3517 KB | 8.78 ms, 3517 KB |
+| polymorphic site | 1.05 ms, 219 KB | 1.01 ms, 219 KB |
+| megamorphic site | 1.14 ms, 219 KB | 1.01 ms, 219 KB |
+| object creation | 2.31 ms, 2735 KB | 2.52 ms, 2735 KB |
+| 10000 awaits | 22.5 ms, 18 283 KB | 15.6 ms, 18 283 KB |
+| generator 100000 | 32.3 ms, 46 107 KB | 33.5 ms, 46 107 KB |
+| regex tokenizer | 52.3 ms, 42 573 KB | 43.8 ms, 42 573 KB |
+
+### 9.131 Script.IL: the library proposals RegExp.escape, Math.sumPrecise, Uint8Array Base64, Error.isError, upsert, JSON.parse with source, Iterator.concat and zip (#1468)
+
+| Where | What it has |
+|---|---|
+| RegExp (`RegExpBuiltins.cs`) | `RegExp.escape`: a leading ASCII letter or digit as `\xNN`, the syntax characters and `/` with a backslash, the control escapes `\t \n \v \f \r`, the other punctuators, white space, line terminators and lone surrogates as `\xNN` or `\uNNNN`; a non-string is a TypeError. |
+| Math (`MathBuiltins.cs`) | `Math.sumPrecise`: the iterable's Numbers summed exactly as a `BigInteger` in units of 2^-1074 and rounded once (ties to even); -0 for no value or only -0, NaN and the infinities as the proposal has them; a non-Number closes the iterator with a TypeError. |
+| Uint8Array (`Binary/Uint8ArrayBase64.cs`) | `Uint8Array.fromBase64`, `fromHex`, `prototype.toBase64` (`alphabet`, `omitPadding`), `toHex`, `setFromBase64` and `setFromHex` (answer `{ read, written }`, the bytes before an error are written); the options `alphabet` (`base64`, `base64url`) and `lastChunkHandling` (`loose`, `strict`, `stop-before-partial`), ASCII white space skipped; a bad encoding is a SyntaxError. |
+| Error (`ErrorBuiltins.cs`) | `Error.isError`: true for an object with [[ErrorData]] (every native error, not an object that only inherits from `Error.prototype`). |
+| Map, WeakMap (`Collections/`) | `getOrInsert` and `getOrInsertComputed` (upsert): the callback gets the key (−0 as +0 for Map) and its value is set even when the callback added the key itself. |
+| JSON (`JsonBuiltins.cs`) | `JSON.parse` keeps a parse record per value when it has a reviver; the reviver gets a third argument, the context, with `source` (the value's source text) for a primitive that is still the parsed one. `JSON.rawJSON` (a frozen null-prototype object with `rawJSON`; no object or array, no leading or trailing white space) and `JSON.isRawJSON`; `JSON.stringify` writes a raw JSON object's text as it is. |
+| Iterator (`IteratorBuiltins.cs`) | `Iterator.concat` (iterator sequencing) and `Iterator.zip`, `Iterator.zipKeyed` (joint iteration, modes `shortest`, `longest` with `padding`, `strict`): Iterator Helper objects whose `return()` closes the open iterators, last first (IteratorCloseAll). |
+
+Off the own engine's skip list: `RegExp.escape`, `Math.sumPrecise`, `uint8array-base64`, `Error.isError`, `upsert`,
+`json-parse-with-source`, `iterator-sequencing`, `joint-iteration`. test262 (`--engine il`, baseline-il.txt): **40013 of 40761**
+passed (was 39691 of 40437), no test that passed before fails (322 newly passed, all of them in the folders below), 21.9 min on
+2 cores. The full run passed 26 more, all `RegExp/property-escapes/generated` (12 `General_Category_-_*`, 14
+`Script_Extensions_-_*`), which this ticket does not touch: their large patterns run close to the realm's 10 s limit, and run on
+their own (`--only`) one of them still timed out (`General_Category_-_Cased_Letter`), so they stay out of the list of the passed
+tests, as a slower run would count them as regressions. The folders of the ticket
+(passed of run): `built-ins/Uint8Array` 68 of 70 (the two failures need immutable ArrayBuffers, a later proposal),
+`RegExp/escape` 19 of 19, `Math/sumPrecise` 10 of 10, `Error/isError` 10 of 10, `Map/prototype/getOrInsert*` 33 of 33,
+`WeakMap/prototype/getOrInsert*` 39 of 39, `built-ins/JSON` 163 of 164 (`JSON[Symbol.toStringTag]` failed before),
+`Iterator/concat` 40 of 40, `Iterator/zip` and `zipKeyed` 82 of 82. `toBase64` and `toHex` check the length of the string
+before they copy (beyond the longest string a RangeError "Invalid string length", as `String.prototype.repeat`) and charge the
+copy and the string to the realm's memory budget; the strict mode of `Iterator.zip` checks the other iterators with IteratorStep,
+without reading `value`. Not in this ticket: Intl.DurationFormat, Intl.Locale info,
+Temporal, SharedArrayBuffer.
+
+### 9.132 Script.IL: SharedArrayBuffer and Atomics (#1469)
+
+| Where | What it has |
+|---|---|
+| SharedArrayBuffer (`Binary/SharedArrayBufferBuiltins.cs`, `BinaryObjects.cs`) | A `JsArrayBuffer` over a `SharedBlock`: the bytes, the length, the lock of the atomic operations and the waiter list, shared by every SharedArrayBuffer over the same memory in any realm or thread (Script.IL's counterpart of Jint's `JintSharedBuffers`, 9.86). Fixed-length and growable (`maxByteLength`, `growable`, `grow`; a growable buffer takes its maximum at once, so its bytes never move while another thread works on them), `byteLength`, `slice` with the species constructor, `Symbol.species`. The length of a shared buffer changes only through its block (`JsArrayBuffer.ByteLength` refuses a set). The ArrayBuffer methods refuse a SharedArrayBuffer (TypeError); typed arrays and DataView work on both. As in Chrome and the Jint realm only a cross-origin isolated realm (`ScriptRealmOptions.CrossOriginIsolated`) has the constructor on its global object; the isolation itself is Core's. |
+| Atomics (`Binary/AtomicsBuiltins.cs`) | `add`, `and`, `compareExchange`, `exchange`, `isLockFree` (1, 2, 4, 8), `load`, `or`, `store`, `sub`, `xor` on the integer typed arrays (also over an ArrayBuffer), under the block's lock, so they are atomic across threads; `wait` (blocks on the block's lock until `notify` or the timeout; checks the realm's time limit and cancellation every 50 ms), `waitAsync` (`{ async, value }`; the promise settles as a job of its realm on `notify`, its timeout through the host's timer), `notify` (in the order of waiting; 0 on a non-shared buffer), `pause`. [[CanBlock]]: `Atomics.wait` throws the TypeError in the realm of a document (`ScriptRealmOptions.Document`, a window's main thread, as in browsers) and blocks in a worker or a realm without a document. |
+| Script contract (`IScriptHost.QueueMicrotask`) | A `notify` in another agent settles a `waitAsync` promise of this realm through this realm's host's `QueueMicrotask`, called on the notifying thread. The contract now says so: a host whose realms share memory accepts that call from any thread. Core's `ScriptRunner` keeps its microtasks in a plain queue; it has to become thread-safe when Core runs Script.IL realms that share memory (Core does not use Script.IL yet). The test262 runner's host does (a concurrent queue). |
+| structured clone (`Realm.Clone.cs`) | `IScriptRealm.Serialize`/`Deserialize` (before: "not supported yet"): primitives and BigInt, plain objects, arrays (holes stay holes), Date, RegExp, Map, Set, ArrayBuffer (copied, or moved and detached when in the transfer list), typed arrays and SharedArrayBuffer, with cycles; a SharedArrayBuffer travels as its memory itself (`ClonedArrayBuffer.Shared`, the form Jint uses), only from and into a cross-origin isolated realm, and the receiving realm finds the same `SharedBlock` by its bytes (a weak table), so `wait` and `notify` meet across realms and threads; memory from elsewhere (Jint, a WebAssembly memory) gets a block of its own. A message callback gets the value through `IScriptRealm.Invoke` with a `StructuredData` argument, as the contract describes. Functions, symbols, proxies, other host objects and message ports (Script.IL has none yet) are a DataCloneError. The values come by handle: `EvaluateValue` now evaluates (an indirect eval) and returns an object as a handle (no `ReturnByValue` and no `AwaitPromise` yet: an error), `ReleaseObject` drops it; `CallFunction` and `GetProperties` stay unsupported. |
+| test262 runner (`Agents.cs`, `Test262Runner.cs`) | `Test262Runner(..., sharedMemory: true)` for `--engine il`: cross-origin isolated realms, and `$262.agent` (INTERPRETING.md): `start` runs the source in a realm of its own on a thread of its own and returns once it ran; `broadcast(buffer, id)` takes the buffer by its handle, serializes it in the main realm and hands it with the number to every agent that called `receiveBroadcast` (its callback invoked with the `StructuredData`), waiting until each took it; `report`/`getReport` through a concurrent queue; `sleep`, `monotonicNow`, `leaving`. An agent runs its jobs until it called `leaving` (a notify of another thread may still settle its waitAsync), an async test with agents waits for `$DONE` even while its queues are empty; both within the 10 s limit. Only the CanBlockIsFalse tests stay skipped (the main realm can block). `SharedArrayBuffer`, `Atomics` and `Atomics.waitAsync` are off the own engine's skip list. Jint's run is unchanged (its realms get no agents). |
+| test262 | `--engine il`, baseline-il.txt: **40249 of 41027** passed (main had 39691 of 40437): 558 newly passed and none lost (the per-test diff is the one of `baseline-il-passed.txt`), 2 CanBlockIsFalse tests skipped, 22.2 min on 2 cores. built-ins/Atomics 353 of 387 with the agent tests: of the 34 failures 9 use immutable ArrayBuffers (a proposal the engine does not have) and 25 are waitAsync tests that measure their timeout (`lapse >= TIMEOUT`, "Test timed out"): the runner's host runs timers in the order of their delay without waiting for it, which the other tests rely on. built-ins/SharedArrayBuffer 94 of 94; the other newly passed are typed array, DataView and ArrayBuffer tests that use a SharedArrayBuffer. The run also passed 26 tests of `built-ins/RegExp/property-escapes/generated`, which have nothing to do with shared memory: they take about the runner's 10 s limit and pass or fail with the machine's load (two of three failed when run again alone), so they are left out of the list of passed tests (and of the count), so that the gate does not report them on a slower night. Unit tests: `SharedMemoryTests` (the global only when isolated, growing with a length-tracking view, the atomic operations, wait in a document realm and outside, waitAsync, a notify that wakes a waiter of another realm on another thread after the buffer went over the structured clone, and the clone of a graph with a transferred buffer and its DataCloneErrors); `Test262RunnerTests` (an agent test with broadcast, wait, notify and getReport). |
+
+### 9.133 Script.IL: explicit resource management and decorators (#1470)
+
+| Where | Was | Now | Why |
+|---|---|---|---|
+| 9.99 Script.Parser (`Ast.cs`) | `VariableKind` Var, Let, Const; classes and their elements without decorators | `VariableKind.Using` and `VariableKind.AwaitUsing` (appended, the others keep their numbers); `Decorators` (init-only, empty by default) on `ClassDeclaration`, `ClassExpression`, `MethodDefinition` and `PropertyDefinition`, `PropertyDefinition.Accessor` for an auto-accessor (`accessor x = 1`); the record constructors are unchanged | the syntax of ECMAScript 2026's explicit resource management and of the decorators proposal, both in test262 |
+| 9.99 Script.Parser | `@`, `using` and `accessor` were no syntax | `using x = …` and `await using x = …` in blocks, function bodies, class static blocks, module top level and the heads of `for`, `for-of` and `for await` (not at the top level of a script or eval code, not directly in a case clause, not as a single statement, not in for-in; binding identifiers only, each with an initializer outside for-of; `using` followed by `in`, `instanceof`, a line break or, in a for head, `of` without `=` stays an identifier); decorators `@a.b.#c`, `@a(…)`, `@(expr)` before `class` (also with `export` and `export default` on either side) and before class elements other than the constructor and static blocks; `accessor` before a field name on the same line | the ticket; test262 parse-only (baseline-parser.txt) runs both features since |
+| 9.102 Script.IL | both features on the own engine's feature skip list | `using` / `await using`: a block, function body, module body, `for` statement with one in its head, or each iteration of a `for-of` / `for await` with one in its head is a disposal scope, compiled like a `try` with a lowered finally block (`Compiler.Disposal.cs`, `FinallyFrame`): the resources (`DisposeCapability`, `Disposal.cs`) are disposed in reverse order on every exit (normal, throw, return, break, continue, a generator's `return()`), a disposal error after another becomes a `SuppressedError`, an `await using` scope awaits each `[Symbol.asyncDispose]` result (and once for null/undefined values) on the async state machine; a limit or engine error skips the disposal. Built-ins (`Builtins/DisposableBuiltins.cs`): `Symbol.dispose`, `Symbol.asyncDispose` (well-known symbols), `SuppressedError`, `DisposableStack`, `AsyncDisposableStack`, `%Iterator.prototype%[@@dispose]`, `%AsyncIteratorPrototype%[@@asyncDispose]`. Decorators (`ClassDecorators.cs`, `ClassBuilder`): evaluated before each element's key (the class's before its definition), applied last first once all elements are defined (static methods and accessors, instance ones, static fields, instance fields, then the class), with a context object (`kind`, `name`, `static`, `private`, `access` get/set/has, `addInitializer`); a returned function replaces a method or accessor half, a returned initializer transforms a field's value, a class decorator may return a new constructor (the class binding is it); extra initializers run for static elements before the static fields, for instance elements before the fields, for a field after it is defined, for the class after its static elements. Auto-accessors: a getter and setter over a private storage field. | the ticket; the CEO's point 5 (the same tests as Jint) |
+| tests | — | test262 (own engine): `explicit-resource-management` and `decorators` off the own engine's skip list, 39691 → 40138 of 40884 (baseline-il.txt and its list of passed tests): every one of the 447 tests of the two features that run passes, 7 are skipped for other features (cross-realm and the like); 0 regressions in a full run (`--gate`). 26 generated RegExp property-escape tests that passed in that run too, close to the runner's 10 s per test, are not added to the list; parse-only: 46732 → 47186 of 47194, 0 regressions. `ResourceManagementAndDecoratorTests` (Script.IL.Tests), parser tests of both syntaxes | acceptance criteria |
+| — | — | not in #1470: decorator metadata (`context.metadata`, `Symbol.metadata`, feature `decorator-metadata`), which test262 does not test under `decorators` either | the ticket names classes, methods, accessors, fields and `accessor` |
+
+### 9.134 Incremental layout, part 1: layout flags per node, the box tree built again only for changed subtrees (#1478)
+
+| Where | Was | Now | Why |
+|---|---|---|---|
+| Dom | `NodeFlags.LayoutDirty` on the document only ("lay out everything", 2.6 and the M1 note above) | new flags `SelfLayoutDirty` (this node's boxes are built again) and `ChildLayoutDirty` (a flat-tree descendant has `SelfLayoutDirty`), propagated upwards along the style traversal's tree as the style flags; `Node.MarkSelfLayoutDirty(bool layout = true)` sets them and, unless `layout` is false, the document's `LayoutDirty`; `Node.ClearLayoutFlags()`; the `Node.LayoutData` slot the M1 note announced (only the layout reads and writes it). Inserting or removing a child marks the parent (and the inserted node), an attribute, text, form state (`FormControlState`), ARIA reflection (`ElementInternals`), custom element state, a shadow root and its slot assignment mark their node, the top layer marks the element. `Document.MarkLayoutDirty()` stays for changes outside the DOM (an image or a web font arrived), which lay out again without building boxes the DOM did not change | the ticket |
+| Css | — | the style engine marks an element whose computed style (or a pseudo-element's) changed with `MarkSelfLayoutDirty`; an unchanged recomputed style marks nothing. `Element.StyleData` marks the element (without `LayoutDirty`) whenever another style object is written, so Core's animated styles are in the next layout's boxes and a paint-only animation still needs no layout | the ticket: a style change that matters for layout marks the node |
+| Layout | `ILayoutEngine.Layout` built the whole box tree on every call | `Layout` keeps per document, in each element's `LayoutData`, the boxes the element generated, and on the next call gives an element without layout flags whose `ElementStyle` and parent style are unchanged its boxes again (moved into the new boxes of its ancestors with the internal `Box.DetachFromParent`); it clears the flags of the nodes it built. The engine itself stays without state: the state of each document lives on its nodes, so nested documents and print layouts need nothing more. Not kept, built new on every call with their ancestors as before (the non-local cases): a subtree that uses counters or quotes (counter-reset/increment/set, list items and their markers, `counter()`, `counters()`, quotes), url images (backgrounds, masks, img, svg, canvas, object), nested documents (iframe, object), media (video, audio), form controls (their state and the text measured with the fonts, which a web font changes), shadow hosts and slots (their flat tree changes without a mark below them), and every element while the document has a top layer (it moves elements out of their place and changes their style). Vertical writing modes need nothing: the layout puts every box's physical style back after it laid it out (#1294) | the ticket; the laying out itself stays whole (part 2) |
+| tests | — | Layout.Tests `IncrementalBoxTreeTests` (counts the boxes built new: a text change builds its paragraph, its text and the ancestors; list markers after an insertion, counters and quotes in generated content after an insertion, anonymous table rows and anonymous blocks around kept boxes, form controls, the top layer, a kept vertical box, the kept boxes of a hidden element letting go of the old tree, a rebuilt `display: contents` element and a slot whose kept children keep the parents of their boxes); Css `A_changed_style_marks_the_element_for_layout_and_an_unchanged_one_does_not`; the Dom flag tests with the new flags | the ticket |
+
+### 9.135 Mail mode per page: no scripts, remote content after the host's release, navigations to the host (#1457)
 
 | Where | Was | Now | Why |
 |---|---|---|---|

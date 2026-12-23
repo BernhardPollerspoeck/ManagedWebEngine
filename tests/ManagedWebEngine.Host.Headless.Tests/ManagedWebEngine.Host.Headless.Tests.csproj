@@ -5,6 +5,8 @@
     <ProjectReference Include="..\..\src\Process\ManagedWebEngine.Renderer\ManagedWebEngine.Renderer.csproj" />
     <ProjectReference Include="..\..\src\Process\ManagedWebEngine.Network\ManagedWebEngine.Network.csproj" />
     <ProjectReference Include="..\..\src\Process\ManagedWebEngine.GpuProcess\ManagedWebEngine.GpuProcess.csproj" />
+    <!-- The media program (#1486) of the media process tests (MediaProcessTests.cs). -->
+    <ProjectReference Include="..\..\src\Process\ManagedWebEngine.MediaProcess\ManagedWebEngine.MediaProcess.csproj" />
     <ProjectReference Include="..\..\src\Process\ManagedWebEngine.Sandbox.Linux.Launcher\ManagedWebEngine.Sandbox.Linux.Launcher.csproj" />
     <!-- The renderer's Windows sandbox (WindowsSandboxTests, Windows CI only). -->
     <ProjectReference Include="..\..\src\Process\ManagedWebEngine.Sandbox.Windows\ManagedWebEngine.Sandbox.Windows.csproj" />

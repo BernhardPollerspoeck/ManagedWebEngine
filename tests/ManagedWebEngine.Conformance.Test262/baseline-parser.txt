@@ -1,4 +1,4 @@
-46732 of 46740
+47186 of 47194
 
 # The failing tests of the parse-only run (#1390), grouped by cause:
 # Unicode 17 identifiers: the runtime's character data (.NET 11) predates Unicode 17.0, so its new ID_Start/ID_Continue characters are not identifier characters yet.
