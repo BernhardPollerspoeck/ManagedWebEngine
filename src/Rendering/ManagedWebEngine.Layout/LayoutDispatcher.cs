@@ -160,6 +160,7 @@ public sealed class LayoutDispatcher : ILayoutContext
         }
 
         var replaced = new List<(BoxFragment Old, BoxFragment New)>();
+        var verified = new HashSet<Box>(ReferenceEqualityComparer.Instance);
         foreach (var call in entry.Calls)
         {
             if (!changed.TryGetValue(call.Child, out var child))
@@ -187,11 +188,19 @@ public sealed class LayoutDispatcher : ILayoutContext
                     }
 
                     replaced.Add((call.Result!.Fragment, result.Fragment));
+                    verified.Add(child);
                     break;
                 case ChildCallKind.IntrinsicSizes when GetIntrinsicSizes(child) != call.Sizes:
                 case ChildCallKind.ContentIntrinsicSizes when GetContentIntrinsicSizes(child) != call.Sizes:
                     return null;
             }
+        }
+
+        // Every changed child must have answered a layout call as before. One the context never laid out (an inline box, laid
+        // out inside its parent's context; an empty one has no fragment either) cannot be compared: the box is laid out again.
+        if (verified.Count != changed.Count)
+        {
+            return null;
         }
 
         return Swap(entry.Result.Fragment, predecessor, box, changed, replaced) is { } fragment ? entry.Result with { Fragment = fragment } : null;

@@ -292,6 +292,42 @@ public sealed class IncrementalBoxTreeTests
     }
 
     [Fact]
+    public void An_element_built_around_a_kept_counting_subtree_counts_again_when_the_counters_before_it_change()
+    {
+        // A counter reset on the body; h2 A, then a section with h2 B and a paragraph, then h2 C (#1479). A change in the paragraph builds the section again
+        // around its kept h2 B; the section then depends on the counters too, so removing h2 A builds it again with B at 1.
+        var page = new LayoutHarness();
+        page.Body.StyleData = new ElementStyle(BlockStyle with { CounterReset = [new CounterChange("n", 0)] });
+        var counted = BlockStyle with { CounterIncrement = [new CounterChange("n", 1)] };
+        var before = ComputedStyle.Initial with { Content = [new CounterContent("n", null, ListStyleType.Decimal)] };
+        Element Heading(Node parent)
+        {
+            var heading = page.Add(parent, "h2", counted);
+            heading.StyleData = new ElementStyle(counted, before);
+            return heading;
+        }
+
+        var first = Heading(page.Body);
+        var section = page.Add(page.Body, "section", BlockStyle);
+        Heading(section);
+        var text = page.AddText(page.Add(section, "p", BlockStyle), "x");
+        Heading(page.Body);
+        Build(page);
+
+        text.Data = "changed";
+        Build(page);
+        page.Body.RemoveChild(first);
+        var (root, _) = Build(page);
+
+        var texts = GeneratedTexts(root);
+        Assert.Equal(["1", "2"], texts);
+        Assert.Equal(GeneratedTexts(FullBuild(page)), texts);
+
+        static List<string> GeneratedTexts(Box root) =>
+            [.. Walk(root).OfType<InlineBox>().Where(box => box.Node is null).SelectMany(box => box.Children.OfType<TextBox>()).Select(text => text.Text)];
+    }
+
+    [Fact]
     public void The_kept_boxes_of_a_hidden_element_let_go_of_the_old_tree()
     {
         var page = new LayoutHarness();

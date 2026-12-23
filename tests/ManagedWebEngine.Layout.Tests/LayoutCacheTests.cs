@@ -106,6 +106,26 @@ public sealed class LayoutCacheTests
     }
 
     [Fact]
+    public void Text_in_an_empty_span_shows_although_the_span_had_no_fragment()
+    {
+        // An empty span in a box of fixed size (#1479): the inline context lays it out inside its parent's context, and its
+        // empty line had no fragment, so nothing compares it; the boxes around it are laid out again.
+        var page = new LayoutHarness();
+        var root = page.Add(page.Body, "div", BlockStyle with { Width = Px(300), Height = Px(80), OverflowX = Overflow.Hidden, OverflowY = Overflow.Hidden });
+        var paragraph = page.Add(root, "p", BlockStyle);
+        var span = page.Add(paragraph, "span", InlineStyle);
+        var text = page.AddText(span, "");
+        var engine = new LayoutEngine(page.Services());
+        engine.Layout(page.Document, Environment());
+
+        text.Data = "now with text";
+        var tree = engine.Layout(page.Document, Environment());
+
+        Assert.Contains(tree.All(), placed => placed.Fragment is TextFragment && FragmentQueries.TextOf(placed).StartsWith("now", StringComparison.Ordinal));
+        Assert.Equal(Geometry(FullLayout(page)), Geometry(tree));
+    }
+
+    [Fact]
     public void Nothing_changed_lays_out_only_the_initial_containing_block()
     {
         var page = new LayoutHarness();

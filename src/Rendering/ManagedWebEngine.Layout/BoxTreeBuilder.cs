@@ -137,6 +137,8 @@ public sealed partial class BoxTreeBuilder
             }
 
             RestoreCounters(begin, cached.End!);
+            // The kept subtree uses counters: so does every ancestor built around it, which must check the state it begins in too.
+            _counterUses++;
         }
 
         foreach (var box in cached.Boxes)
