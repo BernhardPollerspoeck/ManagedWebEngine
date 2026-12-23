@@ -36,10 +36,15 @@ public sealed class PerformanceTests
           log('measure', span(performance.measure('m1', 'a', 'b')), span(performance.measure('m2', { start: 'a', end: 40 })),
             span(performance.measure('m3', { start: 12, duration: 3 })), span(performance.measure('m4', { duration: 5, end: 'b' })),
             span(performance.measure('m5', undefined, 'b')));
+          // An open end is the current time: between performance.now() before and after the call. Not duration > 0: a
+          // worker's clock starts with the worker, so its now() may still be below mark a's 10 and the duration negative.
+          const before = performance.now();
           const m6 = performance.measure('m6', 'a');
           const m7 = performance.measure('m7');
+          const after = performance.now();
+          const endsNow = (m, start) => before - start <= m.duration && m.duration <= after - start;
           const m8 = performance.measure('m8', { start: 'a', end: 'b', detail: [1, 2] });
-          log('open', m6.startTime, m6.duration > 0, m7.startTime, m7.duration > 0, JSON.stringify(m8.detail),
+          log('open', m6.startTime, endsNow(m6, 10), m7.startTime, endsNow(m7, 0), JSON.stringify(m8.detail),
             m8 instanceof PerformanceMeasure, m8.entryType);
           log('errors', err(() => performance.measure('x', 'nope')), err(() => performance.measure('x', 'a', 'nope')),
             err(() => performance.mark('x', { startTime: -1 })), err(() => new PerformanceMark('x', { startTime: -1 })),
