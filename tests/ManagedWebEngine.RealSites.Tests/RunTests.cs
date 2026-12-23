@@ -129,7 +129,7 @@ public sealed class RunTests : IDisposable
         await using var server = Pages();
         var sites = new[] { new Site("first", server.Url("/first.html")), new Site("second", server.Url("/second.html")) };
 
-        var results = await RealSiteRun.RunAsync(sites, _folder, Loading);
+        var results = await RealSiteRun.RunAsync(sites, _folder, Loading with { LayoutMetrics = true });
 
         var chromium = await ChromiumInstalledAsync();
         var summary = await File.ReadAllTextAsync(Path.Combine(_folder, "summary.md"), TestContext.Current.CancellationToken);
@@ -160,6 +160,13 @@ public sealed class RunTests : IDisposable
         Assert.Equal(1, first.Evidence.Documents);
         Assert.NotNull(first.Evidence.ScriptMs);
 
+        // The style and layout figures (#1477): the engine laid the page out at least once, and the summary has their section.
+        Assert.NotNull(first.Evidence.Layout);
+        Assert.True(first.Evidence.Layout.Layouts > 0);
+        Assert.True(first.Evidence.Layout.StyleRecalcs > 0);
+        Assert.Contains("### Style and layout\n", summary, StringComparison.Ordinal);
+        Assert.Contains("| first | ManagedWebEngine | ", summary, StringComparison.Ordinal);
+
         // The first page is taller than the viewport: its full page is too.
         Assert.True(new FileInfo(Path.Combine(_folder, "first", "engine-full.png")).Length
             > new FileInfo(Path.Combine(_folder, "first", "engine.png")).Length);
@@ -175,6 +182,7 @@ public sealed class RunTests : IDisposable
             Assert.Contains("](first/chromium.png)", summary, StringComparison.Ordinal);
             Assert.Equal("First", other.Evidence?.Title);
             Assert.NotNull(other.Evidence?.ScriptMs);
+            Assert.Null(other.Evidence?.Layout);
             Assert.All(results, result => Assert.NotNull(result.Similarity));
         }
         else
