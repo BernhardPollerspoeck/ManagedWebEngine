@@ -147,8 +147,9 @@ public sealed class BroadcastChannelTests
         var (origin, name, bytes) = await posted.Task.WaitAsync(TimeSpan.FromSeconds(20), token);
         Assert.Equal((server.Url("/").TrimEnd('/'), "news"), (origin, name));
 
-        // Bytes another renderer made up are dropped: a count beyond the bytes, a reference to nothing, cut bytes and a
-        // nesting deeper than the stack; so is a message of another origin.
+        // Bytes another renderer made up are dropped: a count beyond the bytes, a reference to nothing, cut bytes, a string's
+        // invalid and negative length prefix, a typed array of an unknown type, one beyond its buffer and a nesting deeper
+        // than the stack; so is a message of another origin.
         var deep = new List<byte>();
         for (var i = 0; i < 200_000; i++)
         {
@@ -156,7 +157,13 @@ public sealed class BroadcastChannelTests
         }
 
         deep.Add(0);
-        foreach (var madeUp in (byte[][])[[8, 255, 255, 255, 127], [7, 5, 0, 0, 0], bytes[..^1], [.. deep]])
+        byte[] TypedArray(string type, long offset, long length) =>
+        [
+            15, (byte)type.Length, .. System.Text.Encoding.ASCII.GetBytes(type), 14, 4, 0, 0, 0, 1, 2, 3, 4,
+            .. BitConverter.GetBytes(offset), .. BitConverter.GetBytes(length),
+        ];
+        foreach (var madeUp in (byte[][])[[8, 255, 255, 255, 127], [7, 5, 0, 0, 0], bytes[..^1], [5, 0x80, 0x80, 0x80, 0x80, 0x80],
+            [5, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F], TypedArray("Foo", 0, 1), TypedArray("Int32Array", 0, 2), TypedArray("Int16Array", 1, 1), [.. deep]])
         {
             relay.Deliver(origin, name, madeUp);
         }

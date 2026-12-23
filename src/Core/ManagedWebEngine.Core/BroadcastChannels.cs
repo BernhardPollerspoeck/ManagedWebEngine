@@ -95,9 +95,10 @@ internal sealed class BroadcastChannels
         {
             data = StructuredDataCodec.Decode(bytes);
         }
-        catch (Exception exception) when (exception is InvalidDataException or EndOfStreamException or InsufficientExecutionStackException)
+        catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            // Bytes another (untrusted) renderer made up: the message is dropped, this renderer goes on.
+            // Bytes another (untrusted) renderer made up, whatever the reader throws on them (also a string's bad length
+            // prefix, FormatException or IOException): the message is dropped, this renderer goes on.
             return;
         }
 

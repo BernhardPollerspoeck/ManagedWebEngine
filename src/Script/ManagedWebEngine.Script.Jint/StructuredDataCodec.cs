@@ -10,6 +10,13 @@ namespace ManagedWebEngine.Script.Jint;
 /// </summary>
 internal static class StructuredDataCodec
 {
+    // The typed arrays a realm clones (JintRealm.Clone's TypedArrayNames), by their element size in bytes.
+    private static readonly Dictionary<string, int> ElementSizes = new(StringComparer.Ordinal)
+    {
+        ["Int8Array"] = 1, ["Uint8Array"] = 1, ["Uint8ClampedArray"] = 1, ["Int16Array"] = 2, ["Uint16Array"] = 2, ["Int32Array"] = 4,
+        ["Uint32Array"] = 4, ["Float16Array"] = 2, ["Float32Array"] = 4, ["Float64Array"] = 8, ["BigInt64Array"] = 8, ["BigUint64Array"] = 8,
+    };
+
     private enum Tag : byte
     {
         Null, Undefined, False, True, Number, String, BigInt, Reference, Object, Array, Date, RegExp, Map, Set, ArrayBuffer, TypedArray, CryptoKey,
@@ -215,11 +222,13 @@ internal static class StructuredDataCodec
                 var index = seen.Count;
                 seen.Add(null!);
                 var type = reader.ReadString();
+                var size = ElementSizes.GetValueOrDefault(type);
                 var buffer = Read(reader, seen) as ClonedArrayBuffer ?? throw new InvalidDataException("A typed array without its buffer.");
                 var (offset, elements) = (reader.ReadInt64(), reader.ReadInt64());
-                if (offset < 0 || offset > buffer.Data.Length || elements < 0 || elements > buffer.Data.Length)
+                if (size == 0 || offset < 0 || offset % size != 0 || offset > buffer.Data.Length || elements < 0
+                    || elements > (buffer.Data.Length - offset) / size)
                 {
-                    throw new InvalidDataException("A typed array outside its buffer.");
+                    throw new InvalidDataException($"A typed array {type} outside its buffer or of an unknown type.");
                 }
 
                 var view = new ClonedTypedArray(type, buffer, offset, elements);
