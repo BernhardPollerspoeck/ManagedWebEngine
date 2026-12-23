@@ -227,6 +227,7 @@ intl402/DateTimeFormat/test-option-localeMatcher.js
 intl402/DateTimeFormat/this-value-ignored.js
 intl402/DateTimeFormat/timezone-invalid.js
 intl402/DateTimeFormat/timezone-legacy-non-iana.js
+intl402/DateTimeFormat/timezone-not-canonicalized.js
 intl402/DateTimeFormat/timezone-utc.js
 intl402/DisplayNames/ctor-custom-get-prototype-poison-throws.js
 intl402/DisplayNames/ctor-custom-prototype.js
@@ -857,6 +858,7 @@ intl402/String/prototype/localeCompare/throws-same-exceptions-as-Collator.js
 intl402/Temporal/Duration/compare/calendar-intl-objects.js
 intl402/Temporal/Duration/compare/relativeto-hour.js
 intl402/Temporal/Duration/compare/relativeto-string-dst-gap-out-of-range.js
+intl402/Temporal/Duration/compare/relativeto-sub-minute-offset.js
 intl402/Temporal/Duration/compare/twenty-five-hour-day.js
 intl402/Temporal/Duration/prototype/round/adjust-rounded-duration-days.js
 intl402/Temporal/Duration/prototype/round/calendar-intl-objects.js
@@ -864,6 +866,7 @@ intl402/Temporal/Duration/prototype/round/dst-balancing-result.js
 intl402/Temporal/Duration/prototype/round/dst-rounding-result.js
 intl402/Temporal/Duration/prototype/round/relativeto-string-datetime.js
 intl402/Temporal/Duration/prototype/round/relativeto-string-dst-gap-out-of-range.js
+intl402/Temporal/Duration/prototype/round/relativeto-sub-minute-offset.js
 intl402/Temporal/Duration/prototype/round/rounding-increment-relativeto.js
 intl402/Temporal/Duration/prototype/round/rounding-with-largestunit.js
 intl402/Temporal/Duration/prototype/total/calendar-intl-objects.js
@@ -872,7 +875,9 @@ intl402/Temporal/Duration/prototype/total/dst-day-length.js
 intl402/Temporal/Duration/prototype/total/dst-rounding-result.js
 intl402/Temporal/Duration/prototype/total/relativeto-string-datetime.js
 intl402/Temporal/Duration/prototype/total/relativeto-string-dst-gap-out-of-range.js
+intl402/Temporal/Duration/prototype/total/relativeto-sub-minute-offset.js
 intl402/Temporal/Instant/prototype/toLocaleString/datestyle-and-timestyle.js
+intl402/Temporal/Instant/prototype/toString/timezone-offset.js
 intl402/Temporal/Instant/prototype/toString/timezone-string-datetime.js
 intl402/Temporal/Instant/prototype/toZonedDateTimeISO/timezone-string-datetime.js
 intl402/Temporal/Now/plainDateTimeISO/timezone-string-datetime.js
@@ -953,11 +958,13 @@ intl402/Temporal/PlainYearMonth/prototype/toLocaleString/default-does-not-includ
 intl402/Temporal/ZonedDateTime/compare/argument-propertybag-timezone-string-datetime.js
 intl402/Temporal/ZonedDateTime/compare/argument-string-dst-gap-out-of-range.js
 intl402/Temporal/ZonedDateTime/compare/future-calendar.js
+intl402/Temporal/ZonedDateTime/compare/sub-minute-offset.js
 intl402/Temporal/ZonedDateTime/etc-timezone.js
 intl402/Temporal/ZonedDateTime/from/argument-propertybag-dst-defaults.js
 intl402/Temporal/ZonedDateTime/from/argument-propertybag-dst-option-disambiguation.js
 intl402/Temporal/ZonedDateTime/from/argument-propertybag-dst-option-offset.js
 intl402/Temporal/ZonedDateTime/from/argument-propertybag-dst-options-offset-disambiguation-combinations.js
+intl402/Temporal/ZonedDateTime/from/argument-propertybag-subminute-offset.js
 intl402/Temporal/ZonedDateTime/from/argument-propertybag-timezone-string-datetime.js
 intl402/Temporal/ZonedDateTime/from/argument-string-dst-defaults.js
 intl402/Temporal/ZonedDateTime/from/argument-string-dst-gap-out-of-range.js
@@ -979,6 +986,7 @@ intl402/Temporal/ZonedDateTime/from/islamic-rgsa.js
 intl402/Temporal/ZonedDateTime/from/islamic.js
 intl402/Temporal/ZonedDateTime/from/options-undefined.js
 intl402/Temporal/ZonedDateTime/from/timezone-case-insensitive.js
+intl402/Temporal/ZonedDateTime/from/zoneddatetime-sub-minute-offset.js
 intl402/Temporal/ZonedDateTime/future-calendar.js
 intl402/Temporal/ZonedDateTime/iana-legacy-names.js
 intl402/Temporal/ZonedDateTime/legacy-non-iana.js
@@ -988,6 +996,7 @@ intl402/Temporal/ZonedDateTime/links-etcetera.js
 intl402/Temporal/ZonedDateTime/links.js
 intl402/Temporal/ZonedDateTime/non-canonical-utc.js
 intl402/Temporal/ZonedDateTime/prototype/add/dst.js
+intl402/Temporal/ZonedDateTime/prototype/add/offset-before-1883.js
 intl402/Temporal/ZonedDateTime/prototype/equals/argument-object.js
 intl402/Temporal/ZonedDateTime/prototype/equals/argument-propertybag-timezone-string-datetime.js
 intl402/Temporal/ZonedDateTime/prototype/equals/argument-string-dst-gap-out-of-range.js
@@ -998,6 +1007,7 @@ intl402/Temporal/ZonedDateTime/prototype/equals/canonicalize-timezone.js
 intl402/Temporal/ZonedDateTime/prototype/equals/canonicalize-utc-timezone.js
 intl402/Temporal/ZonedDateTime/prototype/equals/future-calendar.js
 intl402/Temporal/ZonedDateTime/prototype/equals/offset-and-iana.js
+intl402/Temporal/ZonedDateTime/prototype/equals/sub-minute-offset.js
 intl402/Temporal/ZonedDateTime/prototype/equals/timezone-case-insensitive.js
 intl402/Temporal/ZonedDateTime/prototype/getTimeZoneTransition/nanoseconds-subtracted-or-added-at-dst-transition.js
 intl402/Temporal/ZonedDateTime/prototype/getTimeZoneTransition/no-future-transitions.js
@@ -1005,6 +1015,7 @@ intl402/Temporal/ZonedDateTime/prototype/getTimeZoneTransition/no-transitions-na
 intl402/Temporal/ZonedDateTime/prototype/getTimeZoneTransition/result-type.js
 intl402/Temporal/ZonedDateTime/prototype/getTimeZoneTransition/rule-change-without-offset-transition.js
 intl402/Temporal/ZonedDateTime/prototype/getTimeZoneTransition/specific-tzdb-values.js
+intl402/Temporal/ZonedDateTime/prototype/getTimeZoneTransition/subtract-second-and-nanosecond-from-last-transition.js
 intl402/Temporal/ZonedDateTime/prototype/getTimeZoneTransition/transition-at-instant-boundaries.js
 intl402/Temporal/ZonedDateTime/prototype/getTimeZoneTransition/transitions-close-together.js
 intl402/Temporal/ZonedDateTime/prototype/hoursInDay/dst-basic.js
@@ -1026,13 +1037,16 @@ intl402/Temporal/ZonedDateTime/prototype/since/dst-month-day-boundary.js
 intl402/Temporal/ZonedDateTime/prototype/since/dst-rounding-result.js
 intl402/Temporal/ZonedDateTime/prototype/since/dst.js
 intl402/Temporal/ZonedDateTime/prototype/since/same-date-reverse-wallclock.js
+intl402/Temporal/ZonedDateTime/prototype/since/sub-minute-offset.js
 intl402/Temporal/ZonedDateTime/prototype/startOfDay/dst-basic.js
 intl402/Temporal/ZonedDateTime/prototype/startOfDay/dst-skipped-cross-midnight.js
 intl402/Temporal/ZonedDateTime/prototype/startOfDay/same-date-starts-twice.js
 intl402/Temporal/ZonedDateTime/prototype/startOfDay/transitions-close-together.js
 intl402/Temporal/ZonedDateTime/prototype/subtract/dst.js
+intl402/Temporal/ZonedDateTime/prototype/subtract/offset-before-1883.js
 intl402/Temporal/ZonedDateTime/prototype/toLocaleString/datestyle-and-timestyle.js
 intl402/Temporal/ZonedDateTime/prototype/toLocaleString/era.js
+intl402/Temporal/ZonedDateTime/prototype/toPlainDateTime/basic.js
 intl402/Temporal/ZonedDateTime/prototype/toPlainDateTime/dst.js
 intl402/Temporal/ZonedDateTime/prototype/toString/dst-roundingmode-halfexpand.js
 intl402/Temporal/ZonedDateTime/prototype/toString/timezone.js
@@ -1044,10 +1058,12 @@ intl402/Temporal/ZonedDateTime/prototype/until/dst-balancing-result.js
 intl402/Temporal/ZonedDateTime/prototype/until/dst-month-day-boundary.js
 intl402/Temporal/ZonedDateTime/prototype/until/dst-rounding-result.js
 intl402/Temporal/ZonedDateTime/prototype/until/same-date-reverse-wallclock.js
+intl402/Temporal/ZonedDateTime/prototype/until/sub-minute-offset.js
 intl402/Temporal/ZonedDateTime/prototype/with/disambiguation-undefined.js
 intl402/Temporal/ZonedDateTime/prototype/with/dst-defaults.js
 intl402/Temporal/ZonedDateTime/prototype/with/dst-option-offset-disambiguation-combinations.js
 intl402/Temporal/ZonedDateTime/prototype/with/dst-option-offset.js
+intl402/Temporal/ZonedDateTime/prototype/with/offset-property-sub-minute.js
 intl402/Temporal/ZonedDateTime/prototype/withCalendar/calendar-intl-objects.js
 intl402/Temporal/ZonedDateTime/prototype/withCalendar/future-calendar.js
 intl402/Temporal/ZonedDateTime/prototype/withPlainTime/dst-skipped-cross-midnight.js

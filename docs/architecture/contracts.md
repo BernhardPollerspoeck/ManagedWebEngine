@@ -3419,27 +3419,33 @@ rejects units below months. test262 (until #1472): `Temporal` stayed on the own 
 `Now/zonedDateTimeISO/`. Of those tests 3478 of 3705 pass (93.9 %); the failures use
 `Temporal.ZonedDateTime`, `toZonedDateTime`, `toZonedDateTimeISO` or a zoned `relativeTo`, which part 2 brings.
 
-Temporal, part 2 (#1472, `Builtins/Temporal/TemporalZonedDateTimeBuiltins.cs`, `TemporalTimeZones.cs`, `TemporalTests`):
-`Temporal.ZonedDateTime` (`JsZonedDateTime`: epoch nanoseconds as `BigInteger`, the time zone and calendar ids) with all
-its getters and methods, `Temporal.Now.zonedDateTimeISO`, `Instant.prototype.toZonedDateTimeISO`,
-`PlainDate`/`PlainDateTime.prototype.toZonedDateTime`, the other types' `from` of a ZonedDateTime and a ZonedDateTime
-`relativeTo` of `Duration.compare`, `round` and `total` (RoundRelativeDuration takes the zone's epoch function, so days
-are wall-clock days: NudgeToZonedTime and a day as an irregular unit). Time zones: UTC and offsets are computed; named
-zones are the system's IANA data through `TimeZoneInfo` (tzdata on Linux, ICU's mapping to the Windows zones on
-Windows; the Windows job runs the named-zone test of `TemporalTests` too). GetPossibleEpochNanoseconds asks the offsets
-a day before and after a wall-clock time, so a gap gives none and an overlap two; disambiguation (`compatible`,
-`earlier`, `later`, `reject`) and the `offset` option (`prefer`, `use`, `ignore`, `reject`, minute matching for
-strings) follow InterpretISODateTimeOffset. Transitions (`getTimeZoneTransition`, the start of a day in a gap) sample the
-zone day by day from 1700 to the end of its rules and find the change to the second; `TimeZoneInfo` covers the years 1 to
-9999, outside them a zone keeps its edge offset. `timeZoneId` keeps the name as given (case as the system spells it, no
-canonicalisation); `equals` treats UTC's aliases and names with the same rules as one zone. The ISO 8601 calendar only:
-test262's `built-ins/Temporal` needs no other; intl402's calendars and Temporal's intl402 formatting are not in the own
-engine. Where a distribution leaves out the files of the legacy links (Debian's tzdata without tzdata-legacy), the names
-and links of the system's `tzdata.zi` resolve them (`Asia/Calcutta` is `Asia/Kolkata`'s rules under its own name), as
-ICU does on Windows; `equals` compares the zones the links name. test262: `Temporal` and `canonical-tz` are off the own
-engine's skip list (`RunsAnyway` is gone); `built-ins/Temporal` passes 4626 of 4626, the own engine's run 46039 of 46784,
-intl402 1078 of 3207 (its Temporal tests fail on the non-ISO calendars and the formatting, which are not in this ticket;
-four canonical-tz tests of `Intl.DateTimeFormat` fail on Intl's own time zone handling).
+Temporal, part 2 (#1472, `Builtins/Temporal/TemporalZonedDateTimeBuiltins.cs`, `TemporalTimeZones.cs`,
+`IanaTimeZones.cs`, `TemporalTests`): `Temporal.ZonedDateTime` (`JsZonedDateTime`: epoch nanoseconds as `BigInteger`,
+the time zone and calendar ids) with all its getters and methods, `Temporal.Now.zonedDateTimeISO`,
+`Instant.prototype.toZonedDateTimeISO`, `PlainDate`/`PlainDateTime.prototype.toZonedDateTime`, the other types' `from`
+of a ZonedDateTime and a ZonedDateTime `relativeTo` of `Duration.compare`, `round` and `total` (RoundRelativeDuration
+takes the zone's epoch function, so days are wall-clock days: NudgeToZonedTime and a day as an irregular unit).
+GetPossibleEpochNanoseconds asks the offsets a day before and after a wall-clock time, so a gap gives none and an
+overlap two; disambiguation (`compatible`, `earlier`, `later`, `reject`) and the `offset` option (`prefer`, `use`,
+`ignore`, `reject`) follow InterpretISODateTimeOffset, a string's offset matching to the minute only when it has no
+seconds part. Time zones: UTC and offsets are computed. Named zones on Linux: the zone's TZif file (RFC 8536, read by
+`IanaTimeZones`) gives the offsets, exact to the second (local mean time, Africa/Monrovia's -00:44:30 until 1972, which
+`TimeZoneInfo` cuts to whole minutes), and the transitions up to its last offset change; after it `TimeZoneInfo` (the
+TZ string's rules) is sampled day by day, at most 400 days from the last explicit change, and the change found to the
+second. The names and links of `tzdata.zi` resolve names whose files a distribution leaves out (Debian's tzdata without
+tzdata-legacy: `Asia/Calcutta` keeps its name with `Asia/Kolkata`'s rules), for Temporal and for `Intl`'s
+`DateTimeFormatter.FindZone` alike. On Windows (no TZif files, no `tzdata.zi`) `TimeZoneInfo` with ICU's mapping is all
+there is: whole minutes and Windows' history, so the years before about 1970 differ from Linux; the named-zone test of
+`TemporalTests` (2024 rules of Vienna and New York) runs in the Windows job too, the sub-minute test only where TZif
+files exist. `TimeZoneInfo` covers the years 1 to 9999, after them a zone keeps its edge offset. `timeZoneId` keeps the
+name as given (in the data's spelling, no canonicalisation); `equals` treats UTC's aliases as one zone and, with
+`tzdata.zi`, a link as its zone; without it (Windows) only the name decides, since `TimeZoneInfo` maps different IANA
+zones to one Windows zone. Intl keeps its own canonicalising lookup otherwise (`Intl.DateTimeFormat` still turns UTC's
+aliases into `UTC`, which three canonical-tz tests of intl402 reject). The ISO 8601 calendar only: test262's
+`built-ins/Temporal` needs no other; intl402's calendars and Temporal's intl402 formatting are not in the own engine.
+test262: `Temporal` and `canonical-tz` are off the own engine's skip list (`RunsAnyway` is gone); `built-ins/Temporal`
+passes 4626 of 4626, the own engine's run 46039 of 46784, intl402 1094 of 3207 (its Temporal tests fail on the
+non-ISO calendars and the formatting, which are not in this ticket).
 
 Round 2, #1408: **optional chaining** (`a?.b`, `a?.[k]`, `f?.()`; `Compiler.Chains.cs`): a `ChainExpression` compiles its
 links innermost first, each passing its value on to the rest of the chain, so a `?.` whose left side is null or undefined

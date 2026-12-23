@@ -160,4 +160,59 @@ public sealed class TemporalTests
             console.log(Z.from('2024-03-30T00:30[Europe/Vienna]').round({ smallestUnit: 'hour' }).toString(), spring.startOfDay().toString());
             """));
     }
+
+    /// <summary>
+    /// TimeZoneInfo cuts offsets to whole minutes, so the zones' TZif files give the offsets with seconds (#1472); a file
+    /// built here: local mean time -00:44:30, a type change without an offset change, then three offset changes.
+    /// </summary>
+    [Fact]
+    public void TzifFilesGiveOffsetsWithSecondsAndOnlyTheTransitionsThatChangeTheOffset()
+    {
+        static byte[] Int32(long v) => [(byte)(v >> 24), (byte)(v >> 16), (byte)(v >> 8), (byte)v];
+        static byte[] Int64(long v) => [.. Int32(v >> 32), .. Int32(v)];
+        static byte[] Header(int times, int types, int chars) =>
+            [.. "TZif2"u8.ToArray(), .. new byte[15], .. Int32(0), .. Int32(0), .. Int32(0), .. Int32(times), .. Int32(types), .. Int32(chars)];
+        static byte[] Type(long offset, byte dst) => [.. Int32(offset), dst, 0];
+        long[] times = [-1_577_923_200, 63_072_000, 315_532_800, 631_152_000];
+        byte[] file =
+        [
+            .. Header(0, 1, 4), .. Type(0, 0), .. "LMT\0"u8.ToArray(),
+            .. Header(times.Length, 3, 4), .. times.SelectMany(Int64), 1, 2, 0, 2,
+            .. Type(-2670, 0), .. Type(-2670, 1), .. Type(0, 0), .. "LMT\0"u8.ToArray(),
+        ];
+
+        var transitions = IanaTimeZones.Parse(file)!;
+
+        Assert.Equal([63_072_000L, 315_532_800L, 631_152_000L], transitions.Times);
+        Assert.Equal([0L, -2670L, 0L], transitions.Offsets);
+        Assert.Equal(-2670L, transitions.OffsetAt(0));
+        Assert.Equal(0L, transitions.OffsetAt(100_000_000));
+        Assert.Equal(-2670L, transitions.OffsetAt(400_000_000));
+        Assert.Null(transitions.OffsetAt(700_000_000));
+        Assert.Null(IanaTimeZones.Parse("TZif1"u8.ToArray()));
+    }
+
+    /// <summary>
+    /// The sub-minute offsets of the system's data in the engine: Monrovia's -00:44:30 until 1972. Windows has no TZif files
+    /// and no such history (its data has whole minutes since 1970 at most), so there the test has nothing to check.
+    /// </summary>
+    [Fact]
+    public void NamedZonesKeepTheSecondsOfTheirOffsets()
+    {
+        if (IanaTimeZones.TransitionsOf("Africa/Monrovia") is null)
+        {
+            Assert.Skip("no TZif files on this system (Windows)");
+        }
+
+        Assert.Equal("""
+            -00:44:30 1960-01-01T00:00:00-00:45[Africa/Monrovia] true
+            1972-01-07T00:44:30+00:00[Africa/Monrovia] 1972-01-07T00:44:30+00:00[Africa/Monrovia]
+            """, Run("""
+            var Z = Temporal.ZonedDateTime;
+            var old = Z.from('1960-01-01T00:00[Africa/Monrovia]');
+            console.log(old.offset, old.toString(), old.epochNanoseconds === Temporal.Instant.from('1960-01-01T00:44:30Z').epochNanoseconds);
+            var change = old.getTimeZoneTransition('next');
+            console.log(change.toString(), change.startOfDay().toString());
+            """));
+    }
 }

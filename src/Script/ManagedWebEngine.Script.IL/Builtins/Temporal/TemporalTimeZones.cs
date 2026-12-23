@@ -7,65 +7,42 @@ namespace ManagedWebEngine.Script.IL;
 /// <summary>
 /// The time zone operations of Temporal (#1472): offsets, the possible instants of a wall-clock time and their
 /// disambiguation, the start of a day and the offset transitions. Offset zones and UTC are computed; named zones come from
-/// the system's IANA data through TimeZoneInfo (tzdata on Linux, ICU's mapping to the Windows zones on Windows), so the
-/// same rules give the same answers on both. TimeZoneInfo covers the years 1 to 9999; before and after them a zone keeps
-/// the offset it has at the edge.
+/// the system's IANA data: on Linux the zone's TZif file up to its last offset change (exact to the second) and
+/// TimeZoneInfo after it (the TZ string's rules), on Windows TimeZoneInfo (ICU's mapping to the Windows zones), which has
+/// whole minutes and Windows' history only. TimeZoneInfo covers the years 1 to 9999; after them a zone keeps the offset
+/// it has at the edge.
 /// </summary>
 internal sealed partial class Realm
 {
+    private const long SecondsPerDay = 86_400;
+
     private static readonly long FirstSecond = (long)(new DateTime(1, 1, 1, 0, 0, 0, DateTimeKind.Utc) - DateTime.UnixEpoch).TotalSeconds;
     private static readonly long LastSecond = (long)(new DateTime(9999, 12, 31, 0, 0, 0, DateTimeKind.Utc) - DateTime.UnixEpoch).TotalSeconds;
 
-    /// <summary>The earliest second searched for transitions: before the first local mean time changes of the IANA data.</summary>
+    /// <summary>The earliest second searched for transitions without a TZif file (Windows).</summary>
     private static readonly long EarliestTransitionSecond = (long)(new DateTime(1700, 1, 1, 0, 0, 0, DateTimeKind.Utc) - DateTime.UnixEpoch).TotalSeconds;
+
+    /// <summary>The span within which a zone with rules changes its offset at least once (yearly daylight saving time).</summary>
+    private const long RuleSpan = 400 * SecondsPerDay;
+
+    private static readonly HashSet<string> UtcAliases = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "UTC", "Etc/UTC", "Etc/GMT", "GMT", "Etc/UCT", "UCT", "Etc/Zulu", "Zulu", "Etc/Universal", "Universal", "Etc/Greenwich",
+        "Greenwich", "GMT0", "Etc/GMT0", "Etc/GMT+0", "Etc/GMT-0", "GMT+0", "GMT-0",
+    };
 
     private static bool IsOffsetZone(string timeZone) => timeZone[0] is '+' or '-';
 
     private static bool IsUtcZone(string timeZone) => timeZone is "UTC" or "Etc/UTC" or "Etc/GMT";
 
     private static TimeZoneInfo SystemZone(string timeZone) =>
-        TimeZoneInfo.TryFindSystemTimeZoneById(timeZone, out var zone)
-            ? zone
-            : TimeZoneInfo.FindSystemTimeZoneById(ZoneNames.Value.TryGetValue(timeZone, out var name) ? name.Target : timeZone);
+        IanaTimeZones.Find(timeZone) ?? throw RangeError($"Invalid time zone: {timeZone}");
 
-    /// <summary>
-    /// The zone and link names of the system's tzdata.zi (Linux), by name in any case: the name as the IANA data spells it
-    /// and the zone it names. Distributions that leave out the files of the legacy links (Debian's tzdata without
-    /// tzdata-legacy) still list them there; on Windows ICU knows the links itself and the table stays empty.
-    /// </summary>
-    private static readonly Lazy<Dictionary<string, (string Name, string Target)>> ZoneNames = new(() =>
-    {
-        var names = new Dictionary<string, (string Name, string Target)>(StringComparer.OrdinalIgnoreCase);
-        var file = Path.Combine(Environment.GetEnvironmentVariable("TZDIR") ?? "/usr/share/zoneinfo", "tzdata.zi");
-        if (!File.Exists(file))
-        {
-            return names;
-        }
-
-        foreach (var line in File.ReadLines(file))
-        {
-            var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length >= 2 && parts[0] == "Z")
-            {
-                names[parts[1]] = (parts[1], parts[1]);
-            }
-            else if (parts.Length >= 3 && parts[0] == "L")
-            {
-                names[parts[2]] = (parts[2], parts[1]);
-            }
-        }
-
-        return names;
-    });
-
-    /// <summary>The zone a name links to in the IANA data (itself for a zone), UTC for UTC's aliases.</summary>
+    /// <summary>The zone a name is or links to in the IANA data (tzdata.zi; the name itself without it), UTC for UTC's aliases.</summary>
     private static string PrimaryZone(string timeZone)
     {
-        var target = ZoneNames.Value.TryGetValue(timeZone, out var name) ? name.Target : timeZone;
-        return target.Equals("Etc/UTC", StringComparison.OrdinalIgnoreCase) || target.Equals("Etc/GMT", StringComparison.OrdinalIgnoreCase)
-            || target.Equals("UTC", StringComparison.OrdinalIgnoreCase)
-            ? "UTC"
-            : target;
+        var target = IanaTimeZones.Names.Value.TryGetValue(timeZone, out var name) ? name.Target : timeZone;
+        return UtcAliases.Contains(target) || UtcAliases.Contains(timeZone) ? "UTC" : target;
     }
 
     private static long OffsetSecondsAt(TimeZoneInfo zone, long second)
@@ -73,6 +50,10 @@ internal sealed partial class Realm
         var clamped = Math.Clamp(second, FirstSecond, LastSecond);
         return zone.GetUtcOffset(DateTime.UnixEpoch.AddSeconds(clamped)).Ticks / TimeSpan.TicksPerSecond;
     }
+
+    /// <summary>A named zone's offset in seconds: from its TZif file up to the last change, else from TimeZoneInfo.</summary>
+    private static long OffsetSecondsAt(string timeZone, long second) =>
+        IanaTimeZones.TransitionsOf(timeZone)?.OffsetAt(second) ?? OffsetSecondsAt(SystemZone(timeZone), second);
 
     private static long FloorSeconds(BigInteger ns)
     {
@@ -99,7 +80,7 @@ internal sealed partial class Realm
             return 0;
         }
 
-        return OffsetSecondsAt(SystemZone(timeZone), FloorSeconds(epochNs)) * 1_000_000_000L;
+        return OffsetSecondsAt(timeZone, FloorSeconds(epochNs)) * 1_000_000_000L;
     }
 
     /// <summary>GetISODateTimeFor: the wall-clock date and time of an instant in a zone.</summary>
@@ -175,10 +156,7 @@ internal sealed partial class Realm
 
         var gap = OffsetNanosecondsFor(timeZone, dayAfter) - OffsetNanosecondsFor(timeZone, dayBefore);
         var shifted = FromEpochNanoseconds(epochNs + (disambiguation == "earlier" ? -gap : gap));
-        if (!DateTimeWithinLimits(shifted.Date, shifted.Time))
-        {
-            throw RangeError("date-time outside the supported range");
-        }
+        CheckDateTimeWithinLimits(shifted.Date, shifted.Time);
 
         var candidates = PossibleEpochNanoseconds(timeZone, shifted.Date, shifted.Time);
         if (candidates.Count == 0)
@@ -208,8 +186,9 @@ internal sealed partial class Realm
 
     /// <summary>
     /// GetNamedTimeZoneNextTransition and GetNamedTimeZonePreviousTransition: the first instant after (or the last before)
-    /// <paramref name="ns"/> at which the zone's offset changes, null when there is none. The zone is sampled day by day
-    /// and the change found to the second (IANA transitions are whole seconds), from 1700 to the end of its rules.
+    /// <paramref name="ns"/> at which the zone's offset changes, null when there is none. Up to the TZif file's last offset
+    /// change the file's list answers; after it (and on Windows) TimeZoneInfo is sampled day by day and the change found to
+    /// the second, within one rule span past the last explicit change when the rules go on, so a call stays short.
     /// </summary>
     private static BigInteger? TimeZoneTransition(string timeZone, BigInteger ns, bool next)
     {
@@ -219,87 +198,108 @@ internal sealed partial class Realm
         }
 
         var zone = SystemZone(timeZone);
-        var rules = zone.GetAdjustmentRules();
-        if (rules.Length == 0)
+        var second = next ? FloorSeconds(ns) : FloorSeconds(ns - 1);
+        long? result;
+        if (IanaTimeZones.TransitionsOf(timeZone) is { } file)
         {
-            return null;
-        }
-
-        var lastRuleEnd = rules[^1].DateEnd;
-        var upper = lastRuleEnd.Year >= 9999
-            ? LastSecond
-            : Math.Min(LastSecond, (long)(lastRuleEnd - DateTime.UnixEpoch).TotalSeconds + 2 * 86_400);
-        const long step = 86_400;
-        BigInteger? result = null;
-        if (next)
-        {
-            var a = Math.Max(FloorSeconds(ns), EarliestTransitionSecond);
-            var offsetA = OffsetSecondsAt(zone, a);
-            while (a < upper)
+            var times = file.Times;
+            var last = times.Length > 0 ? times[^1] : EarliestTransitionSecond;
+            if (next)
             {
-                var b = Math.Min(a + step, upper);
-                if (OffsetSecondsAt(zone, b) != offsetA)
+                var index = Array.BinarySearch(times, second);
+                index = index >= 0 ? index + 1 : ~index;
+                var from = Math.Max(second, last);
+                result = index < times.Length ? times[index]
+                    : from < LastSecond ? Scan(zone, from, Math.Min(from + RuleSpan, LastSecond))
+                    : null;
+            }
+            else
+            {
+                var from = Math.Min(second, LastSecond);
+                result = from > last ? Scan(zone, from, Math.Max(last, from - RuleSpan)) : null;
+                if (result is null)
                 {
-                    // The first second in (a, b] with another offset than a.
-                    var lo = a;
-                    var hi = b;
-                    while (hi - lo > 1)
-                    {
-                        var mid = lo + (hi - lo) / 2;
-                        if (OffsetSecondsAt(zone, mid) != offsetA)
-                        {
-                            hi = mid;
-                        }
-                        else
-                        {
-                            lo = mid;
-                        }
-                    }
-
-                    result = new BigInteger(hi) * 1_000_000_000;
-                    break;
+                    var index = Array.BinarySearch(times, second);
+                    index = index >= 0 ? index : ~index - 1;
+                    result = index >= 0 ? times[index] : null;
                 }
-
-                a = b;
             }
         }
         else
         {
-            var b = Math.Min(FloorSeconds(ns - 1), upper);
-            var offsetB = OffsetSecondsAt(zone, b);
-            while (b > EarliestTransitionSecond)
+            var rules = zone.GetAdjustmentRules();
+            if (rules.Length == 0)
             {
-                var a = Math.Max(b - step, EarliestTransitionSecond);
-                if (OffsetSecondsAt(zone, a) != offsetB)
-                {
-                    // The first second in (a, b] with b's offset.
-                    var lo = a;
-                    var hi = b;
-                    while (hi - lo > 1)
-                    {
-                        var mid = lo + (hi - lo) / 2;
-                        if (OffsetSecondsAt(zone, mid) == offsetB)
-                        {
-                            hi = mid;
-                        }
-                        else
-                        {
-                            lo = mid;
-                        }
-                    }
+                return null;
+            }
 
-                    result = new BigInteger(hi) * 1_000_000_000;
-                    break;
-                }
-
-                b = a;
+            static long Seconds(DateTime date) => (long)(DateTime.SpecifyKind(date, DateTimeKind.Utc) - DateTime.UnixEpoch).TotalSeconds;
+            var first = Math.Max(Seconds(rules[0].DateStart) - 2 * SecondsPerDay, EarliestTransitionSecond);
+            var lastRule = rules[^1];
+            var lastStart = Seconds(lastRule.DateStart);
+            var rulesGoOn = lastRule.DaylightDelta != TimeSpan.Zero && lastRule.DateEnd.Year >= 9999;
+            if (next)
+            {
+                var from = Math.Max(second, first);
+                var to = rulesGoOn ? Math.Max(from, lastStart) + RuleSpan : lastStart + 2 * SecondsPerDay;
+                result = from < to ? Scan(zone, from, Math.Min(to, LastSecond)) : null;
+            }
+            else
+            {
+                var from = rulesGoOn ? Math.Min(second, LastSecond) : Math.Min(second, lastStart + 2 * SecondsPerDay);
+                result = from > first ? Scan(zone, from, first) : null;
             }
         }
 
-        return result is { } r && IsValidEpochNanoseconds(r) ? r : null;
+        return result is { } r && IsValidEpochNanoseconds(new BigInteger(r) * 1_000_000_000)
+            ? new BigInteger(r) * 1_000_000_000
+            : null;
     }
 
-    /// <summary>TimeZoneEquals: the same identifier, or two names of the same zone (UTC's aliases, links with the same rules).</summary>
+    /// <summary>
+    /// The offset change of a zone nearest to <paramref name="from"/> towards <paramref name="to"/> (later or earlier), in
+    /// steps of a day, as the second at which the new offset starts; null when the offset stays the same.
+    /// </summary>
+    private static long? Scan(TimeZoneInfo zone, long from, long to)
+    {
+        var forward = to > from;
+        var a = from;
+        var offsetA = OffsetSecondsAt(zone, a);
+        while (forward ? a < to : a > to)
+        {
+            var b = forward ? Math.Min(a + SecondsPerDay, to) : Math.Max(a - SecondsPerDay, to);
+            if (OffsetSecondsAt(zone, b) != offsetA)
+            {
+                // The first second in (lo, hi] with another offset than lo: one change per day at most.
+                var lo = Math.Min(a, b);
+                var hi = Math.Max(a, b);
+                var offsetLo = OffsetSecondsAt(zone, lo);
+                while (hi - lo > 1)
+                {
+                    var mid = lo + (hi - lo) / 2;
+                    if (OffsetSecondsAt(zone, mid) != offsetLo)
+                    {
+                        hi = mid;
+                    }
+                    else
+                    {
+                        lo = mid;
+                    }
+                }
+
+                return hi;
+            }
+
+            a = b;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// TimeZoneEquals: the same identifier, UTC's aliases, or names of the same zone in the IANA data (tzdata.zi's links).
+    /// Without tzdata.zi (Windows) only the name decides: TimeZoneInfo maps different IANA zones to one Windows zone.
+    /// </summary>
     private static bool TimeZoneEquals(string one, string two)
     {
         if (one == two)
@@ -312,16 +312,6 @@ internal sealed partial class Realm
             return false;
         }
 
-        var primaryOne = PrimaryZone(one);
-        var primaryTwo = PrimaryZone(two);
-        if (primaryOne == "UTC" || primaryTwo == "UTC" || ZoneNames.Value.Count > 0)
-        {
-            return string.Equals(primaryOne, primaryTwo, StringComparison.OrdinalIgnoreCase);
-        }
-
-        // Without tzdata.zi (Windows): links have the same rules as their zone.
-        return string.Equals(one, two, StringComparison.OrdinalIgnoreCase)
-            || (TimeZoneInfo.TryFindSystemTimeZoneById(one, out var a) && TimeZoneInfo.TryFindSystemTimeZoneById(two, out var b)
-                && a.BaseUtcOffset == b.BaseUtcOffset && a.HasSameRules(b));
+        return string.Equals(PrimaryZone(one), PrimaryZone(two), StringComparison.OrdinalIgnoreCase);
     }
 }

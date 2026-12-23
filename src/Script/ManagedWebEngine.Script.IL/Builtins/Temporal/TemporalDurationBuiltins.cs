@@ -99,7 +99,7 @@ internal sealed partial class Realm
                 var behaviour = parsed.Z ? OffsetBehaviour.Exact : parsed.OffsetText is null ? OffsetBehaviour.Wall : OffsetBehaviour.Option;
                 var offsetNs = parsed.OffsetText is { } text ? ParseOffset(text) : 0;
                 var zoned = ZonedRelativeTo(result, parsed.HasTime ? parsed.Time : null, timeZone, calendar, behaviour, offsetNs,
-                    offsetNs % 60_000_000_000L == 0);
+                    !(parsed.OffsetText is { } offsetText && OffsetHasSeconds(offsetText)));
                 return (null, zoned);
             }
             default:

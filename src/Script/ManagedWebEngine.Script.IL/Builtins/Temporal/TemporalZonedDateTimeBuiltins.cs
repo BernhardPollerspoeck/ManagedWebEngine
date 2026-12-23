@@ -57,6 +57,10 @@ internal sealed partial class Realm
         return ns;
     }
 
+    /// <summary>Whether an offset string has a seconds part ("+01:00:00" matches exactly, "+01:00" to the minute).</summary>
+    private static bool OffsetHasSeconds(string text) =>
+        text[1..].Split('.', ',')[0].Replace(":", string.Empty, StringComparison.Ordinal).Length > 4;
+
     private enum OffsetBehaviour
     {
         Option,
@@ -81,10 +85,7 @@ internal sealed partial class Realm
         if (behaviour == OffsetBehaviour.Exact || offsetOption == "use")
         {
             var (balancedDate, balancedTime) = FromEpochNanoseconds(EpochNanoseconds(date, t) - offsetNs);
-            if (!DateTimeWithinLimits(balancedDate, balancedTime))
-            {
-                throw RangeError("date-time outside the supported range");
-            }
+            CheckDateTimeWithinLimits(balancedDate, balancedTime);
 
             var ns = EpochNanoseconds(balancedDate, balancedTime);
             return IsValidEpochNanoseconds(ns) ? ns : throw RangeError("instant outside the supported range");
@@ -175,7 +176,7 @@ internal sealed partial class Realm
             if (parsed.OffsetText is { } text)
             {
                 offsetNs = ParseOffset(text);
-                matchMinutes = offsetNs % 60_000_000_000L == 0;
+                matchMinutes = !OffsetHasSeconds(text);
             }
 
             var opts = OptionsObject(options);
@@ -214,10 +215,7 @@ internal sealed partial class Realm
         {
             var (date, time) = DateTimeFor(timeZone, ns);
             var added = AddDate(date, duration.Date, reject);
-            if (!DateTimeWithinLimits(added, time))
-            {
-                throw RangeError("date-time outside the supported range");
-            }
+            CheckDateTimeWithinLimits(added, time);
 
             ns = EpochNanosecondsFor(timeZone, added, time, "compatible");
         }
@@ -607,10 +605,7 @@ internal sealed partial class Realm
         else
         {
             var time = ToPlainTime(plainTime, Undefined.Value).Time;
-            if (!DateTimeWithinLimits(self.Date, time))
-            {
-                throw RangeError("date-time outside the supported range");
-            }
+            CheckDateTimeWithinLimits(self.Date, time);
 
             ns = EpochNanosecondsFor(timeZone, self.Date, time, "compatible");
         }

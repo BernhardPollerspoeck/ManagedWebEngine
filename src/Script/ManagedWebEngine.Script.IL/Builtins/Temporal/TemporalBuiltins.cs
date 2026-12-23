@@ -442,7 +442,7 @@ internal sealed partial class Realm
             return name.Equals("Etc/UTC", StringComparison.OrdinalIgnoreCase) ? "Etc/UTC" : "Etc/GMT";
         }
 
-        if (ZoneNames.Value.TryGetValue(name, out var listed))
+        if (IanaTimeZones.Names.Value.TryGetValue(name, out var listed))
         {
             return listed.Name;
         }

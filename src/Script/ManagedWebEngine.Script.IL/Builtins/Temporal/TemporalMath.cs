@@ -829,9 +829,10 @@ internal static class TemporalMath
         return new InternalDuration(dateDifference, time);
     }
 
-    private static void CheckDateTimeLimits(IsoDate d1, IsoTime t1, IsoDate d2, IsoTime t2)
+    /// <summary>A RangeError when a date-time lies outside the range Temporal represents (ISODateTimeWithinLimits).</summary>
+    public static void CheckDateTimeWithinLimits(IsoDate date, IsoTime time)
     {
-        if (!DateTimeWithinLimits(d1, t1) || !DateTimeWithinLimits(d2, t2))
+        if (!DateTimeWithinLimits(date, time))
         {
             throw RangeError("date-time outside the supported range");
         }
@@ -845,7 +846,8 @@ internal static class TemporalMath
             return default;
         }
 
-        CheckDateTimeLimits(d1, t1, d2, t2);
+        CheckDateTimeWithinLimits(d1, t1);
+        CheckDateTimeWithinLimits(d2, t2);
         var diff = DifferenceDateTime(d1, t1, d2, t2, largestUnit);
         if (smallestUnit == TemporalUnit.Nanosecond && increment == 1)
         {
@@ -862,7 +864,8 @@ internal static class TemporalMath
             return 0;
         }
 
-        CheckDateTimeLimits(d1, t1, d2, t2);
+        CheckDateTimeWithinLimits(d1, t1);
+        CheckDateTimeWithinLimits(d2, t2);
         var diff = DifferenceDateTime(d1, t1, d2, t2, unit);
         if (unit == TemporalUnit.Nanosecond)
         {
