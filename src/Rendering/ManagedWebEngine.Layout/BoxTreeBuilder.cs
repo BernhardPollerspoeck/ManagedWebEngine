@@ -26,8 +26,14 @@ public sealed partial class BoxTreeBuilder
     private bool _reuse;
     private int _volatileUses;
 
-    // Reusable is false for a subtree with a volatile use: its boxes are kept only to be released on the next build.
-    private sealed record CachedBoxes(ElementStyle? Style, ComputedStyle ParentStyle, Box[] Boxes, bool Reusable);
+    // Counters and quotes (#1479) are not a volatile use: a subtree that uses them keeps the counter state it began and ended
+    // in, and is reused where it begins in the same state (CounterState).
+    private int _counterUses;
+
+    // Reusable is false for a subtree with a volatile use: its boxes are kept only to be released on the next build. Begin
+    // and End are null for a subtree that uses no counters and no quotes.
+    private sealed record CachedBoxes(ElementStyle? Style, ComputedStyle ParentStyle, Box[] Boxes, bool Reusable, CounterState? Begin,
+        CounterState? End);
 
     /// <summary>The ::backdrop boxes of the top layer and the element each belongs to (#1236).</summary>
     internal static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Box, Element> Backdrops = new();
@@ -122,6 +128,16 @@ public sealed partial class BoxTreeBuilder
             return false;
         }
 
+        if (cached.Begin is { } begin)
+        {
+            if (!CaptureCounters().SameAs(begin))
+            {
+                return false;
+            }
+
+            RestoreCounters(begin, cached.End!);
+        }
+
         foreach (var box in cached.Boxes)
         {
             box.DetachFromParent();
@@ -129,6 +145,24 @@ public sealed partial class BoxTreeBuilder
         }
 
         return true;
+    }
+
+    private CachedBoxes Cache(Element element, ComputedStyle parentStyle, Box[] boxes, bool reusable, CounterState? begin)
+    {
+        if (begin is null)
+        {
+            return new CachedBoxes(ElementStyle.Of(element), parentStyle, boxes, reusable, null, null);
+        }
+
+        // The counters on the stack at the begin are still there, in the same places (see CounterState).
+        var end = CaptureCounters();
+        var kept = end.Counters.Length >= begin.Counters.Length;
+        for (var i = 0; kept && i < begin.Counters.Length; i++)
+        {
+            kept = ReferenceEquals(end.Counters[i].Scope, begin.Counters[i].Scope) && end.Counters[i].Name == begin.Counters[i].Name;
+        }
+
+        return new CachedBoxes(ElementStyle.Of(element), parentStyle, boxes, reusable && kept, begin, end);
     }
 
     private void BuildNode(Node node, ComputedStyle parentStyle, List<Box> output, bool isRoot = false)
@@ -151,6 +185,8 @@ public sealed partial class BoxTreeBuilder
 
                 var first = output.Count;
                 var volatileUses = _volatileUses;
+                var counterUses = _counterUses;
+                var begin = _reuse ? CaptureCounters() : null;
                 // Dropped before the build, so a build that throws leaves nothing stale behind.
                 var old = element.LayoutData as CachedBoxes;
                 element.LayoutData = null;
@@ -166,7 +202,7 @@ public sealed partial class BoxTreeBuilder
 
                 // With a top layer nothing is kept: its boxes are built outside their elements' places.
                 element.LayoutData = _reuse
-                    ? new CachedBoxes(ElementStyle.Of(element), parentStyle, [.. output.Skip(first)], _volatileUses == volatileUses)
+                    ? Cache(element, parentStyle, [.. output.Skip(first)], _volatileUses == volatileUses, _counterUses == counterUses ? null : begin)
                     : null;
                 if (old is not null)
                 {

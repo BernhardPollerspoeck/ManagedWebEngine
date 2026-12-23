@@ -24,6 +24,51 @@ public sealed partial class BoxTreeBuilder
         public bool Reversed { get; set; } = reversed;
     }
 
+    // The counters in scope and the quote depth where an element's build begins or ends (#1479). A kept subtree that uses
+    // counters or quotes is reused only where it begins in the same state as when it was built, and then leaves the state it
+    // left then: its counter values and markers are the ones a build would give. The counters on the stack at its begin
+    // are the same objects at its end (its own counters are scoped below it), so the end state is their values, followed
+    // by the counters it instantiated that stay in scope after it (a counter-reset on the element itself, for example).
+    private sealed record CounterState((string Name, int Value, bool Reversed, Node Scope)[] Counters, int QuoteDepth)
+    {
+        public bool SameAs(CounterState other) =>
+            QuoteDepth == other.QuoteDepth && Counters.Length == other.Counters.Length
+            && Counters.AsSpan().SequenceEqual(other.Counters.AsSpan(), CounterComparer.Instance);
+    }
+
+    private sealed class CounterComparer : IEqualityComparer<(string Name, int Value, bool Reversed, Node Scope)>
+    {
+        public static readonly CounterComparer Instance = new();
+
+        public bool Equals((string Name, int Value, bool Reversed, Node Scope) x, (string Name, int Value, bool Reversed, Node Scope) y) =>
+            x.Value == y.Value && x.Reversed == y.Reversed && ReferenceEquals(x.Scope, y.Scope) && string.Equals(x.Name, y.Name, StringComparison.Ordinal);
+
+        public int GetHashCode((string Name, int Value, bool Reversed, Node Scope) obj) => obj.Value;
+    }
+
+    private CounterState CaptureCounters() =>
+        new([.. _counterStack.Select(c => (c.Name, c.Value, c.Reversed, c.Scope))], _quoteDepth);
+
+    // Applies the end state of a kept subtree that began in the current state.
+    private void RestoreCounters(CounterState begin, CounterState end)
+    {
+        for (var i = 0; i < end.Counters.Length; i++)
+        {
+            var (name, value, reversed, scope) = end.Counters[i];
+            if (i < begin.Counters.Length)
+            {
+                _counterStack[i].Value = value;
+                _counterStack[i].Reversed = reversed;
+            }
+            else
+            {
+                Instantiate(name, value, scope, reversed);
+            }
+        }
+
+        _quoteDepth = end.QuoteDepth;
+    }
+
     private void ResetCounters()
     {
         _counters.Clear();
@@ -39,7 +84,7 @@ public sealed partial class BoxTreeBuilder
             || (element is not null && style.Display.ListItem))
         {
             // Counters follow document order: the element's values depend on the elements before it.
-            _volatileUses++;
+            _counterUses++;
         }
 
         foreach (var reset in style.CounterReset)
@@ -158,7 +203,7 @@ public sealed partial class BoxTreeBuilder
             if (item is not ContentString)
             {
                 // Counters and quotes depend on the elements before this one in document order.
-                _volatileUses++;
+                _counterUses++;
             }
 
             switch (item)
@@ -242,8 +287,13 @@ public sealed partial class BoxTreeBuilder
     // list-style-type text of the list-item counter. Outside markers are a ListMarkerBox, inside markers inline content.
     private void AddListMarker(Element element, ComputedStyle style, List<Box> children)
     {
-        // The marker shows the list-item counter (or a list-style-image that may load later).
-        _volatileUses++;
+        // The marker shows the list-item counter, or a list-style-image that may load later.
+        _counterUses++;
+        if (style.ListStyleImage is UrlImage)
+        {
+            _volatileUses++;
+        }
+
         if (style.ListStyleType is ListStyleType.DisclosureOpen or ListStyleType.DisclosureClosed)
         {
             // The summary of a details element (#1235): its triangle, not a counter.

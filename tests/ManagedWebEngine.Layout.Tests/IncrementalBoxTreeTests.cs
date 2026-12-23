@@ -121,6 +121,36 @@ public sealed class IncrementalBoxTreeTests
     }
 
     [Fact]
+    public void List_items_that_begin_with_the_same_counters_are_kept()
+    {
+        var page = new LayoutHarness();
+        var list = page.Add(page.Body, "ol", BlockStyle);
+        var item = ListItemStyle with { ListStyleType = ListStyleType.Decimal };
+        var texts = new List<Dom.Text>();
+        for (var i = 0; i < 10; i++)
+        {
+            texts.Add(page.AddText(page.Add(list, "li", item), "item " + i));
+        }
+
+        var after = page.AddText(page.Add(page.Body, "p", BlockStyle), "after the list");
+        var (first, _) = Build(page);
+
+        // A change after the list keeps the whole list (#1479): it begins with the same counters as before.
+        after.Data = "changed";
+        var (second, built) = Build(page);
+        // The initial containing block, html, body, the paragraph and its text.
+        Assert.Equal(5, built);
+        Assert.Same(BodyBox(first).Children[0], BodyBox(second).Children[0]);
+
+        // A change in one item builds that item again and keeps the others, with their markers.
+        texts[4].Data = "changed";
+        var (third, builtItem) = Build(page);
+        // The initial containing block, html, body, the list, the item, its marker and its text.
+        Assert.Equal(7, builtItem);
+        Assert.Equal(Shape(FullBuild(page)), Shape(third));
+    }
+
+    [Fact]
     public void Kept_table_cells_go_into_a_new_anonymous_row()
     {
         var page = new LayoutHarness();
