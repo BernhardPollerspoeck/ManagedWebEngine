@@ -128,6 +128,12 @@ public sealed record EngineServices
     public IUrlCheck? UrlCheck { get; init; }
 
     /// <summary>
+    /// Optional: the engine's BroadcastChannels across processes (#1487). The process manager's renderers set it, so a message
+    /// also reaches the channels of the same origin and name in the engine's other renderers. Null: only this engine's channels.
+    /// </summary>
+    public BroadcastRelay? BroadcastRelay { get; init; }
+
+    /// <summary>
     /// The certificate exceptions of the engine's transports (#1300): when a document's server certificate is invalid, the
     /// engine shows its certificate warning page, and once the host agrees to "Continue" it adds the certificate here (host
     /// and SHA-256 fingerprint) and loads the page. In process the same <see cref="CertificateExceptionList"/> the transports

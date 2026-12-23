@@ -29,6 +29,7 @@ public static class IpcSerializer
         typeof(ResumeScript), typeof(EvaluateOnCallFrame), typeof(JavaScriptDialogClosed), typeof(RequestClose),
         typeof(AcceptDownload), typeof(CancelDownload), typeof(DownloadUrl), typeof(InspectNode), typeof(Find), typeof(StopFind), typeof(AuthenticationAnswered), typeof(WebAuthnAnswered), typeof(ClipboardReadAnswered), typeof(ExternalDrag),
         typeof(FillLogin), typeof(LoadHtml), typeof(InlineResourceAnswered),
+        typeof(UrlCheckReply), typeof(BroadcastDelivered),
     ];
 
     private static readonly Type[] EngineMessageTypes =
@@ -51,6 +52,7 @@ public static class IpcSerializer
         typeof(WebAuthnRequested), typeof(WebAuthnCancelled), typeof(WebAuthnFieldFocused),
         typeof(PrintData), typeof(PrintBand), typeof(PrintFinished), typeof(PrintRequested),
         typeof(LoginFormsFound), typeof(LoginFieldFocused), typeof(LoginSubmitted), typeof(InlineResourceRequested),
+        typeof(UrlCheckRequest), typeof(BroadcastPosted), typeof(NavigationTimingsReported),
     ];
 
     private static readonly JsonSerializerOptions Options = new()
@@ -240,6 +242,7 @@ public static class IpcSerializer
 [JsonSerializable(typeof(NetworkRequestFinished))]
 [JsonSerializable(typeof(NetworkRequestFailed))]
 [JsonSerializable(typeof(ResponseBody))]
+[JsonSerializable(typeof(NavigationTimingsReported))]
 [JsonSerializable(typeof(PerformanceMetricsReported))]
 [JsonSerializable(typeof(RemoteProperties))]
 [JsonSerializable(typeof(CopyToClipboard))]
@@ -274,6 +277,10 @@ public static class IpcSerializer
 [JsonSerializable(typeof(HeartbeatReply))]
 [JsonSerializable(typeof(SandboxProbeResult))]
 [JsonSerializable(typeof(SandboxProbeReply))]
+[JsonSerializable(typeof(UrlCheckRequest))]
+[JsonSerializable(typeof(UrlCheckReply))]
+[JsonSerializable(typeof(BroadcastPosted))]
+[JsonSerializable(typeof(BroadcastDelivered))]
 internal sealed partial class IpcJsonContext : JsonSerializerContext;
 
 // The control messages of the boundary itself: they never reach the engine or the host.
@@ -315,3 +322,21 @@ internal sealed record SandboxProbeForTest() : HostMessage(new PageId(0));
 
 /// <summary>The renderer's answer to <see cref="SandboxProbeForTest"/>: true for each attempt that failed.</summary>
 internal sealed record SandboxProbeReply(bool SocketBlocked, bool HomeBlocked, bool WriteBlocked, bool ExecveBlocked) : EngineMessage(new PageId(0));
+
+/// <summary>
+/// The renderer asks the host's URL check (<see cref="RendererProcessOptions.UrlCheck"/>, #1487) for its verdict on
+/// <paramref name="Url"/>; the host answers with <see cref="UrlCheckReply"/> under the same <paramref name="Id"/>.
+/// </summary>
+internal sealed record UrlCheckRequest(long Id, string Url) : EngineMessage(new PageId(0));
+
+/// <summary>The host's answer to <see cref="UrlCheckRequest"/>: the check's verdict (Unknown when it failed).</summary>
+internal sealed record UrlCheckReply(long Id, ManagedWebEngine.UrlCheck.UrlVerdict Verdict) : HostMessage(new PageId(0));
+
+/// <summary>
+/// A BroadcastChannel message of the renderer (#1487) for the channels of <paramref name="Origin"/> (the origin that keys
+/// storage) named <paramref name="Name"/> in the other renderers; <paramref name="Data"/> is the structured clone, encoded.
+/// </summary>
+internal sealed record BroadcastPosted(string Origin, string Name, byte[] Data) : EngineMessage(new PageId(0));
+
+/// <summary>A <see cref="BroadcastPosted"/> of another renderer, for this renderer's channels of the origin and name.</summary>
+internal sealed record BroadcastDelivered(string Origin, string Name, byte[] Data) : HostMessage(new PageId(0));

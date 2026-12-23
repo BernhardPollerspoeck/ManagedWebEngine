@@ -87,6 +87,7 @@ internal sealed partial class Realm
             var self = Self(t, "toPlainDateTime");
             return NewPlainDateTime(self.Date, TimeOrMidnight(A(a, 0)), self.Calendar);
         });
+        Method(p, "toZonedDateTime", 1, (t, a) => PlainDateToZoned(Self(t, "toZonedDateTime"), A(a, 0)));
         foreach (var (name, subtract) in new[] { ("add", false), ("subtract", true) })
         {
             Method(p, name, 1, (t, a) =>
@@ -295,6 +296,13 @@ internal sealed partial class Realm
             return NewPlainDate(self.Date, self.Calendar);
         });
         Method(p, "toPlainTime", 0, (t, _) => NewPlainTime(Self(t, "toPlainTime").Time));
+        Method(p, "toZonedDateTime", 1, (t, a) =>
+        {
+            var self = Self(t, "toZonedDateTime");
+            var timeZone = ToTimeZoneIdentifier(A(a, 0));
+            var disambiguation = DisambiguationOption(OptionsObject(A(a, 1)));
+            return NewZonedDateTime(EpochNanosecondsFor(timeZone, self.Date, self.Time, disambiguation), timeZone, self.Calendar);
+        });
         Method(p, "withPlainTime", 0, (t, a) =>
         {
             var self = Self(t, "withPlainTime");

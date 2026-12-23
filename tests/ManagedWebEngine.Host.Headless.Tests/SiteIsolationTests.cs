@@ -27,6 +27,9 @@ public sealed class SiteIsolationTests
     private const string Blue = "FF0000FF";
     private const string CrashedFrame = "F5F4F4FF";
 
+    // The URL check's warning page: its red background (185, 28, 28) as BGRA.
+    private const string WarningRed = "1C1CB9FF";
+
     [Fact]
     public async Task A_cross_site_iframe_runs_in_its_own_process_renders_like_in_process_gets_clicks_and_crashes_alone()
     {
@@ -368,6 +371,131 @@ public sealed class SiteIsolationTests
         // #1392: login messages naming another site are dropped, so a compromised renderer gets no other site's login.
         Assert.Equal(accepted, RendererProcessManager.SameSite(frameUrl, origin));
 
+    [Fact]
+    public async Task The_hosts_url_check_shows_its_warning_page_in_a_renderer_and_in_a_cross_site_frame()
+    {
+        // #1487: the host's check reaches every renderer of the manager over its connection.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(90));
+        await using var server = new TwoSiteServer();
+        var flagged = server.Url("localhost", "/frame.html");
+        var check = new ScriptedUrlCheck().Flag(flagged, ManagedWebEngine.UrlCheck.UrlVerdict.Phishing);
+        await using var manager = new RendererProcessManager(HeadlessEngine.RendererPath, ["--no-caret-blink"],
+            new RendererProcessOptions { HeartbeatInterval = TimeSpan.FromSeconds(1), UrlCheck = check });
+        await using var reader = new Reader(manager, timeout.Token);
+
+        // A top-level page of the flagged URL, as large as the iframe (tall enough for the whole warning page): its renderer
+        // shows the warning page.
+        var alone = new PageId(5);
+        await manager.SendAsync(new CreatePage(alone, 360, 480, 1), timeout.Token);
+        await manager.SendAsync(new Navigate(alone, new NavigationId(1), flagged), timeout.Token);
+        var failed = (NavigationFailed)await reader.UntilAsync(m => m is NavigationFailed { Page: var p } && p == alone);
+        Assert.Equal(NavigationError.UnsafeUrl, failed.Error);
+        await reader.UntilAsync(_ => reader.Color(alone, 5, 5) == WarningRed);
+        await manager.SendAsync(new GetPageText(alone, 1), timeout.Token);
+        var text = (PageText)await reader.UntilAsync(m => m is PageText);
+        var link = Assert.Single(text.Links, l => l.Text == "Continue anyway");
+        var back = Assert.Single(text.Links, l => l.Text == "Back to safety");
+
+        // The same URL in a cross-site iframe: its renderer shows the warning page inside the page, and the flagged site is
+        // never contacted.
+        await manager.SendAsync(new CreatePage(CrossSite, 400, 620, 1), timeout.Token);
+        await manager.SendAsync(new Navigate(CrossSite, new NavigationId(1), server.Url("127.0.0.1", "/page.html?frame=localhost&height=480")), timeout.Token);
+        await reader.UntilAsync(_ => reader.Completed.Contains(CrossSite) && reader.Color(CrossSite, 5, 5) == WarningRed);
+        Assert.Single(manager.GetFrameProcessIds(CrossSite));
+        Assert.Equal(Blue, reader.Color(CrossSite, 100, 560));
+        Assert.Equal(0, server.Count("localhost", "/frame.html"));
+
+        // "Back to safety" in a frame shows about:blank in the frame, as in process; the page stays and the host is not asked.
+        var backPage = new PageId(6);
+        await manager.SendAsync(new CreatePage(backPage, 400, 620, 1), timeout.Token);
+        await manager.SendAsync(new Navigate(backPage, new NavigationId(1), server.Url("127.0.0.1", "/page.html?frame=localhost&height=480")), timeout.Token);
+        await reader.UntilAsync(_ => reader.Completed.Contains(backPage) && reader.Color(backPage, 5, 5) == WarningRed);
+        float backX = back.X + back.Width / 2, backY = back.Y + back.Height / 2;
+        await manager.SendAsync(new PointerInput(backPage, PointerAction.Down, backX, backY, MouseButton.Left, MouseButtons.Left, Modifiers.None, 1), timeout.Token);
+        await manager.SendAsync(new PointerInput(backPage, PointerAction.Up, backX, backY, MouseButton.Left, MouseButtons.None, Modifiers.None, 2), timeout.Token);
+        // The frame's empty document: the composite takes a remote frame's pixels as they are, so it is transparent there.
+        await reader.UntilAsync(_ => reader.Color(backPage, 5, 5) is "00000000" or "FFFFFFFF");
+        Assert.DoesNotContain(reader.Seen, m => m is UnsafeUrlBackRequested);
+        Assert.Equal(Blue, reader.Color(backPage, 100, 560));
+
+        // "Continue anyway" in the frame asks the host as the page's would; the host's answer loads the frame's document.
+        float x = link.X + link.Width / 2, y = link.Y + link.Height / 2;
+        await manager.SendAsync(new PointerInput(CrossSite, PointerAction.Down, x, y, MouseButton.Left, MouseButtons.Left, Modifiers.None, 1), timeout.Token);
+        await manager.SendAsync(new PointerInput(CrossSite, PointerAction.Up, x, y, MouseButton.Left, MouseButtons.None, Modifiers.None, 2), timeout.Token);
+        var proceed = await reader.UntilAsync(m => m is UnsafeUrlContinueRequested);
+        Assert.Equal(new UnsafeUrlContinueRequested(CrossSite, flagged, UrlThreat.Phishing), proceed);
+        await manager.SendAsync(new ContinueToUnsafeUrl(CrossSite, flagged), timeout.Token);
+        await reader.UntilAsync(_ => reader.Color(CrossSite, 5, 5) == Green);
+        Assert.Equal(1, server.Count("localhost", "/frame.html"));
+    }
+
+    [Fact]
+    public async Task A_broadcast_channel_reaches_a_page_of_the_same_origin_in_another_renderer_and_not_another_origin()
+    {
+        // #1487: each page has its own renderer; the manager passes the message on to the others.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(90));
+        await using var server = new TwoSiteServer();
+        await using var manager = new RendererProcessManager(HeadlessEngine.RendererPath, ["--no-caret-blink"]);
+        await using var reader = new Reader(manager, timeout.Token);
+        PageId sender = new(1), sameOrigin = new(2), otherOrigin = new(3);
+        foreach (var (page, host) in ((PageId, string)[])[(sender, "127.0.0.1"), (sameOrigin, "127.0.0.1"), (otherOrigin, "localhost")])
+        {
+            await manager.SendAsync(new CreatePage(page, 200, 100, 1), timeout.Token);
+            await manager.SendAsync(new Navigate(page, new NavigationId(1), server.Url(host, "/broadcast.html")), timeout.Token);
+        }
+
+        await reader.UntilAsync(_ => reader.Completed.SetEquals([sender, sameOrigin, otherOrigin]));
+        Assert.Equal(3, new[] { sender, sameOrigin, otherOrigin }.Select(manager.GetProcessId).Distinct().Count());
+
+        await manager.SendAsync(new EvaluateScript(sender, 1, "channel.postMessage({ text: 'hello', list: [1, 2] })", true, false, null),
+            timeout.Token);
+        var received = (ConsoleMessage)await reader.UntilAsync(m => m is ConsoleMessage { Text: var t } && t.StartsWith("news", StringComparison.Ordinal));
+        Assert.Equal((sameOrigin, "news hello 1,2 at 127.0.0.1"), (received.Page, received.Text));
+
+        // The other origin's page answers a script queued after the message: had the message reached it, it would have logged
+        // it first.
+        await manager.SendAsync(new EvaluateScript(otherOrigin, 2, "1", true, false, null), timeout.Token);
+        await reader.UntilAsync(m => m is ScriptEvaluated { RequestId: 2 });
+        Assert.Single(reader.Seen, m => m is ConsoleMessage { Text: var t } && t.StartsWith("news", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task The_performance_figures_of_a_page_include_its_cross_site_frame_as_in_one_process()
+    {
+        // #1487: the same page with its iframe in its own process (cross-site) and in the page's process (same-site).
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(90));
+        await using var server = new TwoSiteServer();
+        await using var manager = new RendererProcessManager(HeadlessEngine.RendererPath, ["--no-caret-blink"]);
+        await using var reader = new Reader(manager, timeout.Token);
+        foreach (var (page, frameSite) in ((PageId, string)[])[(CrossSite, "localhost"), (SameSite, "127.0.0.1")])
+        {
+            await manager.SendAsync(new CreatePage(page, 400, 340, 1), timeout.Token);
+            await manager.SendAsync(new Navigate(page, new NavigationId(1), server.Url("127.0.0.1", $"/page.html?frame={frameSite}")), timeout.Token);
+        }
+
+        await reader.UntilAsync(_ => new[] { CrossSite, SameSite }.All(page => reader.Completed.Contains(page) && reader.Color(page, 5, 5) == Green));
+        Assert.Single(manager.GetFrameProcessIds(CrossSite));
+
+        await manager.SendAsync(new GetPerformanceMetrics(CrossSite, 7), timeout.Token);
+        var crossSite = (PerformanceMetricsReported)await reader.UntilAsync(m => m is PerformanceMetricsReported { RequestId: 7 });
+        await manager.SendAsync(new GetPerformanceMetrics(SameSite, 8), timeout.Token);
+        var sameSite = (PerformanceMetricsReported)await reader.UntilAsync(m => m is PerformanceMetricsReported { RequestId: 8 });
+
+        Assert.Equal(CrossSite, crossSite.Page);
+        // Both documents and their nodes, as in one process.
+        Assert.Equal(sameSite.Content, crossSite.Content);
+        Assert.Equal(2, crossSite.Content.Documents);
+        Assert.All([crossSite, sameSite], metrics =>
+        {
+            Assert.True(metrics.Counters.StyleRecalcs >= 2 && metrics.Counters.Layouts >= 2 && metrics.Counters.StyleMs > 0
+                && metrics.Counters.LayoutMs > 0 && metrics.Counters.PaintMs > 0 && metrics.Counters.RasterMs > 0, metrics.Counters.ToString());
+            Assert.True(metrics.LastFrame.PaintMs > 0 && metrics.LastFrame.RasterMs > 0, metrics.LastFrame.ToString());
+        });
+    }
+
     [Theory]
     [InlineData("https://login.example.com", "login.example.com", true)]
     [InlineData("https://login.example.com", "example.com", true)]
@@ -438,7 +566,7 @@ public sealed class SiteIsolationTests
                 var html = context.Request.Url!.AbsolutePath == "/page.html"
                     ? $"""
                       <!DOCTYPE html><html><body style="margin:0;background:#ffffff">
-                      <iframe src="{Url(context.Request.QueryString["frame"]!, context.Request.QueryString["path"] ?? "/frame.html")}" style="display:block;border:0;width:360px;height:200px"></iframe>
+                      <iframe src="{Url(context.Request.QueryString["frame"]!, context.Request.QueryString["path"] ?? "/frame.html")}" style="display:block;border:0;width:360px;height:{context.Request.QueryString["height"] ?? "200"}px"></iframe>
                       <div style="height:140px;background:#0000ff;color:#0000ff">Below the frame</div>
                       </body></html>
                       """
@@ -492,6 +620,13 @@ public sealed class SiteIsolationTests
                       """
                     : context.Request.Url.AbsolutePath == "/webauthn-frame.html"
                     ? "<!DOCTYPE html><html><body style=\"margin:0;height:200px\">" + WebAuthnFrame + "</body></html>"
+                    : context.Request.Url.AbsolutePath == "/broadcast.html"
+                    ? """
+                      <!DOCTYPE html><html><body><script>
+                        const channel = new BroadcastChannel('news');
+                        channel.onmessage = (e) => console.log('news ' + e.data.text + ' ' + e.data.list + ' at ' + location.host.split(':')[0]);
+                      </script></body></html>
+                      """
                     : context.Request.Url.AbsolutePath == "/policy-inner.html"
                     ? "<!DOCTYPE html><html><body>" + PolicyReport + "</body></html>"
                     : context.Request.Url.AbsolutePath == "/styled.html"

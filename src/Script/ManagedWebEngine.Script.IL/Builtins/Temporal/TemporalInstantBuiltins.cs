@@ -88,6 +88,11 @@ internal sealed partial class Realm
             return NewInstant(RoundToIncrementAsIfPositive(ns, new BigInteger(increment) * UnitNanoseconds(smallest), mode));
         });
         Method(p, "equals", 1, (t, a) => Self(t, "equals") == ToInstantNs(A(a, 0)));
+        Method(p, "toZonedDateTimeISO", 1, (t, a) =>
+        {
+            var ns = Self(t, "toZonedDateTimeISO");
+            return NewZonedDateTime(ns, ToTimeZoneIdentifier(A(a, 0)), "iso8601");
+        });
         Method(p, "toString", 0, (t, a) =>
         {
             var ns = Self(t, "toString");
@@ -140,5 +145,10 @@ internal sealed partial class Realm
         });
         Method(now, "plainDateISO", 0, (_, a) => NewPlainDate(SystemDateTime(A(a, 0)).Date, "iso8601"));
         Method(now, "plainTimeISO", 0, (_, a) => NewPlainTime(SystemDateTime(A(a, 0)).Time));
+        Method(now, "zonedDateTimeISO", 0, (_, a) =>
+        {
+            var timeZone = A(a, 0) is Undefined ? SystemTimeZoneIdentifier() : ToTimeZoneIdentifier(A(a, 0));
+            return NewZonedDateTime(SystemEpochNanoseconds(), timeZone, "iso8601");
+        });
     }
 }
