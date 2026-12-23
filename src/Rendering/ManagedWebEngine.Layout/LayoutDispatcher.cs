@@ -44,6 +44,12 @@ public sealed class LayoutDispatcher : ILayoutContext
 
     public LayoutEnvironment Environment { get; }
 
+    /// <summary>
+    /// The boxes whose formatting context ran in this layout, in order; null (the default) records nothing. Set by tests of
+    /// the layout cache (#1479), which count what a layout after a change lays out again.
+    /// </summary>
+    internal List<Box>? LaidOut { get; init; }
+
     public LayoutResult LayoutChild(Box child, in ConstraintSpace space)
     {
         ArgumentNullException.ThrowIfNull(child);
@@ -52,15 +58,54 @@ public sealed class LayoutDispatcher : ILayoutContext
             return LayoutOrthogonal(child, space);
         }
 
-        return child switch
+        switch (child)
         {
-            ReplacedBox replaced => LayoutReplaced(replaced, space),
-            ListMarkerBox marker => LayoutMarker(marker),
-            _ when SizeContained(child, space) is { } contained => LayoutChild(child, contained),
-            // line-clamp and -webkit-line-clamp (#1291): the box ends after its Nth line.
-            _ => LineClamp.Apply(child, IsScrollContainer(child) ? LayoutScrollContainer(child, space) : ContextOf(child).Layout(child, space, this),
-                space, this),
-        };
+            case ReplacedBox replaced:
+                return LayoutReplaced(replaced, space);
+            case ListMarkerBox marker:
+                return LayoutMarker(marker);
+        }
+
+        if (SizeContained(child, space) is { } contained)
+        {
+            return LayoutChild(child, contained);
+        }
+
+        var cache = CacheOf(child);
+        if (cache?.Find(space) is { } cached)
+        {
+            return cached;
+        }
+
+        LaidOut?.Add(child);
+        // line-clamp and -webkit-line-clamp (#1291): the box ends after its Nth line.
+        var result = LineClamp.Apply(child, IsScrollContainer(child) ? LayoutScrollContainer(child, space) : ContextOf(child).Layout(child, space, this),
+            space, this);
+        cache?.Add(space, result);
+        return result;
+    }
+
+    // The layout cache of a box (#1479). Layout is a pure function of the box's subtree, its style and the constraints
+    // (IFormattingContext.Layout), and the box tree builder keeps a box only while its subtree has not changed (#1478); so a
+    // kept box laid out again under the same constraints gets its last result, fragments included (they are immutable). The
+    // cache also holds for the viewport and device pixel ratio, the page's web fonts (their generation) and the box's style
+    // object. While a vertical writing mode lays its subtree out in swapped, flow-relative styles nothing is cached or reused.
+    private LayoutCache? CacheOf(Box box)
+    {
+        if (_logicalRoots.Count > 0)
+        {
+            return null;
+        }
+
+        var fonts = (Fonts as IPageFontSystem)?.Generation ?? 0;
+        if (box.LayoutCache is LayoutCache cache && cache.Matches(box.Style, Environment, fonts))
+        {
+            return cache;
+        }
+
+        cache = new LayoutCache(box.Style, Environment, fonts);
+        box.LayoutCache = cache;
+        return cache;
     }
 
     // container-type: size applies size containment (CSS Containment 2, 3.2): a box with an auto height is sized as if it
@@ -251,6 +296,16 @@ public sealed class LayoutDispatcher : ILayoutContext
     public IntrinsicSizes GetIntrinsicSizes(Box child)
     {
         ArgumentNullException.ThrowIfNull(child);
+        if (child is ReplacedBox or ListMarkerBox || CacheOf(child) is not { } cache)
+        {
+            return ComputeIntrinsicSizes(child);
+        }
+
+        return cache.IntrinsicSizes ??= ComputeIntrinsicSizes(child);
+    }
+
+    private IntrinsicSizes ComputeIntrinsicSizes(Box child)
+    {
         if (VerticalFlow.IsOrthogonalRoot(child) && !_logicalRoots.Contains(child))
         {
             // The width of a vertical box in a horizontal parent is its block size: the extent of its lines.
@@ -280,6 +335,16 @@ public sealed class LayoutDispatcher : ILayoutContext
     public IntrinsicSizes GetContentIntrinsicSizes(Box child)
     {
         ArgumentNullException.ThrowIfNull(child);
+        if (child is ReplacedBox or ListMarkerBox || CacheOf(child) is not { } cache)
+        {
+            return ComputeContentIntrinsicSizes(child);
+        }
+
+        return cache.ContentIntrinsicSizes ??= ComputeContentIntrinsicSizes(child);
+    }
+
+    private IntrinsicSizes ComputeContentIntrinsicSizes(Box child)
+    {
         switch (child)
         {
             case ReplacedBox replaced:

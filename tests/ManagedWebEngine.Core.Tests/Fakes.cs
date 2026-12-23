@@ -118,6 +118,7 @@ internal static class Fakes
         public FontFace Get(FontFaceId id) => throw new NotSupportedException();
         public IPageFontSystem CreatePageFonts() => this;
         public FontFace AddWebFont(ReadOnlyMemory<byte> fontData, WebFontDescriptor descriptor) => throw new NotSupportedException();
+        public int Generation => 0;
         public void Clear()
         {
         }
