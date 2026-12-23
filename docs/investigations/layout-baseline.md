@@ -107,15 +107,16 @@ running: `main` at `237b28826` (with the incremental box tree of #1478) and the 
 
 | Change | main: mean | main: allocated | #1479: mean | #1479: allocated |
 |---|---:|---:|---:|---:|
-| Typing | 178.5 ms | 227 MB | 163.7 ms | 203 MB |
-| ListInsert | 188.5 ms | 287 MB | 202.1 ms | 263 MB |
-| ClassToggle | 220.5 ms | 254 MB | 241.1 ms | 230 MB |
+| Typing | 178.5 ms | 227 MB | 2.8 ms | 0.16 MB |
+| ListInsert | 188.5 ms | 287 MB | 134.0 ms | 166 MB |
+| ClassToggle | 220.5 ms | 254 MB | 152.3 ms | 29 MB |
 
-The times are within the spread of the short job; about 24 MB less is allocated per change. The cache reuses the results of
-the boxes the box tree builder keeps, and on this page it keeps few: every list item counts the list-item counter, which the
-builder of #1478 treats as a volatile use, so the list and its 2000 items get new boxes, and are laid out again, on every
-build; the text field's ancestors too (form controls are volatile). What the cache saves here is the layout of the 200
-paragraphs after the list.
+Two parts of #1479 make these: the layout cache (a box the box tree builder kept, laid out again under the same constraints,
+gets its last result) and the box tree keeping subtrees that use counters or quotes where they begin with the same counter
+state (before, every list item was a volatile use, so the list and its 2000 items were built and laid out again on every
+change). Typing now lays out only the text field and its ancestors; a class change builds and lays out the one item and the
+list, whose other items come from the cache; an insert in the middle of the list builds the items after it again (their
+markers count one more).
 
 ## Measure again
 
