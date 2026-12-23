@@ -329,7 +329,11 @@ public interface IScriptHost
     /// <summary><c>clearTimeout</c> and <c>clearInterval</c>; unknown ids are ignored.</summary>
     void ClearTimer(int id);
 
-    /// <summary><c>queueMicrotask</c>: the callback runs at the next microtask checkpoint of the event loop.</summary>
+    /// <summary>
+    /// <c>queueMicrotask</c>: the callback runs at the next microtask checkpoint of the event loop. An engine with shared
+    /// memory (Script.IL, #1469) also calls it from another thread: an <c>Atomics.notify</c> in another agent settles this
+    /// realm's <c>Atomics.waitAsync</c> promise through it. A host whose realms share memory accepts that call from any thread.
+    /// </summary>
     void QueueMicrotask(ScriptCallback callback);
 
     /// <summary>

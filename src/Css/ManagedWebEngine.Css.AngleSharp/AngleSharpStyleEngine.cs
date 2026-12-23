@@ -706,6 +706,11 @@ public sealed class AngleSharpStyleEngine : IStyleEngine
                 || old.Selection != style.Selection || !Equals(old.Placeholder, style.Placeholder) || !Equals(old.Backdrop, style.Backdrop)
                 || !Equals(old.Marker, style.Marker);
             element.StyleData = changed ? style : old;
+            if (changed)
+            {
+                // A changed style builds the element's boxes again (#1478); an unchanged one keeps them.
+                element.MarkSelfLayoutDirty();
+            }
         }
 
         if (subtree || changed || (flags & NodeFlags.ChildStyleDirty) != 0)

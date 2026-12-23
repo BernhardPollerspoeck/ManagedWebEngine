@@ -226,6 +226,30 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   `.headers`, `resources/nested-sandbox.html`). The static server sends no `.headers` files, so the pages that test a
   response header see none. `idlharness.window.js` is left out (`/resources/WebIDLParser.js` is not vendored). Their pages
   run in the nightly run of every page (`--wpt-testharness-all`), not in the default one.
+- CSSOM, forms, WebRTC and media capture (#1482), at the same commit: all of `css/cssom/`, `html/semantics/forms/`,
+  `webrtc/` and `mediacapture-streams/` (their reftests with their references, testharness.js pages, `.window.js` tests
+  and support files, `webrtc/third_party/sdp/`, MIT, with its license), with the files they name in `src`, `href`,
+  `data`, `url()`, `@import` and script imports, recursively, also outside the directories (new here:
+  `css/css-fonts/support/font-family-keywords.js`, `css/support/a-green.css`, `b-green.css`, `c-red.css`,
+  `color-testcommon.js`, `media/poster.png`, `media/test-v-128k-320x240-24fps-8kfr.webm` and
+  `pointerevents/pointerevent_support.js`; the others were here already). Left out as above and listed in
+  `needs-javascript.txt` (188 tests): tentative (63), `-crash` and `crashtests/` (70), `-manual` (50) and `.sub.` (5);
+  the directories have no `-print` and no worker-only tests. Also left out: the WPT server's Python handlers (5 in
+  `html/semantics/forms/`, so the form submission pages that post to them fail), `META.yml`, `WEB_FEATURES.yml`, READMEs
+  and `webrtc/tools/` (a Node codemod, no test). The runner has no https and no fake media devices, and does not drive
+  testdriver.js: `needs-https-or-devices.txt` names the 325 vendored tests that need one of these (`https`: an `.https.`
+  page, which the static server serves over http, so it is no secure context; `testdriver`: user input or permissions
+  through testdriver.js; `devices`: calls `getUserMedia`, `enumerateDevices` or `getDisplayMedia`), and they are
+  expected to fail: `css/cssom` none, `html/semantics/forms` 165 (164 testdriver, 1 https), `webrtc` 103 (102 https, 17
+  testdriver, 11 devices), `mediacapture-streams` 57 (57 https, 47 testdriver, 54 devices). Measured when they were
+  vendored (2 cores): reftests `css/cssom` 5 of 9, `html/semantics/forms` 49 of 149 (they run in the reftest run, as
+  `css` and `html/semantics` are among its directories); testharness.js subtests
+  (1098 pages, 107 timed out) `css/cssom` 2267 of 3841 (59.0 %), `html/semantics/forms` 1629 of 5371
+  (30.3 %), `webrtc` 9 of 1830 (0.5 %; most pages stop without `RTCPeerConnection`), `mediacapture-streams` 6 of 215
+  (2.8 %), together 3911 of 11257. Of these, the pages named in `needs-https-or-devices.txt` passed 13 of 1265 subtests
+  (forms 4 of 439, webrtc 3 of 614, mediacapture-streams 6 of 212). `baseline.txt` went up by the reftests (4578 + 54 of 11209 + 158),
+  `baseline-testharness-all.txt` by the testharness.js subtests (37285 + 3911 of 81475 + 11257). Their testharness.js pages run in
+  the nightly run of every page (`--wpt-testharness-all`), not in the default one.
 - The runner's reftest run takes the reftests of `css/` (so also `css/css-shadow/`), of the JavaScript directories, of
   `html/canvas/`, of the dialog, popover and inert directories, of `shadow-dom/`, `intersection-observer/`,
   `resize-observer/` and `svg/`; its testharness run takes every testharness.js page that is no reftest and the generated window

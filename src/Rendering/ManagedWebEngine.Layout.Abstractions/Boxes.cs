@@ -58,6 +58,12 @@ public abstract class Box
         child.Parent = this;
         _children.Add(child);
     }
+
+    /// <summary>
+    /// Takes the box out of its parent for the box tree builder (#1478), which moves the kept boxes of an unchanged subtree into
+    /// the new boxes of their changed ancestors. The old parent is dropped with the old tree, so it keeps its list as it is.
+    /// </summary>
+    internal void DetachFromParent() => Parent = null;
 }
 
 public enum FormattingContextKind : byte

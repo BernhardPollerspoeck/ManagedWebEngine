@@ -260,9 +260,16 @@ internal sealed partial class Compiler
                 bodyStatements.Add(compiler.Assign(scope, function.Id!.Name, compiler.MakeFunction(function, function.Id.Name)));
             }
 
-            foreach (var statement in statements)
+            if (DeclaresUsing(statements, out var async))
             {
-                bodyStatements.Add(compiler.Statement(statement));
+                bodyStatements.Add(compiler.DisposalScope(async, () => E.Block(typeof(void), statements.Select(compiler.Statement).Append(E.Empty()))));
+            }
+            else
+            {
+                foreach (var statement in statements)
+                {
+                    bodyStatements.Add(compiler.Statement(statement));
+                }
             }
         }
 
@@ -595,25 +602,32 @@ internal sealed partial class Compiler
                 }
             }
 
-            JumpEntry? entry = null;
-            if (labels.Count > 0)
+            E Body()
             {
-                entry = new JumpEntry(labels, E.Label("labelEnd"), null, false);
-                _fn.Jumps.Add(entry);
+                var body = new List<E>();
+                JumpEntry? entry = null;
+                if (labels.Count > 0)
+                {
+                    entry = new JumpEntry(labels, E.Label("labelEnd"), null, false);
+                    _fn.Jumps.Add(entry);
+                }
+
+                foreach (var statement in statements)
+                {
+                    body.Add(Statement(statement));
+                }
+
+                if (entry is not null)
+                {
+                    _fn.Jumps.Remove(entry);
+                    body.Add(E.Label(entry.Break));
+                }
+
+                body.Add(E.Empty());
+                return E.Block(typeof(void), body);
             }
 
-            foreach (var statement in statements)
-            {
-                list.Add(Statement(statement));
-            }
-
-            if (entry is not null)
-            {
-                _fn.Jumps.Remove(entry);
-                list.Add(E.Label(entry.Break));
-            }
-
-            list.Add(E.Empty());
+            list.Add(DeclaresUsing(statements, out var async) ? DisposalScope(async, Body) : Body());
             return E.Block(typeof(void), list);
         }
         finally
@@ -704,6 +718,21 @@ internal sealed partial class Compiler
 
     private E For(ForStatement loop, IReadOnlyList<string> labels)
     {
+        if (IsUsing(loop.Init) && !_forUsingScope)
+        {
+            // The resources of a using declaration in the head are disposed when the whole loop ends.
+            _forUsingScope = true;
+            try
+            {
+                return DisposalScope(((VariableDeclaration)loop.Init!).Kind == VariableKind.AwaitUsing, () => For(loop, labels));
+            }
+            finally
+            {
+                _forUsingScope = false;
+            }
+        }
+
+        _forUsingScope = false;
         var outer = _scope;
         var scope = OpenScope(loop.Scope);
         try
@@ -908,7 +937,13 @@ internal sealed partial class Compiler
                 continue;
             }
 
-            list.Add(WriteName(id.Name, NamedValue(declarator.Init, id.Name), initialize: declaration.Kind != VariableKind.Var));
+            var value = NamedValue(declarator.Init, id.Name);
+            if (IsUsing(declaration))
+            {
+                value = UsingValue(value, declaration.Kind);
+            }
+
+            list.Add(WriteName(id.Name, value, initialize: declaration.Kind != VariableKind.Var));
         }
 
         list.Add(E.Empty());
