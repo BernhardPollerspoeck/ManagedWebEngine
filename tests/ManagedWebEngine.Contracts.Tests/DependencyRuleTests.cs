@@ -103,7 +103,7 @@ public sealed class DependencyRuleTests
     }
 
     [Fact]
-    public void Ipc_references_only_the_host_net_and_sandbox_contracts_the_linux_sandbox_and_no_package_and_the_renderer_is_a_composition_root()
+    public void Ipc_references_only_the_host_net_sandbox_and_url_check_contracts_the_linux_sandbox_and_no_package_and_the_renderer_is_a_composition_root()
     {
         var ipc = Projects["ManagedWebEngine.Ipc"];
         var renderer = Projects["ManagedWebEngine.Renderer"];
@@ -111,7 +111,7 @@ public sealed class DependencyRuleTests
         Assert.Equal(
             ["ManagedWebEngine.Gpu.Abstractions", "ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.Images.Abstractions",
                 "ManagedWebEngine.Media.Abstractions", "ManagedWebEngine.Net.Abstractions", "ManagedWebEngine.Sandbox.Abstractions",
-                "ManagedWebEngine.Sandbox.Linux"],
+                "ManagedWebEngine.Sandbox.Linux", "ManagedWebEngine.UrlCheck.Abstractions"],
             ipc.ProjectReferences.Order());
         Assert.Empty(ipc.PackageReferences);
         Assert.False(ipc.IsHost);

@@ -51,7 +51,7 @@ public static class HeadlessRenderer
     /// document's height first. When the document cannot be loaded, the engine's error page is written and the result
     /// carries the error. Every console line of the page goes to <paramref name="console"/>, if given. With
     /// <paramref name="animationTime"/> every CSS transition and animation is shown that long after it started (#1184). With
-    /// <paramref name="outOfProcess"/> the engine runs in its own process (the renderer program); the result then has no timings.
+    /// <paramref name="outOfProcess"/> the engine runs in its own process (the renderer program), which sends the timings before each frame.
     /// A script dialog (alert, confirm, prompt, beforeunload; #1271) gets the defaults at once (alert OK, confirm false, prompt
     /// null, beforeunload leave) and goes to <paramref name="dialog"/>, if given. With <paramref name="pdfPath"/> the loaded page
     /// is also printed to that PDF (#1301: A4, default margins, no backgrounds) before its PNG is written; an empty
@@ -84,7 +84,7 @@ public static class HeadlessRenderer
         try
         {
             connection = outOfProcess
-                ? HeadlessEngine.StartOutOfProcess(animationTime: animationTime, ownScriptEngine: ownScriptEngine)
+                ? HeadlessEngine.StartOutOfProcess(animationTime: animationTime, timings: true, ownScriptEngine: ownScriptEngine)
                 : HeadlessEngine.Start(timings: (_, latest) => Volatile.Write(ref timings, latest), animationTime: animationTime,
                     ownScriptEngine: ownScriptEngine);
         }
@@ -137,6 +137,15 @@ public static class HeadlessRenderer
             var message = messages.Current;
             switch (message)
             {
+                case NavigationTimingsReported reported:
+                    // Out of process (#1487): the renderer's phase timings, right before the frame they belong to.
+                    Volatile.Write(ref timings, new RenderTimings(TimeSpan.FromMilliseconds(reported.ParseMs), TimeSpan.FromMilliseconds(reported.StyleMs),
+                        TimeSpan.FromMilliseconds(reported.LayoutMs), TimeSpan.FromMilliseconds(reported.PaintMs),
+                        TimeSpan.FromMilliseconds(reported.RasterMs), TimeSpan.FromMilliseconds(reported.TotalMs))
+                    {
+                        CompositedFrames = reported.CompositedFrames,
+                    });
+                    break;
                 case NavigationFailed failed when failed.Navigation == navigation:
                     error = $"{failed.Error}: {failed.Message}";
                     break;

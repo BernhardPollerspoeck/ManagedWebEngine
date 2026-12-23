@@ -437,7 +437,13 @@ internal sealed class DateTimeFormatter
             return ("UTC", TimeZoneInfo.Utc);
         }
 
-        if (!ZoneIds.Value.TryGetValue(name, out var canonical) && !name.Contains('/'))
+        if (!ZoneIds.Value.TryGetValue(name, out var canonical) && IanaTimeZones.Names.Value.TryGetValue(name, out var listed))
+        {
+            // A name of tzdata.zi the system has no file for (a legacy link, #1472), in the data's spelling.
+            canonical = listed.Name;
+        }
+
+        if (canonical is null && !name.Contains('/'))
         {
             return null;
         }
@@ -445,7 +451,7 @@ internal sealed class DateTimeFormatter
         canonical ??= name;
         try
         {
-            var zone = TimeZoneInfo.FindSystemTimeZoneById(canonical);
+            var zone = IanaTimeZones.Find(canonical) ?? TimeZoneInfo.FindSystemTimeZoneById(canonical);
             if (TimeZoneInfo.TryConvertWindowsIdToIanaId(zone.Id, out var iana) && !canonical.Contains('/'))
             {
                 canonical = iana;

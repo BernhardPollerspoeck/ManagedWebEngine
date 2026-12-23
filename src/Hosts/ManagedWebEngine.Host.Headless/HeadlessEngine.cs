@@ -121,15 +121,21 @@ public static class HeadlessEngine
 
     /// <summary>
     /// Starts the same engine in its own process (the renderer program next to this assembly) and returns the host's end of
-    /// the connection to it; see <see cref="IpcEngineConnection"/>. The phase timings stay in that process. As in
+    /// the connection to it; see <see cref="IpcEngineConnection"/>. With <paramref name="timings"/> the renderer sends each
+    /// page's phase timings before its frames (<see cref="NavigationTimingsReported"/>, #1487). As in
     /// <see cref="Start"/>, the caret of a focused field stays on and <paramref name="animationTime"/> fixes the animation time.
     /// With <paramref name="cacheFolder"/> the network process keeps the HTTP cache on disk in that folder (#1431).
     /// <paramref name="ownScriptEngine"/> runs the renderer's pages on the own JavaScript engine (#1473).
     /// </summary>
     public static IEngineConnection StartOutOfProcess(bool useSystemFonts = false, TimeSpan? animationTime = null, UserAgentOptions? userAgent = null,
-        string? cacheFolder = null, bool ownScriptEngine = false)
+        string? cacheFolder = null, bool timings = false, bool ownScriptEngine = false)
     {
         List<string> arguments = ["--no-caret-blink"];
+        if (timings)
+        {
+            arguments.Add("--timings");
+        }
+
         if (useSystemFonts)
         {
             arguments.Add("--system-fonts");

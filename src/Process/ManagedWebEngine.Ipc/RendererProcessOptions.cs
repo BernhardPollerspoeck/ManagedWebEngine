@@ -76,4 +76,11 @@ public sealed record RendererProcessOptions
     /// process the connection starts as its transports' fallback.
     /// </summary>
     public UserAgentOptions UserAgent { get; init; } = new();
+
+    /// <summary>
+    /// The host's URL check (#1487), or null for none: every renderer, also the one of a cross-site frame, asks it over its
+    /// connection before it loads a document, as an engine in the host's process asks <c>EngineServices.UrlCheck</c>. A
+    /// check that throws answers Unknown (the engine loads the document, fail open).
+    /// </summary>
+    public ManagedWebEngine.UrlCheck.IUrlCheck? UrlCheck { get; init; }
 }
