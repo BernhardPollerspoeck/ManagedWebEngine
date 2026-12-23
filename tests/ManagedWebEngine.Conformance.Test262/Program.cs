@@ -207,6 +207,7 @@ StringBuilder OwnEngineSection() => new StringBuilder()
     .Append("`test/language` and `test/built-ins`. Skipped: the features on the own engine's skip list (`FeatureSkipList.OwnEngine`: what the skeleton ")
     .Append("does not have yet, and what no runner of the contract can give) and the Atomics/agent tests (`$262.agent`, and CanBlockIsFalse: ")
     .Append("the runner's realms are cross-origin isolated and can block, so the CanBlockIsTrue tests run, #1469). ")
+    .Append("Temporal runs only below `built-ins/Temporal/` without `ZonedDateTime/` and `Now/zonedDateTimeISO/` (part 1, #1471); its other tests stay skipped. ")
     .Append(CultureInfo.InvariantCulture, $"Run time: {minutes} min on {Environment.ProcessorCount} threads. ")
     .Append("Per test: `test262-il/results.tsv`, per directory: `test262-il/per-dir.md`.\n\n")
     .Append(table);

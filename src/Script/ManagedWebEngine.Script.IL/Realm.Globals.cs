@@ -74,6 +74,7 @@ internal sealed partial class Realm
         SetUpBinaryData();
         SetUpProxy();
         SetUpReflect();
+        SetUpTemporal();
         SetUpHost();
         // As in Chrome and the Jint realm: only a cross-origin isolated realm has SharedArrayBuffer on its global (#1469).
         if (!_options.CrossOriginIsolated)

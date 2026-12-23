@@ -158,6 +158,19 @@ public sealed class Test262RunnerTests : IDisposable
         Assert.Equal(TestResult.Pass, result.Result);
     }
 
+    [Fact]
+    public void The_own_engine_runs_Temporal_part_one_by_path_and_skips_part_two()
+    {
+        var own = FeatureSkipList.For("il");
+        Assert.True(FeatureSkipList.RunsAnyway(own, "Temporal", "file:///t/test/built-ins/Temporal/PlainDate/prototype/add/basic.js"));
+        Assert.True(FeatureSkipList.RunsAnyway(own, "Temporal", "file:///t/test/built-ins/Temporal/Now/instant/return-value.js"));
+        Assert.False(FeatureSkipList.RunsAnyway(own, "Temporal", "file:///t/test/built-ins/Temporal/ZonedDateTime/from/basic.js"));
+        Assert.False(FeatureSkipList.RunsAnyway(own, "Temporal", "file:///t/test/built-ins/Temporal/Now/zonedDateTimeISO/basic.js"));
+        Assert.False(FeatureSkipList.RunsAnyway(own, "Temporal", "file:///t/test/intl402/Temporal/PlainDate/from/basic.js"));
+        Assert.False(FeatureSkipList.RunsAnyway(own, "BigInt", "file:///t/test/built-ins/Temporal/PlainDate/from/basic.js"));
+        Assert.False(FeatureSkipList.RunsAnyway(FeatureSkipList.For("jint"), "Temporal", "file:///t/test/built-ins/Temporal/PlainDate/from/basic.js"));
+    }
+
     /// <summary>Runs a test as the file test.js in this test's own folder.</summary>
     [Fact]
     public void The_own_engine_runs_the_harness_with_its_own_skip_list()

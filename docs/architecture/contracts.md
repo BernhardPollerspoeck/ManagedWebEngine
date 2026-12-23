@@ -3393,6 +3393,26 @@ generator syntax, as the ticket owner decided (generators are another piece of t
 in the harness; Iterator.zip (`joint-iteration`, not in ECMAScript 2025) is skipped like
 Iterator.concat.
 
+Temporal, part 1 (#1471, `Builtins/Temporal/*.cs`, `TemporalTests`): `Temporal.Duration`, `Instant`, `PlainDate`,
+`PlainTime`, `PlainDateTime`, `PlainYearMonth`, `PlainMonthDay` and `Temporal.Now` (without `zonedDateTimeISO`) in the ISO
+8601 calendar, after the current proposal text. Values are CLR objects (`JsTemporalDuration` with its ten fields as
+doubles, `JsTemporalInstant` with its epoch nanoseconds as `BigInteger`, the Plain types with an `IsoDate` and `IsoTime`
+and the calendar id); time durations and epoch nanoseconds are exact `BigInteger` arithmetic, and every rounding
+(RoundNumberToIncrement, NudgeToCalendarUnit, NudgeToDayOrTime, BubbleRelativeDuration) compares exact integer
+fractions, so no double rounding reaches a result; `total` divides exactly and rounds once (`TemporalMath.Divide`). The
+ISO calendar's date arithmetic is own code (days from civil, month and year balancing, ISO weeks); .NET is used only for
+named time zones (`TimeZoneInfo`) in `Temporal.Now` and `Instant.prototype.toString`'s `timeZone`, which accept UTC,
+offsets and the system's IANA zones. The strings are parsed by an own parser of the Temporal grammar
+(`TemporalParser.cs`: dates, times, offsets, annotations with the critical flag, the ambiguity rules of times without
+`T`, durations with fractional hours and minutes). Property bags are read in code unit order and each field converted
+right away, as PrepareCalendarFields does; options are read before any validation. A non-ISO calendar is a RangeError,
+a `relativeTo` with a time zone too (both part 2). Where the spec text and test262 disagree, test262 wins: a rounding
+window whose end is clamped to a shorter month moves on by one step (`rounding-window.js`), and `PlainYearMonth.add`
+rejects units below months. test262: `Temporal` stays on the own engine's skip list, but `FeatureSkipList.RunsAnyway`
+runs the tests below `built-ins/Temporal/` except `ZonedDateTime/` and `Now/zonedDateTimeISO/`; part 2 (ZonedDateTime,
+time zones, other calendars, intl402) stays skipped. Of those tests 3478 of 3705 pass (93.9 %); the failures use
+`Temporal.ZonedDateTime`, `toZonedDateTime`, `toZonedDateTimeISO` or a zoned `relativeTo`, which part 2 brings.
+
 Round 2, #1408: **optional chaining** (`a?.b`, `a?.[k]`, `f?.()`; `Compiler.Chains.cs`): a `ChainExpression` compiles its
 links innermost first, each passing its value on to the rest of the chain, so a `?.` whose left side is null or undefined
 skips the whole chain (a conditional, no jump out of an expression); a call keeps its member's object as `this`, also
