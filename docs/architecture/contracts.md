@@ -3414,10 +3414,27 @@ offsets and the system's IANA zones. The strings are parsed by an own parser of 
 right away, as PrepareCalendarFields does; options are read before any validation. A non-ISO calendar is a RangeError,
 a `relativeTo` with a time zone too (both part 2). Where the spec text and test262 disagree, test262 wins: a rounding
 window whose end is clamped to a shorter month moves on by one step (`rounding-window.js`), and `PlainYearMonth.add`
-rejects units below months. test262: `Temporal` stays on the own engine's skip list, but `FeatureSkipList.RunsAnyway`
-runs the tests below `built-ins/Temporal/` except `ZonedDateTime/` and `Now/zonedDateTimeISO/`; part 2 (ZonedDateTime,
-time zones, other calendars, intl402) stays skipped. Of those tests 3478 of 3705 pass (93.9 %); the failures use
+rejects units below months. test262 (until #1472): `Temporal` stayed on the own engine's skip list, but
+`FeatureSkipList.RunsAnyway` ran the tests below `built-ins/Temporal/` except `ZonedDateTime/` and
+`Now/zonedDateTimeISO/`. Of those tests 3478 of 3705 pass (93.9 %); the failures use
 `Temporal.ZonedDateTime`, `toZonedDateTime`, `toZonedDateTimeISO` or a zoned `relativeTo`, which part 2 brings.
+
+Temporal, part 2 (#1472, `Builtins/Temporal/TemporalZonedDateTimeBuiltins.cs`, `TemporalTimeZones.cs`, `TemporalTests`):
+`Temporal.ZonedDateTime` (`JsZonedDateTime`: epoch nanoseconds as `BigInteger`, the time zone and calendar ids) with all
+its getters and methods, `Temporal.Now.zonedDateTimeISO`, `Instant.prototype.toZonedDateTimeISO`,
+`PlainDate`/`PlainDateTime.prototype.toZonedDateTime`, the other types' `from` of a ZonedDateTime and a ZonedDateTime
+`relativeTo` of `Duration.compare`, `round` and `total` (RoundRelativeDuration takes the zone's epoch function, so days
+are wall-clock days: NudgeToZonedTime and a day as an irregular unit). Time zones: UTC and offsets are computed; named
+zones are the system's IANA data through `TimeZoneInfo` (tzdata on Linux, ICU's mapping to the Windows zones on
+Windows; the Windows job runs the named-zone test of `TemporalTests` too). GetPossibleEpochNanoseconds asks the offsets
+a day before and after a wall-clock time, so a gap gives none and an overlap two; disambiguation (`compatible`,
+`earlier`, `later`, `reject`) and the `offset` option (`prefer`, `use`, `ignore`, `reject`, minute matching for
+strings) follow InterpretISODateTimeOffset. Transitions (`getTimeZoneTransition`, the start of a day in a gap) sample the
+zone day by day from 1700 to the end of its rules and find the change to the second; `TimeZoneInfo` covers the years 1 to
+9999, outside them a zone keeps its edge offset. `timeZoneId` keeps the name as given (case as the system spells it, no
+canonicalisation); `equals` treats UTC's aliases and names with the same rules as one zone. The ISO 8601 calendar only:
+test262's `built-ins/Temporal` needs no other; intl402's calendars and Temporal's intl402 formatting are not in the own
+engine. test262: `Temporal` and `canonical-tz` are off the own engine's skip list (`RunsAnyway` is gone).
 
 Round 2, #1408: **optional chaining** (`a?.b`, `a?.[k]`, `f?.()`; `Compiler.Chains.cs`): a `ChainExpression` compiles its
 links innermost first, each passing its value on to the rest of the chain, so a `?.` whose left side is null or undefined

@@ -1,6 +1,9 @@
 namespace ManagedWebEngine.Script.IL.Tests;
 
-/// <summary>Temporal part 1 (#1471): Duration, Instant, the Plain types and Now in the ISO 8601 calendar.</summary>
+/// <summary>
+/// Temporal part 1 (#1471): Duration, Instant, the Plain types and Now in the ISO 8601 calendar; part 2 (#1472): ZonedDateTime
+/// and the time zones under it.
+/// </summary>
 public sealed class TemporalTests
 {
     private readonly TestHost _host = new();
@@ -114,6 +117,47 @@ public sealed class TemporalTests
             var shifted = Temporal.Now.plainDateTimeISO('+05:00');
             var hours = utc.until(shifted).total('hours');
             console.log(now >= before && now - before < 60000, hours > 4.9 && hours < 5.1, Temporal.Now.plainDateISO('T12:00[UTC]') instanceof Temporal.PlainDate);
+            """));
+    }
+
+    /// <summary>
+    /// The named zones come from the system's IANA data (tzdata on Linux, ICU and the Windows zones on Windows); the Windows
+    /// job of ci.yml runs this test too, so both give the same 2024 rules of Vienna and New York.
+    /// </summary>
+    [Fact]
+    public void ZonedDateTimesResolveGapsAndOverlapsOfNamedZonesTheSameOnEverySystem()
+    {
+        Assert.Equal("""
+            2024-03-31T03:30:00+02:00[Europe/Vienna] 2024-03-31T01:30:00+01:00[Europe/Vienna] RangeError
+            2024-10-27T02:30:00+02:00[Europe/Vienna] 2024-10-27T02:30:00+01:00[Europe/Vienna] RangeError
+            23 25 24
+            2024-03-31T03:00:00+02:00[Europe/Vienna] 2024-03-31T03:00:00+02:00[Europe/Vienna]
+            2024-03-10T03:30:00-04:00[America/New_York] -04:00 -14400000000000
+            2024-03-31T12:00:00+02:00[Europe/Vienna] 2024-03-31T13:00:00+02:00[Europe/Vienna]
+            P1D PT23H PT24H
+            P1DT1H 1.0416666666666667 -1
+            2024-03-30T01:00:00+01:00[Europe/Vienna] 2024-03-31T00:00:00+01:00[Europe/Vienna]
+            """, Run("""
+            var Z = Temporal.ZonedDateTime;
+            function error(f) { try { f(); return 'none'; } catch (e) { return e.name; } }
+            console.log(Z.from('2024-03-31T02:30[Europe/Vienna]').toString(), Z.from('2024-03-31T02:30[Europe/Vienna]', { disambiguation: 'earlier' }).toString(),
+              error(() => Z.from('2024-03-31T02:30[Europe/Vienna]', { disambiguation: 'reject' })));
+            console.log(Z.from('2024-10-27T02:30[Europe/Vienna]').toString(), Z.from('2024-10-27T02:30[Europe/Vienna]', { disambiguation: 'later' }).toString(),
+              error(() => Z.from('2024-10-27T02:30+03:00[Europe/Vienna]')));
+            var spring = Z.from('2024-03-31T12:00[Europe/Vienna]'), fall = Z.from('2024-10-27T12:00[Europe/Vienna]');
+            console.log(spring.hoursInDay, fall.hoursInDay, Z.from('2024-06-01T12:00[Europe/Vienna]').hoursInDay);
+            console.log(Z.from('2024-01-01T00:00[Europe/Vienna]').getTimeZoneTransition('next').toString(),
+              Z.from('2024-06-01T00:00[Europe/Vienna]').getTimeZoneTransition({ direction: 'previous' }).toString());
+            var ny = Z.from('2024-03-10T02:30[America/New_York]');
+            console.log(ny.toString(), ny.offset, ny.offsetNanoseconds);
+            var before = Z.from('2024-03-30T12:00[Europe/Vienna]');
+            console.log(before.add({ days: 1 }).toString(), before.add({ hours: 24 }).toString());
+            console.log(before.until(before.add({ days: 1 }), { largestUnit: 'days' }).toString(), before.until(before.add({ days: 1 })).toString(),
+              before.until(before.add({ hours: 24 })).toString());
+            var day = Temporal.Duration.from({ hours: 24 });
+            console.log(day.round({ largestUnit: 'days', relativeTo: before }).toString(), day.total({ unit: 'days', relativeTo: '2024-03-30T12:00[Europe/Vienna]' }),
+              Temporal.Duration.compare({ days: 1 }, { hours: 24 }, { relativeTo: before }));
+            console.log(Z.from('2024-03-30T00:30[Europe/Vienna]').round({ smallestUnit: 'hour' }).toString(), spring.startOfDay().toString());
             """));
     }
 }
