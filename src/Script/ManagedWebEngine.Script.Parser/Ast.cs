@@ -95,6 +95,12 @@ public enum VariableKind
     Var,
     Let,
     Const,
+
+    /// <summary>A <c>using</c> declaration (explicit resource management).</summary>
+    Using,
+
+    /// <summary>An <c>await using</c> declaration (explicit resource management).</summary>
+    AwaitUsing,
 }
 
 public sealed record VariableDeclaration(VariableKind Kind, IReadOnlyList<VariableDeclarator> Declarations) : Statement;
@@ -151,9 +157,17 @@ public sealed record ArrowFunctionExpression(
     public bool Generator => false;
 }
 
-public sealed record ClassDeclaration(Identifier? Id, Expression? SuperClass, ClassBody Body) : Statement;
+public sealed record ClassDeclaration(Identifier? Id, Expression? SuperClass, ClassBody Body) : Statement
+{
+    /// <summary>The class's decorators (<c>@dec class C {}</c>), in source order.</summary>
+    public IReadOnlyList<Expression> Decorators { get; init; } = [];
+}
 
-public sealed record ClassExpression(Identifier? Id, Expression? SuperClass, ClassBody Body) : Expression;
+public sealed record ClassExpression(Identifier? Id, Expression? SuperClass, ClassBody Body) : Expression
+{
+    /// <summary>The class's decorators (<c>@dec class {}</c>), in source order.</summary>
+    public IReadOnlyList<Expression> Decorators { get; init; } = [];
+}
 
 /// <summary>The members: <see cref="MethodDefinition"/>, <see cref="PropertyDefinition"/> and <see cref="StaticBlock"/>.</summary>
 public sealed record ClassBody(IReadOnlyList<Node> Body) : Node;
@@ -168,11 +182,22 @@ public enum MethodKind
 
 /// <summary>A class method; <paramref name="Key"/> is an expression or a <see cref="PrivateIdentifier"/>.</summary>
 public sealed record MethodDefinition(Expression Key, FunctionExpression Value, MethodKind Kind, bool Computed, bool Static)
-    : Node;
+    : Node
+{
+    /// <summary>The element's decorators, in source order.</summary>
+    public IReadOnlyList<Expression> Decorators { get; init; } = [];
+}
 
 /// <summary>A class field; <paramref name="Value"/> is its initializer (its own scope: a method-like function scope).</summary>
 public sealed record PropertyDefinition(Expression Key, Expression? Value, bool Computed, bool Static, ScopeInfo? ValueScope)
-    : Node;
+    : Node
+{
+    /// <summary>The element's decorators, in source order.</summary>
+    public IReadOnlyList<Expression> Decorators { get; init; } = [];
+
+    /// <summary>An auto-accessor (<c>accessor x = 1;</c>): a getter and setter pair over a private storage field.</summary>
+    public bool Accessor { get; init; }
+}
 
 public sealed record StaticBlock(IReadOnlyList<Statement> Body, ScopeInfo Scope) : Node;
 

@@ -69,33 +69,42 @@ internal sealed partial class Compiler
             E.Assign(env, E.Convert(E.ArrayIndex(fn.Arguments, E.Constant(0)), typeof(Env))),
             E.IfThen(E.Equal(E.ArrayLength(fn.Arguments), E.Constant(2)), E.Block(init)),
         };
-        foreach (var statement in program.Body)
+        E CompileStatements()
         {
-            switch (statement)
+            var statements = new List<E>();
+            foreach (var statement in program.Body)
             {
-                case ImportDeclaration or ExportAllDeclaration or ExportNamedDeclaration { Declaration: null }:
-                    break;
-                case ExportNamedDeclaration { Declaration: { } declaration }:
-                    body.Add(compiler.Statement(declaration));
-                    break;
-                case ExportDefaultDeclaration { Declaration: FunctionDeclaration }:
-                    break;
-                case ExportDefaultDeclaration { Declaration: ClassDeclaration { Id: not null } declaration }:
-                    body.Add(compiler.Statement(declaration));
-                    break;
-                case ExportDefaultDeclaration { Declaration: ClassDeclaration declaration }:
-                    body.Add(E.Block(typeof(void), compiler.WriteName(DefaultBinding,
-                        compiler.Class(null, declaration.SuperClass, declaration.Body, "default", declaration), initialize: true)));
-                    break;
-                case ExportDefaultDeclaration { Declaration: JsExpression value }:
-                    body.Add(E.Block(typeof(void), compiler.WriteName(DefaultBinding, compiler.NamedValue(value, "default"), initialize: true)));
-                    break;
-                default:
-                    body.Add(compiler.Statement(statement));
-                    break;
+                switch (statement)
+                {
+                    case ImportDeclaration or ExportAllDeclaration or ExportNamedDeclaration { Declaration: null }:
+                        break;
+                    case ExportNamedDeclaration { Declaration: { } declaration }:
+                        statements.Add(compiler.Statement(declaration));
+                        break;
+                    case ExportDefaultDeclaration { Declaration: FunctionDeclaration }:
+                        break;
+                    case ExportDefaultDeclaration { Declaration: ClassDeclaration { Id: not null } declaration }:
+                        statements.Add(compiler.Statement(declaration));
+                        break;
+                    case ExportDefaultDeclaration { Declaration: ClassDeclaration declaration }:
+                        statements.Add(E.Block(typeof(void), compiler.WriteName(DefaultBinding,
+                            compiler.Class(null, declaration.SuperClass, declaration.Body, "default", declaration), initialize: true)));
+                        break;
+                    case ExportDefaultDeclaration { Declaration: JsExpression value }:
+                        statements.Add(E.Block(typeof(void), compiler.WriteName(DefaultBinding, compiler.NamedValue(value, "default"), initialize: true)));
+                        break;
+                    default:
+                        statements.Add(compiler.Statement(statement));
+                        break;
+                }
             }
+
+            statements.Add(E.Empty());
+            return E.Block(typeof(void), statements);
         }
 
+        // A using declaration at the module's top level: disposed when the module body ends (#1470).
+        body.Add(DeclaresUsing(program.Body, out var disposesAsync) ? compiler.DisposalScope(disposesAsync, CompileStatements) : CompileStatements());
         body.Add(E.Label(fn.Return, UndefinedConstant));
         var block = E.Block(typeof(object), [env, .. fn.Locals], body);
         var parameters = new[] { fn.Callee, fn.This, fn.Arguments, fn.NewTarget };

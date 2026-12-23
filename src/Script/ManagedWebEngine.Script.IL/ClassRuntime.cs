@@ -29,13 +29,20 @@ internal sealed class PrivateElement(PrivateName name, PrivateElementKind kind)
 }
 
 /// <summary>A ClassFieldDefinition: the key (a property key or a <see cref="PrivateName"/>) and the initializer, if any.</summary>
-internal sealed record ClassField(object Key, JsFunction? Initializer, bool NamesAnonymousFunction);
+internal sealed record ClassField(object Key, JsFunction? Initializer, bool NamesAnonymousFunction)
+{
+    /// <summary>The initializers field decorators returned (#1470), applied to the value in turn.</summary>
+    public List<JsFunction>? Initializers { get; set; }
+
+    /// <summary>The initializers a field decorator's addInitializer added, called once the field is defined.</summary>
+    public List<JsFunction>? ExtraInitializers { get; set; }
+}
 
 /// <summary>
 /// ClassDefinitionEvaluation at run time: the compiled class body calls it element by element, in source order (the
 /// constructor first, then methods, accessors and fields with their computed keys, then the static elements).
 /// </summary>
-internal sealed class ClassBuilder
+internal sealed partial class ClassBuilder
 {
     private readonly List<object> _staticElements = [];
     private readonly List<PrivateElement> _staticPrivateMethods = [];
@@ -102,6 +109,11 @@ internal sealed class ClassBuilder
     {
         var target = isStatic ? (JsObject)Constructor : Prototype;
         var name = Operations.ToPropertyKey(key);
+        if (TakeDecorators() is { } decorators)
+        {
+            DecorateMethod(decorators, isStatic, name, kind);
+        }
+
         var method = (ScriptFunctionObject)function;
         method.HomeObject = target;
         Runtime.SetFunctionName(method, name, kind switch { 1 => "get", 2 => "set", _ => string.Empty });
@@ -137,6 +149,11 @@ internal sealed class ClassBuilder
     public void DefinePrivateMethod(bool isStatic, object privateName, object function, int kind)
     {
         var name = (PrivateName)privateName;
+        if (TakeDecorators() is { } decorators)
+        {
+            DecorateMethod(decorators, isStatic, name, kind);
+        }
+
         var method = (ScriptFunctionObject)function;
         method.HomeObject = isStatic ? Constructor : Prototype;
         method.DefineOwn("name", new PropertySlot(kind switch { 1 => "get " + name.Description, 2 => "set " + name.Description, _ => name.Description },
@@ -176,6 +193,11 @@ internal sealed class ClassBuilder
         }
 
         var field = new ClassField(fieldKey, function, namesAnonymousFunction);
+        if (TakeDecorators() is { } decorators)
+        {
+            DecorateField(decorators, isStatic, field);
+        }
+
         if (isStatic)
         {
             _staticElements.Add(field);
@@ -203,6 +225,11 @@ internal sealed class ClassBuilder
             ClassRuntime.AddPrivateMethod(constructor, method, constructor);
         }
 
+        foreach (var initializer in _staticExtraInitializers)
+        {
+            initializer.Call(constructor, []);
+        }
+
         foreach (var element in _staticElements)
         {
             if (element is ClassField field)
@@ -215,7 +242,12 @@ internal sealed class ClassBuilder
             }
         }
 
-        return constructor;
+        foreach (var initializer in _classExtraInitializers)
+        {
+            initializer.Call(Result, []);
+        }
+
+        return Result;
     }
 }
 
@@ -232,6 +264,11 @@ internal static class ClassRuntime
         foreach (var method in constructor.PrivateMethods ?? [])
         {
             AddPrivateMethod(instance, method, constructor);
+        }
+
+        foreach (var initializer in constructor.ExtraInitializers ?? [])
+        {
+            initializer.Call(instance, []);
         }
 
         foreach (var field in constructor.Fields ?? [])
@@ -260,6 +297,11 @@ internal static class ClassRuntime
     public static void DefineField(JsObject receiver, ClassField field)
     {
         var value = field.Initializer is { } initializer ? initializer.Call(receiver, []) : Undefined.Value;
+        foreach (var decorated in field.Initializers ?? [])
+        {
+            value = decorated.Call(receiver, [value]);
+        }
+
         if (field.NamesAnonymousFunction && value is ScriptFunctionObject function && function.GetOwn("name") is { Value: "" })
         {
             function.DefineOwn("name", new PropertySlot(field.Key.ToString()!, PropertyFlags.Configurable));
@@ -279,6 +321,7 @@ internal static class ClassRuntime
             }
 
             receiver.PrivateElements[name] = new PrivateElement(name, PrivateElementKind.Field) { Value = value };
+            RunExtraInitializers(receiver, field);
             return;
         }
 
@@ -294,6 +337,15 @@ internal static class ClassRuntime
         }
 
         receiver.DefineOwn(key, new PropertySlot(value, PropertyFlags.All));
+        RunExtraInitializers(receiver, field);
+    }
+
+    private static void RunExtraInitializers(JsObject receiver, ClassField field)
+    {
+        foreach (var initializer in field.ExtraInitializers ?? [])
+        {
+            initializer.Call(receiver, []);
+        }
     }
 
     private static PrivateElement? FindPrivate(object target, PrivateName name) =>

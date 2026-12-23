@@ -8,19 +8,56 @@ using ManagedWebEngine.Conformance.Wpt;
 
 // Speedometer 3 in ManagedWebEngine and in Playwright's Chromium.
 // Usage: <speedometer-folder> <results-folder> [--total-minutes 45] [--workload-seconds 120]
-//        --engine-worker <url> <workload>   (the child process of one ManagedWebEngine workload)
-if (args is ["--engine-worker", var workerUrl, var workerWorkload])
+//        [--workload <name>]... [--script-timeout <seconds>|off] [--step-log <seconds>] [--trace]   (profiling, #1476)
+//        --engine-worker <url> <workload> <seconds> [--script-timeout <s>|off] [--step-log <file> <seconds>]
+//                                           (the child process of one ManagedWebEngine workload)
+const string usage = "Usage: <speedometer-folder> <results-folder> [--total-minutes 45] [--workload-seconds 120] "
+    + "[--workload <name>]... [--script-timeout <seconds>|off] [--step-log <seconds>] [--trace]";
+if (args is ["--engine-worker", var workerUrl, var workerWorkload, var workerSeconds, .. var workerOptions])
 {
-    return await EngineRunner.RunWorkerAsync(workerUrl, workerWorkload);
+    string? workerScriptTimeout = null;
+    StepLogOptions? workerStepLog = null;
+    for (var i = 0; i < workerOptions.Length; i++)
+    {
+        switch (workerOptions[i])
+        {
+            case "--script-timeout" when i + 1 < workerOptions.Length:
+                workerScriptTimeout = workerOptions[++i];
+                break;
+            case "--step-log" when i + 2 < workerOptions.Length:
+                workerStepLog = new StepLogOptions(workerOptions[i + 1], double.Parse(workerOptions[i + 2], CultureInfo.InvariantCulture));
+                i += 2;
+                break;
+        }
+    }
+
+    return await EngineRunner.RunWorkerAsync(workerUrl, workerWorkload,
+        TimeSpan.FromSeconds(double.Parse(workerSeconds, CultureInfo.InvariantCulture)), workerScriptTimeout, workerStepLog);
 }
 
 var positional = new List<string>();
 var totalLimit = TimeSpan.FromMinutes(45);
 var workloadTimeout = TimeSpan.FromSeconds(120);
+var onlyWorkloads = new List<string>();
+string? scriptTimeout = null;
+double? stepLogSeconds = null;
+var trace = false;
 for (var i = 0; i < args.Length; i++)
 {
     switch (args[i])
     {
+        case "--workload" when i + 1 < args.Length:
+            onlyWorkloads.Add(args[++i]);
+            break;
+        case "--script-timeout" when i + 1 < args.Length:
+            scriptTimeout = args[++i];
+            break;
+        case "--step-log" when i + 1 < args.Length:
+            stepLogSeconds = double.Parse(args[++i], CultureInfo.InvariantCulture);
+            break;
+        case "--trace":
+            trace = true;
+            break;
         case "--total-minutes" when i + 1 < args.Length:
             totalLimit = TimeSpan.FromMinutes(double.Parse(args[++i], CultureInfo.InvariantCulture));
             break;
@@ -33,9 +70,19 @@ for (var i = 0; i < args.Length; i++)
     }
 }
 
-if (positional.Count != 2)
+if (positional.Count != 2 || stepLogSeconds is <= 0)
 {
-    Console.Error.WriteLine("Usage: <speedometer-folder> <results-folder> [--total-minutes 45] [--workload-seconds 120]");
+    Console.Error.WriteLine(usage);
+    return 2;
+}
+
+try
+{
+    Workloads.ScriptLimits(scriptTimeout);
+}
+catch (FormatException exception)
+{
+    Console.Error.WriteLine(exception.Message);
     return 2;
 }
 
@@ -43,6 +90,21 @@ var folder = Path.GetFullPath(positional[0]);
 var resultsFolder = positional[1];
 Directory.CreateDirectory(resultsFolder);
 var workloads = Workloads.DefaultSuites(folder);
+if (onlyWorkloads.FirstOrDefault(name => !workloads.Contains(name)) is { } unknown)
+{
+    Console.Error.WriteLine($"Unknown workload '{unknown}'; the default workloads: {string.Join(", ", workloads)}");
+    return 2;
+}
+
+if (onlyWorkloads.Count > 0)
+{
+    workloads = workloads.Where(onlyWorkloads.Contains).ToList();
+}
+
+// The profiling outputs of #1476 per workload, next to results.json: <workload>.nettrace and <workload>.steps.tsv.
+EngineRunOptions EngineOptions(string workload) => new(scriptTimeout,
+    trace ? Path.Combine(resultsFolder, workload + ".nettrace") : null,
+    stepLogSeconds is { } seconds ? new StepLogOptions(Path.Combine(resultsFolder, workload + ".steps.tsv"), seconds) : null);
 using var server = new StaticFileServer(folder);
 var total = Stopwatch.StartNew();
 
@@ -83,7 +145,7 @@ var engineResults = new List<WorkloadResult>();
 foreach (var workload in workloads)
 {
     var result = TimeoutLeft() is { } timeout
-        ? await EngineRunner.RunAsync(server.BaseUrl, workload, timeout)
+        ? await EngineRunner.RunAsync(server.BaseUrl, workload, timeout, EngineOptions(workload))
         : NotRun(workload, "total time limit reached");
     engineResults.Add(result);
     Console.WriteLine($"ManagedWebEngine {workload}: {Describe(result)}");
@@ -109,6 +171,9 @@ var json = new
     Iterations = 1,
     TotalLimitMinutes = totalLimit.TotalMinutes,
     WorkloadTimeoutSeconds = workloadTimeout.TotalSeconds,
+    ScriptTimeout = scriptTimeout ?? "default",
+    Trace = trace,
+    StepLogSeconds = stepLogSeconds,
     DurationSeconds = Math.Round(total.Elapsed.TotalSeconds, 1),
     ManagedWebEngine = new { Score = engineScore, Workloads = engineResults },
     Chromium = new { Version = chromiumVersion, NotAvailable = chromiumError, Score = chromiumScore, Workloads = chromiumResults },
@@ -138,6 +203,20 @@ foreach (var workload in workloads)
         $"| {workload} | {Status(ours)} | {Ms(ours)} | {Seconds(ours)} | {(theirs is null ? "-" : Status(theirs))} | {(theirs is null ? "" : Ms(theirs))} | {(theirs is null ? "" : Seconds(theirs))} | {Cell(reason)} |\n");
 }
 
+// The comparison per step: Speedometer's time of each step part in both browsers, where either has one.
+var stepRows = workloads.SelectMany(workload =>
+{
+    var ours = engineResults.First(r => r.Workload == workload).Steps;
+    var theirs = chromiumResults.FirstOrDefault(r => r.Workload == workload)?.Steps ?? [];
+    return ours.Select(s => s.Key).Union(theirs.Select(s => s.Key)).Select(step =>
+        $"| {workload} | {step} | {StepMs(ours, step)} | {StepMs(theirs, step)} |\n");
+}).ToList();
+if (stepRows.Count > 0)
+{
+    summary.Append("\n| Workload | Step | ManagedWebEngine ms | Chromium ms |\n|---|---|---:|---:|\n");
+    stepRows.ForEach(row => summary.Append(row));
+}
+
 summary.Append('\n')
     .Append(CultureInfo.InvariantCulture, $"Speedometer 3.1 (`tests/data/speedometer`), its {workloads.Count} default workloads, each in a fresh page with one iteration ")
     .Append("(`index.html?startAutomatically&iterationCount=1&suite=<workload>`), served from a local server without network access. ")
@@ -158,6 +237,9 @@ static string Status(WorkloadResult result) => result.Status switch
     WorkloadStatus.TimedOut => "timed out",
     _ => "not run",
 };
+
+static string StepMs(IReadOnlyList<KeyValuePair<string, double>> steps, string step) =>
+    steps.FirstOrDefault(s => s.Key == step) is { Key: not null } found ? found.Value.ToString("0.0", CultureInfo.InvariantCulture) : "";
 
 static string Ms(WorkloadResult result) => result.TotalMs?.ToString("0.0", CultureInfo.InvariantCulture) ?? "";
 

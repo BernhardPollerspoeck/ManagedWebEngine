@@ -146,4 +146,20 @@ public sealed class EvalAndWithTests
         Assert.True(Dynamic("slow"));
         Assert.True(Dynamic("withObject"));
     }
+
+    [Fact]
+    public void WithHonoursSymbolUnscopables()
+    {
+        var output = Run("""
+            var values = 'outer', keys = 'outer', own = 'outer';
+            var target = { own: 'object', blocked: 'object', [Symbol.unscopables]: { own: false, blocked: true } };
+            var blocked = 'outer';
+            with ([1, 2]) { console.log(values + ',' + keys + ',' + length); }
+            with (target) { console.log(own + ',' + blocked); blocked = 'set'; }
+            console.log(blocked + ',' + target.blocked);
+            var env = { binding: 0, get [Symbol.unscopables]() { delete env.binding; return null; } };
+            with (env) { try { (function () { 'use strict'; return binding; })(); } catch (e) { console.log(e.name); } }
+            """);
+        Assert.Equal("outer,outer,2\nobject,outer\nset,object\nReferenceError", output);
+    }
 }

@@ -155,7 +155,7 @@ public class Element : Node
         root.MarkStyleSheetsDirty();
         SlotAssignment.AssignSlottablesForTree(root);
         MarkSubtreeStyleDirty();
-        NodeDocument.MarkLayoutDirty();
+        MarkSelfLayoutDirty();
         return root;
     }
 
@@ -210,7 +210,7 @@ public class Element : Node
 
             _customElementState = value;
             MarkSubtreeStyleDirty();
-            NodeDocument.MarkLayoutDirty();
+            MarkSelfLayoutDirty();
         }
     }
 
@@ -312,8 +312,24 @@ public class Element : Node
     /// </summary>
     public int SourceLine { get; set; }
 
-    /// <summary>Style slot (design section 2.5): written only by the style engine.</summary>
-    public object? StyleData { get; set; }
+    /// <summary>
+    /// Style slot (design section 2.5): written only by the style engine (and Core's animations). Another style marks the
+    /// element's boxes to be built again on the next layout (#1478), without asking for one itself.
+    /// </summary>
+    public object? StyleData
+    {
+        get => _styleData;
+        set
+        {
+            if (!ReferenceEquals(_styleData, value))
+            {
+                _styleData = value;
+                MarkSelfLayoutDirty(layout: false);
+            }
+        }
+    }
+
+    private object? _styleData;
 
     /// <summary>
     /// The form control state of an input, textarea, select or option (#1179); null until Core first needs it (layout then
@@ -499,7 +515,7 @@ public class Element : Node
             MarkStyleDirty();
         }
 
-        NodeDocument.MarkLayoutDirty();
+        MarkSelfLayoutDirty();
         NodeDocument.MutationListener?.AttributeChanged(this, attribute.NamespaceUri, attribute.LocalName, oldValue);
         if (NodeDocument.HasMutationObservers)
         {

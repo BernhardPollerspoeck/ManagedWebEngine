@@ -9,7 +9,14 @@ internal enum WorkloadStatus { Passed, Failed, TimedOut, NotRun }
 /// One workload's result: Speedometer's own measured time of the workload (the sum of its steps, ms), the wall time of the
 /// whole page run (load and measurement, s) and, for a failure, why (the first console error, or what else went wrong).
 /// </summary>
-internal sealed record WorkloadResult(string Workload, WorkloadStatus Status, double? TotalMs, double WallSeconds, string? Reason);
+internal sealed record WorkloadResult(string Workload, WorkloadStatus Status, double? TotalMs, double WallSeconds, string? Reason)
+{
+    /// <summary>
+    /// Speedometer's time of each step part the run finished (e.g. "Adding100Items-sync"), in ms, in their order; empty when
+    /// not read. Only Chromium's are read so far (the engine reports its steps in the step log), for the comparison per step.
+    /// </summary>
+    public IReadOnlyList<KeyValuePair<string, double>> Steps { get; init; } = [];
+}
 
 /// <summary>The Speedometer suites ("workloads") of the vendored copy, and the page URL and result script of one run.</summary>
 internal static partial class Workloads
@@ -63,4 +70,43 @@ internal static partial class Workloads
         var geomean = Math.Exp(values.Sum(Math.Log) / values.Count);
         return 1000 / geomean;
     }
+
+    /// <summary>
+    /// The script that reads the workload's step progress so far from the page's performance timeline, as the JSON text
+    /// <c>{"marks": [[name, ms], ...], "measures": [[name, ms], ...]}</c>: the marks Speedometer sets at the start and end of
+    /// each step part (e.g. "Adding100Items-start", at its startTime) and the measures of the step parts it finished (e.g.
+    /// "Adding100Items-sync", their duration), each without the "&lt;workload&gt;." prefix, in their order.
+    /// </summary>
+    public static string StepsScript(string workload) =>
+        $"(() => {{ const prefix = {System.Text.Json.JsonSerializer.Serialize(workload + ".")}; "
+        + "const pick = type => performance.getEntriesByType(type).filter(e => e.name.startsWith(prefix))"
+        + ".map(e => [e.name.slice(prefix.length), type === 'mark' ? e.startTime : e.duration]); "
+        + "return JSON.stringify({ marks: pick('mark'), measures: pick('measure') }); })()";
+
+    /// <summary>The finished step parts of a result text of <see cref="StepsScript"/> with their time (ms), in their order.</summary>
+    public static IReadOnlyList<KeyValuePair<string, double>> ParseStepMeasures(string stepsJson) => ParseEntries(stepsJson, "measures");
+
+    /// <summary>The latest mark of a result text of <see cref="StepsScript"/> (where the workload is), null before its first step.</summary>
+    public static string? LastStepMark(string stepsJson) => ParseEntries(stepsJson, "marks") is { Count: > 0 } marks ? marks[^1].Key : null;
+
+    private static List<KeyValuePair<string, double>> ParseEntries(string stepsJson, string property)
+    {
+        using var document = System.Text.Json.JsonDocument.Parse(stepsJson);
+        return document.RootElement.GetProperty(property).EnumerateArray()
+            .Select(entry => KeyValuePair.Create(entry[0].GetString()!, entry[1].GetDouble()))
+            .ToList();
+    }
+
+    /// <summary>
+    /// The script time limit of the option <c>--script-timeout</c>: seconds per script or callback, or "off" for none; null
+    /// (the engine's default, 5 s) without the option. Throws a <see cref="FormatException"/> for anything else.
+    /// </summary>
+    public static ManagedWebEngine.Script.ScriptLimits? ScriptLimits(string? scriptTimeout) => scriptTimeout switch
+    {
+        null => null,
+        "off" => new ManagedWebEngine.Script.ScriptLimits { Timeout = null },
+        _ when double.TryParse(scriptTimeout, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var seconds) && seconds > 0
+            => new ManagedWebEngine.Script.ScriptLimits { Timeout = TimeSpan.FromSeconds(seconds) },
+        _ => throw new FormatException($"--script-timeout takes seconds or off, not '{scriptTimeout}'"),
+    };
 }

@@ -101,4 +101,15 @@ public sealed class RegExpTests
         Assert.True(realm.Evaluate(new ScriptSource("console.log(/b+/.exec('abbc')[0]);", "next.js")).Succeeded);
         Assert.Equal("bb", _host.Lines.Single());
     }
+
+    [Theory]
+    // The legacy static properties (#1467): updated by every match of a RegExp made by RegExp itself.
+    [InlineData(@"(function () { /(b)(c)?(d)/.exec('abdx'); return [RegExp.$1, RegExp.$2, RegExp.$3, RegExp.$4, RegExp.lastMatch, RegExp['$&'], RegExp.lastParen, RegExp.leftContext, RegExp['$`'], RegExp.rightContext, RegExp.input, RegExp.$_].join('|'); })()", "b||d||bd|bd|d|a|a|x|abdx|abdx")]
+    [InlineData(@"(function () { 'xay'.replace(/a/, ''); RegExp.input = 'set'; return RegExp.leftContext + RegExp['$_'] + RegExp[""$'""]; })()", "xsety")]
+    [InlineData(@"(function () { var d = Object.getOwnPropertyDescriptor(RegExp, '$1'); return [typeof d.get, d.set, d.enumerable, d.configurable]; })()", "function,,false,true")]
+    // Only on RegExp itself; after a match of a subclass instance the properties are invalidated, and compile refuses it.
+    [InlineData(@"(function () { try { Object.getOwnPropertyDescriptor(RegExp, 'lastMatch').get.call({}); } catch (e) { return e.name; } })()", "TypeError")]
+    [InlineData(@"(function () { class R extends RegExp {} var r = new R('a'); r.exec('a'); var names = []; try { RegExp.$1; } catch (e) { names.push(e.name); } try { r.compile('b'); } catch (e) { names.push(e.name); } /c/.exec('c'); return names + ',' + RegExp.lastMatch; })()", "TypeError,TypeError,c")]
+    [InlineData(@"(function () { var r = /a/g; r.compile('b+', 'i'); return r.source + r.flags + r.test('xBB'); })()", "b+itrue")]
+    public void LegacyFeatures(string expression, string expected) => Assert.Equal(expected, Eval(expression));
 }

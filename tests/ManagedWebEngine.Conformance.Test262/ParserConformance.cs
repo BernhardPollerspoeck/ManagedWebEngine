@@ -13,7 +13,7 @@ internal static class ParserConformance
     /// <summary>The features whose syntax is newer than ECMAScript 2025: out of the parser's scope.</summary>
     public static IReadOnlySet<string> SkippedFeatures { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
-        "decorators", "explicit-resource-management", "import-defer", "source-phase-imports", "source-phase-imports-module-source",
+        "import-defer", "source-phase-imports", "source-phase-imports-module-source",
     };
 
     public static TestOutcome Run(string source)

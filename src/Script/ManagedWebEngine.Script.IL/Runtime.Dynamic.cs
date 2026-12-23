@@ -11,6 +11,15 @@ internal static partial class Runtime
 
     public static Env WithEnv(Env? parent, JsObject target, CompileScope scope) => new(parent, 0, scope) { With = target };
 
+    /// <summary>HasBinding of a with object's environment (ECMA-262 9.1.1.2.1): a name its Symbol.unscopables blocks is not bound.</summary>
+    private static bool Unscopable(JsObject target, string name) =>
+        Operations.Get(target, JsSymbol.Unscopables) is JsObject unscopables && Operations.ToBoolean(Operations.Get(unscopables, name));
+
+    /// <summary>GetBindingValue of a with object's environment (9.1.1.2.6): the binding may be gone since HasBinding.</summary>
+    private static object WithGet(JsObject target, string name, bool strict) =>
+        Operations.HasProperty(target, name) ? Operations.Get(target, name)
+            : strict ? throw Operations.ReferenceError($"{name} is not defined") : Undefined.Value;
+
     /// <summary>The environment that holds a name: a with object that has it, a slot of that name, or a var of an eval.</summary>
     private static Env? Find(Env? env, string name, out int index)
     {
@@ -18,7 +27,7 @@ internal static partial class Runtime
         {
             if (e.With is { } target)
             {
-                if (Operations.HasProperty(target, name))
+                if (Operations.HasProperty(target, name) && !Unscopable(target, name))
                 {
                     index = OnWithObject;
                     return e;
@@ -44,11 +53,11 @@ internal static partial class Runtime
         return null;
     }
 
-    public static object LookupGet(Env? env, string name)
+    public static object LookupGet(Env? env, string name, bool strict)
     {
         var e = Find(env, name, out var index);
         return e is null ? GetGlobal(name)
-            : index == OnWithObject ? Operations.Get(e.With!, name)
+            : index == OnWithObject ? WithGet(e.With!, name, strict)
             : index == InExtra ? e.Extra![name]
             : Flat(CheckInitialized(e.Slots[index], name));
     }
@@ -63,6 +72,12 @@ internal static partial class Runtime
 
         if (index == OnWithObject)
         {
+            // SetMutableBinding (9.1.1.2.5): a binding the unscopables lookup deleted is a ReferenceError in strict code.
+            if (strict && !Operations.HasProperty(e.With!, name))
+            {
+                throw Operations.ReferenceError($"{name} is not defined");
+            }
+
             return Operations.Set(e.With!, name, value, strict);
         }
 
@@ -89,7 +104,7 @@ internal static partial class Runtime
     }
 
     public static string LookupTypeOf(Env? env, string name) =>
-        Find(env, name, out _) is null ? TypeOfGlobal(name) : Operations.TypeOf(LookupGet(env, name));
+        Find(env, name, out _) is null ? TypeOfGlobal(name) : Operations.TypeOf(LookupGet(env, name, false));
 
     public static bool LookupDelete(Env? env, string name)
     {
@@ -103,7 +118,7 @@ internal static partial class Runtime
     public static ValueTuple<object, object> LookupCallee(Env? env, string name)
     {
         var e = Find(env, name, out var index);
-        return e is not null && index == OnWithObject ? (Operations.Get(e.With!, name), e.With!) : (LookupGet(env, name), Undefined.Value);
+        return e is not null && index == OnWithObject ? (Operations.Get(e.With!, name), e.With!) : (LookupGet(env, name, false), Undefined.Value);
     }
 
     /// <summary>this of eval code: the nearest this binding of the caller, else the global object (an indirect eval).</summary>
