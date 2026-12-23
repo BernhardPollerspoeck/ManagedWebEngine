@@ -37,17 +37,6 @@ internal static class FeatureSkipList
     };
 
     /// <summary>
-    /// Whether a test of <paramref name="url"/> runs although <paramref name="list"/> holds its <paramref name="feature"/>:
-    /// the own engine has Temporal part 1 (#1471), so Temporal stays skipped only for the tests of part 2 (ZonedDateTime,
-    /// Temporal.Now.zonedDateTimeISO and everything outside built-ins/Temporal, such as intl402's calendars and time zones).
-    /// </summary>
-    public static bool RunsAnyway(IReadOnlyDictionary<string, string> list, string feature, string url) =>
-        ReferenceEquals(list, OwnEngine) && feature == "Temporal"
-        && url.Contains("/built-ins/Temporal/", StringComparison.Ordinal)
-        && !url.Contains("/built-ins/Temporal/ZonedDateTime/", StringComparison.Ordinal)
-        && !url.Contains("/built-ins/Temporal/Now/zonedDateTimeISO/", StringComparison.Ordinal);
-
-    /// <summary>
     /// The own engine's list (Script.IL, #1391): what no runner of the contract can give, as for Jint, and the language
     /// and library the walking skeleton does not have yet; later tickets of the epic take entries off (#1406: Symbol, the
     /// well-known symbols the language core uses, destructuring, spread, rest, for-of and Object.groupBy; #1411: Promise and
@@ -57,7 +46,7 @@ internal static class FeatureSkipList
     /// #1418: the iterator helpers; #1467: Symbol.species, Symbol.unscopables, Symbol.isConcatSpreadable, legacy-regexp and
     /// json-superset; #1468: RegExp.escape, Math.sumPrecise, uint8array-base64, Error.isError, upsert,
     /// json-parse-with-source, iterator-sequencing and joint-iteration; #1469: SharedArrayBuffer, Atomics and Atomics.waitAsync;
-    /// #1470: explicit-resource-management and decorators).
+    /// #1470: explicit-resource-management and decorators; #1471 and #1472: Temporal and canonical-tz).
     /// </summary>
     public static IReadOnlyDictionary<string, string> OwnEngine { get; } = new Dictionary<string, string>(
         Features.Where(feature => !feature.Value.StartsWith("Jint", StringComparison.Ordinal)
@@ -65,12 +54,10 @@ internal static class FeatureSkipList
             .Concat(new[]
             {
                 "tail-call-optimization",
-                "canonical-tz", "error-stack-accessor",
+                "error-stack-accessor",
                 "import-defer", "source-phase-imports", "source-phase-imports-module-source", "iterator-chunking",
                 "iterator-includes", "Iterator.prototype.join",
             }.Select(feature => new KeyValuePair<string, string>(feature, "not in the own engine's walking skeleton yet")))
-            // Temporal part 2 (ZonedDateTime, time zones, other calendars); part 1 runs by path (RunsAnyway, #1471).
-            .Append(new KeyValuePair<string, string>("Temporal", "Temporal part 2 is not in the own engine yet"))
             // Intl (#1410): what the ticket does not name (#1418 brought Segmenter and supportedValuesOf).
             .Concat(new[] { "Intl.DurationFormat", "Intl.Locale-info" }
                 .Select(feature => new KeyValuePair<string, string>(feature, "not in the own engine's Intl yet"))),

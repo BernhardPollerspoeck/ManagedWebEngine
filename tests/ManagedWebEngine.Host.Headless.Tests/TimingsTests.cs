@@ -8,14 +8,17 @@ public sealed class TimingsTests : IDisposable
 
     public void Dispose() => Directory.Delete(_folder, recursive: true);
 
-    [Fact]
-    public async Task A_render_reports_the_phase_timings_of_its_navigation()
+    // Out of process the renderer sends them before each frame (NavigationTimingsReported, #1487).
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_render_reports_the_phase_timings_of_its_navigation(bool outOfProcess)
     {
         var page = Path.Combine(_folder, "page.html");
         await File.WriteAllTextAsync(page, "<p style=\"color: green\">Hello</p>", TestContext.Current.CancellationToken);
 
         var result = await HeadlessRenderer.RenderToPngAsync(new Uri(page).AbsoluteUri, 320, 240, 1, fullPage: true,
-            Path.Combine(_folder, "page.png"), TestContext.Current.CancellationToken);
+            Path.Combine(_folder, "page.png"), TestContext.Current.CancellationToken, outOfProcess: outOfProcess);
 
         Assert.True(result.Succeeded, result.Error);
         var timings = Assert.IsType<RenderTimings>(result.Timings);

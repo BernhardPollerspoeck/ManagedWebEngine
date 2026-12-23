@@ -575,8 +575,12 @@ internal static class TemporalMath
         return result;
     }
 
+    /// <summary>The epoch nanoseconds of a date and time: in UTC without a time zone, else the zone's (compatible).</summary>
+    private static BigInteger Epoch(Func<IsoDate, IsoTime, BigInteger>? zone, IsoDate date, IsoTime time) =>
+        zone is null ? EpochNanoseconds(date, time) : zone(date, time);
+
     private static Nudge NudgeToCalendarUnit(int sign, InternalDuration duration, BigInteger destEpochNs, IsoDate date, IsoTime time,
-        double increment, TemporalUnit unit, RoundingMode mode)
+        double increment, TemporalUnit unit, RoundingMode mode, Func<IsoDate, IsoTime, BigInteger>? zone)
     {
         double r1, r2;
         DateDuration start, end;
@@ -614,8 +618,8 @@ internal static class TemporalMath
 
         CheckDateDuration(start);
         CheckDateDuration(end);
-        var startNs = EpochNanoseconds(AddDate(date, start, false), time);
-        var endNs = EpochNanoseconds(AddDate(date, end, false), time);
+        var startNs = Epoch(zone, AddDate(date, start, false), time);
+        var endNs = Epoch(zone, AddDate(date, end, false), time);
 
         // A constrained end of month can leave the destination just past the window (the rounding window of
         // years and months, test262 Duration/prototype/round/rounding-window.js): move the window one step on.
@@ -633,7 +637,7 @@ internal static class TemporalMath
             };
             CheckDateDuration(end);
             startNs = endNs;
-            endNs = EpochNanoseconds(AddDate(date, end, false), time);
+            endNs = Epoch(zone, AddDate(date, end, false), time);
         }
 
         if (sign == 1 ? !(startNs <= destEpochNs && destEpochNs <= endNs) : !(endNs <= destEpochNs && destEpochNs <= startNs))
@@ -690,8 +694,46 @@ internal static class TemporalMath
         return new Nudge(new InternalDuration(Adjust(duration.Date, days), remainder), nudged, didExpand, 0);
     }
 
+    /// <summary>NudgeToZonedTime: rounds the time part within the day the zone gives it, which need not be 24 hours long.</summary>
+    private static Nudge NudgeToZonedTime(int sign, InternalDuration duration, IsoDate date, IsoTime time,
+        Func<IsoDate, IsoTime, BigInteger> zone, double increment, TemporalUnit unit, RoundingMode mode)
+    {
+        var start = AddDate(date, duration.Date, false);
+        var end = BalanceDate(start.Year, start.Month, start.Day + sign);
+        var startNs = zone(start, time);
+        var endNs = zone(end, time);
+        var daySpan = endNs - startNs;
+        var unitIncrement = new BigInteger(increment) * UnitNanoseconds(unit);
+        var roundedTime = RoundToIncrement(duration.Time, unitIncrement, mode);
+        var beyondDaySpan = roundedTime - daySpan;
+        bool didRoundBeyondDay;
+        double dayDelta;
+        BigInteger nudged;
+        if (beyondDaySpan.Sign != -sign)
+        {
+            didRoundBeyondDay = true;
+            dayDelta = sign;
+            roundedTime = RoundToIncrement(beyondDaySpan, unitIncrement, mode);
+            nudged = roundedTime + endNs;
+        }
+        else
+        {
+            didRoundBeyondDay = false;
+            dayDelta = 0;
+            nudged = roundedTime + startNs;
+        }
+
+        if (BigInteger.Abs(roundedTime) > MaxTimeDuration)
+        {
+            throw RangeError("duration out of range");
+        }
+
+        return new Nudge(new InternalDuration(Adjust(duration.Date, duration.Date.Days + dayDelta), roundedTime), nudged,
+            didRoundBeyondDay, 0);
+    }
+
     private static InternalDuration Bubble(int sign, InternalDuration duration, BigInteger nudgedEpochNs, IsoDate date, IsoTime time,
-        TemporalUnit largestUnit, TemporalUnit smallestUnit)
+        TemporalUnit largestUnit, TemporalUnit smallestUnit, Func<IsoDate, IsoTime, BigInteger>? zone)
     {
         if (smallestUnit == largestUnit)
         {
@@ -712,7 +754,7 @@ internal static class TemporalMath
                 _ => Adjust(duration.Date, 0, duration.Date.Weeks + sign),
             };
             CheckDateDuration(end);
-            var endNs = EpochNanoseconds(AddDate(date, end, false), time);
+            var endNs = Epoch(zone, AddDate(date, end, false), time);
             var beyond = (nudgedEpochNs - endNs).Sign;
             if (beyond != -sign)
             {
@@ -727,29 +769,37 @@ internal static class TemporalMath
         return duration;
     }
 
+    /// <summary>
+    /// RoundRelativeDuration; <paramref name="zone"/> gives the epoch nanoseconds of a date and time in the time zone of a
+    /// ZonedDateTime (null for plain date-times, which count in UTC).
+    /// </summary>
     public static InternalDuration RoundRelative(InternalDuration duration, BigInteger destEpochNs, IsoDate date, IsoTime time,
-        TemporalUnit largestUnit, double increment, TemporalUnit smallestUnit, RoundingMode mode)
+        TemporalUnit largestUnit, double increment, TemporalUnit smallestUnit, RoundingMode mode,
+        Func<IsoDate, IsoTime, BigInteger>? zone = null)
     {
-        var irregular = IsCalendarUnit(smallestUnit);
+        var irregular = IsCalendarUnit(smallestUnit) || (zone is not null && smallestUnit == TemporalUnit.Day);
         var sign = duration.Sign < 0 ? -1 : 1;
         var nudge = irregular
-            ? NudgeToCalendarUnit(sign, duration, destEpochNs, date, time, increment, smallestUnit, mode)
-            : NudgeToDayOrTime(duration, destEpochNs, largestUnit, increment, smallestUnit, mode);
+            ? NudgeToCalendarUnit(sign, duration, destEpochNs, date, time, increment, smallestUnit, mode, zone)
+            : zone is not null
+                ? NudgeToZonedTime(sign, duration, date, time, zone, increment, smallestUnit, mode)
+                : NudgeToDayOrTime(duration, destEpochNs, largestUnit, increment, smallestUnit, mode);
         var result = nudge.Duration;
         if (nudge.DidExpand && smallestUnit != TemporalUnit.Week)
         {
-            result = Bubble(sign, result, nudge.NudgedEpochNs, date, time, largestUnit, Larger(smallestUnit, TemporalUnit.Day));
+            result = Bubble(sign, result, nudge.NudgedEpochNs, date, time, largestUnit, Larger(smallestUnit, TemporalUnit.Day), zone);
         }
 
         return result;
     }
 
-    public static double TotalRelative(InternalDuration duration, BigInteger destEpochNs, IsoDate date, IsoTime time, TemporalUnit unit)
+    public static double TotalRelative(InternalDuration duration, BigInteger destEpochNs, IsoDate date, IsoTime time, TemporalUnit unit,
+        Func<IsoDate, IsoTime, BigInteger>? zone = null)
     {
-        if (IsCalendarUnit(unit))
+        if (IsCalendarUnit(unit) || (zone is not null && unit == TemporalUnit.Day))
         {
             var sign = duration.Sign < 0 ? -1 : 1;
-            return NudgeToCalendarUnit(sign, duration, destEpochNs, date, time, 1, unit, RoundingMode.Trunc).Total;
+            return NudgeToCalendarUnit(sign, duration, destEpochNs, date, time, 1, unit, RoundingMode.Trunc, zone).Total;
         }
 
         return TotalTimeDuration(Add24HourDays(duration.Time, duration.Date.Days), unit);
@@ -779,6 +829,15 @@ internal static class TemporalMath
         return new InternalDuration(dateDifference, time);
     }
 
+    /// <summary>A RangeError when a date-time lies outside the range Temporal represents (ISODateTimeWithinLimits).</summary>
+    public static void CheckDateTimeWithinLimits(IsoDate date, IsoTime time)
+    {
+        if (!DateTimeWithinLimits(date, time))
+        {
+            throw RangeError("date-time outside the supported range");
+        }
+    }
+
     public static InternalDuration DifferenceDateTimeWithRounding(IsoDate d1, IsoTime t1, IsoDate d2, IsoTime t2, TemporalUnit largestUnit,
         double increment, TemporalUnit smallestUnit, RoundingMode mode)
     {
@@ -787,6 +846,8 @@ internal static class TemporalMath
             return default;
         }
 
+        CheckDateTimeWithinLimits(d1, t1);
+        CheckDateTimeWithinLimits(d2, t2);
         var diff = DifferenceDateTime(d1, t1, d2, t2, largestUnit);
         if (smallestUnit == TemporalUnit.Nanosecond && increment == 1)
         {
@@ -803,6 +864,8 @@ internal static class TemporalMath
             return 0;
         }
 
+        CheckDateTimeWithinLimits(d1, t1);
+        CheckDateTimeWithinLimits(d2, t2);
         var diff = DifferenceDateTime(d1, t1, d2, t2, unit);
         if (unit == TemporalUnit.Nanosecond)
         {

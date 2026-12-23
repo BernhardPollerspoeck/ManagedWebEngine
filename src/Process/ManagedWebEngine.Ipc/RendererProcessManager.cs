@@ -48,6 +48,11 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
     private readonly Dictionary<long, (PageState Top, PageState Frame, long RequestId)> _frameWebAuthn = [];
     private long _nextFrameWebAuthn;
 
+    // The performance figures of pages with remote frames being gathered (#1487): by the id the manager asked the page's and
+    // its frame pages' renderers with (negative, as the WebAuthn ids).
+    private readonly Dictionary<long, MetricsGathering> _metrics = [];
+    private long _nextMetrics;
+
     /// <summary>
     /// <paramref name="rendererPath"/> and <paramref name="rendererArguments"/> as for <see cref="IpcEngineConnection.Start"/>;
     /// <paramref name="options"/> default to a heartbeat every second with a timeout of 10 s and no memory limit. Throws
@@ -247,6 +252,31 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 return ValueTask.CompletedTask;
             }
 
+            // "Continue anyway" (#1487) goes to every frame of the page, as in process: a cross-site frame's renderer shows its
+            // own warning page for the URL.
+            if (message is ContinueToUnsafeUrl proceed)
+            {
+                foreach (var framePage in FramePagesOf(page))
+                {
+                    Send(framePage, proceed with { Page = framePage.Create.Page });
+                }
+            }
+
+            // A page with remote frames (#1487): its figures include its frames' work, as in process, where a cross-site
+            // frame's style, layout, paint and scripts are the page's own.
+            if (message is GetPerformanceMetrics metrics && !page.Crashed && FramePagesOf(page) is { Count: > 0 } framePages)
+            {
+                var id = -++_nextMetrics;
+                _metrics[id] = new MetricsGathering(page, metrics.RequestId, [page, .. framePages]);
+                page.Current.Outgoing.Writer.TryWrite(metrics with { RequestId = id });
+                foreach (var framePage in framePages)
+                {
+                    Send(framePage, new GetPerformanceMetrics(framePage.Create.Page, id));
+                }
+
+                return ValueTask.CompletedTask;
+            }
+
             if (!page.Crashed)
             {
                 page.Current.Outgoing.Writer.TryWrite(message);
@@ -432,6 +462,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         lock (_lock)
         {
             renderer.Connection = connection;
+            connection.Broadcast = posted => Broadcast(renderer, posted);
         }
 
         var reading = Task.Run(() => ReadAsync(renderer, connection));
@@ -451,6 +482,31 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         await connection.DisposeAsync().ConfigureAwait(false);
         await reading.ConfigureAwait(false);
     }
+
+    // A BroadcastChannel message of one renderer (#1487) goes to the other running renderers of the engine whose page or frame
+    // page shows the origin's site, pages and frame pages alike: they share the network process and so the partition; each
+    // delivers it to its channels of the origin and name. A renderer is not trusted (#1392, #1426): a message naming an
+    // origin of another site than the one its page shows is dropped, and no renderer of another site gets one.
+    private void Broadcast(Renderer from, BroadcastPosted posted)
+    {
+        var delivered = new BroadcastDelivered(posted.Origin, posted.Name, posted.Data);
+        lock (_lock)
+        {
+            // The frame pages are in _pages too.
+            if (!_pages.Values.Any(p => p.Current == from && !p.Crashed && SameSite(SiteUrlOf(p), posted.Origin)))
+            {
+                return;
+            }
+
+            foreach (var page in _pages.Values.Where(p => !p.Crashed && p.Current != from && SameSite(SiteUrlOf(p), posted.Origin)))
+            {
+                page.Current.Outgoing.Writer.TryWrite(delivered);
+            }
+        }
+    }
+
+    // The URL whose site a page's renderer shows: a frame page's is the one the manager sent it to.
+    private static string? SiteUrlOf(PageState page) => page.Owner is null ? page.Url : page.FrameUrl;
 
     private async Task ReadAsync(Renderer renderer, IpcEngineConnection connection)
     {
@@ -473,6 +529,11 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
 
                 switch (message)
                 {
+                    case PerformanceMetricsReported metrics when _metrics.TryGetValue(metrics.RequestId, out var gathering)
+                        && gathering.Waiting.Remove(page):
+                        gathering.Parts.Add(metrics);
+                        MetricsGathered(metrics.RequestId, gathering);
+                        continue;
                     case InlineResourceRequested inline when !inline.Url.StartsWith("cid:", StringComparison.OrdinalIgnoreCase)
                         || (page.Owner is null && page.Html is null):
                         // A renderer is not trusted (#1458): only cid: URLs of a page that shows the host's HTML reach the host's
@@ -547,6 +608,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
 
             page.Crashed = true;
             page.CrashMessage = message;
+            MetricsGone(page);
             DropBuffers(renderer);
             EndFrames(page);
             page.Base = null;
@@ -855,7 +917,15 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 // The host's cid: parts belong to the documents of its own pages (#1458): a cross-site frame's have none.
                 Send(framePage, new InlineResourceAnswered(framePage.Create.Page, inline.RequestId, null, null));
                 break;
-            case ConsoleMessage or CursorChanged or MediaFullscreenRequested:
+            case UnsafeUrlBackRequested:
+                // "Back to safety" on a warning page in a cross-site frame (#1487): in process the frame shows about:blank and
+                // the page stays; the frame's renderer, whose document is its top-level one, would have the host leave the tab.
+                framePage.Url = "about:blank";
+                Send(framePage, new Navigate(framePage.Create.Page, default, "about:blank") { FramePolicy = framePage.FramePolicy });
+                break;
+            case ConsoleMessage or CursorChanged or MediaFullscreenRequested or UnsafeUrlContinueRequested:
+                // "Continue anyway" on the warning page of the host's URL check in a cross-site frame (#1487) asks the host as
+                // the top-level page's would in process.
                 var top = framePage;
                 while (top.Owner is { } around)
                 {
@@ -1026,6 +1096,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
     private void EndPage(PageState framePage)
     {
         CancelFrameWebAuthn(framePage);
+        MetricsGone(framePage);
         EndFrames(framePage);
         _pages.Remove(framePage.Create.Page);
         DropBuffers(framePage.Current);
@@ -1126,6 +1197,90 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
 
         /// <summary>The id of the last frame the host got for the page.</summary>
         public long HostFrameId { get; set; }
+    }
+
+    // Called under _lock: the running frame pages of the page, down the tree.
+    private static List<PageState> FramePagesOf(PageState page)
+    {
+        var found = new List<PageState>();
+        foreach (var frame in page.Frames.Values.Where(f => !f.Child.Crashed))
+        {
+            found.Add(frame.Child);
+            found.AddRange(FramePagesOf(frame.Child));
+        }
+
+        return found;
+    }
+
+    // Called under _lock: a page whose figures were asked for is gone. Without the top-level page there is no answer (the
+    // host hears of its crash); a frame page's figures are left out.
+    private void MetricsGone(PageState page)
+    {
+        foreach (var (id, gathering) in _metrics.Where(m => m.Value.Waiting.Contains(page)).ToList())
+        {
+            gathering.Waiting.Remove(page);
+            if (gathering.Top == page)
+            {
+                _metrics.Remove(id);
+                continue;
+            }
+
+            MetricsGathered(id, gathering);
+        }
+    }
+
+    // Called under _lock: once every renderer answered, the host gets the top-level page's figures with its frames' work
+    // added: style, layout, paint, raster, script and task time of the counters and the latest frame, and the content. The
+    // frames delivered, the long tasks and the process memory stay the top-level renderer's.
+    private void MetricsGathered(long id, MetricsGathering gathering)
+    {
+        if (gathering.Waiting.Count > 0)
+        {
+            return;
+        }
+
+        _metrics.Remove(id);
+        if (gathering.Parts.Find(p => p.Page == gathering.Top.Create.Page) is not { } top)
+        {
+            return;
+        }
+
+        var (counters, last, content) = (top.Counters, top.LastFrame, top.Content);
+        foreach (var part in gathering.Parts.Where(p => p != top))
+        {
+            counters = counters with
+            {
+                StyleRecalcs = counters.StyleRecalcs + part.Counters.StyleRecalcs,
+                StyleMs = counters.StyleMs + part.Counters.StyleMs,
+                Layouts = counters.Layouts + part.Counters.Layouts,
+                LayoutMs = counters.LayoutMs + part.Counters.LayoutMs,
+                PaintMs = counters.PaintMs + part.Counters.PaintMs,
+                RasterMs = counters.RasterMs + part.Counters.RasterMs,
+                ScriptMs = counters.ScriptMs + part.Counters.ScriptMs,
+                TaskMs = counters.TaskMs + part.Counters.TaskMs,
+            };
+            last = new FramePhaseTimings(last.StyleMs + part.LastFrame.StyleMs, last.LayoutMs + part.LastFrame.LayoutMs,
+                last.PaintMs + part.LastFrame.PaintMs, last.RasterMs + part.LastFrame.RasterMs);
+            content = new PageContentCounts(content.Documents + part.Content.Documents, content.DomNodes + part.Content.DomNodes,
+                content.EventListeners + part.Content.EventListeners, content.Workers + part.Content.Workers,
+                content.DecodedImages + part.Content.DecodedImages, content.DecodedImageBytes + part.Content.DecodedImageBytes,
+                content.Canvases + part.Content.Canvases, content.CanvasBytes + part.Content.CanvasBytes);
+        }
+
+        _toHost.Writer.TryWrite(top with { RequestId = gathering.RequestId, Counters = counters, LastFrame = last, Content = content });
+    }
+
+    private sealed class MetricsGathering(PageState top, long requestId, List<PageState> waiting)
+    {
+        public PageState Top { get; } = top;
+
+        /// <summary>The host's id of the request.</summary>
+        public long RequestId { get; } = requestId;
+
+        /// <summary>The pages whose renderers have not answered yet.</summary>
+        public List<PageState> Waiting { get; } = waiting;
+
+        public List<PerformanceMetricsReported> Parts { get; } = [];
     }
 
     /// <summary>A remote frame of a page: its frame page, its place, and the frame page's last composite.</summary>

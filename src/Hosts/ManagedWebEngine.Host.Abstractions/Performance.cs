@@ -30,6 +30,16 @@ public sealed record PerformanceMetricsReported(PageId Page, long RequestId, Per
 }
 
 /// <summary>
+/// The phase timings of the page's current navigation (#1487), sent right before each of its frames by an engine in another
+/// process that was asked for them (the renderer program's <c>--timings</c>, as the headless host's <c>--timings</c> passes it):
+/// HTML parse, style, layout, paint phase and raster summed over every rendering update since the navigation started, the
+/// wall time from its start to the end of the frame, in milliseconds, and the frames composited without the paint phase. In
+/// process the host gets them as a callback of the engine (<c>EngineServices.Timings</c>) instead.
+/// </summary>
+public sealed record NavigationTimingsReported(PageId Page, float ParseMs, float StyleMs, float LayoutMs, float PaintMs, float RasterMs,
+    float TotalMs, int CompositedFrames) : EngineMessage(Page);
+
+/// <summary>
 /// The cumulative counters of a page. TimestampMs: a monotonic time in milliseconds (the engine process's clock), when the
 /// snapshot was taken. Frames: frames delivered to the host; CompositedFrames: those composited from the last display list
 /// without the paint phase. Style recalcs and layouts with their durations; paint (display list) and raster durations;
