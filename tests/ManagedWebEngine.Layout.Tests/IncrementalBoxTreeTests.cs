@@ -147,7 +147,11 @@ public sealed class IncrementalBoxTreeTests
         var (third, builtItem) = Build(page);
         // The initial containing block, html, body, the list, the item, its marker and its text.
         Assert.Equal(7, builtItem);
-        Assert.Equal(Shape(FullBuild(page)), Shape(third));
+        var markers = Walk(third).OfType<ListMarkerBox>().Select(marker => marker.Text).ToList();
+        var full = FullBuild(page);
+        Assert.Equal(Shape(full), Shape(third));
+        Assert.Equal(Walk(full).OfType<ListMarkerBox>().Select(marker => marker.Text), markers);
+        Assert.Equal(10, markers.Distinct().Count());
     }
 
     [Fact]
