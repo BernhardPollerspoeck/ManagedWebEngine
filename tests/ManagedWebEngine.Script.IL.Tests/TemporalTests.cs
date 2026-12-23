@@ -215,4 +215,27 @@ public sealed class TemporalTests
             console.log(change.toString(), change.startOfDay().toString());
             """));
     }
+
+    /// <summary>
+    /// The transitions from TimeZoneInfo's rules alone, the way on Windows (no TZif files): a zone that abolished daylight
+    /// saving time after 2018 (as Windows maps Brazil 2019 or Mexico 2022) keeps both changes of its last rule's year.
+    /// </summary>
+    [Fact]
+    public void RulesOfAZoneThatAbolishedDaylightSavingTimeKeepTheirLastYearsTransitions()
+    {
+        var rule = TimeZoneInfo.AdjustmentRule.CreateAdjustmentRule(new DateTime(2018, 1, 1), new DateTime(2018, 12, 31),
+            TimeSpan.FromHours(1),
+            TimeZoneInfo.TransitionTime.CreateFloatingDateRule(new DateTime(1, 1, 1, 2, 0, 0), 3, 5, DayOfWeek.Sunday),
+            TimeZoneInfo.TransitionTime.CreateFloatingDateRule(new DateTime(1, 1, 1, 3, 0, 0), 10, 5, DayOfWeek.Sunday));
+        var zone = TimeZoneInfo.CreateCustomTimeZone("Test/Abolished", TimeSpan.FromHours(1), "Test", "Test", "Test Summer", [rule]);
+        static long Second(int year, int month, int day, int hour) => new DateTimeOffset(year, month, day, hour, 0, 0, TimeSpan.Zero).ToUnixTimeSeconds();
+        var spring = Second(2018, 3, 25, 1);
+        var autumn = Second(2018, 10, 28, 1);
+
+        Assert.Equal(spring, Realm.RuleTransition(zone, Second(2018, 1, 10, 0), true));
+        Assert.Equal(autumn, Realm.RuleTransition(zone, Second(2018, 4, 1, 0), true));
+        Assert.Null(Realm.RuleTransition(zone, Second(2019, 1, 1, 0), true));
+        Assert.Equal(autumn, Realm.RuleTransition(zone, Second(2024, 6, 1, 0), false));
+        Assert.Equal(spring, Realm.RuleTransition(zone, Second(2018, 6, 1, 0), false));
+    }
 }

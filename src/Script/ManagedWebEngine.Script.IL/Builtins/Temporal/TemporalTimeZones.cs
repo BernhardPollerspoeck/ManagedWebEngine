@@ -227,33 +227,48 @@ internal sealed partial class Realm
         }
         else
         {
-            var rules = zone.GetAdjustmentRules();
-            if (rules.Length == 0)
-            {
-                return null;
-            }
-
-            static long Seconds(DateTime date) => (long)(DateTime.SpecifyKind(date, DateTimeKind.Utc) - DateTime.UnixEpoch).TotalSeconds;
-            var first = Math.Max(Seconds(rules[0].DateStart) - 2 * SecondsPerDay, EarliestTransitionSecond);
-            var lastRule = rules[^1];
-            var lastStart = Seconds(lastRule.DateStart);
-            var rulesGoOn = lastRule.DaylightDelta != TimeSpan.Zero && lastRule.DateEnd.Year >= 9999;
-            if (next)
-            {
-                var from = Math.Max(second, first);
-                var to = rulesGoOn ? Math.Max(from, lastStart) + RuleSpan : lastStart + 2 * SecondsPerDay;
-                result = from < to ? Scan(zone, from, Math.Min(to, LastSecond)) : null;
-            }
-            else
-            {
-                var from = rulesGoOn ? Math.Min(second, LastSecond) : Math.Min(second, lastStart + 2 * SecondsPerDay);
-                result = from > first ? Scan(zone, from, first) : null;
-            }
+            result = RuleTransition(zone, second, next);
         }
 
         return result is { } r && IsValidEpochNanoseconds(new BigInteger(r) * 1_000_000_000)
             ? new BigInteger(r) * 1_000_000_000
             : null;
+    }
+
+    /// <summary>
+    /// The transition after (or at or before) <paramref name="second"/> from TimeZoneInfo's adjustment rules alone, the
+    /// way without TZif files (Windows): sampled from the first rule on, within one rule span past the last rule's start
+    /// when its daylight saving time goes on, else up to the end of the last rule with daylight saving time (zones that
+    /// abolished it) or the start of the last rule without.
+    /// </summary>
+    internal static long? RuleTransition(TimeZoneInfo zone, long second, bool next)
+    {
+        var rules = zone.GetAdjustmentRules();
+        if (rules.Length == 0)
+        {
+            return null;
+        }
+
+        static long Seconds(DateTime date) => (long)(DateTime.SpecifyKind(date, DateTimeKind.Utc) - DateTime.UnixEpoch).TotalSeconds;
+        var first = Math.Max(Seconds(rules[0].DateStart) - 2 * SecondsPerDay, EarliestTransitionSecond);
+        var lastRule = rules[^1];
+        var lastStart = Seconds(lastRule.DateStart);
+        var rulesGoOn = lastRule.DaylightDelta != TimeSpan.Zero && lastRule.DateEnd.Year >= 9999;
+        // The end of the changes when the rules stop: a last rule with daylight saving time changes until its end (the
+        // last year with it, for zones that abolished it), one without changes the offset only where it starts.
+        var lastChange = lastRule.DaylightDelta != TimeSpan.Zero ? Seconds(lastRule.DateEnd) : lastStart;
+        var end = lastChange + 2 * SecondsPerDay;
+        if (next)
+        {
+            var from = Math.Max(second, first);
+            var to = rulesGoOn ? Math.Max(from, lastStart) + RuleSpan : end;
+            return from < to ? Scan(zone, from, Math.Min(to, LastSecond)) : null;
+        }
+        else
+        {
+            var from = rulesGoOn ? Math.Min(second, LastSecond) : Math.Min(second, end);
+            return from > first ? Scan(zone, from, first) : null;
+        }
     }
 
     /// <summary>

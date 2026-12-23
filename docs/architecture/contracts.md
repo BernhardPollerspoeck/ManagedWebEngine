@@ -3420,7 +3420,7 @@ rejects units below months. test262 (until #1472): `Temporal` stayed on the own 
 `Temporal.ZonedDateTime`, `toZonedDateTime`, `toZonedDateTimeISO` or a zoned `relativeTo`, which part 2 brings.
 
 Temporal, part 2 (#1472, `Builtins/Temporal/TemporalZonedDateTimeBuiltins.cs`, `TemporalTimeZones.cs`,
-`IanaTimeZones.cs`, `TemporalTests`): `Temporal.ZonedDateTime` (`JsZonedDateTime`: epoch nanoseconds as `BigInteger`,
+`Builtins/IanaTimeZones.cs`, `TemporalTests`): `Temporal.ZonedDateTime` (`JsZonedDateTime`: epoch nanoseconds as `BigInteger`,
 the time zone and calendar ids) with all its getters and methods, `Temporal.Now.zonedDateTimeISO`,
 `Instant.prototype.toZonedDateTimeISO`, `PlainDate`/`PlainDateTime.prototype.toZonedDateTime`, the other types' `from`
 of a ZonedDateTime and a ZonedDateTime `relativeTo` of `Duration.compare`, `round` and `total` (RoundRelativeDuration
@@ -3435,7 +3435,7 @@ TZ string's rules) is sampled day by day, at most 400 days from the last explici
 second. The names and links of `tzdata.zi` resolve names whose files a distribution leaves out (Debian's tzdata without
 tzdata-legacy: `Asia/Calcutta` keeps its name with `Asia/Kolkata`'s rules), for Temporal and for `Intl`'s
 `DateTimeFormatter.FindZone` alike. On Windows (no TZif files, no `tzdata.zi`) `TimeZoneInfo` with ICU's mapping is all
-there is: whole minutes and Windows' history, so the years before about 1970 differ from Linux; the named-zone test of
+there is (a zone that abolished daylight saving time ends its transitions with the end of its last rule with it): whole minutes and Windows' history, so the years before about 1970 differ from Linux; the named-zone test of
 `TemporalTests` (2024 rules of Vienna and New York) runs in the Windows job too, the sub-minute test only where TZif
 files exist. `TimeZoneInfo` covers the years 1 to 9999, after them a zone keeps its edge offset. `timeZoneId` keeps the
 name as given (in the data's spelling, no canonicalisation); `equals` treats UTC's aliases as one zone and, with

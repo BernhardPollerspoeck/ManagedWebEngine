@@ -14,8 +14,8 @@ internal sealed class JsZonedDateTime(JsObject? prototype, BigInteger ns, string
 /// <summary>
 /// Temporal, part 2 (#1472): Temporal.ZonedDateTime and the time zone operations under it (possible instants of a wall-clock
 /// time, disambiguation, offsets, start of day, transitions), the ZonedDateTime relativeTo of Duration and the conversions
-/// of the other types to and from it. Named time zones come from the system's IANA data through TimeZoneInfo
-/// (TemporalTimeZones.cs); the ISO 8601 calendar only.
+/// of the other types to and from it. Named time zones come from the system's IANA data (TemporalTimeZones.cs): on Linux
+/// the zone's TZif file and tzdata.zi (IanaTimeZones.cs), then TimeZoneInfo; the ISO 8601 calendar only.
 /// </summary>
 internal sealed partial class Realm
 {
