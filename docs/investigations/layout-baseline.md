@@ -152,6 +152,14 @@ now mostly style), microsoft-learn's longest task from 5.4 to 0.2 s, timelane's 
 6.8 s. github loaded with the branch (it timed out on main); heise and nodus lay out more often in the same settle time,
 since each layout is cheaper. Style time is not part of this ticket and stays as it was.
 
+### Baselines
+
+On the ticket branch, run by hand as the autotest steps run them: Acid2 passes; all WPT reftests 4654 of 11367 pass, none of
+the baseline's passed list lost (three pages timed out in the full run and pass alone; `filter-effects/filter-effect-remove-unattached`
+fails alone on `main` as well, so it depends on timing); the render comparison of the reference pages: 116 of 132 match their
+reference, `webgpu/cube` and `webgpu/triangle` differ only because the shell had no WebGPU adapter (the page says so), 12
+pages have no reference yet and the two animation pages are shot per time (no reference under their own name), as on `main`.
+
 ## Measure again
 
 ```
