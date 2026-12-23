@@ -1386,7 +1386,7 @@ public sealed class WebViewCore
                 break;
 
             case Host.RemoteContentBlocked blocked:
-                RemoteContentBlocked?.Invoke(this, new WebViewRemoteContentBlockedEventArgs(blocked.Count, blocked.Origins));
+                RemoteContentBlocked?.Invoke(this, new WebViewRemoteContentBlockedEventArgs(blocked.Count, [.. blocked.Origins.Select(origin => origin.Origin)]));
                 break;
 
             case Host.LinkClicked link:

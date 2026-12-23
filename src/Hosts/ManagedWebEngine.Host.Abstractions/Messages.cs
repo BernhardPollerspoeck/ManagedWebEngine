@@ -934,13 +934,16 @@ public sealed record NavigationRequested(PageId Page, string Url, bool Replace) 
 /// so far and their origins (sorted, each once). Sent at most once per engine task while the number grows, so the host sees one
 /// message per document that keeps up to date; a new document starts at zero.
 /// </summary>
-public sealed record RemoteContentBlocked(PageId Page, int Count, string[] Origins) : EngineMessage(Page)
+public sealed record RemoteContentBlocked(PageId Page, int Count, BlockedOrigin[] Origins) : EngineMessage(Page)
 {
     public bool Equals(RemoteContentBlocked? other) =>
         other is not null && base.Equals(other) && Count == other.Count && Origins.AsSpan().SequenceEqual(other.Origins);
 
     public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Count, Origins.Length);
 }
+
+/// <summary>An origin of <see cref="RemoteContentBlocked"/> (#1457), e.g. "https://cdn.example".</summary>
+public readonly record struct BlockedOrigin(string Origin);
 
 /// <summary>
 /// The shown document added (<c>history.pushState</c>, a fragment navigation) or, with Replace, replaced

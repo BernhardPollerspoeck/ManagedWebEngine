@@ -69,7 +69,7 @@ public sealed class MailModeTests
         Assert.Equal(reports.Select(r => r.Count).Order(), reports.Select(r => r.Count));
         Assert.Equal(reports.Count, reports.Select(r => r.Count).Distinct().Count());
         Assert.True(reports[^1].Count >= 6, $"{reports[^1].Count} blocked loads");
-        Assert.Equal([origin], reports[^1].Origins);
+        Assert.Equal([new BlockedOrigin(origin)], reports[^1].Origins);
         Assert.DoesNotContain(session.Received.OfType<TitleChanged>(), title => title.Title == "scripts ran");
 
         var before = session.Received.Count;

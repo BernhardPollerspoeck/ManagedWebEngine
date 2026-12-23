@@ -60,7 +60,7 @@ public sealed class MailModeTests
         var reports = new List<WebViewRemoteContentBlockedEventArgs>();
         harness.Core.RemoteContentBlocked += (_, e) => reports.Add(e);
 
-        harness.Deliver(new RemoteContentBlocked(Page, 3, ["https://cdn.test", "https://tracker.test"]));
+        harness.Deliver(new RemoteContentBlocked(Page, 3, [new BlockedOrigin("https://cdn.test"), new BlockedOrigin("https://tracker.test")]));
 
         var report = Assert.Single(reports);
         Assert.Equal(3, report.Count);

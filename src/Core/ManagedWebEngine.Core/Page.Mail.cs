@@ -90,7 +90,7 @@ internal sealed partial class Page
             if (_blockedCount != _blockedReported)
             {
                 _blockedReported = _blockedCount;
-                report = new RemoteContentBlocked(_id, _blockedCount, [.. _blockedOrigins]);
+                report = new RemoteContentBlocked(_id, _blockedCount, [.. _blockedOrigins.Select(origin => new BlockedOrigin(origin))]);
             }
         }
 

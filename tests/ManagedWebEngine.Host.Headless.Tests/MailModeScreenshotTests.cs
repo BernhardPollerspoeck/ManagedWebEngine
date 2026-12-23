@@ -97,7 +97,7 @@ public sealed class MailModeScreenshotTests
         Assert.Equal(["/newsletter.html"], requestedWhileBlocked!);
         Assert.NotNull(blocked);
         Assert.True(blocked.Count >= 6, $"{blocked.Count} blocked loads");
-        Assert.Equal([origin], blocked.Origins);
+        Assert.Equal([new BlockedOrigin(origin)], blocked.Origins);
         Assert.False(blockedAfterRelease);
         string[] requested;
         lock (server.Received)
