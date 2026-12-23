@@ -530,9 +530,10 @@ public sealed class WebViewCore
 
     /// <summary>
     /// Mail mode (#1457), for HTML mails: the page runs no script (<c>noscript</c> shows), loads no remote content (http, https,
-    /// ws) until <see cref="AllowRemoteContent"/> and reports what it blocked (<see cref="RemoteContentBlocked"/>), and never
-    /// navigates by itself: links, forms and refreshes raise <see cref="LinkClicked"/> only. It applies from the next document
-    /// on; set it before navigating.
+    /// ws, file: shares on another machine) until <see cref="AllowRemoteContent"/> and reports what it blocked
+    /// (<see cref="RemoteContentBlocked"/>), and never navigates by itself: links, forms and refreshes raise
+    /// <see cref="LinkClicked"/> only. Loads, links and forms follow it at once; the scripts of a document already shown keep
+    /// running, so set it before navigating.
     /// </summary>
     public bool MailMode
     {

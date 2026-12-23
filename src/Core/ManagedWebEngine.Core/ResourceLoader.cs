@@ -187,7 +187,7 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
     {
         if (Blocks?.Invoke(url, destination) == true)
         {
-            throw new NetException(NetErrorKind.Other, $"The remote content {url.Href} is blocked until the host allows it.");
+            throw Page.RemoteContentBlockedError(url);
         }
 
         var resourceType = type ?? TypeOf(destination, request);

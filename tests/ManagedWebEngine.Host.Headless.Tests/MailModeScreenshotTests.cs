@@ -1,12 +1,15 @@
 using ManagedWebEngine.Contracts.Tests.Net;
 using ManagedWebEngine.Host;
+using ManagedWebEngine.Ipc;
 
 namespace ManagedWebEngine.Host.Headless.Tests;
 
 /// <summary>
 /// Mail mode out of process (#1457): a newsletter (MailMode/newsletter.html, a made-up brand) from a local server in a page in
 /// mail mode of the sandboxed renderer. Nothing but the document is requested, the page reports the blocked loads with the
-/// server's origin and shows its noscript; after the host's release the images, the style sheet and the pixel load. Writes
+/// server's origin and shows its noscript; after the host's release the images, the style sheet and the pixel load, and so does
+/// the "view in the browser" frame of another site in a renderer of its own, whose link reaches the host without navigating the
+/// frame (the process manager hands the frame page the mail policy and the release, and its link to the host). Writes
 /// <c>screenshots/mail-mode/newsletter-blocked.png</c> and <c>screenshots/mail-mode/newsletter-allowed.png</c>.
 /// </summary>
 public sealed class MailModeScreenshotTests
@@ -19,11 +22,20 @@ public sealed class MailModeScreenshotTests
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(60));
-        var newsletter = await File.ReadAllBytesAsync(Path.Combine(RepositoryRoot(), "tests", "ManagedWebEngine.Host.Headless.Tests",
+        var newsletter = await File.ReadAllTextAsync(Path.Combine(RepositoryRoot(), "tests", "ManagedWebEngine.Host.Headless.Tests",
             "MailMode", "newsletter.html"), timeout.Token);
-        await using var server = LocalHttpServer.Respond(request => request.Target switch
+        LocalHttpServer? started = null;
+        // The same server answers as a second site, localhost: the frame's, which gets a renderer of its own.
+        string FrameSite() => $"http://localhost:{started!.Port}";
+        await using var server = started = LocalHttpServer.Respond(request => request.Target switch
         {
-            "/newsletter.html" => LocalHttpServer.Response("HTTP/1.1 200 OK", newsletter, ("Content-Type", "text/html; charset=utf-8")),
+            "/newsletter.html" => LocalHttpServer.Response("HTTP/1.1 200 OK", newsletter.Replace("{{frame}}", FrameSite() + "/frame.html",
+                StringComparison.Ordinal), ("Content-Type", "text/html; charset=utf-8")),
+            "/frame.html" => LocalHttpServer.Response("HTTP/1.1 200 OK",
+                "<body style='margin:0;font:13px sans-serif;background:#f6e7c8'><img src='/frame-dot.png' width='8' height='8' alt=''> "
+                + "<a href='https://lindenhof-backstube.example/im-browser' style='display:inline-block;height:24px;line-height:24px'>"
+                + "Im Browser ansehen</a>", ("Content-Type", "text/html; charset=utf-8")),
+            "/frame-dot.png" => Png(8, 8, 0x7a, 0x4b, 0x1f),
             "/fonts.css" => LocalHttpServer.Response("HTTP/1.1 200 OK", "h1 { color: #7a4b1f }", ("Content-Type", "text/css")),
             "/logo.png" => Png(160, 48, 0x2f, 0x5d, 0x3a),
             "/hero.png" => Png(552, 180, 0xd9, 0x8c, 0x3c),
@@ -34,7 +46,7 @@ public sealed class MailModeScreenshotTests
         });
         var origin = server.Url(string.Empty);
 
-        await using var connection = HeadlessEngine.StartOutOfProcess();
+        await using var connection = new RendererProcessManager(HeadlessEngine.RendererPath, ["--no-caret-blink"]);
         var page = new PageId(1);
         await connection.SendAsync(new CreatePage(page, Width, Height, 1, Content: ContentPolicy.Mail), timeout.Token);
         await connection.SendAsync(new Navigate(page, new NavigationId(1), server.Url("/newsletter.html")), timeout.Token);
@@ -45,12 +57,19 @@ public sealed class MailModeScreenshotTests
         byte[]? before = null;
         byte[]? after = null;
         var waitingForFrame = false;
+        LinkClicked? clicked = null;
         await foreach (var message in connection.ReadMessagesAsync(timeout.Token))
         {
             switch (message)
             {
                 case EngineFault fault:
                     Assert.Fail(fault.Message);
+                    break;
+                case LinkClicked link:
+                    clicked = link;
+                    break;
+                case NavigationStarted { Navigation.Value: not 1 } started2:
+                    Assert.Fail($"The engine navigated to {started2.Url} itself.");
                     break;
                 case RemoteContentBlocked report:
                     blockedAfterRelease |= before is not null;
@@ -80,15 +99,20 @@ public sealed class MailModeScreenshotTests
 
                         await connection.SendAsync(new AllowRemoteContent(page), timeout.Token);
                     }
-                    else
+                    else if (after is null)
                     {
                         after = png;
+                        // A click on the link of the frame, which another renderer shows.
+                        await connection.SendAsync(new PointerInput(page, PointerAction.Down, 80, 12, MouseButton.Left, MouseButtons.Left,
+                            Modifiers.None, 1), timeout.Token);
+                        await connection.SendAsync(new PointerInput(page, PointerAction.Up, 80, 12, MouseButton.Left, MouseButtons.None,
+                            Modifiers.None, 2), timeout.Token);
                     }
 
                     break;
             }
 
-            if (after is not null)
+            if (clicked is not null)
             {
                 break;
             }
@@ -97,7 +121,9 @@ public sealed class MailModeScreenshotTests
         Assert.Equal(["/newsletter.html"], requestedWhileBlocked!);
         Assert.NotNull(blocked);
         Assert.True(blocked.Count >= 6, $"{blocked.Count} blocked loads");
-        Assert.Equal([new BlockedOrigin(origin)], blocked.Origins);
+        Assert.Equal([new BlockedOrigin(origin), new BlockedOrigin(FrameSite())], blocked.Origins);
+        Assert.NotEmpty(connection.GetFrameProcessIds(page));
+        Assert.Equal(new LinkClicked(page, "https://lindenhof-backstube.example/im-browser"), clicked);
         Assert.False(blockedAfterRelease);
         string[] requested;
         lock (server.Received)
@@ -108,6 +134,8 @@ public sealed class MailModeScreenshotTests
         Assert.Contains("/fonts.css", requested);
         Assert.Contains("/hero.png", requested);
         Assert.Contains("/open.png", requested);
+        // The frame page got the release too: its own image loaded.
+        Assert.Contains("/frame-dot.png", requested);
 
         var folder = Path.Combine(ScreenshotFolder(), "mail-mode");
         Directory.CreateDirectory(folder);

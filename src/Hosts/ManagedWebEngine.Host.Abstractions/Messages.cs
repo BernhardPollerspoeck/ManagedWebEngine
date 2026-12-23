@@ -34,7 +34,7 @@ public sealed record CreatePage(PageId Page, int Width, int Height, float Device
 
 /// <summary>
 /// What a page may do with its content (#1457). Default: a page as in a browser. Mail (an HTML mail): no script runs (so
-/// <c>noscript</c> shows), no remote content (http, https, ws, wss: images, style sheets, fonts, media, iframes, icons, preloads)
+/// <c>noscript</c> shows), no remote content (http, https, ws, wss and file: URLs with a host other than localhost: images, style sheets, fonts, media, iframes, icons, preloads)
 /// loads until the host sends <see cref="AllowRemoteContent"/> (the page reports what it blocked with
 /// <see cref="RemoteContentBlocked"/>), and the engine never navigates by itself: every link (also in an iframe and with any
 /// target) arrives as <see cref="LinkClicked"/>, every submitted form as <see cref="FormSubmitted"/> and every declarative
@@ -42,7 +42,10 @@ public sealed record CreatePage(PageId Page, int Width, int Height, float Device
 /// </summary>
 public enum ContentPolicy : byte { Default, Mail }
 
-/// <summary>The page's content policy (#1457) from its next document on; the shown document keeps its scripts.</summary>
+/// <summary>
+/// The page's content policy (#1457): loads, links and forms follow it at once; a document already shown keeps its scripts,
+/// the next one is parsed with the new policy.
+/// </summary>
 public sealed record SetContentPolicy(PageId Page, ContentPolicy Policy) : HostMessage(Page);
 
 /// <summary>

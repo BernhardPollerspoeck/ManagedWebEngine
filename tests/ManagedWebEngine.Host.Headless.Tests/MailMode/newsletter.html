@@ -4,10 +4,11 @@
 <meta charset="utf-8">
 <title>Lindenhof Backstube – Newsletter Dezember</title>
 <!-- A newsletter as mail programs get it (#1457): table layout, inline styles, a remote web font sheet, remote images and a
-     tracking pixel. The brand is made up. All URLs are relative to the server of the test. -->
+     tracking pixel. The brand is made up. All URLs but the frame's are relative to the server of the test. -->
 <link rel="stylesheet" href="fonts.css">
 <style>
-  body { margin: 0; background: #efe9df; font-family: Georgia, serif; color: #3a2e22; }
+  body { margin: 0; padding-top: 24px; background: #efe9df; font-family: Georgia, serif; color: #3a2e22; }
+  .browser { position: absolute; left: 20px; top: 0; width: 600px; height: 24px; border: 0; }
   .wrap { width: 600px; margin: 0 auto; background: #fffaf2; }
   td { padding: 0 24px; }
   h1 { font-size: 26px; margin: 18px 0 8px; }
@@ -19,6 +20,8 @@
 <script>document.write('<p>Script ran</p>');</script>
 </head>
 <body>
+<!-- "View in the browser": a frame of the sender's other site ({{frame}} is that site's address, set by the test). -->
+<iframe class="browser" src="{{frame}}" scrolling="no"></iframe>
 <table class="wrap" cellspacing="0" cellpadding="0">
   <tr><td class="notice"><noscript>Diese Mail wird ohne Skripte angezeigt.</noscript></td></tr>
   <tr><td style="padding-top: 16px"><img src="logo.png" width="160" height="48" alt="Lindenhof Backstube"></td></tr>

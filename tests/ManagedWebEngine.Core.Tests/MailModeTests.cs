@@ -92,6 +92,20 @@ public sealed class MailModeTests
     }
 
     [Fact]
+    public async Task A_file_url_of_another_machine_is_remote_content_and_a_local_one_is_not()
+    {
+        // On Windows file://host/... is a UNC path: loading it would open an SMB connection to the sender.
+        await using var session = await Session.OpenAsync(
+            "<img src=\"file://tracker.test/share/pixel.png\" alt=a><img src=\"file://localhost/no/such/local.png\" alt=b><img src=\"file:///no/such/local.png\" alt=c>",
+            content: ContentPolicy.Mail);
+        await session.SyncAsync();
+
+        var report = session.Received.OfType<RemoteContentBlocked>().Last();
+        Assert.Equal(1, report.Count);
+        Assert.Equal([new BlockedOrigin("file://tracker.test")], report.Origins);
+    }
+
+    [Fact]
     public async Task The_hosts_html_ends_the_release_and_blocks_its_remote_images_until_the_next_one()
     {
         await using var server = Server();

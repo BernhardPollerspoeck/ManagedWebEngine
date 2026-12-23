@@ -2659,7 +2659,7 @@ internal sealed partial class BrowsingContext : IDisposable
 
         if (_page.BlocksRemote(url))
         {
-            throw new NetException(NetErrorKind.Other, $"The remote content {url.Href} is blocked until the host allows it.");
+            throw Page.RemoteContentBlockedError(url);
         }
 
         if (Refused(CspOf(document).CheckFetch(CspFetch.Connect, url, document.Origin), document))
