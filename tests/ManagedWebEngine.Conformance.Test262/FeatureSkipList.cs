@@ -44,7 +44,8 @@ internal static class FeatureSkipList
     /// features, String.prototype.matchAll and the well-known symbols of the RegExp protocol;
     /// #1416: modules with dynamic import, import.meta, top-level await and JSON modules through import attributes;
     /// #1418: the iterator helpers; #1467: Symbol.species, Symbol.unscopables, Symbol.isConcatSpreadable, legacy-regexp and
-    /// json-superset).
+    /// json-superset; #1468: RegExp.escape, Math.sumPrecise, uint8array-base64, Error.isError, upsert,
+    /// json-parse-with-source, iterator-sequencing and joint-iteration).
     /// </summary>
     public static IReadOnlyDictionary<string, string> OwnEngine { get; } = new Dictionary<string, string>(
         Features.Where(feature => !feature.Value.StartsWith("Jint", StringComparison.Ordinal)
@@ -53,16 +54,12 @@ internal static class FeatureSkipList
             {
                 "SharedArrayBuffer", "Atomics",
                 "tail-call-optimization",
-                "RegExp.escape",
-                "json-parse-with-source", "Temporal",
-                "Math.sumPrecise", "uint8array-base64",
-                "explicit-resource-management", "decorators", "iterator-sequencing",
-                "Error.isError", "upsert", "canonical-tz", "error-stack-accessor", "Atomics.waitAsync",
+                "Temporal",
+                "explicit-resource-management", "decorators",
+                "canonical-tz", "error-stack-accessor", "Atomics.waitAsync",
                 "import-defer", "source-phase-imports", "source-phase-imports-module-source", "iterator-chunking",
                 "iterator-includes", "Iterator.prototype.join",
             }.Select(feature => new KeyValuePair<string, string>(feature, "not in the own engine's walking skeleton yet")))
-            // Iterator.zip and zipKeyed (#1418): joint iteration is not in ECMAScript 2025, as Iterator.concat is not.
-            .Append(new KeyValuePair<string, string>("joint-iteration", "not in ECMAScript 2025"))
             // Intl (#1410): what the ticket does not name (#1418 brought Segmenter and supportedValuesOf).
             .Concat(new[] { "Intl.DurationFormat", "Intl.Locale-info" }
                 .Select(feature => new KeyValuePair<string, string>(feature, "not in the own engine's Intl yet"))),

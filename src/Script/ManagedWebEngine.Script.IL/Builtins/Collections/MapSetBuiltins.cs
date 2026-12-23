@@ -52,6 +52,33 @@ internal sealed partial class Realm
             ThisMap(t, "set").Table.Set(A(a, 0), A(a, 1));
             return t;
         });
+        // Upsert (TC39 proposal, stage 3): the value under the key, set first when it is missing.
+        Method(mp, "getOrInsert", 2, (t, a) =>
+        {
+            var table = ThisMap(t, "getOrInsert").Table;
+            var key = OrderedTable.Normalize(A(a, 0));
+            if (table.TryGet(key, out var existing))
+            {
+                return existing;
+            }
+
+            table.Set(key, A(a, 1));
+            return A(a, 1);
+        });
+        Method(mp, "getOrInsertComputed", 2, (t, a) =>
+        {
+            var table = ThisMap(t, "getOrInsertComputed").Table;
+            var callback = A(a, 1) as JsFunction ?? throw TypeError($"{ToDisplay(A(a, 1))} is not a function");
+            var key = OrderedTable.Normalize(A(a, 0));
+            if (table.TryGet(key, out var existing))
+            {
+                return existing;
+            }
+
+            var value = callback.Call(Undefined.Value, [key]);
+            table.Set(key, value);
+            return value;
+        });
         Method(mp, "forEach", 1, (t, a) =>
         {
             var map = ThisMap(t, "forEach");

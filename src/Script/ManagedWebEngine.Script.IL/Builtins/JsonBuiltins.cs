@@ -4,9 +4,15 @@ using static ManagedWebEngine.Script.IL.Operations;
 
 namespace ManagedWebEngine.Script.IL;
 
-/// <summary>The JSON object (ECMAScript 2025, 25.5): parse with a reviver, stringify with replacer, indent and toJSON.</summary>
+/// <summary>
+/// The JSON object (ECMAScript 2025, 25.5): parse with a reviver, stringify with replacer, indent and toJSON; with the
+/// JSON.parse source text access proposal (stage 3): the reviver's context with the source text, JSON.rawJSON and isRawJSON.
+/// </summary>
 internal sealed partial class Realm
 {
+    /// <summary>The [[IsRawJSON]] slot of the objects JSON.rawJSON makes (their <see cref="JsObject.Internal"/>).</summary>
+    private static readonly object RawJsonSlot = new();
+
     private void SetUpJson()
     {
         var json = new JsObject(ObjectPrototype);
@@ -14,32 +20,67 @@ internal sealed partial class Realm
         Method(json, "parse", 2, (_, a) =>
         {
             var text = Operations.ToString(A(a, 0));
-            var value = new JsonReader(this, text).ReadDocument();
+            var reader = new JsonReader(this, text) { Record = A(a, 1) is JsFunction };
+            var value = reader.ReadDocument();
             if (A(a, 1) is JsFunction reviver)
             {
                 var root = new JsObject(ObjectPrototype);
                 CreateData(root, string.Empty, value);
-                return Revive(root, string.Empty, reviver);
+                return Revive(root, string.Empty, reviver, reader.Last);
             }
 
             return value;
         });
+        Method(json, "rawJSON", 1, (_, a) =>
+        {
+            var text = Operations.ToString(A(a, 0));
+            // No white space at either end, and a primitive: an object or array is not raw JSON.
+            if (text.Length == 0 || text[0] is '\t' or '\n' or '\r' or ' ' or '{' or '[' || text[^1] is '\t' or '\n' or '\r' or ' ')
+            {
+                throw new JsThrow(MakeError("SyntaxError", $"Invalid value for JSON.rawJSON: \"{text}\""));
+            }
+
+            new JsonReader(this, text).ReadDocument();
+            var raw = new JsObject(null) { Internal = RawJsonSlot };
+            raw.DefineOwn("rawJSON", new PropertySlot(text, PropertyFlags.Enumerable));
+            raw.PreventExtensions();
+            return raw;
+        });
+        Method(json, "isRawJSON", 1, (_, a) => A(a, 0) is JsObject { Internal: var slot } && ReferenceEquals(slot, RawJsonSlot));
         Method(json, "stringify", 3, (_, a) => new JsonWriter(this).Write(A(a, 0), A(a, 1), A(a, 2)));
     }
 
-    /// <summary>InternalizeJSONProperty.</summary>
-    private object Revive(JsObject holder, string name, JsFunction reviver)
+    /// <summary>InternalizeJSONProperty, with the parse record of the value while it is still the parsed one.</summary>
+    private object Revive(JsObject holder, string name, JsFunction reviver, JsonParseRecord? record)
     {
         Tick();
         EnsureStack();
         var value = Get(holder, name);
+        var context = new JsObject(ObjectPrototype);
+        if (record is not null && SameValue(record.Value, value))
+        {
+            if (value is not JsObject)
+            {
+                CreateData(context, "source", record.Source!);
+            }
+        }
+        else
+        {
+            record = null;
+        }
+
         if (value is JsObject o)
         {
-            var keys = IsArray(o) ? Enumerable.Range(0, (int)LengthOf(o)).Select(i => Index(i)).ToList()
+            var isArray = IsArray(o);
+            var keys = isArray ? Enumerable.Range(0, (int)LengthOf(o)).Select(i => Index(i)).ToList()
                 : o.OwnKeys().Where(k => o.GetOwn(k) is { } s && (s.Flags & PropertyFlags.Enumerable) != 0).ToList();
-            foreach (var key in keys)
+            for (var i = 0; i < keys.Count; i++)
             {
-                var element = Revive(o, key, reviver);
+                var key = keys[i];
+                var childRecord = isArray
+                    ? record?.Elements is { } elements && i < elements.Count ? elements[i] : null
+                    : record?.Entries?.GetValueOrDefault(key);
+                var element = Revive(o, key, reviver, childRecord);
                 if (element is Undefined)
                 {
                     o.Delete(key);
@@ -51,12 +92,21 @@ internal sealed partial class Realm
             }
         }
 
-        return reviver.Call(holder, [name, value]);
+        return reviver.Call(holder, [name, value, context]);
     }
+
+    /// <summary>A JSON Parse Record: a parsed value with its source text (primitives) or the records of its elements or entries.</summary>
+    private sealed record JsonParseRecord(object Value, string? Source, List<JsonParseRecord>? Elements, Dictionary<string, JsonParseRecord>? Entries);
 
     private sealed class JsonReader(Realm realm, string text)
     {
         private int _position;
+
+        /// <summary>Whether the reader keeps the parse records of the values (JSON.parse with a reviver).</summary>
+        public bool Record;
+
+        /// <summary>The parse record of the value read last, while <see cref="Record"/> is set.</summary>
+        public JsonParseRecord? Last;
 
         private JsThrow Error(string message) => new(realm.MakeError("SyntaxError", message));
 
@@ -80,6 +130,24 @@ internal sealed partial class Realm
         }
 
         private object ReadValue()
+        {
+            if (!Record)
+            {
+                return ReadValueCore();
+            }
+
+            SkipWhiteSpace();
+            var start = _position;
+            var value = ReadValueCore();
+            if (value is not JsObject)
+            {
+                Last = new JsonParseRecord(value, text[start.._position], null, null);
+            }
+
+            return value;
+        }
+
+        private object ReadValueCore()
         {
             realm.Tick();
             realm.EnsureStack();
@@ -254,16 +322,19 @@ internal sealed partial class Realm
         {
             _position++;
             var array = new JsArray(realm.ArrayPrototype);
+            var elements = Record ? new List<JsonParseRecord>() : null;
             SkipWhiteSpace();
             if (Peek(']'))
             {
                 _position++;
+                Last = Record ? new JsonParseRecord(array, null, elements, null) : null;
                 return array;
             }
 
             while (true)
             {
                 array.Items.Add(ReadValue());
+                elements?.Add(Last!);
                 SkipWhiteSpace();
                 if (Peek(','))
                 {
@@ -274,6 +345,7 @@ internal sealed partial class Realm
                 if (Peek(']'))
                 {
                     _position++;
+                    Last = Record ? new JsonParseRecord(array, null, elements, null) : null;
                     return array;
                 }
 
@@ -285,10 +357,12 @@ internal sealed partial class Realm
         {
             _position++;
             var o = new JsObject(realm.ObjectPrototype);
+            var entries = Record ? new Dictionary<string, JsonParseRecord>(StringComparer.Ordinal) : null;
             SkipWhiteSpace();
             if (Peek('}'))
             {
                 _position++;
+                Last = Record ? new JsonParseRecord(o, null, null, entries) : null;
                 return o;
             }
 
@@ -311,6 +385,11 @@ internal sealed partial class Realm
                 var value = ReadValue();
                 // A repeated key keeps its first place with the last value (CreateDataProperty).
                 o.DefineOwn(key, new PropertySlot(value, PropertyFlags.All));
+                if (entries is not null)
+                {
+                    entries[key] = Last!;
+                }
+
                 SkipWhiteSpace();
                 if (Peek(','))
                 {
@@ -321,6 +400,7 @@ internal sealed partial class Realm
                 if (Peek('}'))
                 {
                     _position++;
+                    Last = Record ? new JsonParseRecord(o, null, null, entries) : null;
                     return o;
                 }
 
@@ -396,6 +476,11 @@ internal sealed partial class Realm
             if (_replacer is not null)
             {
                 value = _replacer.Call(holder, [key, value]);
+            }
+
+            if (value is JsObject { Internal: var rawSlot } raw && ReferenceEquals(rawSlot, RawJsonSlot))
+            {
+                return (string)raw.GetOwn("rawJSON")!.Value;
             }
 
             if (value is JsObject boxed and not JsFunction and not JsArray and not JsProxy)

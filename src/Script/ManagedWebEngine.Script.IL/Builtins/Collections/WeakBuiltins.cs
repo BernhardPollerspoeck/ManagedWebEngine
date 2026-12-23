@@ -51,6 +51,41 @@ internal sealed partial class Realm
             map.Table.AddOrUpdate(A(a, 0), new StrongBox<object>(A(a, 1)));
             return t;
         });
+        // Upsert (TC39 proposal, stage 3), as on Map.
+        Method(wmp, "getOrInsert", 2, (t, a) =>
+        {
+            var map = ThisWeakMap(t, "getOrInsert");
+            if (!CanBeHeldWeakly(A(a, 0)))
+            {
+                throw TypeError($"Invalid value used as weak map key");
+            }
+
+            if (map.Table.TryGetValue(A(a, 0), out var box))
+            {
+                return box.Value!;
+            }
+
+            map.Table.AddOrUpdate(A(a, 0), new StrongBox<object>(A(a, 1)));
+            return A(a, 1);
+        });
+        Method(wmp, "getOrInsertComputed", 2, (t, a) =>
+        {
+            var map = ThisWeakMap(t, "getOrInsertComputed");
+            if (!CanBeHeldWeakly(A(a, 0)))
+            {
+                throw TypeError($"Invalid value used as weak map key");
+            }
+
+            var callback = A(a, 1) as JsFunction ?? throw TypeError($"{ToDisplay(A(a, 1))} is not a function");
+            if (map.Table.TryGetValue(A(a, 0), out var box))
+            {
+                return box.Value!;
+            }
+
+            var value = callback.Call(Undefined.Value, [A(a, 0)]);
+            map.Table.AddOrUpdate(A(a, 0), new StrongBox<object>(value));
+            return value;
+        });
         wmp.DefineOwnKey(JsSymbol.ToStringTag, new PropertySlot("WeakMap", PropertyFlags.Configurable));
 
         // ----- WeakSet -----

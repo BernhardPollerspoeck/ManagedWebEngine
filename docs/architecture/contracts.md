@@ -4002,3 +4002,31 @@ larger than every difference):
 | 10000 awaits | 22.5 ms, 18 283 KB | 15.6 ms, 18 283 KB |
 | generator 100000 | 32.3 ms, 46 107 KB | 33.5 ms, 46 107 KB |
 | regex tokenizer | 52.3 ms, 42 573 KB | 43.8 ms, 42 573 KB |
+
+### 9.131 Script.IL: the library proposals RegExp.escape, Math.sumPrecise, Uint8Array Base64, Error.isError, upsert, JSON.parse with source, Iterator.concat and zip (#1468)
+
+| Where | What it has |
+|---|---|
+| RegExp (`RegExpBuiltins.cs`) | `RegExp.escape`: a leading ASCII letter or digit as `\xNN`, the syntax characters and `/` with a backslash, the control escapes `\t \n \v \f \r`, the other punctuators, white space, line terminators and lone surrogates as `\xNN` or `\uNNNN`; a non-string is a TypeError. |
+| Math (`MathBuiltins.cs`) | `Math.sumPrecise`: the iterable's Numbers summed exactly as a `BigInteger` in units of 2^-1074 and rounded once (ties to even); -0 for no value or only -0, NaN and the infinities as the proposal has them; a non-Number closes the iterator with a TypeError. |
+| Uint8Array (`Binary/Uint8ArrayBase64.cs`) | `Uint8Array.fromBase64`, `fromHex`, `prototype.toBase64` (`alphabet`, `omitPadding`), `toHex`, `setFromBase64` and `setFromHex` (answer `{ read, written }`, the bytes before an error are written); the options `alphabet` (`base64`, `base64url`) and `lastChunkHandling` (`loose`, `strict`, `stop-before-partial`), ASCII white space skipped; a bad encoding is a SyntaxError. |
+| Error (`ErrorBuiltins.cs`) | `Error.isError`: true for an object with [[ErrorData]] (every native error, not an object that only inherits from `Error.prototype`). |
+| Map, WeakMap (`Collections/`) | `getOrInsert` and `getOrInsertComputed` (upsert): the callback gets the key (−0 as +0 for Map) and its value is set even when the callback added the key itself. |
+| JSON (`JsonBuiltins.cs`) | `JSON.parse` keeps a parse record per value when it has a reviver; the reviver gets a third argument, the context, with `source` (the value's source text) for a primitive that is still the parsed one. `JSON.rawJSON` (a frozen null-prototype object with `rawJSON`; no object or array, no leading or trailing white space) and `JSON.isRawJSON`; `JSON.stringify` writes a raw JSON object's text as it is. |
+| Iterator (`IteratorBuiltins.cs`) | `Iterator.concat` (iterator sequencing) and `Iterator.zip`, `Iterator.zipKeyed` (joint iteration, modes `shortest`, `longest` with `padding`, `strict`): Iterator Helper objects whose `return()` closes the open iterators, last first (IteratorCloseAll). |
+
+Off the own engine's skip list: `RegExp.escape`, `Math.sumPrecise`, `uint8array-base64`, `Error.isError`, `upsert`,
+`json-parse-with-source`, `iterator-sequencing`, `joint-iteration`. test262 (`--engine il`, baseline-il.txt): **40013 of 40761**
+passed (was 39691 of 40437), no test that passed before fails (322 newly passed, all of them in the folders below), 21.9 min on
+2 cores. The full run passed 26 more, all `RegExp/property-escapes/generated` (12 `General_Category_-_*`, 14
+`Script_Extensions_-_*`), which this ticket does not touch: their large patterns run close to the realm's 10 s limit, and run on
+their own (`--only`) one of them still timed out (`General_Category_-_Cased_Letter`), so they stay out of the list of the passed
+tests, as a slower run would count them as regressions. The folders of the ticket
+(passed of run): `built-ins/Uint8Array` 68 of 70 (the two failures need immutable ArrayBuffers, a later proposal),
+`RegExp/escape` 19 of 19, `Math/sumPrecise` 10 of 10, `Error/isError` 10 of 10, `Map/prototype/getOrInsert*` 33 of 33,
+`WeakMap/prototype/getOrInsert*` 39 of 39, `built-ins/JSON` 163 of 164 (`JSON[Symbol.toStringTag]` failed before),
+`Iterator/concat` 40 of 40, `Iterator/zip` and `zipKeyed` 82 of 82. `toBase64` and `toHex` check the length of the string
+before they copy (beyond the longest string a RangeError "Invalid string length", as `String.prototype.repeat`) and charge the
+copy and the string to the realm's memory budget; the strict mode of `Iterator.zip` checks the other iterators with IteratorStep,
+without reading `value`. Not in this ticket: Intl.DurationFormat, Intl.Locale info,
+Temporal, SharedArrayBuffer.

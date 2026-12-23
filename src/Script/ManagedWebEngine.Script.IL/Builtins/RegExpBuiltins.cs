@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using ManagedWebEngine.Script.Parser;
@@ -86,6 +87,55 @@ internal sealed partial class Realm
 
     private JsObject RegExpStringIteratorPrototype { get; set; } = null!;
 
+    /// <summary>RegExp.escape (TC39 proposal, stage 4): a pattern that matches the text literally, in any flags and context.</summary>
+    private static string RegExpEscape(string text)
+    {
+        var escaped = new StringBuilder(text.Length * 2);
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = (int)text[i];
+            var pair = char.IsHighSurrogate(text[i]) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]);
+            if (pair)
+            {
+                c = char.ConvertToUtf32(text[i], text[i + 1]);
+            }
+
+            if (escaped.Length == 0 && (char.IsAsciiDigit((char)c) || char.IsAsciiLetter((char)c)) && c < 0x80)
+            {
+                escaped.Append(CultureInfo.InvariantCulture, $"\\x{c:x2}");
+            }
+            else if ("^$\\.*+?()[]{}|/".Contains((char)c) && c < 0x80)
+            {
+                escaped.Append('\\').Append((char)c);
+            }
+            else if (c is '\t' or '\n' or '\v' or '\f' or '\r')
+            {
+                escaped.Append(c switch { '\t' => "\\t", '\n' => "\\n", '\v' => "\\v", '\f' => "\\f", _ => "\\r" });
+            }
+            else if ((c < 0x80 && ",-=<>#&!%:;@~'`\"".Contains((char)c))
+                || c is 0xFEFF or 0x2028 or 0x2029 || (c <= 0xFFFF && CharUnicodeInfo.GetUnicodeCategory((char)c) == UnicodeCategory.SpaceSeparator)
+                || (!pair && char.IsSurrogate((char)c)))
+            {
+                escaped.Append(c <= 0xFF ? "\\x" + c.ToString("x2", CultureInfo.InvariantCulture) : "\\u" + c.ToString("x4", CultureInfo.InvariantCulture));
+            }
+            else if (pair)
+            {
+                escaped.Append(text, i, 2);
+            }
+            else
+            {
+                escaped.Append((char)c);
+            }
+
+            if (pair)
+            {
+                i++;
+            }
+        }
+
+        return escaped.ToString();
+    }
+
     private void SetUpRegExp()
     {
         var p = RegExpPrototype = new JsObject(ObjectPrototype);
@@ -96,6 +146,7 @@ internal sealed partial class Realm
         RegExpConstructor = ctor;
         Getter(ctor, JsSymbol.Species, "[Symbol.species]", t => t);
         SetUpLegacyRegExpStatics(ctor);
+        Method(ctor, "escape", 1, (_, a) => A(a, 0) is string text ? RegExpEscape(text) : throw TypeError("RegExp.escape requires a string"));
 
         RegExpExecFunction = Method(p, "exec", 1, (t, a) => RegExpBuiltinExec(t as JsRegExp ?? throw TypeError("RegExp.prototype.exec called on incompatible receiver " + ToDisplay(t)), Operations.ToString(A(a, 0))));
         Method(p, "test", 1, (t, a) => RegExpExec(ThisObject(t, "test"), Operations.ToString(A(a, 0))) is not null);
