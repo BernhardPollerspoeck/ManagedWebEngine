@@ -212,33 +212,49 @@ internal static class DemoEngine
     /// Landlock) unless <paramref name="sandbox"/> is false (--no-sandbox, to debug them); that goes to the log.
     /// Throws <see cref="FileNotFoundException"/> when the renderer program is missing.
     /// </summary>
-    public static RendererProcessManager StartOutOfProcess(bool sandbox = true)
+    public static RendererProcessManager StartOutOfProcess(bool sandbox = true) => StartOutOfProcess(sandbox, RendererPath);
+
+    private static RendererProcessManager StartOutOfProcess(bool sandbox, string rendererPath)
     {
         if (!sandbox)
         {
             DemoLog.Info(NoSandboxLine);
         }
 
-        return new(Path.Combine(AppContext.BaseDirectory, "ManagedWebEngine.Renderer.dll"), ["--system-fonts"], OutOfProcessOptions(sandbox));
+        return new(rendererPath, ["--system-fonts"], OutOfProcessOptions(sandbox));
     }
 
+    /// <summary>The renderer program, which the build and the publish put next to the demo.</summary>
+    private static string RendererPath => Path.Combine(AppContext.BaseDirectory, "ManagedWebEngine.Renderer.dll");
+
+    /// <summary>The demo windows' options; <c>--out-of-process</c>, the old option, is the default now and does nothing (#1488).</summary>
+    private static readonly string[] WindowOptions = ["--in-process", "--out-of-process", "--no-sandbox"];
+
     /// <summary>
-    /// Starts the engine the way the demo windows do (#1488): out of process with a renderer per page and the sandbox, unless
-    /// <paramref name="inProcess"/> (--in-process) asks for the engine in this process. When the renderer does not start
-    /// (the program is missing, the sandbox cannot be set up), the engine runs in this process after all, the reason goes to the
-    /// log and <paramref name="startError"/> is the text of the window's red bar.
+    /// The start URL of a demo window's arguments <c>[--in-process | --no-sandbox] [url-or-file]</c>: the first argument that
+    /// is no option, or <paramref name="startPageUrl"/>.
     /// </summary>
-    public static IEngineConnection StartForWindow(bool inProcess, bool sandbox, out string? startError)
+    public static string StartUrl(IReadOnlyCollection<string> args, string startPageUrl) =>
+        args.FirstOrDefault(a => a.Length > 0 && !WindowOptions.Contains(a)) ?? startPageUrl;
+
+    /// <summary>
+    /// Starts the engine the way the demo windows do (#1488), from their arguments: out of process with a renderer per page and
+    /// the sandbox (off with --no-sandbox), unless --in-process asks for the engine in this process. When the renderer does not
+    /// start (the program is missing, the sandbox cannot be set up), the engine runs in this process after all, the reason goes
+    /// to the log and <paramref name="startError"/> is the text of the window's red bar. <paramref name="rendererPath"/> is the
+    /// renderer program next to the demo; the test of that way out passes one that does not exist.
+    /// </summary>
+    public static IEngineConnection StartForWindow(IReadOnlyCollection<string> args, out string? startError, string? rendererPath = null)
     {
         startError = null;
-        if (inProcess)
+        if (args.Contains("--in-process"))
         {
             return Start();
         }
 
         try
         {
-            return StartOutOfProcess(sandbox);
+            return StartOutOfProcess(!args.Contains("--no-sandbox"), rendererPath ?? RendererPath);
         }
         catch (IOException exception)
         {

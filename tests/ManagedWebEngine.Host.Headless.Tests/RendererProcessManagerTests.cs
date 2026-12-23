@@ -147,31 +147,12 @@ public sealed class RendererProcessManagerTests : IDisposable
     }
 
     [Fact]
-    public async Task A_renderer_ended_by_its_memory_limit_crashes_its_page_as_out_of_memory()
-    {
-        Assert.SkipUnless(OperatingSystem.IsLinux() || OperatingSystem.IsWindows(), "Only Linux and Windows limit the renderer's memory.");
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(60));
-        await using var manager = StartManager(new RendererProcessOptions { MemoryLimitBytes = 1024L * 1024 * 1024 });
-        await using var reader = new Reader(manager, timeout.Token);
-        await manager.SendAsync(new CreatePage(First, 200, 100, 1), timeout.Token);
-        await reader.UntilAsync(m => m is PageCreated);
-
-        await manager.ExhaustMemoryForTestAsync(First);
-
-        var crash = (PageCrashed)await reader.UntilAsync(m => m is PageCrashed);
-        Assert.Equal(First, crash.Page);
-        Assert.Equal(PageCrashReason.OutOfMemory, crash.Reason);
-        Assert.Contains("out of memory", crash.Message, StringComparison.Ordinal);
-        Assert.Null(manager.GetProcessId(First));
-    }
-
-    [Fact]
-    public async Task A_page_over_the_recommended_memory_limit_crashes_alone_and_the_other_tab_runs_on()
+    public async Task A_renderer_ended_by_the_recommended_memory_limit_crashes_its_page_alone_and_the_other_tab_runs_on()
     {
         Assert.SkipUnless(OperatingSystem.IsLinux() || OperatingSystem.IsWindows(), "Only Linux and Windows limit the renderer's memory.");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(120));
+        // The limit the demo windows and the recommended host configuration set (#1488).
         await using var manager = StartManager(new RendererProcessOptions { MemoryLimitBytes = RendererProcessOptions.RecommendedMemoryLimitBytes });
         await using var reader = new Reader(manager, timeout.Token);
         var blue = Page("blue.html", "#0000ff");
@@ -186,6 +167,7 @@ public sealed class RendererProcessManagerTests : IDisposable
         var crash = (PageCrashed)await reader.UntilAsync(m => m is PageCrashed);
         Assert.Equal(First, crash.Page);
         Assert.Equal(PageCrashReason.OutOfMemory, crash.Reason);
+        Assert.Contains("out of memory", crash.Message, StringComparison.Ordinal);
         Assert.Null(manager.GetProcessId(First));
 
         // The other tab keeps rendering in its own process: a resize gives it a new frame, still blue.

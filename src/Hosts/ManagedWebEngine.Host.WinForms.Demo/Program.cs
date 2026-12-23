@@ -27,9 +27,9 @@ internal static class Program
         Application.ThreadException += (_, e) => DemoLog.Error("Unhandled exception on the UI thread.", e.Exception);
         ApplicationConfiguration.Initialize();
 
-        var connection = DemoEngine.StartForWindow(args.Contains("--in-process"), !args.Contains("--no-sandbox"), out var startError);
+        var connection = DemoEngine.StartForWindow(args, out var startError);
 
-        var startUrl = args.FirstOrDefault(a => a.Length > 0 && a is not ("--in-process" or "--out-of-process" or "--no-sandbox")) ?? StartPageUrl;
+        var startUrl = DemoEngine.StartUrl(args, StartPageUrl);
         using var form = new MainForm(connection, startUrl);
         if (startError is not null)
         {

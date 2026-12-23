@@ -26,15 +26,35 @@ public sealed class DemoEngineSandboxTests
     [Fact]
     public async Task The_window_starts_with_renderer_processes_and_only_in_process_on_request()
     {
-        await using (var standard = DemoEngine.StartForWindow(inProcess: false, sandbox: true, out var startError))
+        await using (var standard = DemoEngine.StartForWindow(["page.html"], out var startError))
         {
             Assert.IsType<RendererProcessManager>(standard);
             Assert.Null(startError);
         }
 
-        await using var inProcess = DemoEngine.StartForWindow(inProcess: true, sandbox: true, out var inProcessError);
+        await using var inProcess = DemoEngine.StartForWindow(["--in-process", "page.html"], out var inProcessError);
         Assert.IsNotType<RendererProcessManager>(inProcess);
         Assert.Null(inProcessError);
+    }
+
+    [Fact]
+    public async Task Without_the_renderer_program_the_window_runs_the_engine_in_process_and_says_why()
+    {
+        var missing = Path.Combine(Path.GetTempPath(), $"mwe-missing-{Guid.NewGuid():N}", "ManagedWebEngine.Renderer.dll");
+        await using var connection = DemoEngine.StartForWindow([], out var startError, missing);
+
+        Assert.IsNotType<RendererProcessManager>(connection);
+        Assert.NotNull(startError);
+        Assert.StartsWith("The renderer process did not start (", startError, StringComparison.Ordinal);
+        Assert.Contains("the engine runs in this process", startError, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_start_url_is_the_first_argument_that_is_no_option()
+    {
+        Assert.Equal("page.html", DemoEngine.StartUrl(["--in-process", "--no-sandbox", "page.html"], "start"));
+        Assert.Equal("page.html", DemoEngine.StartUrl(["--out-of-process", "page.html"], "start"));
+        Assert.Equal("start", DemoEngine.StartUrl(["--no-sandbox", ""], "start"));
     }
 
     [Fact]

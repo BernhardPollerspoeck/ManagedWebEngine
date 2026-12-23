@@ -31,8 +31,8 @@ internal static class Program
             e.Handled = true;
         };
 
-        var connection = DemoEngine.StartForWindow(args.Contains("--in-process"), !args.Contains("--no-sandbox"), out var startError);
-        var startUrl = args.FirstOrDefault(a => a.Length > 0 && a is not ("--in-process" or "--out-of-process" or "--no-sandbox")) ?? StartPageUrl;
+        var connection = DemoEngine.StartForWindow(args, out var startError);
+        var startUrl = DemoEngine.StartUrl(args, StartPageUrl);
         var window = new MainWindow(connection, startUrl);
         if (startError is not null)
         {
