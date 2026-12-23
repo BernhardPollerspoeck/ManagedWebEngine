@@ -54,39 +54,54 @@ internal sealed partial class Realm
 
     private static double[] Negated(double[] f) => f.Select(v => -v + 0.0).ToArray();
 
-    /// <summary>GetTemporalRelativeToOption for plain relative-to values: the date, or null without one.</summary>
-    private IsoDate? RelativeToOption(JsObject options)
+    /// <summary>GetTemporalRelativeToOption: a plain date, a ZonedDateTime, or neither without one.</summary>
+    private (IsoDate? Plain, JsZonedDateTime? Zoned) RelativeToOption(JsObject options)
     {
         var value = Get(options, "relativeTo");
         switch (value)
         {
             case Undefined:
-                return null;
+                return (null, null);
+            case JsZonedDateTime z:
+                return (null, z);
             case JsPlainDate d:
-                return d.Date;
+                return (d.Date, null);
             case JsPlainDateTime dt:
-                return dt.Date;
+                return (dt.Date, null);
             case JsObject o:
-                CalendarWithIsoDefault(o);
+            {
+                var calendar = CalendarWithIsoDefault(o);
                 var fields = PrepareFields(o, [.. DateTimeFieldNames, "offset", "timeZone"], false);
                 var date = DateFromFields(fields, false);
-                TimeFromFields(fields, false);
-                if (fields.ContainsKey("timeZone"))
-                {
-                    throw RangeError("a ZonedDateTime relativeTo is not supported yet");
-                }
-
-                return date;
+                var time = TimeFromFields(fields, false);
+                var timeZone = fields.TryGetValue("timeZone", out var tz) ? (string)tz : null;
+                var hasOffset = fields.TryGetValue("offset", out var offsetText);
+                var zoned = ZonedRelativeTo(date, time, timeZone, calendar, hasOffset ? OffsetBehaviour.Option : OffsetBehaviour.Wall,
+                    hasOffset ? ParseOffset((string)offsetText!) : 0, false);
+                return zoned is null ? (date, null) : (null, zoned);
+            }
             case string s:
+            {
                 var parsed = ParseOrThrow(s, TemporalStringKind.Zoned);
-                CalendarOfParse(parsed);
-                if (parsed.TimeZone is not null)
+                var calendar = CalendarOfParse(parsed);
+                var result = new IsoDate(parsed.Year, parsed.Month, parsed.Day);
+                if (!DateWithinLimits(result))
                 {
-                    throw RangeError("a ZonedDateTime relativeTo is not supported yet");
+                    throw RangeError("date outside the supported range");
                 }
 
-                var result = new IsoDate(parsed.Year, parsed.Month, parsed.Day);
-                return DateWithinLimits(result) ? result : throw RangeError("date outside the supported range");
+                if (parsed.TimeZone is not { } annotation)
+                {
+                    return (result, null);
+                }
+
+                var timeZone = ToTimeZoneIdentifier(annotation);
+                var behaviour = parsed.Z ? OffsetBehaviour.Exact : parsed.OffsetText is null ? OffsetBehaviour.Wall : OffsetBehaviour.Option;
+                var offsetNs = parsed.OffsetText is { } text ? ParseOffset(text) : 0;
+                var zoned = ZonedRelativeTo(result, parsed.HasTime ? parsed.Time : null, timeZone, calendar, behaviour, offsetNs,
+                    offsetNs % 60_000_000_000L == 0);
+                return (null, zoned);
+            }
             default:
                 throw TypeError("relativeTo must be a Temporal object, a property bag or a string");
         }
@@ -134,10 +149,17 @@ internal sealed partial class Realm
             var largest2 = DefaultLargestUnit(two);
             var d1 = ToInternal(one);
             var d2 = ToInternal(two);
+            if (relativeTo.Zoned is { } zoned && (IsDateUnit(largest1) || IsDateUnit(largest2)))
+            {
+                var after1 = AddZoned(zoned.Ns, zoned.TimeZone, d1, false);
+                var after2 = AddZoned(zoned.Ns, zoned.TimeZone, d2, false);
+                return (double)after1.CompareTo(after2);
+            }
+
             double days1, days2;
             if (IsCalendarUnit(largest1) || IsCalendarUnit(largest2))
             {
-                if (relativeTo is not { } date)
+                if (relativeTo.Plain is not { } date)
                 {
                     throw RangeError("relativeTo is required to compare durations with years, months or weeks");
                 }
@@ -246,7 +268,14 @@ internal sealed partial class Realm
                 throw RangeError("a roundingIncrement above 1 with a date smallestUnit needs largestUnit equal to it");
             }
 
-            if (relativeTo is { } date)
+            if (relativeTo.Zoned is { } zoned)
+            {
+                var target = AddZoned(zoned.Ns, zoned.TimeZone, ToInternal(duration), false);
+                var roundedZoned = DifferenceZonedWithRounding(zoned.Ns, target, zoned.TimeZone, largest, increment, smallest, mode);
+                return NewDuration(FromInternal(roundedZoned, IsDateUnit(largest) ? TemporalUnit.Hour : largest));
+            }
+
+            if (relativeTo.Plain is { } date)
             {
                 var (targetDate, targetTime) = RelativeTarget(date, duration);
                 var rounded = DifferenceDateTimeWithRounding(date, IsoTime.Midnight, targetDate, targetTime, largest, increment, smallest, mode);
@@ -281,7 +310,13 @@ internal sealed partial class Realm
             var relativeTo = RelativeToOption(totalOf);
             var unit = UnitOption(totalOf, "unit", required: true);
             ValidateUnit(unit, "datetime");
-            if (relativeTo is { } date)
+            if (relativeTo.Zoned is { } zoned)
+            {
+                var target = AddZoned(zoned.Ns, zoned.TimeZone, ToInternal(duration), false);
+                return DifferenceZonedWithTotal(zoned.Ns, target, zoned.TimeZone, unit);
+            }
+
+            if (relativeTo.Plain is { } date)
             {
                 var (targetDate, targetTime) = RelativeTarget(date, duration);
                 return DifferenceDateTimeWithTotal(date, IsoTime.Midnight, targetDate, targetTime, unit);
