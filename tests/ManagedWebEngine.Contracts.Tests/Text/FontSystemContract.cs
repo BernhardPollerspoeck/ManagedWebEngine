@@ -103,6 +103,26 @@ public abstract class FontSystemContract
         page.Clear();
         Assert.Equal(fallback.Id, page.Match(query).Id);
     }
+
+    [Fact]
+    public void The_generation_changes_with_every_added_web_font_and_every_clear()
+    {
+        var fonts = CreateFontSystem();
+        using var page = fonts.CreatePageFonts();
+        var start = page.Generation;
+
+        Assert.Throws<FontLoadException>(() => page.AddWebFont(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 }, new WebFontDescriptor("Page Web Font")));
+        Assert.Equal(start, page.Generation);
+
+        page.AddWebFont(FontFile(fonts), new WebFontDescriptor("Page Web Font"));
+        var added = page.Generation;
+        Assert.NotEqual(start, added);
+        page.AddWebFont(FontFile(fonts), new WebFontDescriptor("Second Web Font"));
+        Assert.NotEqual(added, page.Generation);
+        var beforeClear = page.Generation;
+        page.Clear();
+        Assert.NotEqual(beforeClear, page.Generation);
+    }
 }
 
 public sealed class FixedAdvanceFontSystemContract : FontSystemContract

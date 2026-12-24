@@ -897,6 +897,11 @@ public interface IPageFontSystem : IFontSystem, IDisposable
     FontFace AddWebFont(ReadOnlyMemory<byte> fontData, WebFontDescriptor descriptor);
 
     void Clear();                                          // forgets every web font of the page (a new document)
+
+    // Changes with every web font added and with every Clear (not with a broken font that throws), #1479: the faces family
+    // matching finds may differ since. The layout keeps its last results per box while it is the same; a changed value lays
+    // the page out again in full.
+    int Generation { get; }
 }
 
 public sealed record WebFontDescriptor(string Family)

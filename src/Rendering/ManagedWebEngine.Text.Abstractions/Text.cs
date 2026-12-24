@@ -35,6 +35,12 @@ public interface IPageFontSystem : IFontSystem, IDisposable
 
     /// <summary>Forgets every web font of the page (a new document).</summary>
     void Clear();
+
+    /// <summary>
+    /// Changes with every web font added or cleared: the faces family matching finds may differ since (#1479). The layout
+    /// lays text out again when it changed, instead of reusing its last results.
+    /// </summary>
+    int Generation { get; }
 }
 
 /// <summary>
