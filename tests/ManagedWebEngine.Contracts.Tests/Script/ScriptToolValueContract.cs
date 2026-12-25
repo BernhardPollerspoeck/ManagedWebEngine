@@ -65,6 +65,18 @@ public abstract class ScriptToolValueContract
     }
 
     [Fact]
+    public void A_page_that_may_not_compile_strings_still_answers_the_tools_but_its_own_eval_is_refused()
+    {
+        var (realm, host) = CreateToolRealm();
+        host.CompilationRefusal = "Refused to evaluate a string as JavaScript because 'unsafe-eval' is not allowed.";
+
+        Assert.Equal("3", realm.EvaluateValue("1 + 2", new ScriptValueOptions(ReturnByValue: true)).Settled().Value!.Json);
+        Assert.Equal("4", realm.CallFunction("function (x) { return x * 2; }", ScriptArgument.Undefined, [new ScriptArgument(Json: "2")],
+            new ScriptValueOptions(ReturnByValue: true)).Settled().Value!.Json);
+        Assert.Equal("EvalError", realm.EvaluateValue("eval('1')", new ScriptValueOptions()).Settled().Exception!.Name);
+    }
+
+    [Fact]
     public void Values_json_cannot_hold_come_back_unserializable()
     {
         var (realm, _) = CreateToolRealm();

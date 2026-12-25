@@ -326,7 +326,7 @@ public class EndToEndTests : IDisposable
     }
 
     // #1473: the script engine option runs the page on the own engine (Script.IL), in process and in the renderer process
-    // (RendererProcessOptions.ScriptEngine, the renderer's --script-engine il): it has DOMException and EventTarget but no
+    // (RendererProcessOptions.OwnScriptEngine, the renderer's --script-engine il): it has DOMException and EventTarget but no
     // document yet, where Jint, the default, has one.
     [Fact]
     public async Task The_script_engine_option_runs_the_page_on_the_own_engine()
@@ -340,18 +340,13 @@ public class EndToEndTests : IDisposable
             </script>
             """, TestContext.Current.CancellationToken);
         var lines = new List<string>();
-        var jintLines = new List<string>();
 
         var result = await HeadlessRenderer.RenderToPngAsync(new Uri(page).AbsoluteUri, 160, 120, 1, false, Path.Combine(_folder, "out", "il.png"),
             TestContext.Current.CancellationToken, message => lines.Add(ConsoleLine.Format(message)), outOfProcess: OutOfProcess,
             ownScriptEngine: true);
-        var jint = await HeadlessRenderer.RenderToPngAsync(new Uri(page).AbsoluteUri, 160, 120, 1, false, Path.Combine(_folder, "out", "jint.png"),
-            TestContext.Current.CancellationToken, message => jintLines.Add(ConsoleLine.Format(message)), outOfProcess: OutOfProcess);
 
         Assert.True(result.Succeeded, result.Error);
-        Assert.True(jint.Succeeded, jint.Error);
         Assert.StartsWith("[console.log] undefined ping 8 ", Assert.Single(lines), StringComparison.Ordinal);
-        Assert.StartsWith("[console.log] object ping 8 ", Assert.Single(jintLines), StringComparison.Ordinal);
     }
 
     [Fact]

@@ -148,7 +148,7 @@ public static class HeadlessEngine
 
         return IpcEngineConnection.Start(RendererPath, arguments, options: new RendererProcessOptions
         {
-            UserAgent = userAgent ?? UserAgent, CacheFolder = cacheFolder, ScriptEngine = ownScriptEngine ? "il" : null,
+            UserAgent = userAgent ?? UserAgent, CacheFolder = cacheFolder, OwnScriptEngine = ownScriptEngine,
         });
     }
 

@@ -243,6 +243,6 @@ internal static class DemoEngine
         LinuxSandbox = new SandboxOptions { Enabled = sandbox },
         CookieFolder = CookieFolder,
         CacheFolder = CacheFolder,
-        ScriptEngine = OwnScriptEngine ? "il" : null,
+        OwnScriptEngine = OwnScriptEngine,
     };
 }

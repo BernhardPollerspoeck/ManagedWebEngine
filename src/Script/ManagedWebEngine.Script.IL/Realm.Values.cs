@@ -25,8 +25,8 @@ internal sealed partial class Realm
         ArgumentNullException.ThrowIfNull(options);
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        // Runtime.evaluate is a global (indirect) eval: var declarations land on the global object, the completion value returns.
-        return RunForTool(options, () => IndirectEval(expression));
+        // Runtime.evaluate is a global (indirect) eval, without the page's CSP check: var declarations land on the global object, the completion value returns.
+        return RunForTool(options, () => ToolEval(expression));
     }
 
     public Task<ScriptEvaluation> CallFunction(string functionDeclaration, ScriptArgument thisValue, IReadOnlyList<ScriptArgument> arguments,
@@ -38,7 +38,7 @@ internal sealed partial class Realm
         ObjectDisposedException.ThrowIf(_disposed, this);
         return RunForTool(options, () =>
         {
-            if (IndirectEval($"(\n{functionDeclaration}\n)") is not JsFunction function)
+            if (ToolEval($"(\n{functionDeclaration}\n)") is not JsFunction function)
             {
                 throw Operations.TypeError("Given expression does not evaluate to a function");
             }

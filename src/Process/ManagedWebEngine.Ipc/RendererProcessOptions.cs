@@ -59,10 +59,10 @@ public sealed record RendererProcessOptions
     public bool GpuInProcess { get; init; }
 
     /// <summary>
-    /// The script engine of the renderers (#1473): "il" runs pages on the own JavaScript engine (Script.IL), whose DOM
-    /// bindings are still being built; null (the default) keeps Jint. Passed to each renderer as <c>--script-engine</c>.
+    /// The script engine of the renderers (#1473): true runs pages on the own JavaScript engine (Script.IL), whose DOM
+    /// bindings are still being built; false (the default) keeps Jint. Passed to each renderer as <c>--script-engine il</c>.
     /// </summary>
-    public string? ScriptEngine { get; init; }
+    public bool OwnScriptEngine { get; init; }
 
     /// <summary>
     /// Keeps the media backend (GStreamer, Media Foundation) in each renderer's own process instead of the engine's media

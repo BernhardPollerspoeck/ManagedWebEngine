@@ -64,8 +64,9 @@ internal sealed class App : Application
                 case "--no-sandbox":
                     sandbox = false;
                     break;
-                case "--script-engine" when i + 1 < args.Count && args[i + 1] is "il" or "jint":
-                    ownScriptEngine = args[++i] == "il";
+                case "--script-engine":
+                    // Its value is the next argument; anything but il (jint, an unknown value, none) keeps Jint.
+                    ownScriptEngine = i + 1 < args.Count && args[++i] == "il";
                     break;
                 case { Length: > 0 } address when startUrl is null:
                     startUrl = address;

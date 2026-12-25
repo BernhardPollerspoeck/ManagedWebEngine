@@ -7,22 +7,19 @@ namespace ManagedWebEngine.Script.IL.Bindings;
 internal static class WebIdl
 {
     /// <summary>The argument count check of an operation: fewer than <paramref name="required"/> is a TypeError.</summary>
-    public static void Require(object[] args, int required, string interfaceName, string operation)
-    {
-        if (args.Length < required)
-        {
-            throw Operations.TypeError(
-                $"Failed to execute '{operation}' on '{interfaceName}': {required} argument{(required == 1 ? string.Empty : "s")} required, but only {args.Length} present.");
-        }
-    }
+    public static void Require(object[] args, int required, string interfaceName, string operation) =>
+        Require(args, required, $"Failed to execute '{operation}' on '{interfaceName}'");
 
     /// <summary>The argument count check of a constructor.</summary>
-    public static void RequireConstruct(object[] args, int required, string interfaceName)
+    public static void RequireConstruct(object[] args, int required, string interfaceName) =>
+        Require(args, required, $"Failed to construct '{interfaceName}'");
+
+    private static void Require(object[] args, int required, string what)
     {
         if (args.Length < required)
         {
             throw Operations.TypeError(
-                $"Failed to construct '{interfaceName}': {required} argument{(required == 1 ? string.Empty : "s")} required, but only {args.Length} present.");
+                $"{what}: {required} argument{(required == 1 ? string.Empty : "s")} required, but only {args.Length} present.");
         }
     }
 
