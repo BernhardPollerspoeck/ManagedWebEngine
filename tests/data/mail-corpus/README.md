@@ -45,5 +45,7 @@ follow-up points (rendering fixes are not part of #1491):
    Chromium starts them left. Similarity after the release about 80 %, blocked about 86 %.
 2. **The `background` attribute of a table cell draws no image** (newsletter-01, 03, 05, 07): Chromium tiles the image
    under the cell, the engine shows only its `background-color`.
-3. **`body { background: … !important }` from a `<style>` in the head against the body's inline background**
-   (style-03-dark): about 27 % alike in both states; Chromium shows the dark theme, the engine does not.
+3. **The body's background does not fill the canvas** (style-03-dark, also below the newsletters): the engine paints the
+   body's background only behind the body's box and leaves the rest of the viewport white; Chromium propagates it to the
+   canvas (CSS Backgrounds 3, section 2.11.2) and fills the whole viewport. style-03-dark (a short dark mail) is therefore
+   only about 27 % alike in both states.
