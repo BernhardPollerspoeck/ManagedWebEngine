@@ -340,6 +340,54 @@ internal sealed class ChromiumRunner : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// A mail of the corpus (#1491) in Chromium, in a fresh context with scripts off at the mail viewport, twice: blocked (every
+    /// request refused) and released (http requests answered as the mail corpus's server does, <see cref="MailCorpus.RemoteResponse"/>;
+    /// https refused, as there). After the load and the settle time the first screen of each.
+    /// </summary>
+    public async Task<MailChromiumRun> RunMailAsync(string html, string name, string resultsFolder, RunOptions options)
+    {
+        var blocked = Path.Combine(name, "blocked-chromium.png");
+        var released = Path.Combine(name, "released-chromium.png");
+        try
+        {
+            foreach (var (allowed, path) in new[] { (false, blocked), (true, released) })
+            {
+                await using var context = await _browser.NewContextAsync(new BrowserNewContextOptions
+                {
+                    ViewportSize = new ViewportSize { Width = MailCorpus.Width, Height = MailCorpus.Height },
+                    DeviceScaleFactor = 1,
+                    JavaScriptEnabled = false,
+                });
+                await context.RouteAsync("**/*", async route =>
+                {
+                    if (!allowed || !route.Request.Url.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+                    {
+                        await route.AbortAsync();
+                        return;
+                    }
+
+                    var (status, contentType, body) = MailCorpus.RemoteResponse(new Uri(route.Request.Url));
+                    await route.FulfillAsync(new RouteFulfillOptions { Status = status, ContentType = contentType, BodyBytes = body });
+                });
+                var page = await context.NewPageAsync();
+                await page.SetContentAsync(html, new PageSetContentOptions
+                {
+                    WaitUntil = WaitUntilState.Load,
+                    Timeout = (float)options.SiteTimeout.TotalMilliseconds,
+                });
+                await page.WaitForTimeoutAsync((float)options.Settle.TotalMilliseconds);
+                await page.ScreenshotAsync(new PageScreenshotOptions { Path = Path.Combine(resultsFolder, path) });
+            }
+
+            return new MailChromiumRun(null, blocked, released);
+        }
+        catch (Exception exception) when (exception is PlaywrightException or TimeoutException)
+        {
+            return new MailChromiumRun(exception.Message.Split('\n')[0].Trim(), null, null);
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         await _browser.DisposeAsync();

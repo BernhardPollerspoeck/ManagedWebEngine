@@ -118,7 +118,7 @@ tests/ManagedWebEngine.Conformance.Html5Lib   html5lib tree-construction runner 
 tests/ManagedWebEngine.Benchmarks     BenchmarkDotNet suite of the pipeline phases, the raster of a long page with many opacity groups (RasterBenchmarks) and the WebAssembly compiler (a console program, not part of the autotest run)
 tests/ManagedWebEngine.Benchmarks.Speedometer   Speedometer 3 in the engine and in Playwright's Chromium (a console program; only with --speedometer, nightly)
 tests/ManagedWebEngine.Benchmarks.Speedometer.Tests   unit tests of the Speedometer program (default workloads, score, result, page URL, step marks, script timeout option, step log)
-tests/ManagedWebEngine.RealSites     the real-site check: the sites of tests/real-sites.txt in the engine and in Playwright's Chromium, side by side (a console program; only with --real-sites, nightly); with --acceptance the acceptance check of tests/acceptance-sites.txt (steps, verdict, exit code)
+tests/ManagedWebEngine.RealSites     the real-site check: the sites of tests/real-sites.txt in the engine and in Playwright's Chromium, side by side (a console program; only with --real-sites, nightly); with --acceptance the acceptance check of tests/acceptance-sites.txt (steps, verdict, exit code); with --mail-corpus the mail corpus check of tests/data/mail-corpus (#1491: every .eml in mail mode behind a counting local proxy, before and after the release, against Chromium; verdict per mail, exit code; not in the autotest run)
 tests/ManagedWebEngine.RealSites.Tests   unit tests of the real-site check (site list, summary table, similarity) and whole runs against a local server (two pages, a page that never loads, a closed port), and of the acceptance check (its list, verdict rules, report, a run with steps)
 tests/real-sites.txt                  the site list of the real-site check: a short name and a URL per line
 tests/acceptance-sites.txt            the acceptance check's list (#1490): the real sites and the sign-in pages, each with its minimum similarity and its steps
@@ -388,6 +388,7 @@ dotnet run --project tests/ManagedWebEngine.Benchmarks.Speedometer -c Release --
 ```
 dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- tests/real-sites.txt artifacts/real-sites
 dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- tests/real-sites.txt artifacts/real-sites --site-seconds 30 --settle-seconds 2   # the defaults
+dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- tests/data/mail-corpus artifacts/mail-corpus --mail-corpus   # the mail corpus (#1491)
 ```
 
 - `tests/ManagedWebEngine.RealSites` (a console program, #1302) loads every site of `tests/real-sites.txt` (the CEO's list: "I check every batch against it"; one site per line, a short name of lower-case letters, digits and hyphens and an http or https URL, `#` comments) over the network: first in ManagedWebEngine (a fresh headless engine per site in a child process, system fonts, its own identity with no user agent mask, killed if it hangs), then in Playwright's Chromium (a fresh browser context per site; skipped with the reason when it is not installed). Both at 1280×800, scale 1; no cookies kept between sites, cookie banners are not clicked, popups declined, dialogs answered with their defaults.

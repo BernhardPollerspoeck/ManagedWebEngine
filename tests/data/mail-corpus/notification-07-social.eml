@@ -1,0 +1,56 @@
+Content-Type: multipart/alternative;
+ boundary="=_corpus_notification-07-social_0"
+MIME-Version: 1.0
+From: no-reply@social-dienst.example
+To: empfaenger@example.org
+Subject: =?utf-8?q?Lena_und_4_weitere_haben_Ihren_Beitrag_kommentiert?=
+Date: Sat, 19 Dec 2026 09:00:00 +0000
+Message-ID: <notification-07-social@mail-corpus.example>
+
+--=_corpus_notification-07-social_0
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: quoted-printable
+
+Lena und 4 weitere haben Ihren Beitrag kommentiert
+
+Diese Mail ist am besten als HTML zu lesen.
+
+--=_corpus_notification-07-social_0
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: quoted-printable
+
+<!DOCTYPE html>
+<html><head><meta charset=3D"utf-8"><meta name=3D"viewport" content=3D"widt=
+h=3Ddevice-width"><link rel=3D"stylesheet" href=3D"http://static.social-die=
+nst.example/mail.css"></head>
+<body style=3D"margin:0;padding:0;background:#f4f4f4;font-family:Arial,Helv=
+etica,sans-serif">
+<table width=3D"100%" cellpadding=3D"0" cellspacing=3D"0"><tr><td align=3D"=
+center" style=3D"padding:24px 8px">
+<table width=3D"520" cellpadding=3D"0" cellspacing=3D"0" style=3D"backgroun=
+d:#fff;border:1px solid #dadce0;border-radius:8px">
+<tr><td style=3D"padding:24px 32px 8px"><img src=3D"http://static.social-di=
+enst.example/brand-120x32.png" width=3D"120" height=3D"32" alt=3D"Treffpunk=
+t"></td></tr>
+<tr><td style=3D"padding:8px 32px"><div class=3D"remote-banner" style=3D"di=
+splay:none">Dieser Hinweis kommt aus dem externen Stylesheet.</div><img src=
+=3D"http://static.social-dienst.example/avatar-48x48.png" width=3D"48" heig=
+ht=3D"48" alt=3D"" style=3D"border-radius:24px"><h2 style=3D"font-size:20px=
+;font-weight:normal;color:#202124;margin:8px 0">Lena und 4 weitere haben Ih=
+ren Beitrag kommentiert</h2>
+<p style=3D"font-size:14px;line-height:21px;color:#3c4043;margin:0 0 16px">=
+=E2=80=9ETolle Fotos vom Wochenende!=E2=80=9C =E2=80=93 und vier weitere Ko=
+mmentare warten auf Sie.</p>
+<a href=3D"https://social-dienst.example/aktion" style=3D"display:inline-bl=
+ock;background:#1877f2;color:#fff;padding:10px 20px;border-radius:4px;text-=
+decoration:none;font-size:14px">Kommentare lesen</a></td></tr>
+<tr><td style=3D"padding:24px 32px;font-size:11px;color:#70757a">Sie erhalt=
+en diese E-Mail, weil Sie ein Konto bei Treffpunkt haben. =C2=A9 2026 Treff=
+punkt</td></tr>
+</table><img src=3D"http://track.social-dienst.example/o-6/1x1.gif" width=
+=3D"1" height=3D"1" alt=3D""></td></tr></table>
+</body></html>
+
+--=_corpus_notification-07-social_0--
