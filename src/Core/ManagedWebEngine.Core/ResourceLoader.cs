@@ -117,6 +117,16 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
     /// </summary>
     public IHttpCredentialStore? Auth { get; set; }
 
+    /// <summary>
+    /// Asked first for every load with its URL and destination (#1457): true blocks it, before the network log and any request,
+    /// with a <see cref="NetException"/> (mail mode's remote content).
+    /// </summary>
+    public Func<Url, RequestDestination, bool>? Blocks { get; set; }
+
+    /// <summary>The error of a load that <see cref="Blocks"/> refused (also of a WebSocket the page's mail mode refuses).</summary>
+    internal static NetException BlockedError(Url url) =>
+        new(NetErrorKind.Other, $"The remote content {url.Href} is blocked until the host allows it.");
+
     /// <summary>The page's blob URL store (#1272): blob: URLs load from it; a revoked or unknown one fails.</summary>
     public BlobUrls? Blobs { get; set; }
 
@@ -179,6 +189,11 @@ internal sealed class ResourceLoader(IHttpTransport http, ICookieStore cookies, 
         Func<Url, CancellationToken, Task>? beforeRedirect = null, NetworkResourceType? type = null, string initiator = "",
         Origin? client = null, Func<Url, AuthChallenge, CancellationToken, Task<HttpCredential?>>? authenticate = null)
     {
+        if (Blocks?.Invoke(url, destination) == true)
+        {
+            throw BlockedError(url);
+        }
+
         var resourceType = type ?? TypeOf(destination, request);
         var mixed = new MixedContentClient(client ?? policy?.Origin, resourceType);
         var entry = network is { Enabled: true }

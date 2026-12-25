@@ -64,6 +64,19 @@ public abstract class Box
     /// the new boxes of their changed ancestors. The old parent is dropped with the old tree, so it keeps its list as it is.
     /// </summary>
     internal void DetachFromParent() => Parent = null;
+
+    /// <summary>
+    /// The layout's cache of this box (#1479): its last layout results and intrinsic sizes, reused while the box (and so its
+    /// subtree, which the box tree builder keeps only unchanged) is laid out again under the same constraints.
+    /// </summary>
+    internal object? LayoutCache { get; set; }
+
+    /// <summary>
+    /// The box this one replaces (#1479): the box of the same element with the same style that the last build made, for a box
+    /// built again only because something below it changed. The layout takes the predecessor's last fragments where the
+    /// changed descendants come out of their layout as before (a layout root); cleared after the layout.
+    /// </summary>
+    internal Box? Predecessor { get; set; }
 }
 
 public enum FormattingContextKind : byte

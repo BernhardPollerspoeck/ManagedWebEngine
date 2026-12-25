@@ -79,6 +79,8 @@ internal sealed partial class Page
     /// <summary>The top-level frame committed a document of <paramref name="url"/>: the page's identity follows its site.</summary>
     internal void TopDocumentCommitted(Url url)
     {
+        // A new top-level document starts with nothing blocked (mail mode, #1457).
+        ResetBlockedContent();
         _topSite = Sites.SiteOf(url);
         UpdateMask(committed: true);
     }

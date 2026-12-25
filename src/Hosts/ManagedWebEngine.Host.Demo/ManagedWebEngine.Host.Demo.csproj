@@ -75,5 +75,7 @@
     <None Include="LinuxCheck.html" CopyToOutputDirectory="PreserveNewest" />
     <!-- The image cache sample (#1466), linked from the start page. -->
     <None Include="ImageCacheSample.html" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The incremental layout sample (#1479), linked from the start page. -->
+    <None Include="IncrementalLayoutSample.html" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -992,6 +992,13 @@ internal sealed partial class Page
         // A login form's submission goes to the host's password manager (#1392), whatever the target.
         SubmittedLogin(context, form, plan.Url);
 
+        if (MailMode)
+        {
+            // Mail mode (#1457): every submitted form, whatever its target or frame, is the host's.
+            Publish(new FormSubmitted(_id, plan.Url, plan.Method, plan.Body, plan.ContentType));
+            return;
+        }
+
         var name = (plan.Target ?? BaseTarget(context))?.Trim() ?? string.Empty;
         var target = name.ToLowerInvariant();
         if (target is not ("" or "_self" or "_parent" or "_top"))

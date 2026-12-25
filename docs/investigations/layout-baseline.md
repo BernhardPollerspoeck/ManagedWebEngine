@@ -100,6 +100,104 @@ One typed character costs as much as a list insert or a class change: about 0.2 
 because each of them restyles and lays out the whole document of about 4,600 elements. An incremental layout should bring
 `Typing` and `ClassToggle` down to the cost of the changed boxes and their line, `ListInsert` to the list's block.
 
+## After the layout cache (#1479)
+
+Measured on 2026-12-23 in the agent container: `main` at `237b28826` (with the incremental box tree of #1478) against the
+ticket branch of #1479 on top of it. One run each, not three: read the numbers as a direction, not as a median.
+
+### Micro-benchmarks
+
+`tests/run-benchmarks.sh <folder> --filter '*DomChange*'`, nothing else running.
+
+| Change | main: mean | main: allocated | #1479: mean | #1479: allocated |
+|---|---:|---:|---:|---:|
+| Typing | 178.5 ms | 227 MB | 3.3 ms | 0.18 MB |
+| ListInsert | 188.5 ms | 287 MB | 141.3 ms | 166 MB |
+| ClassToggle | 220.5 ms | 254 MB | 151.1 ms | 29 MB |
+
+Three parts of #1479 make these: the layout cache (a box the box tree builder kept, laid out again under the same constraints,
+gets its last result); the box tree keeping subtrees that use counters or quotes where they begin with the same counter state
+(before, every list item was a volatile use, so the list and its 2000 items were built and laid out again on every change);
+and layout roots (a box built again around a changed child takes its predecessor's fragments where the child, a clipping box,
+keeps its size). Typing lays out only the text field and its line, a factor of about 50. ClassToggle and ListInsert gain a
+third and allocate far less (ClassToggle a ninth); what is left is mostly not layout: the style update of the changed element
+and its siblings, and for ListInsert the 1000 items after the insert, which are built and laid out again because their
+markers count one more (the list is not a layout root: its height follows its items).
+
+### Real sites (`tests/real-sites.txt`)
+
+`dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- tests/real-sites.txt <folder> --layout-metrics`, main
+then the branch. The run of main overlapped with builds on the same 2 cores, the branch's only partly: its times are a bit
+too high, the branch's a bit too low. Before → after:
+
+| Site | Layouts | Layout ms | Style ms | StyleLayout tasks | their ms | longest ms |
+|---|---:|---:|---:|---:|---:|---:|
+| wikipedia | 5 → 5 | 15352 → 4900 | 7591 → 7944 | 5 → 5 | 28607 → 18430 | 16291 → 12015 |
+| github | - → 7 | - → 1631 | - → 7709 | - → 5 | - → 12068 | - → 8353 |
+| microsoft-learn | 4 → 4 | 4724 → 560 | 1704 → 1150 | 4 → 1 | 9558 → 191 | 5449 → 191 |
+| heise | 5 → 10 | 8183 → 2963 | 9544 → 6109 | 4 → 9 | 20954 → 11390 | 14043 → 6766 |
+| orf | 14 → 14 | 3096 → 1009 | 5647 → 4907 | 6 → 5 | 6796 → 4313 | 1674 → 1212 |
+| wordpress-news | 17 → 22 | 12227 → 1046 | 5875 → 3961 | 6 → 5 | 12069 → 6025 | 7516 → 4416 |
+| hacker-news | 2 → 2 | 533 → 402 | 334 → 236 | 1 → 0 | 180 → 0 | 180 → 0 |
+| reddit | 2 → 2 | 279 → 207 | 144 → 144 | 1 → 1 | 760 → 697 | 760 → 697 |
+| timelane | 3 → 3 | 6736 → 919 | 1565 → 902 | 2 → 1 | 13388 → 841 | 12022 → 841 |
+| proxypass | 8 → 8 | 1836 → 635 | 1267 → 1164 | 2 → 2 | 883 → 485 | 468 → 297 |
+| nodus | 35 → 79 | 5437 → 904 | 1000 → 541 | 15 → 4 | 5102 → 373 | 643 → 111 |
+| qsp | 3 → 3 | 995 → 710 | 907 → 607 | 1 → 0 | 519 → 0 | 519 → 0 |
+| vandle | 4 → 4 | 4698 → 1332 | 1102 → 509 | 3 → 1 | 3384 → 824 | 1710 → 824 |
+| anvil | 4 → 6 | 2430 → 494 | 518 → 329 | 0 → 0 | 0 → 0 | 0 → 0 |
+
+The long style and layout tasks shrink on most sites: wikipedia's layout time from 15.4 to 4.9 s (longest task 16.3 → 12.0 s,
+now mostly style), microsoft-learn's longest task from 5.4 to 0.2 s, timelane's from 12.0 to 0.8 s, heise's from 14.0 to
+6.8 s. github loaded with the branch (it timed out on main); heise and nodus lay out more often in the same settle time,
+since each layout is cheaper. Style time is not part of this ticket and stays as it was.
+
+### The sample page (`IncrementalLayoutSample.html`)
+
+The demo's sample page, measured per change with the headless host (Release, `--timings`): the difference between a page
+that makes 12 changes of one kind while it loads and one that makes 2, divided by 10, so warm. Style | layout per change,
+`main` at `237b28826` → the ticket branch (commit `aa96fe55b`):
+
+| Change | main | #1479 |
+|---|---:|---:|
+| Typing | 2 \| 228 ms | 5 \| 22 ms |
+| A line added to the box of a fixed size (layout root) | 49 \| 212 ms | 62 \| 17 ms |
+| A switched class | about 30 \| 172 ms | about 80 \| 32 ms |
+
+Of typing's 22 ms, the formatting contexts take about 6 ms (seven boxes: the panel, the field and its line, body, html);
+the rest are the walks over the whole page after the layout (positioning the out-of-flow boxes, the document size), which
+the ticket leaves for later. A line added to the box lays out the box and its new line only (the layout root holds); what is
+left is the style update. The switched class restyles all 2000 items in both (the style engine counts 2001 restyled elements
+per change with and without the layout cache), but its style phase takes about 50 ms more with the cache on; garbage
+collection settings (server GC, a larger gen0 budget) do not change that. The cause is not found yet; in total a switched
+class still falls from about 200 to about 115 ms.
+
+### Baselines
+
+Run by hand as the autotest steps run them. Acid2 passes (on `aa96fe55b` and after). The render comparison of the reference
+pages (on `aa96fe55b`): 116 of 132 match their reference, `webgpu/cube` and `webgpu/triangle` differ only because the shell
+had no WebGPU adapter (the page says so), 12 pages have no reference yet and the two animation pages are shot per time (no
+reference under their own name), as on `main`.
+
+All WPT reftests: 4654 of 11367 on `a302d499a` and 4655 and 4659 in two runs of `aa96fe55b`; no page of the baseline's
+passed list fails alone. In those runs four pages each failed with "the render process ended": the runner's render process
+was killed (exit code 137) by the container's memory limit of 2 GB.
+
+The same full run with `--gate`, one after the other on the same machine, on `48b41568e` (the branch) and on `main` at
+`237b28826`, the render process's memory sampled every 2 s:
+
+| | WPT reftests passed | Gate | Render process killed | Timed out | Highest memory of the render process |
+|---|---:|---|---:|---:|---:|
+| `main` | 4653 | 4 regressions, 25 newly passed | 3 | 8 | 1.50 GB |
+| #1479 | 4657 | 2 regressions, 27 newly passed | 4 | 0 | 1.51 GB |
+
+The memory peak and the killed render processes are there on `main` as well, so they do not come from the layout cache:
+the render process's .NET heap may take up to 75 % of the container's 2 GB, and with the runner next to it the container
+runs out. Both regressions on the branch are pages whose render process was killed (they pass alone); so are three of the
+four on `main`, the fourth timed out. An earlier comparison over css/CSS2 and css/css-flexbox alone had seemed to show a
+higher peak on the branch (1.5 against 1.0 GB); there `main`'s render process was restarted ten times after timeouts, which
+reset its memory. The gate of the nightly run is as exposed to these kills on `main` as on the branch.
+
 ## Measure again
 
 ```
