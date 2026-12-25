@@ -50,6 +50,19 @@ public class MailCorpusTests
     }
 
     [Fact]
+    public void The_html_part_is_the_mail_also_with_a_content_id()
+    {
+        var eml = "Content-Type: multipart/related; boundary=b\r\n\r\n--b\r\nContent-Type: text/html; charset=utf-8\r\n"
+            + "Content-ID: <root@mail>\r\n\r\n<p>Hallo</p><img src=\"cid:bild@mail\">\r\n--b\r\nContent-Type: image/gif\r\n"
+            + "Content-ID: <bild@mail>\r\n\r\nGIF\r\n--b--\r\n";
+
+        var mail = MailMessage.Parse(Encoding.ASCII.GetBytes(eml));
+
+        Assert.Equal("<p>Hallo</p><img src=\"cid:bild@mail\">\n", mail.Html);
+        Assert.Contains("bild@mail", mail.Parts.Keys);
+    }
+
+    [Fact]
     public void Chromium_gets_the_cid_parts_as_data_urls_and_a_missing_part_as_it_is()
     {
         var mail = MailMessage.Parse(Encoding.ASCII.GetBytes(Related));
@@ -131,8 +144,12 @@ public class MailCorpusTests
             MailCorpus.Judge(Engine(before: ["GET http://img.shop.example/a.png"]), Chromium, 1, 1));
         Assert.Equal(["origins not reported as blocked: http://t.shop.example"],
             MailCorpus.Judge(Engine(after: ["http://img.shop.example", "http://t.shop.example"]), Chromium, 1, 1));
-        Assert.Equal(["2 blocked loads, but no request after the release"],
+        Assert.Equal(["no request after the release from blocked origins: http://img.shop.example"],
             MailCorpus.Judge(Engine(after: [], requestsAfter: 0), Chromium, 1, 1));
+        // One origin of two loading (the tracking pixel's) is not enough.
+        Assert.Equal(["no request after the release from blocked origins: http://img.shop.example"],
+            MailCorpus.Judge(Engine(origins: ["http://img.shop.example", "http://t.shop.example"], after: ["http://t.shop.example"], requestsAfter: 1),
+                Chromium, 1, 1));
     }
 
     [Fact]
@@ -143,6 +160,39 @@ public class MailCorpusTests
         Assert.Equal(["no comparison: not installed"], MailCorpus.Judge(Engine(), new MailChromiumRun("not installed", null, null), null, null));
         Assert.Equal(["released: similarity ~70 % below 85 %"], MailCorpus.Judge(Engine(), Chromium, 0.9, 0.7));
         Assert.Equal(["blocked: no screenshot to compare"], MailCorpus.Judge(Engine(), Chromium, null, 0.9));
+    }
+
+    [Fact]
+    public async Task A_mail_in_the_engine_requests_nothing_before_the_release_and_its_remote_image_after_it()
+    {
+        const string Hero = "http://img.shop.example/hero-200x100.png";
+        var mail = new MailMessage("Test", "<body style='margin:8px;background:#fff'>"
+            + $"<img src='{Hero}' width='200' height='100' style='display:block'>"
+            + "<img src='cid:logo@mail' width='16' height='16'></body>",
+            new Dictionary<string, MailPart> { ["logo@mail"] = new("image/png", MailCorpus.RemoteResponse(new Uri("http://cid.example/logo-16x16.png")).Body) });
+        var folder = Directory.CreateTempSubdirectory("mail-corpus-").FullName;
+        try
+        {
+            // The settle time only lets the frame catch up after the load; the run waits for the load itself.
+            var run = await MailCorpus.RunEngineAsync(mail, "test", folder, new RunOptions(TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(0.3)));
+
+            Assert.Null(run.Problem);
+            Assert.Empty(run.RequestsBeforeRelease);
+            Assert.Equal(["http://img.shop.example"], run.BlockedOrigins);
+            Assert.Equal(["http://img.shop.example"], run.OriginsAfterRelease);
+            Assert.Equal(["cid:logo@mail"], run.CidAsked);
+            using var expected = SKBitmap.Decode(MailCorpus.RemoteResponse(new Uri(Hero)).Body);
+            using var blocked = SKBitmap.Decode(Path.Combine(folder, run.BlockedScreenshot!));
+            using var released = SKBitmap.Decode(Path.Combine(folder, run.ReleasedScreenshot!));
+            Assert.Equal((MailCorpus.Width, MailCorpus.Height), (released.Width, released.Height));
+            Assert.Equal(expected.GetPixel(0, 0), released.GetPixel(100, 50));
+            Assert.NotEqual(expected.GetPixel(0, 0), blocked.GetPixel(100, 50));
+            Assert.Empty(MailCorpus.Judge(run, Chromium, 1, 1));
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
     }
 
     private static ReceivedRequest Request(string method, string target) => new(method, target, [], []);

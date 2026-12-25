@@ -37,7 +37,7 @@ class `remote-banner`, everything else is 404. The mails use `http:` for their r
 
 32 mails, Chromium 1248 (Playwright), in-process engine with system fonts, 800×1000: **23 passed, 9 failed**. Before the
 release the server counted **0 requests** for every mail; every origin it saw after the release had been reported as
-blocked; every mail with blocked loads loaded them after the release. All 9 failures are differences to Chromium, the
+blocked; every blocked origin sent requests after the release. All 9 failures are differences to Chromium, the
 follow-up points (rendering fixes are not part of #1491):
 
 1. **`align="center"` on a table cell does not centre a nested table** (newsletter-01 … 07, cid-03): the 600 px table sits
@@ -49,3 +49,7 @@ follow-up points (rendering fixes are not part of #1491):
    body's background only behind the body's box and leaves the rest of the viewport white; Chromium propagates it to the
    canvas (CSS Backgrounds 3, section 2.11.2) and fills the whole viewport. style-03-dark (a short dark mail) is therefore
    only about 27 % alike in both states.
+4. **https is not served by the check's server** (the runner, not the engine): it counts a CONNECT and refuses it, so the
+   corpus mails use `http:`. The anonymised real mails the CEO supplies will load nearly all remote content over https;
+   for them the server needs to answer https too (a test certificate the engine trusts), otherwise their released state
+   shows no remote content, although the rule "every blocked origin sent a request" holds through the refused CONNECT.

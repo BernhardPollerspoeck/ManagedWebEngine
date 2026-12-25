@@ -50,13 +50,15 @@ internal sealed partial record MailMessage(string Subject, string Html, IReadOnl
         }
 
         var data = Decode(body, Header(headers, "Content-Transfer-Encoding"));
+        // The first text/html part is the mail's HTML, also with a Content-ID (the root of multipart/related may have one, RFC 2387).
+        if (type == "text/html" && html is null)
+        {
+            html = Charset(parameters).GetString(data);
+        }
+
         if (Header(headers, "Content-ID") is { } id)
         {
             parts[id.Trim().TrimStart('<').TrimEnd('>')] = new MailPart(type, data);
-        }
-        else if (type == "text/html" && html is null)
-        {
-            html = Charset(parameters).GetString(data);
         }
     }
 
@@ -64,7 +66,7 @@ internal sealed partial record MailMessage(string Subject, string Html, IReadOnl
         parameters.TryGetValue("charset", out var name) ? Encoding.GetEncoding(name) : Encoding.UTF8;
 
     /// <summary>The headers (folded lines joined) and the body of an entity; the headers end at the first empty line.</summary>
-    internal static (IReadOnlyList<KeyValuePair<string, string>> Headers, byte[] Body) SplitEntity(byte[] entity)
+    private static (IReadOnlyList<KeyValuePair<string, string>> Headers, byte[] Body) SplitEntity(byte[] entity)
     {
         var end = -1;
         var bodyStart = entity.Length;
@@ -99,7 +101,7 @@ internal sealed partial record MailMessage(string Subject, string Html, IReadOnl
         headers.Where(h => string.Equals(h.Key, name, StringComparison.OrdinalIgnoreCase)).Select(h => h.Value).FirstOrDefault();
 
     /// <summary>The media type in lower case and its parameters (quotes removed, names in lower case).</summary>
-    internal static (string Type, Dictionary<string, string> Parameters) ContentType(string value)
+    private static (string Type, Dictionary<string, string> Parameters) ContentType(string value)
     {
         var pieces = value.Split(';');
         var parameters = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -150,7 +152,7 @@ internal sealed partial record MailMessage(string Subject, string Html, IReadOnl
     }
 
     /// <summary>The bytes of a body by its Content-Transfer-Encoding: base64, quoted-printable, or as they are.</summary>
-    internal static byte[] Decode(byte[] body, string? transferEncoding) => transferEncoding?.Trim().ToLowerInvariant() switch
+    private static byte[] Decode(byte[] body, string? transferEncoding) => transferEncoding?.Trim().ToLowerInvariant() switch
     {
         "base64" => Convert.FromBase64String(new string([.. Encoding.Latin1.GetString(body).Where(c => !char.IsWhiteSpace(c))])),
         "quoted-printable" => QuotedPrintable(Encoding.Latin1.GetString(body)),
@@ -193,7 +195,7 @@ internal sealed partial record MailMessage(string Subject, string Html, IReadOnl
     }
 
     /// <summary>Encoded words (RFC 2047, B and Q) of a header.</summary>
-    internal static string DecodeWords(string value) => EncodedWord().Replace(BetweenWords().Replace(value, "?==?"), match =>
+    private static string DecodeWords(string value) => EncodedWord().Replace(BetweenWords().Replace(value, "?==?"), match =>
     {
         var encoding = Encoding.GetEncoding(match.Groups[1].Value);
         var text = match.Groups[3].Value;

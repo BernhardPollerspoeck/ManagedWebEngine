@@ -19,14 +19,14 @@ namespace ManagedWebEngine.RealSites;
 /// </summary>
 internal sealed record MailEngineRun(string? Problem, IReadOnlyList<string> RequestsBeforeRelease, int BlockedCount,
     IReadOnlyList<string> BlockedOrigins, IReadOnlyList<string> OriginsAfterRelease, int RequestsAfterRelease,
-    IReadOnlyList<string> CidAsked, string? BlockedScreenshot, string? AllowedScreenshot);
+    IReadOnlyList<string> CidAsked, string? BlockedScreenshot, string? ReleasedScreenshot);
 
 /// <summary>A mail in Chromium (the same HTML, cid: parts as data: URLs): both screenshots, or why it did not run.</summary>
-internal sealed record MailChromiumRun(string? Problem, string? BlockedScreenshot, string? AllowedScreenshot);
+internal sealed record MailChromiumRun(string? Problem, string? BlockedScreenshot, string? ReleasedScreenshot);
 
 /// <summary>A mail of the corpus in both browsers, the similarity of both states and the verdict.</summary>
 internal sealed record MailResult(string Name, string Kind, string Subject, MailEngineRun Engine, MailChromiumRun Chromium,
-    double? BlockedSimilarity, double? AllowedSimilarity, IReadOnlyList<string> Reasons)
+    double? BlockedSimilarity, double? ReleasedSimilarity, IReadOnlyList<string> Reasons)
 {
     public bool Passed => Reasons.Count == 0;
 }
@@ -99,10 +99,10 @@ internal static partial class MailCorpus
     /// 1. the engine showed the mail (no fault, no crash, loaded within the timeout);
     /// 2. before the release the server counted no request at all;
     /// 3. every origin the server saw after the release is among the blocked origins the engine reported;
-    /// 4. when the engine reported blocked loads, at least one request reached the server after the release (the content loaded);
+    /// 4. after the release every blocked origin the engine reported sent at least one request to the server (its content loaded);
     /// 5. Chromium ran, and in both states both screenshots exist with a similarity of at least <see cref="MinSimilarity"/>.
     /// </summary>
-    public static IReadOnlyList<string> Judge(MailEngineRun engine, MailChromiumRun chromium, double? blockedSimilarity, double? allowedSimilarity)
+    public static IReadOnlyList<string> Judge(MailEngineRun engine, MailChromiumRun chromium, double? blockedSimilarity, double? releasedSimilarity)
     {
         var reasons = new List<string>();
         if (engine.Problem is { } problem)
@@ -121,9 +121,12 @@ internal static partial class MailCorpus
             reasons.Add($"origins not reported as blocked: {string.Join(", ", unreported)}");
         }
 
-        if (engine.Problem is null && engine.BlockedCount > 0 && engine.RequestsAfterRelease == 0)
+        var notLoaded = engine.Problem is null
+            ? engine.BlockedOrigins.Except(engine.OriginsAfterRelease, StringComparer.Ordinal).ToList()
+            : [];
+        if (notLoaded.Count > 0)
         {
-            reasons.Add($"{engine.BlockedCount} blocked loads, but no request after the release");
+            reasons.Add($"no request after the release from blocked origins: {string.Join(", ", notLoaded)}");
         }
 
         if (chromium.Problem is { } other)
@@ -132,7 +135,7 @@ internal static partial class MailCorpus
             return reasons;
         }
 
-        foreach (var (state, similarity) in new[] { ("blocked", blockedSimilarity), ("released", allowedSimilarity) })
+        foreach (var (state, similarity) in new[] { ("blocked", blockedSimilarity), ("released", releasedSimilarity) })
         {
             if (similarity is null)
             {
@@ -190,8 +193,8 @@ internal static partial class MailCorpus
                     ? Similarity.ComparePngFiles(Path.Combine(resultsFolder, ours), Path.Combine(resultsFolder, theirs))
                     : null;
                 var blocked = Compare(engine.BlockedScreenshot, other.BlockedScreenshot);
-                var allowed = Compare(engine.AllowedScreenshot, other.AllowedScreenshot);
-                var result = new MailResult(name, kind, mail.Subject, engine, other, blocked, allowed, Judge(engine, other, blocked, allowed));
+                var released = Compare(engine.ReleasedScreenshot, other.ReleasedScreenshot);
+                var result = new MailResult(name, kind, mail.Subject, engine, other, blocked, released, Judge(engine, other, blocked, released));
                 results.Add(result);
                 Console.WriteLine($"{name}: {(result.Passed ? "passed" : "failed: " + string.Join("; ", result.Reasons))}");
             }
@@ -223,7 +226,7 @@ internal static partial class MailCorpus
                 result.Passed,
                 result.Reasons,
                 result.BlockedSimilarity,
-                result.AllowedSimilarity,
+                result.ReleasedSimilarity,
                 ManagedWebEngine = result.Engine,
                 result.Chromium,
             }),
@@ -255,7 +258,7 @@ internal static partial class MailCorpus
             text.Append(CultureInfo.InvariantCulture, $"| [{result.Name}](#{result.Name}) | {result.Kind} | {(result.Passed ? "passed" : "**failed**")} | ")
                 .Append(CultureInfo.InvariantCulture, $"{result.Engine.RequestsBeforeRelease.Count} | {result.Engine.BlockedCount} | ")
                 .Append(Summary.Cell(result.Engine.BlockedOrigins.Count == 0 ? "-" : string.Join(", ", result.Engine.BlockedOrigins))).Append(" | ")
-                .Append(CultureInfo.InvariantCulture, $"{result.Engine.RequestsAfterRelease} | {Summary.Percent(result.BlockedSimilarity)} | {Summary.Percent(result.AllowedSimilarity)} | ")
+                .Append(CultureInfo.InvariantCulture, $"{result.Engine.RequestsAfterRelease} | {Summary.Percent(result.BlockedSimilarity)} | {Summary.Percent(result.ReleasedSimilarity)} | ")
                 .Append(Summary.Cell(string.Join("; ", result.Reasons))).Append(" |\n");
         }
 
@@ -266,7 +269,7 @@ internal static partial class MailCorpus
             .Append("Chromium shows the same HTML with scripts off and the cid: parts as data: URLs: blocked with every request refused, released with the same answers as the server's. ")
             .Append(CultureInfo.InvariantCulture, $"Similarity: the share of {Similarity.BlockSize}×{Similarity.BlockSize} px blocks of both first screens whose mean colours differ by at most {Similarity.Tolerance} of 255.\n\n")
             .Append("A mail **passes** when: the engine showed it; the server counted no request before the release; every origin the server saw after the release is among the blocked origins the engine reported; ")
-            .Append(CultureInfo.InvariantCulture, $"blocked loads were followed by requests after the release; and Chromium ran and both states are at least {Summary.Percent(MinSimilarity).TrimStart('~')} alike. ")
+            .Append(CultureInfo.InvariantCulture, $"every blocked origin sent a request after the release; and Chromium ran and both states are at least {Summary.Percent(MinSimilarity).TrimStart('~')} alike. ")
             .Append("The run's exit code is 1 when a mail fails. All numbers: `results.json`.\n");
 
         foreach (var result in results)
@@ -277,7 +280,7 @@ internal static partial class MailCorpus
                 .Append(CultureInfo.InvariantCulture, $"cid: parts asked for: {(result.Engine.CidAsked.Count == 0 ? "none" : string.Join(", ", result.Engine.CidAsked))}.\n\n")
                 .Append("| State | ManagedWebEngine | Chromium | Similarity |\n|---|---|---|---:|\n")
                 .Append(CultureInfo.InvariantCulture, $"| blocked | {Image(result.Name, "ManagedWebEngine", result.Engine.BlockedScreenshot)} | {Image(result.Name, "Chromium", result.Chromium.BlockedScreenshot)} | {Summary.Percent(result.BlockedSimilarity)} |\n")
-                .Append(CultureInfo.InvariantCulture, $"| released | {Image(result.Name, "ManagedWebEngine", result.Engine.AllowedScreenshot)} | {Image(result.Name, "Chromium", result.Chromium.AllowedScreenshot)} | {Summary.Percent(result.AllowedSimilarity)} |\n");
+                .Append(CultureInfo.InvariantCulture, $"| released | {Image(result.Name, "ManagedWebEngine", result.Engine.ReleasedScreenshot)} | {Image(result.Name, "Chromium", result.Chromium.ReleasedScreenshot)} | {Summary.Percent(result.ReleasedSimilarity)} |\n");
         }
 
         return text.ToString();
@@ -287,7 +290,7 @@ internal static partial class MailCorpus
         path is null ? "no screenshot" : $"![{mail} in {browser}]({path.Replace('\\', '/')})";
 
     /// <summary>One mail in a fresh in-process engine, in mail mode, behind the counting server.</summary>
-    private static async Task<MailEngineRun> RunEngineAsync(MailMessage mail, string name, string resultsFolder, RunOptions options)
+    internal static async Task<MailEngineRun> RunEngineAsync(MailMessage mail, string name, string resultsFolder, RunOptions options)
     {
         await using var server = LocalHttpServer.Respond(request =>
         {
@@ -383,7 +386,7 @@ internal static partial class MailCorpus
                         if (!released)
                         {
                             blockedPath = Path.Combine(name, "blocked-engine.png");
-                            await WritePngAsync(pixels, frame.Width, frame.Height, frame.Buffer.Stride, Path.Combine(resultsFolder, blockedPath));
+                            await FramePng.WriteAsync((pixels, frame.Width, frame.Height, frame.Buffer.Stride), Path.Combine(resultsFolder, blockedPath));
                             lock (server.Received)
                             {
                                 before = [.. server.Received.Select(r => $"{r.Method} {r.Target}")];
@@ -399,9 +402,9 @@ internal static partial class MailCorpus
                         }
                         else
                         {
-                            var allowedPath = Path.Combine(name, "released-engine.png");
-                            await WritePngAsync(pixels, frame.Width, frame.Height, frame.Buffer.Stride, Path.Combine(resultsFolder, allowedPath));
-                            return Finish(problem, allowedPath);
+                            var releasedPath = Path.Combine(name, "released-engine.png");
+                            await FramePng.WriteAsync((pixels, frame.Width, frame.Height, frame.Buffer.Stride), Path.Combine(resultsFolder, releasedPath));
+                            return Finish(problem, releasedPath);
                         }
 
                         break;
@@ -420,7 +423,7 @@ internal static partial class MailCorpus
 
         return Finish(problem, null);
 
-        MailEngineRun Finish(string? problem, string? allowedPath)
+        MailEngineRun Finish(string? problem, string? releasedPath)
         {
             List<ReceivedRequest> all;
             lock (server.Received)
@@ -428,10 +431,16 @@ internal static partial class MailCorpus
                 all = [.. server.Received];
             }
 
+            // Without a release (the mail failed before it) every request the server got came before the release.
+            if (!released)
+            {
+                before = [.. all.Select(r => $"{r.Method} {r.Target}")];
+            }
+
             var after = all.Skip(before.Length).ToList();
             return new MailEngineRun(problem, before, blocked?.Count ?? 0, [.. (blocked?.Origins ?? []).Select(origin => origin.Origin)],
                 [.. after.Select(ProxyOrigin).OfType<string>().Distinct().Order(StringComparer.Ordinal)], after.Count, [.. cidAsked],
-                blockedPath, allowedPath);
+                blockedPath, releasedPath);
         }
     }
 
@@ -442,21 +451,6 @@ internal static partial class MailCorpus
         bitmap.Erase(colour);
         using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
         return data.ToArray();
-    }
-
-    private static async Task WritePngAsync(byte[] pixels, int width, int height, int stride, string path)
-    {
-        var info = new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
-        using var bitmap = new SKBitmap(info);
-        var target = bitmap.GetPixelSpan();
-        for (var y = 0; y < height; y++)
-        {
-            pixels.AsSpan(y * stride, width * 4).CopyTo(target.Slice(y * bitmap.RowBytes, width * 4));
-        }
-
-        using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await File.WriteAllBytesAsync(path, data.ToArray());
     }
 
     [GeneratedRegex(@"(\d{1,4})x(\d{1,4})")]
