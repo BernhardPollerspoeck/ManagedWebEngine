@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Incremental layout sample</title>
+<style>
+  body { font-family: sans-serif; margin: 16px; }
+  #panel { position: sticky; top: 0; background: #f4f6fa; border: 1px solid #ccd; padding: 8px 12px; }
+  #panel input { width: 300px; }
+  #timing { font-weight: bold; }
+  #root { width: 420px; height: 90px; overflow: auto; border: 1px solid #99a; padding: 4px; margin: 8px 0; }
+  li { padding: 2px 4px; border-bottom: 1px solid #ddd; }
+  .active { color: #c00; font-weight: bold; }
+</style>
+</head>
+<body>
+<h1>Incremental layout sample</h1>
+<div id="panel">
+  <label>Type here <input id="field" type="text" value=""></label>
+  <button id="insert" type="button">Insert an item</button>
+  <button id="toggle" type="button">Switch a class</button>
+  <button id="grow" type="button">Add a line to the box</button>
+  <p>Last change, styled and laid out: <span id="timing">-</span> (from the change to its new style and layout, read with
+  offsetHeight; the layout alone is the Layout figure of F12's Performance tab)</p>
+  <p id="summary"></p>
+  <p>What to expect, measured on this page per change (headless host, Release build, warm), before → after the incremental
+  layout (#1479). Style and layout together, the time shown above: typing 230 → 27 ms, a line added to the box 261 → 79 ms, a
+  switched class about 200 → 115 ms. The layout alone: typing 228 → 22 ms, a line added to the box 212 → 17 ms, a switched
+  class 172 → 32 ms. What is left of a line added to the box and of a switched class is mostly the style update (about 60
+  and 80 ms; a switched class restyles all 2000 items), which is not part of the layout. An inserted item builds and lays
+  out the 1000 items after it again, as their numbers change. The times in a debug build or on a busy machine are higher,
+  and a single change varies a lot (a garbage collection or other work of the machine can fall into it, so even the order of
+  the kinds can turn round): compare the means of ?start=10, not single values.
+  F12's Performance tab shows the layout alone (Layout, ms per second).</p>
+</div>
+<div id="root"><p id="rootText">A box of a fixed size with overflow auto: a layout root. A line added to it changes only the box.</p></div>
+<ul id="list"></ul>
+<div id="paragraphs"></div>
+<script>
+  // The page of the DomChange benchmark (#1477, #1479): a text field, a list of 2000 items and 200 paragraphs, and a layout
+  // root. Each button makes one change; the time of its layout shows in the panel. With ?start=N the page makes N changes of
+  // each kind by itself (10 without N), after one unmeasured change of each kind, logs their mean times and "incremental-layout-sample: done" (the demo's tests).
+  const list = document.getElementById('list');
+  for (let i = 0; i < 2000; i++) {
+    const item = document.createElement('li');
+    if (i === 1000) item.id = 'middle';
+    item.innerHTML = 'Item ' + i + ' with a <b>few</b> words';
+    list.appendChild(item);
+  }
+  const paragraphs = document.getElementById('paragraphs');
+  for (let i = 0; i < 200; i++) {
+    const p = document.createElement('p');
+    p.innerHTML = 'Paragraph ' + i + ' with some <b>bold</b> and <i>italic</i> words that wrap.';
+    paragraphs.appendChild(p);
+  }
+
+  const field = document.getElementById('field');
+  const middle = document.getElementById('middle');
+  const inserted = document.createElement('li');
+  inserted.textContent = 'Inserted item';
+  const timing = document.getElementById('timing');
+
+  function measure(change) {
+    const start = performance.now();
+    change();
+    void document.body.offsetHeight;
+    const ms = performance.now() - start;
+    timing.textContent = ms.toFixed(1) + ' ms';
+    return ms;
+  }
+
+  const changes = {
+    type: () => { field.value = field.value.length >= 32 ? '' : field.value + 'a'; },
+    insert: () => { if (inserted.parentNode) list.removeChild(inserted); else list.insertBefore(inserted, middle); },
+    toggle: () => { middle.classList.toggle('active'); },
+    grow: () => { const line = document.createElement('p'); line.textContent = 'One more line in the box.'; document.getElementById('root').appendChild(line); },
+  };
+  field.addEventListener('input', () => measure(() => {}));
+  document.getElementById('insert').addEventListener('click', () => measure(changes.insert));
+  document.getElementById('toggle').addEventListener('click', () => measure(changes.toggle));
+  document.getElementById('grow').addEventListener('click', () => measure(changes.grow));
+
+  const start = new URLSearchParams(location.search).get('start');
+  if (start !== null) {
+    const count = parseInt(start, 10) > 0 ? parseInt(start, 10) : 10;
+    // One change per task, so that no script runs long.
+    const runs = [];
+    for (const name of ['type', 'insert', 'toggle', 'grow']) {
+      for (let i = 0; i < count; i++) runs.push(name);
+    }
+    // One change of each kind first, not measured: the first change of a kind also compiles its code paths.
+    runs.unshift('type', 'insert', 'toggle', 'grow');
+    const warmUps = 4;
+    const totals = {};
+    let next = 0;
+    function step() {
+      if (next === runs.length) {
+        const means = [];
+        for (const name of ['type', 'insert', 'toggle', 'grow']) {
+          const mean = (totals[name] / count).toFixed(1) + ' ms';
+          means.push(name + ' ' + mean);
+          console.log('incremental-layout-sample: ' + name + ' ' + mean);
+        }
+        document.getElementById('summary').textContent = 'Mean of ' + count + ' changes each (style and layout): ' + means.join(', ');
+        console.log('incremental-layout-sample: done');
+        return;
+      }
+      const name = runs[next++];
+      const ms = measure(changes[name]);
+      if (next > warmUps) totals[name] = (totals[name] || 0) + ms;
+      setTimeout(step, 0);
+    }
+    setTimeout(step, 0);
+  }
+</script>
+</body>
+</html>

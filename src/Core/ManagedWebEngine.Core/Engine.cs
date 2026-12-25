@@ -138,6 +138,7 @@ internal sealed class Engine : IAsyncDisposable
                     Services, _connection, _hsts, _storage, _broadcasts, _serviceWorkers, _httpAuth);
                 _debugHosts[create.Page] = created.Debugging;
                 created.Windows = _windows;
+                created.ContentPolicy = create.Content;
                 // A frame page out of process (#1431): its requests are cached in the partition of the page that embeds it.
                 // Its WebAuthn client data names the top-level origin (#1426).
                 var embedder = create.TopLevelUrl is { } topLevelUrl && Url.TryParse(topLevelUrl, null, out var parsed) ? parsed : null;
@@ -252,6 +253,14 @@ internal sealed class Engine : IAsyncDisposable
                     masked.SetUserAgentMasks(masks.Sites.Select(site => site.Site));
                 }
 
+                break;
+
+            case SetContentPolicy policy when _pages.TryGetValue(policy.Page, out var page):
+                page.ContentPolicy = policy.Policy;
+                break;
+
+            case AllowRemoteContent allow when _pages.TryGetValue(allow.Page, out var page):
+                page.AllowRemoteContent();
                 break;
 
             case SetUserAgentMaskTest test when _pages.TryGetValue(test.Page, out var page):
@@ -527,6 +536,9 @@ internal sealed class Engine : IAsyncDisposable
 
                 _connection.Publish(new EngineFault(id, $"The rendering update failed: {exception.Message}"));
             }
+
+            // What the task blocked in mail mode (#1457), one message per task.
+            page.PublishBlockedContent();
 
             page.Performance.EndTask(taskStart, callbackEnd, System.Diagnostics.Stopwatch.GetTimestamp() - renderStart, touched);
         }

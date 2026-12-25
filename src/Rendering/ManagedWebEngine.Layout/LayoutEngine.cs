@@ -21,19 +21,39 @@ public sealed class LayoutEngine : ILayoutEngine
         _services = services;
     }
 
+    /// <summary>
+    /// Where set, every layout appends the boxes whose formatting context ran (the boxes not taken from the layout cache,
+    /// #1479), for the tests that count them.
+    /// </summary>
+    internal List<Box>? LaidOut { get; set; }
+
     public FragmentTree Layout(Document document, in LayoutEnvironment environment)
     {
         ArgumentNullException.ThrowIfNull(document);
-        var root = new BoxTreeBuilder(_services.Images, _services.Fonts, _services.Shaper, _services.Frames, _services.Media).Build(document);
+        var builder = new BoxTreeBuilder(_services.Images, _services.Fonts, _services.Shaper, _services.Frames, _services.Media);
+        var root = builder.Build(document);
         var dispatcher = new LayoutDispatcher(_services.FormattingContexts, _services.Fonts, _services.Shaper, _services.LineBreaker,
-            environment) { BidiResolver = _services.BidiResolver };
+            environment) { BidiResolver = _services.BidiResolver, LaidOut = LaidOut };
         var viewport = environment.ViewportCssPx;
         var space = new ConstraintSpace(viewport.Width, viewport.Height, viewport.Width, viewport.Height)
         {
             IsFixedInlineSize = true,
             IsFixedBlockSize = true,
         };
-        var fragment = PositionedLayout.Place(dispatcher.LayoutChild(root, space).Fragment, dispatcher, viewport);
+        BoxFragment fragment;
+        try
+        {
+            fragment = PositionedLayout.Place(dispatcher.LayoutChild(root, space).Fragment, dispatcher, viewport);
+        }
+        finally
+        {
+            // The old boxes are needed only while their successors are laid out.
+            foreach (var box in builder.LinkedBoxes)
+            {
+                box.Predecessor = null;
+            }
+        }
+
         var extent = new Size(viewport.Width, viewport.Height);
         foreach (var child in fragment.Children)
         {

@@ -197,10 +197,17 @@ public sealed class WebFontTests
 
                 var face = fonts.Add(descriptor.Family, fontData);
                 _web.Add(face);
+                Generation++;
                 return face;
             }
 
-            public void Clear() => _web.Clear();
+            public int Generation { get; private set; }
+
+            public void Clear()
+            {
+                _web.Clear();
+                Generation++;
+            }
 
             public void Dispose() => Clear();
         }

@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Lindenhof Backstube – Newsletter Dezember</title>
+<!-- A newsletter as mail programs get it (#1457): table layout, inline styles, a remote web font sheet, remote images and a
+     tracking pixel. The brand is made up. All URLs but the frame's are relative to the server of the test. -->
+<link rel="stylesheet" href="fonts.css">
+<style>
+  body { margin: 0; padding-top: 24px; background: #efe9df; font-family: Georgia, serif; color: #3a2e22; }
+  .browser { position: absolute; left: 20px; top: 0; width: 600px; height: 24px; border: 0; }
+  .wrap { width: 600px; margin: 0 auto; background: #fffaf2; }
+  td { padding: 0 24px; }
+  h1 { font-size: 26px; margin: 18px 0 8px; }
+  p { font-size: 15px; line-height: 22px; margin: 0 0 12px; }
+  .button { display: inline-block; background: #7a4b1f; color: #fff; padding: 10px 18px; text-decoration: none; border-radius: 4px; }
+  .footer td { font-size: 12px; color: #7d6e5c; padding: 16px 24px; }
+  .notice { background: #f6e7c8; color: #5b4216; font-size: 13px; padding: 8px 24px; }
+</style>
+<script>document.write('<p>Script ran</p>');</script>
+</head>
+<body>
+<!-- "View in the browser": a frame of the sender's other site ({{frame}} is that site's address, set by the test). -->
+<iframe class="browser" src="{{frame}}" scrolling="no"></iframe>
+<table class="wrap" cellspacing="0" cellpadding="0">
+  <tr><td class="notice"><noscript>Diese Mail wird ohne Skripte angezeigt.</noscript></td></tr>
+  <tr><td style="padding-top: 16px"><img src="logo.png" width="160" height="48" alt="Lindenhof Backstube"></td></tr>
+  <tr><td style="padding-top: 12px"><img src="hero.png" width="552" height="180" alt="Frisch aus dem Ofen: unsere Winterstollen" style="background: #e6d5bb"></td></tr>
+  <tr><td>
+    <h1>Unsere Winterstollen sind da</h1>
+    <p>Liebe Kundinnen und Kunden, ab sofort backen wir wieder Butterstollen, Mohnstollen und Quarkstollen nach dem Rezept
+    unserer Großmutter. Bestellen Sie bis zum 20. Dezember, und wir halten Ihren Stollen in der Filiale bereit.</p>
+    <p><a class="button" href="https://lindenhof-backstube.example/bestellen">Jetzt vorbestellen</a></p>
+  </td></tr>
+  <tr><td>
+    <table cellspacing="0" cellpadding="0"><tr>
+      <td style="padding: 0 12px 0 0"><img src="stollen.png" width="264" height="140" alt="Butterstollen"><p>Butterstollen, 1 kg</p></td>
+      <td style="padding: 0"><img src="kekse.png" width="264" height="140" alt="Weihnachtskekse"><p>Weihnachtskekse, gemischt</p></td>
+    </tr></table>
+  </td></tr>
+  <tr class="footer"><td>
+    Lindenhof Backstube · Lindenweg 3 · 12345 Musterstadt<br>
+    <a href="https://lindenhof-backstube.example/abmelden">Newsletter abbestellen</a>
+    <img src="open.png" width="1" height="1" alt="">
+  </td></tr>
+</table>
+</body>
+</html>

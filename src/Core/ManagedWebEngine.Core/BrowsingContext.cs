@@ -111,6 +111,8 @@ internal sealed partial class BrowsingContext : IDisposable
             ? page.AcceptLanguageForNavigation(url)
             : page.AcceptLanguage;
         _loader.Blobs = page.BlobUrls;
+        // Mail mode (#1457): all remote loads but the top-level document the host navigates to wait for the host's release.
+        _loader.Blocks = (url, destination) => !(parent is null && destination == RequestDestination.Document) && page.BlockRemoteLoad(url);
         // cid: parts (#1458) only for the top-level document of the host's HTML; every other document gets none.
         _loader.InlineResources = parent is null ? InlineResourceAsync : null;
         _loader.Auth = page.HttpAuth;
@@ -528,10 +530,10 @@ internal sealed partial class BrowsingContext : IDisposable
     public string? CurrentUrl => _currentUrl;
 
     /// <summary>
-    /// Scripts are off in an iframe with a sandbox attribute without the allow-scripts token, and in everything nested in it
-    /// (HTML, sandboxing flags are inherited).
+    /// Scripts are off in a page in mail mode (#1457), in an iframe with a sandbox attribute without the allow-scripts token, and
+    /// in everything nested in it (HTML, sandboxing flags are inherited).
     /// </summary>
-    public bool ScriptsDisabled => Parent?.ScriptsDisabled == true
+    public bool ScriptsDisabled => _page.MailMode || Parent?.ScriptsDisabled == true
         || (Container?.GetAttribute("sandbox") is { } sandbox
             && !sandbox.Split((char[])[' ', '\t', '\n', '\f', '\r'], StringSplitOptions.RemoveEmptyEntries)
                 .Any(token => token.Equals("allow-scripts", StringComparison.OrdinalIgnoreCase)));
@@ -824,6 +826,12 @@ internal sealed partial class BrowsingContext : IDisposable
             var csp = CspOf(parentDocument);
             frameUrl = csp.Upgrade(frameUrl!);
             url = Refused(csp.CheckFetch(CspFetch.Frame, frameUrl, parentDocument.Origin), parentDocument) ? "about:blank" : frameUrl.Href;
+        }
+
+        if (url != "about:blank" && Url.TryParse(url, null, out var remoteUrl) && _page.BlockRemoteLoad(remoteUrl!))
+        {
+            // Mail mode (#1457): a remote iframe stays about:blank until the host allows remote content.
+            url = "about:blank";
         }
 
         if (HasAncestorWithUrl(url))
@@ -1767,7 +1775,8 @@ internal sealed partial class BrowsingContext : IDisposable
     /// <summary>The refresh navigates with history handling "replace": the top-level context asks the host, an iframe loads itself.</summary>
     private void RefreshNow(Document document, Url target)
     {
-        if (IsTop)
+        // Mail mode (#1457): the refresh of any frame is the host's.
+        if (IsTop || _page.MailMode)
         {
             _page.Publish(new NavigationRequested(_page.Id, target.Href, true));
         }
@@ -2644,6 +2653,11 @@ internal sealed partial class BrowsingContext : IDisposable
             || !Url.TryParse((url.Scheme == "wss" ? "https" : "http") + href[href.IndexOf(':')..], null, out var httpUrl))
         {
             throw new NetException(NetErrorKind.UnsupportedScheme, $"\"{href}\" is no WebSocket URL.");
+        }
+
+        if (_page.BlockRemoteLoad(url))
+        {
+            throw ResourceLoader.BlockedError(url);
         }
 
         if (Refused(CspOf(document).CheckFetch(CspFetch.Connect, url, document.Origin), document))
