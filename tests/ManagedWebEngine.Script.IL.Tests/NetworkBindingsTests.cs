@@ -117,6 +117,36 @@ public sealed class NetworkBindingsTests
     }
 
     [Fact]
+    public void XmlHttpRequestLoadsThroughTheHost()
+    {
+        _host.FetchResponse = request => new ScriptResponse(200, "OK", request.Url, false, [new("Content-Type", "text/plain")], Encoding.UTF8.GetBytes("text body"));
+        Assert.Equal("4 200 text body", Run("""
+            const xhr = new XMLHttpRequest();
+            xhr.open('GET', '/file.txt');
+            xhr.onload = () => console.log(xhr.readyState, xhr.status, xhr.responseText);
+            xhr.send();
+            """));
+        Assert.Equal("https://example.test/file.txt", Assert.Single(_host.Requests).Url);
+    }
+
+    [Fact]
+    public void WebSocketOpensSendsAndReceivesThroughTheHost()
+    {
+        Run("""
+            const socket = new WebSocket('wss://example.test/chat');
+            socket.onopen = () => socket.send('hello');
+            socket.onmessage = (e) => { console.log('message ' + e.data); socket.close(1000, 'done'); };
+            """);
+        var (url, onEvent, sent) = Assert.Single(_host.Sockets);
+        Assert.Equal("wss://example.test/chat", url);
+        Assert.True(_realm.Invoke(onEvent, ["open", "", ""]).Succeeded);
+        Assert.True(_realm.Invoke(onEvent, ["message", "text", "answer"]).Succeeded);
+        _host.RunEventLoop(_realm);
+        Assert.Equal("message answer", string.Join("\n", _host.Lines));
+        Assert.Equal(["text hello", "close 1000 done"], sent);
+    }
+
+    [Fact]
     public void DataTransferKeepsItsItems()
     {
         Assert.Equal("text/plain,Files|hello|1 a.txt", Run("""

@@ -136,5 +136,22 @@ internal sealed class TestHost : IScriptHost
         return Task.FromResult(respond(request));
     }
 
-    public IScriptWebSocket OpenWebSocket(string url, IReadOnlyList<string> protocols, ScriptCallback onEvent) => throw new NotSupportedException();
+    /// <summary>The WebSockets the realm opened: the URL, the event callback and what the script sent.</summary>
+    public List<(string Url, ScriptCallback OnEvent, List<string> Sent)> Sockets { get; } = [];
+
+    public IScriptWebSocket OpenWebSocket(string url, IReadOnlyList<string> protocols, ScriptCallback onEvent)
+    {
+        var socket = new TestWebSocket();
+        Sockets.Add((url, onEvent, socket.Sent));
+        return socket;
+    }
+
+    private sealed class TestWebSocket : IScriptWebSocket
+    {
+        public List<string> Sent { get; } = [];
+
+        public void Send(bool text, byte[] data) => Sent.Add((text ? "text " : "binary ") + System.Text.Encoding.UTF8.GetString(data));
+
+        public void Close(int? code, string reason) => Sent.Add($"close {code} {reason}");
+    }
 }
