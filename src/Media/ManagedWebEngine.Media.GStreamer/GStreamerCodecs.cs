@@ -230,8 +230,10 @@ internal sealed class GStreamerCodecs : IMediaCodecs
 /// thread per pipeline takes the appsink's samples and the bus's errors. <see cref="FlushAsync"/> ends the current pipeline's
 /// stream (end of stream) and completes when its last sample came out; the next input starts a new pipeline, so the codec
 /// starts from a key frame again. A new pipeline delivers nothing before the one flushed before it has drained, so the
-/// outputs keep the order of the inputs, and a flush without input since the last one completes with that one. <see cref="Reset"/> discards every pipeline: their samples are dropped, pending flushes are
-/// cancelled. Timestamps go through GStreamer shifted by <see cref="Offset"/>, so negative WebCodecs timestamps survive.
+/// outputs keep the order of the inputs, and a flush without input since the last one completes with that one. The output
+/// hears of each flush (Flushed) on the puller thread after its last sample and before the next pipeline delivers.
+/// <see cref="Reset"/> discards every pipeline: their samples are dropped, pending flushes are cancelled. Timestamps go
+/// through GStreamer shifted by <see cref="Offset"/>, so negative WebCodecs timestamps survive.
 /// </summary>
 internal sealed unsafe class GStreamerCodec : IMediaDecoder, IMediaEncoder
 {
@@ -297,8 +299,17 @@ internal sealed unsafe class GStreamerCodec : IMediaDecoder, IMediaEncoder
                 _flushed = _current;
                 _current = null;
             }
+
+            // The puller tells the output of this flush after the pipeline's last sample, unless it already did.
+            if (pipeline is not null && !pipeline.FlushesTold)
+            {
+                pipeline.Flushes++;
+                return pipeline.Drained.Task.WaitAsync(cancellationToken);
+            }
         }
 
+        // Nothing queued and nothing on its way (the pipeline flushed last has delivered everything): done at once.
+        TellFlushed(1);
         return pipeline is null ? Task.CompletedTask : pipeline.Drained.Task.WaitAsync(cancellationToken);
     }
 
@@ -386,6 +397,15 @@ internal sealed unsafe class GStreamerCodec : IMediaDecoder, IMediaEncoder
         }
 
         Native.gst_app_src_push_buffer(pipeline.Source, buffer);
+    }
+
+    private void TellFlushed(int count)
+    {
+        for (var i = 0; i < count; i++)
+        {
+            _decoded?.Flushed();
+            _encoded?.Flushed();
+        }
     }
 
     private void Fail(string message)
@@ -517,6 +537,11 @@ internal sealed unsafe class GStreamerCodec : IMediaDecoder, IMediaEncoder
 
         public bool Discarded => _discarded;
 
+        // The flushes waiting for this pipeline's end, and whether the puller told the output of them (under the codec's lock).
+        public int Flushes { get; set; }
+
+        public bool FlushesTold { get; private set; }
+
         public Lock Delivering { get; } = new();
 
         public static Pipeline? Start(GStreamerCodec codec, string description, Pipeline? predecessor)
@@ -587,6 +612,22 @@ internal sealed unsafe class GStreamerCodec : IMediaDecoder, IMediaEncoder
 
                     if (Native.gst_app_sink_is_eos(Sink) != 0)
                     {
+                        // The flushes' ends among the outputs: after the last sample, before the next pipeline delivers.
+                        int flushes;
+                        lock (_codec._lock)
+                        {
+                            flushes = Flushes;
+                            FlushesTold = true;
+                        }
+
+                        lock (Delivering)
+                        {
+                            if (!_discarded)
+                            {
+                                _codec.TellFlushed(flushes);
+                            }
+                        }
+
                         Drained.TrySetResult();
                         return;
                     }

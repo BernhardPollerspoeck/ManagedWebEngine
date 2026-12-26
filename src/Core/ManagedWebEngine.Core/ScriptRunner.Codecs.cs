@@ -50,6 +50,8 @@ internal sealed partial class ScriptRunner
     {
         private readonly SynchronizationContext? _engineThread = SynchronizationContext.Current;
         private readonly ConcurrentQueue<(int Generation, ScriptCodecOutput Output)> _outputs = new();
+        // The ids of the flushes not ended yet, oldest first.
+        private readonly ConcurrentQueue<int> _flushes = new();
         private int _generation;
         private int _scheduled;
         private bool _closed;
@@ -64,18 +66,18 @@ internal sealed partial class ScriptRunner
 
         public void Encode(CodecAudioData data) => Encoder?.Encode(data);
 
+        // The flush's end comes as the backend's Flushed output, in the order of the outputs (the flushes complete in order,
+        // so the oldest id is the one that ended); only a failed flush is reported from its task.
         public void Flush(int id)
         {
             var generation = _generation;
-            var flushing = Decoder?.FlushAsync(CancellationToken.None) ?? Encoder?.FlushAsync(CancellationToken.None) ?? Task.CompletedTask;
-            flushing.ContinueWith(task =>
+            _flushes.Enqueue(id);
+            var flushing = Decoder?.FlushAsync(CancellationToken.None) ?? Encoder?.FlushAsync(CancellationToken.None);
+            flushing?.ContinueWith(task =>
             {
-                // A cancelled flush belongs to a reset, whose generation drops it anyway.
-                if (!task.IsCanceled)
+                if (task.IsFaulted)
                 {
-                    Add(generation, task.IsFaulted
-                        ? new ScriptCodecOutput { Error = task.Exception!.InnerException?.Message ?? "The codec failed." }
-                        : new ScriptCodecOutput { Flushed = id });
+                    Add(generation, new ScriptCodecOutput { Error = task.Exception!.InnerException?.Message ?? "The codec failed." });
                 }
             }, TaskScheduler.Default);
         }
@@ -88,6 +90,7 @@ internal sealed partial class ScriptRunner
             Encoder?.Reset();
             Interlocked.Increment(ref _generation);
             _outputs.Clear();
+            _flushes.Clear();
         }
 
         public void Close()
@@ -121,6 +124,18 @@ internal sealed partial class ScriptRunner
             Add(Volatile.Read(ref _generation), new ScriptCodecOutput { Chunk = chunk, Description = description.ToArray() });
 
         void IMediaEncoderOutput.Error(string message) => Add(Volatile.Read(ref _generation), new ScriptCodecOutput { Error = message });
+
+        void IMediaDecoderOutput.Flushed() => Flushed();
+
+        void IMediaEncoderOutput.Flushed() => Flushed();
+
+        private void Flushed()
+        {
+            if (_flushes.TryDequeue(out var id))
+            {
+                Add(Volatile.Read(ref _generation), new ScriptCodecOutput { Flushed = id });
+            }
+        }
 
         private void Add(int generation, ScriptCodecOutput output)
         {

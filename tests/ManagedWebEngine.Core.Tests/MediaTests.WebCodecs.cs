@@ -206,6 +206,8 @@ public sealed partial class MediaTests
             public Task FlushAsync(CancellationToken cancellationToken)
             {
                 _keyNext = true;
+                decoded?.Flushed();
+                encoded?.Flushed();
                 return Task.CompletedTask;
             }
 

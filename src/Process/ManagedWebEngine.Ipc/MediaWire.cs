@@ -65,6 +65,9 @@ internal enum MediaMessageKind : byte
     CodecAudio = 48,
     CodecChunk = 49,
     CodecError = 50,
+
+    // A flush of the codec completed, in the order of its outputs (IMediaDecoderOutput.Flushed).
+    CodecFlushed = 51,
 }
 
 /// <summary>

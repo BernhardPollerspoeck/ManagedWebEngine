@@ -696,6 +696,8 @@ public static class MediaServer
 
         public void Error(string message) => SendOutput(MediaMessageKind.CodecError, w => w.Write(message));
 
+        public void Flushed() => SendOutput(MediaMessageKind.CodecFlushed, _ => { });
+
         private void SendOutput(MediaMessageKind kind, Action<BinaryWriter> payload)
         {
             lock (_gate)

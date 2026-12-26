@@ -119,6 +119,23 @@ public sealed class MediaCodecsThroughProcessTests : IDisposable
         Assert.Equal([2_000L], frames.Frames.Select(f => f.Timestamp));
     }
 
+    // flush() then decode() without waiting: the flush's end (Flushed) comes after the outputs before it and before the new
+    // chunk's output, on the media process's wire and in the renderer.
+    [Fact]
+    public async Task A_flush_completes_after_the_outputs_before_it_and_before_those_of_the_next_chunk()
+    {
+        var events = new ConcurrentQueue<string>();
+        using var decoder = _client.Codecs!.CreateDecoder(new MediaCodecConfig(MediaCodecKind.VideoDecoder, "ordered"), new Recording(events));
+        decoder.Decode(Chunk(Frame(1, 1, 1, 1_000)));
+        var first = decoder.FlushAsync(TestContext.Current.CancellationToken);
+        decoder.Decode(Chunk(Frame(1, 1, 2, 2_000)));
+
+        await decoder.FlushAsync(TestContext.Current.CancellationToken);
+        await first;
+
+        Assert.Equal(["frame 1000", "flushed", "frame 2000", "flushed"], events);
+    }
+
     [Fact]
     public async Task A_codec_the_media_process_cannot_make_reports_an_error_and_its_flush_fails()
     {
@@ -167,6 +184,18 @@ public sealed class MediaCodecsThroughProcessTests : IDisposable
         public void Error(string message) => Errors.Enqueue(message);
     }
 
+    /// <summary>A decoder's output that records the frames' timestamps and the flushes' ends, in the order they come.</summary>
+    private sealed class Recording(ConcurrentQueue<string> events) : IMediaDecoderOutput
+    {
+        public void Frame(CodecVideoFrame frame) => events.Enqueue($"frame {frame.Timestamp}");
+
+        public void Audio(CodecAudioData data) => events.Enqueue($"audio {data.Timestamp}");
+
+        public void Error(string message) => events.Enqueue($"error {message}");
+
+        public void Flushed() => events.Enqueue("flushed");
+    }
+
     private sealed class CodecBackend(TestMediaBackend inner, IMediaCodecs codecs) : IMediaBackend
     {
         public MediaSupport CanPlayType(string mimeType) => inner.CanPlayType(mimeType);
@@ -186,13 +215,59 @@ public sealed class MediaCodecsThroughProcessTests : IDisposable
     /// </summary>
     private sealed class FakeCodecs : IMediaCodecs
     {
-        public bool IsSupported(MediaCodecConfig config) => config.Codec is "vp8" or "opus";
+        public bool IsSupported(MediaCodecConfig config) => config.Codec is "vp8" or "opus" or "ordered";
 
         public IMediaDecoder CreateDecoder(MediaCodecConfig config, IMediaDecoderOutput output) =>
-            IsSupported(config) ? new Codec(config, output, null) : throw new NotSupportedException($"No decoder of \"{config.Codec}\".");
+            config.Codec == "ordered" ? new Streaming(output)
+            : IsSupported(config) ? new Codec(config, output, null) : throw new NotSupportedException($"No decoder of \"{config.Codec}\".");
 
         public IMediaEncoder CreateEncoder(MediaCodecConfig config, IMediaEncoderOutput output) =>
             IsSupported(config) ? new Codec(config, null, output) : throw new NotSupportedException($"No encoder of \"{config.Codec}\".");
+
+        /// <summary>
+        /// The decoder "ordered": every chunk comes out at once on a thread of its own, as a pipeline's streaming thread
+        /// delivers, and a flush's end comes to the output on that thread after the outputs before it (the contract's order).
+        /// </summary>
+        private sealed class Streaming : IMediaDecoder
+        {
+            private readonly BlockingCollection<Action> _work = new();
+            private readonly IMediaDecoderOutput _output;
+
+            public Streaming(IMediaDecoderOutput output)
+            {
+                _output = output;
+                new Thread(() =>
+                {
+                    foreach (var work in _work.GetConsumingEnumerable())
+                    {
+                        work();
+                    }
+                }) { IsBackground = true, Name = "Fake streaming decoder" }.Start();
+            }
+
+            public void Decode(EncodedMediaChunk chunk)
+            {
+                var data = chunk.Data.ToArray();
+                _work.Add(() => _output.Frame(new CodecVideoFrame(1, 1, 4, data.AsMemory(8, 4), chunk.Timestamp, chunk.Duration)));
+            }
+
+            public Task FlushAsync(CancellationToken cancellationToken)
+            {
+                var flushed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _work.Add(() =>
+                {
+                    _output.Flushed();
+                    flushed.TrySetResult();
+                });
+                return flushed.Task;
+            }
+
+            public void Reset()
+            {
+            }
+
+            public void Dispose() => _work.CompleteAdding();
+        }
 
         private sealed class Codec(MediaCodecConfig config, IMediaDecoderOutput? decoded, IMediaEncoderOutput? encoded) : IMediaDecoder, IMediaEncoder
         {
@@ -235,6 +310,9 @@ public sealed class MediaCodecsThroughProcessTests : IDisposable
                 {
                     output();
                 }
+
+                decoded?.Flushed();
+                encoded?.Flushed();
             }, cancellationToken);
 
             public void Reset() => _queued.Clear();

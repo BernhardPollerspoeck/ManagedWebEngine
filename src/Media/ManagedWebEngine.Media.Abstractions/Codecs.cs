@@ -81,7 +81,10 @@ public interface IMediaDecoder : IDisposable
     /// <summary>Queues a chunk; its frames or audio data come to the output with the chunk's timestamp.</summary>
     void Decode(EncodedMediaChunk chunk);
 
-    /// <summary>Completes once every queued chunk has come out (WebCodecs' <c>flush()</c>); the next chunk must be a key chunk.</summary>
+    /// <summary>
+    /// Completes once every queued chunk has come out (WebCodecs' <c>flush()</c>); the next chunk must be a key chunk. Its end
+    /// also comes to the output, in the order of the outputs (<see cref="IMediaDecoderOutput.Flushed"/>).
+    /// </summary>
     Task FlushAsync(CancellationToken cancellationToken);
 
     /// <summary>
@@ -100,7 +103,7 @@ public interface IMediaEncoder : IDisposable
     /// <summary>Queues audio (audio encoders).</summary>
     void Encode(CodecAudioData data);
 
-    /// <summary>Completes once every queued input has come out as chunks.</summary>
+    /// <summary>Completes once every queued input has come out as chunks; its end also comes to the output (<see cref="IMediaEncoderOutput.Flushed"/>).</summary>
     Task FlushAsync(CancellationToken cancellationToken);
 
     /// <summary>Drops the queued input and every chunk not delivered yet; once it returned, no chunk of earlier input comes.</summary>
@@ -116,6 +119,14 @@ public interface IMediaDecoderOutput
 
     /// <summary>The decoder failed (an EncodingError for the page); it delivers nothing after it.</summary>
     void Error(string message);
+
+    /// <summary>
+    /// A flush completed: after the last output before it and before any output of a later chunk, once per completed
+    /// <see cref="IMediaDecoder.FlushAsync"/>, in the order of the flushes; none for a flush a reset cancelled.
+    /// </summary>
+    void Flushed()
+    {
+    }
 }
 
 /// <summary>Where an encoder's chunks go; called on the encoder's thread, in order.</summary>
@@ -128,4 +139,9 @@ public interface IMediaEncoderOutput
     void Chunk(EncodedMediaChunk chunk, ReadOnlyMemory<byte> description);
 
     void Error(string message);
+
+    /// <summary>A flush completed, as <see cref="IMediaDecoderOutput.Flushed"/>: in the order of the chunks.</summary>
+    void Flushed()
+    {
+    }
 }

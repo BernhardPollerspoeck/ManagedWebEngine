@@ -295,7 +295,7 @@ public sealed class MediaClient : IMediaBackend, IDisposable
                     // Copied out (or the codec is gone): the segment is free for the next frame.
                     Send(MediaWire.Message(MediaMessageKind.FrameDone, id));
                     break;
-                case MediaMessageKind.CodecAudio or MediaMessageKind.CodecChunk or MediaMessageKind.CodecError:
+                case MediaMessageKind.CodecAudio or MediaMessageKind.CodecChunk or MediaMessageKind.CodecError or MediaMessageKind.CodecFlushed:
                     _codecs.GetValueOrDefault(id)?.OnOutput(kind, reader);
                     break;
             }
@@ -577,6 +577,10 @@ public sealed class MediaClient : IMediaBackend, IDisposable
                     break;
                 case MediaMessageKind.CodecError:
                     Error(reader.ReadString());
+                    break;
+                case MediaMessageKind.CodecFlushed:
+                    decoded?.Flushed();
+                    encoded?.Flushed();
                     break;
             }
         }
