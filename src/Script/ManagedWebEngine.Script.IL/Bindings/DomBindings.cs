@@ -65,7 +65,7 @@ internal sealed partial class DomBindings
                     throw Operations.TypeError("Illegal constructor");
                 }
 
-                var target = construct(args);
+                var target = Guard(() => construct(args));
                 // A subclass (class X extends EventTarget) gets its own prototype: the one of new.target.
                 var wrapper = new HostObject(Operations.Get(newTarget, "prototype") as JsObject ?? prototype, target, this);
                 Initialize(wrapper);
@@ -89,6 +89,7 @@ internal sealed partial class DomBindings
     /// <summary>
     /// Defines the members of a table on <paramref name="target"/> (an interface's prototype, or the global object for the
     /// window's, WebIDL [Global]): operations as native functions, attributes as accessors, constants also on the interface object.
+    /// Every member runs in <see cref="Guard"/>, so a DOMException or a rule's error of the engine-neutral code reaches script.
     /// </summary>
     private void DefineMembers(JsObject target, IEnumerable<InterfaceMember> members, JsObject? interfaceObject)
     {
@@ -98,15 +99,18 @@ internal sealed partial class DomBindings
             {
                 case OperationMember operation:
                     target.DefineOwn(operation.Name, new PropertySlot(
-                        new NativeFunction(Realm, operation.Name, operation.Length, operation.Call), PropertyFlags.All));
+                        new NativeFunction(Realm, operation.Name, operation.Length, (self, args) => Guard(() => operation.Call(self, args))), PropertyFlags.All));
                     break;
                 case AttributeMember attribute:
-                    var getter = new NativeFunction(Realm, "get " + attribute.Name, 0, (self, _) => attribute.Get(self));
+                    var getter = new NativeFunction(Realm, "get " + attribute.Name, 0, (self, _) => Guard(() => attribute.Get(self)));
                     object setter = attribute.Set is { } set
                         ? new NativeFunction(Realm, "set " + attribute.Name, 1, (self, args) =>
                         {
-                            set(self, WebIdl.Arg(args, 0));
-                            return Undefined.Value;
+                            return Guard(() =>
+                            {
+                                set(self, WebIdl.Arg(args, 0));
+                                return Undefined.Value;
+                            });
                         })
                         : Undefined.Value;
                     target.DefineOwn(attribute.Name, new PropertySlot(Undefined.Value,

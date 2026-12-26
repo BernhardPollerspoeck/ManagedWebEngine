@@ -15,8 +15,24 @@ public sealed class WindowBindingTests
     private readonly TestHost _host = new() { DocumentUrl = PageUrl };
     private readonly Document _document = new(Url.TryParse(PageUrl, null, out var url) ? url! : throw new InvalidOperationException());
 
-    private IScriptRealm CreateRealm() =>
-        new ILScriptEngine().CreateRealm(new ScriptRealmOptions(PageUrl, _host) { Document = _document });
+    private IScriptRealm CreateRealm(ScriptLimits? limits = null) =>
+        new ILScriptEngine().CreateRealm(new ScriptRealmOptions(PageUrl, _host) { Document = _document, Limits = limits ?? ScriptLimits.Default });
+
+    /// <summary>
+    /// A body with a div whose wrapper the script reaches as <c>globalThis.box</c> (through its handler attribute, until the
+    /// DOM core binds document); call <see cref="RevealBox"/> after the realm exists.
+    /// </summary>
+    private (Element Body, Element Box) BodyWithBox()
+    {
+        var html = _document.AppendChild(_document.CreateElement("html"));
+        var body = (Element)html.AppendChild(_document.CreateElement("body"));
+        var box = _document.CreateElement("div");
+        body.AppendChild(box);
+        box.SetAttribute("onclick", "globalThis.box = this;");
+        return (body, box);
+    }
+
+    private static void RevealBox(Element box) => box.DispatchEvent(new Event("click"));
 
     private string Run(IScriptRealm realm, string script)
     {
@@ -166,5 +182,143 @@ public sealed class WindowBindingTests
             """);
         _host.RunEventLoop(realm);
         Assert.Equal(["10 15 true 2 1 number true", "SyntaxError", "a-b,b", "observed mark:a,measure:a-b,mark:b"], _host.Lines);
+    }
+
+    [Fact]
+    public void Observers_idle_callbacks_computed_style_and_rectangles_go_through_the_host()
+    {
+        var (_, box) = BodyWithBox();
+        using var realm = CreateRealm();
+        RevealBox(box);
+        Run(realm, """
+            const io = new IntersectionObserver((entries, o) => {
+              const e = entries[0];
+              console.log('io', e.target === box, e.isIntersecting, e.intersectionRatio, e.boundingClientRect.width, e.rootBounds, o === io);
+            }, { rootMargin: '10px 5%', threshold: [0.5, 0] });
+            console.log(io.rootMargin, io.thresholds.join());
+            io.observe(box);
+            try { new IntersectionObserver(() => {}, { threshold: 2 }); } catch (e) { console.log(e.name); }
+            try { new IntersectionObserver(() => {}, { rootMargin: 'x' }); } catch (e) { console.log(e.name); }
+            const ro = new ResizeObserver(entries => console.log('ro', entries[0].contentRect.width, entries[0].borderBoxSize[0].inlineSize));
+            ro.observe(box, { box: 'border-box' });
+            try { ro.observe(box, { box: 'nope' }); } catch (e) { console.log(e.name); }
+            requestIdleCallback(d => console.log('idle', d.didTimeout, d.timeRemaining() <= 30));
+            const style = getComputedStyle(box);
+            console.log(style.color, style.fontSize, style['font-size'], style.getPropertyValue('FONT-SIZE'), style.length, style.item(0));
+            try { style.setProperty('color', 'red'); } catch (e) { console.log(e.name); }
+            const rect = new DOMRect(1, 2, -3, 4);
+            console.log(rect.left, rect.right, rect.bottom, JSON.stringify(rect), rect instanceof DOMRectReadOnly);
+            const fixed = new DOMRectReadOnly(1, 2, 3, 4);
+            fixed.x = 9;
+            console.log(fixed.x);
+            """);
+        var area = new Rect(0, 0, 50, 20);
+        Assert.True(realm.Invoke(_host.ObserverCallbacks[0], [new List<ScriptIntersectionEntry> { new(box, 5, null, area, area, true, 1) }]).Succeeded);
+        Assert.True(realm.Invoke(_host.ObserverCallbacks[1], [new List<ScriptResizeEntry> { new(box, area, new Size(60, 30), new Size(50, 20), new Size(50, 20)) }]).Succeeded);
+        Assert.True(realm.Invoke(_host.ObserverCallbacks[2], [false, 30.0]).Succeeded);
+        Assert.Equal(
+        [
+            "10px 5% 10px 5% 0,0.5", "RangeError", "SyntaxError", "TypeError", "rgb(0, 0, 0) 16px 16px 16px 2 color", "NoModificationAllowedError",
+            "-2 1 6 {\"x\":1,\"y\":2,\"width\":-3,\"height\":4,\"top\":2,\"right\":1,\"bottom\":6,\"left\":-2} true", "1",
+            "io true true 1 50 null true", "ro 50 60", "idle false true",
+        ], _host.Lines);
+        Assert.Equal(["intersection 10px,5%,10px,5% 0,0.5", "observe intersection 1 div", "observe resize 2 div BorderBox"], _host.Calls);
+    }
+
+    [Fact]
+    public void Location_setters_history_traversal_and_the_url_rewrite_rule()
+    {
+        using var realm = CreateRealm();
+        var output = Run(realm, """
+            location.pathname = 'x/y';
+            location.search = 'a=1';
+            location.href = '../up';
+            history.go(0);
+            history.forward();
+            for (const url of ['http://example.test/', 'https://example.test:8443/', 'https://user@example.test/']) {
+              try { history.replaceState(null, '', url); } catch (e) { console.log(e.name); }
+            }
+            history.replaceState(null, '', '?b=2#c');
+            const custom = new CustomEvent('c');
+            custom.initCustomEvent('d', true, false, 42);
+            console.log(custom.type, custom.bubbles, custom.detail);
+            """);
+        Assert.Equal("SecurityError\nSecurityError\nSecurityError\nd true 42", output);
+        Assert.Equal(
+        [
+            "navigate https://example.test/x/y?q=1#top False", "navigate https://example.test/a/b?a=1#top False",
+            "navigate https://example.test/up False", "reload", "traverse 1", "push https://example.test/a/b?b=2#c  True",
+        ], _host.Calls);
+    }
+
+    [Fact]
+    public void Body_handlers_reflect_the_window_and_beforeunload_and_error_handlers_follow_their_rules()
+    {
+        var (body, _) = BodyWithBox();
+        body.SetAttribute("onload", "console.log('body onload', this === window);");
+        using var realm = CreateRealm();
+        _document.DefaultView!.DispatchEvent(new Event("load"));
+        Run(realm, """
+            window.onbeforeunload = () => 'leave';
+            window.onerror = function (message, filename, lineno, colno, error) {
+              console.log('onerror', message, filename, error instanceof Error);
+              return true;
+            };
+            const event = new ErrorEvent('error', { message: 'm', lineno: 3, colno: 4, error: 1 });
+            console.log(event.message, event.lineno, event.colno, event.error, event instanceof Event);
+            reportError(new Error('reported'));
+            """);
+        var beforeUnload = new BeforeUnloadEvent("beforeunload") { Cancelable = true };
+        _document.DefaultView.DispatchEvent(beforeUnload);
+        var thrown = realm.Evaluate(new ScriptSource("throw new TypeError('boom');", "thrower.js"));
+        Assert.False(thrown.Succeeded);
+        Assert.True(beforeUnload.DefaultPrevented);
+        Assert.Equal("leave", beforeUnload.ReturnValue);
+        Assert.Equal(
+        [
+            "body onload true", "m 3 4 1 true", "onerror Uncaught Error: reported test.js true", "onerror Uncaught TypeError: boom thrower.js true",
+        ], _host.Lines);
+    }
+
+    [Fact]
+    public void A_media_query_list_fires_change_when_a_resize_changes_its_outcome()
+    {
+        using var realm = CreateRealm();
+        Run(realm, """
+            const list = matchMedia('(min-width: 100px)');
+            list.onchange = e => console.log('onchange', e.matches, e.media, e instanceof MediaQueryListEvent);
+            list.addListener(e => console.log('listener', list.matches));
+            """);
+        _document.DefaultView!.DispatchEvent(new Event("resize"));
+        _host.MatchingMedia.Clear();
+        _document.DefaultView.DispatchEvent(new Event("resize"));
+        Assert.Equal(["onchange false (min-width: 100px) true", "listener false"], _host.Lines);
+    }
+
+    [Fact]
+    public void Mutation_observers_stay_notified_after_a_callback_hits_a_limit_and_after_the_host_dropped_the_notify_microtask()
+    {
+        var (_, box) = BodyWithBox();
+        using var realm = CreateRealm(new ScriptLimits { Timeout = TimeSpan.FromMilliseconds(200) });
+        RevealBox(box);
+        Run(realm, """
+            new MutationObserver(() => { for (;;) {} }).observe(box, { attributes: true });
+            new MutationObserver(records => console.log('second', records.length)).observe(box, { attributes: true });
+            """);
+        box.SetAttribute("title", "one");
+        _host.RunEventLoop(realm);
+        Assert.StartsWith("error: ", _host.Lines[0], StringComparison.Ordinal);
+        _host.RunEventLoop(realm);
+        Assert.Equal("second 1", _host.Lines[1]);
+
+        // The host drops every queued microtask (as Core after a time limit); the next script queues the notification again.
+        box.SetAttribute("title", "two");
+        _host.Microtasks.Clear();
+        Run(realm, "console.log('next script');");
+        _host.RunEventLoop(realm);
+        Assert.Equal("next script", _host.Lines[2]);
+        Assert.StartsWith("error: ", _host.Lines[3], StringComparison.Ordinal);
+        _host.RunEventLoop(realm);
+        Assert.Equal(["second 1"], _host.Lines.Skip(4));
     }
 }

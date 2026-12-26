@@ -88,7 +88,36 @@ internal sealed class TestHost : IScriptHost
         return Modules.TryGetValue(url, out var text) ? new ScriptSource(text, url) : null;
     }
 
-    public IReadOnlyDictionary<string, string> GetComputedStyle(Element element, string? pseudoElement) => throw new NotSupportedException();
+    /// <summary>The computed style every element gets (#1475).</summary>
+    public Dictionary<string, string> ComputedStyle { get; } = new(StringComparer.Ordinal) { ["color"] = "rgb(0, 0, 0)", ["font-size"] = "16px" };
+
+    public IReadOnlyDictionary<string, string> GetComputedStyle(Element element, string? pseudoElement) => ComputedStyle;
+
+    /// <summary>The observers' and idle callbacks' callbacks by id (#1475), and the targets observed, as "kind id tag".</summary>
+    public List<ScriptCallback> ObserverCallbacks { get; } = [];
+
+    public int CreateIntersectionObserver(ScriptIntersectionOptions options, ScriptCallback callback)
+    {
+        Calls.Add($"intersection {string.Join(",", options.RootMargin.Select(m => m.Value + (m.Percent ? "%" : "px")))} {string.Join(",", options.Thresholds)}");
+        ObserverCallbacks.Add(callback);
+        return ObserverCallbacks.Count;
+    }
+
+    public void ObserveIntersection(int observer, Element target) => Calls.Add($"observe intersection {observer} {target.LocalName}");
+
+    public int CreateResizeObserver(ScriptCallback callback)
+    {
+        ObserverCallbacks.Add(callback);
+        return ObserverCallbacks.Count;
+    }
+
+    public void ObserveResize(int observer, Element target, ScriptResizeBox box) => Calls.Add($"observe resize {observer} {target.LocalName} {box}");
+
+    public int RequestIdleCallback(ScriptCallback callback, double timeoutMilliseconds)
+    {
+        ObserverCallbacks.Add(callback);
+        return ObserverCallbacks.Count;
+    }
 
     public ElementLayout? GetElementLayout(Element element) => throw new NotSupportedException();
 
@@ -125,7 +154,10 @@ internal sealed class TestHost : IScriptHost
         return new ScriptDialogAnswer(true, kind == ScriptDialogKind.Prompt ? "answer" : null);
     }
 
-    public bool MatchMedia(string query) => query == "(min-width: 100px)";
+    /// <summary>The media queries that match (#1475).</summary>
+    public HashSet<string> MatchingMedia { get; } = new(StringComparer.Ordinal) { "(min-width: 100px)" };
+
+    public bool MatchMedia(string query) => MatchingMedia.Contains(query);
 
     public string DocumentUrl { get; set; } = "about:blank";
 
