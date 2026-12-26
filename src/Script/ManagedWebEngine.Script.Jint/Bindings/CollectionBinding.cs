@@ -4,6 +4,7 @@ using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Script.Bindings;
 
 namespace ManagedWebEngine.Script.Jint.Bindings;
 
@@ -111,71 +112,28 @@ internal sealed partial class DomBindings
         Method(tokens, "add", 0, (t, args) =>
         {
             var owner = This<DomTokenListWrapper>(t, "DOMTokenList");
-            var added = ValidTokens(args);
-            var list = Tokens(owner);
-            list.AddRange(added.Where(token => !list.Contains(token)).Distinct());
-            SetTokens(owner, list);
+            DomTokenListOperations.Add(owner.Owner, owner.AttributeName, [.. args.Select(TypeConverter.ToString)]);
             return JsValue.Undefined;
         });
         Method(tokens, "remove", 0, (t, args) =>
         {
             var owner = This<DomTokenListWrapper>(t, "DOMTokenList");
-            var removed = ValidTokens(args);
-            var list = Tokens(owner);
-            list.RemoveAll(removed.Contains);
-            SetTokens(owner, list);
+            DomTokenListOperations.Remove(owner.Owner, owner.AttributeName, [.. args.Select(TypeConverter.ToString)]);
             return JsValue.Undefined;
         });
         Method(tokens, "toggle", 1, (t, args) =>
         {
             var owner = This<DomTokenListWrapper>(t, "DOMTokenList");
-            var token = ValidTokens(args.Length > 0 ? [args[0]] : [JsValue.Undefined])[0];
-            var hasForce = args.Length > 1 && !args[1].IsUndefined();
-            var force = hasForce && TypeConverter.ToBoolean(args[1]);
-            var list = Tokens(owner);
-            if (list.Contains(token))
-            {
-                if (!hasForce || !force)
-                {
-                    list.Remove(token);
-                    SetTokens(owner, list);
-                    return false;
-                }
-
-                return true;
-            }
-
-            if (!hasForce || force)
-            {
-                list.Add(token);
-                SetTokens(owner, list);
-                return true;
-            }
-
-            return false;
+            var token = TypeConverter.ToString(args.Length > 0 ? args[0] : JsValue.Undefined);
+            bool? force = args.Length > 1 && !args[1].IsUndefined() ? TypeConverter.ToBoolean(args[1]) : null;
+            return DomTokenListOperations.Toggle(owner.Owner, owner.AttributeName, token, force);
         });
         Method(tokens, "replace", 2, (t, args) =>
         {
             var owner = This<DomTokenListWrapper>(t, "DOMTokenList");
-            var pair = ValidTokens([args.Length > 0 ? args[0] : JsValue.Undefined, args.Length > 1 ? args[1] : JsValue.Undefined]);
-            var list = Tokens(owner);
-            var index = list.IndexOf(pair[0]);
-            if (index < 0)
-            {
-                return false;
-            }
-
-            if (list.Contains(pair[1]))
-            {
-                list.RemoveAt(index);
-            }
-            else
-            {
-                list[index] = pair[1];
-            }
-
-            SetTokens(owner, list);
-            return true;
+            return DomTokenListOperations.Replace(owner.Owner, owner.AttributeName,
+                TypeConverter.ToString(args.Length > 0 ? args[0] : JsValue.Undefined),
+                TypeConverter.ToString(args.Length > 1 ? args[1] : JsValue.Undefined));
         });
         CopyArrayIteration(tokens, withForEach: true);
     }
@@ -241,52 +199,6 @@ internal sealed partial class DomBindings
           entries: function* entries() { for (let i = 0; i < this.length; i++) { yield [i, this[i]]; } }
         })
         """;
-
-    /// <summary>The DOMTokenList token checks: an empty token is a SyntaxError, one with whitespace an InvalidCharacterError.</summary>
-    private static List<string> ValidTokens(JsValue[] args)
-    {
-        var tokens = new List<string>(args.Length);
-        foreach (var arg in args)
-        {
-            var token = TypeConverter.ToString(arg);
-            if (token.Length == 0)
-            {
-                throw new DomException("SyntaxError", "The token must not be empty.");
-            }
-
-            if (token.AsSpan().IndexOfAny(" \t\n\f\r") >= 0)
-            {
-                throw new DomException("InvalidCharacterError", $"The token '{token}' contains whitespace.");
-            }
-
-            tokens.Add(token);
-        }
-
-        return tokens;
-    }
-
-    private static List<string> Tokens(DomTokenListWrapper wrapper)
-    {
-        var tokens = wrapper.Tokens;
-        var list = new List<string>(tokens.Count);
-        for (var i = 0; i < tokens.Count; i++)
-        {
-            list.Add(tokens[i]);
-        }
-
-        return list;
-    }
-
-    /// <summary>The DOMTokenList update steps: no attribute and no tokens leaves the element without one.</summary>
-    private static void SetTokens(DomTokenListWrapper wrapper, List<string> tokens)
-    {
-        if (!wrapper.Owner.HasAttribute(wrapper.AttributeName) && tokens.Count == 0)
-        {
-            return;
-        }
-
-        wrapper.Owner.SetAttribute(wrapper.AttributeName, string.Join(' ', tokens));
-    }
 
     private static string TokenValue(DomTokenListWrapper wrapper) => wrapper.Owner.GetAttribute(wrapper.AttributeName) ?? string.Empty;
 }
