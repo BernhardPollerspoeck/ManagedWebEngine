@@ -1,3 +1,4 @@
+using ManagedWebEngine.Contracts.Tests.Net;
 using ManagedWebEngine.WebApi;
 using ManagedWebEngine.WebApi.Storage;
 
@@ -122,6 +123,30 @@ public sealed class FileStorageBackendContract : StorageBackendContract, IDispos
         if (Directory.Exists(_folder))
         {
             Directory.Delete(_folder, recursive: true);
+        }
+    }
+}
+
+/// <summary>
+/// localStorage of the renderer processes (#1565): the network process's server in this process keeps a memory backend, and
+/// a renderer's <see cref="ManagedWebEngine.Ipc.NetworkClient.Storage"/> runs the contract through the wire format.
+/// </summary>
+public sealed class ProxiedStorageBackendContract : StorageBackendContract, IAsyncDisposable
+{
+    private readonly List<NetworkProxyFixture> _fixtures = [];
+
+    protected override IStorageBackend CreateBackend(long quota)
+    {
+        var fixture = new NetworkProxyFixture(storage: new MemoryStorageBackend(quota));
+        _fixtures.Add(fixture);
+        return fixture.Client.Storage;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        foreach (var fixture in _fixtures)
+        {
+            await fixture.DisposeAsync();
         }
     }
 }
