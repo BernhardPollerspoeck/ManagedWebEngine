@@ -810,14 +810,27 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
             ArgumentOutOfRangeException.ThrowIfLessThan(format.SampleRate, 1);
             ArgumentOutOfRangeException.ThrowIfLessThan(format.Channels, 1);
             Stop();
-            string? error;
+            var channel = connect();
             lock (_lock)
             {
-                _format = format;
-                _channel = connect();
-                (_ring, error) = _channel is null ? (null, "The media process cannot be reached.")
-                    : _channel.OpenAudio(this, format, Math.Max(128, (int)(format.SampleRate * RingSeconds)));
-                _state = _ring is null ? AudioOutputState.Failed : AudioOutputState.Playing;
+                (_format, _channel, _state) = (format, channel, AudioOutputState.Closed);
+            }
+
+            // Not under the lock: an Error event may come before the answer, and the read loop that brings it takes the lock.
+            var (ring, error) = channel is null ? (null, "The media process cannot be reached.")
+                : channel.OpenAudio(this, format, Math.Max(128, (int)(format.SampleRate * RingSeconds)));
+            lock (_lock)
+            {
+                if (_state == AudioOutputState.Failed)
+                {
+                    // Failed while it opened (its Error event came already).
+                    ring?.Segment.Dispose();
+                    return;
+                }
+
+                _ring = ring;
+                _channel = ring is null ? null : channel;
+                _state = ring is null ? AudioOutputState.Failed : AudioOutputState.Playing;
             }
 
             if (error is not null)
