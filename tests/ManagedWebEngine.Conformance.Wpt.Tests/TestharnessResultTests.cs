@@ -149,6 +149,7 @@ public sealed class TestharnessResultTests
 
     [Theory]
     [InlineData("tests/x/baseline-testharness.txt", new[] { "dom/events/" }, true)]
+    [InlineData("tests/x/baseline-testharness-il.txt", new[] { "dom/events/" }, true)]
     [InlineData("tests/x/baseline-testharness.txt", new[] { "dom/events/scrolling/" }, false)]
     [InlineData("tests/x/baseline-testharness.txt", new string[0], false)]
     [InlineData("tests/x/baseline-testharness-all.txt", new string[0], true)]

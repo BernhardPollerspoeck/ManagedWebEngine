@@ -61,7 +61,7 @@ public static class HeadlessRenderer
     public static async Task<HeadlessRenderResult> RenderToPngAsync(string url, int width, int height, float scale, bool fullPage,
         string outputPath, CancellationToken cancellationToken = default, Action<ConsoleMessage>? console = null,
         TimeSpan? animationTime = null, bool outOfProcess = false, Action<JavaScriptDialogRequested>? dialog = null,
-        string? pdfPath = null)
+        string? pdfPath = null, bool ownScriptEngine = false)
     {
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(outputPath);
@@ -84,8 +84,9 @@ public static class HeadlessRenderer
         try
         {
             connection = outOfProcess
-                ? HeadlessEngine.StartOutOfProcess(animationTime: animationTime, timings: true)
-                : HeadlessEngine.Start(timings: (_, latest) => Volatile.Write(ref timings, latest), animationTime: animationTime);
+                ? HeadlessEngine.StartOutOfProcess(animationTime: animationTime, timings: true, ownScriptEngine: ownScriptEngine)
+                : HeadlessEngine.Start(timings: (_, latest) => Volatile.Write(ref timings, latest), animationTime: animationTime,
+                    ownScriptEngine: ownScriptEngine);
         }
         catch (IOException exception) when (outOfProcess)
         {

@@ -14,6 +14,8 @@
   <ItemGroup>
     <ProjectReference Include="..\..\Core\ManagedWebEngine.Dom\ManagedWebEngine.Dom.csproj" />
     <ProjectReference Include="..\ManagedWebEngine.Script.Abstractions\ManagedWebEngine.Script.Abstractions.csproj" />
+    <!-- The engine-neutral part of the bindings, shared with the own engine (contracts.md 9.102, #1473). -->
+    <ProjectReference Include="..\ManagedWebEngine.Script.Bindings\ManagedWebEngine.Script.Bindings.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Jint" />

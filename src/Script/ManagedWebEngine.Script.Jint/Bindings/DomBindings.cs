@@ -7,6 +7,7 @@ using Jint.Runtime.Descriptors;
 using Jint.Runtime.Descriptors.Specialized;
 using Jint.Runtime.Interop;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Script.Bindings;
 
 namespace ManagedWebEngine.Script.Jint.Bindings;
 
@@ -297,15 +298,10 @@ internal sealed partial class DomBindings : ICustomElementReactions
         })
         """;
 
-    private const string DomExceptionSource = """
+    // The names, codes and constants come from the engine-neutral table both engines share (contracts.md 9.102).
+    private static readonly string DomExceptionSource = $$"""
         (function () {
-          const codes = {
-            IndexSizeError: 1, HierarchyRequestError: 3, WrongDocumentError: 4, InvalidCharacterError: 5,
-            NoModificationAllowedError: 7, NotFoundError: 8, NotSupportedError: 9, InvalidStateError: 11, SyntaxError: 12,
-            InvalidModificationError: 13, NamespaceError: 14, InvalidAccessError: 15, TypeMismatchError: 17,
-            SecurityError: 18, NetworkError: 19, AbortError: 20, URLMismatchError: 21, QuotaExceededError: 22,
-            TimeoutError: 23, InvalidNodeTypeError: 24, DataCloneError: 25
-          };
+          const codes = { {{string.Join(", ", DomExceptionNames.Codes.Select(c => $"{c.Key}: {c.Value}"))}} };
           class DOMException extends Error {
             #name;
             constructor(message = '', name = 'Error') {
@@ -315,14 +311,7 @@ internal sealed partial class DomBindings : ICustomElementReactions
             get name() { return this.#name; }
             get code() { return codes[this.#name] || 0; }
           }
-          const constants = {
-            INDEX_SIZE_ERR: 1, DOMSTRING_SIZE_ERR: 2, HIERARCHY_REQUEST_ERR: 3, WRONG_DOCUMENT_ERR: 4,
-            INVALID_CHARACTER_ERR: 5, NO_DATA_ALLOWED_ERR: 6, NO_MODIFICATION_ALLOWED_ERR: 7, NOT_FOUND_ERR: 8,
-            NOT_SUPPORTED_ERR: 9, INUSE_ATTRIBUTE_ERR: 10, INVALID_STATE_ERR: 11, SYNTAX_ERR: 12,
-            INVALID_MODIFICATION_ERR: 13, NAMESPACE_ERR: 14, INVALID_ACCESS_ERR: 15, VALIDATION_ERR: 16,
-            TYPE_MISMATCH_ERR: 17, SECURITY_ERR: 18, NETWORK_ERR: 19, ABORT_ERR: 20, URL_MISMATCH_ERR: 21,
-            QUOTA_EXCEEDED_ERR: 22, TIMEOUT_ERR: 23, INVALID_NODE_TYPE_ERR: 24, DATA_CLONE_ERR: 25
-          };
+          const constants = { {{string.Join(", ", DomExceptionNames.Constants.Select(c => $"{c.Key}: {c.Value}"))}} };
           for (const key of Object.keys(constants)) {
             Object.defineProperty(DOMException, key, { value: constants[key], enumerable: true });
             Object.defineProperty(DOMException.prototype, key, { value: constants[key], enumerable: true });

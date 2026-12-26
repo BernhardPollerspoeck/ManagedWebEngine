@@ -133,15 +133,18 @@ internal static partial class Testharness
 
         var seconds = stopwatch.Elapsed.TotalSeconds.ToString("0", CultureInfo.InvariantCulture);
         var scope = directories.Count == 0 ? "every vendored testharness.js page" : "the testharness.js pages of " + string.Join(", ", directories.Select(d => $"`{d}`"));
+        // The own engine's run (--engine il, #1473) has its own heading and line, as test262's "(own engine)".
+        var title = RenderWorker.OwnScriptEngine ? "WPT testharness (own engine)" : "WPT testharness";
+        var folder = Path.GetFileName(Path.TrimEndingDirectorySeparator(resultsFolder));
         var section = new StringBuilder()
-            .Append("## WPT testharness\n\n")
-            .Append(CultureInfo.InvariantCulture, $"WPT testharness: {passed} of {total} subtests passed ({percent.ToString("0.0", CultureInfo.InvariantCulture)} %), {change}.\n\n")
+            .Append(CultureInfo.InvariantCulture, $"## {title}\n\n")
+            .Append(CultureInfo.InvariantCulture, $"{title}: {passed} of {total} subtests passed ({percent.ToString("0.0", CultureInfo.InvariantCulture)} %), {change}.\n\n")
             .Append(table)
             .Append('\n')
             .Append(CultureInfo.InvariantCulture, $"Ran {scope} ({tests.Count} pages) at {width}x{height} in {seconds} s. ")
             .Append(CultureInfo.InvariantCulture, $"Pages without a result within {pageTimeout.TotalSeconds:0} s or with a harness timeout: {timedOut}; with a harness error: {errors}. ")
             .Append("A page whose harness failed before it reported a subtest counts as one failed subtest. ")
-            .Append("Failing conformance tests do not fail the run. Per page: `wpt-testharness/results.tsv`, per directory: `wpt-testharness/per-dir.md`.\n")
+            .Append("Failing conformance tests do not fail the run. Per page: `{folder}/results.tsv`, per directory: `{folder}/per-dir.md`.\n")
             .Append(budget is { } given ? WptBudget.NotReachedSection(notReached.ToList(), given) : string.Empty);
 
         var (gateSection, exitCode) = BaselineGate.Finish(gateOptions, baselineFile, resultsFolder, resultPerSubtest,
@@ -151,16 +154,17 @@ internal static partial class Testharness
         File.WriteAllText(Path.Combine(resultsFolder, "results.tsv"), results.ToString());
         File.WriteAllText(Path.Combine(resultsFolder, "per-dir.md"), table.ToString());
         File.WriteAllText(Path.Combine(resultsFolder, "report-section.md"), section.ToString());
-        Console.WriteLine($"WPT testharness: {passed} of {total} subtests passed, {tests.Count} pages, {timedOut} timed out, {errors} harness errors, {notReached.Count} not reached within the budget, {seconds} s");
+        Console.WriteLine($"{title}: {passed} of {total} subtests passed, {tests.Count} pages, {timedOut} timed out, {errors} harness errors, {notReached.Count} not reached within the budget, {seconds} s");
         return exitCode;
     }
 
     /// <summary>
     /// Whether the directories are the whole scope of the baseline, so that <c>--update-baseline</c> may write it:
-    /// <c>baseline-testharness.txt</c> counts exactly the <c>dom/events/</c> pages, every other baseline the whole suite.
+    /// <c>baseline-testharness.txt</c> and the own engine's <c>baseline-testharness-il.txt</c> (#1473) count exactly the
+    /// <c>dom/events/</c> pages, every other baseline the whole suite.
     /// </summary>
     internal static bool WholeScope(string baselineFile, IReadOnlyList<string> directories) =>
-        Path.GetFileName(baselineFile) == "baseline-testharness.txt" ? directories is ["dom/events/"] : directories.Count == 0;
+        Path.GetFileName(baselineFile) is "baseline-testharness.txt" or "baseline-testharness-il.txt" ? directories is ["dom/events/"] : directories.Count == 0;
 
     /// <summary>
     /// The gate's ids of a page's subtests (#1499): the page, a tab and the subtest's name, with "pass" or the subtest's

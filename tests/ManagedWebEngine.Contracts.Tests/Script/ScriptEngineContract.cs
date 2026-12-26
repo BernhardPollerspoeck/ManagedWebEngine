@@ -6,12 +6,13 @@ using ManagedWebEngine.Wasm.Compiler;
 
 namespace ManagedWebEngine.Contracts.Tests.Script;
 
-/// <summary>The contract of <see cref="IScriptEngine"/> and its realm, against a recording host.</summary>
-public abstract class ScriptEngineContract
+/// <summary>
+/// The contract of <see cref="IScriptEngine"/> and its realm, against a recording host; with the tool values and the first
+/// binding interfaces of <see cref="ScriptToolValueContract"/>, which the own engine meets already (#1473).
+/// </summary>
+public abstract class ScriptEngineContract : ScriptToolValueContract
 {
     private const string Url = "https://example.test/page.html";
-
-    protected abstract IScriptEngine CreateEngine();
 
     [Fact]
     public void Console_methods_reach_the_host_with_level_text_and_position()
