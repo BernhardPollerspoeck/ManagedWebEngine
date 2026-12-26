@@ -12,6 +12,11 @@ public sealed class AttributeList
     private Attribute[] _items = [];
     private int _count;
 
+    // The identity of each attribute (#1474): a number per added attribute, kept while its value changes, so the bindings can
+    // tell an Attr's attribute from a later one of the same name.
+    private int[] _ids = [];
+    private int _nextId;
+
     internal AttributeList()
     {
     }
@@ -32,6 +37,12 @@ public sealed class AttributeList
     }
 
     public AttributeEnumerator GetEnumerator() => new(_items, _count);
+
+    /// <summary>The identity of the attribute at an index: the same while it stays on the element (its value may change).</summary>
+    public int IdAt(int index) => (uint)index < (uint)_count ? _ids[index] : throw new ArgumentOutOfRangeException(nameof(index));
+
+    /// <summary>Whether the attribute with this identity is still on the element.</summary>
+    public bool ContainsId(int id) => Array.IndexOf(_ids, id, 0, _count) >= 0;
 
     internal int IndexOfQualifiedName(string qualifiedName)
     {
@@ -69,8 +80,10 @@ public sealed class AttributeList
         if (_count == _items.Length)
         {
             Array.Resize(ref _items, Math.Max(4, _items.Length * 2));
+            Array.Resize(ref _ids, _items.Length);
         }
 
+        _ids[_count] = ++_nextId;
         _items[_count++] = attribute;
     }
 
@@ -82,9 +95,11 @@ public sealed class AttributeList
         if (index < _count)
         {
             Array.Copy(_items, index + 1, _items, index, _count - index);
+            Array.Copy(_ids, index + 1, _ids, index, _count - index);
         }
 
         _items[_count] = default;
+        _ids[_count] = 0;
     }
 
     private static bool MatchesPrefixed(in Attribute attribute, string qualifiedName)

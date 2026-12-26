@@ -53,29 +53,19 @@ internal sealed record TokenListData(Element Owner, string AttributeName)
 internal sealed record NamedNodeMapData(Element Owner);
 
 /// <summary>
-/// An Attr: the attribute of its element, or a copy once it is removed. Seen removed once, it stays detached with the value
-/// it had, so an attribute of the same name added later is not this one.
+/// An Attr: the attribute of its element while that attribute (by its identity in the element's list) is there, else a
+/// copy with the value it had; an attribute of the same name added later is a new one.
 /// </summary>
-internal sealed class AttrData(Element owner, Dom.Attribute attribute)
+internal sealed class AttrData(Element owner, Dom.Attribute attribute, int id)
 {
-    private bool _detached;
-
     public Element Owner { get; } = owner;
+
+    /// <summary>The attribute's identity in the owner's list (<see cref="AttributeList.IdAt"/>).</summary>
+    public int Id { get; } = id;
 
     public Dom.Attribute Attribute { get; set; } = attribute;
 
-    public bool Attached
-    {
-        get
-        {
-            if (!_detached && Owner.GetAttributeNS(Attribute.NamespaceUri, Attribute.LocalName) is null)
-            {
-                _detached = true;
-            }
-
-            return !_detached;
-        }
-    }
+    public bool Attached => Owner.Attributes.ContainsId(Id);
 
     public string Value => Attached ? Owner.GetAttributeNS(Attribute.NamespaceUri, Attribute.LocalName) ?? Attribute.Value : Attribute.Value;
 }

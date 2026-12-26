@@ -1,0 +1,146 @@
+using System.Text;
+using ManagedWebEngine.Css.AngleSharp;
+using ManagedWebEngine.Dom;
+using ManagedWebEngine.Html;
+using ManagedWebEngine.Html.AngleSharp;
+using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Script;
+using ManagedWebEngine.Script.IL;
+
+namespace ManagedWebEngine.Core.Tests;
+
+/// <summary>
+/// The DOM core bindings of the own engine (Script.IL, #1474) through the real stack, as <see cref="DomBindingTests"/> does
+/// for Jint: the AngleSharp parser builds the document, Core's script runner answers the selector, markup and style
+/// operations. One page per interface group.
+/// </summary>
+public sealed class OwnEngineDomBindingTests
+{
+    private const string Page = """
+        <!DOCTYPE html>
+        <html><head><title>Own</title></head>
+        <body><div id="main" class="box"><p id="one" class="a">one</p><p class="b" name="second">two</p><!--note--></div><span id="s">x</span></body></html>
+        """;
+
+    [Fact]
+    public void Markup_reads_and_writes_html()
+    {
+        var log = Run("""
+            const main = document.getElementById('main');
+            log(main.innerHTML);
+            main.innerHTML = '<b>bold</b> text';
+            log(main.childNodes.length, main.firstChild.tagName, main.outerHTML);
+            const s = document.getElementById('s');
+            s.insertAdjacentHTML('beforebegin', '<i>before</i>');
+            s.insertAdjacentText('afterbegin', 'start-');
+            s.insertAdjacentElement('beforeend', document.createElement('em'));
+            log(s.previousSibling.outerHTML, s.innerHTML);
+            try { s.insertAdjacentHTML('middle', 'x'); } catch (e) { log(e.name); }
+            try { s.insertAdjacentElement('middle', 'no element'); } catch (e) { log(e.name); }
+            s.outerHTML = '<u id="u">replaced</u>';
+            log(document.getElementById('u').textContent, document.getElementById('s'));
+            const template = document.createElement('template');
+            template.innerHTML = '<p>in template</p>';
+            log(template.childNodes.length, template.content.firstChild.textContent);
+            """);
+
+        Assert.Equal(
+        [
+            """<p id="one" class="a">one</p><p class="b" name="second">two</p><!--note-->""",
+            """2 B <div id="main" class="box"><b>bold</b> text</div>""",
+            "<i>before</i> start-x<em></em>",
+            "SyntaxError",
+            "TypeError",
+            "replaced null",
+            "0 in template",
+        ], log);
+    }
+
+    [Fact]
+    public void Style_reads_and_writes_the_style_attribute()
+    {
+        var log = Run("""
+            const p = document.getElementById('one');
+            p.style.color = 'red';
+            p.style.setProperty('margin-left', '4px', 'important');
+            log(p.getAttribute('style'));
+            log(p.style.color, p.style.marginLeft, p.style.getPropertyPriority('margin-left'), p.style.length, p.style[0]);
+            p.style.removeProperty('color');
+            p.style.unknownThing = 'kept';
+            log(p.style.cssText, p.style.unknownThing, p.getAttribute('style'));
+            p.style.cssText = 'display: none';
+            log(p.style.display, p.style.item(0), [...p.style].join());
+            """);
+
+        Assert.Equal(
+        [
+            "color: red; margin-left: 4px !important;",
+            "red 4px important 2 color",
+            "margin-left: 4px !important; kept margin-left: 4px !important;",
+            "none display display",
+        ], log);
+    }
+
+    [Fact]
+    public void Attributes_character_data_and_collections_follow_the_dom()
+    {
+        var log = Run("""
+            const p = document.getElementById('one');
+            const attrs = p.attributes;
+            log(attrs.length, attrs[0].name, attrs.getNamedItem('CLASS').value, attrs.item(1) === p.getAttributeNode('class'));
+            const id = p.getAttributeNode('id');
+            p.removeAttribute('id');
+            p.setAttribute('id', 'again');
+            log(id.ownerElement, id.value, p.getAttributeNode('id') === id, p.getAttributeNode('id').ownerElement === p);
+            try { attrs.item(); } catch (e) { log(e.name); }
+            try { Object.defineProperty(attrs, '0', { value: 1 }); } catch (e) { log(e.name); }
+            const text = p.firstChild;
+            text.appendData('-more');
+            text.insertData(0, '>');
+            text.replaceData(1, 3, 'ONE');
+            log(text.data, text.substringData(1, 3), text.length);
+            try { text.substringData(99, 1); } catch (e) { log(e.name); }
+            const tail = text.splitText(4);
+            log(text.data, tail.data, tail.wholeText, p.childNodes.length);
+            const main = document.getElementById('main');
+            const second = main.children[1];
+            log(main.children.namedItem('second') === second, main.children.namedItem('again') === main.children[0]);
+            log(p.compareDocumentPosition(second), second.compareDocumentPosition(p), main.compareDocumentPosition(p));
+            const fragment = document.createDocumentFragment();
+            fragment.append(document.createElement('div'), 'text');
+            fragment.firstChild.id = 'inside';
+            log(fragment.childNodes.length, fragment.getElementById('inside') === fragment.firstChild, fragment.querySelector('#inside').id);
+            log(document.querySelectorAll('p').length, [...document.querySelectorAll('p')].map(e => e.className).join());
+            """);
+
+        Assert.Equal(
+        [
+            "2 id a true",
+            "null one false true",
+            "TypeError",
+            "TypeError",
+            ">ONE-more ONE 9",
+            "IndexSizeError",
+            ">ONE -more >ONE-more 2",
+            "true true",
+            "4 2 20",
+            "2 true inside",
+            "2 a,b",
+        ], log);
+    }
+
+    private static List<string> Run(string script)
+    {
+        var url = Url.TryParse("https://dom.test/page.html", null, out var parsed) ? parsed! : throw new InvalidOperationException();
+        var document = new AngleSharpHtmlParser().ParseDocument(Encoding.UTF8.GetBytes(Page), new HtmlParseOptions(url)).Document;
+        var cssParser = new AngleSharpCssParser();
+        var log = new List<string>();
+        using var runner = new ScriptRunner(new ILScriptEngine(), document, new AngleSharpHtmlParser(), cssParser, new AngleSharpStyleEngine(cssParser),
+            ScriptLimits.Default, (level, text, _, _) => log.Add(level == Host.ConsoleLevel.Log ? text : $"{level}: {text}"),
+            (_, _) => null, (_, _) => null,
+            (_, _) => Task.FromException<ScriptResponse>(new InvalidOperationException("No network in this test.")),
+            _ => Task.FromResult<ScriptSource?>(null));
+        runner.Run(new ScriptSource("function log(...args) { console.log(args.map(String).join(' ')); }\n" + script, url.Href));
+        return log;
+    }
+}

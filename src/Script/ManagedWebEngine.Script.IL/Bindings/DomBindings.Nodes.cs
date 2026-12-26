@@ -16,7 +16,7 @@ internal sealed partial class DomBindings
     private readonly ConditionalWeakTable<Node, HtmlCollectionData> _children = new();
     private readonly ConditionalWeakTable<Element, TokenListData> _classLists = new();
     private readonly ConditionalWeakTable<Element, NamedNodeMapData> _attributeMaps = new();
-    private readonly ConditionalWeakTable<Element, Dictionary<(string?, string), AttrData>> _attrs = new();
+    private readonly ConditionalWeakTable<Element, Dictionary<int, AttrData>> _attrs = new();
 
     /// <summary>The realm's document.</summary>
     public Dom.Document RealmDocument => Realm.Document!;
@@ -417,16 +417,24 @@ internal sealed partial class DomBindings
         return Wrap(new HtmlCollectionData(root, childrenOnly: false, NodeOperations.ClassNameFilter(WebIdl.DomString(args[0]))));
     }
 
-    /// <summary>The Attr of one attribute of an element: the same object while the attribute keeps its names.</summary>
+    /// <summary>The Attr of one attribute of an element: the same object while that attribute stays on the element.</summary>
     private AttrData AttrOf(Element element, Dom.Attribute attribute)
     {
-        var attrs = _attrs.GetValue(element, _ => []);
-        var key = (attribute.NamespaceUri, attribute.LocalName);
-        // A removed attribute's Attr stays detached: the same name added again is a new attribute with a new Attr.
-        if (!attrs.TryGetValue(key, out var attr) || !attr.Attached)
+        var id = 0;
+        for (var i = 0; i < element.Attributes.Count; i++)
         {
-            attr = new AttrData(element, attribute);
-            attrs[key] = attr;
+            if (element.Attributes[i] is var candidate && candidate.NamespaceUri == attribute.NamespaceUri && candidate.LocalName == attribute.LocalName)
+            {
+                id = element.Attributes.IdAt(i);
+                break;
+            }
+        }
+
+        var attrs = _attrs.GetValue(element, _ => []);
+        if (!attrs.TryGetValue(id, out var attr))
+        {
+            attr = new AttrData(element, attribute, id);
+            attrs[id] = attr;
         }
 
         attr.Attribute = attribute;

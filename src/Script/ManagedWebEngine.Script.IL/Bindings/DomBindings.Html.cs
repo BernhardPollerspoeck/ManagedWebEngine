@@ -360,11 +360,18 @@ internal sealed partial class DomBindings
     private IReadOnlyList<CssDeclaration> ParseCss(string text) =>
         [.. Realm.Host.ParseStyleDeclarations(text).Select(declaration => new CssDeclaration(declaration.Property, declaration.Value, declaration.Important))];
 
-    /// <summary>The named properties of a CSSStyleDeclaration: the known CSS properties, camelCase or dashed.</summary>
+    /// <summary>The indexed and named properties of a CSSStyleDeclaration: the declarations' properties by index, the known CSS properties by camelCase or dashed name.</summary>
     private NamedObject StyleObject(JsObject prototype, StyleData style) => new(prototype, style, this,
-        key => style.Block.Names.PropertyName(key) is { } name ? style.Block.GetPropertyValue(name) : null,
+        key => JsObject.IsIndex(key) ? style.Block.Item(long.Parse(key, System.Globalization.CultureInfo.InvariantCulture))
+            : style.Block.Names.PropertyName(key) is { } name ? style.Block.GetPropertyValue(name) : null,
         (key, value) =>
         {
+            if (JsObject.IsIndex(key))
+            {
+                // The indexed properties are read-only.
+                return true;
+            }
+
             if (style.Block.Names.PropertyName(key) is not { } name)
             {
                 return false;
@@ -374,7 +381,7 @@ internal sealed partial class DomBindings
             return true;
         },
         _ => false,
-        () => []);
+        () => Enumerable.Range(0, style.Block.Count).Select(i => i.ToString(System.Globalization.CultureInfo.InvariantCulture)));
 
     private NamedObject DatasetObject(JsObject prototype, DatasetData dataset) => new(prototype, dataset, this,
         key => dataset.Owner.GetAttribute(DatasetNames.AttributeName(key)),
