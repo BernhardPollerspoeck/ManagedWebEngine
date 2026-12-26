@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>WebCodecs sample</title>
+<style>
+  body { font: 14px sans-serif; margin: 16px; }
+  canvas { border: 1px solid #888; margin-right: 12px; }
+  table { border-collapse: collapse; margin: 8px 0; }
+  td { border: 1px solid #ccc; padding: 2px 8px; }
+  .yes { color: #070; } .no { color: #a00; }
+</style>
+</head>
+<body>
+<h1>WebCodecs sample</h1>
+<p>What this system's codecs can do (<code>isConfigSupported</code>), then VP8 both ways: the left canvas draws 30 frames, a
+<code>VideoEncoder</code> encodes them, a <code>VideoDecoder</code> decodes the chunks again and the right canvas draws the
+decoded frames. Expected with GStreamer's good plugins: "vp8" supported, 30 chunks (the first one key), 30 decoded frames
+whose timestamps equal the encoded ones, and the right canvas showing the same moving square as the left one (with VP8's
+loss). Without GStreamer every codec says no and the round trip is skipped.</p>
+<table id="support"></table>
+<canvas id="source" width="160" height="120"></canvas><canvas id="decoded" width="160" height="120"></canvas>
+<p id="status">Running…</p>
+<script>
+(async () => {
+  const status = document.getElementById('status');
+  const support = document.getElementById('support');
+  const say = text => { status.textContent = text; console.log('webcodecs-sample: ' + text); };
+  if (typeof VideoEncoder !== 'function') { say('No WebCodecs here (the page is no secure context).'); return; }
+
+  const configs = [
+    ['VideoDecoder', 'vp8', { codec: 'vp8' }], ['VideoDecoder', 'vp9', { codec: 'vp09.00.10.08' }],
+    ['VideoDecoder', 'av1', { codec: 'av01.0.04M.08' }], ['VideoDecoder', 'h264', { codec: 'avc1.42001E' }],
+    ['VideoEncoder', 'vp8', { codec: 'vp8', width: 160, height: 120 }], ['VideoEncoder', 'h264', { codec: 'avc1.42001E', width: 160, height: 120 }],
+    ['AudioDecoder', 'opus', { codec: 'opus', sampleRate: 48000, numberOfChannels: 2 }], ['AudioDecoder', 'aac', { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2 }],
+    ['AudioEncoder', 'opus', { codec: 'opus', sampleRate: 48000, numberOfChannels: 2 }], ['AudioEncoder', 'aac', { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2 }],
+  ];
+  for (const [iface, name, config] of configs) {
+    const { supported } = await globalThis[iface].isConfigSupported(config);
+    const row = support.insertRow();
+    row.insertCell().textContent = iface + ' ' + name;
+    const cell = row.insertCell();
+    cell.textContent = supported ? 'supported' : 'not supported';
+    cell.className = supported ? 'yes' : 'no';
+  }
+  if (!(await VideoEncoder.isConfigSupported(configs[4][2])).supported) { say('VP8 is not supported on this system: no round trip.'); return; }
+
+  const source = document.getElementById('source').getContext('2d');
+  const target = document.getElementById('decoded').getContext('2d');
+  const chunks = [], decoded = [];
+  const encoder = new VideoEncoder({ output: chunk => chunks.push(chunk), error: e => say('Encoder error: ' + e.message) });
+  encoder.configure({ codec: 'vp8', width: 160, height: 120, bitrate: 500000, framerate: 30 });
+  for (let i = 0; i < 30; i++) {
+    source.fillStyle = '#fff'; source.fillRect(0, 0, 160, 120);
+    source.fillStyle = 'hsl(' + i * 12 + ', 80%, 45%)'; source.fillRect(10 + i * 4, 30, 40, 40);
+    const frame = new VideoFrame(document.getElementById('source'), { timestamp: i * 33333, duration: 33333 });
+    encoder.encode(frame, { keyFrame: i === 0 });
+    frame.close();
+  }
+  await encoder.flush();
+
+  const decoder = new VideoDecoder({ output: frame => decoded.push(frame), error: e => say('Decoder error: ' + e.message) });
+  decoder.configure({ codec: 'vp8', codedWidth: 160, codedHeight: 120 });
+  for (const chunk of chunks) decoder.decode(chunk);
+  await decoder.flush();
+
+  for (const frame of decoded) {
+    target.drawImage(frame, 0, 0);
+    await new Promise(resolve => setTimeout(resolve, 33));
+  }
+  const same = decoded.length === chunks.length && decoded.every((f, i) => f.timestamp === chunks[i].timestamp);
+  say(chunks.length + ' chunks (first ' + (chunks[0] && chunks[0].type) + '), ' + decoded.length + ' decoded frames, timestamps '
+    + (same ? 'kept' : 'differ'));
+  decoded.forEach(f => f.close());
+})().catch(e => document.getElementById('status').textContent = 'Failed: ' + e);
+</script>
+</body>
+</html>

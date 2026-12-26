@@ -389,7 +389,12 @@ public static class MediaServer
         private void CreateCodec(int id, MediaCodecConfig config)
         {
             var served = new ServedCodec(this, id);
-            _codecs[id] = served;
+            if (!_codecs.TryAdd(id, served))
+            {
+                // An id in use (a broken renderer): refused, so the codec behind it is not lost without being freed.
+                throw new InvalidDataException($"The codec id {id} is in use.");
+            }
+
             if (backend?.Codecs is not { } codecs)
             {
                 served.Error("The media process has no codecs on this system.");

@@ -234,9 +234,9 @@ internal sealed partial class CanvasBindings
               return native.bitmapOf(source);
             }
             if (source instanceof HTMLImageElement) return native.bitmapOf(source);
-            // WebCodecs (#1512): a VideoFrame's pixels; a closed frame cannot be drawn.
-            if (typeof g.VideoFrame === 'function' && source instanceof g.VideoFrame) {
-              const rgba = g.VideoFrame[Symbol.for('managedwebengine.videoFrameRgba')](source);
+            // WebCodecs (#1512): a VideoFrame's pixels, from the WebCodecs bindings (undefined for no VideoFrame); a closed frame cannot be drawn.
+            const rgba = native.videoFrameRgba(source);
+            if (rgba !== undefined) {
               if (rgba === null) throw domError('InvalidStateError', `Failed to execute '${method}': The VideoFrame has been closed.`);
               return native.bitmapFromData(rgba.data, rgba.width, rgba.height);
             }

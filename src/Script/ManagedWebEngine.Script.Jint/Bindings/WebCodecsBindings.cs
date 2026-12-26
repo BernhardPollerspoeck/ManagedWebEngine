@@ -16,8 +16,9 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 /// The codec's state machine (configure, decode or encode, flush, reset, close, the queue sizes and the dequeue event) follows
 /// the WebCodecs specification; the work runs in the backend, its outputs come back as tasks. Pixels cross as Uint8Arrays:
 /// a decoded frame is BGRX, a frame from a buffer keeps its format (I420, RGBA, RGBX, BGRA, BGRX), a frame of a canvas or an
-/// image is BGRA. A VideoFrame can be drawn with <c>drawImage</c> (the canvas bindings ask
-/// <c>VideoFrame[Symbol.for('managedwebengine.videoFrameRgba')]</c>) and made from a canvas or an image.
+/// image or a video is BGRA. A VideoFrame can be drawn with <c>drawImage</c> (the canvas bindings call the function the
+/// install script returns, <see cref="CanvasBindings.VideoFrameRgba"/>) and made from a canvas, an image or a video.
+/// Only in a secure context, as WebCodecs' interfaces are <c>[SecureContext]</c>.
 /// </summary>
 internal sealed class WebCodecsBindings
 {
@@ -119,13 +120,17 @@ internal sealed class WebCodecsBindings
                 if (data.byteLength < sizeOf(format, w, h)) throw new TypeError(fail('VideoFrame', 'constructor', 'data is not large enough.'));
                 state = { format, codedWidth: w, codedHeight: h, data: data.subarray(0, sizeOf(format, w, h)), timestamp: timestampOf(init, 'VideoFrame'), duration: durationOf(init.duration) };
               } else if ((typeof HTMLCanvasElement === 'function' && image instanceof HTMLCanvasElement)
-                  || (typeof HTMLImageElement === 'function' && image instanceof HTMLImageElement)) {
+                  || (typeof HTMLImageElement === 'function' && image instanceof HTMLImageElement)
+                  || (typeof HTMLVideoElement === 'function' && image instanceof HTMLVideoElement)) {
+                const video = typeof HTMLVideoElement === 'function' && image instanceof HTMLVideoElement;
                 const pixels = native.fromImage(image);
-                if (pixels === null) throw domError('InvalidStateError', fail('VideoFrame', 'constructor', 'The image argument is not usable.'));
-                if (init.timestamp === undefined) throw new TypeError(fail('VideoFrame', 'constructor', 'required member timestamp is undefined.'));
-                state = { format: 'BGRA', codedWidth: pixels.width, codedHeight: pixels.height, data: pixels.data, timestamp: timestampOf(init, 'VideoFrame'), duration: durationOf(init.duration) };
+                if (pixels === null) throw domError('InvalidStateError', fail('VideoFrame', 'constructor', video ? 'The video has no frame yet.' : 'The image argument is not usable.'));
+                // A video's frame takes the element's current position as its timestamp unless init names one.
+                if (init.timestamp === undefined && !video) throw new TypeError(fail('VideoFrame', 'constructor', 'required member timestamp is undefined.'));
+                const timestamp = init.timestamp === undefined ? Math.trunc(image.currentTime * 1e6) : timestampOf(init, 'VideoFrame');
+                state = { format: video ? 'BGRX' : 'BGRA', codedWidth: pixels.width, codedHeight: pixels.height, data: pixels.data, timestamp, duration: durationOf(init.duration) };
               } else {
-                throw new TypeError(fail('VideoFrame', 'constructor', "The provided value is not of type '(HTMLCanvasElement or HTMLImageElement or VideoFrame or BufferSource)'."));
+                throw new TypeError(fail('VideoFrame', 'constructor', "The provided value is not of type '(HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or VideoFrame or BufferSource)'."));
               }
               const displayWidth = init.displayWidth !== undefined ? init.displayWidth >>> 0 : state.codedWidth;
               const displayHeight = init.displayHeight !== undefined ? init.displayHeight >>> 0 : state.codedHeight;
@@ -141,7 +146,7 @@ internal sealed class WebCodecsBindings
             get timestamp() { return P(this).timestamp; }
             get duration() { return P(this).duration; }
             get colorSpace() { return { primaries: 'bt709', transfer: 'bt709', matrix: P(this).format === 'I420' ? 'bt709' : 'rgb', fullRange: P(this).format !== 'I420' }; }
-            allocationSize(options = {}) { const s = live(this, 'allocationSize'); return sizeOf(s.format, s.codedWidth, s.codedHeight); }
+            allocationSize() { const s = live(this, 'allocationSize'); return sizeOf(s.format, s.codedWidth, s.codedHeight); }
             copyTo(destination, options = {}) {
               let s;
               try { s = live(this, 'copyTo'); } catch (e) { return Promise.reject(e); }
@@ -152,14 +157,17 @@ internal sealed class WebCodecsBindings
               const layout = planesOf(s.format, s.codedWidth, s.codedHeight).map(([stride, bytes]) => { const plane = { offset, stride }; offset += bytes; return plane; });
               return Promise.resolve(layout);
             }
-            clone() { const s = live(this, 'clone'); return new VideoFrame(this, {}); }
+            clone() { live(this, 'clone'); return new VideoFrame(this, {}); }
             close() { const s = P(this); s.closed = true; s.data = null; }
           }
           tag(VideoFrame, 'VideoFrame');
-          // The canvas bindings' drawImage: the frame's pixels as RGBA, or null once closed.
-          Object.defineProperty(VideoFrame, Symbol.for('managedwebengine.videoFrameRgba'), {
-            value: (frame) => { const s = P(frame); return s.closed ? null : { data: native.toRgba(s.format, s.data, s.codedWidth, s.codedHeight), width: s.codedWidth, height: s.codedHeight }; },
-          });
+          // The canvas bindings' drawImage (returned by this script, never on the page's globals): a frame's pixels as RGBA,
+          // null once closed, undefined for anything else.
+          const videoFrameRgba = (frame) => {
+            const s = priv.get(frame);
+            if (s === undefined || s.codedWidth === undefined) return undefined; // only a VideoFrame's state has codedWidth
+            return s.closed ? null : { data: native.toRgba(s.format, s.data, s.codedWidth, s.codedHeight), width: s.codedWidth, height: s.codedHeight };
+          };
           const makeFrame = (format, width, height, data, timestamp, duration) => {
             const frame = Object.create(VideoFrame.prototype);
             priv.set(frame, { format, codedWidth: width, codedHeight: height, displayWidth: width, displayHeight: height, data, timestamp, duration, closed: false });
@@ -247,8 +255,8 @@ internal sealed class WebCodecsBindings
             if (config === null || typeof config !== 'object') return 'config is not an object.';
             const k = KINDS[iface];
             if (typeof config.codec !== 'string' && !(config.codec instanceof String)) return 'required member codec is undefined.';
-            const codec = String(config.codec).trim();
-            if (codec === '') return 'Invalid codec; codec is required.';
+            // Only an empty or blank codec is invalid; the string itself goes on as written (isConfigSupported judges it).
+            if (String(config.codec).trim() === '') return 'Invalid codec; codec is required.';
             const out = { codec: String(config.codec) };
             if (k.video && k.decoder) {
               for (const m of ['codedWidth', 'codedHeight', 'displayAspectWidth', 'displayAspectHeight']) if (config[m] !== undefined) {
@@ -287,7 +295,7 @@ internal sealed class WebCodecsBindings
                 if (typeof init.output !== 'function') throw new TypeError(fail(iface, 'constructor', "required member output is undefined or not a function."));
                 if (typeof init.error !== 'function') throw new TypeError(fail(iface, 'constructor', "required member error is undefined or not a function."));
                 priv.set(this, { output: init.output, error: init.error, state: 'unconfigured', queue: 0, handle: null, keyRequired: true,
-                  flushes: new Map(), nextFlush: 1, config: null, sentConfig: false, ondequeue: null, dequeueScheduled: false });
+                  flushes: new Map(), nextFlush: 1, config: null, sentConfig: false, sentDescription: '', ondequeue: null, dequeueScheduled: false });
               }
               get state() { return P(this).state; }
               get [k.queue]() { return P(this).queue; }
@@ -416,13 +424,17 @@ internal sealed class WebCodecsBindings
               else if (out.chunk !== undefined) {
                 const chunk = makeChunk(KINDS[codecName(codec)].video ? EncodedVideoChunk : EncodedAudioChunk, out.key, out.timestamp, out.duration, out.chunk);
                 const metadata = {};
-                if (!s.sentConfig || out.description !== undefined) {
+                // The decoder configuration with the first chunk and when the description changed (an H.264 encoder in avc
+                // format hands its avcC with every chunk).
+                const description = out.description === undefined ? '' : Array.prototype.join.call(out.description, ',');
+                if (!s.sentConfig || description !== s.sentDescription) {
                   const decoderConfig = { codec: s.config.codec };
                   if (s.config.width !== undefined) { decoderConfig.codedWidth = s.config.width; decoderConfig.codedHeight = s.config.height; }
                   if (s.config.sampleRate !== undefined) { decoderConfig.sampleRate = s.config.sampleRate; decoderConfig.numberOfChannels = s.config.numberOfChannels; }
                   if (out.description !== undefined) decoderConfig.description = out.description;
-                  if (!s.sentConfig || out.description !== undefined) metadata.decoderConfig = decoderConfig;
+                  metadata.decoderConfig = decoderConfig;
                   s.sentConfig = true;
+                  s.sentDescription = description;
                 }
                 s.output.call(undefined, chunk, metadata);
               }
@@ -439,6 +451,7 @@ internal sealed class WebCodecsBindings
           define('EncodedAudioChunk', EncodedAudioChunk);
           define('VideoFrame', VideoFrame);
           define('AudioData', AudioData);
+          return videoFrameRgba;
         })
         """;
 
@@ -449,7 +462,7 @@ internal sealed class WebCodecsBindings
     private readonly IScriptHost _host;
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<ObjectInstance, IScriptCodec> _codecs = new();
 
-    public WebCodecsBindings(Engine engine, IScriptHost host)
+    public WebCodecsBindings(Engine engine, IScriptHost host, CanvasBindings canvas)
     {
         _engine = engine;
         _host = host;
@@ -543,7 +556,7 @@ internal sealed class WebCodecsBindings
             return _engine.Intrinsics.Uint8ClampedArray.Construct(bgra);
         });
         var install = engine.Evaluate(Prepared);
-        engine.Call(install, native);
+        canvas.VideoFrameRgba = engine.Call(install, native);
     }
 
     private void Set(JsObject native, string name, Func<JsValue[], JsValue> body) =>

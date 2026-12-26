@@ -543,7 +543,8 @@ public interface IScriptHost
 
     /// <summary>
     /// The pixels of an image source for <c>drawImage</c>, <c>createPattern</c> and <c>createImageBitmap</c>: a decoded
-    /// &lt;img&gt;, or a &lt;canvas&gt; (its current bitmap). Null while the image is loading or broken, or for other elements.
+    /// &lt;img&gt;, a &lt;canvas&gt; (its current bitmap), or a &lt;video&gt; (its current frame, #1512). Null while the image is
+    /// loading or broken, the video has no frame, or for other elements.
     /// </summary>
     Bitmap? GetCanvasImageSource(Element element) => null;
 

@@ -1096,6 +1096,25 @@ public abstract class ScriptEngineContract : ScriptToolValueContract
         Assert.Equal([expected, "4 36"], host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
     }
 
+    // WebCodecs (#1512) is [SecureContext], as in Chrome: an http page reaches no codec of the media process.
+    [Theory]
+    [InlineData(true, "function function function function function function function function")]
+    [InlineData(false, "undefined undefined undefined undefined undefined undefined undefined undefined")]
+    public void WebCodecs_exist_only_in_a_secure_context(bool secure, string expected)
+    {
+        var document = new Document(ManagedWebEngine.Primitives.Url.TryParse(Url, null, out var url) ? url! : throw new InvalidOperationException());
+        var host = new RecordingHost { Document = document };
+        using var realm = CreateEngine().CreateRealm(new ScriptRealmOptions(Url, host) { Document = document, SecureContext = secure });
+
+        var result = realm.Evaluate(new ScriptSource("""
+            console.log(typeof VideoDecoder, typeof VideoEncoder, typeof AudioDecoder, typeof AudioEncoder,
+              typeof EncodedVideoChunk, typeof EncodedAudioChunk, typeof VideoFrame, typeof AudioData);
+            """, Url));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal([expected], host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
+    }
+
     // Script dialogs (#1271): IScriptHost.ShowDialog, ScriptDialogKind, ScriptDialogAnswer and beforeunload.
 
     [Fact]

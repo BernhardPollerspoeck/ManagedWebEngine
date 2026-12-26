@@ -80,11 +80,13 @@ internal sealed partial class ScriptRunner
             }, TaskScheduler.Default);
         }
 
+        // The backend first: once its Reset returned no output of before comes, and those that came meanwhile carry the old
+        // generation and are dropped.
         public void Reset()
         {
-            Interlocked.Increment(ref _generation);
             Decoder?.Reset();
             Encoder?.Reset();
+            Interlocked.Increment(ref _generation);
             _outputs.Clear();
         }
 

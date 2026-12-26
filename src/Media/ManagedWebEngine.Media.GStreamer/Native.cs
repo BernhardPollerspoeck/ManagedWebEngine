@@ -33,11 +33,11 @@ internal static unsafe partial class Native
     public const int MapInfoSize = 104, MapInfoDataOffset = 16, MapInfoSizeOffset = 24;
 
     // WebCodecs (#1512): GstMiniObject's flags, GstBuffer's duration, GST_BUFFER_FLAG_DELTA_UNIT, GST_CLOCK_TIME_NONE and the
-    // message types EOS and ERROR; stable through GStreamer 1.x as the offsets above.
+    // message type ERROR; stable through GStreamer 1.x as the offsets above.
     public const int MiniObjectFlagsOffset = 16, BufferDurationOffset = 88;
     public const uint BufferFlagDeltaUnit = 1 << 13;
     public const long ClockTimeNone = -1;
-    public const int MessageEos = 1, MessageError = 2;
+    public const int MessageError = 2;
     private const string GstVideo = "libgstvideo-1.0.so.0";
 
     /// <summary>True if the GStreamer core, app, GObject and GLib libraries of the system can be loaded.</summary>

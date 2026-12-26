@@ -269,7 +269,11 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   `.https.` pages or scripts (no secure context here); the static server sends no `.headers` files (so the
   `crossOriginIsolated` tests are not cross-origin isolated), has no second origin for the `crossAgentCluster` and
   `crossOrigin` pages, and serves the audio and video files and `.avif` as `application/octet-stream`. Their pages run in
-  the nightly run of every page (`--wpt-testharness-all`), not in the default one.
+  the nightly run of every page (`--wpt-testharness-all`), not in the default one. Measured in the ticket run of #1512
+  (only `webcodecs/`, 2 cores, the runner's 60 s budget, no GStreamer in the container, so `isConfigSupported` says no
+  to every codec and the tests that decode or encode fail early): 178 of 904 subtests passed (19.7 %) on 159 pages; the
+  budget left 32 more pages unrun. `baseline-testharness-all.txt` went up by them (41196 + 178 of 92732 + 904 + 32, a page
+  the budget left unrun counting as one, as a timed-out variant of #1421).
 - The runner's reftest run takes the reftests of `css/` (so also `css/css-shadow/`), of the JavaScript directories, of
   `html/canvas/`, of the dialog, popover and inert directories, of `shadow-dom/`, `intersection-observer/`,
   `resize-observer/` and `svg/`; its testharness run takes every testharness.js page that is no reftest and the generated window

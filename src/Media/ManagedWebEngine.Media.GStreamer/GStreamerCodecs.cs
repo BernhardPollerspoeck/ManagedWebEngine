@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
-using System.Text;
 
 namespace ManagedWebEngine.Media.GStreamer;
 
@@ -89,8 +88,8 @@ internal sealed class GStreamerCodecs : IMediaCodecs
         var (caps, parser, decoder) = family switch
         {
             "vp8" => ("video/x-vp8", null, First("vp8dec", "avdec_vp8")),
-            "vp9" => ("video/x-vp9", Optional("vp9parse"), First("vp9dec", "avdec_vp9")),
-            "av1" => ("video/x-av1,stream-format=obu-stream,alignment=tu", Optional("av1parse"), First("dav1ddec", "av1dec", "avdec_av1")),
+            "vp9" => ("video/x-vp9", First("vp9parse"), First("vp9dec", "avdec_vp9")),
+            "av1" => ("video/x-av1,stream-format=obu-stream,alignment=tu", First("av1parse"), First("dav1ddec", "av1dec", "avdec_av1")),
             _ => (description.IsEmpty
                     ? "video/x-h264,stream-format=byte-stream,alignment=au"
                     : "video/x-h264,stream-format=avc,alignment=au,codec_data=(buffer)" + Convert.ToHexStringLower(description),
@@ -180,7 +179,7 @@ internal sealed class GStreamerCodecs : IMediaCodecs
         {
             "h264" when First("h264parse") is null => null,
             "h264" => $"h264parse ! video/x-h264,stream-format={(config.AnnexB ? "byte-stream" : "avc")},alignment=au ! ",
-            "av1" => Optional("av1parse") is { } parse ? $"{parse} ! video/x-av1,stream-format=obu-stream,alignment=tu ! " : "",
+            "av1" => First("av1parse") is { } parse ? $"{parse} ! video/x-av1,stream-format=obu-stream,alignment=tu ! " : "",
             _ => "",
         };
         if (after is null)
@@ -209,7 +208,6 @@ internal sealed class GStreamerCodecs : IMediaCodecs
               + $"audioconvert ! audioresample ! {encoder} ! appsink name=sink sync=false";
     }
 
-    private static string? Optional(string factory) => First(factory);
 
     /// <summary>The first of <paramref name="factories"/> that GStreamer's registry has, or null.</summary>
     private static string? First(params string[] factories)
@@ -232,7 +230,8 @@ internal sealed class GStreamerCodecs : IMediaCodecs
 /// One decoder or encoder of <see cref="GStreamerCodecs"/>. Every input goes into the current pipeline's appsrc; a puller
 /// thread per pipeline takes the appsink's samples and the bus's errors. <see cref="FlushAsync"/> ends the current pipeline's
 /// stream (end of stream) and completes when its last sample came out; the next input starts a new pipeline, so the codec
-/// starts from a key frame again. <see cref="Reset"/> discards every pipeline: their samples are dropped, pending flushes are
+/// starts from a key frame again. A new pipeline delivers nothing before the one flushed before it has drained, so the
+/// outputs keep the order of the inputs, and a flush without input since the last one completes with that one. <see cref="Reset"/> discards every pipeline: their samples are dropped, pending flushes are
 /// cancelled. Timestamps go through GStreamer shifted by <see cref="Offset"/>, so negative WebCodecs timestamps survive.
 /// </summary>
 internal sealed unsafe class GStreamerCodec : IMediaDecoder, IMediaEncoder
@@ -247,6 +246,8 @@ internal sealed unsafe class GStreamerCodec : IMediaDecoder, IMediaEncoder
     private readonly Lock _lock = new();
     private readonly List<Pipeline> _live = [];
     private Pipeline? _current;
+    // The pipeline flushed last: the next one waits for it, and a flush without input since completes with it.
+    private Pipeline? _flushed;
     private bool _disposed;
 
     public GStreamerCodec(MediaCodecConfig config, string description, IMediaDecoderOutput? decoded, IMediaEncoderOutput? encoded)
@@ -289,17 +290,17 @@ internal sealed unsafe class GStreamerCodec : IMediaDecoder, IMediaEncoder
         lock (_lock)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            pipeline = _current;
-            _current = null;
+            pipeline = _current ?? _flushed;
+            if (_current is not null)
+            {
+                // Under the lock: the puller frees the pipeline only after it left the codec's lists, under the same lock.
+                Native.gst_app_src_end_of_stream(_current.Source);
+                _flushed = _current;
+                _current = null;
+            }
         }
 
-        if (pipeline is null)
-        {
-            return Task.CompletedTask;
-        }
-
-        Native.gst_app_src_end_of_stream(pipeline.Source);
-        return pipeline.Drained.Task.WaitAsync(cancellationToken);
+        return pipeline is null ? Task.CompletedTask : pipeline.Drained.Task.WaitAsync(cancellationToken);
     }
 
     public void Reset()
@@ -307,6 +308,7 @@ internal sealed unsafe class GStreamerCodec : IMediaDecoder, IMediaEncoder
         lock (_lock)
         {
             _current = null;
+            _flushed = null;
             foreach (var pipeline in _live)
             {
                 pipeline.Discard();
@@ -328,13 +330,13 @@ internal sealed unsafe class GStreamerCodec : IMediaDecoder, IMediaEncoder
 
     private void Push(ReadOnlySpan<byte> data, long timestamp, long? duration, bool delta, bool forceKey)
     {
-        Pipeline pipeline;
+        // Under the lock, so the puller cannot free the pipeline meanwhile (it leaves the codec's lists first, under the lock).
         lock (_lock)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (_current is null)
             {
-                var started = Pipeline.Start(this, _description);
+                var started = Pipeline.Start(this, _description, _flushed);
                 if (started is null)
                 {
                     Fail("The codec's GStreamer pipeline could not be started.");
@@ -345,9 +347,13 @@ internal sealed unsafe class GStreamerCodec : IMediaDecoder, IMediaEncoder
                 _live.Add(started);
             }
 
-            pipeline = _current;
+            PushTo(_current, data, timestamp, duration, delta, forceKey);
         }
+    }
 
+    // appsrc does not block (block=false), so pushing under the codec's lock holds nobody up.
+    private static void PushTo(Pipeline pipeline, ReadOnlySpan<byte> data, long timestamp, long? duration, bool delta, bool forceKey)
+    {
         var pts = (timestamp + Offset) * 1000;
         if (forceKey)
         {
@@ -411,11 +417,23 @@ internal sealed unsafe class GStreamerCodec : IMediaDecoder, IMediaEncoder
         var timestamp = pts == Native.ClockTimeNone ? 0 : pts / 1000 - Offset;
         long? duration = gstDuration == Native.ClockTimeNone ? null : gstDuration / 1000;
         var bytes = Map(buffer);
-        if (bytes is null || pipeline.Discarded)
+        if (bytes is null)
         {
             return;
         }
 
+        // Under the pipeline's delivery lock, which Discard takes too: once Reset returned, no output of the old pipeline comes.
+        lock (pipeline.Delivering)
+        {
+            if (!pipeline.Discarded)
+            {
+                Deliver(structure, buffer, bytes, timestamp, duration);
+            }
+        }
+    }
+
+    private void Deliver(nint structure, nint buffer, byte[] bytes, long timestamp, long? duration)
+    {
         switch (_config.Kind)
         {
             case MediaCodecKind.VideoDecoder:
@@ -478,11 +496,14 @@ internal sealed unsafe class GStreamerCodec : IMediaDecoder, IMediaEncoder
         private readonly GStreamerCodec _codec;
         private readonly nint _element;
         private readonly nint _bus;
+        private readonly TaskCompletionSource _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private Pipeline? _predecessor;
         private volatile bool _discarded;
 
-        private Pipeline(GStreamerCodec codec, nint element, nint source, nint sink)
+        private Pipeline(GStreamerCodec codec, nint element, nint source, nint sink, Pipeline? predecessor)
         {
             _codec = codec;
+            _predecessor = predecessor;
             _element = element;
             Source = source;
             Sink = sink;
@@ -497,7 +518,9 @@ internal sealed unsafe class GStreamerCodec : IMediaDecoder, IMediaEncoder
 
         public bool Discarded => _discarded;
 
-        public static Pipeline? Start(GStreamerCodec codec, string description)
+        public Lock Delivering { get; } = new();
+
+        public static Pipeline? Start(GStreamerCodec codec, string description, Pipeline? predecessor)
         {
             var element = Native.gst_parse_launch(description, out var error);
             if (error != 0)
@@ -519,14 +542,18 @@ internal sealed unsafe class GStreamerCodec : IMediaDecoder, IMediaEncoder
                 return null;
             }
 
-            var pipeline = new Pipeline(codec, element, source, sink);
+            var pipeline = new Pipeline(codec, element, source, sink, predecessor);
             new Thread(pipeline.Pull) { IsBackground = true, Name = "GStreamer codec " + codec._config.Codec }.Start();
             return pipeline;
         }
 
         public void Discard()
         {
-            _discarded = true;
+            lock (Delivering)
+            {
+                _discarded = true;
+            }
+
             Drained.TrySetCanceled();
         }
 
@@ -535,6 +562,12 @@ internal sealed unsafe class GStreamerCodec : IMediaDecoder, IMediaEncoder
             string? failure = null;
             try
             {
+                // The pipeline flushed before this one delivers its last outputs first (its puller ends after them).
+                while (_predecessor is { } predecessor && !_discarded && !predecessor._ended.Task.Wait(20))
+                {
+                }
+
+                _predecessor = null;
                 while (!_discarded)
                 {
                     // A short timeout, so the bus's errors and a discard are seen while no sample comes.
@@ -568,22 +601,28 @@ internal sealed unsafe class GStreamerCodec : IMediaDecoder, IMediaEncoder
             }
             finally
             {
+                // Out of the codec's lists first, under its lock: no Push or FlushAsync reaches the pipeline after it is freed.
+                lock (_codec._lock)
+                {
+                    _codec._live.Remove(this);
+                    if (_codec._current == this)
+                    {
+                        _codec._current = null;
+                    }
+                }
+
                 Native.gst_element_set_state(_element, Native.StateNull);
                 Native.gst_object_unref(Source);
                 Native.gst_object_unref(Sink);
                 Native.gst_object_unref(_bus);
                 Native.gst_object_unref(_element);
-                lock (_codec._lock)
-                {
-                    _codec._live.Remove(this);
-                }
-
                 if (failure is not null && !_discarded)
                 {
                     _codec.Fail(failure);
                 }
 
                 Drained.TrySetCanceled();
+                _ended.TrySetResult();
             }
         }
 

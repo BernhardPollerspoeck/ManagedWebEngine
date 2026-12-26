@@ -84,7 +84,10 @@ public interface IMediaDecoder : IDisposable
     /// <summary>Completes once every queued chunk has come out (WebCodecs' <c>flush()</c>); the next chunk must be a key chunk.</summary>
     Task FlushAsync(CancellationToken cancellationToken);
 
-    /// <summary>Drops the queued chunks and every output not delivered yet (<c>reset()</c>, also <c>configure()</c> again).</summary>
+    /// <summary>
+    /// Drops the queued chunks and every output not delivered yet (<c>reset()</c>, also <c>configure()</c> again): once it
+    /// returned, no output of an earlier chunk comes.
+    /// </summary>
     void Reset();
 }
 
@@ -100,7 +103,7 @@ public interface IMediaEncoder : IDisposable
     /// <summary>Completes once every queued input has come out as chunks.</summary>
     Task FlushAsync(CancellationToken cancellationToken);
 
-    /// <summary>Drops the queued input and every chunk not delivered yet.</summary>
+    /// <summary>Drops the queued input and every chunk not delivered yet; once it returned, no chunk of earlier input comes.</summary>
     void Reset();
 }
 

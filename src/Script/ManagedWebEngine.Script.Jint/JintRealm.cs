@@ -130,18 +130,19 @@ internal sealed partial class JintRealm : IScriptRealm
             _bindings.WindowObject = _messaging.WindowObject;
             _bindings.Realm = this;
             RegisterDocument(document);
-            _ = new CanvasBindings(_engine, _host);
+            var canvas = new CanvasBindings(_engine, _host);
             _ = new TraversalBindings(_engine);
             _gpu = new GpuBindings(_engine, _host);
             _ = new WebGlBindings(_engine, _host);
             _ = new StorageBindings(_engine, _host);
             _ = new IndexedDbBindings(_engine, _host, this);
             _ = new MediaBindings(_engine, _host);
-            _ = new WebCodecsBindings(_engine, _host);
             _ = new AnimationBindings(_engine, _host, _bindings);
             // WebAuthn (#1386): [SecureContext], so an http page has no navigator.credentials and no PublicKeyCredential.
             if (options.SecureContext)
             {
+                // WebCodecs (#1512): [SecureContext] too, as in Chrome; an http page reaches no codec of the media process.
+                _ = new WebCodecsBindings(_engine, _host, canvas);
                 _ = new CredentialBindings(_engine, _host);
                 // The async Clipboard API (#1423): [SecureContext] as well.
                 _ = new ClipboardBindings(_engine, _host);

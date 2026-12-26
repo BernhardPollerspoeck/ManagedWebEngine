@@ -14,6 +14,7 @@ public sealed partial class MediaTests
 {
     private const string WebCodecsPage = """
         <canvas id="c" width="80" height="60" style="width:400px;height:300px"></canvas>
+        <video id="v" src="/clip.test" style="display:none"></video>
         <script>
           window.run = (async () => {
             const r = {};
@@ -96,6 +97,14 @@ public sealed partial class MediaTests
             r.fromCanvas = [fromCanvas.format, fromCanvas.codedWidth, fromCanvas.codedHeight, fromCanvas.timestamp, Array.from(copy.slice(0, 4))];
             frames[0].close();
             try { ctx.drawImage(frames[0], 0, 0); } catch (e) { r.closedDraw = e.name; }
+
+            // A video's current frame makes a VideoFrame, with the video's position as its timestamp.
+            const video = document.getElementById('v');
+            if (video.readyState < 2) await new Promise(resolve => video.addEventListener('loadeddata', resolve, { once: true }));
+            const fromVideo = new VideoFrame(video);
+            const videoCopy = new Uint8Array(fromVideo.allocationSize());
+            await fromVideo.copyTo(videoCopy);
+            r.fromVideo = [fromVideo.format, fromVideo.codedWidth, fromVideo.codedHeight, fromVideo.timestamp, Array.from(videoCopy.slice(0, 4))];
             return JSON.stringify(r);
           })().then(v => window.result = v, e => window.result = 'failed: ' + e);
         </script>
@@ -114,7 +123,7 @@ public sealed partial class MediaTests
             "frames":[["BGRX",2,2,-1000,33333],["BGRX",2,2,32333,null]],"keyAfterFlush":"DataError","dequeued":true,
             "resetFlush":"AbortError","closedConfigure":"InvalidStateError","unsupported":["NotSupportedError","closed"],
             "audio":[20000,3,48000,[1,0,0.2]],"drawn":[[200,30,40,255],[20,180,60,255]],
-            "fromCanvas":["BGRA",80,60,7,[40,30,200,255]],"closedDraw":"InvalidStateError"}
+            "fromCanvas":["BGRA",80,60,7,[40,30,200,255]],"closedDraw":"InvalidStateError","fromVideo":["BGRX",64,36,0,[0,128,200,255]]}
             """;
         Assert.Equal(Expected.Replace("\n", "", StringComparison.Ordinal),
             JsonSerializer.Deserialize<string>(result));

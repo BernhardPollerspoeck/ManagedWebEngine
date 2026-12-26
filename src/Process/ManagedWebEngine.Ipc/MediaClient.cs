@@ -16,16 +16,16 @@ namespace ManagedWebEngine.Ipc;
 /// </summary>
 public sealed class MediaClient : IMediaBackend, IDisposable
 {
-    private readonly Func<Stream> connect;
-    private readonly string segmentDirectory;
+    private readonly Func<Stream> _connect;
+    private readonly string _segmentDirectory;
     private readonly Lock _lock = new();
     private Channel? _channel;
     private bool _disposed;
 
     public MediaClient(Func<Stream> connect, string segmentDirectory)
     {
-        this.connect = connect;
-        this.segmentDirectory = segmentDirectory;
+        _connect = connect;
+        _segmentDirectory = segmentDirectory;
         Codecs = new RemoteCodecs(this);
     }
 
@@ -96,7 +96,7 @@ public sealed class MediaClient : IMediaBackend, IDisposable
             _channel = null;
             try
             {
-                _channel = new Channel(connect(), segmentDirectory);
+                _channel = new Channel(_connect(), _segmentDirectory);
             }
             catch (Exception exception) when (exception is IOException or SocketException or OperationCanceledException or UnauthorizedAccessException)
             {
@@ -574,6 +574,9 @@ public sealed class MediaClient : IMediaBackend, IDisposable
                 var segment = owner.CreateSegment(id, capacity);
                 if (segment is null)
                 {
+                    // No segment, so no frame can come: the codec fails instead of waiting (making it broke the connection,
+                    // which also ends the media process's wait).
+                    Fail("The decoder's frames cannot come back from the media process.");
                     return;
                 }
 
@@ -583,11 +586,13 @@ public sealed class MediaClient : IMediaBackend, IDisposable
         }
 
         /// <summary>The media process ended: the codec fails (an EncodingError for the page).</summary>
-        internal void Lost()
+        internal void Lost() => Fail("The media process ended.");
+
+        private void Fail(string message)
         {
             if (Interlocked.Exchange(ref _lost, 1) == 0)
             {
-                Error("The media process ended.");
+                Error(message);
             }
         }
 
