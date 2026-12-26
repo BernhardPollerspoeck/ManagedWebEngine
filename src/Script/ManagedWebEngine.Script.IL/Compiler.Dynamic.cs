@@ -172,7 +172,7 @@ internal sealed partial class Compiler
         var callee = E.Variable(typeof(ValueTuple<object, object>), "callee");
         return E.Block(typeof(object), [callee],
             E.Assign(callee, E.Call(Rt(nameof(Runtime.LookupCallee)), CurrentEnv(), E.Constant(name))),
-            E.Call(Op(nameof(Operations.Call)), E.Field(callee, "Item1"), E.Field(callee, "Item2"), Arguments(call.Arguments), E.Constant(name)));
+            E.Call(Op(nameof(Operations.Call)), E.Field(callee, "Item1"), E.Field(callee, "Item2"), CallArguments(call, call.Arguments), E.Constant(name)));
     }
 
     /// <summary><c>eval(...)</c>: a direct eval when the name is the realm's eval function, else an ordinary call.</summary>
@@ -184,7 +184,7 @@ internal sealed partial class Compiler
             : E.New(typeof(ValueTuple<object, object>).GetConstructor([typeof(object), typeof(object)])!, ReadName("eval"), UndefinedConstant);
         return E.Block(typeof(object), [callee],
             E.Assign(callee, lookup),
-            E.Call(Rt(nameof(Runtime.CallEval)), E.Field(callee, "Item1"), E.Field(callee, "Item2"), Arguments(call.Arguments), CurrentEnv(),
+            E.Call(Rt(nameof(Runtime.CallEval)), E.Field(callee, "Item1"), E.Field(callee, "Item2"), CallArguments(call, call.Arguments), CurrentEnv(),
                 E.Constant(_fn.Strict), E.Constant(_inParameters)));
     }
 }

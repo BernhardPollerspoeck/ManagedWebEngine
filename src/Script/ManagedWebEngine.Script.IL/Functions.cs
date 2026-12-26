@@ -139,7 +139,7 @@ internal sealed class ScriptFunctionObject : JsFunction
     public FunctionTemplate Template { get; }
 
     /// <summary>The script or module the function was made in, for the frames of Error.prototype.stack; null when made by the host.</summary>
-    public ScriptOrigin? Origin { get; }
+    public ScriptOrigin? Origin { get; init; }
 
     public Env? Closure { get; }
 

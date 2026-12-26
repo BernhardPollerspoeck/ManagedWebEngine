@@ -22,57 +22,30 @@ internal sealed partial class Realm
             throw new JsThrow(MakeError("EvalError", refusal));
         }
 
-        return DebugState is { } debugger ? CompileAndRunDebuggableEval(text, strict, env, inParameters, debugger)
-            : CompileAndRunEval(text, strict, env, inParameters);
-    }
-
-    /// <summary>
-    /// The page's eval with a debugger: its code is a script of its own (no URL, as Chrome's VM scripts) with sequence points,
-    /// compiled outside the engine's eval cache.
-    /// </summary>
-    private object CompileAndRunDebuggableEval(string text, bool strict, Env? env, bool inParameters, ILDebugger debugger)
-    {
-        var parsed = JavaScriptParser.ParseScript(text, new ParserOptions { Strict = strict });
-        if (parsed.Error is { } error)
-        {
-            throw new JsThrow(MakeError("SyntaxError", error.Message));
-        }
-
-        var program = parsed.Program!;
-        if (inParameters && !program.Strict && program.Scope.VarNames.Contains("arguments"))
-        {
-            throw new JsThrow(MakeError("SyntaxError", "Identifier 'arguments' has already been declared"));
-        }
-
-        EvalCode code;
-        try
-        {
-            code = Compiler.CompileEval(program, text, debugger.Parsed(string.Empty, text, 0, program));
-        }
-        catch (NotSupportedSyntaxException notSupported)
-        {
-            throw new JsThrow(MakeError("SyntaxError", notSupported.Message));
-        }
-        catch (InvalidOperationException compileError)
-        {
-            throw new JsThrow(MakeError("SyntaxError", "This control flow is not supported yet (" + compileError.Message + ")"));
-        }
-
-        return code(env);
+        return CompileAndRunEval(text, strict, env, inParameters, DebugState);
     }
 
     /// <summary>
     /// A tool's evaluation (CDP Runtime.evaluate and callFunctionOn, #1473): global eval code without the host's check, as in
-    /// Jint and Chrome, where the page's Content Security Policy does not apply to the tools.
+    /// Jint and Chrome, where the page's Content Security Policy does not apply to the tools. It is no script of the debugger.
     /// </summary>
-    private object ToolEval(string text) => CompileAndRunEval(text, false, null, false);
+    private object ToolEval(string text) => CompileAndRunEval(text, false, null, false, null);
 
-    private object CompileAndRunEval(string text, bool strict, Env? env, bool inParameters)
+    /// <summary>
+    /// Compiles and runs eval code in a frame of its own (Error.prototype.stack names it &lt;anonymous&gt;, as V8 does). With a
+    /// <paramref name="debugger"/> the code is a script of its own (no URL, as Chrome's VM scripts) with sequence points, made
+    /// once per text and strictness in the realm (<see cref="DebugEval"/>); otherwise it comes from the engine's eval cache.
+    /// </summary>
+    private object CompileAndRunEval(string text, bool strict, Env? env, bool inParameters, ILDebugger? debugger)
     {
         EvalCode code;
         try
         {
-            code = _engine.CompileEval(text, strict, out var declaresArguments, out var syntaxError)
+            bool declaresArguments;
+            string? syntaxError;
+            code = (debugger is null
+                    ? _engine.CompileEval(text, strict, out declaresArguments, out syntaxError)
+                    : DebugEval(text, strict, debugger, out declaresArguments, out syntaxError))
                 ?? throw new JsThrow(MakeError("SyntaxError", syntaxError!));
             // A sloppy eval in a parameter's default value must not declare a var named arguments (PerformEval).
             if (inParameters && declaresArguments)
@@ -89,6 +62,45 @@ internal sealed partial class Realm
             throw new JsThrow(MakeError("SyntaxError", "This control flow is not supported yet (" + compileError.Message + ")"));
         }
 
-        return code(env);
+        EnterCall(null, AnonymousOrigin);
+        try
+        {
+            return code(env);
+        }
+        finally
+        {
+            ExitCall();
+        }
+    }
+
+    /// <summary>The origin of eval code and of the Function constructor's code in the frames of Error.prototype.stack.</summary>
+    private static readonly ScriptOrigin AnonymousOrigin = new("<anonymous>", 0);
+
+    // The page's eval code with a debugger, by strictness and text: so a page that evaluates the same text again and again adds
+    // one script to the Sources tab, not one per call.
+    private readonly Dictionary<(bool Strict, string Text), (EvalCode Code, bool DeclaresArguments)> _debugEval = [];
+
+    private EvalCode? DebugEval(string text, bool strict, ILDebugger debugger, out bool declaresArguments, out string? syntaxError)
+    {
+        syntaxError = null;
+        if (_debugEval.TryGetValue((strict, text), out var known))
+        {
+            declaresArguments = known.DeclaresArguments;
+            return known.Code;
+        }
+
+        declaresArguments = false;
+        var parsed = JavaScriptParser.ParseScript(text, new ParserOptions { Strict = strict });
+        if (parsed.Error is { } error)
+        {
+            syntaxError = error.Message;
+            return null;
+        }
+
+        var program = parsed.Program!;
+        var code = Compiler.CompileEval(program, text, debugger.Parsed(string.Empty, text, 0, program));
+        declaresArguments = !program.Strict && program.Scope.VarNames.Contains("arguments");
+        _debugEval[(strict, text)] = (code, declaresArguments);
+        return code;
     }
 }

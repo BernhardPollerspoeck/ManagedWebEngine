@@ -24,7 +24,7 @@ internal sealed partial class Realm
     /// </summary>
     public ScriptEvaluation EvaluateInFrame(string expression, Env? env, ScriptValueOptions options)
     {
-        var error = Execute(_options.DocumentUrl, () => CompileAndRunEval(expression, false, env, false), out var value, out var thrown);
+        var error = Execute(_options.DocumentUrl, () => CompileAndRunEval(expression, false, env, false, null), out var value, out var thrown);
         return error is not null
             ? new ScriptEvaluation(null, error, thrown is null ? null : Describe(thrown, false, options.ObjectGroup))
             : new ScriptEvaluation(Describe(value!, options.ReturnByValue, options.ObjectGroup));

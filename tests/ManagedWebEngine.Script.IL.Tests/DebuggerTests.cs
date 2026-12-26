@@ -1,8 +1,9 @@
 namespace ManagedWebEngine.Script.IL.Tests;
 
 /// <summary>
-/// What the own engine's debugger adds beyond the debugger contract (ScriptDebuggerContract in the contract tests): the real
-/// frames of Error.prototype.stack in a realm with a debugger (#1497).
+/// The own engine's debugger beyond the debugger contract (ScriptDebuggerContract in the contract tests) and the real frames of
+/// Error.prototype.stack and of uncaught errors, with and without a debugger (#1497): breakpoints per inline script, modules,
+/// eval and Function code with sequence points, and code with sequence points running as without.
 /// </summary>
 public sealed class DebuggerTests
 {
@@ -41,6 +42,28 @@ public sealed class DebuggerTests
                 "TypeError: t\n    at https://site.test/app.js:29:13",
             ],
             host.Lines.Take(2));
+    }
+
+    [Fact]
+    public void ErrorStackNamesTheModuleOfAFunctionAndAnonymousForEvalAndFunctionCode()
+    {
+        var (realm, host, _) = Realm(debugger: false);
+
+        var module = realm.EvaluateModule(new ScriptSource("export function f() { return new Error('x'); }\nglobalThis.later = f;\n", "https://site.test/m.js"));
+        var script = realm.Evaluate(new ScriptSource(
+            "console.log(later().stack);\nconsole.log(eval('\\n new Error(\"e\")').stack);\nconsole.log(new Function('return new Error(\"g\")')().stack);",
+            "https://site.test/app.js"));
+
+        Assert.True(module.Succeeded, module.Error?.Message);
+        Assert.True(script.Succeeded, script.Error?.Message);
+        // The Function constructor's text is "(function anonymous(\n) {\n<body>\n})": its body is on line 3, as in V8.
+        Assert.Equal(
+            [
+                "Error: x\n    at f (https://site.test/m.js:1:30)\n    at https://site.test/app.js:1:13",
+                "Error: e\n    at <anonymous>:2:2\n    at https://site.test/app.js:2:13",
+                "Error: g\n    at anonymous (<anonymous>:3:8)\n    at https://site.test/app.js:3:13",
+            ],
+            host.Lines);
     }
 
     [Fact]

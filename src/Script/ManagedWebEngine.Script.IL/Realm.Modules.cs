@@ -406,13 +406,22 @@ internal sealed partial class Realm
 
         if (module.Code is { } code)
         {
-            if (code.Sync is { } sync)
+            // The module's functions are made here: in a frame of the module, so they know their origin (Realm.Frames.cs).
+            EnterCall(null, new ScriptOrigin(module.Url, module.LineOffset));
+            try
             {
-                sync(null, Undefined.Value, [module.Env, true], Undefined.Value);
+                if (code.Sync is { } sync)
+                {
+                    sync(null, Undefined.Value, [module.Env, true], Undefined.Value);
+                }
+                else
+                {
+                    code.Async!(null, Undefined.Value, [module.Env, true], Undefined.Value, new Coroutine());
+                }
             }
-            else
+            finally
             {
-                code.Async!(null, Undefined.Value, [module.Env, true], Undefined.Value, new Coroutine());
+                ExitCall();
             }
         }
     }

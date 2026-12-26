@@ -1144,7 +1144,7 @@ internal sealed partial class Compiler
             if (member.Object is Super)
             {
                 var (thisValue, superKey, _) = Access(member);
-                return E.Call(Cr(nameof(ClassRuntime.SuperCallMember)), CalleeRef(), thisValue, superKey, Arguments(call.Arguments), E.Constant(Describe(member.Property)));
+                return E.Call(Cr(nameof(ClassRuntime.SuperCallMember)), CalleeRef(), thisValue, superKey, CallArguments(call, call.Arguments), E.Constant(Describe(member.Property)));
             }
 
             if (member.Property is PrivateIdentifier)
@@ -1152,7 +1152,7 @@ internal sealed partial class Compiler
                 var (obj, key, _) = Access(member);
                 var target = E.Variable(typeof(object), "target");
                 return E.Block(typeof(object), [target], E.Assign(target, obj),
-                    E.Call(Op(nameof(Operations.Call)), E.Call(Cr(nameof(ClassRuntime.PrivateGet)), target, key), target, Arguments(call.Arguments),
+                    E.Call(Op(nameof(Operations.Call)), E.Call(Cr(nameof(ClassRuntime.PrivateGet)), target, key), target, CallArguments(call, call.Arguments),
                         E.Constant(Describe(member))));
             }
 
@@ -1182,7 +1182,7 @@ internal sealed partial class Compiler
     {
         var values = E.Variable(typeof(object[]), "callArguments");
         var site = _debug is null
-            ? E.Call(Rt(nameof(Runtime.At)), E.Constant(new CallSite(call.Start.Line, call.Start.Column + 1)))
+            ? E.Call(Rt(nameof(Runtime.At)), E.Constant(CallSite.Of(call.Start.Line, call.Start.Column + 1)))
             : E.Call(Rt(nameof(Runtime.DebugAt)), E.Constant(NewDebugPoint(call)));
         return E.Block(typeof(object[]), [values], E.Assign(values, Arguments(argumentNodes)), site, values);
     }

@@ -85,12 +85,12 @@ internal sealed class DebugScript(ScriptInfo info, Parser.Program program)
 /// A sequence point: the start of a statement (or of a call) in the resource's lines (1-based) and columns (1-based), and whether
 /// a <c>try</c> with a catch clause of its function encloses it (for pausing on uncaught exceptions).
 /// </summary>
-internal sealed class DebugPoint(DebugScript script, int line, int column, bool inTry, CallSite site)
+internal sealed class DebugPoint(DebugScript script, int line, int column, bool inTry, long site)
 {
     public DebugScript Script { get; } = script;
 
     /// <summary>The same place as a call site of Error.prototype.stack (Realm.Frames.cs).</summary>
-    public CallSite Site { get; } = site;
+    public long Site { get; } = site;
 
     public int Line { get; } = line;
 
@@ -179,7 +179,7 @@ internal sealed class ILDebugger(Realm realm, IScriptDebugHost host) : IScriptDe
     public static DebugPoint NewPoint(DebugScript script, Parser.SourcePosition position, bool inTry)
     {
         var (line, column) = script.Position(position);
-        return new DebugPoint(script, line, column, inTry, new CallSite(position.Line, position.Column + 1));
+        return new DebugPoint(script, line, column, inTry, CallSite.Of(position.Line, position.Column + 1));
     }
 
     // ----- At run time -----

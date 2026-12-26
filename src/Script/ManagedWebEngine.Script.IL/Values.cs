@@ -886,19 +886,17 @@ internal sealed class JsError : JsObject
 
     private static readonly object Pending = new();
 
-    private readonly string _frames;
-
     public JsError(JsObject? prototype) : base(prototype)
     {
         Internal = "Error";
         var stack = Operations.CurrentRealm?.CaptureStack();
-        _frames = stack?.Frames ?? Realm.AnonymousFrame;
+        Frames = stack?.Frames ?? Realm.AnonymousFrame;
         Location = stack is { } s ? (s.Url, s.Line, s.Column) : null;
         DefineOwn("stack", new PropertySlot(Pending, PropertyFlags.Writable | PropertyFlags.Configurable));
     }
 
     /// <summary>The frames of its stack as V8 writes them, each line "\n    at ...".</summary>
-    public string Frames => _frames;
+    public string Frames { get; }
 
     /// <summary>Where the innermost frame was when the error was made; null when no script code ran.</summary>
     public (string Url, int Line, int Column)? Location { get; }
@@ -921,11 +919,11 @@ internal sealed class JsError : JsObject
         {
             var name = Operations.Get(this, "name") is var n && n is Undefined ? "Error" : Operations.ToString(n);
             var message = Operations.Get(this, "message") is var m && m is Undefined ? string.Empty : Operations.ToString(m);
-            return (name.Length == 0 ? message : message.Length == 0 ? name : name + ": " + message) + _frames;
+            return (name.Length == 0 ? message : message.Length == 0 ? name : name + ": " + message) + Frames;
         }
         catch (JsThrow)
         {
-            return "Error" + _frames;
+            return "Error" + Frames;
         }
     }
 }
