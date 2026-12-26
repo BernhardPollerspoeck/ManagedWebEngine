@@ -915,7 +915,9 @@ public sealed class WindowScreenshotTests
                 var shown = preview.PageImage(2)!;
                 Assert.True(shown.WidthMm > shown.HeightMm, $"{shown.WidthMm} x {shown.HeightMm} mm");
                 // Every shown page in view once, then its image is pixel for pixel the page of the raster print (the print path of the
-                // system dialog) with the same options at the same resolution.
+                // system dialog) with the same options at the same resolution. With the PDF's page count, sizes and pages below, this
+                // stands for "the PDF has the preview's page images": the repository has no PDF rasterizer, and the owner accepted this
+                // proof instead of adding one (#1485, 2026-12-26).
                 foreach (var index in new[] { 1, 2 })
                 {
                     preview.GoToPage(index);
