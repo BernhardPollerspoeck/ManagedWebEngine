@@ -223,7 +223,7 @@ if [ "$run_html5lib" -eq 1 ]; then
   phase_end
 fi
 
-# The time budget of both WPT steps together (#1433): without --wpt-all they share 240 s in a full run and 60 s on a ticket
+# The time budget of the WPT steps together (#1433; the own engine's testharness run too, #1564): without --wpt-all they share 240 s in a full run and 60 s on a ticket
 # branch (whose build and tests take most of its 10 minutes); once it is used up, a step starts no further page, and its
 # report section names the pages it did not reach (they run nightly and with --wpt-all). WPT pages that stall in the
 # runner (#1421) would otherwise make a review package's full run, or a ticket run, take too long. --wpt-all runs every
@@ -280,16 +280,23 @@ if [ "$run_wpt" -eq 1 ]; then
     2>&1 | tee "$results/wpt-testharness.log"
   testharness_status=${PIPESTATUS[0]}
   phase_end
+  # The own engine's run below gets what both steps left of the budget (#1564).
+  if [ "$wpt_all" -eq 0 ]; then
+    left=$((wpt_budget_seconds - ($(date +%s) - wpt_started)))
+    wpt_budget_args=(--budget "$((left > 0 ? left : 0))")
+  fi
 fi
 
 # The dom/events testharness.js pages once more on the own engine Script.IL (#1473), against its own baseline: whenever the
 # step above takes them against their baseline, and with --wpt-all. Its pages fail fast while the own engine has no DOM core
-# yet (about half a minute); numbers into report.md, never the exit code without --gate.
+# yet (about half a minute); numbers into report.md, never the exit code without --gate. Without --wpt-all it shares the
+# WPT steps' time budget (#1564): outside it, it made a review package's full run exceed its 20 minutes; the pages it does
+# not reach run nightly.
 testharness_il_status=skipped
 if [ "$run_wpt" -eq 1 ] && { [ "$wpt_all" -eq 1 ] || [ "${testharness_args[0]}" = tests/ManagedWebEngine.Conformance.Wpt/baseline-testharness.txt ]; }; then
   phase_begin "WPT testharness.js pages (own engine)"
   dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release --no-build -- \
-    "${gate_args[@]}" --engine il --testharness tests/data/wpt "$results/wpt-testharness-il" \
+    "${wpt_budget_args[@]}" "${gate_args[@]}" --engine il --testharness tests/data/wpt "$results/wpt-testharness-il" \
     tests/ManagedWebEngine.Conformance.Wpt/baseline-testharness-il.txt dom/events/ \
     2>&1 | tee "$results/wpt-testharness-il.log"
   testharness_il_status=${PIPESTATUS[0]}
