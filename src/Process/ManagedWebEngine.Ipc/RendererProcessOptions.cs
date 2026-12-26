@@ -84,6 +84,13 @@ public sealed record RendererProcessOptions
     public bool MediaInProcess { get; init; }
 
     /// <summary>
+    /// The media process's capture backend lists a test camera (a test picture) and a test microphone (a test tone) instead of
+    /// the system's cameras and microphones (#1505), as Chrome's fake devices: for tests in a container and WPT without
+    /// hardware. Passed to the media process as <c>--fake-capture-devices</c>. Off by default.
+    /// </summary>
+    public bool FakeCaptureDevices { get; init; }
+
+    /// <summary>
     /// How the engine names itself (#1274): the renderer gets it as its engine's identity (<c>--user-agent</c>), and the network
     /// process the connection starts as its transports' fallback.
     /// </summary>

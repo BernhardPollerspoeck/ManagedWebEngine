@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using ManagedWebEngine.Media;
 using ManagedWebEngine.Sandbox.Linux;
 
@@ -11,13 +12,99 @@ namespace ManagedWebEngine.Ipc;
 /// from the engine's byte sources, read here when the media process asks; the frames come back through shared memory. When
 /// the media process ended (a crash, or someone killed it), every player of the broken connection reports an error, as
 /// Chrome's media elements do when their media process is gone (MEDIA_ERR_DECODE); the next player connects again, which
-/// starts the media process again.
+/// starts the media process again. It is also the renderer's capture backend (#1505): the media process's cameras and
+/// microphones, a camera's frames through shared memory as a player's, a microphone's PCM inline; a stream of a broken
+/// connection ends with an error.
 /// </summary>
-public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) : IMediaBackend, IDisposable
+public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) : IMediaBackend, ICaptureBackend, IDisposable
 {
     private readonly Lock _lock = new();
     private Channel? _channel;
     private bool _disposed;
+    private EventHandler? _devicesChanged;
+
+    public IReadOnlyList<CaptureDevice> Devices => ListDevices().Devices;
+
+    public string? UnavailableReason => ListDevices().UnavailableReason;
+
+    /// <summary>Connects to the media process on the first handler, so its reports of plugged devices come.</summary>
+    public event EventHandler? DevicesChanged
+    {
+        add
+        {
+            lock (_lock)
+            {
+                _devicesChanged += value;
+            }
+
+            Connect();
+        }
+        remove
+        {
+            lock (_lock)
+            {
+                _devicesChanged -= value;
+            }
+        }
+    }
+
+    public ICaptureStream OpenVideo(string deviceId, VideoCaptureSettings settings, IVideoFrameSink frames) =>
+        OpenCapture(MediaMessageKind.OpenVideo, deviceId, frames, null, w =>
+        {
+            w.Write(settings.Width);
+            w.Write(settings.Height);
+            w.Write(settings.FrameRate);
+        });
+
+    public ICaptureStream OpenAudio(string deviceId, AudioCaptureSettings settings, IAudioSampleSink samples) =>
+        OpenCapture(MediaMessageKind.OpenAudio, deviceId, null, samples, w =>
+        {
+            w.Write(settings.SampleRate);
+            w.Write(settings.Channels);
+        });
+
+    private (string? UnavailableReason, CaptureDevice[] Devices) ListDevices()
+    {
+        using var reply = Connect()?.Call(MediaMessageKind.ListDevices, _ => { });
+        return reply is null ? ("The media process cannot be reached.", []) : reply.ReadDevices();
+    }
+
+    // A stream in the media process under a new id: its frames come to a player of that id, its PCM to the samples' sink.
+    private RemoteCaptureStream OpenCapture(MediaMessageKind kind, string deviceId, IVideoFrameSink? frames, IAudioSampleSink? samples,
+        Action<BinaryWriter> settings)
+    {
+        var channel = Connect() ?? throw new IOException("The media process cannot be reached.");
+        var stream = new RemoteCaptureStream(deviceId, frames, samples);
+        var transport = new RemotePlayer(channel, channel.NewId(), stream, source: null);
+        stream.Attach(transport);
+        channel.Register(transport, samples is null ? null : stream);
+        using var reply = channel.Call(kind, w =>
+        {
+            w.Write(transport.Id);
+            w.Write(deviceId);
+            settings(w);
+        });
+        if (reply is null || !reply.ReadBoolean())
+        {
+            var unknown = reply?.ReadBoolean() ?? false;
+            var message = reply?.ReadNullableString() ?? "The media process ended.";
+            channel.Unregister(transport.Id);
+            throw unknown ? new ArgumentException(message, nameof(deviceId)) : new IOException(message);
+        }
+
+        return stream;
+    }
+
+    private void OnDevicesChanged()
+    {
+        EventHandler? handlers;
+        lock (_lock)
+        {
+            handlers = _devicesChanged;
+        }
+
+        handlers?.Invoke(this, EventArgs.Empty);
+    }
 
     public MediaSupport CanPlayType(string mimeType) => Ask(MediaMessageKind.CanPlayType, mimeType);
 
@@ -83,7 +170,7 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
             _channel = null;
             try
             {
-                _channel = new Channel(connect(), segmentDirectory);
+                _channel = new Channel(connect(), segmentDirectory, OnDevicesChanged);
             }
             catch (Exception exception) when (exception is IOException or SocketException or OperationCanceledException or UnauthorizedAccessException)
             {
@@ -102,15 +189,18 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
         private readonly Lock _write = new();
         private readonly ConcurrentDictionary<int, RemotePlayer> _players = new();
         private readonly ConcurrentDictionary<int, TaskCompletionSource<BinaryReader?>> _replies = new();
+        private readonly ConcurrentDictionary<int, IAudioSampleSink> _samples = new();
+        private readonly Action? _devicesChanged;
         private readonly Task _reading;
         private int _nextId;
         private int _segments;
         private int _broken;
 
-        public Channel(Stream stream, string segmentDirectory)
+        public Channel(Stream stream, string segmentDirectory, Action? devicesChanged = null)
         {
             _stream = stream;
             _segmentDirectory = segmentDirectory;
+            _devicesChanged = devicesChanged;
             _reading = Task.Run(ReadAsync);
         }
 
@@ -131,6 +221,22 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
         }
 
         public void Remove(int id) => _players.TryRemove(id, out _);
+
+        /// <summary>A capture stream's player (its frames and end) and the sink of its PCM, before the stream is opened.</summary>
+        public void Register(RemotePlayer transport, IAudioSampleSink? samples)
+        {
+            _players[transport.Id] = transport;
+            if (samples is not null)
+            {
+                _samples[transport.Id] = samples;
+            }
+        }
+
+        public void Unregister(int id)
+        {
+            _players.TryRemove(id, out _);
+            _samples.TryRemove(id, out _);
+        }
 
         /// <summary>Sends a request and waits for its answer; null when the connection broke.</summary>
         public BinaryReader? Call(MediaMessageKind kind, Action<BinaryWriter> payload) =>
@@ -258,6 +364,28 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
                 case MediaMessageKind.Surface:
                     _players.GetValueOrDefault(id)?.OnSurface(reader);
                     break;
+                // Off the read loop: a handler that reads the devices again waits for an answer only this loop reads.
+                case MediaMessageKind.DevicesChanged:
+                    if (_devicesChanged is { } changed)
+                    {
+                        ThreadPool.QueueUserWorkItem(_ => changed());
+                    }
+
+                    break;
+                case MediaMessageKind.Samples:
+                    var (rate, channels, time, length) = (reader.ReadInt32(), reader.ReadInt32(), reader.ReadDouble(), reader.ReadInt32());
+                    if (_samples.TryGetValue(id, out var sink))
+                    {
+                        var values = new float[length];
+                        reader.BaseStream.ReadExactly(MemoryMarshal.AsBytes(values.AsSpan()));
+                        sink.Write(new AudioSamples(rate, channels, values, time));
+                    }
+
+                    break;
+                case MediaMessageKind.CaptureEnded:
+                    _samples.TryRemove(id, out _);
+                    _players.GetValueOrDefault(id)?.OnCaptureEnded(reader.ReadString());
+                    break;
             }
 
             reader.Dispose();
@@ -368,6 +496,7 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
             }
 
             _players.Clear();
+            _samples.Clear();
         }
     }
 
@@ -589,6 +718,17 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
             }
         }
 
+        /// <summary>The capture stream behind this player ended by itself in the media process (#1505).</summary>
+        internal void OnCaptureEnded(string message)
+        {
+            if (Interlocked.Exchange(ref _lost, 1) != 0)
+            {
+                return;
+            }
+
+            EventRaised?.Invoke(this, new MediaPlayerEvent(MediaPlayerEventKind.Error) { ErrorKind = MediaErrorKind.Decode, Message = message });
+        }
+
         /// <summary>The media process ended: the player fails, as a media element whose media process crashed.</summary>
         internal void Lost()
         {
@@ -605,6 +745,140 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
                 Message = "The media process ended.",
             });
         }
+    }
+
+    /// <summary>
+    /// A camera or microphone opened in the media process (#1505), on a player of the same id for its frames and its end: the
+    /// end it reports, or the media process's, raises <see cref="Ended"/> once, on the thread pool (a handler may open another
+    /// device, which waits for an answer of the read loop that reported the end); <see cref="Stop"/> stops it there. The
+    /// frames and the PCM reach the caller's sinks through this stream, under its lock, so nothing comes after Stop returns.
+    /// </summary>
+    private sealed class RemoteCaptureStream(string deviceId, IVideoFrameSink? frames, IAudioSampleSink? samples) : ICaptureStream, IVideoFrameSink, IAudioSampleSink
+    {
+        private readonly Lock _lock = new();
+        private RemotePlayer? _transport;
+        private EventHandler<CaptureEndedEventArgs>? _ended;
+        private CaptureEndedEventArgs? _endedWith;
+        private bool _stopped;
+
+        public string DeviceId => deviceId;
+
+        /// <summary>The player of the stream's id, which brings its frames and its end.</summary>
+        public void Attach(RemotePlayer transport)
+        {
+            _transport = transport;
+            transport.EventRaised += (_, e) =>
+            {
+                if (e.Kind != MediaPlayerEventKind.Error)
+                {
+                    return;
+                }
+
+                EventHandler<CaptureEndedEventArgs>? handlers;
+                var ended = new CaptureEndedEventArgs(e.Message ?? "The capture stream ended.");
+                lock (_lock)
+                {
+                    if (_stopped || _endedWith is not null)
+                    {
+                        return;
+                    }
+
+                    _endedWith = ended;
+                    handlers = _ended;
+                    _ended = null;
+                }
+
+                if (handlers is not null)
+                {
+                    ThreadPool.QueueUserWorkItem(_ => handlers(this, ended));
+                }
+            };
+        }
+
+        /// <summary>A handler added after the stream ended hears it at once.</summary>
+        public event EventHandler<CaptureEndedEventArgs>? Ended
+        {
+            add
+            {
+                CaptureEndedEventArgs? already;
+                lock (_lock)
+                {
+                    already = _endedWith;
+                    if (already is null)
+                    {
+                        _ended += value;
+                    }
+                }
+
+                if (already is not null)
+                {
+                    value?.Invoke(this, already);
+                }
+            }
+            remove
+            {
+                lock (_lock)
+                {
+                    _ended -= value;
+                }
+            }
+        }
+
+        public void Present(VideoFrame frame)
+        {
+            lock (_lock)
+            {
+                if (!_stopped && _endedWith is null)
+                {
+                    frames?.Present(frame);
+                }
+            }
+        }
+
+        public void PresentSurface(MediaSurfaceHandle surface)
+        {
+            lock (_lock)
+            {
+                if (!_stopped && _endedWith is null)
+                {
+                    frames?.PresentSurface(surface);
+                }
+            }
+        }
+
+        public void Write(AudioSamples block)
+        {
+            lock (_lock)
+            {
+                if (!_stopped && _endedWith is null)
+                {
+                    samples?.Write(block);
+                }
+            }
+        }
+
+        /// <summary>Waits for a frame or block being delivered right now; then nothing more is delivered.</summary>
+        public void Stop()
+        {
+            lock (_lock)
+            {
+                if (_stopped)
+                {
+                    return;
+                }
+
+                _stopped = true;
+                _ended = null;
+            }
+
+            if (_transport is { } transport)
+            {
+                transport.Channel?.Unregister(transport.Id);
+                transport.Dispose();
+            }
+        }
+
+        public void Dispose() => Stop();
     }
 
     /// <summary>A track buffer in the media process, by its id; its buffered ranges are those of its last append or remove.</summary>

@@ -12,7 +12,7 @@ internal sealed class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            // ManagedWebEngine.Host.Demo [--in-process | --no-sandbox] [--script-engine il|jint] [url-or-file] (DemoEngine.ParseArguments)
+            // ManagedWebEngine.Host.Demo [--in-process | --no-sandbox] [--script-engine il|jint] [--fake-capture-devices] [url-or-file] (DemoEngine.ParseArguments)
             var args = desktop.Args ?? [];
             var connection = DemoEngine.StartForWindow(args, out var startError);
 

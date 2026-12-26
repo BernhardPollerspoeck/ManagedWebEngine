@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using ManagedWebEngine.Media;
 using ManagedWebEngine.Sandbox.Linux;
@@ -10,15 +11,21 @@ namespace ManagedWebEngine.Ipc;
 /// The media process's side (#1486): serves the renderers' connections on an endpoint, each with its own players and track
 /// buffers (by the ids the renderer gave them), on <paramref name="backend"/> (null: no media backend on this system, every
 /// type is answered "" and every player fails). The players read their bytes from the renderer, their frames go to the
-/// renderer through shared memory, and their sound goes from this process straight to the audio device.
+/// renderer through shared memory, and their sound goes from this process straight to the audio device. With
+/// <paramref name="capture"/> it also serves the cameras and microphones (#1505): the devices and their changes, a camera's
+/// frames as a player's, a microphone's PCM inline.
 /// </summary>
 public static class MediaServer
 {
+    /// <summary>Why a connection gets no devices when the media process serves none to the renderers.</summary>
+    public const string NoCapture = "The media process serves no cameras or microphones to renderers: a real device needs the host's permission "
+        + "(not there yet), the test devices need the fake capture devices option (Linux).";
+
     /// <summary>Listens on <paramref name="endpoint"/> and serves every connection until <paramref name="cancellationToken"/> is cancelled.</summary>
     public static Task ServeAsync(IMediaBackend? backend, string endpoint, Action listening, CancellationToken cancellationToken,
-        string? allowedIdentity = null)
+        string? allowedIdentity = null, ICaptureBackend? capture = null)
     {
-        return IpcTransport.AcceptManyAsync(endpoint, listening, stream => _ = Task.Run(() => ServeConnectionAsync(backend, stream, cancellationToken)),
+        return IpcTransport.AcceptManyAsync(endpoint, listening, stream => _ = Task.Run(() => ServeConnectionAsync(backend, stream, cancellationToken, capture)),
             cancellationToken, allowedIdentity).ContinueWith(_ => { }, TaskScheduler.Default);
     }
 
@@ -28,9 +35,10 @@ public static class MediaServer
     /// the backend runs in order on a worker of its own, so a call that reads the resource (GStreamer's Load reads its first
     /// bytes in the call) never waits for the read loop it blocks.
     /// </summary>
-    public static async Task ServeConnectionAsync(IMediaBackend? backend, Stream stream, CancellationToken cancellationToken)
+    public static async Task ServeConnectionAsync(IMediaBackend? backend, Stream stream, CancellationToken cancellationToken,
+        ICaptureBackend? capture = null)
     {
-        var connection = new Connection(backend, stream);
+        var connection = new Connection(backend, stream, capture);
         var calls = Channel.CreateUnbounded<(MediaMessageKind Kind, int Id, BinaryReader Payload)>(
             new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
         var worker = Task.Run(async () =>
@@ -139,8 +147,12 @@ public static class MediaServer
         return MappedSegment.Open(file.FullName, writable: true);
     }
 
-    private sealed class Connection(IMediaBackend? backend, Stream stream) : IDisposable
+    private sealed class Connection : IDisposable
     {
+        private readonly IMediaBackend? _backend;
+        private readonly Stream _stream;
+        private readonly ICaptureBackend? _capture;
+        private readonly ConcurrentDictionary<int, ICaptureStream> _captures = new();
         private readonly Lock _write = new();
         private readonly ConcurrentDictionary<int, ServedPlayer> _players = new();
         private readonly ConcurrentDictionary<int, (IMediaTrackBuffer Track, ServedPlayer Owner)> _tracks = new();
@@ -148,6 +160,19 @@ public static class MediaServer
         private readonly ConcurrentDictionary<int, CancellationTokenSource> _operations = new();
         private int _nextRead;
         private volatile bool _closed;
+
+        public Connection(IMediaBackend? backend, Stream stream, ICaptureBackend? capture)
+        {
+            _backend = backend;
+            _stream = stream;
+            _capture = capture;
+            if (capture is not null)
+            {
+                capture.DevicesChanged += OnDevicesChanged;
+            }
+        }
+
+        private void OnDevicesChanged(object? sender, EventArgs e) => Send(MediaMessageKind.DevicesChanged, 0);
 
         /// <summary>
         /// The messages a backend's call may wait for, handled on the read loop: true when <paramref name="kind"/> is one. A
@@ -168,7 +193,7 @@ public static class MediaServer
 
                     return true;
                 case MediaMessageKind.Segment:
-                    var segment = OpenSegment(stream, reader.ReadString());
+                    var segment = OpenSegment(_stream, reader.ReadString());
                     if (_players.TryGetValue(id, out var framed))
                     {
                         framed.NewSegment(segment);
@@ -223,12 +248,12 @@ public static class MediaServer
             {
                 case MediaMessageKind.CanPlayType:
                     var type = reader.ReadString();
-                    var support = backend?.CanPlayType(type) ?? MediaSupport.No;
+                    var support = _backend?.CanPlayType(type) ?? MediaSupport.No;
                     Send(MediaMessageKind.Reply, id, w => w.Write((byte)support));
                     break;
                 case MediaMessageKind.CanPlaySegments:
                     var segmentType = reader.ReadString();
-                    var segmentSupport = backend?.CanPlaySegments(segmentType) ?? MediaSupport.No;
+                    var segmentSupport = _backend?.CanPlaySegments(segmentType) ?? MediaSupport.No;
                     Send(MediaMessageKind.Reply, id, w => w.Write((byte)segmentSupport));
                     break;
                 case MediaMessageKind.CreatePlayer:
@@ -236,12 +261,12 @@ public static class MediaServer
                     var length = reader.ReadInt64();
                     var served = new ServedPlayer(this, id);
                     var source = new RemoteByteSource(this, id, mimeType, length);
-                    served.Attach(backend?.CreatePlayer(source, served));
+                    served.Attach(_backend?.CreatePlayer(source, served));
                     _players[id] = served;
                     break;
                 case MediaMessageKind.CreateSegmentPlayer:
                     var segments = new ServedPlayer(this, id);
-                    segments.Attach(backend?.CreateSegmentPlayer(segments));
+                    segments.Attach(_backend?.CreateSegmentPlayer(segments));
                     _players[id] = segments;
                     break;
                 case MediaMessageKind.Load:
@@ -273,6 +298,12 @@ public static class MediaServer
                     _players.GetValueOrDefault(id)?.Player?.Muted = muted;
                     break;
                 case MediaMessageKind.DisposePlayer:
+                    // A capture stream stops first, so no frame comes after; then its frames' segment goes with the player.
+                    if (_captures.TryRemove(id, out var stopped))
+                    {
+                        stopped.Stop();
+                    }
+
                     if (_players.TryRemove(id, out var disposed))
                     {
                         disposed.Dispose();
@@ -318,9 +349,70 @@ public static class MediaServer
                 case MediaMessageKind.SetTimestampOffset:
                     _tracks[id].Track.TimestampOffset = reader.ReadDouble();
                     break;
+                case MediaMessageKind.ListDevices:
+                    Send(MediaMessageKind.Reply, id, w => w.WriteDevices(
+                        _capture is null ? NoCapture : _capture.UnavailableReason,
+                        _capture?.Devices ?? []));
+                    break;
+                case MediaMessageKind.OpenVideo:
+                    var (videoStream, camera) = (reader.ReadInt32(), reader.ReadString());
+                    var video = new VideoCaptureSettings(reader.ReadInt32(), reader.ReadInt32(), reader.ReadDouble());
+                    var frames = new ServedPlayer(this, videoStream);
+                    _players[videoStream] = frames;
+                    OpenCapture(id, videoStream, capture => capture.OpenVideo(camera, video, frames));
+                    break;
+                case MediaMessageKind.OpenAudio:
+                    var (audioStream, microphone) = (reader.ReadInt32(), reader.ReadString());
+                    var audio = new AudioCaptureSettings(reader.ReadInt32(), reader.ReadInt32());
+                    OpenCapture(id, audioStream, capture => capture.OpenAudio(microphone, audio, new ServedSamples(this, audioStream)));
+                    break;
                 default:
                     throw new InvalidDataException($"Unknown media message {kind}.");
             }
+        }
+
+        // A camera or microphone opened under the renderer's stream id, answered with whether it opened and else why.
+        private void OpenCapture(int request, int streamId, Func<ICaptureBackend, ICaptureStream> open)
+        {
+            string? error = null;
+            var unknownDevice = false;
+            try
+            {
+                var opened = open(_capture ?? throw new IOException(NoCapture));
+                _captures[streamId] = opened;
+                opened.Ended += (sender, e) =>
+                {
+                    if (_captures.TryRemove(streamId, out _))
+                    {
+                        var message = MediaWire.Message(MediaMessageKind.CaptureEnded, streamId, w => w.Write(e.Message));
+                        if (_players.TryGetValue(streamId, out var frames))
+                        {
+                            // After the frame that waits, as a player's events.
+                            frames.Send(message);
+                        }
+                        else
+                        {
+                            Send(message);
+                        }
+                    }
+                };
+            }
+            catch (Exception exception) when (exception is ArgumentException or IOException)
+            {
+                (error, unknownDevice) = (exception.Message, exception is ArgumentException);
+                if (_players.TryRemove(streamId, out var unused))
+                {
+                    unused.Dispose();
+                }
+            }
+
+            Send(MediaMessageKind.Reply, request, w =>
+            {
+                // Opened; else whether the device is unknown (ArgumentException) or failed to open, and the message.
+                w.Write(error is null);
+                w.Write(unknownDevice);
+                w.WriteNullableString(error);
+            });
         }
 
         private void AddTrack(int request, int player, int track, string mimeType)
@@ -432,8 +524,8 @@ public static class MediaServer
             {
                 lock (_write)
                 {
-                    stream.Write(message);
-                    stream.Flush();
+                    _stream.Write(message);
+                    _stream.Flush();
                 }
             }
             catch (Exception exception) when (exception is IOException or SocketException or ObjectDisposedException)
@@ -466,6 +558,17 @@ public static class MediaServer
         /// <summary>After <see cref="Close"/> and the worker's end: the players go.</summary>
         public void Dispose()
         {
+            if (_capture is not null)
+            {
+                _capture.DevicesChanged -= OnDevicesChanged;
+            }
+
+            foreach (var capture in _captures.Values)
+            {
+                capture.Stop();
+            }
+
+            _captures.Clear();
             foreach (var player in _players.Values)
             {
                 player.Dispose();
@@ -474,6 +577,20 @@ public static class MediaServer
             _players.Clear();
             _tracks.Clear();
         }
+    }
+
+    /// <summary>A microphone's PCM to the renderer, inline: a block of 10 to 100 ms is a few kilobytes.</summary>
+    private sealed class ServedSamples(Connection connection, int id) : IAudioSampleSink
+    {
+        public void Write(AudioSamples samples) =>
+            connection.Send(MediaMessageKind.Samples, id, w =>
+            {
+                w.Write(samples.SampleRate);
+                w.Write(samples.Channels);
+                w.Write(samples.Time);
+                w.Write(samples.Samples.Length);
+                w.Write(MemoryMarshal.AsBytes(samples.Samples.Span));
+            });
     }
 
     /// <summary>The engine's byte source of one player, read through the renderer.</summary>
@@ -572,7 +689,7 @@ public static class MediaServer
         }
 
         // An event or a state: sent at once, or after the frame that waits.
-        private void Send(byte[] message)
+        public void Send(byte[] message)
         {
             lock (_lock)
             {

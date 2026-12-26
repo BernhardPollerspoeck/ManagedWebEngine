@@ -51,6 +51,12 @@ internal static class DemoEngine
     /// </summary>
     public static bool OwnScriptEngine { get; set; }
 
+    /// <summary>
+    /// The media process lists the test camera and the test microphone instead of the system's devices: the demo's
+    /// <c>--fake-capture-devices</c> (#1505), out of process. Set before the first engine starts.
+    /// </summary>
+    public static bool FakeCaptureDevices { get; set; }
+
     // The transports' fallback Accept-Language (#1295): the engine sets one on every request itself, from the same languages.
     private static string FallbackAcceptLanguage => UserAgents.AcceptLanguage(UserAgents.Languages(UserAgent), false);
 
@@ -262,14 +268,16 @@ internal static class DemoEngine
     private static string RendererPath => Path.Combine(AppContext.BaseDirectory, "ManagedWebEngine.Renderer.dll");
 
     /// <summary>
-    /// The demo windows' arguments <c>[--in-process | --no-sandbox] [--script-engine il|jint] [url-or-file]</c>: --in-process
-    /// (#1488: the engine in the window's own process; renderer processes are the default, so --out-of-process, the old option,
-    /// does nothing), --no-sandbox, --script-engine il|jint (#1473: il runs the pages on the own JavaScript engine; Jint stays the
-    /// default) and the start address, the first other non-empty argument (null: the start page).
+    /// The demo windows' arguments <c>[--in-process | --no-sandbox] [--script-engine il|jint] [--fake-capture-devices]
+    /// [url-or-file]</c>: --in-process (#1488: the engine in the window's own process; renderer processes are the default, so
+    /// --out-of-process, the old option, does nothing), --no-sandbox, --script-engine il|jint (#1473: il runs the pages on the own
+    /// JavaScript engine; Jint stays the default), --fake-capture-devices (#1505: the media process's test camera and
+    /// microphone) and the start address, the first other non-empty argument (null: the start page).
     /// </summary>
-    internal static (bool InProcess, bool Sandbox, bool OwnScriptEngine, string? StartUrl) ParseArguments(IReadOnlyList<string> args)
+    internal static (bool InProcess, bool Sandbox, bool OwnScriptEngine, bool FakeCaptureDevices, string? StartUrl) ParseArguments(
+        IReadOnlyList<string> args)
     {
-        bool inProcess = false, sandbox = true, ownScriptEngine = false;
+        bool inProcess = false, sandbox = true, ownScriptEngine = false, fakeCaptureDevices = false;
         string? startUrl = null;
         for (var i = 0; i < args.Count; i++)
         {
@@ -283,6 +291,9 @@ internal static class DemoEngine
                 case "--no-sandbox":
                     sandbox = false;
                     break;
+                case "--fake-capture-devices":
+                    fakeCaptureDevices = true;
+                    break;
                 case "--script-engine":
                     // Its value is the next argument; anything but il (jint, an unknown value, none) keeps Jint.
                     ownScriptEngine = i + 1 < args.Count && args[++i] == "il";
@@ -293,7 +304,7 @@ internal static class DemoEngine
             }
         }
 
-        return (inProcess, sandbox, ownScriptEngine, startUrl);
+        return (inProcess, sandbox, ownScriptEngine, fakeCaptureDevices, startUrl);
     }
 
     /// <summary>The start URL of a demo window's arguments (<see cref="ParseArguments"/>), or <paramref name="startPageUrl"/>.</summary>
@@ -301,7 +312,7 @@ internal static class DemoEngine
 
     /// <summary>
     /// Starts the engine the way the demo windows do (#1488), from their arguments (<see cref="ParseArguments"/>, which also sets
-    /// <see cref="OwnScriptEngine"/>): out of process with a renderer per page and the sandbox (off with --no-sandbox), unless
+    /// <see cref="OwnScriptEngine"/> and <see cref="FakeCaptureDevices"/>): out of process with a renderer per page and the sandbox (off with --no-sandbox), unless
     /// --in-process asks for the engine in this process. When the renderer does not
     /// start (the program is missing, the sandbox cannot be set up), the engine runs in this process after all, the reason goes
     /// to the log and <paramref name="startError"/> is the text of the window's red bar. <paramref name="rendererPath"/> is the
@@ -310,8 +321,9 @@ internal static class DemoEngine
     public static IEngineConnection StartForWindow(IReadOnlyList<string> args, out string? startError, string? rendererPath = null)
     {
         startError = null;
-        var (inProcess, sandbox, ownScriptEngine, _) = ParseArguments(args);
+        var (inProcess, sandbox, ownScriptEngine, fakeCaptureDevices, _) = ParseArguments(args);
         OwnScriptEngine = ownScriptEngine;
+        FakeCaptureDevices = fakeCaptureDevices;
         if (inProcess)
         {
             return Start();
@@ -349,5 +361,6 @@ internal static class DemoEngine
         CookieFolder = CookieFolder,
         CacheFolder = CacheFolder,
         OwnScriptEngine = OwnScriptEngine,
+        FakeCaptureDevices = FakeCaptureDevices,
     };
 }

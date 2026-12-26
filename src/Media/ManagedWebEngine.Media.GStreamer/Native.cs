@@ -157,6 +157,111 @@ internal static unsafe partial class Native
     [LibraryImport(GstApp)]
     public static partial int gst_app_src_end_of_stream(nint appsrc);
 
+    // The capture backend (#1505): the device monitor, its devices, and a pipeline of a source element and a parsed bin.
+    // GstMessageType's DEVICE_ADDED and DEVICE_REMOVED (GST_MESSAGE_EXTENDED + 1 and + 2), EOS and ERROR.
+    public const int MessageEos = 1, MessageError = 2;
+    public const int MessageDeviceAdded = unchecked((int)0x80000001), MessageDeviceRemoved = unchecked((int)0x80000002);
+
+    [LibraryImport(Gst)]
+    public static partial nint gst_device_monitor_new();
+
+    [LibraryImport(Gst, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial uint gst_device_monitor_add_filter(nint monitor, string classes, nint caps);
+
+    [LibraryImport(Gst)]
+    public static partial int gst_device_monitor_start(nint monitor);
+
+    [LibraryImport(Gst)]
+    public static partial void gst_device_monitor_stop(nint monitor);
+
+    [LibraryImport(Gst)]
+    public static partial nint gst_device_monitor_get_bus(nint monitor);
+
+    [LibraryImport(Gst)]
+    public static partial nint gst_device_monitor_get_devices(nint monitor);
+
+    [LibraryImport(Gst)]
+    public static partial nint gst_device_get_display_name(nint device);
+
+    [LibraryImport(Gst)]
+    public static partial nint gst_device_get_device_class(nint device);
+
+    [LibraryImport(Gst)]
+    public static partial nint gst_device_get_caps(nint device);
+
+    [LibraryImport(Gst)]
+    public static partial nint gst_device_get_properties(nint device);
+
+    [LibraryImport(Gst, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial nint gst_device_create_element(nint device, string? name);
+
+    [LibraryImport(Gst)]
+    public static partial void gst_message_parse_device_added(nint message, out nint device);
+
+    [LibraryImport(Gst)]
+    public static partial void gst_message_parse_device_removed(nint message, out nint device);
+
+    [LibraryImport(Gst)]
+    public static partial nint gst_bus_timed_pop_filtered(nint bus, ulong timeout, int types);
+
+    [LibraryImport(Gst)]
+    public static partial nint gst_bus_pop_filtered(nint bus, int types);
+
+    [LibraryImport(Gst)]
+    public static partial uint gst_caps_get_size(nint caps);
+
+    [LibraryImport(Gst, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial int gst_structure_get_fraction(nint structure, string field, out int numerator, out int denominator);
+
+    [LibraryImport(Gst)]
+    public static partial void gst_structure_free(nint structure);
+
+    [LibraryImport(Gst)]
+    public static partial nint gst_structure_copy(nint structure);
+
+    [LibraryImport(Gst, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial int gst_structure_fixate_field_nearest_int(nint structure, string field, int target);
+
+    [LibraryImport(Gst, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial int gst_structure_fixate_field_nearest_fraction(nint structure, string field, int numerator, int denominator);
+
+    [LibraryImport(Gst, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial nint gst_pipeline_new(string? name);
+
+    [LibraryImport(Gst, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial nint gst_parse_bin_from_description(string description, int ghostUnlinkedPads, out nint error);
+
+    [LibraryImport(Gst)]
+    public static partial int gst_bin_add(nint bin, nint element);
+
+    [LibraryImport(Gst, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial nint gst_bin_get_by_name(nint bin, string name);
+
+    [LibraryImport(Gst)]
+    public static partial int gst_element_link(nint source, nint destination);
+
+    [LibraryImport(GstApp)]
+    public static partial nint gst_app_sink_try_pull_sample(nint appsink, ulong timeout);
+
+    [LibraryImport(GstApp)]
+    public static partial int gst_app_sink_is_eos(nint appsink);
+
+    [LibraryImport(GLib)]
+    public static partial void g_list_free(nint list);
+
+    /// <summary>A string GStreamer allocated, freed with g_free; null for a null pointer.</summary>
+    public static string? TakeString(nint text)
+    {
+        if (text == 0)
+        {
+            return null;
+        }
+
+        var value = Marshal.PtrToStringUTF8(text);
+        g_free(text);
+        return value;
+    }
+
     [LibraryImport(GObject, StringMarshalling = StringMarshalling.Utf8)]
     public static partial ulong g_signal_connect_data(nint instance, string signal, nint handler, nint data, nint destroy, int flags);
 

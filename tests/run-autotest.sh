@@ -163,6 +163,22 @@ fi
 if [ -n "$gstreamer_missing" ]; then
   left_out+=(--filter-not-class "ManagedWebEngine.Contracts.Tests.Media.GStreamerMediaBackendContractTests")
 fi
+# The capture backend's contract tests on the test device (#1505) need GStreamer with the test sources and the elements of
+# the capture pipelines (base plugins); asked the same way, and left out by name where one is missing.
+capture_missing=""
+if ! command -v gst-inspect-1.0 > /dev/null 2>&1; then
+  capture_missing="gst-inspect-1.0 is not installed, so GStreamer and its elements cannot be checked"
+else
+  for element in appsink capsfilter videotestsrc audiotestsrc videoconvert videoscale videorate audioconvert audioresample; do
+    if ! gst-inspect-1.0 --exists "$element" > /dev/null 2>&1; then
+      capture_missing="${capture_missing:+$capture_missing, }\`$element\`"
+    fi
+  done
+  if [ -n "$capture_missing" ]; then capture_missing="these GStreamer elements are missing: $capture_missing"; fi
+fi
+if [ -n "$capture_missing" ]; then
+  left_out+=(--filter-not-class "ManagedWebEngine.Contracts.Tests.Media.GStreamerCaptureBackendContractTests")
+fi
 # The AOT Blazor tests (#1313) publish the template app with RunAOTCompilation, which needs the wasm-tools workload
 # (with Emscripten; installing it needs network). Where it is not installed they are left out by name, and report.md says why.
 wasm_tools_missing=""
@@ -791,6 +807,9 @@ report="$results/report.md"
   fi
   if [ -n "$gstreamer_missing" ]; then
     echo "Left out by name: \`GStreamerMediaBackendContractTests\` (the media backend contract against the GStreamer backend: a clip generated with \`videotestsrc\` opens, plays, seeks and ends with red frames probed, and a clip whose codec no plugin decodes reports the missing plugin with its installation page): $gstreamer_missing. The unit tests of the bus message mapping and the installation pages run, the contract runs against the test backend, and the missing-plugin hint is shown from a simulated error (\`screenshots/media/missing-plugin.png\`)."
+  fi
+  if [ -n "$capture_missing" ]; then
+    echo "Left out by name: \`GStreamerCaptureBackendContractTests\` (#1505: the capture contract against the GStreamer backend's test device, \`videotestsrc\` and \`audiotestsrc\`: the device list, frames of the wanted size and frame rate, PCM of the wanted rate, stop, and an unplugged device that ends with an error): $capture_missing. The device list over a faked monitor (\`CaptureDeviceListTests\`) and the same contract through the media process's wire against a fake backend (\`FakeCaptureBackendThroughProcessContractTests\`) run."
   fi
   if [ -n "$wasm_tools_missing" ] && [[ " ${selected_tests[*]} " == *"ManagedWebEngine.Host.Headless.Tests.csproj"* ]]; then
     echo "Left out by name: \`AotBlazorTests\` and \`OutOfProcessAotBlazorTests\` (#1313: the Blazor template app published with AOT compilation, \`-p:RunAOTCompilation=true\`, with the checks of BlazorTests in process and out of process): the \`wasm-tools\` workload is not installed on this machine (\`dotnet workload list\`), and the AOT publish needs it (with Emscripten). It is not in the NuGet cache and installing it needs network; the agent container's .NET SDK is read-only, so it cannot be installed there. The Linux job of \`ci/github-actions/ci.yml\` installs it and runs them. The interpreted Blazor tests run."
