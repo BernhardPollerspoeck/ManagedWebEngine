@@ -307,8 +307,8 @@ public sealed class WebView : Control
     public event EventHandler<WebViewErrorEventArgs>? Error;
 
     /// <summary>
-    /// The page's script called window.print() (#1301): print it, e.g. with <see cref="PrintToPdfAsync"/> after a save dialog;
-    /// without a handler nothing happens.
+    /// The page's script called window.print() (#1301): print it, e.g. with <see cref="ShowPrintPreviewAsync"/> (#1485) or
+    /// with <see cref="PrintToPdfAsync"/> after a save dialog; without a handler nothing happens.
     /// </summary>
     public event EventHandler? PrintRequested;
 
@@ -333,6 +333,29 @@ public sealed class WebView : Control
 
         return Core.PrintAsync(options);
     }
+
+    /// <summary>
+    /// Opens the print preview (#1485), as Chrome does for Ctrl+P and window.print(): a <see cref="PrintPreviewDialog"/> owned by
+    /// this view's window, with the page images on the left and the options on the right; "Drucken" opens the system print
+    /// dialog with these options, "Als PDF speichern" asks for a file name and saves the PDF. Completes when the dialog closes.
+    /// </summary>
+    public Task ShowPrintPreviewAsync()
+    {
+        var dialog = new PrintPreviewDialog(this);
+        PrintPreviewOpening?.Invoke(dialog);
+        if (TopLevel.GetTopLevel(this) is Window owner)
+        {
+            return dialog.ShowDialog(owner);
+        }
+
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        dialog.Closed += (_, _) => closed.TrySetResult();
+        dialog.Show();
+        return closed.Task;
+    }
+
+    /// <summary>Called with each print preview before it opens; tests replace its printer, file dialog and printer check.</summary>
+    internal Action<PrintPreviewDialog>? PrintPreviewOpening { get; set; }
 
     /// <summary>The page's renderer process died or stopped responding; the view shows its crash page with Reload.</summary>
     public event EventHandler<WebViewCrashedEventArgs>? Crashed;

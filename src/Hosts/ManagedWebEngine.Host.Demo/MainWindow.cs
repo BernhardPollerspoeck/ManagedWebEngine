@@ -53,7 +53,7 @@ internal sealed class MainWindow : Window
     };
     private readonly Button _masked = new() { Content = "Maskiert als Firefox", Margin = new Thickness(4, 0, 0, 0), IsVisible = false };
     private bool _headersAndFooters;
-    /// <summary>The menu entry "Drucken…" of the window's menu "⋮": the system print dialog, also Ctrl+P (#1304).</summary>
+    /// <summary>The menu entry "Drucken…" of the window's menu "⋮": the print preview (#1485), also Ctrl+P.</summary>
     internal MenuItem PrintMenuItem { get; } = new() { Header = "Drucken…", InputGesture = new KeyGesture(Key.P, KeyModifiers.Control) };
 
     /// <summary>The menu entry "Als PDF drucken…" of the window's menu "⋮" (#1301).</summary>
@@ -117,7 +117,6 @@ internal sealed class MainWindow : Window
         Title = WindowTitleFor(string.Empty);
         ChooseDownloadPath = AskForDownloadPathAsync;
         ChoosePdfPath = AskForPdfPathAsync;
-        Printer = _view.PrintAsync;
         Width = 1100;
         Height = 800;
         var connection = pages.Engine;
@@ -145,7 +144,7 @@ internal sealed class MainWindow : Window
             }
         };
         _masked.Flyout = new MenuFlyout { Items = { endMask } };
-        // The window's menu: the system print dialog (#1304; also Ctrl+P and the page's window.print()) and printing to PDF (#1301).
+        // The window's menu: the print preview (#1485; also Ctrl+P and the page's window.print()) and printing to PDF directly (#1301).
         PrintMenuItem.Click += (_, _) => _ = PrintAsync();
         PrintToPdfMenuItem.Click += (_, _) => _ = PrintToPdfAsync();
         // The window keeps the state itself, whether or not the menu toggles the check on its own.
@@ -393,34 +392,15 @@ internal sealed class MainWindow : Window
     /// <summary>The window's menu "⋮" (#1301, #1304).</summary>
     internal Button MenuButton => _menu;
 
-    /// <summary>Prints the page through the system print dialog (#1304): the web view's PrintAsync. Tests replace it.</summary>
-    internal Func<SystemPrintOptions?, Task<SystemPrintResult>> Printer { get; set; }
-
     /// <summary>
-    /// Ctrl+P, the menu entry "Drucken…" and window.print() (#1304): the system print dialog with the page's title as the job's
-    /// name. Without one (Linux without xdg-desktop-portal, Windows without a printer) it prints to PDF instead.
+    /// Ctrl+P, the menu entry "Drucken…" and window.print() (#1485): the web view's print preview, with the system print dialog
+    /// ("Drucker") and "Als PDF speichern" as destinations. One at a time: a window.print() while it is open does nothing.
     /// </summary>
-    internal async Task PrintAsync()
-    {
-        SystemPrintResult result;
-        try
-        {
-            result = await Printer(new SystemPrintOptions { Title = _view.Title, HeadersAndFooters = _headersAndFooters });
-        }
-        catch (InvalidOperationException exception)
-        {
-            DemoLog.Error($"Printing failed: {exception.Message}", exception);
-            ShowNotice($"Drucken fehlgeschlagen: {exception.Message}");
-            return;
-        }
+    internal Task PrintAsync() =>
+        // An open preview is one of the window's owned windows until it closes (Closed removes it at once).
+        OwnedWindows.OfType<PrintPreviewDialog>().Any() ? Task.CompletedTask : _view.ShowPrintPreviewAsync();
 
-        if (result == SystemPrintResult.NotAvailable)
-        {
-            await PrintToPdfAsync();
-        }
-    }
-
-    /// <summary>The menu entry "Als PDF drucken…", and Ctrl+P without a system print dialog (#1301): asks for a file and prints the page into it as PDF (A4).</summary>
+    /// <summary>The menu entry "Als PDF drucken…" (#1301): asks for a file and prints the page into it as PDF (A4), without the preview.</summary>
     internal async Task PrintToPdfAsync()
     {
         var title = string.Concat(_view.Title.Split(Path.GetInvalidFileNameChars())).Trim();

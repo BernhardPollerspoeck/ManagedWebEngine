@@ -121,6 +121,13 @@ internal sealed class FakePortalBus : IAsyncDisposable
             return;
         }
 
+        if (message.Member == "Get")
+        {
+            // The portal's properties (#1485): any answer says the Print interface is there.
+            await SendAsync(stream, Reply(message, PortalName, ("s", "2")));
+            return;
+        }
+
         var options = (Dictionary<string, object>)message.Body[^1];
         var request = $"/org/freedesktop/portal/desktop/request/{ClientName[1..].Replace('.', '_')}/{options["handle_token"]}";
         var results = new Dictionary<string, (string Signature, object Value)>();
