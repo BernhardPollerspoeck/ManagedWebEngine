@@ -234,7 +234,13 @@ internal sealed partial class CanvasBindings
               return native.bitmapOf(source);
             }
             if (source instanceof HTMLImageElement) return native.bitmapOf(source);
-            throw new TypeError(`Failed to execute '${method}': The provided value is not of type '(HTMLCanvasElement or HTMLImageElement or ImageBitmap)'.`);
+            // WebCodecs (#1512): a VideoFrame's pixels; a closed frame cannot be drawn.
+            if (typeof g.VideoFrame === 'function' && source instanceof g.VideoFrame) {
+              const rgba = g.VideoFrame[Symbol.for('managedwebengine.videoFrameRgba')](source);
+              if (rgba === null) throw domError('InvalidStateError', `Failed to execute '${method}': The VideoFrame has been closed.`);
+              return native.bitmapFromData(rgba.data, rgba.width, rgba.height);
+            }
+            throw new TypeError(`Failed to execute '${method}': The provided value is not of type '(HTMLCanvasElement or HTMLImageElement or ImageBitmap or VideoFrame)'.`);
           }
 
           // ---- CanvasRenderingContext2D ----
