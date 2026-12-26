@@ -103,6 +103,83 @@ public sealed class NetworkBindingsTests
     }
 
     [Fact]
+    public void AbortSignalKeepsANullReasonAndCallsItsOnabortHandler()
+    {
+        Assert.Equal("onabort true|null true|null|null", Run("""
+            const out = [];
+            const controller = new AbortController();
+            controller.signal.onabort = function (e) { out.push(e.type.replace('abort', 'onabort') + ' ' + (this === controller.signal)); };
+            controller.abort(null);
+            try { controller.signal.throwIfAborted(); } catch (e) { out.push(e + ' ' + (controller.signal.reason === null)); }
+            const quiet = new AbortController();
+            quiet.signal.onabort = () => out.push('called');
+            quiet.signal.onabort = null;
+            quiet.abort();
+            out.push(String(quiet.signal.onabort));
+            out.push(String(new AbortController().signal.onabort));
+            console.log(out.join('|'));
+            """));
+    }
+
+    [Fact]
+    public void FileReaderAndTheTextStreams()
+    {
+        Assert.Equal("text: hé|buffer: 3|url: data:text/plain;base64,aMOp|streams: hé!", Run("""
+            (async () => {
+              const out = [];
+              const blob = new Blob(['hé'], { type: 'text/plain' });
+              const read = (method) => new Promise((resolve) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader[method](blob); });
+              out.push('text: ' + await read('readAsText'));
+              out.push('buffer: ' + (await read('readAsArrayBuffer')).byteLength);
+              out.push('url: ' + await read('readAsDataURL'));
+              const encoded = new Blob(['hé!']).stream().pipeThrough(new TextDecoderStream()).pipeThrough(new TextEncoderStream()).pipeThrough(new TextDecoderStream());
+              let text = '';
+              for await (const chunk of encoded) text += chunk;
+              out.push('streams: ' + text);
+              console.log(out.join('|'));
+            })();
+            """));
+    }
+
+    [Fact]
+    public void EventSourceReadsTheStreamTheHostReports()
+    {
+        Run("""
+            const source = new EventSource('events');
+            source.onopen = () => console.log('open ' + source.readyState);
+            source.onmessage = (e) => { console.log('message ' + e.data + ' ' + e.lastEventId); source.close(); };
+            """);
+        var (request, onEvent) = Assert.Single(_host.Streams);
+        Assert.Equal(("GET", "https://example.test/dir/events"), (request.Method, request.Url));
+        Assert.Contains(request.Headers, header => header.Key == "Accept" && header.Value == "text/event-stream");
+        Assert.True(_realm.Invoke(onEvent, ["response", 200, "text/event-stream"]).Succeeded);
+        _host.RunEventLoop(_realm);
+        // The body in two chunks, split inside the UTF-8 bytes of the é, as binary strings.
+        var body = Encoding.Latin1.GetString(Encoding.UTF8.GetBytes("id: 7\ndata: hé\n\n"));
+        Assert.True(_realm.Invoke(onEvent, ["data", body[..12]]).Succeeded);
+        Assert.True(_realm.Invoke(onEvent, ["data", body[12..]]).Succeeded);
+        _host.RunEventLoop(_realm);
+        Assert.Equal("open 1\nmessage hé 7", string.Join("\n", _host.Lines));
+        Assert.Equal(1, _host.ClosedStreams);
+    }
+
+    [Fact]
+    public void TheBindingsSetUpUnderLimitsThatStopThePagesScript()
+    {
+        // A limit far shorter than the bindings' install scripts take: only the page's own script may be stopped by it.
+        var url = Url.TryParse("https://example.test/", null, out var parsed) ? parsed! : throw new InvalidOperationException();
+        var host = new TestHost();
+        var realm = new ILScriptEngine().CreateRealm(new ScriptRealmOptions(url.Href, host)
+        {
+            Document = new Document(url),
+            Limits = new ScriptLimits { Timeout = TimeSpan.FromTicks(1), MaxStatements = 10 },
+        });
+        Assert.True(realm.Evaluate(new ScriptSource("console.log(typeof fetch, typeof ReadableStream)", "test.js")).Succeeded);
+        Assert.Equal("function function", string.Join("\n", host.Lines));
+        Assert.Equal(ScriptErrorKind.Limit, realm.Evaluate(new ScriptSource("for (;;) {}", "loop.js")).Error?.Kind);
+    }
+
+    [Fact]
     public void FetchSendsThroughTheHostAndReadsTheResponse()
     {
         _host.FetchResponse = request => new ScriptResponse(201, "Created", request.Url, false,

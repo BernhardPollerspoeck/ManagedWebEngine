@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RootNamespace>ManagedWebEngine.Script.IL</RootNamespace>
-    <Description>The own JavaScript engine of ManagedWebEngine (walking skeleton): the own parser's AST compiled to IL in collectible dynamic methods that RyuJIT turns into machine code, the language and its standard library, the tool values of CDP's Runtime domain, and the pattern of the DOM bindings (wrappers, interface tables, WebIDL conversions, DOMException, EventTarget and Event). Hosts choose it with the script engine option; Jint stays the default.</Description>
+    <Description>The own JavaScript engine of ManagedWebEngine (walking skeleton): the own parser's AST compiled to IL in collectible dynamic methods that RyuJIT turns into machine code, the language and its standard library, the tool values of CDP's Runtime domain, and the pattern of the DOM bindings (wrappers, interface tables, WebIDL conversions, DOMException, EventTarget, Event, AbortController and AbortSignal), and the network and data APIs on the JavaScript shared with Jint (fetch, XMLHttpRequest, URL, Blob, File, FileReader, FormData, the text codecs, WebSocket, EventSource, the streams with compression and DataTransfer). Hosts choose it with the script engine option; Jint stays the default.</Description>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="ManagedWebEngine.Script.IL.Tests" />

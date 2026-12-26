@@ -136,6 +136,22 @@ internal sealed class TestHost : IScriptHost
         return Task.FromResult(respond(request));
     }
 
+    /// <summary>The streamed requests of the realm (EventSource): the request and the callback the test reports to.</summary>
+    public List<(ScriptRequest Request, ScriptCallback OnEvent)> Streams { get; } = [];
+
+    public int ClosedStreams { get; private set; }
+
+    public IScriptStream FetchStream(ScriptRequest request, ScriptCallback onEvent)
+    {
+        Streams.Add((request, onEvent));
+        return new TestStream(this);
+    }
+
+    private sealed class TestStream(TestHost host) : IScriptStream
+    {
+        public void Close() => host.ClosedStreams++;
+    }
+
     /// <summary>The WebSockets the realm opened: the URL, the event callback and what the script sent.</summary>
     public List<(string Url, ScriptCallback OnEvent, List<string> Sent)> Sockets { get; } = [];
 

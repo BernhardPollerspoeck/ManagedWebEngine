@@ -18,7 +18,7 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 internal sealed class StreamsBindings
 {
     /// <summary>The script URL of the streams' JavaScript; never a page position.</summary>
-    public const string SourceUrl = "managedwebengine:streams-bindings";
+    public const string SourceUrl = StreamsScript.SourceUrl;
 
     private readonly Engine _engine;
 

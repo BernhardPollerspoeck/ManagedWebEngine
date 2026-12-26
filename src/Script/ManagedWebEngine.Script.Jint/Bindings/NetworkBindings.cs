@@ -21,7 +21,7 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 internal sealed partial class NetworkBindings
 {
     /// <summary>The script URL of the network interfaces' JavaScript; never a page position.</summary>
-    public const string SourceUrl = "managedwebengine:network-bindings";
+    public const string SourceUrl = NetworkScript.SourceUrl;
 
     private readonly Engine _engine;
     private readonly IScriptHost _host;
