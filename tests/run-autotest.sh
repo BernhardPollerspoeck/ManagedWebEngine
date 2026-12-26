@@ -73,11 +73,12 @@ fi
 # (build_headless, tests/test-scope.sh, #1318).
 to_root=$(realpath --relative-to="$results" .)
 if [ "$scope_mode" = "full" ]; then
-  # The whole solution without the Windows-only test projects (tests/test-scope.sh: built on their own below, run in the
-  # Windows CI job).
+  # The whole solution, the Windows-only test projects (tests/test-scope.sh) included: built in the same build, which
+  # takes about 45 s less on two cores than building them on their own after it (#1564); their tests run in the Windows
+  # CI job, so the test solution below leaves them out.
   solution="$results/full.slnx"
   to_root=$(realpath --relative-to="$results" .)
-  grep -v -F -f <(printf '%s\n' "${windows_only_tests[@]}") ManagedWebEngine.slnx | sed "s#Path=\"#Path=\"$to_root/#" > "$solution"
+  sed "s#Path=\"#Path=\"$to_root/#" ManagedWebEngine.slnx > "$solution"
 else
   solution="$results/selected.slnx"
   {
@@ -127,8 +128,9 @@ phase_begin "Build (Release)"
 dotnet build "$solution" -c Release -v quiet 2>&1 | tee "$results/build.log"
 build_status=${PIPESTATUS[0]}
 # The Windows-only test projects (the WinForms web view, #1264; the WPF inspector, #1265; the WinForms inspector, #1266)
-# build here too; their tests run in the Windows CI job.
-for project in "${windows_tests_built[@]}"; do
+# build here too; their tests run in the Windows CI job. A full run builds them with the solution above.
+[ "$scope_mode" = "full" ] && windows_separate_builds=() || windows_separate_builds=("${windows_tests_built[@]}")
+for project in "${windows_separate_builds[@]}"; do
   dotnet build "$project" -c Release -v quiet 2>&1 | tee -a "$results/build.log"
   if [ "${PIPESTATUS[0]}" -ne 0 ] && [ "$build_status" -eq 0 ]; then build_status=1; fi
 done
