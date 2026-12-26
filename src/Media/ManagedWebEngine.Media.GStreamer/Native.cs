@@ -29,7 +29,7 @@ internal static unsafe partial class Native
     // The ABI offsets of the public structs GstMessage (type, after the 64-byte GstMiniObject), GstBuffer (pts) and
     // GstMapInfo (data, size), and GError (domain, code, message); stable through GStreamer 1.x.
     public const int MessageTypeOffset = 64;
-    public const int BufferPtsOffset = 72;
+    public const int BufferPtsOffset = 72, BufferDurationOffset = 88;
     public const int MapInfoSize = 104, MapInfoDataOffset = 16, MapInfoSizeOffset = 24;
 
     /// <summary>True if the GStreamer core, app, GObject and GLib libraries of the system can be loaded.</summary>
@@ -60,6 +60,21 @@ internal static unsafe partial class Native
 
     [LibraryImport(Gst)]
     public static partial int gst_element_set_state(nint element, int state);
+
+    [LibraryImport(Gst, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial nint gst_bin_get_by_name(nint bin, string name);
+
+    [LibraryImport(Gst)]
+    public static partial nint gst_query_new_latency();
+
+    [LibraryImport(Gst)]
+    public static partial int gst_bin_recalculate_latency(nint bin);
+
+    [LibraryImport(Gst)]
+    public static partial int gst_element_query(nint element, nint query);
+
+    [LibraryImport(Gst)]
+    public static partial void gst_query_parse_latency(nint query, out int live, out ulong minLatency, out ulong maxLatency);
 
     [LibraryImport(Gst)]
     public static partial nuint gst_element_get_type();
@@ -233,9 +248,6 @@ internal static unsafe partial class Native
 
     [LibraryImport(Gst)]
     public static partial int gst_bin_add(nint bin, nint element);
-
-    [LibraryImport(Gst, StringMarshalling = StringMarshalling.Utf8)]
-    public static partial nint gst_bin_get_by_name(nint bin, string name);
 
     [LibraryImport(Gst)]
     public static partial int gst_element_link(nint source, nint destination);

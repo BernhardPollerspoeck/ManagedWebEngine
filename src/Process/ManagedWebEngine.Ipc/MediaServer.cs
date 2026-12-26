@@ -158,6 +158,7 @@ public static class MediaServer
         private readonly ConcurrentDictionary<int, (IMediaTrackBuffer Track, ServedPlayer Owner)> _tracks = new();
         private readonly ConcurrentDictionary<int, TaskCompletionSource<(long? Length, byte[]? Bytes, string? Error)>> _reads = new();
         private readonly ConcurrentDictionary<int, CancellationTokenSource> _operations = new();
+        private readonly ConcurrentDictionary<int, ServedAudioOutput> _outputs = new();
         private int _nextRead;
         private volatile bool _closed;
 
@@ -205,6 +206,18 @@ public static class MediaServer
                     }
 
                     return true;
+                // The audio outputs (#1509) never wait for the worker: their ring's descriptor follows on the socket, and a stop
+                // must not wait behind a Load.
+                case MediaMessageKind.OpenAudioOutput:
+                    OpenAudio(id, reader);
+                    return true;
+                case MediaMessageKind.StopAudio or MediaMessageKind.DisposeAudio:
+                    if (_outputs.TryRemove(id, out var stopped))
+                    {
+                        stopped.Dispose();
+                    }
+
+                    return true;
                 case MediaMessageKind.FrameDone:
                     if (_players.TryGetValue(id, out var shown))
                     {
@@ -234,6 +247,60 @@ public static class MediaServer
                 default:
                     return false;
             }
+        }
+
+        // An audio output on the renderer's ring: its format checked (the ring must hold the frames it claims), the backend's
+        // output opened, then answered; the ring's segment is taken off the socket before anything can fail.
+        private void OpenAudio(int request, BinaryReader reader)
+        {
+            var (output, rate, channels, frames) = (reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32());
+            var segment = OpenSegment(_stream, reader.ReadString());
+
+            // An id the renderer uses again frees its old output first, so nothing stays behind unreachable.
+            if (_outputs.TryRemove(output, out var previous))
+            {
+                previous.Dispose();
+            }
+
+            // At most MaxRingSeconds of frames, so the ring stays far below 2 GiB, whatever segment the renderer sent.
+            string? error = null;
+            if (rate is < 1 or > 768_000 || channels is < 1 or > 32 || frames < 1 || frames > rate * AudioRing.MaxRingSeconds
+                || AudioRing.SizeFor(frames, channels) > segment.Capacity)
+            {
+                error = "The audio output's format or ring is invalid.";
+            }
+            else if (_backend?.CreateAudioOutput() is not { } device)
+            {
+                error = "The media process has no audio output on this system.";
+            }
+            else
+            {
+                var served = new ServedAudioOutput(this, output, device, new AudioRing(segment, frames, channels));
+                error = served.Start(new AudioOutputFormat(rate, channels));
+                if (error is null)
+                {
+                    _outputs[output] = served;
+                }
+                else
+                {
+                    served.Dispose();
+                    segment = null;
+                }
+            }
+
+            if (error is not null)
+            {
+                segment?.Dispose();
+            }
+
+            Send(MediaMessageKind.Reply, request, w =>
+            {
+                w.Write(error is null);
+                if (error is not null)
+                {
+                    w.Write(error);
+                }
+            });
         }
 
         /// <summary>A call into the backend, on the connection's worker, in the order the renderer sent them.</summary>
@@ -569,6 +636,12 @@ public static class MediaServer
             }
 
             _captures.Clear();
+            foreach (var output in _outputs.Values)
+            {
+                output.Dispose();
+            }
+
+            _outputs.Clear();
             foreach (var player in _players.Values)
             {
                 player.Dispose();
@@ -842,5 +915,88 @@ public static class MediaServer
                 _held.Clear();
             }
         }
+    }
+
+    /// <summary>
+    /// An audio output of the backend fed from a renderer's ring (#1509): a thread empties the ring into the device as far as
+    /// the device takes frames, and publishes the device's clock and latency in the ring's header; it looks every few
+    /// milliseconds, far less than the ring holds. The device's events go to the renderer.
+    /// </summary>
+    private sealed class ServedAudioOutput(Connection connection, int id, IAudioOutput device, AudioRing ring) : IDisposable
+    {
+        private readonly CancellationTokenSource _stop = new();
+        private Thread? _pump;
+
+        /// <summary>Opens the device; null, or the reason it failed.</summary>
+        public string? Start(AudioOutputFormat format)
+        {
+            string? error = null;
+            device.EventRaised += (_, e) =>
+            {
+                error ??= e.Kind == AudioOutputEventKind.Error ? e.Message ?? "The audio output failed." : null;
+                connection.Send(MediaMessageKind.AudioEvent, id, w =>
+                {
+                    w.Write((byte)e.Kind);
+                    w.WriteNullableString(e.Message);
+                });
+            };
+            device.Open(format);
+            if (device.State != AudioOutputState.Playing)
+            {
+                return error ?? "The audio output could not open.";
+            }
+
+            _pump = new Thread(Pump) { IsBackground = true, Name = $"Audio output {id}" };
+            _pump.Start();
+            return null;
+        }
+
+        public void Dispose()
+        {
+            _stop.Cancel();
+            if (_pump is { } pump && pump != Thread.CurrentThread)
+            {
+                pump.Join();
+            }
+
+            device.Dispose();
+            ring.Segment.Dispose();
+            _stop.Dispose();
+        }
+
+        // The frames taken are counted here only: the renderer can write the ring's header, so it is never read back. The pump
+        // ends when the device failed; anything unexpected (a renderer's nonsense) ends this output with an Error, never the process.
+        private void Pump()
+        {
+            long taken = 0;
+            try
+            {
+                while (!_stop.IsCancellationRequested && device.State == AudioOutputState.Playing)
+                {
+                    // The renderer's counter only counts up to a full ring; anything else is nonsense and is not read.
+                    var available = (int)Math.Clamp(ring.Written - taken, 0, ring.Frames);
+                    var took = available == 0 ? 0 : device.Write(ring.Samples(taken, available));
+                    taken += took;
+                    ring.Taken = taken;
+                    ring.Played = device.PlayedFrames;
+                    ring.Latency = device.Latency;
+                    if (took == 0 || took == available)
+                    {
+                        _stop.Token.WaitHandle.WaitOne(PumpInterval);
+                    }
+                }
+            }
+            catch (Exception exception)
+            {
+                device.Stop();
+                connection.Send(MediaMessageKind.AudioEvent, id, w =>
+                {
+                    w.Write((byte)AudioOutputEventKind.Error);
+                    w.WriteNullableString(exception.Message);
+                });
+            }
+        }
+
+        private static readonly TimeSpan PumpInterval = TimeSpan.FromMilliseconds(4);
     }
 }
