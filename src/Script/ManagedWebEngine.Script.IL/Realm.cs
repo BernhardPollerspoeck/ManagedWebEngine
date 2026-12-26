@@ -48,6 +48,11 @@ internal sealed partial class Realm : IScriptRealm
             var json = (JsObject)GlobalObject.GetOwn("JSON")!.Value;
             _jsonStringify = (JsFunction)json.GetOwn("stringify")!.Value;
             _jsonParse = (JsFunction)json.GetOwn("parse")!.Value;
+            if (options.Debugger is { } debugHost)
+            {
+                DebugState = new ILDebugger(this, debugHost);
+            }
+
             if (options.Document is not null)
             {
                 // The DOM bindings over the document (contracts.md 9.102): so far DOMException, EventTarget and Event.
@@ -275,7 +280,10 @@ internal sealed partial class Realm : IScriptRealm
         FunctionCode code;
         try
         {
-            code = _engine.Compile(parsed.Program!, source.Text);
+            // With a debugger the script is compiled with sequence points, outside the engine's cache of compiled scripts.
+            code = DebugState is { } debugger
+                ? Compiler.CompileProgram(parsed.Program!, source.Text, debugger.Parsed(source.Url, source.Text, source.LineOffset))
+                : _engine.Compile(parsed.Program!, source.Text);
         }
         catch (NotSupportedSyntaxException notSupported)
         {
@@ -290,12 +298,14 @@ internal sealed partial class Realm : IScriptRealm
         {
             var previousUrl = _scriptUrl;
             _scriptUrl = source.Url;
+            DebugState?.Enter(null, GlobalObject);
             try
             {
                 return code(null, GlobalObject, [], Undefined.Value);
             }
             finally
             {
+                DebugState?.Exit();
                 _scriptUrl = previousUrl;
             }
         });
@@ -375,6 +385,7 @@ internal sealed partial class Realm : IScriptRealm
         var outermost = !ReferenceEquals(previous, this);
         Operations.CurrentRealm = this;
         var depth = _depth;
+        var frames = DebugState?.Frames.Count ?? 0;
         if (outermost)
         {
             _deadline = _options.Limits.Timeout is { } timeout ? Stopwatch.GetTimestamp() + (long)(timeout.TotalSeconds * Stopwatch.Frequency) : long.MaxValue;
@@ -417,6 +428,7 @@ internal sealed partial class Realm : IScriptRealm
         finally
         {
             _depth = depth;
+            DebugState?.TrimFrames(frames);
             if (outermost && !_disposed)
             {
                 EndOfJob();

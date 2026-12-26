@@ -94,6 +94,9 @@ internal sealed class FunctionTemplate
 
     public ResumableCode Resumable => _resumable!.Value;
 
+    /// <summary>With a debugger: the script whose sequence points the function's code gets (Debugger.cs); null without one.</summary>
+    public DebugScript? Debug { get; init; }
+
     /// <summary>Its code resolves names at run time (it contains direct eval or with, or sits in such code); set when compiled.</summary>
     public bool UsesDynamicLookups { get; set; }
 }
@@ -196,12 +199,14 @@ internal sealed class ScriptFunctionObject : JsFunction
         }
 
         realm.EnterCall();
+        realm.DebugState?.Enter(this, thisValue);
         try
         {
             return Template.Code(this, thisValue, arguments, Undefined.Value);
         }
         finally
         {
+            realm.DebugState?.Exit();
             realm.ExitCall();
         }
     }
@@ -222,6 +227,7 @@ internal sealed class ScriptFunctionObject : JsFunction
         }
 
         realm.EnterCall();
+        realm.DebugState?.Enter(this, (object?)instance ?? Undefined.Value);
         try
         {
             if (instance is null)
@@ -240,6 +246,7 @@ internal sealed class ScriptFunctionObject : JsFunction
         }
         finally
         {
+            realm.DebugState?.Exit();
             realm.ExitCall();
         }
     }

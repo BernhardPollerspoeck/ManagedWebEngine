@@ -152,6 +152,7 @@ internal sealed class AsyncFunctionRun : Coroutine
             object result;
             Suspending = false;
             _realm.EnterCall();
+            _realm.DebugState?.Enter(_callee, _thisValue);
             try
             {
                 result = _callee.Template.Resumable(_callee, _thisValue, _arguments, Undefined.Value, this);
@@ -163,6 +164,7 @@ internal sealed class AsyncFunctionRun : Coroutine
             }
             finally
             {
+                _realm.DebugState?.Exit();
                 _realm.ExitCall();
             }
 

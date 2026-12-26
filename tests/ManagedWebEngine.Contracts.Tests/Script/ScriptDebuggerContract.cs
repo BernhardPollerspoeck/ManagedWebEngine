@@ -238,3 +238,8 @@ public sealed class JintScriptDebuggerContract : ScriptDebuggerContract
 {
     protected override IScriptEngine CreateEngine() => new ManagedWebEngine.Script.Jint.JintScriptEngine();
 }
+
+public sealed class ILScriptDebuggerContract : ScriptDebuggerContract
+{
+    protected override IScriptEngine CreateEngine() => new ManagedWebEngine.Script.IL.ILScriptEngine();
+}

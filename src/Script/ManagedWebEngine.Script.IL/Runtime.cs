@@ -226,6 +226,20 @@ internal static partial class Runtime
 
     public static JsObject CreateObject() => new(R.ObjectPrototype);
 
+    // ----- The debugger's sequence points (Debugger.cs): compiled only into code of a realm with a debugger -----
+
+    public static void DebugStep(DebugPoint point, Env? env) => R.DebugState?.Step(point, env);
+
+    public static void DebugAt(DebugPoint point) => R.DebugState?.At(point);
+
+    public static void DebuggerStatement(DebugPoint point, Env? env) => R.DebugState?.DebuggerStatement(point, env);
+
+    public static object DebugThrow(object value)
+    {
+        R.DebugState?.Throw(value);
+        return value;
+    }
+
     /// <summary>Makes every own property non-configurable (data properties also non-writable) and the object non-extensible.</summary>
     public static void Freeze(JsObject target)
     {

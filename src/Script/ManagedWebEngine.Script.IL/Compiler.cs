@@ -95,6 +95,11 @@ internal sealed partial class Compiler
     private CompileScope _scope;
     private IReadOnlyList<string> _pendingLabels = [];
 
+    // With a debugger (Debugger.cs): the script whose sequence points this code gets, and how many try blocks with a catch
+    // clause of this function enclose the code being compiled. Null without a debugger: then the code has no debug checks.
+    private DebugScript? _debug;
+    private int _tryDepth;
+
     private Compiler(FunctionContext fn, CompileScope scope, string? source)
     {
         _fn = fn;
@@ -127,13 +132,13 @@ internal sealed partial class Compiler
     // ----- Entry points -----
 
     /// <summary>Compiles a script: the global declarations, then its statements.</summary>
-    public static FunctionCode CompileProgram(Parser.Program program, string? source = null)
+    public static FunctionCode CompileProgram(Parser.Program program, string? source = null, DebugScript? debug = null)
     {
         var fn = new FunctionContext(program.Strict);
         var global = new CompileScope(null, null);
         var scope = new CompileScope(global, fn);
         scope.Add("%this", false, false);
-        var compiler = new Compiler(fn, scope, source);
+        var compiler = new Compiler(fn, scope, source) { _debug = debug };
         var env = E.Variable(typeof(Env), "scriptEnv");
         scope.EnvVar = env;
         var body = new List<E>
@@ -197,7 +202,7 @@ internal sealed partial class Compiler
         var fn = new FunctionContext(node.Strict) { AsyncGenerator = template.IsAsyncGenerator };
         // A sloppy function with a direct eval: the eval may declare vars in it, so names not found are resolved at run time.
         var scope = new CompileScope(outer, fn) { VarScope = true, Dynamic = !node.Strict && node.Scope.HasDirectEval };
-        var compiler = new Compiler(fn, scope, template.Source);
+        var compiler = new Compiler(fn, scope, template.Source) { _debug = template.Debug };
         var env = E.Variable(typeof(Env), "functionEnv");
         scope.EnvVar = env;
         if (template.Kind != FunctionKind.Arrow)
@@ -527,7 +532,7 @@ internal sealed partial class Compiler
     /// <summary><paramref name="sourceStart"/>: where a method's or accessor's source text starts (its property, not the parameters).</summary>
     private E MakeFunction(IFunction node, string name, FunctionKind kind, int? sourceStart = null)
     {
-        var template = new FunctionTemplate(node, _scope, kind, node.Id?.Name ?? name, _source, sourceStart);
+        var template = new FunctionTemplate(node, _scope, kind, node.Id?.Name ?? name, _source, sourceStart) { Debug = _debug };
         return E.Call(Rt(nameof(Runtime.MakeFunction)), E.Constant(template), CurrentEnv());
     }
 
@@ -543,6 +548,8 @@ internal sealed partial class Compiler
                 return AppendStatement(expression.Expression) ?? E.Block(typeof(void), Completion(Expr(expression.Expression)));
             case BlockStatement block:
                 return Block(block.Body, block.Scope, labels);
+            case DebuggerStatement when _debug is not null:
+                return E.Call(Rt(nameof(Runtime.DebuggerStatement)), E.Constant(NewDebugPoint(statement)), CurrentEnv());
             case EmptyStatement or DebuggerStatement:
                 return E.Empty();
             case FunctionDeclaration:
@@ -555,7 +562,9 @@ internal sealed partial class Compiler
                 return E.IfThenElse(Test(ifStatement.Test), Statement(ifStatement.Consequent),
                     ifStatement.Alternate is null ? E.Empty() : Statement(ifStatement.Alternate));
             case ThrowStatement throwStatement:
-                return E.Throw(E.New(typeof(JsThrow).GetConstructor([typeof(object)])!, Expr(throwStatement.Argument)));
+                return E.Throw(E.New(typeof(JsThrow).GetConstructor([typeof(object)])!, _debug is null
+                    ? Expr(throwStatement.Argument)
+                    : E.Call(Rt(nameof(Runtime.DebugThrow)), Expr(throwStatement.Argument))));
             case LabeledStatement labeled:
                 return Labeled(labeled, labels);
             case BreakStatement breakStatement:
@@ -875,7 +884,19 @@ internal sealed partial class Compiler
     /// <summary>The try statement without its finally block: the block and the catch clause.</summary>
     private E TryCatch(TryStatement statement)
     {
-        var block = Statement(statement.Block);
+        // The debugger's pause on uncaught exceptions: the points of a try block with a catch clause know they are caught.
+        var catches = statement.Handler is not null ? 1 : 0;
+        _tryDepth += catches;
+        E block;
+        try
+        {
+            block = Statement(statement.Block);
+        }
+        finally
+        {
+            _tryDepth -= catches;
+        }
+
         CatchBlock? handler = null;
         if (statement.Handler is { } clause)
         {
@@ -1136,8 +1157,8 @@ internal sealed partial class Compiler
             }
 
             return !member.Computed && member.Property is Identifier method
-                ? E.Call(E.Constant(new PropertyCache(method.Name)), CacheCall, Expr(member.Object), Arguments(call.Arguments), E.Constant(Describe(member)))
-                : E.Call(Op(nameof(Operations.CallMember)), Expr(member.Object), Key(member), Arguments(call.Arguments), E.Constant(Describe(member)));
+                ? E.Call(E.Constant(new PropertyCache(method.Name)), CacheCall, Expr(member.Object), CallArguments(call), E.Constant(Describe(member)))
+                : E.Call(Op(nameof(Operations.CallMember)), Expr(member.Object), Key(member), CallArguments(call), E.Constant(Describe(member)));
         }
 
         if (call.Callee is Identifier { Name: "eval" })
@@ -1150,8 +1171,27 @@ internal sealed partial class Compiler
             return DynamicCall(dynamic.Name, call);
         }
 
-        return E.Call(Op(nameof(Operations.Call)), Expr(callee), UndefinedConstant, Arguments(call.Arguments), E.Constant(Describe(callee)));
+        return E.Call(Op(nameof(Operations.Call)), Expr(callee), UndefinedConstant, CallArguments(call), E.Constant(Describe(callee)));
     }
+
+    /// <summary>
+    /// A call's arguments; with a debugger, once they are evaluated the frame's position becomes the call's, so the call stack
+    /// shows where each caller is.
+    /// </summary>
+    private E CallArguments(CallExpression call)
+    {
+        var arguments = Arguments(call.Arguments);
+        if (_debug is null)
+        {
+            return arguments;
+        }
+
+        var values = E.Variable(typeof(object[]), "callArguments");
+        return E.Block(typeof(object[]), [values], E.Assign(values, arguments),
+            E.Call(Rt(nameof(Runtime.DebugAt)), E.Constant(NewDebugPoint(call))), values);
+    }
+
+    private DebugPoint NewDebugPoint(Node node) => ILDebugger.NewPoint(_debug!, node.Start, _tryDepth > 0);
 
     private E ObjectLiteral(ObjectExpression obj)
     {

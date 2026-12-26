@@ -114,6 +114,12 @@ internal sealed partial class Compiler
         }
 
         var compiled = StatementCore(statement);
+        if (_debug is not null && statement is not (BlockStatement or EmptyStatement or DebuggerStatement))
+        {
+            // A sequence point (Debugger.cs): the debugger may pause before the statement.
+            compiled = E.Block(typeof(void), E.Call(Rt(nameof(Runtime.DebugStep)), E.Constant(NewDebugPoint(statement)), CurrentEnv()), compiled);
+        }
+
         // eval's completion value: a statement with a value of its own starts as undefined (UpdateEmpty(..., undefined)).
         return _completion is not null && statement is IfStatement or WhileStatement or DoWhileStatement or ForStatement
             or ForInStatement or ForOfStatement or SwitchStatement or TryStatement or WithStatement

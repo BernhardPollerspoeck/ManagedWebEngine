@@ -57,12 +57,14 @@ internal sealed class GeneratorRun : Coroutine
     {
         Suspending = false;
         _realm.EnterCall();
+        _realm.DebugState?.Enter(_callee, _thisValue);
         try
         {
             return _callee.Template.Resumable(_callee, _thisValue, _arguments, Undefined.Value, this);
         }
         finally
         {
+            _realm.DebugState?.Exit();
             _realm.ExitCall();
         }
     }
