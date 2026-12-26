@@ -648,3 +648,16 @@ public sealed class WebViewLoginSubmittedEventArgs(LoginSubmitted login) : Event
 
     public bool IsSecure { get; } = login.IsSecure;
 }
+
+/// <summary>
+/// The page's fullscreen (#1507): <see cref="Fullscreen"/> true when an element of the page asks for fullscreen; the handler
+/// shows its window in fullscreen (and hides its own bars), or sets <see cref="Cancel"/> to refuse it. False when the page
+/// left fullscreen (<c>exitFullscreen()</c>, Esc, the element is gone): the handler restores its window.
+/// </summary>
+public sealed class WebViewFullscreenEventArgs(bool fullscreen) : EventArgs
+{
+    public bool Fullscreen { get; } = fullscreen;
+
+    /// <summary>Refuses the page's request (only when <see cref="Fullscreen"/> is true): the page gets fullscreenerror.</summary>
+    public bool Cancel { get; set; }
+}

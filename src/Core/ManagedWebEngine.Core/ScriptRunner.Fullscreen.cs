@@ -15,7 +15,7 @@ internal sealed partial class ScriptRunner
             return null;
         }
 
-        var task = _context.Page.RequestFullscreen(element, _context);
+        var task = _context.Page.RequestFullscreen(element);
         _ = CompleteFetchAsync(task, completion);
         return task;
     }

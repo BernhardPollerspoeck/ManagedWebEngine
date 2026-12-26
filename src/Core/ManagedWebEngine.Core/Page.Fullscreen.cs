@@ -23,13 +23,14 @@ internal sealed partial class Page
     private bool _hostFullscreen;
 
     /// <summary>
-    /// <c>element.requestFullscreen()</c> in <paramref name="context"/>: the task holds null once the element is fullscreen,
-    /// else the TypeError's message; it completes after the event fired.
+    /// <c>element.requestFullscreen()</c>: the task holds null once the element is fullscreen, else the TypeError's message;
+    /// it completes after the event fired.
     /// </summary>
-    internal Task<string?> RequestFullscreen(Element element, BrowsingContext context)
+    internal Task<string?> RequestFullscreen(Element element)
     {
         var promise = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var error = FullscreenError(element, context);
+        var context = _top.Descendants().FirstOrDefault(each => each.Document == element.NodeDocument);
+        var error = context is null ? "Document not active" : FullscreenError(element, context);
         if (error is not null)
         {
             Fail(element, promise, error);
@@ -39,18 +40,18 @@ internal sealed partial class Page
         if (_hostFullscreen)
         {
             // The window is in fullscreen already: the element takes over without asking the host again.
-            ApplyFullscreen(element, context, promise);
+            ApplyFullscreen(element, context!, promise);
             return promise.Task;
         }
 
-        _fullscreenPending = (element, context, promise);
+        _fullscreenPending = (element, context!, promise);
         Publish(new FullscreenRequested(_id, true));
         return promise.Task;
     }
 
     private string? FullscreenError(Element element, BrowsingContext context)
     {
-        if (!element.IsConnected || context.Document != element.NodeDocument || _fullscreenPending is not null)
+        if (!element.IsConnected || _fullscreenPending is not null)
         {
             return "Document not active";
         }

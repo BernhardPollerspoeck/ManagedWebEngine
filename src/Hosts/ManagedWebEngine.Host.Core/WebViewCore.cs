@@ -280,6 +280,31 @@ public sealed class WebViewCore
     public event EventHandler<WebViewClipboardReadEventArgs>? ClipboardReadRequested;
 
     /// <summary>
+    /// The page enters or leaves fullscreen (#1507, the Fullscreen API and the fullscreen button of a video's controls): the
+    /// handler shows its window in fullscreen or restores it; the page fills the view either way. Without a handler the
+    /// request is granted, so the element fills the view. Esc in the page leaves fullscreen (the engine handles it).
+    /// </summary>
+    public event EventHandler<WebViewFullscreenEventArgs>? FullscreenRequested;
+
+    /// <summary>Whether the page is in fullscreen (#1507): a request was granted and the page has not left it.</summary>
+    public bool IsFullscreen { get; private set; }
+
+    /// <summary>
+    /// The host left fullscreen by itself (#1507: its own Esc or the window was restored): the page leaves it too, without
+    /// another <see cref="FullscreenRequested"/>.
+    /// </summary>
+    public void ExitFullscreen()
+    {
+        if (!IsFullscreen)
+        {
+            return;
+        }
+
+        IsFullscreen = false;
+        Send(new Host.ExitFullscreen(_page));
+    }
+
+    /// <summary>
     /// Reads the window's clipboard (#1423): its text, HTML (the fragment only) and files (images as PNG). The wrappers set
     /// it; it serves <see cref="ClipboardReadRequested"/> once the person allowed it.
     /// </summary>
@@ -1346,6 +1371,22 @@ public sealed class WebViewCore
 
             case InlineResourceRequested inline:
                 _ = AnswerInlineResourceAsync(inline.RequestId, inline.Url);
+                break;
+
+            case Host.FullscreenRequested { Fullscreen: true }:
+                var enter = new WebViewFullscreenEventArgs(true);
+                FullscreenRequested?.Invoke(this, enter);
+                IsFullscreen = !enter.Cancel;
+                Send(new FullscreenAnswered(_page, IsFullscreen));
+                break;
+
+            case Host.FullscreenRequested:
+                if (IsFullscreen)
+                {
+                    IsFullscreen = false;
+                    FullscreenRequested?.Invoke(this, new WebViewFullscreenEventArgs(false));
+                }
+
                 break;
 
             case ClipboardReadRequested read:

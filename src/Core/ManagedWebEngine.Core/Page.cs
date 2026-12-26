@@ -795,7 +795,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
                 FullyExitFullscreen();
                 break;
             case MediaControlPart.Fullscreen:
-                _ = RequestFullscreen(element, context);
+                _ = RequestFullscreen(element);
                 break;
         }
     }
