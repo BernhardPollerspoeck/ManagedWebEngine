@@ -564,6 +564,25 @@ public interface IScriptHost
     {
     }
 
+    /// <summary>Whether the host shows a video in a Picture-in-Picture window (#1508); false where it has none.</summary>
+    bool PictureInPictureSupported => false;
+
+    /// <summary>Whether the realm's document is allowed to use the "picture-in-picture" feature (Permissions Policy, #1508).</summary>
+    bool PictureInPictureAllowed => false;
+
+    /// <summary>The element of the document (or of its shadow roots' hosts) that is in Picture-in-Picture now, if any (#1508).</summary>
+    Element? PictureInPictureElement(Document document) => null;
+
+    /// <summary>
+    /// Enters Picture-in-Picture with the video once the bindings' checks passed (#1508): takes the page's transient activation
+    /// (none is needed when the video is in it already), leaves the previous element, fires enterpictureinpicture and returns
+    /// the window; null when there was no activation (NotAllowedError).
+    /// </summary>
+    PictureInPictureWindow? RequestPictureInPicture(Element video) => null;
+
+    /// <summary>Leaves Picture-in-Picture and fires leavepictureinpicture (#1508); false when no element of the document is in it.</summary>
+    bool ExitPictureInPicture(Document document) => false;
+
     /// <summary><c>canPlayType</c>: "probably", "maybe" or "" as the media backend answers; "" without one.</summary>
     string CanPlayMediaType(string type) => string.Empty;
 

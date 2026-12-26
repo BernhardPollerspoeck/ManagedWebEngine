@@ -136,7 +136,7 @@ internal sealed partial class JintRealm : IScriptRealm
             _ = new WebGlBindings(_engine, _host);
             _ = new StorageBindings(_engine, _host);
             _ = new IndexedDbBindings(_engine, _host, this);
-            _ = new MediaBindings(_engine, _host);
+            _ = new MediaBindings(_engine, _host, _bindings);
             _ = new AnimationBindings(_engine, _host, _bindings);
             // WebAuthn (#1386): [SecureContext], so an http page has no navigator.credentials and no PublicKeyCredential.
             if (options.SecureContext)

@@ -357,6 +357,27 @@ public sealed record StopFind(PageId Page, bool KeepSelection) : HostMessage(Pag
 /// <summary>The host is done with the frame's buffer; the engine may reuse it and may send the next frame.</summary>
 public sealed record FrameAck(PageId Page, long FrameId) : HostMessage(Page);
 
+/// <summary>The host is done with a Picture-in-Picture frame's buffer (#1508); the engine may send the window's next frame.</summary>
+public sealed record PictureInPictureFrameAck(PageId Page, long FrameId) : HostMessage(Page);
+
+/// <summary>
+/// A control of the host's Picture-in-Picture window was used (#1508): play or pause the video, back to the tab (the video
+/// leaves Picture-in-Picture and keeps playing) or close (it leaves Picture-in-Picture and pauses, as in Chrome). The engine
+/// fires leavepictureinpicture for the last two.
+/// </summary>
+public sealed record PictureInPictureControl(PageId Page, PictureInPictureAction Action) : HostMessage(Page);
+
+public enum PictureInPictureAction : byte
+{
+    Play,
+    Pause,
+    BackToTab,
+    Close,
+}
+
+/// <summary>The person resized the host's Picture-in-Picture window (#1508): its size in CSS px; the engine fires resize at the PictureInPictureWindow.</summary>
+public sealed record PictureInPictureResized(PageId Page, int Width, int Height) : HostMessage(Page);
+
 /// <summary>
 /// The host drew a frame that shows new input (#1460): <paramref name="InputSequence"/> is the frame's
 /// <see cref="FrameReady.InputSequence"/>, <paramref name="HostMs"/> the time from the arrival of the first frame with that
@@ -715,6 +736,21 @@ public sealed record CursorChanged(PageId Page, CursorKind Cursor) : EngineMessa
 /// host resizes the page with <see cref="Resize"/> as it shows it.
 /// </summary>
 public sealed record MediaFullscreenRequested(PageId Page, bool Fullscreen) : EngineMessage(Page);
+
+/// <summary>
+/// A video of the page entered or left Picture-in-Picture (#1508), or its paused state changed while it is in it. Active true
+/// asks the host to show its always-on-top window of <paramref name="Width"/> × <paramref name="Height"/> CSS px (the video's
+/// aspect ratio) with play/pause and back to the tab; false to close it. The window's pictures come as
+/// <see cref="PictureInPictureFrame"/>s.
+/// </summary>
+public sealed record PictureInPictureChanged(PageId Page, bool Active, int Width, int Height, bool Paused) : EngineMessage(Page);
+
+/// <summary>
+/// The current frame of the video in Picture-in-Picture (#1508), the window's own frame stream beside the page's frames:
+/// pixels via <see cref="IFrameBuffers.GetPixels"/> (BGRA8 premultiplied, in shared memory out of process), valid until the
+/// host sends <see cref="PictureInPictureFrameAck"/>; the next one waits for it.
+/// </summary>
+public sealed record PictureInPictureFrame(PageId Page, long FrameId, int Width, int Height, FrameBufferHandle Buffer) : EngineMessage(Page);
 
 /// <summary>
 /// A link was clicked; Url is the link's href resolved against the document's base URL. The engine does not navigate:

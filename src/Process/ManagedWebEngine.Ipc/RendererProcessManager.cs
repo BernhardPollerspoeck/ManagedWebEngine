@@ -208,9 +208,18 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                     page.Current.End();
                     _buffers.Where(b => b.Value.Page == message.Page).Select(b => b.Key).ToList().ForEach(index => _buffers.Remove(index));
                     return ValueTask.CompletedTask;
+                case PictureInPictureFrameAck pictureAck:
+                    foreach (var (index, _) in _buffers.Where(b => b.Value.Page == pictureAck.Page && b.Value.FrameId == pictureAck.FrameId
+                        && b.Value.PictureInPicture).ToList())
+                    {
+                        _buffers.Remove(index);
+                    }
+
+                    break;
                 case FrameAck ack:
                     var fromRenderer = false;
-                    foreach (var (index, buffer) in _buffers.Where(b => b.Value.Page == ack.Page && b.Value.FrameId == ack.FrameId).ToList())
+                    foreach (var (index, buffer) in _buffers.Where(b => b.Value.Page == ack.Page && b.Value.FrameId == ack.FrameId
+                        && !b.Value.PictureInPicture).ToList())
                     {
                         _buffers.Remove(index);
                         fromRenderer |= buffer.Renderer is not null;
@@ -568,6 +577,12 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                         _buffers[index] = new Buffer(page.Create.Page, frame.FrameId, renderer, frame.Buffer, null);
                         page.HostFrameId = frame.FrameId;
                         _toHost.Writer.TryWrite(frame with { Buffer = frame.Buffer with { BufferIndex = index } });
+                        continue;
+                    case PictureInPictureFrame picture when page.Owner is null:
+                        // The Picture-in-Picture window's frame stream (#1508): under a buffer index of the manager, as a frame.
+                        var pictureIndex = _nextBuffer++ & int.MaxValue;
+                        _buffers[pictureIndex] = new Buffer(page.Create.Page, picture.FrameId, renderer, picture.Buffer, null) { PictureInPicture = true };
+                        _toHost.Writer.TryWrite(picture with { Buffer = picture.Buffer with { BufferIndex = pictureIndex } });
                         continue;
                     case NavigationFailed { Error: NavigationError.Download }:
                         (page.Url, page.Html) = page.Shown;
@@ -1296,7 +1311,11 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
     }
 
     /// <summary>A frame handed to the host: in a renderer's shared memory (Renderer, Handle) or composited here (Pixels).</summary>
-    private sealed record Buffer(PageId Page, long FrameId, Renderer? Renderer, FrameBufferHandle Handle, byte[]? Pixels);
+    private sealed record Buffer(PageId Page, long FrameId, Renderer? Renderer, FrameBufferHandle Handle, byte[]? Pixels)
+    {
+        /// <summary>A frame of the page's Picture-in-Picture stream (#1508), acknowledged with its own message.</summary>
+        public bool PictureInPicture { get; init; }
+    }
 
     /// <summary>One renderer process of a page: its queue of host messages and, once it connected, its connection.</summary>
     private sealed class Renderer(PageId page)

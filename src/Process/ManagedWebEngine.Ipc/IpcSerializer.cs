@@ -30,6 +30,7 @@ public static class IpcSerializer
         typeof(AcceptDownload), typeof(CancelDownload), typeof(DownloadUrl), typeof(InspectNode), typeof(Find), typeof(StopFind), typeof(AuthenticationAnswered), typeof(WebAuthnAnswered), typeof(ClipboardReadAnswered), typeof(ExternalDrag),
         typeof(FillLogin), typeof(LoadHtml), typeof(InlineResourceAnswered), typeof(SetContentPolicy), typeof(AllowRemoteContent),
         typeof(UrlCheckReply), typeof(BroadcastDelivered),
+        typeof(PictureInPictureFrameAck), typeof(PictureInPictureControl), typeof(PictureInPictureResized),
     ];
 
     private static readonly Type[] EngineMessageTypes =
@@ -46,6 +47,7 @@ public static class IpcSerializer
         typeof(NetworkRequestStarted), typeof(NetworkResponseReceived), typeof(NetworkRequestFinished), typeof(NetworkRequestFailed),
         typeof(RequestPaused),
         typeof(ResponseBody), typeof(PerformanceMetricsReported), typeof(MediaFullscreenRequested),
+        typeof(PictureInPictureChanged), typeof(PictureInPictureFrame),
         typeof(DebuggerScriptParsed), typeof(DebuggerPaused), typeof(DebuggerResumed), typeof(JavaScriptDialogRequested),
         typeof(CloseAllowed), typeof(CloseCancelled), typeof(FindResult),
         typeof(DownloadStarted), typeof(DownloadData), typeof(DownloadFinished), typeof(ContextMenuRequested), typeof(AuthenticationRequested), typeof(ClipboardReadRequested), typeof(DropEffectChanged),
@@ -182,6 +184,11 @@ public static class IpcSerializer
 [JsonSerializable(typeof(CursorChanged))]
 [JsonSerializable(typeof(LinkClicked))]
 [JsonSerializable(typeof(MediaFullscreenRequested))]
+[JsonSerializable(typeof(PictureInPictureChanged))]
+[JsonSerializable(typeof(PictureInPictureFrame))]
+[JsonSerializable(typeof(PictureInPictureFrameAck))]
+[JsonSerializable(typeof(PictureInPictureControl))]
+[JsonSerializable(typeof(PictureInPictureResized))]
 [JsonSerializable(typeof(UnsafeUrlContinueRequested))]
 [JsonSerializable(typeof(UnsafeUrlBackRequested))]
 [JsonSerializable(typeof(ContinueToUnsafeUrl))]

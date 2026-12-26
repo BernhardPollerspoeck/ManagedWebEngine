@@ -501,6 +501,23 @@ public class MediaEncryptedEvent(string type) : Event(type)
     public object? InitData { get; set; }
 }
 
+/// <summary>
+/// The window of a video in Picture-in-Picture (#1508): its size in CSS px, 0 × 0 once the video left it; fires resize when
+/// the person resizes the host's window.
+/// </summary>
+public sealed class PictureInPictureWindow : EventTarget
+{
+    public int Width { get; set; }
+
+    public int Height { get; set; }
+}
+
+/// <summary>enterpictureinpicture and leavepictureinpicture (#1508): the Picture-in-Picture window of the video.</summary>
+public class PictureInPictureEvent(string type) : Event(type)
+{
+    public PictureInPictureWindow? PictureInPictureWindow { get; init; }
+}
+
 /// <summary>A user interface event: its window and detail (the click count for clicks).</summary>
 public class UIEvent(string type) : Event(type)
 {
