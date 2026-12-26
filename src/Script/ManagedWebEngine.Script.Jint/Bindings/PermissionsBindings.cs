@@ -9,8 +9,9 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 /// The Permissions API of a window (#1504): <c>navigator.permissions.query({ name })</c> for camera, microphone and
 /// display-capture, resolving to a PermissionStatus (state "granted", "denied" or "prompt", and onchange), written in
 /// JavaScript (<see cref="Source"/>). The state comes from <see cref="IScriptHost.PermissionQuery"/>, which asks the host;
-/// a new decision for the document's origin reaches <see cref="IScriptHost.SetPermissionListener"/>, and every
-/// PermissionStatus of that name whose state differs fires change. Other names reject TypeError, as in Chrome for an
+/// a new decision for the document's origin reaches <see cref="IScriptHost.SetPermissionListener"/>, and the PermissionStatus
+/// of that name fires change when its state differs. A realm keeps one PermissionStatus per name, which every query of the
+/// name resolves to (and updates), so a page that polls does not pile up objects. Other names reject TypeError, as in Chrome for an
 /// unknown name.
 /// </summary>
 internal sealed class PermissionsBindings
@@ -61,7 +62,7 @@ internal sealed class PermissionsBindings
           const tag = (C, name) => Object.defineProperty(C.prototype, Symbol.toStringTag, { value: name, configurable: true });
           const KEY = {};
           const NAMES = ['camera', 'microphone', 'display-capture'];
-          const statuses = [];
+          const statuses = new Map();   // name -> the realm's one PermissionStatus of it, so repeated queries do not pile up
 
           class PermissionStatus extends EventTarget {
             #name; #state; #onchange = null;
@@ -110,8 +111,9 @@ internal sealed class PermissionsBindings
                   return;
                 }
                 const started = native.query(name, (state) => {
-                  const status = new PermissionStatus(KEY, name, state);
-                  statuses.push(status);
+                  let status = statuses.get(name);
+                  if (status) update.call(status, name, state);
+                  else statuses.set(name, status = new PermissionStatus(KEY, name, state));
                   resolve(status);
                 });
                 if (!started) reject(new DOMException("Failed to execute 'query' on 'Permissions': The permissions are not available.", 'InvalidStateError'));
@@ -120,7 +122,7 @@ internal sealed class PermissionsBindings
           }
           tag(Permissions, 'Permissions');
 
-          native.listen((name, state) => { for (const status of statuses) update.call(status, name, state); });
+          native.listen((name, state) => { for (const status of statuses.values()) update.call(status, name, state); });
           define('Permissions', Permissions);
           define('PermissionStatus', PermissionStatus);
           const permissions = new Permissions(KEY);

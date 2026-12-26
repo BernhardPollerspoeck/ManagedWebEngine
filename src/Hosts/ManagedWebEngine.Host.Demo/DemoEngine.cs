@@ -172,10 +172,13 @@ internal static class DemoEngine
     {
         try
         {
-            return new SitePermissionStore(PermissionFolder);
+            var store = new SitePermissionStore(PermissionFolder);
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => store.Dispose();
+            return store;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
+            // Also when another demo has the folder open: its windows ask every time.
             DemoLog.Error("The site permissions are not stored.", exception);
             return null;
         }

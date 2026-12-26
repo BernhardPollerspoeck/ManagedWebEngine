@@ -14,7 +14,7 @@ internal sealed partial class ScriptRunner
 
     Task<string>? IScriptHost.PermissionQuery(string name, ScriptCallback completion)
     {
-        if (_worker is not null || _disposed || _context is null || KindOf(name) is not { } kind)
+        if (_worker is not null || _disposed || _context is null || PermissionNames.KindOf(name) is not { } kind)
         {
             return null;
         }
@@ -33,7 +33,7 @@ internal sealed partial class ScriptRunner
     {
         if (_worker is null && !_disposed && _permissionListener is not null && _document.Origin.Serialize() == origin)
         {
-            _ = QueuePermissionChange(Page.FeatureOf(kind), NameOf(state));
+            _ = QueuePermissionChange(PermissionNames.Of(kind)!, PermissionNames.Of(state));
         }
     }
 
@@ -50,20 +50,5 @@ internal sealed partial class ScriptRunner
     }
 
     private static async Task<string> QueryPermissionAsync(Page page, string origin, PermissionKind kind) =>
-        NameOf(await page.QueryPermissionAsync(origin, kind));
-
-    private static PermissionKind? KindOf(string name) => name switch
-    {
-        "camera" => PermissionKind.Camera,
-        "microphone" => PermissionKind.Microphone,
-        "display-capture" => PermissionKind.DisplayCapture,
-        _ => null,
-    };
-
-    private static string NameOf(PermissionState state) => state switch
-    {
-        PermissionState.Granted => "granted",
-        PermissionState.Denied => "denied",
-        _ => "prompt",
-    };
+        PermissionNames.Of(await page.QueryPermissionAsync(origin, kind));
 }

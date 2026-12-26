@@ -303,15 +303,6 @@ public readonly record struct ClipboardFile(string Name, string Type, byte[] Dat
 }
 
 /// <summary>
-/// The host's answer to <see cref="PermissionRequested"/> with the same RequestId (#1504): Allowed true when the site may use
-/// every kind it asked for (for a query: when the stored state is granted); State is what a query of the kinds says from now
-/// on: <see cref="PermissionState.Granted"/> or <see cref="PermissionState.Denied"/> for a stored decision,
-/// <see cref="PermissionState.Prompt"/> when nothing is stored (also after "only this time"). An unknown RequestId is ignored.
-/// </summary>
-public sealed record PermissionAnswered(PageId Page, long RequestId, bool Allowed, PermissionState State = PermissionState.Prompt)
-    : HostMessage(Page);
-
-/// <summary>
 /// The host's answer to <see cref="ClipboardReadRequested"/> with the same RequestId (#1423): Allowed false when the person
 /// refused (the page's promise rejects NotAllowedError); otherwise the clipboard's Text, Html (the fragment only) and Files.
 /// An unknown RequestId is ignored.
@@ -1080,6 +1071,25 @@ public sealed record PermissionRequested(PageId Page, long RequestId, string Ori
     public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Origin, Query, Kinds.Length);
 }
 
+/// <summary>
+/// The host's answer to <see cref="PermissionRequested"/> with the same RequestId (#1504): Allowed true when the site may use
+/// every kind it asked for (for a query: when the stored state is granted). States holds, per kind of the request and in its
+/// order, what a query of that kind says from now on: <see cref="PermissionState.Granted"/> or
+/// <see cref="PermissionState.Denied"/> for a stored decision, <see cref="PermissionState.Prompt"/> when nothing is stored
+/// (also after "only this time"); null: every kind is prompt. An unknown RequestId is ignored.
+/// </summary>
+public sealed record PermissionAnswered(PageId Page, long RequestId, bool Allowed, PermissionState[]? States = null) : HostMessage(Page)
+{
+    public bool Equals(PermissionAnswered? other) =>
+        other is not null && base.Equals(other) && RequestId == other.RequestId && Allowed == other.Allowed
+        && (States ?? []).AsSpan().SequenceEqual(other.States ?? []);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Allowed, States?.Length);
+
+    /// <summary>The state of the request's kind at <paramref name="index"/>: prompt where States says nothing.</summary>
+    public PermissionState StateAt(int index) => States is { } states && index < states.Length ? states[index] : PermissionState.Prompt;
+}
+
 /// <summary>What a site may ask for per origin (#1504), as the Permissions API names them: camera, microphone, display-capture.</summary>
 public enum PermissionKind
 {
@@ -1094,6 +1104,49 @@ public enum PermissionState
     Prompt,
     Granted,
     Denied,
+}
+
+/// <summary>
+/// The Permissions API's names of <see cref="PermissionKind"/> (camera, microphone, display-capture, also the Permissions
+/// Policy features) and of <see cref="PermissionState"/> (prompt, granted, denied), for the engine, the script bindings'
+/// host and the host's store (#1504).
+/// </summary>
+public static class PermissionNames
+{
+    /// <summary>The name of <paramref name="kind"/>; null for a value outside the enum.</summary>
+    public static string? Of(PermissionKind kind) => kind switch
+    {
+        PermissionKind.Camera => "camera",
+        PermissionKind.Microphone => "microphone",
+        PermissionKind.DisplayCapture => "display-capture",
+        _ => null,
+    };
+
+    /// <summary>The name of <paramref name="state"/>.</summary>
+    public static string Of(PermissionState state) => state switch
+    {
+        PermissionState.Granted => "granted",
+        PermissionState.Denied => "denied",
+        _ => "prompt",
+    };
+
+    /// <summary>The kind of <paramref name="name"/>; null for any other name.</summary>
+    public static PermissionKind? KindOf(string? name) => name switch
+    {
+        "camera" => PermissionKind.Camera,
+        "microphone" => PermissionKind.Microphone,
+        "display-capture" => PermissionKind.DisplayCapture,
+        _ => null,
+    };
+
+    /// <summary>The state of <paramref name="name"/>; null for any other name.</summary>
+    public static PermissionState? StateOf(string? name) => name switch
+    {
+        "prompt" => PermissionState.Prompt,
+        "granted" => PermissionState.Granted,
+        "denied" => PermissionState.Denied,
+        _ => null,
+    };
 }
 
 /// <summary>

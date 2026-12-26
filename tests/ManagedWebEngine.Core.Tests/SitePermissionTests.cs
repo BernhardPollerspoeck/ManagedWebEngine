@@ -20,31 +20,43 @@ public sealed class SitePermissionTests
         var pages = new Pages(new Dictionary<string, string>
         {
             ["https://site.test/"] = "<iframe src='https://other.test/frame'></iframe><iframe allow='camera' src='https://third.test/frame'></iframe>"
-                + "<script>navigator.permissions.query({name:'camera'}).then(s=>{console.log('query|'+s.name+'|'+s.state+'|'+(s instanceof PermissionStatus));"
-                + "s.onchange=()=>console.log('change|'+s.state);});"
+                + "<iframe allow='camera' src='data:text/html,<p>data</p>'></iframe>"
+                + "<script>for(const n of ['camera','microphone'])navigator.permissions.query({name:n}).then(s=>{console.log('query|'+s.name+'|'+s.state+'|'+(s instanceof PermissionStatus));"
+                + "s.onchange=()=>console.log('change|'+s.name+'|'+s.state);});"
                 + "navigator.permissions.query({name:'geolocation'}).catch(e=>console.log('unknown|'+e.name));</script>",
             ["https://other.test/frame"] = "<p>other</p>",
             ["https://third.test/frame"] = "<p>third</p>",
         });
         await using var session = await Session.OpenAsync(string.Empty, http: pages, url: "https://site.test/", scripts: true);
 
-        // The query asks the host without a question; nothing stored: prompt.
-        // (The page's script ran while it loaded.)
-        var query = session.Received.OfType<PermissionRequested>().SingleOrDefault()
-            ?? (await ReadUntilAsync(session, m => m is PermissionRequested)).OfType<PermissionRequested>().Single();
-        Assert.Equal(("https://site.test", true, PermissionKind.Camera), (query.Origin, query.Query, query.Kinds.Single()));
-        await session.SendAsync(new PermissionAnswered(Id, query.RequestId, false, PermissionState.Prompt));
-        await ReadUntilAsync(session, m => m is ConsoleMessage { Text: var t } && t.StartsWith("query", StringComparison.Ordinal));
+        // The queries ask the host without a question; nothing stored: prompt. (The page's script ran while it loaded.)
+        var queries = session.Received.OfType<PermissionRequested>().ToList();
+        while (queries.Count < 2)
+        {
+            queries.AddRange((await session.SyncAsync()).OfType<PermissionRequested>());
+        }
 
-        // The top-level document asks and waits for the host's answer; a remembered allow fires change.
+        Assert.All(queries, q => Assert.Equal(("https://site.test", true), (q.Origin, q.Query)));
+        Assert.Equal([PermissionKind.Camera, PermissionKind.Microphone], queries.Select(q => q.Kinds.Single()).Order());
+        foreach (var query in queries)
+        {
+            await session.SendAsync(new PermissionAnswered(Id, query.RequestId, false, [PermissionState.Prompt]));
+        }
+
+        await ReadUntilAsync(session, m => m is ConsoleMessage { Text: var t } && t.StartsWith("query|microphone", StringComparison.Ordinal));
+
+        // The top-level document asks and waits for the host's answer; the camera's new state fires change, the microphone's
+        // unchanged one (allowed only this time) does not.
         var request = session.Engine.RequestPermissionAsync(Id, "https://site.test", [PermissionKind.Camera, PermissionKind.Microphone]);
         var asked = (await ReadUntilAsync(session, m => m is PermissionRequested)).OfType<PermissionRequested>().Single();
         Assert.Equal(new PermissionRequested(Id, asked.RequestId, "https://site.test", [PermissionKind.Camera, PermissionKind.Microphone]), asked);
         Assert.False(request.IsCompleted);
-        await session.SendAsync(new PermissionAnswered(Id, asked.RequestId, true, PermissionState.Granted));
+        await session.SendAsync(new PermissionAnswered(Id, asked.RequestId, true, [PermissionState.Granted, PermissionState.Prompt]));
         Assert.True(await request);
         await ReadUntilAsync(session, m => m is ConsoleMessage { Text: var t } && t.StartsWith("change", StringComparison.Ordinal));
 
+        // A data: frame has an opaque origin ("null", one key for every such document): refused without asking.
+        Assert.False(await session.Engine.RequestPermissionAsync(Id, "null", [PermissionKind.Camera]));
         // A frame without allow="camera": refused by the Permissions Policy, the host is not asked.
         Assert.False(await session.Engine.RequestPermissionAsync(Id, "https://other.test", [PermissionKind.Camera]));
         // A frame with allow="camera" asks with its own origin; the microphone it was not given is refused without asking.
@@ -52,14 +64,15 @@ public sealed class SitePermissionTests
         var framed = session.Engine.RequestPermissionAsync(Id, "https://third.test", [PermissionKind.Camera]);
         var frameAsked = (await ReadUntilAsync(session, m => m is PermissionRequested)).OfType<PermissionRequested>().ToList();
         Assert.Equal("https://third.test", Assert.Single(frameAsked).Origin);
-        await session.SendAsync(new PermissionAnswered(Id, frameAsked[0].RequestId, false, PermissionState.Prompt));
+        await session.SendAsync(new PermissionAnswered(Id, frameAsked[0].RequestId, false, [PermissionState.Prompt]));
         Assert.False(await framed);
 
         var log = Lines([.. session.Received]);
         Assert.Contains("query|camera|prompt|true", log);
+        Assert.Contains("query|microphone|prompt|true", log);
         Assert.Contains("unknown|TypeError", log);
-        Assert.Equal(["change|granted"], log.Where(l => l.StartsWith("change", StringComparison.Ordinal)));
-        Assert.Equal(3, session.Received.OfType<PermissionRequested>().Count());
+        Assert.Equal(["change|camera|granted"], log.Where(l => l.StartsWith("change", StringComparison.Ordinal)));
+        Assert.Equal(4, session.Received.OfType<PermissionRequested>().Count());
     }
 
     private static async Task<List<EngineMessage>> ReadUntilAsync(Session session, Func<EngineMessage, bool> until)

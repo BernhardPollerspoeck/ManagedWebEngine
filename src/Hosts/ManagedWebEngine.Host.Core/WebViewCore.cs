@@ -1080,50 +1080,59 @@ public sealed class WebViewCore
     }
 
     // A permission request or query (#1504): a query and a request the store decides for every kind are answered at once,
-    // the rest asks the person through PermissionRequested.
+    // the rest asks the person through PermissionRequested. A request without kinds, with a kind outside the enum or with an
+    // origin that is no http(s) tuple origin (an opaque "null" would be one key for every sandboxed document) is refused
+    // without asking or storing.
     private void AnswerPermission(PermissionRequested request)
     {
-        var store = PermissionStore;
-        var states = request.Kinds.Select(kind => store?.Get(request.Origin, kind) ?? PermissionState.Prompt).ToList();
-        if (request.Query)
-        {
-            var state = states.Count == 0 ? PermissionState.Prompt : states[0];
-            Send(new PermissionAnswered(_page, request.RequestId, state == PermissionState.Granted, state));
-            return;
-        }
-
-        if (states.Count > 0 && states.Contains(PermissionState.Denied))
-        {
-            Send(new PermissionAnswered(_page, request.RequestId, Allowed: false, PermissionState.Denied));
-            return;
-        }
-
-        if (states.Count > 0 && states.All(state => state == PermissionState.Granted))
-        {
-            Send(new PermissionAnswered(_page, request.RequestId, Allowed: true, PermissionState.Granted));
-            return;
-        }
-
         var id = request.RequestId;
         var origin = request.Origin;
-        var kinds = request.Kinds;
+        PermissionKind[] kinds = [.. (request.Kinds ?? []).Distinct()];
+        if (kinds.Length == 0 || kinds.Any(kind => PermissionNames.Of(kind) is null) || !IsPermissionOrigin(origin))
+        {
+            Send(new PermissionAnswered(_page, id, Allowed: false, [.. kinds.Select(_ => PermissionState.Denied)]));
+            return;
+        }
+
+        var store = PermissionStore;
+        PermissionState[] states = [.. kinds.Select(kind => store?.Get(origin, kind) ?? PermissionState.Prompt)];
+        if (request.Query || states.Contains(PermissionState.Denied) || states.All(state => state == PermissionState.Granted))
+        {
+            // A query, a stored denial of any kind or a stored grant of every kind: the stored states, without asking.
+            Send(new PermissionAnswered(_page, id, states.All(state => state == PermissionState.Granted), states));
+            return;
+        }
+
         var args = new WebViewPermissionEventArgs(origin, kinds, (allow, remember) =>
         {
-            var state = PermissionState.Prompt;
+            var decided = states;
             if (remember && store is not null)
             {
-                state = allow ? PermissionState.Granted : PermissionState.Denied;
-                foreach (var kind in kinds)
+                var state = allow ? PermissionState.Granted : PermissionState.Denied;
+                decided = [.. kinds.Select(_ => state)];
+                try
                 {
-                    store.Set(origin, kind, state);
+                    foreach (var kind in kinds)
+                    {
+                        store.Set(origin, kind, state);
+                    }
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    // Not stored (a full disk, no write access): the page still gets the person's answer, this time only.
+                    decided = states;
                 }
             }
 
-            Send(new PermissionAnswered(_page, id, allow, state));
+            Send(new PermissionAnswered(_page, id, allow, decided));
         });
         PermissionRequested?.Invoke(this, args);
         args.CompleteUnlessDeferred();
     }
+
+    private static bool IsPermissionOrigin(string? origin) =>
+        Uri.TryCreate(origin, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" && uri.Host.Length > 0
+        && uri.GetLeftPart(UriPartial.Authority).Equals(origin, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Searches the page's visible text for <paramref name="text"/> (#1297): every match is highlighted, the active one in its

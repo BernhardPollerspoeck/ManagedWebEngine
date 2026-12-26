@@ -17,21 +17,14 @@ internal sealed partial class Page
     private readonly Dictionary<long, TaskCompletionSource<PermissionAnswered>> _permissionAnswers = [];
     private long _lastPermissionRequest;
 
-    /// <summary>The Permissions Policy feature of a kind (Permissions Policy, #1425): camera, microphone, display-capture.</summary>
-    internal static string FeatureOf(PermissionKind kind) => kind switch
-    {
-        PermissionKind.Camera => "camera",
-        PermissionKind.Microphone => "microphone",
-        _ => "display-capture",
-    };
-
     /// <summary>
     /// Whether <paramref name="document"/> of <paramref name="context"/> may ask for <paramref name="kinds"/> at all: a secure
-    /// context whose Permissions Policy enables each kind's feature.
+    /// context of a tuple origin (an opaque one, a sandboxed or data: frame, would share the key "null" with every other) whose
+    /// Permissions Policy enables each kind's feature (its name, <see cref="PermissionNames"/>).
     /// </summary>
     internal static bool MayAskForPermission(BrowsingContext context, Document document, IEnumerable<PermissionKind> kinds) =>
-        ScriptRunner.SecureContextOf(document.Url, context, ownerIsSecure: true)
-        && kinds.All(kind => BrowsingContext.FeatureEnabled(document, FeatureOf(kind)));
+        !document.Origin.IsOpaque && ScriptRunner.SecureContextOf(document.Url, context, ownerIsSecure: true)
+        && kinds.All(kind => PermissionNames.Of(kind) is { } feature && BrowsingContext.FeatureEnabled(document, feature));
 
     /// <summary>
     /// <paramref name="document"/> of <paramref name="context"/> wants <paramref name="kinds"/>: true when the host allowed all
@@ -46,8 +39,13 @@ internal sealed partial class Page
         }
 
         var origin = document.Origin.Serialize();
-        var answer = await AskPermissionAsync(origin, [.. kinds.Distinct()], query: false);
-        PermissionStateKnown(origin, kinds, answer.State);
+        PermissionKind[] asked = [.. kinds.Distinct()];
+        var answer = await AskPermissionAsync(origin, asked, query: false);
+        for (var i = 0; i < asked.Length; i++)
+        {
+            PermissionStateKnown(origin, asked[i], answer.StateAt(i));
+        }
+
         return answer.Allowed;
     }
 
@@ -55,7 +53,7 @@ internal sealed partial class Page
     internal async Task<PermissionState> QueryPermissionAsync(string origin, PermissionKind kind)
     {
         var answer = await AskPermissionAsync(origin, [kind], query: true);
-        return answer.State;
+        return answer.StateAt(0);
     }
 
     private Task<PermissionAnswered> AskPermissionAsync(string origin, PermissionKind[] kinds, bool query)
@@ -87,19 +85,13 @@ internal sealed partial class Page
         waiting.TrySetResult(answer);
     }
 
-    // A request's answer says the origin's state from now on: the documents of that origin hear of it (their PermissionStatus
-    // objects fire change where the state differs from theirs).
-    private void PermissionStateKnown(string origin, IEnumerable<PermissionKind> kinds, PermissionState state)
+    // A request's answer says the origin's state of each kind from now on: the documents of that origin hear of it (their
+    // PermissionStatus objects fire change where the state differs from theirs).
+    private void PermissionStateKnown(string origin, PermissionKind kind, PermissionState state)
     {
         foreach (var context in Top.Descendants())
         {
-            if (context.Scripts is { } runner)
-            {
-                foreach (var kind in kinds)
-                {
-                    runner.PermissionChanged(origin, kind, state);
-                }
-            }
+            context.Scripts?.PermissionChanged(origin, kind, state);
         }
     }
 }

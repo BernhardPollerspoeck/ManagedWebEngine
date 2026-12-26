@@ -1023,7 +1023,7 @@ public sealed class WindowScreenshotTests
                 var window = new MainWindow(connection, server.Url("/")) { Width = 900, Height = 600 };
                 var view = window.WebView;
                 // The test's own store, not the person's app-data folder.
-                var store = new SitePermissionStore(folder);
+                using var store = new SitePermissionStore(folder);
                 view.Core.PermissionStore = store;
                 window.Show();
                 RunUntil(window, () => view.Title == "Besprechung" && !view.IsLoading);

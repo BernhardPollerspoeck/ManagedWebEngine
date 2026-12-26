@@ -1275,6 +1275,7 @@ internal sealed class BrowserTab
                     await _engine.SendAsync(new PermissionAnswered(_page, permission.RequestId, Allowed: false), cancellationToken)
                         .ConfigureAwait(false);
                     break;
+
                 case AuthenticationRequested login:
                     // The test browser has no login dialog (#1299): cancelled, the server's 401 page is shown.
                     await _engine.SendAsync(new AuthenticationAnswered(_page, login.RequestId, Cancelled: true), cancellationToken)

@@ -608,6 +608,15 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                     continue;
                 }
 
+                if (message is PermissionRequested permission && !SameSite(page.Url, permission.Origin))
+                {
+                    // A top-level renderer names an origin of another site than its page's (#1504): refused, so a compromised
+                    // renderer cannot use another site's stored permissions either.
+                    Send(page, new PermissionAnswered(page.Create.Page, permission.RequestId, Allowed: false,
+                        [.. permission.Kinds.Select(_ => PermissionState.Denied)]));
+                    continue;
+                }
+
                 _toHost.Writer.TryWrite(message);
             }
         }
@@ -883,7 +892,8 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
             case PermissionRequested request when !SameSite(framePage.FrameUrl, request.Origin):
                 // A renderer names an origin of another site than the one the manager sent its frame to: refused, so a
                 // compromised renderer cannot use another site's stored permissions (#1504).
-                Send(framePage, new PermissionAnswered(framePage.Create.Page, request.RequestId, Allowed: false, PermissionState.Denied));
+                Send(framePage, new PermissionAnswered(framePage.Create.Page, request.RequestId, Allowed: false,
+                    [.. request.Kinds.Select(_ => PermissionState.Denied)]));
                 break;
             case PermissionRequested request:
                 // A frame's permission request or query (#1504): its renderer has checked the secure context and the

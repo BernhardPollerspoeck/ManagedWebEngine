@@ -520,7 +520,7 @@ public sealed class SiteIsolationTests
                 {
                     case PermissionRequested request:
                         requests.Add(request);
-                        await manager.SendAsync(new PermissionAnswered(request.Page, request.RequestId, true, PermissionState.Granted), timeout.Token);
+                        await manager.SendAsync(new PermissionAnswered(request.Page, request.RequestId, true, [PermissionState.Granted]), timeout.Token);
                         break;
                     case ConsoleMessage line:
                         results[page] = line.Text;
