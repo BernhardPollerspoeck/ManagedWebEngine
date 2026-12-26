@@ -21,7 +21,7 @@ internal sealed unsafe class GStreamerAudioOutput(string sink) : IAudioOutput
     private nint _pipeline;
     private nint _source;
     private Thread? _bus;
-    private volatile bool _stopping;
+    private CancellationTokenSource? _busStop;
     private long _written;
     private long _played;
     private double _deviceLatency;
@@ -100,9 +100,10 @@ internal sealed unsafe class GStreamerAudioOutput(string sink) : IAudioOutput
             else
             {
                 _state = AudioOutputState.Playing;
-                _stopping = false;
-                _bus = new Thread(WatchBus) { IsBackground = true, Name = "GStreamer audio output bus" };
-                _bus.Start(_pipeline);
+                // Each pipeline has its own bus thread and stop: a handler on the old bus thread may open the output again.
+                var stop = new CancellationTokenSource();
+                (_busStop, _bus) = (stop, new Thread(() => WatchBus(_pipeline, stop.Token)) { IsBackground = true, Name = "GStreamer audio output bus" });
+                _bus.Start();
             }
         }
 
@@ -147,12 +148,17 @@ internal sealed unsafe class GStreamerAudioOutput(string sink) : IAudioOutput
         Thread? bus;
         lock (_lock)
         {
-            _stopping = true;
+            _busStop?.Cancel();
             bus = _bus;
-            _bus = null;
+            (_bus, _busStop) = (null, null);
         }
 
-        bus?.Join();
+        // A handler of an event on the bus thread itself may stop the output: that thread ends after the handler returns.
+        if (bus is not null && bus != Thread.CurrentThread)
+        {
+            bus.Join();
+        }
+
         lock (_lock)
         {
             Release();
@@ -198,13 +204,12 @@ internal sealed unsafe class GStreamerAudioOutput(string sink) : IAudioOutput
     }
 
     // The pipeline's bus until Stop: an error fails the output, a new latency is measured and reported as DeviceChanged.
-    private void WatchBus(object? state)
+    private void WatchBus(nint pipeline, CancellationToken stop)
     {
-        var pipeline = (nint)state!;
         var bus = Native.gst_element_get_bus(pipeline);
         try
         {
-            while (!_stopping)
+            while (!stop.IsCancellationRequested)
             {
                 var message = Native.gst_bus_timed_pop(bus, 50_000_000);
                 if (message == 0)

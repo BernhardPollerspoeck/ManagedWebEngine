@@ -20,6 +20,7 @@ internal sealed class AudioRenderLoop : IDisposable
     private readonly CancellationTokenSource _stop = new();
     private int _pending;
     private Thread? _thread;
+    private bool _disposed;
 
     private AudioRenderLoop(IAudioOutput output, AudioOutputFormat format, Action<Span<float>> render)
     {
@@ -101,6 +102,12 @@ internal sealed class AudioRenderLoop : IDisposable
 
     public void Dispose()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
         _stop.Cancel();
         _thread?.Join();
         _output.Dispose();

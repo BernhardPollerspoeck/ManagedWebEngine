@@ -14,7 +14,7 @@ public sealed class AudioRenderLoopTests
     private const double Frequency = 440;
 
     [Fact]
-    public void SineToneArrivesWholeAndInOrderWithASteadyClockOverSixtySeconds()
+    public void Sine_tone_arrives_whole_and_in_order_with_a_steady_clock_over_sixty_seconds()
     {
         var backend = new TestMediaBackend { AudioOutputCapacity = 2048 };
         long frame = 0;
@@ -56,7 +56,7 @@ public sealed class AudioRenderLoopTests
     }
 
     [Fact]
-    public void AFailedOutputEndsTheLoop()
+    public void A_failed_output_ends_the_loop()
     {
         var backend = new TestMediaBackend();
         using var loop = AudioRenderLoop.Open(backend, new AudioOutputFormat(Rate, 1), samples => samples.Fill(0.5f))!;

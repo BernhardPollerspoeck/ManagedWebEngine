@@ -12,6 +12,9 @@ namespace ManagedWebEngine.Ipc;
 internal sealed class AudioRing(MappedSegment segment, int frames, int channels)
 {
     public const int HeaderSize = 64;
+
+    /// <summary>The most sound a ring may hold, in seconds: the media process refuses a larger one.</summary>
+    public const int MaxRingSeconds = 10;
     private const int WrittenOffset = 0, TakenOffset = 8, PlayedOffset = 16, LatencyOffset = 24;
 
     public MappedSegment Segment => segment;

@@ -230,8 +230,17 @@ public static class MediaServer
         {
             var (output, rate, channels, frames) = (reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32());
             var segment = OpenSegment(stream, reader.ReadString());
+
+            // An id the renderer uses again frees its old output first, so nothing stays behind unreachable.
+            if (_outputs.TryRemove(output, out var previous))
+            {
+                previous.Dispose();
+            }
+
+            // At most MaxRingSeconds of frames, so the ring stays far below 2 GiB, whatever segment the renderer sent.
             string? error = null;
-            if (rate is < 1 or > 768_000 || channels is < 1 or > 32 || frames < 1 || AudioRing.SizeFor(frames, channels) > segment.Capacity)
+            if (rate is < 1 or > 768_000 || channels is < 1 or > 32 || frames < 1 || frames > rate * AudioRing.MaxRingSeconds
+                || AudioRing.SizeFor(frames, channels) > segment.Capacity)
             {
                 error = "The audio output's format or ring is invalid.";
             }
@@ -838,22 +847,36 @@ public static class MediaServer
             _stop.Dispose();
         }
 
+        // The frames taken are counted here only: the renderer can write the ring's header, so it is never read back. The pump
+        // ends when the device failed; anything unexpected (a renderer's nonsense) ends this output with an Error, never the process.
         private void Pump()
         {
-            var taken = ring.Taken;
-            while (!_stop.IsCancellationRequested)
+            long taken = 0;
+            try
             {
-                // The renderer's counter only counts up to a full ring; anything else is nonsense and is not read.
-                var available = (int)Math.Clamp(ring.Written - taken, 0, ring.Frames);
-                var took = available == 0 ? 0 : device.Write(ring.Samples(taken, available));
-                taken += took;
-                ring.Taken = taken;
-                ring.Played = device.PlayedFrames;
-                ring.Latency = device.Latency;
-                if (took == 0 || took == available)
+                while (!_stop.IsCancellationRequested && device.State == AudioOutputState.Playing)
                 {
-                    _stop.Token.WaitHandle.WaitOne(PumpInterval);
+                    // The renderer's counter only counts up to a full ring; anything else is nonsense and is not read.
+                    var available = (int)Math.Clamp(ring.Written - taken, 0, ring.Frames);
+                    var took = available == 0 ? 0 : device.Write(ring.Samples(taken, available));
+                    taken += took;
+                    ring.Taken = taken;
+                    ring.Played = device.PlayedFrames;
+                    ring.Latency = device.Latency;
+                    if (took == 0 || took == available)
+                    {
+                        _stop.Token.WaitHandle.WaitOne(PumpInterval);
+                    }
                 }
+            }
+            catch (Exception exception)
+            {
+                device.Stop();
+                connection.Send(MediaMessageKind.AudioEvent, id, w =>
+                {
+                    w.Write((byte)AudioOutputEventKind.Error);
+                    w.WriteNullableString(exception.Message);
+                });
             }
         }
 

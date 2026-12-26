@@ -742,7 +742,8 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
     /// <summary>
     /// An audio output in the media process (#1509), by its id: <see cref="Write"/> copies into the ring and moves its counter,
     /// the clock and the latency are read from the ring's header, which the media process keeps. When the media process ended
-    /// the output fails with an Error event and every write returns 0 at once.
+    /// or the device failed, the output fails with one Error event, every write returns 0 at once and the clock stays where it
+    /// was; Stop and Dispose still free the output in the media process.
     /// </summary>
     internal sealed class RemoteAudioOutput(Func<Channel?> connect) : IAudioOutput
     {
@@ -756,6 +757,8 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
         private AudioRing? _ring;
         private AudioOutputFormat _format;
         private AudioOutputState _state;
+        private long _lastPlayed;
+        private bool _disposed;
 
         public int Id { get; } = Interlocked.Increment(ref _nextId);
 
@@ -778,7 +781,7 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
             {
                 lock (_lock)
                 {
-                    return _ring?.Played ?? 0;
+                    return _ring?.Played ?? _lastPlayed;
                 }
             }
         }
@@ -813,7 +816,8 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
             var channel = connect();
             lock (_lock)
             {
-                (_format, _channel, _state) = (format, channel, AudioOutputState.Closed);
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                (_format, _channel, _state, _lastPlayed) = (format, channel, AudioOutputState.Closed, 0);
             }
 
             // Not under the lock: an Error event may come before the answer, and the read loop that brings it takes the lock.
@@ -823,13 +827,18 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
             {
                 if (_state == AudioOutputState.Failed)
                 {
-                    // Failed while it opened (its Error event came already).
+                    // Failed while it opened (its Error event came already); Stop or Dispose frees it in the media process.
                     ring?.Segment.Dispose();
                     return;
                 }
 
+                if (ring is null)
+                {
+                    channel?.RemoveOutput(Id);
+                    _channel = null;
+                }
+
                 _ring = ring;
-                _channel = ring is null ? null : channel;
                 _state = ring is null ? AudioOutputState.Failed : AudioOutputState.Playing;
             }
 
@@ -867,13 +876,7 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
         {
             lock (_lock)
             {
-                if (_channel is { } channel)
-                {
-                    channel.RemoveOutput(Id);
-                    channel.Send(MediaWire.Message(MediaMessageKind.StopAudio, Id));
-                }
-
-                Release(_state == AudioOutputState.Playing ? AudioOutputState.Closed : _state);
+                Close(MediaMessageKind.StopAudio);
             }
         }
 
@@ -881,20 +884,24 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
         {
             lock (_lock)
             {
-                _channel?.RemoveOutput(Id);
-                _channel?.Send(MediaWire.Message(MediaMessageKind.DisposeAudio, Id));
-                Release(_state == AudioOutputState.Playing ? AudioOutputState.Closed : _state);
+                Close(MediaMessageKind.DisposeAudio);
+                _disposed = true;
             }
         }
 
-        /// <summary>An event of the output in the media process.</summary>
+        /// <summary>An event of the output in the media process; after a failure or Dispose nothing more is reported.</summary>
         internal void OnEvent(AudioOutputEventKind kind, string? message)
         {
-            if (kind == AudioOutputEventKind.Error)
+            lock (_lock)
             {
-                lock (_lock)
+                if (_disposed || _state == AudioOutputState.Failed)
                 {
-                    Release(AudioOutputState.Failed);
+                    return;
+                }
+
+                if (kind == AudioOutputEventKind.Error)
+                {
+                    DropRing(AudioOutputState.Failed);
                 }
             }
 
@@ -906,11 +913,29 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
 
         private int Writable() => _ring is { } ring ? (int)Math.Max(0, ring.Frames - (ring.Written - ring.Taken)) : 0;
 
-        private void Release(AudioOutputState state)
+        // Frees the output in the media process (also a failed one, whose device and ring it still keeps) and here.
+        private void Close(MediaMessageKind kind)
         {
-            _ring?.Segment.Dispose();
-            _ring = null;
-            _channel = null;
+            if (_channel is { } channel)
+            {
+                channel.RemoveOutput(Id);
+                channel.Send(MediaWire.Message(kind, Id));
+                _channel = null;
+            }
+
+            DropRing(_state == AudioOutputState.Playing ? AudioOutputState.Closed : _state);
+        }
+
+        // The clock keeps its last value, so it never goes back after a failure or a stop.
+        private void DropRing(AudioOutputState state)
+        {
+            if (_ring is { } ring)
+            {
+                _lastPlayed = ring.Played;
+                ring.Segment.Dispose();
+                _ring = null;
+            }
+
             _state = state;
         }
     }

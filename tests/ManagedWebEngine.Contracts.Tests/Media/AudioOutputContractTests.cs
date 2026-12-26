@@ -11,12 +11,8 @@ namespace ManagedWebEngine.Contracts.Tests.Media;
 /// ring in shared memory as a renderer does. 60 s of a sine tone must arrive whole and in order, with a clock that never goes
 /// back and a latency that stays within the ring; an ended media process fails the output without blocking a write.
 /// </summary>
-public sealed class AudioOutputThroughProcessContractTests : IDisposable
+public sealed class AudioOutputThroughProcessContractTests : AudioOutputContract, IDisposable
 {
-    private const int Rate = 48_000;
-    private const int Channels = 2;
-    private static readonly TimeSpan Generous = TimeSpan.FromSeconds(30);
-
     private readonly string _folder = IpcEngineConnection.CreateSessionDirectory();
     private readonly CancellationTokenSource _stop = new();
     private readonly List<(MediaClient Client, Task Serving)> _served = [];
@@ -37,6 +33,9 @@ public sealed class AudioOutputThroughProcessContractTests : IDisposable
         _stop.Dispose();
         IpcEngineConnection.TryDelete(_folder);
     }
+
+    protected override IAudioOutput CreateOutput() =>
+        Serve(new TestMediaBackend { AudioOutputPlaysAtOnce = true }).CreateAudioOutput()!;
 
     [Fact]
     public void Sine_tone_arrives_whole_and_in_order_with_a_steady_clock_over_sixty_seconds()
@@ -78,7 +77,7 @@ public sealed class AudioOutputThroughProcessContractTests : IDisposable
         var waited = SpinWait.SpinUntil(() => output.PlayedFrames == total, Generous);
         Assert.True(waited, $"The clock stopped at {output.PlayedFrames} of {total} frames.");
         Assert.Equal(total, sink.ReceivedFrames);
-        Assert.InRange(maxLatency, 0, (double)MediaClientRing / Rate + TestAudioOutput.DeviceLatency + 1e-9);
+        Assert.InRange(maxLatency, 0, MediaClient.RemoteAudioOutput.RingSeconds + TestAudioOutput.DeviceLatency + 1e-9);
         var received = sink.Received;
         for (var i = 0; i < received.Length; i++)
         {
@@ -150,6 +149,14 @@ public sealed class AudioOutputThroughProcessContractTests : IDisposable
 
         Assert.Equal(AudioOutputState.Failed, output.State);
         Assert.Equal(0, output.Write(new float[256]));
+        Assert.Equal(0, output.WritableFrames);
+
+        // The failed output still frees its device in the media process, and opens again on a new one.
+        output.Stop();
+        Assert.True(SpinWait.SpinUntil(() => sink.IsDisposed, Generous), "The media process kept the failed device.");
+        output.Open(new AudioOutputFormat(Rate, Channels));
+        Assert.Equal(AudioOutputState.Playing, output.State);
+        Assert.Equal(2, backend.AudioOutputs.Count);
     }
 
     [Fact]
@@ -165,11 +172,6 @@ public sealed class AudioOutputThroughProcessContractTests : IDisposable
         Assert.Equal("The media process has no audio output on this system.", error?.Message);
     }
 
-    // The frames of the proxy's ring at the test's rate.
-    private static int MediaClientRing => (int)(Rate * 0.1);
-
-    private static float Sine(long frame) => (float)Math.Sin(2 * Math.PI * 440 * frame / Rate);
-
     private MediaClient Serve(IMediaBackend? backend)
     {
         var endpoint = IpcTransport.NewEndpoint(_folder, $"audio-{_served.Count}.sock");
@@ -183,15 +185,15 @@ public sealed class AudioOutputThroughProcessContractTests : IDisposable
 }
 
 /// <summary>
-/// The audio output (#1509) on the system's GStreamer: <c>appsrc ! audioconvert ! audioresample</c> into a fakesink that plays
-/// in real time (no audio device in the container). Skipped where GStreamer or one of these elements is missing.
+/// The audio output contract (#1509) on the system's GStreamer: <c>appsrc ! audioconvert ! audioresample</c> into a fakesink
+/// that plays in real time (no audio device in the containers). Skipped where GStreamer or one of these elements is missing.
 /// </summary>
-public sealed class GStreamerAudioOutputContractTests
+public sealed class GStreamerAudioOutputContractTests : AudioOutputContract
 {
-    private const int Rate = 48_000;
+    // The sink may hold back its last buffers, up to the pipeline's queue.
+    protected override long ClockLag => (long)(Rate * GStreamerAudioOutput.BufferSeconds);
 
-    [Fact]
-    public void Clock_runs_monotonically_to_the_written_frames()
+    protected override IAudioOutput CreateOutput()
     {
         Assert.SkipWhen(OperatingSystem.IsWindows() || GStreamerMediaBackend.TryCreate() is null, "GStreamer is not installed.");
         foreach (var element in new[] { "appsrc", "audioconvert", "audioresample", "fakesink" })
@@ -201,37 +203,6 @@ public sealed class GStreamerAudioOutputContractTests
             Native.gst_object_unref(factory);
         }
 
-        using var output = GStreamerMediaBackend.TryCreate("fakesink sync=true")!.CreateAudioOutput()!;
-        output.Open(new AudioOutputFormat(Rate, 2));
-        Assert.Equal(AudioOutputState.Playing, output.State);
-
-        // Half a second of a sine tone, written as the pipeline takes it; then the clock runs on to it.
-        const long total = Rate / 2;
-        var block = new float[128 * 2];
-        var (written, lastPlayed) = (0L, 0L);
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
-        while (written < total || output.PlayedFrames < total - Rate / 10)
-        {
-            Assert.True(DateTime.UtcNow < deadline, $"Stuck at {written} written, {output.PlayedFrames} played.");
-            if (written < total)
-            {
-                for (var i = 0; i < block.Length; i += 2)
-                {
-                    block[i] = block[i + 1] = (float)Math.Sin(2 * Math.PI * 440 * (written + i / 2) / Rate);
-                }
-
-                written += output.Write(block);
-            }
-
-            var played = output.PlayedFrames;
-            Assert.InRange(played, lastPlayed, written);
-            Assert.InRange(output.Latency, 0, 5);
-            lastPlayed = played;
-            Thread.Yield();
-        }
-
-        Assert.Equal(AudioOutputState.Playing, output.State);
-        output.Stop();
-        Assert.Equal(AudioOutputState.Closed, output.State);
+        return GStreamerMediaBackend.TryCreate("fakesink sync=true")!.CreateAudioOutput()!;
     }
 }

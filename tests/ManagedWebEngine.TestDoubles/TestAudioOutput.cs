@@ -16,6 +16,7 @@ public sealed class TestAudioOutput(int capacity = 4096) : IAudioOutput
     private AudioOutputState _state;
     private long _played;
     private long _queued;
+    private int _disposed;
 
     /// <summary>The device's own latency in seconds.</summary>
     public const double DeviceLatency = 0.01;
@@ -177,5 +178,12 @@ public sealed class TestAudioOutput(int capacity = 4096) : IAudioOutput
         }
     }
 
-    public void Dispose() => Stop();
+    /// <summary>Whether the output was disposed.</summary>
+    public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+
+    public void Dispose()
+    {
+        Stop();
+        Volatile.Write(ref _disposed, 1);
+    }
 }
