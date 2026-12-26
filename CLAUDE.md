@@ -121,6 +121,8 @@ tests/ManagedWebEngine.Benchmarks.Speedometer   Speedometer 3 in the engine and 
 tests/ManagedWebEngine.Benchmarks.Speedometer.Tests   unit tests of the Speedometer program (default workloads, score, result, page URL, step marks, script timeout option, step log)
 tests/ManagedWebEngine.RealSites     the real-site check: the sites of tests/real-sites.txt in the engine and in Playwright's Chromium, side by side (a console program; only with --real-sites, nightly); with --acceptance the acceptance check of tests/acceptance-sites.txt (steps, verdict, exit code); with --mail-corpus the mail corpus check of tests/data/mail-corpus (#1491: every .eml in mail mode behind a counting local proxy, before and after the release, against Chromium; verdict per mail, exit code; not in the autotest run)
 tests/ManagedWebEngine.RealSites.Tests   unit tests of the real-site check (site list, summary table, similarity) and whole runs against a local server (two pages, a page that never loads, a closed port), and of the acceptance check (its list, verdict rules, report, a run with steps), and of the mail corpus check (MIME parsing, the counting server's answers, the proxy origin, the verdict rules, a mail through the engine in mail mode: nothing requested before the release, its remote image after it)
+tests/ManagedWebEngine.Soak          the soak run (#1465): N pages out of process for hours through tests/real-sites.txt and local test pages, the memory of every process sampled, report.md with the growth per process, crashes and hangs, and the crash check (a console program; started on purpose, not in the autotest run or CI)
+tests/ManagedWebEngine.Soak.Tests    unit tests of the soak run (the growth rating, /proc reading, report and CSV, the crash check's verdict, the local test pages) and a short whole run on the local pages (two pages, the first one's renderer killed)
 tests/real-sites.txt                  the site list of the real-site check: a short name and a URL per line
 tests/acceptance-sites.txt            the acceptance check's list (#1490): the real sites and the sign-in pages, each with its minimum similarity and its steps
 tests/bot-checks.txt                  the bot checks and sign-in pages of the bot-check investigation (#1389), same format; run locally only
@@ -427,6 +429,22 @@ dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- tests/data/m
 - After the load and the settle time the first screen (blocked), then `AllowRemoteContent`, after the reload and the settle time the first screen again (released): `<mail>/blocked-engine.png`, `released-engine.png`. Chromium shows the same HTML (cid: parts as data: URLs) with scripts off, blocked with every request aborted and released with the same answers: `blocked-chromium.png`, `released-chromium.png`.
 - The verdict (`MailCorpus.Judge`): a mail passes when the engine showed it; the server counted no request before the release (a mail that failed before the release counts all its requests there); every origin the server saw after the release is among the blocked origins the engine reported (`RemoteContentBlocked`); every reported origin sent a request after the release; Chromium ran and both states are at least 85 % alike (`Similarity`).
 - Output: `report.md` (a table of every mail: kind, verdict, requests before and after the release, blocked loads and origins, both similarities, reasons; the rules; per mail both states of both browsers), `results.json` and the PNGs. Exit code 1 when a mail fails.
+
+### Soak run
+
+```
+dotnet run --project tests/ManagedWebEngine.Soak -c Release -- tests/real-sites.txt artifacts/soak --tabs 8 --minutes 120
+dotnet run --project tests/ManagedWebEngine.Soak -c Release -- tests/real-sites.txt artifacts/soak --tabs 8 --minutes 120 --interval-seconds 30 --dwell-seconds 60 --load-seconds 60 --warmup-minutes 15 --threshold-mb-per-hour 50   # the defaults
+dotnet run --project tests/ManagedWebEngine.Soak -c Release -- - artifacts/soak --tabs 4 --minutes 30   # only the local test pages, no network
+```
+
+- The long run of #1465: `--tabs` pages in one `RendererProcessManager` (a renderer per page, the shared network process, the GPU and media programs on demand, site isolation on), each going through the sites in its own order and staying `--dwell-seconds` on each. The sites are four local test pages on a loopback port (`LocalPages`: CSS animations and a canvas drawn every frame, 60 images replaced every 5 s, a single-page app that navigates with `pushState` every 2 s, a same-site and a cross-site iframe; named `local-*`), then the list's sites; `-` instead of the list runs only the local pages.
+- Every `--interval-seconds` it samples the resident set (`/proc/<pid>/status`, VmRSS) of the host, of each page's renderer (`GetProcessId(page)`, with the sandbox launcher's tree), of the network, GPU and media programs and the sum of the frame renderers, and asks each page for `GetPerformanceMetrics` (its managed heap and generation 2 collections). Linux only (`/proc`).
+- Crashes and hangs, with time, page and site: a `PageCrashed` (a hang when the renderer stopped answering its heartbeat), a navigation without a load event within `--load-seconds`, and figures that do not come within two intervals.
+- The crash check: at `--kill-at-minutes` (default half the run; `--no-kill` skips it) the renderer of page 1 is killed. It passes when only that page crashed, it loaded again on a new renderer on its next site, and every other page kept its renderer.
+- The growth rating (`GrowthRating`): per process and process id (a renderer started again is a series of its own) the least-squares slope of the resident set after `--warmup-minutes`, in MB per hour, with R²; above `--threshold-mb-per-hour` it is a leak suspect.
+- Output: `report.md` (verdict, crash check, growth table, crashes and hangs, the chart), `memory.svg` (resident set per process over the minutes), `samples.csv` (every sample: time, process, id, RSS, managed heap, gen 2 collections, site) and `events.csv`. Exit code 1 with a leak suspect, 3 when the crash check failed, 2 for wrong arguments.
+- The first run and its leak suspects: `docs/investigations/soak-first-run.md`. Not in nightly.yml (CI is planned separately).
 
 ## CI
 
