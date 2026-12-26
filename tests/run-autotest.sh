@@ -223,11 +223,11 @@ if [ "$run_html5lib" -eq 1 ]; then
   phase_end
 fi
 
-# The time budget of the WPT steps together (#1433; the own engine's testharness run too, #1564): without --wpt-all they share 240 s in a full run and 60 s on a ticket
-# branch (whose build and tests take most of its 10 minutes); once it is used up, a step starts no further page, and its
-# report section names the pages it did not reach (they run nightly and with --wpt-all). WPT pages that stall in the
-# runner (#1421) would otherwise make a review package's full run, or a ticket run, take too long. --wpt-all runs every
-# page without a budget.
+# The time budget of the WPT steps together (#1433; the own engine's testharness run too, #1564): without --wpt-all they
+# share 240 s in a full run and 60 s on a ticket branch (whose build and tests take most of its 10 minutes); once it is
+# used up, a step starts no further page, and its report section names the pages it did not reach (they run nightly and
+# with --wpt-all). WPT pages that stall in the runner (#1421) would otherwise make a review package's full run, or a
+# ticket run, take too long. --wpt-all runs every page without a budget.
 wpt_budget_seconds=240
 [ "$scope_mode" = "full" ] || wpt_budget_seconds=60
 wpt_budget_args=()
