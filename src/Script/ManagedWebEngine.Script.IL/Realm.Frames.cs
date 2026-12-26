@@ -41,9 +41,13 @@ internal sealed partial class Realm
             Array.Resize(ref _frameSites, size);
         }
 
+        // A function's origin is read through the function, so only a top level writes its own.
         _frameFunctions[_depth] = function;
-        _frameOrigins[_depth] = function is null ? origin : null;
         _frameSites[_depth] = null;
+        if (function is null)
+        {
+            _frameOrigins[_depth] = origin;
+        }
     }
 
     /// <summary>
