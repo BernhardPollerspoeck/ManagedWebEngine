@@ -77,5 +77,7 @@
     <None Include="ImageCacheSample.html" CopyToOutputDirectory="PreserveNewest" />
     <!-- The incremental layout sample (#1479), linked from the start page. -->
     <None Include="IncrementalLayoutSample.html" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The fullscreen sample (#1507): a player of its own and a video, linked from the start page. -->
+    <None Include="FullscreenSample.html" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

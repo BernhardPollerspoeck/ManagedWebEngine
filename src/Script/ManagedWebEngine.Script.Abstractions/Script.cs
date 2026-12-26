@@ -868,6 +868,23 @@ public interface IScriptHost
     }
 
     /// <summary>
+    /// <c>document.fullscreenEnabled</c> (#1507): whether the realm's document may use fullscreen (the Permissions Policy's
+    /// "fullscreen"; an iframe needs <c>allowfullscreen</c>).
+    /// </summary>
+    bool FullscreenEnabled => false;
+
+    /// <summary>
+    /// <c>element.requestFullscreen()</c> (#1507) for an element of the realm's document; returns at once. The task holds null
+    /// once the element is fullscreen, else the TypeError's message (the host fired fullscreenerror before); as with
+    /// <see cref="Fetch"/> the host runs <paramref name="completion"/> on the engine thread once it is complete. Null: no
+    /// fullscreen here.
+    /// </summary>
+    Task<string?>? RequestFullscreen(Element element, ScriptCallback completion) => null;
+
+    /// <summary><c>document.exitFullscreen()</c> (#1507): as <see cref="RequestFullscreen"/>, for leaving fullscreen.</summary>
+    Task<string?>? ExitFullscreen(ScriptCallback completion) => null;
+
+    /// <summary>
     /// Permissions Policy (#1425): the policy-controlled features the host knows (<c>document.featurePolicy.features()</c>),
     /// null where the realm's document has no policy (a worker; then <c>document.featurePolicy</c> is missing).
     /// </summary>

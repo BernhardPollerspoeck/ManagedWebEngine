@@ -387,6 +387,7 @@ internal static class SelectorMapper
                     "target" => Css.PseudoClass.Target,
                     "modal" => Css.PseudoClass.Modal,
                     "popover-open" => Css.PseudoClass.PopoverOpen,
+                    "fullscreen" => Css.PseudoClass.Fullscreen,
                     "autofill" or "-webkit-autofill" => Css.PseudoClass.Autofill,
                     "host" => Css.PseudoClass.Host,
                     "defined" => Css.PseudoClass.Defined,

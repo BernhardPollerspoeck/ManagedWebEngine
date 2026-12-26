@@ -11,7 +11,7 @@ public static class EventHandlerNames
     public static IReadOnlyList<string> Events { get; } =
     [
         "abort", "auxclick", "beforeinput", "beforetoggle", "beforeunload", "blur", "cancel", "change", "click", "close", "contextmenu", "copy", "cut", "dblclick", "drag", "dragend", "dragenter", "dragleave", "dragover", "dragstart", "drop",
-        "error", "focus", "input", "invalid",
+        "error", "focus", "fullscreenchange", "fullscreenerror", "input", "invalid",
         "keydown", "keypress", "keyup", "load", "mousedown", "mouseenter", "mouseleave", "mousemove", "mouseout", "mouseover",
         "mouseup", "paste", "pointercancel", "pointerdown", "pointerenter", "pointerleave", "pointermove", "pointerout", "pointerover",
         "pointerup", "reset", "resize", "scroll", "scrollend", "selectionchange", "selectstart", "submit", "wheel",

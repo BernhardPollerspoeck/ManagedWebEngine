@@ -303,6 +303,19 @@ public readonly record struct ClipboardFile(string Name, string Type, byte[] Dat
 }
 
 /// <summary>
+/// The host's answer to <see cref="FullscreenRequested"/> with Fullscreen true (#1507): Granted true when the window is
+/// (being) shown in fullscreen, so the element becomes the fullscreen element (fullscreenchange); false refuses it
+/// (fullscreenerror, the promise rejects). An answer without a request is ignored.
+/// </summary>
+public sealed record FullscreenAnswered(PageId Page, bool Granted) : HostMessage(Page);
+
+/// <summary>
+/// The host left fullscreen by itself (#1507: the person pressed Esc in the host, or restored the window): the page fully
+/// exits fullscreen (fullscreenchange) without asking the host again.
+/// </summary>
+public sealed record ExitFullscreen(PageId Page) : HostMessage(Page);
+
+/// <summary>
 /// The host's answer to <see cref="ClipboardReadRequested"/> with the same RequestId (#1423): Allowed false when the person
 /// refused (the page's promise rejects NotAllowedError); otherwise the clipboard's Text, Html (the fragment only) and Files.
 /// An unknown RequestId is ignored.
@@ -710,11 +723,14 @@ public sealed record ScrollPositionChanged(PageId Page, float X, float Y) : Engi
 public sealed record CursorChanged(PageId Page, CursorKind Cursor) : EngineMessage(Page);
 
 /// <summary>
-/// The fullscreen button of a media element's engine-drawn controls was pressed (#1202): Fullscreen true asks the host to
-/// show the page (and the video) in fullscreen, false to leave it. The engine does not change its viewport by itself; the
-/// host resizes the page with <see cref="Resize"/> as it shows it.
+/// The page's fullscreen (Fullscreen API, #1507; it replaces the media button's message of #1202). Fullscreen true: an
+/// element asks for fullscreen (<c>requestFullscreen()</c> with user activation and the Permissions Policy's "fullscreen",
+/// or the fullscreen button of a media element's controls); the host shows its window in fullscreen and answers with
+/// <see cref="FullscreenAnswered"/>, and resizes the page with <see cref="Resize"/> as it shows it. Until the answer the
+/// page's promise waits. False: the page left fullscreen (<c>exitFullscreen()</c>, Esc, the element was removed or the
+/// document replaced); the host restores its window, no answer. A frame page's request reaches the host as the top-level page's.
 /// </summary>
-public sealed record MediaFullscreenRequested(PageId Page, bool Fullscreen) : EngineMessage(Page);
+public sealed record FullscreenRequested(PageId Page, bool Fullscreen) : EngineMessage(Page);
 
 /// <summary>
 /// A link was clicked; Url is the link's href resolved against the document's base URL. The engine does not navigate:

@@ -46,6 +46,8 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
     // WebAuthn requests of frame pages that went to the host as their top-level page's (#1426): by the id the host knows
     // (negative, so it never meets an id of the top-level page's own renderer), the frame page and its own id.
     private readonly Dictionary<long, (PageState Top, PageState Frame, long RequestId)> _frameWebAuthn = [];
+    // Per top-level page, the frame page in fullscreen or asking for it (#1507), called under _lock.
+    private readonly Dictionary<PageState, PageState> _fullscreenFrames = [];
     private long _nextFrameWebAuthn;
 
     // Permission requests and queries of frame pages that went to the host as their top-level page's (#1504): by the id the
@@ -208,6 +210,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                     break;
                 case ClosePage:
                     _pages.Remove(message.Page);
+                    _fullscreenFrames.Remove(page);
                     EndFrames(page);
                     DropBuffers(page.Current);
                     page.Current.End();
@@ -236,6 +239,22 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                     }
 
                     break;
+            }
+
+            // The host's fullscreen answer and exit (#1507) go to the frame page that asked for fullscreen, if one did; the exit
+            // goes on to the top-level page too, which may be in fullscreen itself (the window fully exits it).
+            if (message is FullscreenAnswered or ExitFullscreen && _fullscreenFrames.TryGetValue(page, out var fullscreenFrame))
+            {
+                if (message is ExitFullscreen || message is FullscreenAnswered { Granted: false })
+                {
+                    _fullscreenFrames.Remove(page);
+                }
+
+                Send(fullscreenFrame, message with { Page = fullscreenFrame.Create.Page });
+                if (message is FullscreenAnswered)
+                {
+                    return ValueTask.CompletedTask;
+                }
             }
 
             // The host's answer to a frame page's WebAuthn request (#1426) goes to the frame's own renderer, under its own id.
@@ -594,6 +613,15 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                         page.Url = committed.Url;
                         // A document of another URL replaced the host's HTML (#1458).
                         page.Html = committed.Url == "about:blank" ? page.Html : null;
+                        break;
+                    case FullscreenRequested { Fullscreen: true } when page.Owner is null && _fullscreenFrames.Remove(page, out var frameBefore):
+                        // The top-level page asks for fullscreen itself (#1507): the frame page that had it leaves it, and the
+                        // host's answer goes to the page that asked.
+                        Send(frameBefore, new ExitFullscreen(frameBefore.Create.Page));
+                        break;
+                    case FullscreenRequested { Fullscreen: false } when page.Owner is null && _fullscreenFrames.Remove(page, out var frameAlso):
+                        // The top-level page left fullscreen (#1507): the window leaves it, so the frame page in it leaves it too.
+                        Send(frameAlso, new ExitFullscreen(frameAlso.Create.Page));
                         break;
                     case UserAgentMaskActive or UserAgentMaskEnded:
                         // The page's mask goes on to its remote frames (#1274); the host hears it too.
@@ -965,7 +993,26 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 framePage.Url = "about:blank";
                 Send(framePage, new Navigate(framePage.Create.Page, default, "about:blank") { FramePolicy = framePage.FramePolicy });
                 break;
-            case ConsoleMessage or CursorChanged or MediaFullscreenRequested or UnsafeUrlContinueRequested:
+            case FullscreenRequested request:
+                // A frame page's fullscreen (#1507) is the top-level page's window's: the host's answer and its exit go back
+                // to the frame's own renderer. Only the frame page that has the fullscreen can leave it for the window.
+                var topOfFrame = TopOf(framePage);
+                if (request.Fullscreen)
+                {
+                    _fullscreenFrames[topOfFrame] = framePage;
+                }
+                else if (_fullscreenFrames.GetValueOrDefault(topOfFrame) == framePage)
+                {
+                    _fullscreenFrames.Remove(topOfFrame);
+                }
+                else
+                {
+                    break;
+                }
+
+                _toHost.Writer.TryWrite(request with { Page = topOfFrame.Create.Page });
+                break;
+            case ConsoleMessage or CursorChanged or UnsafeUrlContinueRequested:
                 // "Continue anyway" on the warning page of the host's URL check in a cross-site frame (#1487) asks the host as
                 // the top-level page's would in process.
                 var top = framePage;
@@ -1144,6 +1191,13 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
     private void EndPage(PageState framePage)
     {
         CancelFrameWebAuthn(framePage);
+        // A frame page in fullscreen goes away (#1507): the window leaves fullscreen as when the frame left it.
+        foreach (var top in _fullscreenFrames.Where(entry => entry.Value == framePage).Select(entry => entry.Key).ToList())
+        {
+            _fullscreenFrames.Remove(top);
+            _toHost.Writer.TryWrite(new FullscreenRequested(top.Create.Page, false));
+        }
+
         MetricsGone(framePage);
         EndFrames(framePage);
         _pages.Remove(framePage.Create.Page);
