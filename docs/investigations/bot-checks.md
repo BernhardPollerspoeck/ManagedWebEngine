@@ -84,6 +84,12 @@ an expression of 1000 nested additions) give the spec's results there, test
 `LanguageTests.The_two_Jint_bugs_of_recaptchas_anchor_frame_do_not_occur` of Script.IL. It does not run pages yet (no host
 uses it), so reCAPTCHA in the engine waits for that or for a bridge on Jint.
 
+**Decision (2026-12-26): no bridge on Jint.** The ticket ends with the causes named, the swallowed preparation error fixed and
+the reduced cases as tests; Jint is not patched, forked or upgraded for it, since Script.IL replaces it. The ticket's goal (the
+checkbox as in Chromium) is therefore not reached on Jint. **Re-check:** when pages run on Script.IL (epic "Script.IL löst Jint
+ab"), run `recaptcha-v2` of `tests/bot-checks.txt` again; the anchor frame should then send `recaptcha-setup` and the checkbox
+appear.
+
 ## Turnstile's BigInt error located (#1449, 2026-12-21)
 
 Uncaught errors now carry their stack in the console line (Core's `ScriptRunner`, the host's `ConsoleMessage`, the inspector's
