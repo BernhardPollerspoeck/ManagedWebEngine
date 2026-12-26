@@ -92,8 +92,14 @@ public sealed class PipeWireCaptureSource : ScreenCaptureSource
         _close = close;
     }
 
-    /// <summary>The PipeWire remote of OpenPipeWireRemote: connect with pw_context_connect_fd.</summary>
-    public SafeFileHandle Remote { get; }
+    /// <summary>
+    /// The file descriptor of the PipeWire remote of OpenPipeWireRemote (connect with pw_context_connect_fd, or pass it to the
+    /// media process); the source owns it and closes it when disposed.
+    /// </summary>
+    public int RemoteDescriptor => (int)Remote.DangerousGetHandle();
+
+    /// <summary>The PipeWire remote as received.</summary>
+    internal SafeFileHandle Remote { get; }
 
     /// <summary>The PipeWire node id of the stream.</summary>
     public uint NodeId { get; }

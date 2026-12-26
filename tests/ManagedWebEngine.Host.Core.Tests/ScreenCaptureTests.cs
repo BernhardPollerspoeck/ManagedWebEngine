@@ -21,6 +21,11 @@ public sealed class ScreenCaptureTests
         Assert.Equal((ScreenCaptureKind.Window, 57u, 1280, 720), (source.Kind, source.NodeId, source.Width, source.Height));
         // The remote is the descriptor the portal sent: it reads the fake's file.
         var read = new byte[16];
+        using (var remote = new Microsoft.Win32.SafeHandles.SafeFileHandle(source.RemoteDescriptor, ownsHandle: false))
+        {
+            Assert.Equal(FakePortalBus.RemoteContent.ToArray(), read[..RandomAccess.Read(remote, read, 0)]);
+        }
+
         var count = RandomAccess.Read(source.Remote, read, 0);
         Assert.Equal(FakePortalBus.RemoteContent.ToArray(), read[..count]);
 
