@@ -37,6 +37,12 @@ internal enum MediaMessageKind : byte
     Segment = 23,
     FrameDone = 24,
 
+    // The audio outputs of #1509: open (a request; the ring's shared memory follows as for Segment), stop and dispose (by the
+    // output's id).
+    OpenAudio = 25,
+    StopAudio = 26,
+    DisposeAudio = 27,
+
     // Media process to renderer.
     Reply = 40,
     Event = 41,
@@ -47,6 +53,9 @@ internal enum MediaMessageKind : byte
 
     // The player's properties after a call that raises no event of its own (play, pause, seek, rate).
     State = 46,
+
+    // An event of an audio output (#1509): its kind and message.
+    AudioEvent = 47,
 }
 
 /// <summary>

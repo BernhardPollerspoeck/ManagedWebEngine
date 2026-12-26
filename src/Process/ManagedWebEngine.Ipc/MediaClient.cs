@@ -35,6 +35,12 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
         return player;
     }
 
+    /// <summary>
+    /// An audio output in the media process (#1509): the samples go through a ring in shared memory, which the media process
+    /// empties into its device, so a write sends no message. It connects on <see cref="IAudioOutput.Open"/>.
+    /// </summary>
+    public IAudioOutput? CreateAudioOutput() => new RemoteAudioOutput(Connect);
+
     public IMediaSegmentPlayer CreateSegmentPlayer(IVideoFrameSink frames)
     {
         var channel = Connect();
@@ -101,6 +107,7 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
         private readonly string _segmentDirectory;
         private readonly Lock _write = new();
         private readonly ConcurrentDictionary<int, RemotePlayer> _players = new();
+        private readonly ConcurrentDictionary<int, RemoteAudioOutput> _outputs = new();
         private readonly ConcurrentDictionary<int, TaskCompletionSource<BinaryReader?>> _replies = new();
         private readonly Task _reading;
         private int _nextId;
@@ -258,6 +265,9 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
                 case MediaMessageKind.Surface:
                     _players.GetValueOrDefault(id)?.OnSurface(reader);
                     break;
+                case MediaMessageKind.AudioEvent:
+                    _outputs.GetValueOrDefault(id)?.OnEvent((AudioOutputEventKind)reader.ReadByte(), reader.ReadNullableString());
+                    break;
             }
 
             reader.Dispose();
@@ -295,7 +305,14 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
         /// A new segment for a player's frames: a memfd passed over the socket on Linux (also for a sandboxed renderer, which
         /// creates no files), a file in the renderer's session folder on Windows.
         /// </summary>
-        public MappedSegment? CreateSegment(int player, long capacity)
+        public MappedSegment? CreateSegment(int player, long capacity) =>
+            CreateSegment(capacity, writable: false, path => MediaWire.Message(MediaMessageKind.Segment, player, w => w.Write(path)));
+
+        /// <summary>
+        /// A new shared memory segment announced by <paramref name="message"/> (built from the segment file's path, "" for a
+        /// descriptor); <paramref name="writable"/> maps it for writing here too (the ring of an audio output, #1509).
+        /// </summary>
+        public MappedSegment? CreateSegment(long capacity, bool writable, Func<string, byte[]> message)
         {
             try
             {
@@ -312,10 +329,10 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
                         MappedSegment mapped;
                         try
                         {
-                            _stream.Write(MediaWire.Message(MediaMessageKind.Segment, player, w => w.Write("")));
+                            _stream.Write(message(""));
                             _stream.Flush();
                             DescriptorPassing.Send(network.Socket, descriptor);
-                            mapped = MappedSegment.FromDescriptor(descriptor, writable: false);
+                            mapped = MappedSegment.FromDescriptor(descriptor, writable);
                         }
                         catch
                         {
@@ -330,7 +347,7 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
                     var segment = MappedSegment.Create(path, capacity);
                     try
                     {
-                        _stream.Write(MediaWire.Message(MediaMessageKind.Segment, player, w => w.Write(path)));
+                        _stream.Write(message(path));
                         _stream.Flush();
                     }
                     catch
@@ -368,7 +385,56 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
             }
 
             _players.Clear();
+            foreach (var output in _outputs.Values)
+            {
+                output.Lost();
+            }
+
+            _outputs.Clear();
         }
+
+        /// <summary>
+        /// Opens an audio output in the media process (#1509) on a new ring of <paramref name="frames"/> frames: its shared
+        /// memory goes with the request, as a frame segment does. The ring, or null with the media process's reason.
+        /// </summary>
+        public (AudioRing? Ring, string? Error) OpenAudio(RemoteAudioOutput output, AudioOutputFormat format, int frames)
+        {
+            _outputs[output.Id] = output;
+            var request = NewId();
+            var reply = new TaskCompletionSource<BinaryReader?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _replies[request] = reply;
+            var segment = IsBroken ? null : CreateSegment(AudioRing.SizeFor(frames, format.Channels), writable: true,
+                path => MediaWire.Message(MediaMessageKind.OpenAudio, request, w =>
+                {
+                    w.Write(output.Id);
+                    w.Write(format.SampleRate);
+                    w.Write(format.Channels);
+                    w.Write(frames);
+                    w.Write(path);
+                }));
+            if (segment is null)
+            {
+                _replies.TryRemove(request, out _);
+                return (null, "The media process ended.");
+            }
+
+            using var answer = reply.Task.GetAwaiter().GetResult();
+            if (answer is null)
+            {
+                segment.Dispose();
+                return (null, "The media process ended.");
+            }
+
+            if (!answer.ReadBoolean())
+            {
+                segment.Dispose();
+                return (null, answer.ReadString());
+            }
+
+            return (new AudioRing(segment, frames, format.Channels), null);
+        }
+
+        public void RemoveOutput(int id) => _outputs.TryRemove(id, out _);
     }
 
     /// <summary>
@@ -670,6 +736,169 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
                 case MediaTrackStatus.Failed:
                     throw new IOException(message);
             }
+        }
+    }
+
+    /// <summary>
+    /// An audio output in the media process (#1509), by its id: <see cref="Write"/> copies into the ring and moves its counter,
+    /// the clock and the latency are read from the ring's header, which the media process keeps. When the media process ended
+    /// the output fails with an Error event and every write returns 0 at once.
+    /// </summary>
+    internal sealed class RemoteAudioOutput(Func<Channel?> connect) : IAudioOutput
+    {
+        /// <summary>The ring holds this much sound, in seconds.</summary>
+        public const double RingSeconds = 0.1;
+
+        private static int _nextId;
+
+        private readonly Lock _lock = new();
+        private Channel? _channel;
+        private AudioRing? _ring;
+        private AudioOutputFormat _format;
+        private AudioOutputState _state;
+
+        public int Id { get; } = Interlocked.Increment(ref _nextId);
+
+        public event EventHandler<AudioOutputEvent>? EventRaised;
+
+        public AudioOutputState State
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return _state;
+                }
+            }
+        }
+
+        public long PlayedFrames
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return _ring?.Played ?? 0;
+                }
+            }
+        }
+
+        public int WritableFrames
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return Writable();
+                }
+            }
+        }
+
+        public double Latency
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return _ring is { } ring ? (double)(ring.Written - ring.Taken) / _format.SampleRate + ring.Latency : 0;
+                }
+            }
+        }
+
+        public void Open(AudioOutputFormat format)
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThan(format.SampleRate, 1);
+            ArgumentOutOfRangeException.ThrowIfLessThan(format.Channels, 1);
+            Stop();
+            string? error;
+            lock (_lock)
+            {
+                _format = format;
+                _channel = connect();
+                (_ring, error) = _channel is null ? (null, "The media process cannot be reached.")
+                    : _channel.OpenAudio(this, format, Math.Max(128, (int)(format.SampleRate * RingSeconds)));
+                _state = _ring is null ? AudioOutputState.Failed : AudioOutputState.Playing;
+            }
+
+            if (error is not null)
+            {
+                EventRaised?.Invoke(this, new AudioOutputEvent(AudioOutputEventKind.Error) { Message = error });
+            }
+        }
+
+        public int Write(ReadOnlySpan<float> samples)
+        {
+            lock (_lock)
+            {
+                if (_ring is not { } ring)
+                {
+                    return 0;
+                }
+
+                var frames = Math.Min(samples.Length / _format.Channels, Writable());
+                var position = ring.Written;
+                var copied = 0;
+                while (copied < frames)
+                {
+                    var target = ring.Samples(position + copied, frames - copied);
+                    samples.Slice(copied * _format.Channels, target.Length).CopyTo(target);
+                    copied += target.Length / _format.Channels;
+                }
+
+                ring.Written = position + frames;
+                return frames;
+            }
+        }
+
+        public void Stop()
+        {
+            lock (_lock)
+            {
+                if (_channel is { } channel)
+                {
+                    channel.RemoveOutput(Id);
+                    channel.Send(MediaWire.Message(MediaMessageKind.StopAudio, Id));
+                }
+
+                Release(_state == AudioOutputState.Playing ? AudioOutputState.Closed : _state);
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (_lock)
+            {
+                _channel?.RemoveOutput(Id);
+                _channel?.Send(MediaWire.Message(MediaMessageKind.DisposeAudio, Id));
+                Release(_state == AudioOutputState.Playing ? AudioOutputState.Closed : _state);
+            }
+        }
+
+        /// <summary>An event of the output in the media process.</summary>
+        internal void OnEvent(AudioOutputEventKind kind, string? message)
+        {
+            if (kind == AudioOutputEventKind.Error)
+            {
+                lock (_lock)
+                {
+                    Release(AudioOutputState.Failed);
+                }
+            }
+
+            EventRaised?.Invoke(this, new AudioOutputEvent(kind) { Message = message });
+        }
+
+        /// <summary>The media process ended: the output fails, and nothing waits for it.</summary>
+        internal void Lost() => OnEvent(AudioOutputEventKind.Error, "The media process ended.");
+
+        private int Writable() => _ring is { } ring ? (int)Math.Max(0, ring.Frames - (ring.Written - ring.Taken)) : 0;
+
+        private void Release(AudioOutputState state)
+        {
+            _ring?.Segment.Dispose();
+            _ring = null;
+            _channel = null;
+            _state = state;
         }
     }
 }
