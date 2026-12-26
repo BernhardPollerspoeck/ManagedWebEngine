@@ -8,6 +8,7 @@ using Avalonia.Controls.Primitives.PopupPositioning;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using ManagedWebEngine.Host.Avalonia;
 using ManagedWebEngine.Host.Avalonia.DevTools;
 
@@ -32,6 +33,14 @@ internal sealed class MainWindow : Window
     internal static readonly double[] ZoomSteps = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
 
     private readonly Button _back = new() { Content = "←", Width = 36 };
+    // The hint while the page is in fullscreen (#1507), for a few seconds at the top of the window.
+    private readonly Border _fullscreenHint = new()
+    {
+        IsVisible = false, IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
+        Margin = new Thickness(0, 24, 0, 0), Padding = new Thickness(16, 8), CornerRadius = new CornerRadius(6),
+        Background = new SolidColorBrush(Color.FromArgb(0xd0, 0x20, 0x20, 0x20)),
+        Child = new TextBlock { Text = "Esc zum Beenden", Foreground = Brushes.White, FontSize = 16 },
+    };
     private readonly Button _forward = new() { Content = "→", Width = 36 };
     private readonly Button _reload = new() { Content = "⟳", Width = 36 };
     private readonly TextBox _address = new() { VerticalContentAlignment = VerticalAlignment.Center };
@@ -256,8 +265,69 @@ internal sealed class MainWindow : Window
         var layers = new Grid();
         // The passkey list (#1427) lies under the field of the page, over the page but below the dialogs.
         _passkeys = new PasskeyList(_view);
-        layers.Children.AddRange([content, _passkeys, _scriptDialog, _authDialog, _clipboardDialog, _securityKeyDialog]);
+        layers.Children.AddRange([content, _passkeys, _scriptDialog, _authDialog, _clipboardDialog, _securityKeyDialog, _fullscreenHint]);
         Content = layers;
+
+        // The page's fullscreen (#1507): the window goes fullscreen without its bars, and a short hint names Esc. Esc, or the
+        // window leaving fullscreen by other means, gives the page and the window their old state back.
+        var restoreState = WindowState.Normal;
+        var bars = new Control[] { toolbar };
+        void LeaveFullscreen()
+        {
+            _fullscreenHint.IsVisible = false;
+            foreach (var bar in bars)
+            {
+                bar.IsVisible = true;
+            }
+
+            if (WindowState == WindowState.FullScreen)
+            {
+                WindowState = restoreState;
+            }
+        }
+
+        var hintTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        hintTimer.Tick += (_, _) =>
+        {
+            hintTimer.Stop();
+            _fullscreenHint.IsVisible = false;
+        };
+        _view.Core.FullscreenRequested += (_, e) =>
+        {
+            if (!e.Fullscreen)
+            {
+                LeaveFullscreen();
+                return;
+            }
+
+            restoreState = WindowState == WindowState.FullScreen ? WindowState.Normal : WindowState;
+            foreach (var bar in bars)
+            {
+                bar.IsVisible = false;
+            }
+
+            WindowState = WindowState.FullScreen;
+            _fullscreenHint.IsVisible = true;
+            hintTimer.Stop();
+            hintTimer.Start();
+        };
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Key.Escape && _view.Core.IsFullscreen)
+            {
+                e.Handled = true;
+                _view.Core.ExitFullscreen();
+                LeaveFullscreen();
+            }
+        }, RoutingStrategies.Tunnel);
+        PropertyChanged += (_, e) =>
+        {
+            if (e.Property == WindowStateProperty && WindowState != WindowState.FullScreen && _view.Core.IsFullscreen)
+            {
+                _view.Core.ExitFullscreen();
+                LeaveFullscreen();
+            }
+        };
 
         // The tab and the split view's test side are pages of one engine, so they share its cookies.
         _pages = pages;
