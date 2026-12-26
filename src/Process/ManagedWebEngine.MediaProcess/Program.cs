@@ -10,6 +10,15 @@ using ManagedWebEngine.Media.MediaFoundation;
 // and ends when its standard input closes (the host disposed it or ended). With --allow the renderers' sandbox identity (their
 // AppContainer SID on Windows) may connect to the pipe too. The capture backend (#1505) is GStreamer's on Linux (none on
 // Windows yet); with --fake-capture-devices it lists the test camera and the test microphone instead of the system's devices.
+// ManagedWebEngine.MediaProcess --capture-check [--fake-capture-devices] [seconds] is the manual check of the capture backend
+// (#1505, CLAUDE.md), run by people: it lists the cameras and microphones, opens the first of each and prints what they
+// deliver every second, and the devices plugged in or out, for the given seconds (20 by default).
+if (args.Length > 0 && args[0] == "--capture-check")
+{
+    return CaptureCheck.Run(args.Contains("--fake-capture-devices"),
+        args.Skip(1).Where(arg => arg != "--fake-capture-devices").Select(int.Parse).FirstOrDefault(20));
+}
+
 string? endpoint = null;
 string? allowed = null;
 var fakeCaptureDevices = false;
