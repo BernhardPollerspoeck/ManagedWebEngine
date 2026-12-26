@@ -3,7 +3,6 @@ using System.Globalization;
 using System.Text;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Host.Headless;
-using SkiaSharp;
 
 namespace ManagedWebEngine.RealSites;
 
@@ -282,7 +281,7 @@ internal static class EngineSteps
 
             if (frame is { } latest)
             {
-                await WritePngAsync(latest, Path.Combine(folder, file));
+                await FramePng.WriteAsync(latest, Path.Combine(folder, file));
             }
 
             var metrics = (PerformanceMetricsReported)await AskAsync(id => new GetPerformanceMetrics(_page, id));
@@ -477,21 +476,6 @@ internal static class EngineSteps
             }
 
             answer?.TrySetResult(message);
-        }
-
-        private static async Task WritePngAsync((byte[] Pixels, int Width, int Height, int Stride) frame, string path)
-        {
-            var info = new SKImageInfo(frame.Width, frame.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
-            using var bitmap = new SKBitmap(info);
-            var target = bitmap.GetPixelSpan();
-            for (var y = 0; y < frame.Height; y++)
-            {
-                frame.Pixels.AsSpan(y * frame.Stride, frame.Width * 4).CopyTo(target.Slice(y * bitmap.RowBytes, frame.Width * 4));
-            }
-
-            using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            await File.WriteAllBytesAsync(path, data.ToArray());
         }
     }
 }

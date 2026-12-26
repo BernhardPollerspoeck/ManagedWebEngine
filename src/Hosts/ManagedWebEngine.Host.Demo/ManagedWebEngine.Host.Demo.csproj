@@ -43,6 +43,8 @@
     <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Compositor\ManagedWebEngine.Compositor.csproj" />
     <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Layout\ManagedWebEngine.Layout.csproj" />
     <ProjectReference Include="..\..\Script\ManagedWebEngine.Script.Jint\ManagedWebEngine.Script.Jint.csproj" />
+    <!-- The own JavaScript engine, chosen with the script engine option (#1473); Jint stays the default. -->
+    <ProjectReference Include="..\..\Script\ManagedWebEngine.Script.IL\ManagedWebEngine.Script.IL.csproj" />
     <ProjectReference Include="..\..\Wasm\ManagedWebEngine.Wasm.Compiler\ManagedWebEngine.Wasm.Compiler.csproj" />
     <ProjectReference Include="..\..\Gpu\ManagedWebEngine.Gpu.WebGpu\ManagedWebEngine.Gpu.WebGpu.csproj" />
     <ProjectReference Include="..\..\Gpu\ManagedWebEngine.Gpu.WebGl\ManagedWebEngine.Gpu.WebGl.csproj" />
@@ -73,5 +75,7 @@
     <None Include="LinuxCheck.html" CopyToOutputDirectory="PreserveNewest" />
     <!-- The image cache sample (#1466), linked from the start page. -->
     <None Include="ImageCacheSample.html" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The incremental layout sample (#1479), linked from the start page. -->
+    <None Include="IncrementalLayoutSample.html" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

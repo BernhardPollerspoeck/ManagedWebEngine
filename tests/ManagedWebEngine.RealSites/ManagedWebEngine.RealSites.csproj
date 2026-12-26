@@ -26,6 +26,10 @@
     <ProjectReference Include="..\..\src\Process\ManagedWebEngine.Sandbox.Linux.Launcher\ManagedWebEngine.Sandbox.Linux.Launcher.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The counting server of the mail corpus check (MailCorpus.cs, #1491): the mail page's HTTP proxy. -->
+    <Compile Include="..\ManagedWebEngine.Contracts.Tests\Net\LocalHttpServer.cs" Link="LocalHttpServer.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- Playwright for .NET (Apache-2.0), as in the Speedometer program: launches the Chromium Playwright installed, if any. -->
     <PackageReference Include="Microsoft.Playwright" />
     <!-- Encodes the engine's frames and decodes both browsers' PNGs for the similarity. -->

@@ -19,6 +19,7 @@ using ManagedWebEngine.Layout.Inline;
 using ManagedWebEngine.Layout.Paint;
 using ManagedWebEngine.Layout.Table;
 using ManagedWebEngine.Paint.Skia;
+using ManagedWebEngine.Script.IL;
 using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.Text.HarfBuzz;
 using ManagedWebEngine.Text.Unicode;
@@ -46,10 +47,15 @@ internal static class RendererEngine
     /// The proxies of the engine's media process (#1486); null keeps the media backend in this process (Media Foundation on
     /// Windows, GStreamer elsewhere), which a sandboxed renderer does not have.
     /// </param>
+    /// <param name="urlCheck">The host's URL check, asked over the connection (#1487); null checks nothing.</param>
+    /// <param name="broadcasts">The BroadcastChannels of the process manager's other renderers (#1487); null for none.</param>
+    /// <param name="timings">Receives the pages' phase timings for the host (#1487); null measures nothing for it.</param>
+    /// <param name="ownScriptEngine">The own JavaScript engine (Script.IL) instead of Jint (#1473, <c>--script-engine il</c>).</param>
     /// <param name="filesThroughNetwork">The sandboxed renderer: file: URLs are read by the network process, not here.</param>
     public static IEngineConnection Start(NetworkClient network, bool useSystemFonts, bool caretBlinks = true, TimeSpan? animationTime = null,
         bool filesThroughNetwork = false, bool siteIsolation = false, GpuClient? gpu = null, UserAgentOptions? userAgent = null,
-        MediaClient? media = null)
+        MediaClient? media = null, ManagedWebEngine.UrlCheck.IUrlCheck? urlCheck = null, BroadcastRelay? broadcasts = null,
+        Action<NavigationTimingsReported>? timings = null, bool ownScriptEngine = false)
     {
         var fonts = new HarfBuzzFontSystem(useSystemFonts);
         var paint = new SkiaPaintBackend();
@@ -96,7 +102,8 @@ internal static class RendererEngine
                 : OperatingSystem.IsWindows() ? new MediaFoundationBackend() : GStreamerMediaBackend.TryCreate(),
             Images = new SkiaImageDecoder(),
             VectorImages = new SvgImageDecoder(),
-            Script = new JintScriptEngine(),
+            // Jint, or with --script-engine il the own engine (#1473).
+            Script = ownScriptEngine ? new ILScriptEngine() : new JintScriptEngine(),
             AnimationTime = animationTime,
             SiteIsolation = siteIsolation,
             // One page per renderer process: a popup cannot reach its opener here (#1270).
@@ -105,6 +112,11 @@ internal static class RendererEngine
             UserAgent = userAgent ?? new UserAgentOptions(),
             // Out of memory on the engine thread (#1466): the process ends with the exit code its host reads as such.
             OutOfMemory = _ => IpcEngineServer.ExitOutOfMemory(),
+            UrlCheck = urlCheck,
+            BroadcastRelay = broadcasts,
+            Timings = timings is null ? null : (page, phases) => timings(new NavigationTimingsReported(page, (float)phases.Parse.TotalMilliseconds,
+                (float)phases.Style.TotalMilliseconds, (float)phases.Layout.TotalMilliseconds, (float)phases.Paint.TotalMilliseconds,
+                (float)phases.Raster.TotalMilliseconds, (float)phases.Total.TotalMilliseconds, phases.CompositedFrames)),
         };
         return InProcessEngine.Start(caretBlinks ? engine : engine with { CaretBlinkInterval = null });
     }

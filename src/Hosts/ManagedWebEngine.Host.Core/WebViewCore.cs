@@ -53,6 +53,8 @@ public sealed class WebViewCore
     private long _nextAccessibilityRequest;
     private UserAgentMaskList _userAgentMasks = UserAgentMaskList.Default;
     private bool _userAgentMaskTest;
+    private bool _mailMode;
+    private bool _allowRemoteContentOnCreate;
     private ProxySettings? _proxy;
     private bool _proxySet;
     private string[]? _sentUserAgentMasks;
@@ -105,8 +107,19 @@ public sealed class WebViewCore
     /// </summary>
     public event EventHandler<WebViewFaviconChangedEventArgs>? FaviconChanged;
 
-    /// <summary>A link was clicked; unless a handler sets Handled, the view navigates to it.</summary>
+    /// <summary>
+    /// A link was clicked; unless a handler sets Handled, the view navigates to it. In <see cref="MailMode"/> (#1457) the view
+    /// never navigates: every link (also in an iframe and with a target), every submitted form and every declarative refresh
+    /// of the page comes here, and Handled changes nothing; <see cref="WebViewLinkClickedEventArgs.Kind"/> says which, so a host
+    /// never opens a refresh, which no person asked for, as if it were a click.
+    /// </summary>
     public event EventHandler<WebViewLinkClickedEventArgs>? LinkClicked;
+
+    /// <summary>
+    /// The page in <see cref="MailMode"/> blocked remote content (#1457): how many loads and from which origins, once per
+    /// document and again while the number grows. <see cref="AllowRemoteContent"/> lets it load.
+    /// </summary>
+    public event EventHandler<WebViewRemoteContentBlockedEventArgs>? RemoteContentBlocked;
 
     /// <summary>
     /// "Continue anyway" was clicked on the engine's warning page for a URL the URL check flagged; unless a handler sets
@@ -513,6 +526,49 @@ public sealed class WebViewCore
             {
                 Send(new SetProxy(_page, value));
             }
+        }
+    }
+
+    /// <summary>
+    /// Mail mode (#1457), for HTML mails: the page runs no script (<c>noscript</c> shows), loads no remote content (http, https,
+    /// ws, file: shares on another machine) until <see cref="AllowRemoteContent"/> and reports what it blocked
+    /// (<see cref="RemoteContentBlocked"/>), and never navigates by itself: links, forms and refreshes raise
+    /// <see cref="LinkClicked"/> only, with <see cref="WebViewLinkClickedEventArgs.Kind"/> telling a refresh (no action of the
+    /// person) from a clicked link or a submitted form. Loads, links and forms follow it at once; the scripts of a document already shown keep
+    /// running, so set it before navigating.
+    /// </summary>
+    public bool MailMode
+    {
+        get => _mailMode;
+        set
+        {
+            if (value == _mailMode)
+            {
+                return;
+            }
+
+            _mailMode = value;
+            if (IsPageCreated)
+            {
+                Send(new SetContentPolicy(_page, value ? ContentPolicy.Mail : ContentPolicy.Default));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Lets the page in <see cref="MailMode"/> load its remote content (#1457): what it blocked loads (the document is loaded
+    /// again), and so does everything else until the next navigation (<see cref="Navigate(string)"/>, back, forward);
+    /// <see cref="Reload"/> keeps the release. Call it after navigating to release the content of that document.
+    /// </summary>
+    public void AllowRemoteContent()
+    {
+        if (IsPageCreated)
+        {
+            Send(new AllowRemoteContent(_page));
+        }
+        else
+        {
+            _allowRemoteContentOnCreate = true;
         }
     }
 
@@ -1339,6 +1395,20 @@ public sealed class WebViewCore
                 OnStateChanged();
                 break;
 
+            case Host.LinkClicked or NavigationRequested or FormSubmitted when _mailMode:
+                // Mail mode (#1457): the view never navigates; links, refreshes and forms are the host's.
+                LinkClicked?.Invoke(this, message switch
+                {
+                    Host.LinkClicked clicked => new WebViewLinkClickedEventArgs(clicked.Url),
+                    NavigationRequested requested => new WebViewLinkClickedEventArgs(requested.Url, WebViewLinkKind.Refresh),
+                    _ => new WebViewLinkClickedEventArgs(((FormSubmitted)message).Url, WebViewLinkKind.Form),
+                });
+                break;
+
+            case Host.RemoteContentBlocked blocked:
+                RemoteContentBlocked?.Invoke(this, new WebViewRemoteContentBlockedEventArgs(blocked.Count, [.. blocked.Origins.Select(origin => origin.Origin)]));
+                break;
+
             case Host.LinkClicked link:
                 var args = new WebViewLinkClickedEventArgs(link.Url);
                 LinkClicked?.Invoke(this, args);
@@ -1770,7 +1840,8 @@ public sealed class WebViewCore
         }
 
         IsPageCreated = true;
-        Send(new CreatePage(_page, width, height, viewport.Item3, _proxy, _opener?.Page, _opener?.Request));
+        Send(new CreatePage(_page, width, height, viewport.Item3, _proxy, _opener?.Page, _opener?.Request,
+            Content: _mailMode ? ContentPolicy.Mail : ContentPolicy.Default));
         SendHistoryLength();
         SendUserAgentMasks();
         if (_userAgentMaskTest)
@@ -1787,6 +1858,13 @@ public sealed class WebViewCore
         {
             _pendingNavigation = null;
             SendNavigate(pending.Url, pending.Method, pending.Body, pending.ContentType, html: pending.Html);
+        }
+
+        // A release asked for before the page existed holds for its first document (#1457).
+        if (_allowRemoteContentOnCreate)
+        {
+            _allowRemoteContentOnCreate = false;
+            Send(new AllowRemoteContent(_page));
         }
     }
 

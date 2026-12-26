@@ -20,6 +20,17 @@ internal sealed partial class Realm
             throw new JsThrow(MakeError("EvalError", refusal));
         }
 
+        return CompileAndRunEval(text, strict, env, inParameters);
+    }
+
+    /// <summary>
+    /// A tool's evaluation (CDP Runtime.evaluate and callFunctionOn, #1473): global eval code without the host's check, as in
+    /// Jint and Chrome, where the page's Content Security Policy does not apply to the tools.
+    /// </summary>
+    private object ToolEval(string text) => CompileAndRunEval(text, false, null, false);
+
+    private object CompileAndRunEval(string text, bool strict, Env? env, bool inParameters)
+    {
         EvalCode code;
         try
         {

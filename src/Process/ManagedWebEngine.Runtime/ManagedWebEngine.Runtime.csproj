@@ -51,6 +51,8 @@
     <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Compositor\ManagedWebEngine.Compositor.csproj" />
     <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Layout\ManagedWebEngine.Layout.csproj" />
     <ProjectReference Include="..\..\Script\ManagedWebEngine.Script.Jint\ManagedWebEngine.Script.Jint.csproj" />
+    <!-- The own JavaScript engine, chosen with the script engine option (#1473); Jint stays the default. -->
+    <ProjectReference Include="..\..\Script\ManagedWebEngine.Script.IL\ManagedWebEngine.Script.IL.csproj" />
     <ProjectReference Include="..\..\Wasm\ManagedWebEngine.Wasm.Compiler\ManagedWebEngine.Wasm.Compiler.csproj" />
     <ProjectReference Include="..\..\Gpu\ManagedWebEngine.Gpu.Abstractions\ManagedWebEngine.Gpu.Abstractions.csproj" />
     <ProjectReference Include="..\..\Gpu\ManagedWebEngine.Gpu.WebGl\ManagedWebEngine.Gpu.WebGl.csproj" />

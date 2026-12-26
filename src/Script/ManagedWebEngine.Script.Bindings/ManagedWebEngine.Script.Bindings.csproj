@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.Script.Bindings</RootNamespace>
+    <Description>The engine-neutral part of ManagedWebEngine's DOM and web API bindings (contracts.md 9.102): the tables and logic both script engines (Jint and the own engine, Script.IL) call, with no script engine type in it.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\Core\ManagedWebEngine.Dom\ManagedWebEngine.Dom.csproj" />
+  </ItemGroup>
+</Project>

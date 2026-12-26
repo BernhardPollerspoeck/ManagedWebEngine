@@ -71,6 +71,7 @@ internal sealed partial class Realm
         SetUpPlainDateTime(temporal);
         SetUpPlainYearMonth(temporal);
         SetUpPlainMonthDay(temporal);
+        SetUpZonedDateTime(temporal);
         SetUpTemporalNow(temporal);
     }
 
@@ -320,6 +321,7 @@ internal sealed partial class Realm
         JsPlainDateTime dt => dt.Calendar,
         JsPlainYearMonth ym => ym.Calendar,
         JsPlainMonthDay md => md.Calendar,
+        JsZonedDateTime z => z.Calendar,
         _ => null,
     };
 
@@ -363,6 +365,11 @@ internal sealed partial class Realm
     /// <summary>ToTemporalTimeZoneIdentifier for UTC, offsets and the named zones the system knows.</summary>
     private static string ToTimeZoneIdentifier(object value)
     {
+        if (value is JsZonedDateTime zoned)
+        {
+            return zoned.TimeZone;
+        }
+
         if (value is not string s)
         {
             throw TypeError("time zone must be a string");
@@ -435,32 +442,19 @@ internal sealed partial class Realm
             return name.Equals("Etc/UTC", StringComparison.OrdinalIgnoreCase) ? "Etc/UTC" : "Etc/GMT";
         }
 
+        if (IanaTimeZones.Names.Value.TryGetValue(name, out var listed))
+        {
+            return listed.Name;
+        }
+
         if (TimeZoneInfo.TryFindSystemTimeZoneById(name, out var zone))
         {
             return zone.HasIanaId ? zone.Id : TimeZoneInfo.TryConvertWindowsIdToIanaId(zone.Id, out var iana) ? iana : zone.Id;
         }
 
-        return null;
-    }
-
-    private static long OffsetNanosecondsFor(string timeZone, BigInteger epochNs)
-    {
-        if (timeZone[0] is '+' or '-')
-        {
-            TemporalParser.TryOffsetOnly(timeZone, false, out var ns);
-            return ns;
-        }
-
-        if (timeZone is "UTC" or "Etc/UTC" or "Etc/GMT")
-        {
-            return 0;
-        }
-
-        var zone = TimeZoneInfo.FindSystemTimeZoneById(timeZone);
-        var ms = (double)BigInteger.Divide(epochNs, 1_000_000);
-        var clamped = Math.Clamp(ms, -62135596800000, 253402300799000);
-        var utc = DateTime.UnixEpoch.AddMilliseconds(clamped);
-        return (long)zone.GetUtcOffset(utc).TotalMilliseconds * 1_000_000L;
+        // The IANA names are case-insensitive: the system's spelling of a name given in other case.
+        var known = TimeZoneInfo.GetSystemTimeZones().FirstOrDefault(z => z.HasIanaId && z.Id.Equals(name, StringComparison.OrdinalIgnoreCase));
+        return known?.Id;
     }
 
     private string SystemTimeZoneIdentifier()
@@ -659,7 +653,7 @@ internal sealed partial class Realm
             throw TypeError("argument must be an object");
         }
 
-        if (o is JsPlainDate or JsPlainDateTime or JsPlainTime or JsPlainYearMonth or JsPlainMonthDay)
+        if (o is JsPlainDate or JsPlainDateTime or JsPlainTime or JsPlainYearMonth or JsPlainMonthDay or JsZonedDateTime)
         {
             throw TypeError("argument must be a partial object, not a Temporal object");
         }
@@ -768,6 +762,11 @@ internal sealed partial class Realm
             return instant.Ns;
         }
 
+        if (item is JsZonedDateTime zoned)
+        {
+            return zoned.Ns;
+        }
+
         if (item is JsObject)
         {
             item = ToPrimitive(item, "string");
@@ -800,6 +799,10 @@ internal sealed partial class Realm
                 case JsPlainDateTime dt:
                     OverflowReject(OptionsObject(options));
                     return NewPlainDate(dt.Date, dt.Calendar);
+                case JsZonedDateTime z:
+                    var zonedDate = LocalOf(z).Date;
+                    OverflowReject(OptionsObject(options));
+                    return NewPlainDate(zonedDate, z.Calendar);
             }
 
             var calendar = CalendarWithIsoDefault(o);
@@ -826,6 +829,10 @@ internal sealed partial class Realm
                 case JsPlainDate d:
                     OverflowReject(OptionsObject(options));
                     return NewPlainDateTime(d.Date, IsoTime.Midnight, d.Calendar);
+                case JsZonedDateTime z:
+                    var (zonedDate, zonedTime) = LocalOf(z);
+                    OverflowReject(OptionsObject(options));
+                    return NewPlainDateTime(zonedDate, zonedTime, z.Calendar);
             }
 
             var calendar = CalendarWithIsoDefault(o);
@@ -854,6 +861,10 @@ internal sealed partial class Realm
                 case JsPlainDateTime dt:
                     OverflowReject(OptionsObject(options));
                     return NewPlainTime(dt.Time);
+                case JsZonedDateTime z:
+                    var zonedTime = LocalOf(z).Time;
+                    OverflowReject(OptionsObject(options));
+                    return NewPlainTime(zonedTime);
             }
 
             var fields = PrepareFields(o, TimeFieldNames, true);
