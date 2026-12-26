@@ -390,6 +390,54 @@ public sealed class WebViewClipboardReadEventArgs(string origin, Action<bool> an
 }
 
 /// <summary>
+/// A site wants the camera, the microphone or the screen (#1504) and nothing is stored for it: ask the person and set
+/// <see cref="Allow"/> (allow or block) and <see cref="Remember"/> (true: stored for the origin, so it is not asked again;
+/// false: only this time), in the handler or later through <see cref="GetDeferral"/> and <see cref="Complete"/>. Not
+/// allowed, the page is refused.
+/// </summary>
+public sealed class WebViewPermissionEventArgs(string origin, IReadOnlyList<PermissionKind> kinds, Action<bool, bool> answer) : EventArgs
+{
+    private int _answered;
+    private bool _deferred;
+
+    /// <summary>The serialized origin of the site that asks (e.g. https://meet.example), a frame's own, to name it in the question.</summary>
+    public string Origin { get; } = origin;
+
+    /// <summary>What the site wants: one or more of camera, microphone and display capture.</summary>
+    public IReadOnlyList<PermissionKind> Kinds { get; } = kinds;
+
+    /// <summary>True: the person allowed it.</summary>
+    public bool Allow { get; set; }
+
+    /// <summary>True: the decision is stored for <see cref="Origin"/> (<see cref="WebViewCore.PermissionStore"/>); false: only this time.</summary>
+    public bool Remember { get; set; }
+
+    /// <summary>True once the request was answered.</summary>
+    public bool IsAnswered => _answered != 0;
+
+    /// <summary>The handler answers later (e.g. when the person closed the host's question) by calling <see cref="Complete"/>.</summary>
+    public void GetDeferral() => _deferred = true;
+
+    /// <summary>Answers with <see cref="Allow"/> and <see cref="Remember"/>.</summary>
+    public void Complete()
+    {
+        if (Interlocked.Exchange(ref _answered, 1) == 0)
+        {
+            answer(Allow, Remember);
+        }
+    }
+
+    /// <summary>After the event: answers at once unless the handler deferred.</summary>
+    internal void CompleteUnlessDeferred()
+    {
+        if (!_deferred)
+        {
+            Complete();
+        }
+    }
+}
+
+/// <summary>
 /// The person asked for a context menu (#1296): a right click, Shift+F10 or the context menu key, and the page did not cancel
 /// its <c>contextmenu</c> event. The host shows its own menu at <see cref="X"/>, <see cref="Y"/> (view coordinates; for the
 /// keyboard the focused element's top-left corner) with what is under it. A handler that showed a menu sets

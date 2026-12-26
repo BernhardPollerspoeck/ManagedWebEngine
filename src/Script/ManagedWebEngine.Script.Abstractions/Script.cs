@@ -851,6 +851,21 @@ public interface IScriptHost
     Task<ScriptClipboardData>? ClipboardRead(ScriptCallback completion) => null;
 
     /// <summary>
+    /// <c>navigator.permissions.query</c> of a window (#1504) for <paramref name="name"/> ("camera", "microphone" or
+    /// "display-capture"): returns at once; the task holds the state ("granted", "denied" or "prompt") and
+    /// <paramref name="completion"/> runs as a task of its own once it is known. Null: no permissions (a worker).
+    /// </summary>
+    Task<string>? PermissionQuery(string name, ScriptCallback completion) => null;
+
+    /// <summary>
+    /// The realm's handler of permission changes (#1504): the host invokes <paramref name="onChange"/> as a task of its own
+    /// with (name, state) when a new decision changed the state of a permission of the document's origin.
+    /// </summary>
+    void SetPermissionListener(ScriptCallback onChange)
+    {
+    }
+
+    /// <summary>
     /// Permissions Policy (#1425): the policy-controlled features the host knows (<c>document.featurePolicy.features()</c>),
     /// null where the realm's document has no policy (a worker; then <c>document.featurePolicy</c> is missing).
     /// </summary>

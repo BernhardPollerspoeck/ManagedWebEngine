@@ -286,6 +286,20 @@ public sealed class WebViewCore
     public Func<Task<WebViewClipboardContent>>? ClipboardReader { get; set; }
 
     /// <summary>
+    /// A site wants the camera, the microphone or the screen (#1504) and <see cref="PermissionStore"/> holds no decision for
+    /// all of it: the handler asks the person (allow, only this time, block) and sets <see cref="WebViewPermissionEventArgs.Allow"/>
+    /// and <see cref="WebViewPermissionEventArgs.Remember"/>, at once or later through a deferral. Without a handler the site
+    /// is refused. A stored decision answers without the event; so does every <c>navigator.permissions.query</c>.
+    /// </summary>
+    public event EventHandler<WebViewPermissionEventArgs>? PermissionRequested;
+
+    /// <summary>
+    /// The stored decisions per site (#1504), which answer without asking and which a remembered answer goes into; list
+    /// and reset them there. Null (the default): nothing is stored, every request asks and every query says prompt.
+    /// </summary>
+    public SitePermissionStore? PermissionStore { get; set; }
+
+    /// <summary>
     /// The caret of the page's focused text field moved, or the focus left it (#1384): the wrapper places its IME's
     /// composition and candidate window at <see cref="TextInputCaret"/>.
     /// </summary>
@@ -1082,6 +1096,61 @@ public sealed class WebViewCore
         }
     }
 
+    // A permission request or query (#1504): a query and a request the store decides for every kind are answered at once,
+    // the rest asks the person through PermissionRequested. A request without kinds, with a kind outside the enum or with an
+    // origin that is no http(s) tuple origin (an opaque "null" would be one key for every sandboxed document) is refused
+    // without asking or storing.
+    private void AnswerPermission(PermissionRequested request)
+    {
+        var id = request.RequestId;
+        var origin = request.Origin;
+        PermissionKind[] kinds = [.. (request.Kinds ?? []).Distinct()];
+        if (kinds.Length == 0 || kinds.Any(kind => PermissionNames.Of(kind) is null) || !IsPermissionOrigin(origin))
+        {
+            Send(new PermissionAnswered(_page, id, Allowed: false, [.. kinds.Select(_ => PermissionState.Denied)]));
+            return;
+        }
+
+        var store = PermissionStore;
+        PermissionState[] states = [.. kinds.Select(kind => store?.Get(origin, kind) ?? PermissionState.Prompt)];
+        if (request.Query || states.Contains(PermissionState.Denied) || states.All(state => state == PermissionState.Granted))
+        {
+            // A query, a stored denial of any kind or a stored grant of every kind: the stored states, without asking.
+            Send(new PermissionAnswered(_page, id, states.All(state => state == PermissionState.Granted), states));
+            return;
+        }
+
+        var args = new WebViewPermissionEventArgs(origin, kinds, (allow, remember) =>
+        {
+            var decided = states;
+            if (remember && store is not null)
+            {
+                var state = allow ? PermissionState.Granted : PermissionState.Denied;
+                decided = [.. kinds.Select(_ => state)];
+                try
+                {
+                    foreach (var kind in kinds)
+                    {
+                        store.Set(origin, kind, state);
+                    }
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    // Not stored (a full disk, no write access): the page still gets the person's answer, this time only.
+                    decided = states;
+                }
+            }
+
+            Send(new PermissionAnswered(_page, id, allow, decided));
+        });
+        PermissionRequested?.Invoke(this, args);
+        args.CompleteUnlessDeferred();
+    }
+
+    private static bool IsPermissionOrigin(string? origin) =>
+        Uri.TryCreate(origin, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" && uri.Host.Length > 0
+        && uri.GetLeftPart(UriPartial.Authority).Equals(origin, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
     /// Searches the page's visible text for <paramref name="text"/> (#1297): every match is highlighted, the active one in its
     /// own colour and scrolled into view; <see cref="FindResultChanged"/> reports the count. Case-insensitive unless
@@ -1363,6 +1432,10 @@ public sealed class WebViewCore
 
             case InlineResourceRequested inline:
                 _ = AnswerInlineResourceAsync(inline.RequestId, inline.Url);
+                break;
+
+            case PermissionRequested permission:
+                AnswerPermission(permission);
                 break;
 
             case ClipboardReadRequested read:

@@ -1160,6 +1160,57 @@ public sealed class WindowScreenshotTests
     }
 
     [Fact]
+    public async Task A_site_that_wants_camera_and_microphone_asks_the_person_and_remembers_the_decision()
+    {
+        // #1504: the window asks "<Site> möchte Kamera und Mikrofon verwenden" (Erlauben, Nur dieses Mal, Blockieren); Erlauben
+        // is stored for the site (its next request is answered without the question, see the web view core's tests).
+        await using var server = LocalHttpServer.Respond(_ => LocalHttpServer.Response("HTTP/1.1 200 OK",
+            "<!DOCTYPE html><title>Besprechung</title><h1>Besprechung</h1><p>Kamera und Mikrofon für das Gespräch</p>",
+            ("Content-Type", "text/html; charset=utf-8")));
+        var folder = Directory.CreateTempSubdirectory("mwe-permissions-").FullName;
+        try
+        {
+            var result = await Session.Dispatch(() =>
+            {
+                var connection = DemoEngine.Start();
+                var window = new MainWindow(connection, server.Url("/")) { Width = 900, Height = 600 };
+                var view = window.WebView;
+                // The test's own store, not the person's app-data folder.
+                using var store = new SitePermissionStore(folder);
+                view.Core.PermissionStore = store;
+                window.Show();
+                RunUntil(window, () => view.Title == "Besprechung" && !view.IsLoading);
+
+                // The request the engine sends when the page wants camera and microphone.
+                var origin = server.Url(string.Empty).TrimEnd('/');
+                _ = view.Core.HandleAsync(new PermissionRequested(view.Page, 1, origin, [PermissionKind.Camera, PermissionKind.Microphone]));
+                RunUntil(window, () => window.PermissionDialog.Open is not null);
+                var question = window.PermissionDialog.Question;
+                var file = Save(window, "site-permission.png");
+                window.PermissionDialog.Close(allow: true, remember: true);
+                var open = window.PermissionDialog.Open;
+                var stored = store.List();
+                window.Close();
+                return (File: file, Question: question, Origin: origin, Open: open, Stored: stored, Connection: connection);
+            }, TestContext.Current.CancellationToken);
+
+            await result.Connection.DisposeAsync();
+
+            Assert.True(new FileInfo(result.File).Length > 0);
+            Assert.Equal($"{result.Origin} möchte Kamera und Mikrofon verwenden", result.Question);
+            Assert.Null(result.Open);
+            Assert.Equal(
+                [new SitePermission(result.Origin, PermissionKind.Camera, PermissionState.Granted),
+                    new SitePermission(result.Origin, PermissionKind.Microphone, PermissionState.Granted)],
+                result.Stored);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task A_security_key_prompt_shows_the_pin_dialog_with_the_tries_left_and_answers_with_the_pin()
     {
         // #1388: the libfido2 authenticator asks for the key's PIN through the web view's prompt event.

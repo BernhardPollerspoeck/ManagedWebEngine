@@ -162,6 +162,32 @@ internal static class DemoEngine
     }
 
     /// <summary>
+    /// The folder of the demo's stored site permissions (#1504): camera, microphone and screen per site, in one file under its
+    /// app-data folder.
+    /// </summary>
+    public static string PermissionFolder { get; } =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManagedWebEngine", "Permissions");
+
+    private static readonly Lazy<SitePermissionStore?> SharedPermissions = new(() =>
+    {
+        try
+        {
+            var store = new SitePermissionStore(PermissionFolder);
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => store.Dispose();
+            return store;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // Also when another demo has the folder open: its windows ask every time.
+            DemoLog.Error("The site permissions are not stored.", exception);
+            return null;
+        }
+    });
+
+    /// <summary>The stored site permissions (#1504), one store for every window of this process; null when the folder cannot be used.</summary>
+    public static SitePermissionStore? Permissions => SharedPermissions.Value;
+
+    /// <summary>
     /// The folder of the demo's cookies: the persistent ones in one file under its app-data folder (in process here, in the
     /// network process with <see cref="StartOutOfProcess"/>).
     /// </summary>

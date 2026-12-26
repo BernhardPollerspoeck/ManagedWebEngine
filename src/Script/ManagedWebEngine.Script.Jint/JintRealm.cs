@@ -138,6 +138,8 @@ internal sealed partial class JintRealm : IScriptRealm
             _ = new IndexedDbBindings(_engine, _host, this);
             _ = new MediaBindings(_engine, _host);
             _ = new AnimationBindings(_engine, _host, _bindings);
+            // The Permissions API (#1504): navigator.permissions.query for camera, microphone and display-capture.
+            _ = new PermissionsBindings(_engine, _host);
             // WebAuthn (#1386): [SecureContext], so an http page has no navigator.credentials and no PublicKeyCredential.
             if (options.SecureContext)
             {
