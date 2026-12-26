@@ -224,6 +224,14 @@ internal sealed class Engine : IAsyncDisposable
                 page.AnswerClipboardRead(answer);
                 break;
 
+            case FullscreenAnswered answer when _pages.TryGetValue(answer.Page, out var page):
+                page.AnswerFullscreen(answer);
+                break;
+
+            case ExitFullscreen exit when _pages.TryGetValue(exit.Page, out var page):
+                page.HostExitedFullscreen();
+                break;
+
             case JavaScriptDialogClosed:
                 // An answer to a dialog that is no longer open.
                 break;
