@@ -22,3 +22,6 @@ internal sealed record AttributeMember(string Name, Func<object, object> Get, Ac
 
 /// <summary>A constant on the interface object and the prototype (not writable, enumerable, not configurable).</summary>
 internal sealed record ConstantMember(string Name, double Value) : InterfaceMember(Name);
+
+/// <summary>An existing function on the prototype (Array.prototype's iteration functions); <c>@@iterator</c> is Symbol.iterator.</summary>
+internal sealed record FunctionMember(string Name, JsFunction Function, bool Enumerable) : InterfaceMember(Name);

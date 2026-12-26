@@ -65,6 +65,9 @@ internal sealed partial class Realm : IScriptRealm
     /// <summary>The DOM bindings of a realm with a document; null without one.</summary>
     public DomBindings? Bindings { get; }
 
+    /// <summary>The document of a realm with one.</summary>
+    public Document? Document => _options.Document;
+
     // JSON.stringify and JSON.parse as the realm made them, for the tool values (a page may replace the global JSON).
     private readonly JsFunction _jsonStringify;
     private readonly JsFunction _jsonParse;
