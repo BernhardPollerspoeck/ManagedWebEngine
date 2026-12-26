@@ -28,6 +28,8 @@
 #                          that passed in the baseline and now fails or is skipped or left out; the run then exits with
 #                          3 too. Meant for the nightly run with --test262 and --wpt-all (a partial WPT run has no
 #                          baseline to compare with, so its gate fails). Without it nothing changes.
+#                          With --speedometer it also gates Speedometer (#1500): a workload of its baseline.txt that does
+#                          not finish, also not on a repetition, is a regression.
 # Exit code 0 means every test passed; any failing test, a failed build or a rendered reference page that differs from
 # its committed reference image makes it non-zero.
 set -uo pipefail
@@ -342,12 +344,12 @@ fi
 
 # Speedometer 3 (tests/data/speedometer), only with --speedometer: each default workload in a fresh page of the engine and
 # of Playwright's Chromium (when installed), from a local server; scores and per-workload results into report.md, never
-# the exit code.
+# the exit code without --gate (#1500: with it a workload of its baseline that does not pass makes the exit code 3).
 speedometer_status=0
 if [ "$run_speedometer" -eq 1 ]; then
   phase_begin "Speedometer 3"
   dotnet run --project tests/ManagedWebEngine.Benchmarks.Speedometer -c Release -- \
-    tests/data/speedometer "$results/speedometer" \
+    tests/data/speedometer "$results/speedometer" "${gate_args[@]}" \
     2>&1 | tee "$results/speedometer.log"
   speedometer_status=${PIPESTATUS[0]}
   phase_end
@@ -478,7 +480,7 @@ phase_end
 gate_status=0
 if [ ${#gate_args[@]} -gt 0 ]; then
   for runner_status in "$html5lib_status" "$wpt_status" "$testharness_status" "$testharness_il_status" "$wasmspec_status" "$test262_status" \
-    "$test262_parser_status" "$test262_il_status" "$test262_intl402_status" "$acid2_status"; do
+    "$test262_parser_status" "$test262_il_status" "$test262_intl402_status" "$acid2_status" "$speedometer_status"; do
     if [ "$runner_status" = 3 ]; then gate_status=3; fi
   done
   if [ "$status" -eq 0 ] && [ "$gate_status" -ne 0 ]; then status=$gate_status; fi
@@ -732,7 +734,7 @@ report="$results/report.md"
     echo
   fi
   if [ "$run_speedometer" -eq 1 ]; then
-    if [ "$speedometer_status" -eq 0 ] && [ -f "$results/speedometer/summary.md" ]; then
+    if { [ "$speedometer_status" -eq 0 ] || [ "$speedometer_status" -eq 3 ]; } && [ -f "$results/speedometer/summary.md" ]; then
       cat "$results/speedometer/summary.md"
     else
       echo "## Speedometer 3"

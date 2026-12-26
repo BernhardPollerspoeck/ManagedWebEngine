@@ -4,15 +4,17 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using ManagedWebEngine.Benchmarks.Speedometer;
+using ManagedWebEngine.Conformance.Gate;
 using ManagedWebEngine.Conformance.Wpt;
 
 // Speedometer 3 in ManagedWebEngine and in Playwright's Chromium.
 // Usage: <speedometer-folder> <results-folder> [--total-minutes 45] [--workload-seconds 120]
+//        [--gate] [--update-baseline] [--baseline <file>]   (the baseline of the workloads that finish, #1500)
 //        [--workload <name>]... [--script-timeout <seconds>|off] [--step-log <seconds>] [--trace]   (profiling, #1476)
 //        --engine-worker <url> <workload> <seconds> [--script-timeout <s>|off] [--step-log <file> <seconds>]
 //                                           (the child process of one ManagedWebEngine workload)
 const string usage = "Usage: <speedometer-folder> <results-folder> [--total-minutes 45] [--workload-seconds 120] "
-    + "[--workload <name>]... [--script-timeout <seconds>|off] [--step-log <seconds>] [--trace]";
+    + "[--gate] [--update-baseline] [--baseline <file>] [--workload <name>]... [--script-timeout <seconds>|off] [--step-log <seconds>] [--trace]";
 if (args is ["--engine-worker", var workerUrl, var workerWorkload, var workerSeconds, .. var workerOptions])
 {
     string? workerScriptTimeout = null;
@@ -42,6 +44,9 @@ var onlyWorkloads = new List<string>();
 string? scriptTimeout = null;
 double? stepLogSeconds = null;
 var trace = false;
+var gate = false;
+var updateBaseline = false;
+var baselineFile = "tests/ManagedWebEngine.Benchmarks.Speedometer/baseline.txt";
 for (var i = 0; i < args.Length; i++)
 {
     switch (args[i])
@@ -54,6 +59,15 @@ for (var i = 0; i < args.Length; i++)
             break;
         case "--step-log" when i + 1 < args.Length:
             stepLogSeconds = double.Parse(args[++i], CultureInfo.InvariantCulture);
+            break;
+        case "--gate":
+            gate = true;
+            break;
+        case "--update-baseline":
+            updateBaseline = true;
+            break;
+        case "--baseline" when i + 1 < args.Length:
+            baselineFile = args[++i];
             break;
         case "--trace":
             trace = true;
@@ -89,6 +103,8 @@ catch (FormatException exception)
 var folder = Path.GetFullPath(positional[0]);
 var resultsFolder = positional[1];
 Directory.CreateDirectory(resultsFolder);
+// The workloads that finish in the engine (#1500); a missing list fails the gate, as in the conformance runners.
+var baseline = TestList.Read(baselineFile);
 var workloads = Workloads.DefaultSuites(folder);
 if (onlyWorkloads.FirstOrDefault(name => !workloads.Contains(name)) is { } unknown)
 {
@@ -147,6 +163,18 @@ foreach (var workload in workloads)
     var result = TimeoutLeft() is { } timeout
         ? await EngineRunner.RunAsync(server.BaseUrl, workload, timeout, EngineOptions(workload))
         : NotRun(workload, "total time limit reached");
+    if (gate && baseline is not null)
+    {
+        // One repetition of a workload of the baseline that did not pass guards against a random timeout.
+        result = await SpeedometerGate.RunWithRetryAsync(result, baseline, async () =>
+        {
+            Console.WriteLine($"ManagedWebEngine {workload}: {Describe(result)}; it is in the baseline, running it once more");
+            return TimeoutLeft() is { } retryTimeout
+                ? await EngineRunner.RunAsync(server.BaseUrl, workload, retryTimeout, EngineOptions(workload))
+                : null;
+        });
+    }
+
     engineResults.Add(result);
     Console.WriteLine($"ManagedWebEngine {workload}: {Describe(result)}");
 }
@@ -182,6 +210,48 @@ var json = new
 var options = new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
 await File.WriteAllTextAsync(Path.Combine(resultsFolder, "results.json"), JsonSerializer.Serialize(json, options));
+
+
+// The gate and the baseline's update (#1500): only the passed workloads count, never their times or the score.
+var exitCode = 0;
+var gateSection = "";
+var baselineDisplay = baselineFile.Replace('\\', '/');
+if (gate)
+{
+    if (baseline is null)
+    {
+        gateSection = $"\n### Gate\n\nNo list of the workloads that finish (`{baselineDisplay}`); write it with `--update-baseline`. The gate fails.\n";
+        Console.WriteLine($"Gate: no baseline ({baselineFile}), the gate fails");
+        exitCode = GateOptions.RegressionExitCode;
+    }
+    else
+    {
+        var covered = onlyWorkloads.Count == 0 ? _ => true : (Func<string, bool>)onlyWorkloads.Contains;
+        var comparison = SpeedometerGate.Compare(baseline, engineResults, covered);
+        await File.WriteAllTextAsync(Path.Combine(resultsFolder, "regressions.txt"), string.Concat(comparison.Regressions.Select(r => r.Test + "\n")));
+        await File.WriteAllTextAsync(Path.Combine(resultsFolder, "newly-passed.txt"), string.Concat(comparison.NewlyPassed.Select(w => w + "\n")));
+        gateSection = SpeedometerGate.Section(baselineDisplay, comparison, engineResults);
+        Console.WriteLine($"Gate: {comparison.Regressions.Count} regressions, {comparison.NewlyPassed.Count} newly passed");
+        if (comparison.Regressions.Count > 0)
+        {
+            exitCode = GateOptions.RegressionExitCode;
+        }
+    }
+}
+
+if (updateBaseline)
+{
+    if (onlyWorkloads.Count > 0 || engineResults.Any(r => r.Status == WorkloadStatus.NotRun))
+    {
+        Console.Error.WriteLine("--update-baseline: not written, the run did not run every workload (--workload or the time limit).");
+        exitCode = exitCode == 0 ? 2 : exitCode;
+    }
+    else
+    {
+        TestList.Write(baselineFile, engineResults.Where(r => r.Status == WorkloadStatus.Passed).Select(r => r.Workload));
+        Console.WriteLine($"Baseline updated: {baselineFile}");
+    }
+}
 
 var passed = engineResults.Count(r => r.Status == WorkloadStatus.Passed);
 var summary = new StringBuilder("## Speedometer 3\n\n")
@@ -223,20 +293,16 @@ summary.Append('\n')
     .Append("ms: Speedometer's own time of the workload; s: the wall time of the page run. ")
     .Append("Score: Speedometer's formula, 1000 / geometric mean of the workload times, over the workloads that passed. ")
     .Append(CultureInfo.InvariantCulture, $"Per-workload timeout {workloadTimeout.TotalSeconds:0} s, total limit {totalLimit.TotalMinutes:0} min, took {total.Elapsed.TotalMinutes:0.0} min ({date}). ")
-    .Append("It never changes the exit code. All numbers: `speedometer/results.json`.\n");
+    .Append(gate ? "Only with `--gate` does it change the exit code (3): a workload of the baseline that does not pass. " : "It never changes the exit code. ")
+    .Append("All numbers: `speedometer/results.json`.\n")
+    .Append(gateSection);
 await File.WriteAllTextAsync(Path.Combine(resultsFolder, "summary.md"), summary.ToString());
 Console.WriteLine($"Speedometer 3: ManagedWebEngine {Number(engineScore)} ({passed} of {workloads.Count} workloads), Chromium {Number(chromiumScore)}, ratio {(ratio is { } r2 ? r2.ToString("0.0000", CultureInfo.InvariantCulture) : "none")}");
-return 0;
+return exitCode;
 
 static string Number(double? value) => value?.ToString("0.00", CultureInfo.InvariantCulture) ?? "none";
 
-static string Status(WorkloadResult result) => result.Status switch
-{
-    WorkloadStatus.Passed => "passed",
-    WorkloadStatus.Failed => "failed",
-    WorkloadStatus.TimedOut => "timed out",
-    _ => "not run",
-};
+static string Status(WorkloadResult result) => SpeedometerGate.StatusText(result.Status);
 
 static string StepMs(IReadOnlyList<KeyValuePair<string, double>> steps, string step) =>
     steps.FirstOrDefault(s => s.Key == step) is { Key: not null } found ? found.Value.ToString("0.0", CultureInfo.InvariantCulture) : "";
