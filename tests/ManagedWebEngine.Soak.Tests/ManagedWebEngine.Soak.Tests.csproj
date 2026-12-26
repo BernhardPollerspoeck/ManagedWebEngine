@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedWebEngine.Soak\ManagedWebEngine.Soak.csproj" />
+    <!-- The process programs of the short whole run (SoakRunTests.cs), next to the tests as next to the program. -->
+    <ProjectReference Include="..\..\src\Process\ManagedWebEngine.Renderer\ManagedWebEngine.Renderer.csproj" />
+    <ProjectReference Include="..\..\src\Process\ManagedWebEngine.Network\ManagedWebEngine.Network.csproj" />
+    <ProjectReference Include="..\..\src\Process\ManagedWebEngine.GpuProcess\ManagedWebEngine.GpuProcess.csproj" />
+    <ProjectReference Include="..\..\src\Process\ManagedWebEngine.MediaProcess\ManagedWebEngine.MediaProcess.csproj" />
+    <ProjectReference Include="..\..\src\Process\ManagedWebEngine.Sandbox.Linux.Launcher\ManagedWebEngine.Sandbox.Linux.Launcher.csproj" />
+  </ItemGroup>
+</Project>

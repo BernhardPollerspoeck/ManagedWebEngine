@@ -1,0 +1,66 @@
+namespace ManagedWebEngine.Soak;
+
+/// <summary>
+/// One memory sample of one process: the time since the start, the process's name in the report (host, network, gpu, media,
+/// frames for the renderers of cross-site iframes, tab-&lt;n&gt; for the renderer of a page), its id, its resident set and, for
+/// a page's renderer, the managed heap and the generation 2 collections the page's <c>GetPerformanceMetrics</c> reported, and
+/// the site the page showed.
+/// </summary>
+internal sealed record Sample(TimeSpan Elapsed, string Process, int Pid, long RssBytes, long? ManagedHeapBytes = null,
+    int? Gen2Collections = null, string? Site = null);
+
+/// <summary>
+/// The growth of one process (one name and id: a renderer started again after a crash is a series of its own) after the
+/// warm-up: the least-squares slope of its resident set in MB per hour, the fit's R², the samples it rests on, and whether it is
+/// a leak suspect (slope above the threshold).
+/// </summary>
+internal sealed record Growth(string Process, int Pid, int Samples, double FirstMb, double LastMb, double MbPerHour, double RSquared,
+    bool Suspect);
+
+internal static class GrowthRating
+{
+    /// <summary>The fewest samples after the warm-up a slope is computed from; shorter series are not rated.</summary>
+    public const int MinSamples = 3;
+
+    /// <summary>
+    /// The growth of every series in <paramref name="samples"/> after <paramref name="warmup"/>, in the order the series first
+    /// appear; a series with fewer than <see cref="MinSamples"/> samples after the warm-up is left out.
+    /// </summary>
+    public static IReadOnlyList<Growth> Rate(IEnumerable<Sample> samples, TimeSpan warmup, double thresholdMbPerHour)
+    {
+        var result = new List<Growth>();
+        foreach (var series in samples.Where(sample => sample.Elapsed >= warmup).GroupBy(sample => (sample.Process, sample.Pid)))
+        {
+            var points = series.OrderBy(sample => sample.Elapsed).ToList();
+            if (points.Count < MinSamples)
+            {
+                continue;
+            }
+
+            var (slope, r2) = Fit(points.Select(p => (p.Elapsed.TotalHours, Mb(p.RssBytes))).ToList());
+            result.Add(new Growth(series.Key.Process, series.Key.Pid, points.Count, Mb(points[0].RssBytes), Mb(points[^1].RssBytes),
+                slope, r2, slope > thresholdMbPerHour));
+        }
+
+        return result;
+    }
+
+    /// <summary>The least-squares slope of y over x and the fit's R² (0 when y does not vary or x has no spread).</summary>
+    public static (double Slope, double RSquared) Fit(IReadOnlyList<(double X, double Y)> points)
+    {
+        var meanX = points.Average(p => p.X);
+        var meanY = points.Average(p => p.Y);
+        var sxx = points.Sum(p => (p.X - meanX) * (p.X - meanX));
+        var sxy = points.Sum(p => (p.X - meanX) * (p.Y - meanY));
+        var syy = points.Sum(p => (p.Y - meanY) * (p.Y - meanY));
+        if (sxx == 0)
+        {
+            return (0, 0);
+        }
+
+        var slope = sxy / sxx;
+        return (slope, syy == 0 ? 0 : sxy * sxy / (sxx * syy));
+    }
+
+    public static double Mb(long bytes) => bytes / (1024.0 * 1024.0);
+}

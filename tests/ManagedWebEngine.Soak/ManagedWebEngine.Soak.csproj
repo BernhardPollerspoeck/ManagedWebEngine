@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The soak run (#1465): N pages out of process for hours, switching between the sites of tests/real-sites.txt and local
+    test pages, the memory of every process sampled. A console program, not an xUnit project, and not part of the autotest
+    run: started on purpose (CLAUDE.md, "Soak run"). Its own logic is unit-tested in tests/ManagedWebEngine.Soak.Tests.
+  -->
+  <PropertyGroup>
+    <IsTestProject>false</IsTestProject>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>ManagedWebEngine.Soak</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Remove="xunit.v3.mtp-v2" />
+    <Using Remove="Xunit" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedWebEngine.Soak.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Hosts\ManagedWebEngine.Host.Headless\ManagedWebEngine.Host.Headless.csproj" />
+    <!-- The process programs of the out-of-process run: the headless host keeps them to itself (#1480). -->
+    <ProjectReference Include="..\..\src\Process\ManagedWebEngine.Renderer\ManagedWebEngine.Renderer.csproj" />
+    <ProjectReference Include="..\..\src\Process\ManagedWebEngine.Network\ManagedWebEngine.Network.csproj" />
+    <ProjectReference Include="..\..\src\Process\ManagedWebEngine.GpuProcess\ManagedWebEngine.GpuProcess.csproj" />
+    <ProjectReference Include="..\..\src\Process\ManagedWebEngine.MediaProcess\ManagedWebEngine.MediaProcess.csproj" />
+    <ProjectReference Include="..\..\src\Process\ManagedWebEngine.Sandbox.Linux.Launcher\ManagedWebEngine.Sandbox.Linux.Launcher.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The site list of the real-site check (tests/real-sites.txt), shared as source. -->
+    <Compile Include="..\ManagedWebEngine.RealSites\SiteList.cs" Link="SiteList.cs" />
+    <!-- The loopback server of the local test pages. -->
+    <Compile Include="..\ManagedWebEngine.Contracts.Tests\Net\LocalHttpServer.cs" Link="LocalHttpServer.cs" />
+  </ItemGroup>
+</Project>

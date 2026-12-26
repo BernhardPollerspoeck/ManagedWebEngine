@@ -1,0 +1,75 @@
+using System.Globalization;
+using ManagedWebEngine.RealSites;
+using ManagedWebEngine.Soak;
+
+// The soak run (#1465): N pages out of process for hours through the sites of the list and the local test pages, the memory
+// of every process sampled, report.md with the growth per process, crashes and hangs.
+// Usage: <site-list or -> <results-folder> [--tabs 8] [--minutes 120] [--interval-seconds 30] [--dwell-seconds 60]
+//        [--load-seconds 60] [--warmup-minutes 15] [--threshold-mb-per-hour 50] [--kill-at-minutes <half the run>] [--no-kill]
+//        A site list of "-" runs only the local test pages (no network).
+// Exit code: 0; 1 when a process grew faster than the threshold after the warm-up (a leak suspect); 3 when the crash check
+// failed (the kill of the first page's renderer hit another page too, or the page did not load again); 2 for wrong arguments.
+var positional = new List<string>();
+var options = SoakOptions.Default;
+var noKill = false;
+double? killAtMinutes = null;
+double Number(string text) => double.Parse(text, CultureInfo.InvariantCulture);
+for (var i = 0; i < args.Length; i++)
+{
+    switch (args[i])
+    {
+        case "--tabs" when i + 1 < args.Length:
+            options = options with { Tabs = int.Parse(args[++i], CultureInfo.InvariantCulture) };
+            break;
+        case "--minutes" when i + 1 < args.Length:
+            options = options with { Duration = TimeSpan.FromMinutes(Number(args[++i])) };
+            break;
+        case "--interval-seconds" when i + 1 < args.Length:
+            options = options with { Interval = TimeSpan.FromSeconds(Number(args[++i])) };
+            break;
+        case "--dwell-seconds" when i + 1 < args.Length:
+            options = options with { Dwell = TimeSpan.FromSeconds(Number(args[++i])) };
+            break;
+        case "--load-seconds" when i + 1 < args.Length:
+            options = options with { LoadTimeout = TimeSpan.FromSeconds(Number(args[++i])) };
+            break;
+        case "--warmup-minutes" when i + 1 < args.Length:
+            options = options with { Warmup = TimeSpan.FromMinutes(Number(args[++i])) };
+            break;
+        case "--threshold-mb-per-hour" when i + 1 < args.Length:
+            options = options with { ThresholdMbPerHour = Number(args[++i]) };
+            break;
+        case "--kill-at-minutes" when i + 1 < args.Length:
+            killAtMinutes = Number(args[++i]);
+            break;
+        case "--no-kill":
+            noKill = true;
+            break;
+        default:
+            positional.Add(args[i]);
+            break;
+    }
+}
+
+if (positional.Count != 2 || options.Tabs < 1)
+{
+    Console.Error.WriteLine("Usage: <site-list or -> <results-folder> [--tabs 8] [--minutes 120] [--interval-seconds 30] [--dwell-seconds 60]");
+    Console.Error.WriteLine("       [--load-seconds 60] [--warmup-minutes 15] [--threshold-mb-per-hour 50] [--kill-at-minutes <half the run>] [--no-kill]");
+    return 2;
+}
+
+options = options with
+{
+    KillAt = noKill ? null : killAtMinutes is { } minutes ? TimeSpan.FromMinutes(minutes) : SoakOptions.HalfTime(options.Duration),
+};
+await using var local = new LocalPages();
+IReadOnlyList<Site> sites = [.. local.Sites, .. positional[0] == "-" ? [] : SiteList.Load(positional[0])];
+Console.WriteLine($"Soak: {options.Tabs} pages, {options.Duration.TotalMinutes:0} min, {sites.Count} sites");
+var result = await new SoakRun(options, sites).RunAsync();
+var growth = GrowthRating.Rate(result.Samples, options.Warmup, options.ThresholdMbPerHour);
+Report.Write(positional[1], options, result, growth);
+var suspects = growth.Count(g => g.Suspect);
+Console.WriteLine($"Soak: {result.Samples.Count} samples, {result.Events.Count(e => e.Kind == "crash")} crashes, " +
+    $"{result.Events.Count(e => e.Kind == "hang")} hangs, {suspects} leak suspects, crash check " +
+    $"{(result.Kill.Done ? result.Kill.Passed ? "passed" : "failed" : "not done")}; {Path.Combine(positional[1], "report.md")}");
+return result.Kill.Done && !result.Kill.Passed ? 3 : suspects > 0 ? 1 : 0;
