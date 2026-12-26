@@ -2,6 +2,7 @@ using Jint;
 using Jint.Native;
 using Jint.Runtime;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Script.Bindings;
 
 namespace ManagedWebEngine.Script.Jint.Bindings;
 
@@ -74,40 +75,12 @@ internal sealed partial class DomBindings
         {
             var target = This<Element>(t);
             var name = Text(args, 0, "toggleAttribute");
-            var hasForce = args.Length > 1 && !args[1].IsUndefined();
-            var force = hasForce && TypeConverter.ToBoolean(args[1]);
-            if (!target.HasAttribute(name))
-            {
-                if (!hasForce || force)
-                {
-                    target.SetAttribute(name, string.Empty);
-                    return true;
-                }
-
-                return false;
-            }
-
-            if (!hasForce || !force)
-            {
-                target.RemoveAttribute(name);
-                return false;
-            }
-
-            return true;
+            return NodeOperations.ToggleAttribute(target, name, args.Length > 1 && !args[1].IsUndefined() ? TypeConverter.ToBoolean(args[1]) : null);
         });
         Method(element, "getAttributeNode", 1, (t, args) =>
         {
             var target = This<Element>(t);
-            var name = Text(args, 0, "getAttributeNode");
-            foreach (var attribute in target.Attributes)
-            {
-                if (attribute.QualifiedName == (target.IsHtml ? name.ToLowerInvariant() : name))
-                {
-                    return Attr(ThisWrapper(t), attribute);
-                }
-            }
-
-            return JsValue.Null;
+            return NodeOperations.FindAttribute(target, Text(args, 0, "getAttributeNode")) is { } attribute ? Attr(ThisWrapper(t), attribute) : JsValue.Null;
         });
         Method(element, "matches", 1, (t, args) => Host.MatchesSelector(This<Element>(t), Text(args, 0, "matches")));
         Method(element, "webkitMatchesSelector", 1, (t, args) =>

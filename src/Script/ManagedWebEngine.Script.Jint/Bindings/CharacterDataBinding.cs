@@ -2,6 +2,7 @@ using Jint;
 using Jint.Native;
 using Jint.Runtime;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Script.Bindings;
 
 namespace ManagedWebEngine.Script.Jint.Bindings;
 
@@ -33,17 +34,7 @@ internal sealed partial class DomBindings
             This<CharacterData>(t).ReplaceData(Offset(args, 0), Offset(args, 1), Text(args, 2, "replaceData"));
             return JsValue.Undefined;
         });
-        Method(data, "substringData", 2, (t, args) =>
-        {
-            var text = This<CharacterData>(t).Data;
-            var offset = Offset(args, 0);
-            if (offset > text.Length)
-            {
-                throw new DomException("IndexSizeError", "The offset is outside the data.");
-            }
-
-            return text.Substring(offset, Math.Min(Offset(args, 1), text.Length - offset));
-        });
+        Method(data, "substringData", 2, (t, args) => NodeOperations.SubstringData(This<CharacterData>(t), Offset(args, 0), Offset(args, 1)));
         DefineChildNode(data);
         DefineNonDocumentTypeChildNode(data);
 

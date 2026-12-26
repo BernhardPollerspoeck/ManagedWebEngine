@@ -163,7 +163,7 @@ internal sealed partial class DomBindings
             var fragment = This<DocumentFragment>(self);
             WebIdl.Require(args, 1, "DocumentFragment", "getElementById");
             var id = WebIdl.DomString(args[0]);
-            return Wrap(Descendants(fragment).FirstOrDefault(e => id.Length > 0 && e.GetAttribute("id") == id));
+            return Wrap(FormValidation.Descendants(fragment).FirstOrDefault(e => id.Length > 0 && e.GetAttribute("id") == id));
         }),
         .. ParentNodeMembers("DocumentFragment"),
     ]);
@@ -191,13 +191,7 @@ internal sealed partial class DomBindings
         {
             var data = This<CharacterData>(self);
             WebIdl.Require(args, 2, "CharacterData", "substringData");
-            var (offset, count) = (UnsignedLong(args[0]), UnsignedLong(args[1]));
-            if (offset > data.Length)
-            {
-                throw new DomException("IndexSizeError", "The offset is greater than the length.");
-            }
-
-            return data.Data.Substring((int)offset, (int)Math.Min(count, data.Length - offset));
+            return NodeOperations.SubstringData(data, ClampOffset(args[0]), ClampOffset(args[1]));
         })),
         new OperationMember("insertData", 2, (self, args) => Guard(() =>
         {
@@ -233,22 +227,7 @@ internal sealed partial class DomBindings
             WebIdl.Require(args, 1, "Text", "splitText");
             return Wrap(text.SplitText(ClampOffset(args[0])));
         })),
-        new AttributeMember("wholeText", self =>
-        {
-            Node text = This<Dom.Text>(self);
-            while (text.PreviousSibling is Dom.Text previous)
-            {
-                text = previous;
-            }
-
-            var whole = new System.Text.StringBuilder();
-            for (Node? node = text; node is Dom.Text t; node = node.NextSibling)
-            {
-                whole.Append(t.Data);
-            }
-
-            return whole.ToString();
-        }),
+        new AttributeMember("wholeText", self => NodeOperations.WholeText(This<Dom.Text>(self))),
     ]);
 
     private InterfaceDefinition CommentInterface() => new("Comment", "CharacterData", 0,
@@ -322,40 +301,13 @@ internal sealed partial class DomBindings
             var element = This<Element>(self);
             WebIdl.Require(args, 1, "Element", "toggleAttribute");
             var name = WebIdl.DomString(args[0]);
-            var force = WebIdl.Arg(args, 1) is Undefined ? (bool?)null : WebIdl.Boolean(args[1]);
-            if (element.HasAttribute(name))
-            {
-                if (force == true)
-                {
-                    return true;
-                }
-
-                element.RemoveAttribute(name);
-                return false;
-            }
-
-            if (force == false)
-            {
-                return false;
-            }
-
-            element.SetAttribute(name, string.Empty);
-            return true;
+            return NodeOperations.ToggleAttribute(element, name, WebIdl.Arg(args, 1) is Undefined ? null : WebIdl.Boolean(args[1]));
         })),
         new OperationMember("getAttributeNode", 1, (self, args) =>
         {
             var element = This<Element>(self);
             WebIdl.Require(args, 1, "Element", "getAttributeNode");
-            var name = WebIdl.DomString(args[0]);
-            foreach (var attribute in element.Attributes)
-            {
-                if (attribute.QualifiedName == (element.IsHtml ? name.ToLowerInvariant() : name))
-                {
-                    return Wrap(AttrOf(element, attribute));
-                }
-            }
-
-            return null!;
+            return NodeOperations.FindAttribute(element, WebIdl.DomString(args[0])) is { } attribute ? Wrap(AttrOf(element, attribute)) : null!;
         }),
         new OperationMember("matches", 1, (self, args) => Guard(() =>
         {
@@ -456,53 +408,13 @@ internal sealed partial class DomBindings
     private object ByTagName(Node root, object[] args)
     {
         WebIdl.Require(args, 1, root is Document ? "Document" : "Element", "getElementsByTagName");
-        var name = WebIdl.DomString(args[0]);
-        var lower = name.ToLowerInvariant();
-        var html = root.NodeDocument.ContentType == "text/html";
-        return Wrap(new HtmlCollectionData(root, childrenOnly: false, element =>
-        {
-            if (name == "*")
-            {
-                return true;
-            }
-
-            var qualified = element.Prefix is null ? element.LocalName : element.Prefix + ":" + element.LocalName;
-            return element.IsHtml && html ? qualified == lower : qualified == name;
-        }));
+        return Wrap(new HtmlCollectionData(root, childrenOnly: false, NodeOperations.TagNameFilter(root, WebIdl.DomString(args[0]))));
     }
 
     private object ByClassName(Node root, object[] args)
     {
         WebIdl.Require(args, 1, root is Document ? "Document" : "Element", "getElementsByClassName");
-        var classes = WebIdl.DomString(args[0]).Split([' ', '\t', '\n', '\f', '\r'], StringSplitOptions.RemoveEmptyEntries);
-        return Wrap(new HtmlCollectionData(root, childrenOnly: false,
-            element => classes.Length > 0 && classes.All(c => element.ClassList.Contains(c))));
-    }
-
-    /// <summary>The descendant elements of a root in tree order.</summary>
-    internal static IEnumerable<Element> Descendants(Node root)
-    {
-        var node = root.FirstChild;
-        while (node is not null)
-        {
-            if (node is Element element)
-            {
-                yield return element;
-            }
-
-            if (node.FirstChild is { } first)
-            {
-                node = first;
-                continue;
-            }
-
-            while (node is not null && node != root && node.NextSibling is null)
-            {
-                node = node.ParentNode;
-            }
-
-            node = node is null || node == root ? null : node.NextSibling;
-        }
+        return Wrap(new HtmlCollectionData(root, childrenOnly: false, NodeOperations.ClassNameFilter(WebIdl.DomString(args[0]))));
     }
 
     /// <summary>The Attr of one attribute of an element: the same object while the attribute keeps its names.</summary>
@@ -510,7 +422,8 @@ internal sealed partial class DomBindings
     {
         var attrs = _attrs.GetValue(element, _ => []);
         var key = (attribute.NamespaceUri, attribute.LocalName);
-        if (!attrs.TryGetValue(key, out var attr))
+        // A removed attribute's Attr stays detached: the same name added again is a new attribute with a new Attr.
+        if (!attrs.TryGetValue(key, out var attr) || !attr.Attached)
         {
             attr = new AttrData(element, attribute);
             attrs[key] = attr;

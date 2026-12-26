@@ -194,4 +194,100 @@ public static class NodeOperations
             ? url.Href
             : document.Url.Href;
     }
+
+    /// <summary>The descendant elements of a root that getElementsByTagName(name) collects (DOM 4.4 "list of elements with qualified name").</summary>
+    public static Func<Element, bool> TagNameFilter(Node root, string name)
+    {
+        if (name == "*")
+        {
+            return static _ => true;
+        }
+
+        var lowerName = name.ToLowerInvariant();
+        var html = string.Equals(root.NodeDocument.ContentType, "text/html", StringComparison.Ordinal);
+        return element => QualifiedName(element) == (html && element.IsHtml ? lowerName : name);
+    }
+
+    /// <summary>The elements getElementsByClassName(classNames) collects: every class of the list (none for an empty list).</summary>
+    public static Func<Element, bool> ClassNameFilter(string classNames)
+    {
+        var classes = classNames.Split([' ', '\t', '\n', '\f', '\r'], StringSplitOptions.RemoveEmptyEntries);
+        return element => classes.Length > 0 && classes.All(name => element.ClassList.Contains(name));
+    }
+
+    /// <summary>An element's qualified name: the prefix and the local name.</summary>
+    public static string QualifiedName(Element element) => element.Prefix is null ? element.LocalName : element.Prefix + ":" + element.LocalName;
+
+    /// <summary>
+    /// The attribute of an element by qualified name (getAttributeNode, NamedNodeMap.getNamedItem): lower-cased first for an
+    /// HTML element in an HTML document.
+    /// </summary>
+    public static Dom.Attribute? FindAttribute(Element element, string qualifiedName)
+    {
+        var name = element.IsHtml && string.Equals(element.NodeDocument.ContentType, "text/html", StringComparison.Ordinal)
+            ? qualifiedName.ToLowerInvariant()
+            : qualifiedName;
+        foreach (var attribute in element.Attributes)
+        {
+            if (attribute.QualifiedName == name)
+            {
+                return attribute;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>toggleAttribute(name, force): whether the attribute is there afterwards.</summary>
+    public static bool ToggleAttribute(Element element, string name, bool? force)
+    {
+        if (!element.HasAttribute(name))
+        {
+            if (force != false)
+            {
+                element.SetAttribute(name, string.Empty);
+                return true;
+            }
+
+            return false;
+        }
+
+        if (force != true)
+        {
+            element.RemoveAttribute(name);
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>substringData(offset, count) of CharacterData: an offset past the length is an IndexSizeError.</summary>
+    public static string SubstringData(CharacterData data, int offset, int count)
+    {
+        var text = data.Data;
+        if (offset > text.Length)
+        {
+            throw new DomException("IndexSizeError", "The offset is outside the data.");
+        }
+
+        return text.Substring(offset, Math.Min(count, text.Length - offset));
+    }
+
+    /// <summary>Text.wholeText: the data of the contiguous Text nodes around this one, in order.</summary>
+    public static string WholeText(Text text)
+    {
+        Node first = text;
+        while (first.PreviousSibling is Text previous)
+        {
+            first = previous;
+        }
+
+        var whole = new System.Text.StringBuilder();
+        for (Node? node = first; node is Text t; node = node.NextSibling)
+        {
+            whole.Append(t.Data);
+        }
+
+        return whole.ToString();
+    }
 }

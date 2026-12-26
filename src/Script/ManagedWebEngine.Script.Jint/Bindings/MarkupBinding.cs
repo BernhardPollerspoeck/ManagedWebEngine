@@ -18,14 +18,7 @@ internal sealed partial class DomBindings
         Accessor(element, "innerHTML", t => Host.SerializeNode(This<Element>(t), includeNode: false), (t, value) =>
         {
             var target = This<Element>(t);
-            var fragment = Host.ParseFragment(NullToEmpty(value), target);
-            Node parent = target is TemplateElement template ? template.Content : target;
-            while (parent.FirstChild is { } child)
-            {
-                parent.RemoveChild(child);
-            }
-
-            parent.AppendChild(fragment);
+            MarkupOperations.ReplaceChildren(target, Host.ParseFragment(NullToEmpty(value), target));
         });
         Accessor(element, "outerHTML", t => Host.SerializeNode(This<Element>(t), includeNode: true), (t, value) =>
         {
@@ -47,20 +40,9 @@ internal sealed partial class DomBindings
             var target = This<Element>(t);
             var where = Position(Text(args, 0, "insertAdjacentHTML"), "insertAdjacentHTML");
             var markup = Text(args, 1, "insertAdjacentHTML");
-            Node? context = where is "beforebegin" or "afterend" ? target.ParentNode : target;
-            if (context is null or Dom.Document)
-            {
-                throw DomError("NoModificationAllowedError", "Failed to execute 'insertAdjacentHTML': the element has no parent element.");
-            }
-
-            if (context is not Element contextElement
-                || (contextElement.IsHtml && contextElement.LocalName == "html"
-                    && string.Equals(contextElement.NodeDocument.ContentType, "text/html", StringComparison.Ordinal)))
-            {
-                contextElement = target.NodeDocument.CreateElement("body");
-            }
-
-            InsertAdjacent(target, where, Host.ParseFragment(markup, contextElement));
+            var contextElement = MarkupOperations.InsertAdjacentHtmlContext(target, where)
+                ?? throw DomError("NoModificationAllowedError", "Failed to execute 'insertAdjacentHTML': the element has no parent element.");
+            MarkupOperations.InsertAdjacent(target, where, Host.ParseFragment(markup, contextElement));
             return JsValue.Undefined;
         });
         Method(element, "insertAdjacentElement", 2, (t, args) =>
@@ -72,13 +54,13 @@ internal sealed partial class DomBindings
                 throw TypeError("Failed to execute 'insertAdjacentElement': parameter 2 is not of type 'Element'.");
             }
 
-            return Wrap(InsertAdjacent(target, where, inserted));
+            return Wrap(MarkupOperations.InsertAdjacent(target, where, inserted));
         });
         Method(element, "insertAdjacentText", 2, (t, args) =>
         {
             var target = This<Element>(t);
             var where = Position(Text(args, 0, "insertAdjacentText"), "insertAdjacentText");
-            InsertAdjacent(target, where, target.NodeDocument.CreateTextNode(Text(args, 1, "insertAdjacentText")));
+            MarkupOperations.InsertAdjacent(target, where, target.NodeDocument.CreateTextNode(Text(args, 1, "insertAdjacentText")));
             return JsValue.Undefined;
         });
     }
@@ -86,7 +68,4 @@ internal sealed partial class DomBindings
     /// <summary>The position of the insertAdjacent methods, ASCII case-insensitive; anything else is a SyntaxError.</summary>
     private string Position(string where, string method) =>
         MarkupOperations.Position(where) ?? throw DomError("SyntaxError", MarkupOperations.PositionError(method, where));
-
-    /// <summary>The DOM standard's "insert adjacent": the inserted node, or null before or after an element without a parent.</summary>
-    private static Node? InsertAdjacent(Element target, string where, Node node) => MarkupOperations.InsertAdjacent(target, where, node);
 }

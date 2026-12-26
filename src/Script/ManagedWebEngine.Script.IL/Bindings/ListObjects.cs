@@ -30,7 +30,7 @@ internal sealed class HtmlCollectionData(Node root, bool childrenOnly, Func<Elem
                 return list;
             }
 
-            foreach (var element in DomBindings.Descendants(root))
+            foreach (var element in FormValidation.Descendants(root))
             {
                 if (filter(element))
                 {
@@ -52,20 +52,36 @@ internal sealed record TokenListData(Element Owner, string AttributeName)
 /// <summary>The NamedNodeMap of an element's attributes.</summary>
 internal sealed record NamedNodeMapData(Element Owner);
 
-/// <summary>An Attr: the attribute of its element, or a copy once it is removed.</summary>
+/// <summary>
+/// An Attr: the attribute of its element, or a copy once it is removed. Seen removed once, it stays detached with the value
+/// it had, so an attribute of the same name added later is not this one.
+/// </summary>
 internal sealed class AttrData(Element owner, Dom.Attribute attribute)
 {
+    private bool _detached;
+
     public Element Owner { get; } = owner;
 
     public Dom.Attribute Attribute { get; set; } = attribute;
 
-    public bool Attached => Owner.GetAttributeNS(Attribute.NamespaceUri, Attribute.LocalName) is not null;
+    public bool Attached
+    {
+        get
+        {
+            if (!_detached && Owner.GetAttributeNS(Attribute.NamespaceUri, Attribute.LocalName) is null)
+            {
+                _detached = true;
+            }
 
-    public string Value => Owner.GetAttributeNS(Attribute.NamespaceUri, Attribute.LocalName) ?? Attribute.Value;
+            return !_detached;
+        }
+    }
+
+    public string Value => Attached ? Owner.GetAttributeNS(Attribute.NamespaceUri, Attribute.LocalName) ?? Attribute.Value : Attribute.Value;
 }
 
-/// <summary>The CSSStyleDeclaration of an element's style attribute: the attribute text is its only state.</summary>
-internal sealed record StyleData(Element Owner);
+/// <summary>The CSSStyleDeclaration of an element's style attribute: the shared steps over the attribute text, its only state.</summary>
+internal sealed record StyleData(Element Owner, StyleDeclarationBlock Block);
 
 /// <summary>The DOMStringMap of an element's data-* attributes.</summary>
 internal sealed record DatasetData(Element Owner);
@@ -114,6 +130,10 @@ internal sealed class ListObject(JsObject prototype, object target, DomBindings 
             base.DefineOwn(key, slot);
         }
     }
+
+    /// <summary>Defining an indexed property fails (WebIDL 3.9.3, no indexed property setter): Object.defineProperty throws.</summary>
+    public override bool DefineOwnProperty(object key, PropertyDescriptor descriptor) =>
+        !(key is string name && IsIndex(name)) && base.DefineOwnProperty(key, descriptor);
 }
 
 /// <summary>

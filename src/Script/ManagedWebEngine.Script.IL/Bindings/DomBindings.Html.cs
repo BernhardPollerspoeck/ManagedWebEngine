@@ -13,7 +13,10 @@ internal sealed partial class DomBindings
     private readonly ConditionalWeakTable<Element, StyleData> _styles = new();
     private readonly ConditionalWeakTable<Element, DatasetData> _datasets = new();
     private readonly Dictionary<string, string> _htmlInterfaceByLocalName = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, bool> _knownProperties = new(StringComparer.Ordinal);
+    private CssPropertyNames? _cssNames;
+
+    /// <summary>The realm's known CSS property names: a property is known when the cascade's parse keeps it with <c>inherit</c>.</summary>
+    private CssPropertyNames CssNames => _cssNames ??= new CssPropertyNames(name => Realm.Host.ParseStyleDeclarations(name + ": inherit").Count > 0);
 
     private IEnumerable<InterfaceDefinition> CollectionInterfaces() =>
     [
@@ -23,6 +26,7 @@ internal sealed partial class DomBindings
             new OperationMember("item", 1, (self, args) =>
             {
                 var items = This<NodeListData>(self).Items;
+                WebIdl.Require(args, 1, "NodeList", "item");
                 var index = UnsignedLong(WebIdl.Arg(args, 0));
                 return index < items.Count ? Wrap(items[(int)index]) : null!;
             }),
@@ -34,6 +38,7 @@ internal sealed partial class DomBindings
             new OperationMember("item", 1, (self, args) =>
             {
                 var items = This<HtmlCollectionData>(self).Items;
+                WebIdl.Require(args, 1, "HTMLCollection", "item");
                 var index = UnsignedLong(WebIdl.Arg(args, 0));
                 return index < items.Count ? Wrap(items[(int)index]) : null!;
             }),
@@ -54,6 +59,7 @@ internal sealed partial class DomBindings
             new OperationMember("item", 1, (self, args) =>
             {
                 var owner = This<NamedNodeMapData>(self).Owner;
+                WebIdl.Require(args, 1, "NamedNodeMap", "item");
                 var index = UnsignedLong(WebIdl.Arg(args, 0));
                 return index < owner.Attributes.Count ? Wrap(AttrOf(owner, owner.Attributes[(int)index])) : null!;
             }),
@@ -61,16 +67,7 @@ internal sealed partial class DomBindings
             {
                 var owner = This<NamedNodeMapData>(self).Owner;
                 WebIdl.Require(args, 1, "NamedNodeMap", "getNamedItem");
-                var name = WebIdl.DomString(args[0]);
-                foreach (var attribute in owner.Attributes)
-                {
-                    if (attribute.QualifiedName == (owner.IsHtml ? name.ToLowerInvariant() : name))
-                    {
-                        return Wrap(AttrOf(owner, attribute));
-                    }
-                }
-
-                return null!;
+                return NodeOperations.FindAttribute(owner, WebIdl.DomString(args[0])) is { } attribute ? Wrap(AttrOf(owner, attribute)) : null!;
             }),
             new OperationMember("getNamedItemNS", 2, (self, args) =>
             {
@@ -129,6 +126,7 @@ internal sealed partial class DomBindings
             new OperationMember("item", 1, (self, args) =>
             {
                 var tokens = This<TokenListData>(self).Tokens;
+                WebIdl.Require(args, 1, "DOMTokenList", "item");
                 var index = UnsignedLong(WebIdl.Arg(args, 0));
                 return index < tokens.Count ? tokens[(int)index] : null!;
             }),
@@ -167,7 +165,7 @@ internal sealed partial class DomBindings
         ]),
     ];
 
-    private static string TokenValue(TokenListData list) => list.Owner.GetAttribute(list.AttributeName) ?? string.Empty;
+    private static string TokenValue(TokenListData list) => DomTokenListOperations.Value(list.Owner, list.AttributeName);
 
     /// <summary>
     /// The iteration of the lists as browsers give it: Array.prototype's own functions (they work on any array-like), with
@@ -192,7 +190,8 @@ internal sealed partial class DomBindings
         yield return new InterfaceDefinition("HTMLElement", "Element", 0, null,
         [
             .. HtmlInterfaces.HtmlElementAttributes.Select(Reflected),
-            new AttributeMember("style", self => Wrap(_styles.GetValue(This<Element>(self), key => new StyleData(key))),
+            new AttributeMember("style", self => Wrap(_styles.GetValue(This<Element>(self), key => new StyleData(key,
+                    new StyleDeclarationBlock(() => key.GetAttribute("style") ?? string.Empty, text => key.SetAttribute("style", text), ParseCss, CssNames)))),
                 (self, value) => This<Element>(self).SetAttribute("style", WebIdl.DomString(value))),
             new AttributeMember("dataset", self => Wrap(_datasets.GetValue(This<Element>(self), key => new DatasetData(key)))),
         ]);
@@ -221,45 +220,48 @@ internal sealed partial class DomBindings
 
         yield return new InterfaceDefinition("CSSStyleDeclaration", null, 0, null,
         [
-            new AttributeMember("cssText", self => This<StyleData>(self).Owner.GetAttribute("style") ?? string.Empty,
-                (self, value) => This<StyleData>(self).Owner.SetAttribute("style", NullToEmpty(value))),
-            new AttributeMember("length", self => (double)Declarations(This<StyleData>(self)).Count),
+            new AttributeMember("cssText", self => This<StyleData>(self).Block.CssText,
+                (self, value) => This<StyleData>(self).Block.SetCssText(NullToEmpty(value))),
+            new AttributeMember("length", self => (double)This<StyleData>(self).Block.Count),
+            new AttributeMember("parentRule", self =>
+            {
+                This<StyleData>(self);
+                return null!;
+            }),
+            new AttributeMember("cssFloat", self => This<StyleData>(self).Block.GetPropertyValue("float"),
+                (self, value) => This<StyleData>(self).Block.SetProperty("float", NullToEmpty(value), string.Empty)),
             new OperationMember("item", 1, (self, args) =>
             {
-                var declarations = Declarations(This<StyleData>(self));
-                var index = UnsignedLong(WebIdl.Arg(args, 0));
-                return index < declarations.Count ? declarations[(int)index].Property : string.Empty;
+                var block = This<StyleData>(self).Block;
+                WebIdl.Require(args, 1, "CSSStyleDeclaration", "item");
+                return block.Item(UnsignedLong(args[0])) ?? string.Empty;
             }),
             new OperationMember("getPropertyValue", 1, (self, args) =>
             {
-                var style = This<StyleData>(self);
+                var block = This<StyleData>(self).Block;
                 WebIdl.Require(args, 1, "CSSStyleDeclaration", "getPropertyValue");
-                return PropertyValue(style, WebIdl.DomString(args[0])) ?? string.Empty;
+                return block.GetPropertyValue(WebIdl.DomString(args[0]));
             }),
             new OperationMember("getPropertyPriority", 1, (self, args) =>
             {
-                var style = This<StyleData>(self);
+                var block = This<StyleData>(self).Block;
                 WebIdl.Require(args, 1, "CSSStyleDeclaration", "getPropertyPriority");
-                var name = WebIdl.DomString(args[0]).ToLowerInvariant();
-                return Declarations(style).LastOrDefault(d => d.Property == name) is { Important: true } ? "important" : string.Empty;
+                return block.GetPropertyPriority(WebIdl.DomString(args[0]));
             }),
             new OperationMember("setProperty", 2, (self, args) =>
             {
-                var style = This<StyleData>(self);
+                var block = This<StyleData>(self).Block;
                 WebIdl.Require(args, 2, "CSSStyleDeclaration", "setProperty");
-                SetProperty(style, WebIdl.DomString(args[0]), NullToEmpty(args[1]),
-                    WebIdl.Arg(args, 2) is Undefined ? string.Empty : NullToEmpty(args[2]));
+                block.SetProperty(WebIdl.DomString(args[0]), NullToEmpty(args[1]), WebIdl.Arg(args, 2) is Undefined ? string.Empty : NullToEmpty(args[2]));
                 return Undefined.Value;
             }),
             new OperationMember("removeProperty", 1, (self, args) =>
             {
-                var style = This<StyleData>(self);
+                var block = This<StyleData>(self).Block;
                 WebIdl.Require(args, 1, "CSSStyleDeclaration", "removeProperty");
-                var name = WebIdl.DomString(args[0]).ToLowerInvariant();
-                var old = PropertyValue(style, name) ?? string.Empty;
-                WriteDeclarations(style, Declarations(style).Where(d => d.Property != name));
-                return old;
+                return block.RemoveProperty(WebIdl.DomString(args[0]));
             }),
+            .. ArrayIteration(withForEach: false),
         ]);
         yield return new InterfaceDefinition("DOMStringMap", null, 0, null, []);
     }
@@ -330,11 +332,14 @@ internal sealed partial class DomBindings
         {
             var target = This<Element>(self);
             WebIdl.Require(args, 2, "Element", "insertAdjacentElement");
-            var where = Position(WebIdl.DomString(args[0]), "insertAdjacentElement");
+            // The arguments are converted before the steps (WebIDL): a non-element is a TypeError before the position's SyntaxError.
+            var whereText = WebIdl.DomString(args[0]);
             if (args[1] is not HostObject { Target: Element inserted } wrapper || wrapper.Bindings != this)
             {
                 throw Operations.TypeError("Failed to execute 'insertAdjacentElement' on 'Element': parameter 2 is not of type 'Element'.");
             }
+
+            var where = Position(whereText, "insertAdjacentElement");
 
             return Wrap(MarkupOperations.InsertAdjacent(target, where, inserted));
         })),
@@ -351,75 +356,21 @@ internal sealed partial class DomBindings
     private static string Position(string where, string method) =>
         MarkupOperations.Position(where) ?? throw new DomException("SyntaxError", MarkupOperations.PositionError(method, where));
 
-    // ----- element.style: the style attribute's text is the only state -----
+    /// <summary>The host's parse of a declaration block as the shared style steps take it.</summary>
+    private IReadOnlyList<CssDeclaration> ParseCss(string text) =>
+        [.. Realm.Host.ParseStyleDeclarations(text).Select(declaration => new CssDeclaration(declaration.Property, declaration.Value, declaration.Important))];
 
-    private IReadOnlyList<StyleDeclaration> Declarations(StyleData style) =>
-        style.Owner.GetAttribute("style") is { Length: > 0 } text ? Realm.Host.ParseStyleDeclarations(text) : [];
-
-    private string? PropertyValue(StyleData style, string name)
-    {
-        var property = name.StartsWith("--", StringComparison.Ordinal) ? name : name.ToLowerInvariant();
-        return Declarations(style).LastOrDefault(d => d.Property == property)?.Value;
-    }
-
-    private void SetProperty(StyleData style, string name, string value, string priority)
-    {
-        var property = name.StartsWith("--", StringComparison.Ordinal) ? name : name.ToLowerInvariant();
-        var rest = Declarations(style).Where(d => d.Property != property).ToList();
-        if (value.Length == 0)
-        {
-            WriteDeclarations(style, rest);
-            return;
-        }
-
-        var important = priority.Equals("important", StringComparison.OrdinalIgnoreCase);
-        if (priority.Length > 0 && !important)
-        {
-            return;
-        }
-
-        var parsed = Realm.Host.ParseStyleDeclarations($"{property}: {value}{(important ? " !important" : string.Empty)}");
-        if (parsed.Count == 0)
-        {
-            return;
-        }
-
-        rest.AddRange(parsed);
-        WriteDeclarations(style, rest);
-    }
-
-    private static void WriteDeclarations(StyleData style, IEnumerable<StyleDeclaration> declarations) =>
-        style.Owner.SetAttribute("style", string.Join(" ",
-            declarations.Select(d => $"{d.Property}: {d.Value}{(d.Important ? " !important" : string.Empty)};")));
-
-    /// <summary>The CSS property a key of a CSSStyleDeclaration names, if the engine knows it (the cascade keeps it with inherit).</summary>
-    private string? CssPropertyName(string key)
-    {
-        if (AttributeReflection.DashedCssName(key) is not { } name)
-        {
-            return null;
-        }
-
-        if (!_knownProperties.TryGetValue(name, out var known))
-        {
-            known = !name.Contains(':', StringComparison.Ordinal) && !name.Contains(';', StringComparison.Ordinal)
-                    && Realm.Host.ParseStyleDeclarations(name + ": inherit").Count > 0;
-            _knownProperties[name] = known;
-        }
-
-        return known ? name : null;
-    }
-
+    /// <summary>The named properties of a CSSStyleDeclaration: the known CSS properties, camelCase or dashed.</summary>
     private NamedObject StyleObject(JsObject prototype, StyleData style) => new(prototype, style, this,
-        key => CssPropertyName(key) is { } name ? PropertyValue(style, name) ?? string.Empty : null,
+        key => style.Block.Names.PropertyName(key) is { } name ? style.Block.GetPropertyValue(name) : null,
         (key, value) =>
         {
-            if (CssPropertyName(key) is not { } name)
+            if (style.Block.Names.PropertyName(key) is not { } name)
             {
                 return false;
             }
 
-            SetProperty(style, name, NullToEmpty(value), string.Empty);
+            style.Block.SetProperty(name, NullToEmpty(value), string.Empty);
             return true;
         },
         _ => false,

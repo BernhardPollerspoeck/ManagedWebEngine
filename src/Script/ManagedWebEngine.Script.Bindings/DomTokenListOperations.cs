@@ -38,6 +38,7 @@ public static class DomTokenListOperations
         }
     }
 
+    /// <summary>add(...tokens): checks every token, then appends the ones not in the list yet.</summary>
     public static void Add(Element owner, string attributeName, IReadOnlyList<string> tokens)
     {
         foreach (var token in tokens)
@@ -50,6 +51,7 @@ public static class DomTokenListOperations
         Update(owner, attributeName, list);
     }
 
+    /// <summary>remove(...tokens): checks every token, then removes them from the list.</summary>
     public static void Remove(Element owner, string attributeName, IReadOnlyList<string> tokens)
     {
         foreach (var token in tokens)
@@ -113,6 +115,9 @@ public static class DomTokenListOperations
         Update(owner, attributeName, list);
         return true;
     }
+
+    /// <summary>The value of a DOMTokenList (and its stringifier): the attribute, or the empty string.</summary>
+    public static string Value(Element owner, string attributeName) => owner.GetAttribute(attributeName) ?? string.Empty;
 
     /// <summary>The update steps: no attribute and no tokens leaves the element without one.</summary>
     public static void Update(Element owner, string attributeName, List<string> tokens)

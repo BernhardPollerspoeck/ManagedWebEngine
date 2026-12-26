@@ -3,6 +3,7 @@ using Jint.Native;
 using Jint.Native.Object;
 using Jint.Runtime;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Script.Bindings;
 
 namespace ManagedWebEngine.Script.Jint.Bindings;
 
@@ -345,10 +346,10 @@ internal sealed partial class DomBindings
     {
         var rule = ThisRule(thisObject);
         var wrapper = (CssRuleWrapper)thisObject;
-        return wrapper.Style ??= new StyleDeclarationWrapper(this, _prototypes["CSSStyleDeclaration"], () => rule.Declarations, rule.SetDeclarations)
+        return wrapper.Style ??= new StyleDeclarationWrapper(this, _prototypes["CSSStyleDeclaration"],
+            new StyleDeclarationBlock(() => rule.Declarations, rule.SetDeclarations, ParseCss, CssNames) { Descriptors = rule.Kind is CssRuleKind.FontFace or CssRuleKind.Page })
         {
             ParentRule = wrapper,
-            Descriptors = rule.Kind is CssRuleKind.FontFace or CssRuleKind.Page,
         };
     }
 
@@ -368,7 +369,7 @@ internal sealed partial class DomBindings
 
     /// <summary>A rule's cssText as Chrome writes it: the declarations as the cascade parses them.</summary>
     private string RuleText(CssRuleModel rule) =>
-        rule.ToCssText(declarations => StyleDeclarationWrapper.Serialize(declarations.Length == 0 ? [] : Host.ParseStyleDeclarations(declarations)));
+        rule.ToCssText(declarations => StyleDeclarationBlock.Serialize(declarations.Length == 0 ? [] : ParseCss(declarations)));
 
     private CssStyleSheet ThisSheet(JsValue thisObject) =>
         thisObject is StyleSheetWrapper wrapper && wrapper.Bindings == this ? wrapper.Sheet : throw TypeError("Illegal invocation");

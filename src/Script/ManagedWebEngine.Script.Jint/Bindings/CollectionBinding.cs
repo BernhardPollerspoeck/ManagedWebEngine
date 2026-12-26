@@ -31,20 +31,9 @@ internal sealed partial class DomBindings
         Method(map, "getNamedItem", 1, (t, args) =>
         {
             var wrapper = This<NamedNodeMapWrapper>(t, "NamedNodeMap");
-            var owner = (Element)wrapper.Element.Node;
-            var name = Text(args, 0, "getNamedItem");
-            name = owner.IsHtml && string.Equals(owner.NodeDocument.ContentType, "text/html", StringComparison.Ordinal)
-                ? name.ToLowerInvariant()
-                : name;
-            foreach (var attribute in owner.Attributes)
-            {
-                if (attribute.QualifiedName == name)
-                {
-                    return Attr(wrapper.Element, attribute);
-                }
-            }
-
-            return JsValue.Null;
+            return NodeOperations.FindAttribute((Element)wrapper.Element.Node, Text(args, 0, "getNamedItem")) is { } attribute
+                ? Attr(wrapper.Element, attribute)
+                : JsValue.Null;
         });
         Method(map, "getNamedItemNS", 2, (t, args) =>
         {
@@ -200,5 +189,5 @@ internal sealed partial class DomBindings
         })
         """;
 
-    private static string TokenValue(DomTokenListWrapper wrapper) => wrapper.Owner.GetAttribute(wrapper.AttributeName) ?? string.Empty;
+    private static string TokenValue(DomTokenListWrapper wrapper) => DomTokenListOperations.Value(wrapper.Owner, wrapper.AttributeName);
 }
