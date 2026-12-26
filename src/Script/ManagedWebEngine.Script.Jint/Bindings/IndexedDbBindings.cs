@@ -136,8 +136,15 @@ internal sealed class IndexedDbBindings
         })));
         native.Set("abort", Function("abort", (_, a) => Void(() =>
         {
-            Tx(a).Abort();
-            _transactions.Remove(Handle(a, 0));
+            try
+            {
+                Tx(a).Abort();
+            }
+            finally
+            {
+                // An abort that fails (its storage is gone, #1565) ends the transaction too.
+                _transactions.Remove(Handle(a, 0));
+            }
         })));
         native.Set("key", Function("key", (_, a) => ToKey(a.Length > 0 ? a[0] : JsValue.Undefined, []) is { } key ? FromKey(key) : JsValue.Undefined));
         native.Set("cmp", Function("cmp", (_, a) => IndexedDbKey.Compare(Key(a[0]), Key(a[1]))));
@@ -652,7 +659,9 @@ internal sealed class IndexedDbBindings
               const t = S(transaction);
               t.upgrade = { request, oldVersion: current, oldStores: c.stores };
               try { start(t); } catch (err) {
-                // The backend could not begin the upgrade (#1565): the open request fails with its error.
+                // The backend could not begin the upgrade (#1565): the open request fails with its error, and the transaction
+                // leaves the schedule, so later ones start.
+                finish(t);
                 e.connections.delete(connection);
                 s.done = true;
                 s.error = err;
@@ -858,7 +867,8 @@ internal sealed class IndexedDbBindings
             }
           }
           function abortTransaction(t, reason) {
-            if (t.handle !== null) native.abort(t.handle);
+            // A backend whose storage is gone (the network process, #1565) cannot abort; the transaction ends here anyway.
+            if (t.handle !== null) { try { native.abort(t.handle); } catch (err) { } }
             t.error = reason;
             const pending = t.requests.splice(0);
             finish(t);
