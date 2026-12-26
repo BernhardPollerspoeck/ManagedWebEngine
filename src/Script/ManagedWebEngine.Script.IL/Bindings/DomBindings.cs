@@ -15,19 +15,36 @@ internal sealed partial class DomBindings
     private readonly Dictionary<string, JsFunction> _interfaces = new(StringComparer.Ordinal);
     private readonly WrapperCache _wrappers = new();
 
-    public DomBindings(Realm realm)
+    public DomBindings(Realm realm, Document document)
     {
         Realm = realm;
+        Document = document;
+        // The window is a plain event target of the DOM (Document.DefaultView); the global object stands for it in script.
+        Window = document.DefaultView ??= new EventTarget();
         foreach (var definition in Interfaces())
         {
             Define(definition);
         }
+
+        SetUpWindow();
+        SetUpEventHandlers();
     }
 
     public Realm Realm { get; }
 
-    /// <summary>The interface tables of this ticket's scope, each after the interface it inherits from.</summary>
-    private IEnumerable<InterfaceDefinition> Interfaces() => [DomExceptionInterface(), EventTargetInterface(), EventInterface()];
+    /// <summary>The realm's document.</summary>
+    public Document Document { get; }
+
+    /// <summary>The window of the realm's document: the global object is its wrapper.</summary>
+    public EventTarget Window { get; }
+
+    /// <summary>The interface tables, each after the interface it inherits from.</summary>
+    private IEnumerable<InterfaceDefinition> Interfaces() =>
+    [
+        DomExceptionInterface(), EventTargetInterface(), EventInterface(), .. EventInterfaces(), WindowInterface(), LocationInterface(),
+        HistoryInterface(), NavigatorInterface(), ScreenInterface(), MediaQueryListInterface(), .. GeometryInterfaces(),
+        ComputedStyleInterface(), .. PerformanceInterfaces(), .. ObserverInterfaces(),
+    ];
 
     /// <summary>Builds an interface object and its prototype from the table row and defines the interface object on the global.</summary>
     private void Define(InterfaceDefinition definition)
@@ -62,12 +79,24 @@ internal sealed partial class DomBindings
         interfaceObject.DefineOwn("prototype", new PropertySlot(prototype, PropertyFlags.None));
         prototype.DefineOwn("constructor", new PropertySlot(interfaceObject, PropertyFlags.Writable | PropertyFlags.Configurable));
         prototype.DefineOwnKey(JsSymbol.ToStringTag, new PropertySlot(name, PropertyFlags.Configurable));
-        foreach (var member in definition.Members)
+        DefineMembers(prototype, definition.Members, interfaceObject);
+        _prototypes[name] = prototype;
+        _interfaces[name] = interfaceObject;
+        Realm.GlobalObject.DefineOwn(name, new PropertySlot(interfaceObject, PropertyFlags.Writable | PropertyFlags.Configurable));
+    }
+
+    /// <summary>
+    /// Defines the members of a table on <paramref name="target"/> (an interface's prototype, or the global object for the
+    /// window's, WebIDL [Global]): operations as native functions, attributes as accessors, constants also on the interface object.
+    /// </summary>
+    private void DefineMembers(JsObject target, IEnumerable<InterfaceMember> members, JsObject? interfaceObject)
+    {
+        foreach (var member in members)
         {
             switch (member)
             {
                 case OperationMember operation:
-                    prototype.DefineOwn(operation.Name, new PropertySlot(
+                    target.DefineOwn(operation.Name, new PropertySlot(
                         new NativeFunction(Realm, operation.Name, operation.Length, operation.Call), PropertyFlags.All));
                     break;
                 case AttributeMember attribute:
@@ -79,25 +108,22 @@ internal sealed partial class DomBindings
                             return Undefined.Value;
                         })
                         : Undefined.Value;
-                    prototype.DefineOwn(attribute.Name, new PropertySlot(Undefined.Value,
+                    target.DefineOwn(attribute.Name, new PropertySlot(Undefined.Value,
                         PropertyFlags.Accessor | PropertyFlags.Enumerable | PropertyFlags.Configurable) { Getter = getter, Setter = setter });
                     break;
                 case ConstantMember constant:
-                    interfaceObject.DefineOwn(constant.Name, new PropertySlot(constant.Value, PropertyFlags.Enumerable));
-                    prototype.DefineOwn(constant.Name, new PropertySlot(constant.Value, PropertyFlags.Enumerable));
+                    interfaceObject?.DefineOwn(constant.Name, new PropertySlot(constant.Value, PropertyFlags.Enumerable));
+                    target.DefineOwn(constant.Name, new PropertySlot(constant.Value, PropertyFlags.Enumerable));
                     break;
             }
         }
-
-        _prototypes[name] = prototype;
-        _interfaces[name] = interfaceObject;
-        Realm.GlobalObject.DefineOwn(name, new PropertySlot(interfaceObject, PropertyFlags.Writable | PropertyFlags.Configurable));
     }
 
     /// <summary>The wrapper of a host object in this realm (one per object and realm), with the prototype of its interface.</summary>
     public object Wrap(object? target) => target switch
     {
         null => null!,
+        _ when ReferenceEquals(target, Window) => Realm.GlobalObject,
         _ => _wrappers.GetOrCreate(target, key =>
         {
             var wrapper = new HostObject(_prototypes[InterfaceNameOf(key)], key, this);
@@ -106,21 +132,50 @@ internal sealed partial class DomBindings
         }),
     };
 
-    /// <summary>The interface of a host object; the DOM core's interfaces come with its follow-up tickets.</summary>
+    /// <summary>
+    /// The interface of a host object, the most derived first. The nodes' own interfaces come with the DOM core's ticket; until
+    /// then a node is wrapped as the event target it is.
+    /// </summary>
     private static string InterfaceNameOf(object target) => target switch
     {
         DomExceptionData => "DOMException",
-        Event => "Event",
+        Event @event => EventInterfaceNameOf(@event),
+        LocationData => "Location",
+        HistoryData => "History",
+        NavigatorData => "Navigator",
+        ScreenData => "Screen",
+        MediaQueryListData => "MediaQueryList",
+        RectData data => data.ReadOnly ? "DOMRectReadOnly" : "DOMRect",
+        RectListData => "DOMRectList",
+        ComputedStyleData => "CSSStyleDeclaration",
+        PerformanceData => "Performance",
+        PerformanceEntryData entry => entry.EntryType switch { "mark" => "PerformanceMark", "measure" => "PerformanceMeasure", _ => "PerformanceEntry" },
+        PerformanceObserverData => "PerformanceObserver",
+        PerformanceObserverEntryListData => "PerformanceObserverEntryList",
+        MutationObserverData => "MutationObserver",
+        MutationRecord => "MutationRecord",
+        IntersectionObserverData => "IntersectionObserver",
+        IntersectionEntryData => "IntersectionObserverEntry",
+        ResizeObserverData => "ResizeObserver",
+        ResizeEntryData => "ResizeObserverEntry",
+        ResizeSizeData => "ResizeObserverSize",
         EventTarget => "EventTarget",
         _ => throw new InvalidOperationException($"No interface binds {target.GetType().Name}."),
     };
 
-    /// <summary>What a new wrapper needs besides its prototype: a DOMException is an error object for the realm's reports.</summary>
-    private static void Initialize(HostObject wrapper)
+    /// <summary>
+    /// What a new wrapper needs besides its prototype: a DOMException is an error object for the realm's reports, a computed
+    /// style gets its named properties.
+    /// </summary>
+    private void Initialize(HostObject wrapper)
     {
         if (wrapper.Target is DomExceptionData)
         {
             wrapper.Internal = "Error";
+        }
+        else if (wrapper.Target is ComputedStyleData style)
+        {
+            DefineStyleProperties(wrapper, style);
         }
     }
 
@@ -130,7 +185,13 @@ internal sealed partial class DomBindings
     /// </summary>
     public T This<T>(object thisValue)
         where T : class =>
-        thisValue is HostObject { Target: T target } wrapper && wrapper.Bindings == this ? target : throw Operations.TypeError("Illegal invocation");
+        thisValue switch
+        {
+            HostObject { Target: T target } wrapper when wrapper.Bindings == this => target,
+            // The global object is the window's wrapper; undefined is the global object for its operations (WebIDL [Global]).
+            _ when (ReferenceEquals(thisValue, Realm.GlobalObject) || thisValue is Undefined) && Window is T window => window,
+            _ => throw Operations.TypeError("Illegal invocation"),
+        };
 
     /// <summary>
     /// Runs a binding body; a <see cref="DomException"/> of the DOM becomes a JavaScript DOMException with the same name and

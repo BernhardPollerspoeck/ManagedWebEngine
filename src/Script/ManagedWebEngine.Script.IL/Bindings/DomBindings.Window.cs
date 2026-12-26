@@ -1,0 +1,654 @@
+using System.Globalization;
+using ManagedWebEngine.Dom;
+using ManagedWebEngine.Primitives;
+
+namespace ManagedWebEngine.Script.IL.Bindings;
+
+/// <summary>The host object of the window's location (HTML 7.2.4); its values come from the host's document URL.</summary>
+internal sealed class LocationData
+{
+}
+
+/// <summary>The host object of the window's history (HTML 7.2.3), with its scroll restoration mode.</summary>
+internal sealed class HistoryData
+{
+    public string ScrollRestoration { get; set; } = "auto";
+}
+
+/// <summary>The host object of the window's navigator (HTML 8.9.1), with its languages array once read.</summary>
+internal sealed class NavigatorData
+{
+    public JsArray? Languages { get; set; }
+}
+
+/// <summary>The host object of the window's screen (CSSOM View 4.3).</summary>
+internal sealed class ScreenData
+{
+}
+
+/// <summary>A MediaQueryList (CSSOM View 4.2): an event target over its query; matches asks the host each time.</summary>
+internal sealed class MediaQueryListData(string media) : EventTarget
+{
+    public string Media { get; } = media;
+}
+
+/// <summary>A DOMRect or DOMRectReadOnly (Geometry 1, 4).</summary>
+internal sealed class RectData(double x, double y, double width, double height, bool readOnly)
+{
+    public double X { get; set; } = x;
+
+    public double Y { get; set; } = y;
+
+    public double Width { get; set; } = width;
+
+    public double Height { get; set; } = height;
+
+    public bool ReadOnly { get; } = readOnly;
+}
+
+/// <summary>A DOMRectList (Geometry 1, 6): the rectangles of getClientRects.</summary>
+internal sealed class RectListData(IReadOnlyList<RectData> rects)
+{
+    public IReadOnlyList<RectData> Rects { get; } = rects;
+}
+
+/// <summary>The computed style of an element (CSSOM 6.7): a read-only CSSStyleDeclaration whose values the host computes.</summary>
+internal sealed class ComputedStyleData(Element element, string? pseudoElement)
+{
+    public Element Element { get; } = element;
+
+    public string? PseudoElement { get; } = pseudoElement;
+}
+
+/// <summary>
+/// The window (HTML 7.2, #1475): the global object is the wrapper of <see cref="Window"/>, its prototype Window.prototype
+/// below EventTarget.prototype, and the window's members are its own properties (WebIDL [Global]): window, self, the frame
+/// links, location, history, navigator, screen, the viewport, the timers, requestAnimationFrame, requestIdleCallback, the
+/// dialogs, matchMedia, getComputedStyle and the geometry interfaces. Everything comes from the host (<see cref="IScriptHost"/>),
+/// as for Jint.
+/// </summary>
+internal sealed partial class DomBindings
+{
+    private string _windowName = string.Empty;
+    private object _opener = null!;
+    private string? _stateText;
+    private object _stateValue = null!;
+
+    private IScriptHost Host => Realm.Host;
+
+    private InterfaceDefinition WindowInterface() => new("Window", "EventTarget", 0, null, []);
+
+    /// <summary>Makes the global object the window: its prototype and its own members.</summary>
+    private void SetUpWindow()
+    {
+        var global = Realm.GlobalObject;
+        global.Prototype = _prototypes["Window"];
+        var location = Wrap(new LocationData());
+        var history = Wrap(new HistoryData());
+        var navigator = Wrap(new NavigatorData());
+        var screen = Wrap(new ScreenData());
+        var performance = Wrap(_performance);
+        DefineMembers(global,
+        [
+            new AttributeMember("window", _ => global),
+            new AttributeMember("self", _ => global, (_, value) => Replace("self", value)),
+            new AttributeMember("frames", _ => global, (_, value) => Replace("frames", value)),
+            new AttributeMember("parent", _ => global, (_, value) => Replace("parent", value)),
+            new AttributeMember("top", _ => global),
+            new AttributeMember("opener", _ => _opener, (_, value) => _opener = value),
+            new AttributeMember("closed", _ => false),
+            new AttributeMember("length", _ => (double)Host.FrameCount, (_, value) => Replace("length", value)),
+            new AttributeMember("name", _ => _windowName, (_, value) => _windowName = WebIdl.DomString(value)),
+            new AttributeMember("location", _ => location, (_, value) => Guard(() =>
+            {
+                Navigate(WebIdl.DomString(value), replace: false);
+                return Undefined.Value;
+            })),
+            new AttributeMember("history", _ => history),
+            new AttributeMember("navigator", _ => navigator),
+            new AttributeMember("clientInformation", _ => navigator),
+            new AttributeMember("screen", _ => screen),
+            new AttributeMember("performance", _ => performance),
+            new AttributeMember("innerWidth", _ => Host.GetViewport().InnerWidth),
+            new AttributeMember("innerHeight", _ => Host.GetViewport().InnerHeight),
+            new AttributeMember("outerWidth", _ => Host.GetViewport().InnerWidth),
+            new AttributeMember("outerHeight", _ => Host.GetViewport().InnerHeight),
+            new AttributeMember("devicePixelRatio", _ => Host.GetViewport().DevicePixelRatio),
+            new AttributeMember("scrollX", _ => Host.GetViewport().ScrollX),
+            new AttributeMember("scrollY", _ => Host.GetViewport().ScrollY),
+            new AttributeMember("pageXOffset", _ => Host.GetViewport().ScrollX),
+            new AttributeMember("pageYOffset", _ => Host.GetViewport().ScrollY),
+            new OperationMember("scrollTo", 2, (_, args) => ScrollViewport(args, relative: false)),
+            new OperationMember("scroll", 2, (_, args) => ScrollViewport(args, relative: false)),
+            new OperationMember("scrollBy", 2, (_, args) => ScrollViewport(args, relative: true)),
+            new OperationMember("setTimeout", 1, (_, args) => SetTimer(args, repeat: false)),
+            new OperationMember("setInterval", 1, (_, args) => SetTimer(args, repeat: true)),
+            new OperationMember("clearTimeout", 0, (_, args) => ClearTimer(args)),
+            new OperationMember("clearInterval", 0, (_, args) => ClearTimer(args)),
+            new OperationMember("requestAnimationFrame", 1, (_, args) =>
+            {
+                WebIdl.Require(args, 1, "Window", "requestAnimationFrame");
+                var callback = args[0] as JsFunction ?? throw Operations.TypeError(
+                    "Failed to execute 'requestAnimationFrame' on 'Window': The callback provided as parameter 1 is not a function.");
+                return (double)Host.RequestAnimationFrame(Realm.CallbackOf(callback));
+            }),
+            new OperationMember("cancelAnimationFrame", 1, (_, args) =>
+            {
+                WebIdl.Require(args, 1, "Window", "cancelAnimationFrame");
+                Host.CancelAnimationFrame(Operations.ToInt32(args[0]));
+                return Undefined.Value;
+            }),
+            new OperationMember("requestIdleCallback", 1, (_, args) => RequestIdleCallback(args)),
+            new OperationMember("cancelIdleCallback", 1, (_, args) =>
+            {
+                WebIdl.Require(args, 1, "Window", "cancelIdleCallback");
+                Host.CancelIdleCallback(Operations.ToInt32(args[0]));
+                return Undefined.Value;
+            }),
+            new OperationMember("alert", 0, (_, args) =>
+            {
+                Host.ShowDialog(ScriptDialogKind.Alert, args.Length > 0 ? WebIdl.DomString(args[0]) : string.Empty, null);
+                return Undefined.Value;
+            }),
+            new OperationMember("confirm", 0, (_, args) =>
+                Host.ShowDialog(ScriptDialogKind.Confirm, args.Length > 0 ? WebIdl.DomString(args[0]) : string.Empty, null).Accepted),
+            new OperationMember("prompt", 0, (_, args) =>
+            {
+                var answer = Host.ShowDialog(ScriptDialogKind.Prompt, args.Length > 0 ? WebIdl.DomString(args[0]) : string.Empty,
+                    args.Length > 1 ? WebIdl.DomString(args[1]) : string.Empty);
+                return answer.Accepted ? answer.Text ?? string.Empty : null!;
+            }),
+            new OperationMember("print", 0, (_, _) =>
+            {
+                Host.Print();
+                return Undefined.Value;
+            }),
+            new OperationMember("focus", 0, (_, _) => Undefined.Value),
+            new OperationMember("blur", 0, (_, _) => Undefined.Value),
+            new OperationMember("matchMedia", 1, (_, args) =>
+            {
+                WebIdl.Require(args, 1, "Window", "matchMedia");
+                return Wrap(new MediaQueryListData(WebIdl.DomString(args[0])));
+            }),
+            new OperationMember("getComputedStyle", 1, (_, args) =>
+            {
+                WebIdl.Require(args, 1, "Window", "getComputedStyle");
+                if (args[0] is not HostObject { Target: Element element } wrapper || wrapper.Bindings != this)
+                {
+                    throw Operations.TypeError("Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.");
+                }
+
+                var pseudo = args.Length > 1 && args[1] is not (Undefined or null) ? WebIdl.DomString(args[1]) : null;
+                return Wrap(new ComputedStyleData(element, string.IsNullOrEmpty(pseudo) ? null : pseudo));
+            }),
+        ], null);
+    }
+
+    /// <summary>A [Replaceable] attribute's setter: the value becomes an own data property of the global object.</summary>
+    private void Replace(string name, object value) =>
+        Realm.GlobalObject.DefineOwn(name, new PropertySlot(value, PropertyFlags.Writable | PropertyFlags.Enumerable | PropertyFlags.Configurable));
+
+    // ----- Timers -----
+
+    /// <summary>
+    /// setTimeout and setInterval (HTML 8.6): a function is called with the window as this and the extra arguments; any other
+    /// handler is source text, compiled when the timer fires as global code under the host's string compilation check (CSP).
+    /// </summary>
+    private object SetTimer(object[] args, bool repeat)
+    {
+        var handler = WebIdl.Arg(args, 0);
+        var delay = args.Length > 1 ? Operations.ToNumber(args[1]) : 0;
+        if (double.IsNaN(delay) || delay < 0)
+        {
+            delay = 0;
+        }
+
+        JsFunction run;
+        if (handler is JsFunction function)
+        {
+            var extra = args.Length > 2 ? args[2..] : [];
+            run = new NativeFunction(Realm, string.Empty, 0, (_, _) => function.Call(Realm.GlobalObject, extra));
+        }
+        else
+        {
+            var source = WebIdl.DomString(handler);
+            run = new NativeFunction(Realm, string.Empty, 0, (_, _) => Realm.RunEval(source, false, null, false));
+        }
+
+        return (double)Host.SetTimer(Realm.CallbackOf(run), delay, repeat);
+    }
+
+    private object ClearTimer(object[] args)
+    {
+        Host.ClearTimer(args.Length > 0 ? Operations.ToInt32(args[0]) : 0);
+        return Undefined.Value;
+    }
+
+    /// <summary>requestIdleCallback (#1245): the host calls back with didTimeout and the time left, which become an IdleDeadline.</summary>
+    private object RequestIdleCallback(object[] args)
+    {
+        WebIdl.Require(args, 1, "Window", "requestIdleCallback");
+        var callback = args[0] as JsFunction ?? throw Operations.TypeError(
+            "Failed to execute 'requestIdleCallback' on 'Window': The callback provided as parameter 1 is not a function.");
+        var options = WebIdl.Dictionary(WebIdl.Arg(args, 1), "Window", "requestIdleCallback", "IdleRequestOptions");
+        var timeout = WebIdl.Member(options, "timeout") is Undefined ? 0 : Operations.ToNumber(WebIdl.Member(options, "timeout"));
+        return (double)Host.RequestIdleCallback(Realm.CallbackOf(arguments =>
+        {
+            var didTimeout = arguments.Count > 0 && arguments[0] is true;
+            var left = arguments.Count > 1 && arguments[1] is double ms ? ms : 0;
+            var deadline = new JsObject(Realm.ObjectPrototype);
+            deadline.DefineOwn("didTimeout", new PropertySlot(didTimeout, PropertyFlags.Configurable));
+            deadline.DefineOwn("timeRemaining", new PropertySlot(
+                new NativeFunction(Realm, "timeRemaining", 0, (_, _) => left), PropertyFlags.Writable | PropertyFlags.Configurable));
+            return callback.Call(Undefined.Value, [deadline]);
+        }), double.IsNaN(timeout) ? 0 : timeout);
+    }
+
+    // ----- Viewport -----
+
+    /// <summary>scrollTo(x, y), scrollTo({ left, top, behavior }) and the same for scrollBy (added to the current position).</summary>
+    private object ScrollViewport(object[] args, bool relative)
+    {
+        var viewport = Host.GetViewport();
+        double x, y;
+        var behavior = ScriptScrollBehavior.Auto;
+        if (args.Length > 0 && args[0] is JsObject options)
+        {
+            var left = Operations.Get(options, "left");
+            var top = Operations.Get(options, "top");
+            x = left is Undefined ? relative ? 0 : viewport.ScrollX : Finite(Operations.ToNumber(left));
+            y = top is Undefined ? relative ? 0 : viewport.ScrollY : Finite(Operations.ToNumber(top));
+            behavior = WebIdl.DomString(Operations.Get(options, "behavior")) switch
+            {
+                "smooth" => ScriptScrollBehavior.Smooth,
+                "instant" => ScriptScrollBehavior.Instant,
+                _ => ScriptScrollBehavior.Auto,
+            };
+        }
+        else
+        {
+            x = args.Length > 0 ? Finite(Operations.ToNumber(args[0])) : relative ? 0 : viewport.ScrollX;
+            y = args.Length > 1 ? Finite(Operations.ToNumber(args[1])) : relative ? 0 : viewport.ScrollY;
+        }
+
+        Host.ScrollViewport(relative ? viewport.ScrollX + x : x, relative ? viewport.ScrollY + y : y, behavior, relative);
+        return Undefined.Value;
+    }
+
+    private static double Finite(double value) => double.IsFinite(value) ? value : 0;
+
+    private InterfaceDefinition ScreenInterface() => new("Screen", null, 0, null,
+    [
+        new AttributeMember("width", self => Screen(self).InnerWidth),
+        new AttributeMember("height", self => Screen(self).InnerHeight),
+        new AttributeMember("availWidth", self => Screen(self).InnerWidth),
+        new AttributeMember("availHeight", self => Screen(self).InnerHeight),
+        new AttributeMember("availLeft", self => Screen(self) is var _ ? 0.0 : 0.0),
+        new AttributeMember("availTop", self => Screen(self) is var _ ? 0.0 : 0.0),
+        new AttributeMember("colorDepth", self => Screen(self) is var _ ? 24.0 : 24.0),
+        new AttributeMember("pixelDepth", self => Screen(self) is var _ ? 24.0 : 24.0),
+    ]);
+
+    private ScriptViewport Screen(object self)
+    {
+        This<ScreenData>(self);
+        return Host.GetViewport();
+    }
+
+    // ----- Location -----
+
+    private Url? DocumentUrlParsed() => Url.TryParse(Host.DocumentUrl, null, out var url) ? url : null;
+
+    /// <summary>A URL resolved against the document's (HTML "encoding-parsing a URL"); a failure is the SyntaxError DOMException.</summary>
+    private Url Resolve(string input) =>
+        Url.TryParse(input, DocumentUrlParsed(), out var resolved) ? resolved! : throw DomError("SyntaxError", $"'{input}' is not a valid URL.");
+
+    private void Navigate(string input, bool replace) => Host.Navigate(Resolve(input).Href, replace);
+
+    private static string HostOf(Url url) => url.Port is { } port ? $"{url.Host}:{port.ToString(CultureInfo.InvariantCulture)}" : url.Host;
+
+    private static string OriginOf(Url url) =>
+        url.Scheme is "http" or "https" or "ws" or "wss" or "ftp" ? $"{url.Scheme}://{HostOf(url)}" : "null";
+
+    private static string Search(Url url) => url.Query.Length > 0 ? "?" + url.Query : string.Empty;
+
+    private static string Hash(Url url) => url.Fragment.Length > 0 ? "#" + url.Fragment : string.Empty;
+
+    /// <summary>The current URL with one part replaced, as text, for the setters of Location.</summary>
+    private static string Rebuild(Url url, string? scheme = null, string? host = null, string? path = null, string? search = null, string? hash = null)
+    {
+        var authority = host ?? HostOf(url);
+        var prefix = (scheme ?? url.Scheme) + ":" + (authority.Length > 0 || url.Href.Contains("//", StringComparison.Ordinal) ? "//" + authority : string.Empty);
+        return prefix + (path ?? url.Path) + (search ?? Search(url)) + (hash ?? Hash(url));
+    }
+
+    private Url Current(object self)
+    {
+        This<LocationData>(self);
+        return DocumentUrlParsed() ?? throw DomError("SyntaxError", "The document's URL is not valid.");
+    }
+
+    private Action<object, object> LocationSetter(Func<Url, string, string> rebuild) => (self, value) => Guard(() =>
+    {
+        var url = Current(self);
+        Navigate(rebuild(url, WebIdl.DomString(value)), replace: false);
+        return Undefined.Value;
+    });
+
+    private InterfaceDefinition LocationInterface() => new("Location", null, 0, null,
+    [
+        new AttributeMember("href", self => Current(self).Href, LocationSetter((_, value) => value)),
+        new AttributeMember("origin", self => OriginOf(Current(self))),
+        new AttributeMember("protocol", self => Current(self).Scheme + ":", LocationSetter((url, value) => Rebuild(url, scheme: value.TrimEnd(':')))),
+        new AttributeMember("host", self => HostOf(Current(self)), LocationSetter((url, value) => Rebuild(url, host: value))),
+        new AttributeMember("hostname", self => Current(self).Host, LocationSetter((url, value) =>
+            Rebuild(url, host: url.Port is { } port ? $"{value}:{port.ToString(CultureInfo.InvariantCulture)}" : value))),
+        new AttributeMember("port", self => Current(self).Port?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
+            LocationSetter((url, value) => Rebuild(url, host: value.Length > 0 ? $"{url.Host}:{value}" : url.Host))),
+        new AttributeMember("pathname", self => Current(self).Path, LocationSetter((url, value) =>
+            Rebuild(url, path: value.StartsWith('/') ? value : "/" + value))),
+        new AttributeMember("search", self => Search(Current(self)), LocationSetter((url, value) =>
+            Rebuild(url, search: value.Length == 0 ? string.Empty : value.StartsWith('?') ? value : "?" + value))),
+        new AttributeMember("hash", self => Hash(Current(self)), LocationSetter((url, value) =>
+            Rebuild(url, hash: value.Length == 0 ? string.Empty : value.StartsWith('#') ? value : "#" + value))),
+        new OperationMember("assign", 1, (self, args) => Guard(() =>
+        {
+            This<LocationData>(self);
+            WebIdl.Require(args, 1, "Location", "assign");
+            Navigate(WebIdl.DomString(args[0]), replace: false);
+            return Undefined.Value;
+        })),
+        new OperationMember("replace", 1, (self, args) => Guard(() =>
+        {
+            This<LocationData>(self);
+            WebIdl.Require(args, 1, "Location", "replace");
+            Navigate(WebIdl.DomString(args[0]), replace: true);
+            return Undefined.Value;
+        })),
+        new OperationMember("reload", 0, (self, _) =>
+        {
+            This<LocationData>(self);
+            Host.Reload();
+            return Undefined.Value;
+        }),
+        new OperationMember("toString", 0, (self, _) => Current(self).Href),
+    ]);
+
+    // ----- History -----
+
+    /// <summary>A history state as JSON (HTML's structured clone approximated by JSON, as in Jint); null for undefined and null.</summary>
+    public string? SerializeState(object state)
+    {
+        if (state is Undefined or null)
+        {
+            return null;
+        }
+
+        return Realm.JsonStringify(state) is string text ? text : throw DomError("DataCloneError", "The state could not be cloned.");
+    }
+
+    /// <summary>A serialized history state as a script value; the same object while the text stays the same (history.state).</summary>
+    public object ParseState(string? text)
+    {
+        if (text is null)
+        {
+            return null!;
+        }
+
+        if (!string.Equals(text, _stateText, StringComparison.Ordinal))
+        {
+            _stateValue = Realm.JsonParse(text);
+            _stateText = text;
+        }
+
+        return _stateValue;
+    }
+
+    private object PushState(object self, object[] args, bool replace, string operation) => Guard(() =>
+    {
+        This<HistoryData>(self);
+        WebIdl.Require(args, 2, "History", operation);
+        var state = SerializeState(args[0]);
+        var current = DocumentUrlParsed();
+        var url = current?.Href ?? Host.DocumentUrl;
+        if (args.Length > 2 && args[2] is not (Undefined or null))
+        {
+            var target = Resolve(WebIdl.DomString(args[2]));
+            if (current is not null && !string.Equals(OriginOf(target), OriginOf(current), StringComparison.Ordinal))
+            {
+                throw DomError("SecurityError",
+                    $"Failed to execute '{operation}' on 'History': A history state object with URL '{target.Href}' cannot be created in a document with origin '{OriginOf(current)}' and URL '{current.Href}'.");
+            }
+
+            url = target.Href;
+        }
+
+        Host.PushHistory(url, state, replace);
+        return Undefined.Value;
+    });
+
+    private InterfaceDefinition HistoryInterface() => new("History", null, 0, null,
+    [
+        new AttributeMember("length", self => This<HistoryData>(self) is var _ ? (double)Host.HistoryLength : 0),
+        new AttributeMember("state", self => This<HistoryData>(self) is var _ ? ParseState(Host.HistoryState) : null!),
+        new AttributeMember("scrollRestoration", self => This<HistoryData>(self).ScrollRestoration, (self, value) =>
+        {
+            var history = This<HistoryData>(self);
+            var mode = WebIdl.DomString(value);
+            if (mode is "auto" or "manual")
+            {
+                history.ScrollRestoration = mode;
+            }
+        }),
+        new OperationMember("pushState", 2, (self, args) => PushState(self, args, replace: false, "pushState")),
+        new OperationMember("replaceState", 2, (self, args) => PushState(self, args, replace: true, "replaceState")),
+        new OperationMember("back", 0, (self, _) => Traverse(self, -1)),
+        new OperationMember("forward", 0, (self, _) => Traverse(self, 1)),
+        new OperationMember("go", 0, (self, args) => Traverse(self, args.Length > 0 ? Operations.ToInt32(args[0]) : 0)),
+    ]);
+
+    private object Traverse(object self, int delta)
+    {
+        This<HistoryData>(self);
+        if (delta == 0)
+        {
+            Host.Reload();
+        }
+        else
+        {
+            Host.TraverseHistory(delta);
+        }
+
+        return Undefined.Value;
+    }
+
+    // ----- Navigator -----
+
+    private ScriptNavigator NavigatorOf(object self)
+    {
+        This<NavigatorData>(self);
+        return Host.Navigator;
+    }
+
+    private InterfaceDefinition NavigatorInterface() => new("Navigator", null, 0, null,
+    [
+        new AttributeMember("userAgent", self => NavigatorOf(self).UserAgent),
+        new AttributeMember("appVersion", self => NavigatorOf(self).AppVersion),
+        new AttributeMember("platform", self => NavigatorOf(self).Platform),
+        new AttributeMember("oscpu", self => NavigatorOf(self).Oscpu is { } oscpu ? oscpu : Undefined.Value),
+        new AttributeMember("appName", self => NavigatorOf(self) is var _ ? "Netscape" : string.Empty),
+        new AttributeMember("appCodeName", self => NavigatorOf(self) is var _ ? "Mozilla" : string.Empty),
+        new AttributeMember("product", self => NavigatorOf(self) is var _ ? "Gecko" : string.Empty),
+        new AttributeMember("productSub", self => NavigatorOf(self) is var _ ? "20030107" : string.Empty),
+        new AttributeMember("vendor", self => NavigatorOf(self) is var _ ? "Google Inc." : string.Empty),
+        new AttributeMember("vendorSub", self => NavigatorOf(self) is var _ ? string.Empty : string.Empty),
+        new AttributeMember("language", self => NavigatorOf(self).Languages is [var first, ..] ? first : "en-US"),
+        new AttributeMember("languages", self =>
+        {
+            var data = This<NavigatorData>(self);
+            if (data.Languages is null)
+            {
+                data.Languages = new JsArray(Realm.ArrayPrototype);
+                data.Languages.Items.AddRange(Host.Navigator.Languages);
+            }
+
+            return data.Languages;
+        }),
+        new AttributeMember("onLine", self => NavigatorOf(self) is var _),
+        new AttributeMember("cookieEnabled", self => NavigatorOf(self) is var _),
+        new AttributeMember("webdriver", self => NavigatorOf(self) is var _ && false),
+        new AttributeMember("pdfViewerEnabled", self => NavigatorOf(self) is var _ && false),
+        new AttributeMember("hardwareConcurrency", self => NavigatorOf(self) is var _ ? (double)Environment.ProcessorCount : 0),
+        new AttributeMember("maxTouchPoints", self => NavigatorOf(self) is var _ ? 0.0 : 0.0),
+        new OperationMember("javaEnabled", 0, (self, _) => NavigatorOf(self) is var _ && false),
+    ]);
+
+    // ----- matchMedia -----
+
+    private InterfaceDefinition MediaQueryListInterface() => new("MediaQueryList", "EventTarget", 0, null,
+    [
+        new AttributeMember("media", self => This<MediaQueryListData>(self).Media),
+        new AttributeMember("matches", self => Host.MatchMedia(This<MediaQueryListData>(self).Media)),
+        new AttributeMember("onchange", self => GetHandler(This<MediaQueryListData>(self), "change"),
+            (self, value) => SetHandler(This<MediaQueryListData>(self), "change", value)),
+        // The legacy addListener and removeListener (CSSOM View 4.2): a change listener, as addEventListener('change').
+        new OperationMember("addListener", 1, (self, args) =>
+        {
+            var list = This<MediaQueryListData>(self);
+            if (WebIdl.Arg(args, 0) is JsObject callback)
+            {
+                list.AddEventListener("change", ListenerOf(callback), new EventListenerOptions(false));
+            }
+
+            return Undefined.Value;
+        }),
+        new OperationMember("removeListener", 1, (self, args) =>
+        {
+            var list = This<MediaQueryListData>(self);
+            if (WebIdl.Arg(args, 0) is JsObject callback && _listeners.TryGetValue(callback, out var listener))
+            {
+                list.RemoveEventListener("change", listener, false);
+            }
+
+            return Undefined.Value;
+        }),
+    ]);
+
+    // ----- Geometry -----
+
+    private IEnumerable<InterfaceDefinition> GeometryInterfaces()
+    {
+        RectData Construct(object[] args, bool readOnly) => new(
+            Coordinate(args, 0), Coordinate(args, 1), Coordinate(args, 2), Coordinate(args, 3), readOnly);
+
+        List<InterfaceMember> readOnlyMembers =
+        [
+            new AttributeMember("x", self => This<RectData>(self).X),
+            new AttributeMember("y", self => This<RectData>(self).Y),
+            new AttributeMember("width", self => This<RectData>(self).Width),
+            new AttributeMember("height", self => This<RectData>(self).Height),
+            new AttributeMember("top", self => Math.Min(This<RectData>(self).Y, This<RectData>(self).Y + This<RectData>(self).Height)),
+            new AttributeMember("right", self => Math.Max(This<RectData>(self).X, This<RectData>(self).X + This<RectData>(self).Width)),
+            new AttributeMember("bottom", self => Math.Max(This<RectData>(self).Y, This<RectData>(self).Y + This<RectData>(self).Height)),
+            new AttributeMember("left", self => Math.Min(This<RectData>(self).X, This<RectData>(self).X + This<RectData>(self).Width)),
+            new OperationMember("toJSON", 0, (self, _) =>
+            {
+                var json = new JsObject(Realm.ObjectPrototype);
+                foreach (var name in (string[])["x", "y", "width", "height", "top", "right", "bottom", "left"])
+                {
+                    Operations.Set(json, name, Operations.Get(self, name), true);
+                }
+
+                return json;
+            }),
+        ];
+        yield return new InterfaceDefinition("DOMRectReadOnly", null, 0, args => Construct(args, readOnly: true), readOnlyMembers);
+        yield return new InterfaceDefinition("DOMRect", "DOMRectReadOnly", 0, args => Construct(args, readOnly: false),
+        [
+            new AttributeMember("x", self => This<RectData>(self).X, (self, value) => This<RectData>(self).X = Operations.ToNumber(value)),
+            new AttributeMember("y", self => This<RectData>(self).Y, (self, value) => This<RectData>(self).Y = Operations.ToNumber(value)),
+            new AttributeMember("width", self => This<RectData>(self).Width, (self, value) => This<RectData>(self).Width = Operations.ToNumber(value)),
+            new AttributeMember("height", self => This<RectData>(self).Height, (self, value) => This<RectData>(self).Height = Operations.ToNumber(value)),
+        ]);
+        yield return new InterfaceDefinition("DOMRectList", null, 0, null,
+        [
+            new AttributeMember("length", self => (double)This<RectListData>(self).Rects.Count),
+            new OperationMember("item", 1, (self, args) =>
+            {
+                var rects = This<RectListData>(self).Rects;
+                var index = args.Length > 0 ? Operations.ToUint32(Operations.ToNumber(args[0])) : 0;
+                return index < rects.Count ? Wrap(rects[(int)index]) : null!;
+            }),
+        ]);
+    }
+
+    private static double Coordinate(object[] args, int index) => args.Length > index && args[index] is not Undefined ? Operations.ToNumber(args[index]) : 0;
+
+    /// <summary>A rectangle of the host as a DOMRect of this realm (getBoundingClientRect, the observers' entries).</summary>
+    public object Rect(Rect rect, bool readOnly = false) => Wrap(new RectData(rect.X, rect.Y, rect.Width, rect.Height, readOnly));
+
+    // ----- getComputedStyle -----
+
+    private IReadOnlyDictionary<string, string> StyleOf(object self)
+    {
+        var style = This<ComputedStyleData>(self);
+        return Host.GetComputedStyle(style.Element, style.PseudoElement);
+    }
+
+    private InterfaceDefinition ComputedStyleInterface() => new("CSSStyleDeclaration", null, 0, null,
+    [
+        new AttributeMember("length", self => (double)StyleOf(self).Count),
+        new AttributeMember("cssText", self => string.Join(" ", StyleOf(self).Select(pair => $"{pair.Key}: {pair.Value};")),
+            (_, _) => throw DomError("NoModificationAllowedError",
+                "Failed to set the 'cssText' property on 'CSSStyleDeclaration': These styles are computed, and therefore read-only.")),
+        new OperationMember("getPropertyValue", 1, (self, args) =>
+        {
+            WebIdl.Require(args, 1, "CSSStyleDeclaration", "getPropertyValue");
+            var name = WebIdl.DomString(args[0]);
+            return StyleOf(self).TryGetValue(name.StartsWith("--", StringComparison.Ordinal) ? name : name.ToLowerInvariant(), out var value)
+                ? value
+                : string.Empty;
+        }),
+        new OperationMember("getPropertyPriority", 1, (self, _) => StyleOf(self) is var _ ? string.Empty : string.Empty),
+        new OperationMember("item", 1, (self, args) =>
+        {
+            var style = StyleOf(self);
+            var index = args.Length > 0 ? Operations.ToUint32(Operations.ToNumber(args[0])) : 0;
+            return index < style.Count ? style.Keys.ElementAt((int)index) : string.Empty;
+        }),
+        new OperationMember("setProperty", 2, (_, _) => throw DomError("NoModificationAllowedError",
+            "Failed to execute 'setProperty' on 'CSSStyleDeclaration': These styles are computed, and therefore the property is read-only.")),
+        new OperationMember("removeProperty", 1, (_, _) => throw DomError("NoModificationAllowedError",
+            "Failed to execute 'removeProperty' on 'CSSStyleDeclaration': These styles are computed, and therefore the property is read-only.")),
+    ]);
+
+    /// <summary>
+    /// The named properties of a computed style (style.color, style.backgroundColor, style['font-size']): own accessors of
+    /// the wrapper, one per property the host computes, in both spellings; each reads the current value.
+    /// </summary>
+    private void DefineStyleProperties(HostObject wrapper, ComputedStyleData style)
+    {
+        foreach (var name in Host.GetComputedStyle(style.Element, style.PseudoElement).Keys)
+        {
+            var property = name;
+            var getter = new NativeFunction(Realm, "get " + property, 0, (_, _) =>
+                Host.GetComputedStyle(style.Element, style.PseudoElement).TryGetValue(property, out var value) ? value : string.Empty);
+            var slot = new PropertySlot(Undefined.Value, PropertyFlags.Accessor | PropertyFlags.Enumerable | PropertyFlags.Configurable)
+            {
+                Getter = getter,
+                Setter = Undefined.Value,
+            };
+            wrapper.DefineOwn(property, slot);
+            if (!property.StartsWith("--", StringComparison.Ordinal) && property.Contains('-'))
+            {
+                wrapper.DefineOwn(CamelCase(property), slot);
+            }
+        }
+    }
+
+    private static string CamelCase(string property)
+    {
+        var parts = property.TrimStart('-').Split('-');
+        return parts[0] + string.Concat(parts.Skip(1).Select(part => part.Length == 0 ? part : char.ToUpperInvariant(part[0]) + part[1..]));
+    }
+}

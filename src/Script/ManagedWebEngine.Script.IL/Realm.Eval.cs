@@ -29,6 +29,12 @@ internal sealed partial class Realm
     /// </summary>
     private object ToolEval(string text) => CompileAndRunEval(text, false, null, false);
 
+    /// <summary>
+    /// The factory of an event handler content attribute (#1475): global code without the string compilation check, since
+    /// inline handlers are checked by the host's own CSP check of the attribute (IScriptHost.AllowsEventHandlerAttribute).
+    /// </summary>
+    public object HandlerEval(string text) => CompileAndRunEval(text, false, null, false);
+
     private object CompileAndRunEval(string text, bool strict, Env? env, bool inParameters)
     {
         EvalCode code;

@@ -50,8 +50,9 @@ internal sealed partial class Realm : IScriptRealm
             _jsonParse = (JsFunction)json.GetOwn("parse")!.Value;
             if (options.Document is not null)
             {
-                // The DOM bindings over the document (contracts.md 9.102): so far DOMException, EventTarget and Event.
-                Bindings = new DomBindings(this);
+                // The DOM bindings over the document (contracts.md 9.102): DOMException, EventTarget and Event (#1473), the
+                // window, its timers, dialogs, performance, the event classes, handlers and observers (#1475).
+                Bindings = new DomBindings(this, options.Document);
             }
         }
         finally
@@ -303,6 +304,11 @@ internal sealed partial class Realm : IScriptRealm
 
     public ScriptResult Invoke(ScriptCallback callback, IReadOnlyList<object?>? arguments = null)
     {
+        if (callback is HostCallback hostCallback)
+        {
+            return Run(_options.DocumentUrl, () => hostCallback.Body(arguments ?? []));
+        }
+
         if (callback is not Callback { Function: var function })
         {
             return new ScriptResult(new ScriptError(ScriptErrorKind.Runtime, "TypeError: The callback is not a function of this realm", null, _options.DocumentUrl, 0, 0) { Name = "TypeError" });
@@ -477,6 +483,29 @@ internal sealed partial class Realm : IScriptRealm
     {
         public JsFunction Function { get; } = function;
     }
+
+    /// <summary>A script function as a callback the host keeps and later runs through <see cref="Invoke"/> (timers, frames).</summary>
+    public ScriptCallback CallbackOf(JsFunction function) => new Callback(function);
+
+    /// <summary>
+    /// A callback of the bindings the host keeps, whose arguments are host values (an observer's entries, an idle callback's
+    /// deadline): the bindings convert them themselves when the host runs it through <see cref="Invoke"/>.
+    /// </summary>
+    public ScriptCallback CallbackOf(Func<IReadOnlyList<object?>, object> body) => new HostCallback(body);
+
+    private sealed class HostCallback(Func<IReadOnlyList<object?>, object> body) : ScriptCallback
+    {
+        public Func<IReadOnlyList<object?>, object> Body { get; } = body;
+    }
+
+    /// <summary>JSON.stringify as the realm made it: the text, or undefined for a value JSON does not represent.</summary>
+    public object JsonStringify(object value) => _jsonStringify.Call(Undefined.Value, [value]);
+
+    /// <summary>JSON.parse as the realm made it.</summary>
+    public object JsonParse(string text) => _jsonParse.Call(Undefined.Value, [text]);
+
+    /// <summary>The URL of the realm's document, for the bindings' reports.</summary>
+    public string DocumentUrl => _options.DocumentUrl;
 
     private object FromHost(object? value) => value switch
     {
