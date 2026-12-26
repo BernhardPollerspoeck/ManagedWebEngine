@@ -496,12 +496,6 @@ public sealed class SiteIsolationTests
         });
     }
 
-    [Theory]
-    [InlineData("https://login.example.com", "login.example.com", true)]
-    [InlineData("https://login.example.com", "example.com", true)]
-    [InlineData("http://localhost:5000", "localhost", true)]
-    [InlineData("https://login.example.com", "com", false)]
-    [InlineData("https://shop.example.co.uk", "co.uk", false)]
     [Fact]
     public async Task A_cross_site_frame_asks_for_a_permission_with_its_own_origin_only_with_the_allow_attribute()
     {
@@ -521,7 +515,7 @@ public sealed class SiteIsolationTests
             await manager.SendAsync(new Navigate(page, new NavigationId(1), server.Url("127.0.0.1", "/permissions.html" + query)), timeout.Token);
             while (!results.ContainsKey(page))
             {
-                switch (await reader.UntilAsync(m => (m is PermissionRequested asked && !requests.Contains(asked))
+                switch (await reader.UntilAsync(m => m is PermissionRequested
                     || (m is ConsoleMessage { Text: var text } line && line.Page == page && text.StartsWith("permission ", StringComparison.Ordinal))))
                 {
                     case PermissionRequested request:
@@ -535,13 +529,19 @@ public sealed class SiteIsolationTests
             }
         }
 
-        var request = Assert.Single(requests);
+        var asked = Assert.Single(requests);
         Assert.Equal((CrossSite, server.Url("localhost", ""), true, PermissionKind.Camera),
-            (request.Page, request.Origin, request.Query, request.Kinds.Single()));
+            (asked.Page, asked.Origin, asked.Query, asked.Kinds.Single()));
         Assert.Equal("permission granted", results[CrossSite]);
         Assert.Equal("permission denied", results[SameSite]);
     }
 
+    [Theory]
+    [InlineData("https://login.example.com", "login.example.com", true)]
+    [InlineData("https://login.example.com", "example.com", true)]
+    [InlineData("http://localhost:5000", "localhost", true)]
+    [InlineData("https://login.example.com", "com", false)]
+    [InlineData("https://shop.example.co.uk", "co.uk", false)]
     [InlineData("https://anna.github.io", "github.io", false)]
     [InlineData("https://login.example.com", "bank.test", false)]
     [InlineData("https://login.example.com", "ample.com", false)]
