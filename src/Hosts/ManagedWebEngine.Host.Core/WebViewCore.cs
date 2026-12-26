@@ -286,6 +286,20 @@ public sealed class WebViewCore
     public Func<Task<WebViewClipboardContent>>? ClipboardReader { get; set; }
 
     /// <summary>
+    /// A site wants the camera, the microphone or the screen (#1504) and <see cref="PermissionStore"/> holds no decision for
+    /// all of it: the handler asks the person (allow, only this time, block) and sets <see cref="WebViewPermissionEventArgs.Allow"/>
+    /// and <see cref="WebViewPermissionEventArgs.Remember"/>, at once or later through a deferral. Without a handler the site
+    /// is refused. A stored decision answers without the event; so does every <c>navigator.permissions.query</c>.
+    /// </summary>
+    public event EventHandler<WebViewPermissionEventArgs>? PermissionRequested;
+
+    /// <summary>
+    /// The stored decisions per site (#1504), which answer without asking and which a remembered answer goes into; list
+    /// and reset them there. Null (the default): nothing is stored, every request asks and every query says prompt.
+    /// </summary>
+    public SitePermissionStore? PermissionStore { get; set; }
+
+    /// <summary>
     /// The caret of the page's focused text field moved, or the focus left it (#1384): the wrapper places its IME's
     /// composition and candidate window at <see cref="TextInputCaret"/>.
     /// </summary>
@@ -1065,6 +1079,52 @@ public sealed class WebViewCore
         }
     }
 
+    // A permission request or query (#1504): a query and a request the store decides for every kind are answered at once,
+    // the rest asks the person through PermissionRequested.
+    private void AnswerPermission(PermissionRequested request)
+    {
+        var store = PermissionStore;
+        var states = request.Kinds.Select(kind => store?.Get(request.Origin, kind) ?? PermissionState.Prompt).ToList();
+        if (request.Query)
+        {
+            var state = states.Count == 0 ? PermissionState.Prompt : states[0];
+            Send(new PermissionAnswered(_page, request.RequestId, state == PermissionState.Granted, state));
+            return;
+        }
+
+        if (states.Count > 0 && states.Contains(PermissionState.Denied))
+        {
+            Send(new PermissionAnswered(_page, request.RequestId, Allowed: false, PermissionState.Denied));
+            return;
+        }
+
+        if (states.Count > 0 && states.All(state => state == PermissionState.Granted))
+        {
+            Send(new PermissionAnswered(_page, request.RequestId, Allowed: true, PermissionState.Granted));
+            return;
+        }
+
+        var id = request.RequestId;
+        var origin = request.Origin;
+        var kinds = request.Kinds;
+        var args = new WebViewPermissionEventArgs(origin, kinds, (allow, remember) =>
+        {
+            var state = PermissionState.Prompt;
+            if (remember && store is not null)
+            {
+                state = allow ? PermissionState.Granted : PermissionState.Denied;
+                foreach (var kind in kinds)
+                {
+                    store.Set(origin, kind, state);
+                }
+            }
+
+            Send(new PermissionAnswered(_page, id, allow, state));
+        });
+        PermissionRequested?.Invoke(this, args);
+        args.CompleteUnlessDeferred();
+    }
+
     /// <summary>
     /// Searches the page's visible text for <paramref name="text"/> (#1297): every match is highlighted, the active one in its
     /// own colour and scrolled into view; <see cref="FindResultChanged"/> reports the count. Case-insensitive unless
@@ -1346,6 +1406,10 @@ public sealed class WebViewCore
 
             case InlineResourceRequested inline:
                 _ = AnswerInlineResourceAsync(inline.RequestId, inline.Url);
+                break;
+
+            case PermissionRequested permission:
+                AnswerPermission(permission);
                 break;
 
             case ClipboardReadRequested read:

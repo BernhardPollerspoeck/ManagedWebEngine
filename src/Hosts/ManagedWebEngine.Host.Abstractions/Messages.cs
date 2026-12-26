@@ -303,6 +303,15 @@ public readonly record struct ClipboardFile(string Name, string Type, byte[] Dat
 }
 
 /// <summary>
+/// The host's answer to <see cref="PermissionRequested"/> with the same RequestId (#1504): Allowed true when the site may use
+/// every kind it asked for (for a query: when the stored state is granted); State is what a query of the kinds says from now
+/// on: <see cref="PermissionState.Granted"/> or <see cref="PermissionState.Denied"/> for a stored decision,
+/// <see cref="PermissionState.Prompt"/> when nothing is stored (also after "only this time"). An unknown RequestId is ignored.
+/// </summary>
+public sealed record PermissionAnswered(PageId Page, long RequestId, bool Allowed, PermissionState State = PermissionState.Prompt)
+    : HostMessage(Page);
+
+/// <summary>
 /// The host's answer to <see cref="ClipboardReadRequested"/> with the same RequestId (#1423): Allowed false when the person
 /// refused (the page's promise rejects NotAllowedError); otherwise the clipboard's Text, Html (the fragment only) and Files.
 /// An unknown RequestId is ignored.
@@ -1052,6 +1061,40 @@ public sealed record CopyToClipboard(PageId Page, string Text, string Html = "")
 /// goes to the network, so it is no external content.
 /// </summary>
 public sealed record InlineResourceRequested(PageId Page, long RequestId, string Url) : EngineMessage(Page);
+
+/// <summary>
+/// A document of Origin (its serialized origin; a frame's own, also out of process) wants to use Kinds (#1504), or with Query
+/// only asks for their state (<c>navigator.permissions.query</c>, never shown to the person). The engine asks only for a
+/// secure context whose Permissions Policy enables every kind (features camera, microphone and display-capture); otherwise
+/// it refuses without asking. The host answers with <see cref="PermissionAnswered"/> and the same RequestId: from its stored
+/// decision for the origin without asking, else after asking the person (allow, only this time, block); a host that does
+/// not ask answers Allowed false. The page waits for the answer.
+/// </summary>
+public sealed record PermissionRequested(PageId Page, long RequestId, string Origin, PermissionKind[] Kinds, bool Query = false)
+    : EngineMessage(Page)
+{
+    public bool Equals(PermissionRequested? other) =>
+        other is not null && base.Equals(other) && RequestId == other.RequestId && Origin == other.Origin && Query == other.Query
+        && Kinds.AsSpan().SequenceEqual(other.Kinds);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Origin, Query, Kinds.Length);
+}
+
+/// <summary>What a site may ask for per origin (#1504), as the Permissions API names them: camera, microphone, display-capture.</summary>
+public enum PermissionKind
+{
+    Camera,
+    Microphone,
+    DisplayCapture,
+}
+
+/// <summary>The state of a permission of an origin (#1504), as <c>PermissionStatus.state</c>: prompt, granted or denied.</summary>
+public enum PermissionState
+{
+    Prompt,
+    Granted,
+    Denied,
+}
 
 /// <summary>
 /// A page called <c>navigator.clipboard.readText()</c> or <c>read()</c> with user activation (#1423): the host asks the person

@@ -48,6 +48,11 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
     private readonly Dictionary<long, (PageState Top, PageState Frame, long RequestId)> _frameWebAuthn = [];
     private long _nextFrameWebAuthn;
 
+    // Permission requests and queries of frame pages that went to the host as their top-level page's (#1504): by the id the
+    // host knows (negative), the top-level page, the frame page and the frame renderer's own id.
+    private readonly Dictionary<long, (PageState Top, PageState Frame, long RequestId)> _framePermissions = [];
+    private long _nextFramePermission;
+
     // The performance figures of pages with remote frames being gathered (#1487): by the id the manager asked the page's and
     // its frame pages' renderers with (negative, as the WebAuthn ids).
     private readonly Dictionary<long, MetricsGathering> _metrics = [];
@@ -238,6 +243,19 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
             {
                 _frameWebAuthn.Remove(answered.RequestId);
                 Send(asked.Frame, answered with { Page = asked.Frame.Create.Page, RequestId = asked.RequestId });
+                return ValueTask.CompletedTask;
+            }
+
+            // The host's answer to a frame page's permission request (#1504) goes to the frame's own renderer, under its own id.
+            if (message is PermissionAnswered permission && _framePermissions.TryGetValue(permission.RequestId, out var askedFor)
+                && askedFor.Top == page)
+            {
+                _framePermissions.Remove(permission.RequestId);
+                if (!askedFor.Frame.Crashed)
+                {
+                    Send(askedFor.Frame, permission with { Page = askedFor.Frame.Create.Page, RequestId = askedFor.RequestId });
+                }
+
                 return ValueTask.CompletedTask;
             }
 
@@ -862,6 +880,20 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 _frameWebAuthn[forwarded] = (asker, framePage, request.RequestId);
                 _toHost.Writer.TryWrite(request with { Page = asker.Create.Page, RequestId = forwarded });
                 break;
+            case PermissionRequested request when !SameSite(framePage.FrameUrl, request.Origin):
+                // A renderer names an origin of another site than the one the manager sent its frame to: refused, so a
+                // compromised renderer cannot use another site's stored permissions (#1504).
+                Send(framePage, new PermissionAnswered(framePage.Create.Page, request.RequestId, Allowed: false, PermissionState.Denied));
+                break;
+            case PermissionRequested request:
+                // A frame's permission request or query (#1504): its renderer has checked the secure context and the
+                // Permissions Policy the iframe's allow attribute delegates; the host gets it as the top-level page's with the
+                // frame's origin, under an id of its own, and its answer comes back to the frame.
+                var permissionTop = TopOf(framePage);
+                var forwardedPermission = -++_nextFramePermission;
+                _framePermissions[forwardedPermission] = (permissionTop, framePage, request.RequestId);
+                _toHost.Writer.TryWrite(request with { Page = permissionTop.Create.Page, RequestId = forwardedPermission });
+                break;
             case WebAuthnCancelled cancelled:
                 foreach (var (forwardedId, pending) in _frameWebAuthn.Where(f => f.Value.Frame == framePage && f.Value.RequestId == cancelled.RequestId).ToList())
                 {
@@ -966,6 +998,12 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
     // Called under _lock: the frame page is gone; the host stops the WebAuthn operations it still runs for it (#1426).
     private void CancelFrameWebAuthn(PageState framePage)
     {
+        // The frame's waiting permission requests (#1504): the host's answer, should it come, finds no frame any more.
+        foreach (var forwardedId in _framePermissions.Where(f => f.Value.Frame == framePage).Select(f => f.Key).ToList())
+        {
+            _framePermissions.Remove(forwardedId);
+        }
+
         foreach (var (forwardedId, pending) in _frameWebAuthn.Where(f => f.Value.Frame == framePage).ToList())
         {
             _frameWebAuthn.Remove(forwardedId);

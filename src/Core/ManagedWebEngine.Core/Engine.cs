@@ -224,6 +224,10 @@ internal sealed class Engine : IAsyncDisposable
                 page.AnswerClipboardRead(answer);
                 break;
 
+            case PermissionAnswered answer when _pages.TryGetValue(answer.Page, out var page):
+                page.AnswerPermission(answer);
+                break;
+
             case JavaScriptDialogClosed:
                 // An answer to a dialog that is no longer open.
                 break;
