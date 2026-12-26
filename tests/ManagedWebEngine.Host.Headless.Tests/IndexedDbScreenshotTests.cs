@@ -1,11 +1,14 @@
 using ManagedWebEngine.Host;
+using ManagedWebEngine.Ipc;
 
 namespace ManagedWebEngine.Host.Headless.Tests;
 
 /// <summary>
 /// IndexedDB in the headless host (#1196, tests/reference-pages/web-apis/indexeddb.html): the page counts a visit on load
 /// (with #run), and after a reload the record of the first load is still there, so the box shows two visits. The frame after
-/// the reload is the screenshot <c>web-apis/indexeddb-after-reload.png</c>.
+/// the reload is the screenshot <c>web-apis/indexeddb-after-reload.png</c>. With renderer processes (#1565) the network process
+/// keeps the databases in the host's folder, so after a restart of the process manager the page counts on:
+/// <c>web-apis/indexeddb-after-restart.png</c>.
 /// </summary>
 public sealed class IndexedDbScreenshotTests
 {
@@ -60,6 +63,61 @@ public sealed class IndexedDbScreenshotTests
         }
 
         Assert.Fail("The engine closed the connection.");
+    }
+
+    [Fact]
+    public async Task With_renderer_processes_records_survive_a_restart_and_the_page_counts_on()
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(90));
+        var url = new Uri(Path.Combine(RepositoryRoot(), "tests", "reference-pages", "web-apis", "indexeddb.html")).AbsoluteUri + "#run";
+        var folder = Directory.CreateTempSubdirectory("mwe-indexeddb-").FullName;
+        try
+        {
+            var options = new RendererProcessOptions { HeartbeatInterval = TimeSpan.FromSeconds(1), IndexedDbFolder = Path.Combine(folder, "indexeddb") };
+            var page = new PageId(1);
+            for (var run = 1; run <= 2; run++)
+            {
+                // A new manager, so a new network process: the second run reads the first one's record from the folder.
+                await using var manager = new RendererProcessManager(HeadlessEngine.RendererPath, ["--no-caret-blink"], options);
+                await manager.SendAsync(new CreatePage(page, 640, 300, 1), timeout.Token);
+                await manager.SendAsync(new Navigate(page, new NavigationId(1), url), timeout.Token);
+                string? counted = null;
+                byte[]? png = null;
+                await foreach (var message in manager.ReadMessagesAsync(timeout.Token))
+                {
+                    if (message is ConsoleMessage { Text: var text } && text.StartsWith("indexeddb visits ", StringComparison.Ordinal))
+                    {
+                        counted = text;
+                    }
+
+                    if (message is FrameReady frame)
+                    {
+                        var pixels = manager.Frames.GetPixels(frame.Buffer).ToArray();
+                        await manager.SendAsync(new FrameAck(page, frame.FrameId), timeout.Token);
+                        // The status box is green once the visit is counted (as in the test above).
+                        var offset = 30 * frame.Buffer.Stride + 30 * 4;
+                        if (counted is not null && pixels[offset + 2] == 0 && pixels[offset + 1] == 128 && pixels[offset] == 0)
+                        {
+                            png = PngEncoder.Encode(pixels, frame.Width, frame.Height, frame.Buffer.Stride);
+                            break;
+                        }
+                    }
+                }
+
+                Assert.Equal($"indexeddb visits {run}", counted);
+                if (run == 2)
+                {
+                    var screenshots = Path.Combine(ScreenshotFolder(), "web-apis");
+                    Directory.CreateDirectory(screenshots);
+                    await File.WriteAllBytesAsync(Path.Combine(screenshots, "indexeddb-after-restart.png"), png!, timeout.Token);
+                }
+            }
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 
     private static string ScreenshotFolder() =>

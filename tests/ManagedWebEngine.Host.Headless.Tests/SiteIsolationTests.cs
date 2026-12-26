@@ -464,7 +464,8 @@ public sealed class SiteIsolationTests
     [Fact]
     public async Task Local_storage_and_indexeddb_are_shared_by_two_renderers_fire_storage_events_and_survive_a_restart_of_the_manager()
     {
-        // #1565: the network process keeps both in the host's folders; the renderers write no file themselves.
+        // #1565: the network process keeps both in the host's folders; the renderers write no file themselves. The storage
+        // event goes through the manager like a BroadcastChannel message: not to a renderer of another site.
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(120));
         var folder = Directory.CreateTempSubdirectory("mwe-storage-").FullName;
@@ -477,17 +478,17 @@ public sealed class SiteIsolationTests
                 IndexedDbFolder = Path.Combine(folder, "indexeddb"),
             };
             await using var server = new TwoSiteServer();
-            PageId writer = new(1), other = new(2);
+            PageId writer = new(1), other = new(2), otherSite = new(3);
             await using (var manager = new RendererProcessManager(HeadlessEngine.RendererPath, ["--no-caret-blink"], options))
             {
                 await using var reader = new Reader(manager, timeout.Token);
-                foreach (var page in (PageId[])[writer, other])
+                foreach (var (page, host) in ((PageId, string)[])[(writer, "127.0.0.1"), (other, "127.0.0.1"), (otherSite, "localhost")])
                 {
                     await manager.SendAsync(new CreatePage(page, 200, 100, 1), timeout.Token);
-                    await manager.SendAsync(new Navigate(page, new NavigationId(1), server.Url("127.0.0.1", "/storage.html")), timeout.Token);
+                    await manager.SendAsync(new Navigate(page, new NavigationId(1), server.Url(host, "/storage.html")), timeout.Token);
                 }
 
-                await reader.UntilAsync(_ => reader.Completed.SetEquals([writer, other]));
+                await reader.UntilAsync(_ => reader.Completed.SetEquals([writer, other, otherSite]));
                 Assert.NotEqual(manager.GetProcessId(writer), manager.GetProcessId(other));
 
                 await manager.SendAsync(new EvaluateScript(writer, 1, "localStorage.setItem('count', '1'); put(42)", true, false, null), timeout.Token);
@@ -500,6 +501,11 @@ public sealed class SiteIsolationTests
                     timeout.Token);
                 Assert.Equal(other, (await reader.UntilAsync(m => m is ConsoleMessage { Text: "read 1" })).Page);
                 Assert.Equal(other, (await reader.UntilAsync(m => m is ConsoleMessage { Text: "idb 42" })).Page);
+
+                // The other site's page answers a script queued after the change: had the event reached it, it would have logged it.
+                await manager.SendAsync(new EvaluateScript(otherSite, 3, "1", true, false, null), timeout.Token);
+                await reader.UntilAsync(m => m is ScriptEvaluated { Page: var p, RequestId: 3 } && p == otherSite);
+                Assert.Single(reader.Seen, m => m is ConsoleMessage { Text: var t } && t.StartsWith("storage", StringComparison.Ordinal));
             }
 
             // A new manager, a new network process: both come back from the folders.
