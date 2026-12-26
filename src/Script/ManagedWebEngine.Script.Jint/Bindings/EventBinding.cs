@@ -312,8 +312,8 @@ internal sealed partial class DomBindings
         Accessor(keyboard, "location", t => ThisEvent<KeyboardEvent>(t).Location);
         Accessor(keyboard, "repeat", t => ThisEvent<KeyboardEvent>(t).Repeat);
         Accessor(keyboard, "isComposing", t => ThisEvent<KeyboardEvent>(t).IsComposing);
-        Accessor(keyboard, "keyCode", t => LegacyKeyCode(ThisEvent<KeyboardEvent>(t).Key));
-        Accessor(keyboard, "which", t => LegacyKeyCode(ThisEvent<KeyboardEvent>(t).Key));
+        Accessor(keyboard, "keyCode", t => LegacyKeys.KeyCode(ThisEvent<KeyboardEvent>(t).Key));
+        Accessor(keyboard, "which", t => LegacyKeys.KeyCode(ThisEvent<KeyboardEvent>(t).Key));
         DefineModifierMembers(keyboard, t => ThisEvent<KeyboardEvent>(t).Modifiers);
 
         var focus = Interface("FocusEvent", "UIEvent", (prototype, args) => NewEvent(prototype, new FocusEvent(Text(args, 0, "FocusEvent"))
@@ -515,31 +515,6 @@ internal sealed partial class DomBindings
     };
 
     private EventTarget? ViewOf(JsValue[] args) => TargetMember(args, "view");
-
-    /// <summary>The legacy keyCode of the common keys (letters and digits as their upper-case character code).</summary>
-    private static int LegacyKeyCode(string key) => key switch
-    {
-        { Length: 1 } when char.IsAsciiLetterOrDigit(key[0]) => char.ToUpperInvariant(key[0]),
-        " " => 32,
-        "Enter" => 13,
-        "Tab" => 9,
-        "Backspace" => 8,
-        "Escape" => 27,
-        "Shift" => 16,
-        "Control" => 17,
-        "Alt" => 18,
-        "PageUp" => 33,
-        "PageDown" => 34,
-        "End" => 35,
-        "Home" => 36,
-        "ArrowLeft" => 37,
-        "ArrowUp" => 38,
-        "ArrowRight" => 39,
-        "ArrowDown" => 40,
-        "Delete" => 46,
-        "Process" => 229,
-        _ => 0,
-    };
 
     private T ThisEvent<T>(JsValue thisObject)
         where T : Event =>

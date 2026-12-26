@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Primitives;
@@ -81,7 +82,8 @@ internal sealed class ComputedStyleData(Element element, string? pseudoElement)
 /// </summary>
 internal sealed partial class DomBindings
 {
-    private readonly List<WeakReference<MediaQueryListData>> _mediaQueryLists = [];
+    // Every MediaQueryList the page made, held as Jint does: one with change listeners must stay alive (matchMedia(q).onchange = f).
+    private readonly List<MediaQueryListData> _mediaQueryLists = [];
     private string _windowName = string.Empty;
     private object _opener = null!;
     private string? _stateText;
@@ -113,11 +115,7 @@ internal sealed partial class DomBindings
             new AttributeMember("closed", _ => false),
             new AttributeMember("length", _ => (double)Host.FrameCount, (_, value) => Replace("length", value)),
             new AttributeMember("name", _ => _windowName, (_, value) => _windowName = WebIdl.DomString(value)),
-            new AttributeMember("location", _ => location, (_, value) => Guard(() =>
-            {
-                Navigate(WebIdl.DomString(value), replace: false);
-                return Undefined.Value;
-            })),
+            new AttributeMember("location", _ => location, (_, value) => Navigate(WebIdl.DomString(value), replace: false)),
             new AttributeMember("history", _ => history),
             new AttributeMember("navigator", _ => navigator),
             new AttributeMember("clientInformation", _ => navigator),
@@ -185,7 +183,7 @@ internal sealed partial class DomBindings
                 WebIdl.Require(args, 1, "Window", "matchMedia");
                 var media = WebIdl.DomString(args[0]);
                 var list = new MediaQueryListData(media, Host.MatchMedia(media));
-                _mediaQueryLists.Add(new WeakReference<MediaQueryListData>(list));
+                _mediaQueryLists.Add(list);
                 return Wrap(list);
             }),
             new OperationMember("getComputedStyle", 1, (_, args) =>
@@ -254,13 +252,13 @@ internal sealed partial class DomBindings
         {
             var didTimeout = arguments.Count > 0 && arguments[0] is true;
             // The time left counts down from the host's figure to the deadline (requestIdleCallback 4.2, timeRemaining()).
-            var deadlineTime = System.Diagnostics.Stopwatch.GetTimestamp()
-                + (long)((arguments.Count > 1 && arguments[1] is double ms ? ms : 0) / 1000 * System.Diagnostics.Stopwatch.Frequency);
+            var deadlineTime = Stopwatch.GetTimestamp()
+                + (long)((arguments.Count > 1 && arguments[1] is double ms ? ms : 0) / 1000 * Stopwatch.Frequency);
             var deadline = new JsObject(Realm.ObjectPrototype);
             deadline.DefineOwn("didTimeout", new PropertySlot(didTimeout, PropertyFlags.Configurable));
             deadline.DefineOwn("timeRemaining", new PropertySlot(
                 new NativeFunction(Realm, "timeRemaining", 0, (_, _) =>
-                    Math.Max(0, (double)(deadlineTime - System.Diagnostics.Stopwatch.GetTimestamp()) * 1000 / System.Diagnostics.Stopwatch.Frequency)), PropertyFlags.Writable | PropertyFlags.Configurable));
+                    Math.Max(0, (double)(deadlineTime - Stopwatch.GetTimestamp()) * 1000 / Stopwatch.Frequency)), PropertyFlags.Writable | PropertyFlags.Configurable));
             return callback.Call(Undefined.Value, [deadline]);
         }), double.IsNaN(timeout) ? 0 : timeout);
     }
@@ -336,12 +334,8 @@ internal sealed partial class DomBindings
         return DocumentUrlParsed() ?? throw DomError("SyntaxError", "The document's URL is not valid.");
     }
 
-    private Action<object, object> LocationSetter(Func<Url, string, string> rebuild) => (self, value) => Guard(() =>
-    {
-        var url = Current(self);
-        Navigate(rebuild(url, WebIdl.DomString(value)), replace: false);
-        return Undefined.Value;
-    });
+    private Action<object, object> LocationSetter(Func<Url, string, string> rebuild) => (self, value) =>
+        Navigate(rebuild(Current(self), WebIdl.DomString(value)), replace: false);
 
     private InterfaceDefinition LocationInterface() => new("Location", null, 0, null,
     [
@@ -359,20 +353,20 @@ internal sealed partial class DomBindings
             UrlRules.Rebuild(url, search: value.Length == 0 ? string.Empty : value.StartsWith('?') ? value : "?" + value))),
         new AttributeMember("hash", self => UrlRules.Hash(Current(self)), LocationSetter((url, value) =>
             UrlRules.Rebuild(url, hash: value.Length == 0 ? string.Empty : value.StartsWith('#') ? value : "#" + value))),
-        new OperationMember("assign", 1, (self, args) => Guard(() =>
+        new OperationMember("assign", 1, (self, args) => 
         {
             This<LocationData>(self);
             WebIdl.Require(args, 1, "Location", "assign");
             Navigate(WebIdl.DomString(args[0]), replace: false);
             return Undefined.Value;
-        })),
-        new OperationMember("replace", 1, (self, args) => Guard(() =>
+        }),
+        new OperationMember("replace", 1, (self, args) => 
         {
             This<LocationData>(self);
             WebIdl.Require(args, 1, "Location", "replace");
             Navigate(WebIdl.DomString(args[0]), replace: true);
             return Undefined.Value;
-        })),
+        }),
         new OperationMember("reload", 0, (self, _) =>
         {
             This<LocationData>(self);
@@ -412,7 +406,7 @@ internal sealed partial class DomBindings
         return _stateValue;
     }
 
-    private object PushState(object self, object[] args, bool replace, string operation) => Guard(() =>
+    private object PushState(object self, object[] args, bool replace, string operation)
     {
         This<HistoryData>(self);
         WebIdl.Require(args, 2, "History", operation);
@@ -435,7 +429,7 @@ internal sealed partial class DomBindings
 
         Host.PushHistory(url, state, replace);
         return Undefined.Value;
-    });
+    }
 
     private InterfaceDefinition HistoryInterface() => new("History", null, 0, null,
     [
@@ -566,10 +560,9 @@ internal sealed partial class DomBindings
     {
         public void HandleEvent(Event @event)
         {
-            bindings._mediaQueryLists.RemoveAll(reference => !reference.TryGetTarget(out _));
-            foreach (var reference in bindings._mediaQueryLists.ToArray())
+            foreach (var list in bindings._mediaQueryLists.ToArray())
             {
-                if (reference.TryGetTarget(out var list) && bindings.Host.MatchMedia(list.Media) is var matches && matches != list.Matches)
+                if (bindings.Host.MatchMedia(list.Media) is var matches && matches != list.Matches)
                 {
                     list.Matches = matches;
                     list.DispatchEvent(new MediaQueryListEventData("change") { Media = list.Media, Matches = matches, IsTrusted = true });

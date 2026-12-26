@@ -30,8 +30,9 @@ public static class UrlRules
     }
 
     /// <summary>
-    /// HTML "can have its URL rewritten": the scheme, user info, host and port stay; for http and https that is all, for
-    /// file the path stays too, and for every other scheme only the query and the fragment may change.
+    /// HTML "can have its URL rewritten" (7.4.4): the scheme, user info, host and port stay; for http and https that is all,
+    /// for file the path stays too (the query and the fragment may change), and for every other scheme the path and the
+    /// query stay (only the fragment may change).
     /// </summary>
     public static bool CanRewrite(Url document, Url target)
     {
@@ -41,11 +42,11 @@ public static class UrlRules
             return false;
         }
 
-        if (target.Scheme is "http" or "https")
+        return target.Scheme switch
         {
-            return true;
-        }
-
-        return document.Path == target.Path;
+            "http" or "https" => true,
+            "file" => document.Path == target.Path,
+            _ => document.Path == target.Path && document.Query == target.Query,
+        };
     }
 }

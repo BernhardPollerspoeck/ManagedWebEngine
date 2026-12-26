@@ -288,11 +288,15 @@ public sealed class WindowBindingTests
             const list = matchMedia('(min-width: 100px)');
             list.onchange = e => console.log('onchange', e.matches, e.media, e instanceof MediaQueryListEvent);
             list.addListener(e => console.log('listener', list.matches));
+            matchMedia('(min-width: 100px)').onchange = () => console.log('unkept list');
             """);
+        // A list the page did not keep still fires: the realm holds every list, as Jint does.
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
         _document.DefaultView!.DispatchEvent(new Event("resize"));
         _host.MatchingMedia.Clear();
         _document.DefaultView.DispatchEvent(new Event("resize"));
-        Assert.Equal(["onchange false (min-width: 100px) true", "listener false"], _host.Lines);
+        Assert.Equal(["onchange false (min-width: 100px) true", "listener false", "unkept list"], _host.Lines);
     }
 
     [Fact]
@@ -320,5 +324,40 @@ public sealed class WindowBindingTests
         Assert.StartsWith("error: ", _host.Lines[3], StringComparison.Ordinal);
         _host.RunEventLoop(realm);
         Assert.Equal(["second 1"], _host.Lines.Skip(4));
+    }
+
+    [Fact]
+    public void Errors_of_scripts_of_another_origin_are_muted_and_listener_errors_reach_onerror()
+    {
+        using var realm = CreateRealm();
+        Run(realm, """
+            window.onerror = (message, filename, lineno, colno, error) => console.log('onerror', message, JSON.stringify(filename), lineno, colno, error);
+            addEventListener('ping', () => { throw new RangeError('listener'); });
+            dispatchEvent(new Event('ping'));
+            """);
+        var foreign = realm.Evaluate(new ScriptSource("throw new Error('secret token 1234');", "https://other.test/lib.js"));
+        Assert.False(foreign.Succeeded);
+        Assert.Equal(
+        [
+            "onerror Uncaught RangeError: listener \"test.js\" 0 0 RangeError: listener", "Uncaught RangeError: listener",
+            "onerror Script error. \"\" 0 0 null",
+        ], _host.Lines);
+    }
+
+    [Fact]
+    public void Legacy_key_codes_and_the_popstate_state_follow_jint_and_the_standard()
+    {
+        using var realm = CreateRealm();
+        var output = Run(realm, """
+            const codes = ['Enter', ' ', 'ArrowLeft', 'a', 'Process', 'F13'].map(key => {
+              const e = new KeyboardEvent('keydown', { key });
+              return e.keyCode + '/' + e.which;
+            });
+            console.log(codes.join(), new KeyboardEvent('keypress', { key: 'a' }).charCode);
+            const state = { n: 1 };
+            const pop = new PopStateEvent('popstate', { state });
+            console.log(pop.state === state, pop.state === pop.state, new PopStateEvent('popstate').state);
+            """);
+        Assert.Equal("13/13,32/32,37/37,65/65,229/229,0/0 97\ntrue true null", output);
     }
 }

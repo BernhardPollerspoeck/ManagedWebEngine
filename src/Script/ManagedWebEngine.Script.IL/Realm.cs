@@ -307,7 +307,7 @@ internal sealed partial class Realm : IScriptRealm
         if (callback is HostCallback hostCallback)
         {
             _enteringMicrotask = hostCallback.Microtask;
-            return Run(_options.DocumentUrl, () => hostCallback.Body(arguments ?? []));
+            return RunReported(_options.DocumentUrl, () => hostCallback.Body(arguments ?? []));
         }
 
         if (callback is not Callback { Function: var function } scriptCallback)
@@ -357,14 +357,21 @@ internal sealed partial class Realm : IScriptRealm
             }
             catch (JsThrow thrown)
             {
-                Host.ReportError(ErrorOf(thrown.Value, _scriptUrl ?? _options.DocumentUrl));
+                var report = ErrorOf(thrown.Value, _scriptUrl ?? _options.DocumentUrl);
+                Bindings?.ReportUncaught(thrown.Value, report);
+                Host.ReportError(report);
             }
 
             return;
         }
 
-        if (Execute(_options.DocumentUrl, body, out _, out _) is { } error)
+        if (Execute(_options.DocumentUrl, body, out _, out var thrownValue) is { } error)
         {
+            if (thrownValue is not null)
+            {
+                Bindings?.ReportUncaught(thrownValue, error);
+            }
+
             Host.ReportError(error);
         }
     }

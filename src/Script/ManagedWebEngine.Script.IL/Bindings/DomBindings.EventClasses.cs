@@ -1,15 +1,11 @@
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Script.Bindings;
 using JavaScriptParser = ManagedWebEngine.Script.Parser.JavaScriptParser;
 using FunctionDeclaration = ManagedWebEngine.Script.Parser.FunctionDeclaration;
 
 namespace ManagedWebEngine.Script.IL.Bindings;
 
-/// <summary>
-/// The event interfaces below Event (UI Events, HTML; #1475) as table rows over the DOM's own event classes, and the event
-/// handlers (HTML 8.1.8): the <c>on*</c> attributes of the window (and of HTMLElement and Document once the DOM core defines
-/// them) and the handler content attributes, compiled on first use after the host's CSP check.
-/// </summary>
 /// <summary>An ErrorEvent (HTML 8.1.7.1): the error event of "report an exception" at the window, or one a script makes.</summary>
 internal sealed class ErrorEventData(string type) : Event(type)
 {
@@ -24,19 +20,59 @@ internal sealed class ErrorEventData(string type) : Event(type)
     public object Error { get; init; } = null!;
 }
 
+/// <summary>
+/// The event interfaces below Event (UI Events, HTML; #1475) as table rows over the DOM's own event classes, and the event
+/// handlers (HTML 8.1.8): the <c>on*</c> attributes of the window (and of HTMLElement and Document once the DOM core defines
+/// them) and the handler content attributes, compiled on first use after the host's CSP check.
+/// </summary>
 internal sealed partial class DomBindings
 {
+    // HTML "report an exception" does not report again while it reports (an error of an error handler).
+    private bool _reportingException;
+
     /// <summary>
-    /// HTML "report an exception" for an exception no script caught (a script's or a callback's of the host, #1475): a
-    /// cancelable ErrorEvent at the window, so window.onerror and the error listeners (testharness.js's) see it. The console
-    /// report stays the host's, from the script's result, as for Jint.
+    /// HTML "report an exception" (8.1.4.6) for an exception no script caught: of a script, of a callback the host runs (a
+    /// timer, a frame, an observer's, an idle callback) and of an event listener or handler (#1475). A cancelable ErrorEvent
+    /// at the window, so window.onerror and the error listeners (testharness.js's) see it. The error of a script of another
+    /// origin is muted ("Script error.", no position, error null), so a page cannot read a cross-origin script's content
+    /// from it. The console report stays the host's (from the script's result, or Host.ReportError), as for Jint.
     /// </summary>
-    public void ReportUncaught(object thrown, ScriptError error) => Realm.RunCallback(() =>
-        Window.DispatchEvent(new ErrorEventData("error")
+    public void ReportUncaught(object thrown, ScriptError error)
+    {
+        if (_reportingException)
         {
-            Cancelable = true, IsTrusted = true, Message = error.Message.StartsWith("Uncaught ", StringComparison.Ordinal) ? error.Message : "Uncaught " + error.Message,
-            Filename = error.Url, Lineno = (uint)Math.Max(0, error.Line), Colno = (uint)Math.Max(0, error.Column), Error = thrown,
-        }));
+            return;
+        }
+
+        var muted = !SameOriginAsDocument(error.Url);
+        _reportingException = true;
+        try
+        {
+            Realm.RunCallback(() => Window.DispatchEvent(new ErrorEventData("error")
+            {
+                Cancelable = true, IsTrusted = true,
+                Message = muted ? "Script error." : error.Message.StartsWith("Uncaught ", StringComparison.Ordinal) ? error.Message : "Uncaught " + error.Message,
+                Filename = muted ? string.Empty : error.Url, Lineno = muted ? 0 : (uint)Math.Max(0, error.Line),
+                Colno = muted ? 0 : (uint)Math.Max(0, error.Column), Error = muted ? null! : thrown,
+            }));
+        }
+        finally
+        {
+            _reportingException = false;
+        }
+    }
+
+    /// <summary>Whether a script URL has the document's origin (an opaque one only with the same scheme, as Jint's history check).</summary>
+    private bool SameOriginAsDocument(string scriptUrl)
+    {
+        if (DocumentUrlParsed() is not { } document || !Url.TryParse(scriptUrl, document, out var script))
+        {
+            return false;
+        }
+
+        var origin = UrlRules.Origin(script!);
+        return origin == UrlRules.Origin(document) && (origin != "null" || script!.Scheme == document.Scheme);
+    }
 
     /// <summary>
     /// reportError(e) (HTML 8.1.4.6): a cancelable ErrorEvent at the window; when nobody cancels it, the host's report of an
@@ -59,6 +95,9 @@ internal sealed partial class DomBindings
     }
 
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<EventTarget, Dictionary<string, HandlerListener>> _handlers = new();
+
+    // The state of each PopStateEvent as a script value (PopStateEvent.state).
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<PopStateEvent, object> _popStates = new();
 
     private static string EventInterfaceNameOf(Event @event) => @event switch
     {
@@ -89,9 +128,6 @@ internal sealed partial class DomBindings
         return (type, init, WebIdl.Boolean(WebIdl.Member(init, "bubbles")), WebIdl.Boolean(WebIdl.Member(init, "cancelable")),
             WebIdl.Boolean(WebIdl.Member(init, "composed")));
     }
-
-
-
 
     /// <summary>The members of MouseEventInit (UI Events 3.5.1) every mouse event constructor reads, in one place.</summary>
     private readonly record struct MouseInit(EventTarget? View, int Detail, double ScreenX, double ScreenY, double ClientX, double ClientY,
@@ -197,7 +233,7 @@ internal sealed partial class DomBindings
             new AttributeMember("detail", self => (double)This<UIEvent>(self).Detail),
             new AttributeMember("which", self => This<UIEvent>(self) switch
             {
-                KeyboardEvent => 0.0,
+                KeyboardEvent key => (double)LegacyKeys.KeyCode(key.Key),
                 MouseEvent mouse => (double)(mouse.Button + 1),
                 _ => 0.0,
             }),
@@ -290,8 +326,8 @@ internal sealed partial class DomBindings
             new AttributeMember("location", self => (double)This<KeyboardEvent>(self).Location),
             new AttributeMember("repeat", self => This<KeyboardEvent>(self).Repeat),
             new AttributeMember("isComposing", self => This<KeyboardEvent>(self).IsComposing),
-            new AttributeMember("keyCode", self => This<KeyboardEvent>(self).Key is [var c] && char.IsAsciiLetterOrDigit(c) ? (double)char.ToUpperInvariant(c) : 0.0),
-            new AttributeMember("charCode", self => This<KeyboardEvent>(self) is { Type: "keypress", Key: [var c] } ? (double)c : 0.0),
+            new AttributeMember("keyCode", self => (double)LegacyKeys.KeyCode(This<KeyboardEvent>(self).Key)),
+            new AttributeMember("charCode", self => (double)LegacyKeys.CharCode(This<KeyboardEvent>(self).Type, This<KeyboardEvent>(self).Key)),
             .. ModifierAttributes<KeyboardEvent>(key => key.Modifiers),
             new OperationMember("getModifierState", 1, (self, args) => ModifierState(This<KeyboardEvent>(self).Modifiers, args)),
             new ConstantMember("DOM_KEY_LOCATION_STANDARD", 0),
@@ -342,10 +378,19 @@ internal sealed partial class DomBindings
         yield return new InterfaceDefinition("PopStateEvent", "Event", 1, args =>
         {
             var (type, init, bubbles, cancelable, composed) = EventInit(args, "PopStateEvent", "PopStateEventInit");
-            return new PopStateEvent(type) { Bubbles = bubbles, Cancelable = cancelable, Composed = composed, State = SerializeState(WebIdl.Member(init, "state")) };
+            var state = WebIdl.Member(init, "state");
+            var @event = new PopStateEvent(type) { Bubbles = bubbles, Cancelable = cancelable, Composed = composed };
+            _popStates.Add(@event, state is Undefined ? null! : state);
+            return @event;
         },
         [
-            new AttributeMember("state", self => ParseState(This<PopStateEvent>(self).State)),
+            // state is the value itself (any): the given one, or once parsed from the history entry's text of a popstate the
+            // engine fires; the same object on every read, apart from history.state's own cache.
+            new AttributeMember("state", self =>
+            {
+                var @event = This<PopStateEvent>(self);
+                return _popStates.GetValue(@event, key => key.State is { } text ? Realm.JsonParse(text) : null!);
+            }),
         ]);
         yield return new InterfaceDefinition("HashChangeEvent", "Event", 1, args =>
         {

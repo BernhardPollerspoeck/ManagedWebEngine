@@ -93,8 +93,8 @@ internal sealed partial class DomBindings
         [
             new AttributeMember("timeOrigin", self => This<PerformanceData>(self).TimeOrigin),
             new OperationMember("now", 0, (self, _) => This<PerformanceData>(self).Now()),
-            new OperationMember("mark", 1, (self, args) => Guard(() => Mark(This<PerformanceData>(self), args))),
-            new OperationMember("measure", 1, (self, args) => Guard(() => Measure(This<PerformanceData>(self), args))),
+            new OperationMember("mark", 1, (self, args) => Mark(This<PerformanceData>(self), args)),
+            new OperationMember("measure", 1, (self, args) => Measure(This<PerformanceData>(self), args)),
             new OperationMember("getEntries", 0, (self, _) => EntryArray(This<PerformanceData>(self).Entries)),
             new OperationMember("getEntriesByType", 1, (self, args) =>
             {
@@ -340,14 +340,14 @@ internal sealed partial class DomBindings
             return data;
         },
         [
-            new OperationMember("observe", 1, (self, args) => Guard(() =>
+            new OperationMember("observe", 1, (self, args) => 
             {
                 var data = This<MutationObserverData>(self);
                 WebIdl.Require(args, 1, "MutationObserver", "observe");
                 var target = NodeArgument(args[0], "MutationObserver", "observe");
                 data.Observer.Observe(target, MutationOptions(WebIdl.Dictionary(WebIdl.Arg(args, 1), "MutationObserver", "observe", "MutationObserverInit")));
                 return Undefined.Value;
-            })),
+            }),
             new OperationMember("disconnect", 0, (self, _) =>
             {
                 This<MutationObserverData>(self).Observer.Disconnect();
