@@ -27,11 +27,23 @@ internal sealed class FullscreenBindings
         var native = new JsObject(engine);
         native.Set("enabled", new ClrFunction(engine, "enabled", (_, _) => _host.FullscreenEnabled));
         native.Set("element", new ClrFunction(engine, "element", (_, args) =>
-            args[0] is NodeWrapper { Node: Document document } ? bindings.Wrap(Fullscreen.ElementOf(document)) : JsValue.Null));
+            args[0] is NodeWrapper { Node: Document document } ? bindings.Wrap(Retargeted(Fullscreen.ElementOf(document))) : JsValue.Null));
         native.Set("request", new ClrFunction(engine, "request", (_, args) =>
             args[0] is NodeWrapper { Node: Element element } && Start(callback => _host.RequestFullscreen(element, callback), args[1])));
         native.Set("exit", new ClrFunction(engine, "exit", (_, args) => Start(_host.ExitFullscreen, args[0])));
         engine.Call(engine.Evaluate(Prepared), native);
+    }
+
+    // document.fullscreenElement is retargeted against the document, as document.activeElement: an element in a shadow tree
+    // shows as the host of its outermost shadow root, so a closed shadow root stays closed.
+    private static Element? Retargeted(Element? element)
+    {
+        while (element?.GetRootNode() is ShadowRoot shadow)
+        {
+            element = shadow.Host;
+        }
+
+        return element;
     }
 
     // Starts the host's request; done(null) or done(message) runs as a task of its own once it is complete. False: no fullscreen.

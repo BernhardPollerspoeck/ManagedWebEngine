@@ -252,7 +252,6 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
     private bool EligibleForAutoplay =>
         _element.HasAttribute("autoplay") && Muted && BrowsingContext.FeatureEnabled(_element.NodeDocument, "autoplay");
 
-
     public double CurrentTime => Seeking ? _seekTarget : _player is { } player && ReadyState >= HaveMetadata ? player.CurrentTime : _startTime;
 
     public IReadOnlyList<MediaTimeRange> Buffered => _player?.Buffered ?? [];

@@ -34,11 +34,18 @@ public static class Fullscreen
         element.NodeDocument.AddToTopLayer(element);
     }
 
-    /// <summary>"Unfullscreen an element": clears its flag and takes it out of the top layer.</summary>
-    public static void Leave(Element element)
+    /// <summary>
+    /// "Unfullscreen an element": clears its flag and takes it out of <paramref name="document"/>'s top layer, the one it was
+    /// fullscreen in (it may have moved to another document since). An open modal dialog or showing popover stays there.
+    /// </summary>
+    public static void Leave(Document document, Element element)
     {
+        ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(element);
         element.SetState(ElementState.Fullscreen, on: false);
-        element.NodeDocument.RemoveFromTopLayer(element);
+        if (!Dialogs.IsModal(element) && !Popovers.IsShowing(element))
+        {
+            document.RemoveFromTopLayer(element);
+        }
     }
 }

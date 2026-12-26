@@ -596,6 +596,11 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                         // A document of another URL replaced the host's HTML (#1458).
                         page.Html = committed.Url == "about:blank" ? page.Html : null;
                         break;
+                    case FullscreenRequested { Fullscreen: true } when page.Owner is null && _fullscreenFrames.Remove(page, out var frameBefore):
+                        // The top-level page asks for fullscreen itself (#1507): the frame page that had it leaves it, and the
+                        // host's answer goes to the page that asked.
+                        Send(frameBefore, new ExitFullscreen(frameBefore.Create.Page));
+                        break;
                     case UserAgentMaskActive or UserAgentMaskEnded:
                         // The page's mask goes on to its remote frames (#1274); the host hears it too.
                         page.MaskActive = message is UserAgentMaskActive;
@@ -944,7 +949,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 break;
             case FullscreenRequested request:
                 // A frame page's fullscreen (#1507) is the top-level page's window's: the host's answer and its exit go back
-                // to the frame's own renderer.
+                // to the frame's own renderer. Only the frame page that has the fullscreen can leave it for the window.
                 var topOfFrame = TopOf(framePage);
                 if (request.Fullscreen)
                 {
@@ -953,6 +958,10 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 else if (_fullscreenFrames.GetValueOrDefault(topOfFrame) == framePage)
                 {
                     _fullscreenFrames.Remove(topOfFrame);
+                }
+                else
+                {
+                    break;
                 }
 
                 _toHost.Writer.TryWrite(request with { Page = topOfFrame.Create.Page });
@@ -1130,6 +1139,13 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
     private void EndPage(PageState framePage)
     {
         CancelFrameWebAuthn(framePage);
+        // A frame page in fullscreen goes away (#1507): the window leaves fullscreen as when the frame left it.
+        foreach (var top in _fullscreenFrames.Where(entry => entry.Value == framePage).Select(entry => entry.Key).ToList())
+        {
+            _fullscreenFrames.Remove(top);
+            _toHost.Writer.TryWrite(new FullscreenRequested(top.Create.Page, false));
+        }
+
         MetricsGone(framePage);
         EndFrames(framePage);
         _pages.Remove(framePage.Create.Page);

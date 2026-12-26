@@ -9,18 +9,23 @@ namespace ManagedWebEngine.Core;
 /// <c>allow="fullscreen"</c>) and transient user activation of its context, which it consumes. Then the host is asked
 /// (<see cref="FullscreenRequested"/>); on its <see cref="FullscreenAnswered"/> the element and the iframes around its
 /// document become fullscreen (the top layer, <c>:fullscreen</c>, the UA style that fills the viewport over a black
-/// <c>::backdrop</c>). The events (fullscreenchange, fullscreenerror) fire in the next rendering update, innermost first,
-/// and the promises settle after them. <c>exitFullscreen()</c>, Esc, the host's <see cref="ExitFullscreen"/> and a removed
+/// <c>::backdrop</c>). The events (fullscreenchange, fullscreenerror) are queued in the document of their element and fire in
+/// the next rendering update, document by document in frame tree order (the top-level document first, as the spec's
+/// "run the fullscreen steps"), and the promises settle after them. <c>exitFullscreen()</c>, Esc, the host's <see cref="ExitFullscreen"/> and a removed
 /// fullscreen element fully exit fullscreen; the host hears <see cref="FullscreenRequested"/> with false.
 /// </summary>
 internal sealed partial class Page
 {
-    private readonly List<(string Type, Element Target)> _fullscreenEvents = [];
+    /// <summary>The pending fullscreen events, each with the document it was queued in.</summary>
+    private readonly List<(string Type, Element Target, Document Document)> _fullscreenEvents = [];
     private readonly List<(TaskCompletionSource<string?> Promise, string? Error)> _fullscreenPromises = [];
     private (Element Element, BrowsingContext Context, TaskCompletionSource<string?> Promise)? _fullscreenPending;
 
     /// <summary>Whether the host shows the page in fullscreen (it granted a request and was not told to leave yet).</summary>
     private bool _hostFullscreen;
+
+    /// <summary>Whether an Esc keydown left fullscreen, so that its keyup does not reach the page either.</summary>
+    private bool _fullscreenEscapeDown;
 
     /// <summary>
     /// <c>element.requestFullscreen()</c>: the task holds null once the element is fullscreen, else the TypeError's message;
@@ -71,7 +76,7 @@ internal sealed partial class Page
 
     private void Fail(Element element, TaskCompletionSource<string?> promise, string error)
     {
-        _fullscreenEvents.Add(("fullscreenerror", element));
+        _fullscreenEvents.Add(("fullscreenerror", element, element.NodeDocument));
         _fullscreenPromises.Add((promise, error));
         _needsFrame = true;
     }
@@ -99,7 +104,7 @@ internal sealed partial class Page
         ApplyFullscreen(pending.Element, pending.Context, pending.Promise);
     }
 
-    // The element and the iframes around its document, innermost first, each its document's fullscreen element.
+    // The element and the iframes around its document, each its document's fullscreen element.
     private void ApplyFullscreen(Element element, BrowsingContext context, TaskCompletionSource<string?> promise)
     {
         var target = element;
@@ -108,7 +113,7 @@ internal sealed partial class Page
             if (Fullscreen.ElementOf(target.NodeDocument) != target)
             {
                 Fullscreen.Enter(target);
-                _fullscreenEvents.Add(("fullscreenchange", target));
+                _fullscreenEvents.Add(("fullscreenchange", target, target.NodeDocument));
             }
 
             if (each.Parent is null || each.Container is not { } container)
@@ -144,7 +149,7 @@ internal sealed partial class Page
         FullyExitFullscreen();
     }
 
-    // "Fully exit fullscreen": every fullscreen element of every document, innermost documents first.
+    // "Fully exit fullscreen": every fullscreen element of every document.
     private void FullyExitFullscreen()
     {
         foreach (var context in _top.Descendants().Reverse().ToList())
@@ -156,8 +161,8 @@ internal sealed partial class Page
 
             foreach (var element in document.TopLayer.Where(Fullscreen.IsFullscreen).Reverse().ToList())
             {
-                Fullscreen.Leave(element);
-                _fullscreenEvents.Add(("fullscreenchange", element));
+                Fullscreen.Leave(document, element);
+                _fullscreenEvents.Add(("fullscreenchange", element, document));
             }
         }
 
@@ -167,16 +172,26 @@ internal sealed partial class Page
     /// <summary>Esc while the page is in fullscreen leaves it, and the key goes no further (as in Chrome).</summary>
     private bool FullscreenEscapeKey(KeyInput key)
     {
-        if (key.Key != "Escape" || !(_hostFullscreen || AnyFullscreen()))
+        if (key.Key != "Escape")
         {
             return false;
         }
 
-        if (key.Action == KeyAction.Down)
+        if (key.Action != KeyAction.Down)
         {
-            FullyExitFullscreen();
+            // The keyup of the Esc that left fullscreen, also when the rendering update ended fullscreen in between.
+            var swallowed = _fullscreenEscapeDown || _hostFullscreen || AnyFullscreen();
+            _fullscreenEscapeDown = false;
+            return swallowed;
         }
 
+        if (!(_hostFullscreen || AnyFullscreen()))
+        {
+            return false;
+        }
+
+        _fullscreenEscapeDown = true;
+        FullyExitFullscreen();
         return true;
     }
 
@@ -200,12 +215,16 @@ internal sealed partial class Page
             FullyExitFullscreen();
         }
 
-        var events = _fullscreenEvents.ToList();
+        // Document by document in frame tree order, each document's events in the order they were queued (OrderBy is stable);
+        // a document no longer in the frame tree comes last.
+        var order = _top.Descendants().Select(context => context.Document).ToList();
+        var events = _fullscreenEvents
+            .OrderBy(each => order.IndexOf(each.Document) is var index and >= 0 ? index : int.MaxValue)
+            .ToList();
         _fullscreenEvents.Clear();
-        foreach (var (type, element) in events)
+        foreach (var (type, element, document) in events)
         {
-            var document = element.NodeDocument;
-            EventTarget target = element.IsConnected ? element : document;
+            EventTarget target = element.IsConnected && element.NodeDocument == document ? element : document;
             target.DispatchEvent(new Event(type) { Bubbles = true, Composed = true, IsTrusted = true });
         }
 

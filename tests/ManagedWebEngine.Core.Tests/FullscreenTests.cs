@@ -91,7 +91,9 @@ public sealed class FullscreenTests
         await session.SendAsync(new FullscreenAnswered(Page, false));
         await session.WaitForAsync("fs.join()", "error box,rejected TypeError");
 
-        // An element of the allowed iframe: the iframe and the element both become fullscreen, the inner one first.
+        // An element of the allowed iframe: the iframe and the element both become fullscreen; the events fire document by
+        // document in frame tree order, the iframe's in the outer document first (as the WPT page
+        // fullscreen/api/element-request-fullscreen-and-exit-iframe.html checks).
         await session.EvaluateAsync("""
             fs = []; target = allowed.contentDocument.body;
             allowed.contentDocument.addEventListener('fullscreenchange', (e) => fs.push('inner ' + name(e.target))), 0
@@ -99,12 +101,12 @@ public sealed class FullscreenTests
         await session.ClickAsync(new Primitives.Point(20, 20));
         await session.NextMessageAsync<FullscreenRequested>();
         await session.SendAsync(new FullscreenAnswered(Page, true));
-        await session.WaitForAsync("fs.join()", "inner BODY,change allowed allowed,resolved true");
+        await session.WaitForAsync("fs.join()", "change allowed allowed,inner BODY,resolved true");
         Assert.Equal("[true,\"0 0 400 300\"]", await session.EvaluateAsync("[allowed.matches(':fullscreen'), rect(allowed)]"));
 
         await session.EvaluateAsync("fs = [], 0");
         await session.SendAsync(new ExitFullscreen(Page));
-        await session.WaitForAsync("fs.join()", "inner BODY,change allowed null");
+        await session.WaitForAsync("fs.join()", "change allowed null,inner BODY");
         Assert.Equal("[null,null]", await session.EvaluateAsync("[document.fullscreenElement, allowed.contentDocument.fullscreenElement]"));
         Assert.DoesNotContain(session.Seen, m => m is FullscreenRequested { Fullscreen: false });
     }
