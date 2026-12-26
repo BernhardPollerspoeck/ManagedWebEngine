@@ -84,7 +84,9 @@ public sealed class LimitTests
     [Fact]
     public void ShortLivedAllocationsFarOverTheBudgetDoNotStop()
     {
-        var realm = Realm(new ScriptLimits { MaxMemoryBytes = 16L * 1024 * 1024 });
+        // The script's time limit is generous, as in the Jint twin of this test: the churn takes about 5 s, the default limit,
+        // when other test projects run beside it, and this test is about the memory limit, not the time limit.
+        var realm = Realm(new ScriptLimits { MaxMemoryBytes = 16L * 1024 * 1024, Timeout = TimeSpan.FromSeconds(60) });
         // About ten times the budget in objects, arrays and strings that die at once, and in dropped 1 MB buffers.
         var result = realm.Evaluate(new ScriptSource(
             """
