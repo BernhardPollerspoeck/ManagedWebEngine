@@ -3,7 +3,6 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
-using Avalonia.Platform;
 
 namespace ManagedWebEngine.Host.Avalonia;
 
@@ -14,6 +13,9 @@ namespace ManagedWebEngine.Host.Avalonia;
 /// </summary>
 public sealed class PictureInPictureWindow : Window
 {
+    /// <summary>The largest width and height of the video area a page may ask for, in view units (the engine asks for at most 400 wide).</summary>
+    internal const int MaxSize = 400;
+
     private readonly WebViewCore _core;
     private readonly Image _image = new() { Stretch = Stretch.Uniform };
     private readonly Button _playPause = new() { MinWidth = 72 };
@@ -28,9 +30,10 @@ public sealed class PictureInPictureWindow : Window
         CanResize = true;
         ShowInTaskbar = false;
         Background = Brushes.Black;
-        // The page's size for the video, plus the bar of the controls.
-        Width = Math.Max(160, core.PictureInPictureWidth);
-        Height = Math.Max(90, core.PictureInPictureHeight) + 40;
+        // The page's size for the video, plus the bar of the controls. The size comes from the renderer, which the host does
+        // not trust: it stays within the engine's own limit (400 px wide) and as tall as wide, whatever the message says.
+        Width = Math.Clamp(core.PictureInPictureWidth, 160, MaxSize);
+        Height = Math.Clamp(core.PictureInPictureHeight, 90, MaxSize) + 40;
         MinWidth = 160;
         MinHeight = 130;
 
@@ -65,24 +68,7 @@ public sealed class PictureInPictureWindow : Window
     /// <summary>Copies the core's latest Picture-in-Picture frame into the window's bitmap.</summary>
     internal void ShowFrame(WebViewFrame frame)
     {
-        var size = new PixelSize(frame.Width, frame.Height);
-        if (_bitmap is null || _bitmap.PixelSize != size)
-        {
-            _bitmap = new WriteableBitmap(size, new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
-        }
-
-        using (var target = _bitmap.Lock())
-        {
-            unsafe
-            {
-                var rowBytes = frame.Width * 4;
-                for (var y = 0; y < frame.Height; y++)
-                {
-                    frame.Pixels.AsSpan(y * frame.Stride, rowBytes).CopyTo(new Span<byte>((byte*)target.Address + y * target.RowBytes, rowBytes));
-                }
-            }
-        }
-
+        _bitmap = PageSurface.CopyFrame(frame, _bitmap);
         // A new bitmap, or the same one with new pixels: the image draws it again.
         _image.Source = null;
         _image.Source = _bitmap;

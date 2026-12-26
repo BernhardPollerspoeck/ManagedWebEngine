@@ -74,37 +74,6 @@ public sealed class WebView : Control
     private bool _isCertificateErrorAllowed;
     private string? _maskedSite;
 
-    /// <summary>The open Picture-in-Picture window of the page's video (#1508), if any.</summary>
-    public PictureInPictureWindow? PictureInPicture { get; private set; }
-
-    // Opens the window when the page's video enters Picture-in-Picture, updates its play/pause button, closes it when it leaves.
-    private void SyncPictureInPicture()
-    {
-        if (!Core.IsPictureInPicture)
-        {
-            var open = PictureInPicture;
-            PictureInPicture = null;
-            open?.CloseByPage();
-            return;
-        }
-
-        if (PictureInPicture is null)
-        {
-            var window = new PictureInPictureWindow(Core);
-            window.Closed += (_, _) =>
-            {
-                if (PictureInPicture == window)
-                {
-                    PictureInPicture = null;
-                }
-            };
-            PictureInPicture = window;
-            window.Show();
-        }
-
-        PictureInPicture.UpdateState();
-    }
-
     public WebView()
     {
         Focusable = true;
@@ -213,6 +182,9 @@ public sealed class WebView : Control
         Core.DownloadProgressChanged += (_, e) => DownloadProgressChanged?.Invoke(this, e);
         Core.DownloadCompleted += (_, e) => DownloadCompleted?.Invoke(this, e);
     }
+
+    /// <summary>The open Picture-in-Picture window of the page's video (#1508), if any.</summary>
+    public PictureInPictureWindow? PictureInPicture { get; private set; }
 
     /// <summary>
     /// The page offers a file for download (#1272): accept it with a target stream or path (e.g. after a save dialog), or
@@ -642,6 +614,11 @@ public sealed class WebView : Control
             _topLevel = null;
         }
 
+        // The Picture-in-Picture window ends with its view (#1508), when the view's window closes or the view leaves it: as
+        // its close button, it tells the page, whose video leaves Picture-in-Picture.
+        var pictureInPicture = PictureInPicture;
+        PictureInPicture = null;
+        pictureInPicture?.Close();
         Core.StopReading();
         base.OnDetachedFromVisualTree(e);
     }
@@ -650,6 +627,34 @@ public sealed class WebView : Control
 
     /// <summary>The page surface's size in DIPs and the window's scale go to the core (the first one creates the page).</summary>
     private void ReportViewport() => Core.SetViewport(_surface.Bounds.Width, _surface.Bounds.Height, _surface.Scale);
+
+    // Opens the window when the page's video enters Picture-in-Picture, updates its play/pause button, closes it when it leaves.
+    private void SyncPictureInPicture()
+    {
+        if (!Core.IsPictureInPicture)
+        {
+            var open = PictureInPicture;
+            PictureInPicture = null;
+            open?.CloseByPage();
+            return;
+        }
+
+        if (PictureInPicture is null)
+        {
+            var window = new PictureInPictureWindow(Core);
+            window.Closed += (_, _) =>
+            {
+                if (PictureInPicture == window)
+                {
+                    PictureInPicture = null;
+                }
+            };
+            PictureInPicture = window;
+            window.Show();
+        }
+
+        PictureInPicture.UpdateState();
+    }
 
     /// <summary>The core's state into the view's properties, its scrollbar and its crash page.</summary>
     private void SyncState()

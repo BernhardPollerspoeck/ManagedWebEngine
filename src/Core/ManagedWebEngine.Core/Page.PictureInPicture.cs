@@ -23,9 +23,10 @@ internal sealed partial class Page
     internal Element? PictureInPictureElement => _pictureInPicture?.Element;
 
     /// <summary>
-    /// Enters Picture-in-Picture with <paramref name="video"/> of <paramref name="context"/>, called from its script: without
-    /// transient activation only the video already in it gets its window back (null otherwise). A video of the page in it
-    /// before leaves it first; enterpictureinpicture fires at the video before the call returns.
+    /// Enters Picture-in-Picture with <paramref name="video"/> of <paramref name="context"/>, called from its script. Transient
+    /// activation is needed (and taken) only while no video is in it, as the standard and Chrome have it (null without it); the
+    /// video already in it gets its window back. A video of the page in it before leaves it first; enterpictureinpicture fires
+    /// at the video before the call returns.
     /// </summary>
     internal PictureInPictureWindow? EnterPictureInPicture(Element video, MediaElement media, BrowsingContext context)
     {
@@ -34,7 +35,7 @@ internal sealed partial class Page
             return current.Window;
         }
 
-        if (!ConsumeActivation(context))
+        if (_pictureInPicture is null && !ConsumeActivation(context))
         {
             return null;
         }
@@ -48,7 +49,7 @@ internal sealed partial class Page
         var width = Math.Min(size.Width, PictureInPictureWidth);
         var height = Math.Max(1, (int)Math.Round((double)size.Height * width / size.Width));
         var window = new PictureInPictureWindow { Width = width, Height = height };
-        _pictureInPicture = new PictureInPictureState(video, media, context, window) { Paused = media.Paused };
+        _pictureInPicture = new PictureInPictureState(video, media, context, window) { Paused = media.Paused, WasConnected = video.IsConnected };
         Publish(new PictureInPictureChanged(_id, true, width, height, media.Paused));
         video.DispatchEvent(new PictureInPictureEvent("enterpictureinpicture")
         {
@@ -132,9 +133,10 @@ internal sealed partial class Page
     }
 
     /// <summary>
-    /// After every task of the engine thread, beside the rendering update: a video that left its document (removed, or its
-    /// document replaced) leaves Picture-in-Picture; a changed paused state goes to the host; a new frame of the video goes
-    /// out once the host acknowledged the previous one. The video's frames arrive whether it is visible in the page or not.
+    /// After every task of the engine thread, beside the rendering update: a video that was removed from its document (one that
+    /// was never in it may stay, as in Chrome), whose document was replaced, or that got the disablepictureinpicture attribute
+    /// leaves Picture-in-Picture; a changed paused state goes to the host; a new frame of the video goes out once the host
+    /// acknowledged the previous one. The video's frames arrive whether it is visible in the page or not.
     /// </summary>
     internal void UpdatePictureInPicture()
     {
@@ -143,8 +145,9 @@ internal sealed partial class Page
             return;
         }
 
-        if (!state.Element.IsConnected || state.Element.OwnerDocument != state.Context.Document
-            || !_top.Descendants().Contains(state.Context))
+        state.WasConnected |= state.Element.IsConnected;
+        if ((state.WasConnected && !state.Element.IsConnected) || state.Element.OwnerDocument != state.Context.Document
+            || !_top.Descendants().Contains(state.Context) || state.Element.HasAttribute("disablepictureinpicture"))
         {
             LeavePictureInPicture(PictureInPictureAction.BackToTab, runMicrotasks: true);
             return;
@@ -187,6 +190,9 @@ internal sealed partial class Page
         public PictureInPictureWindow Window { get; } = window;
 
         public bool Paused { get; set; }
+
+        /// <summary>Whether the video was in its document since it entered: only then does its removal end Picture-in-Picture.</summary>
+        public bool WasConnected { get; set; }
 
         public Bitmap? SentFrame { get; set; }
     }

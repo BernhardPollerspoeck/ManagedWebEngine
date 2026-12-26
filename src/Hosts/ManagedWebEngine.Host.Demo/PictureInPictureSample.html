@@ -44,9 +44,9 @@ const load = () => { video.src = url.value; video.play(); };
 document.getElementById('load').addEventListener('click', load);
 const request = () => {
   video.requestPictureInPicture().then(
-    (window) => {
-      log('window ' + window.width + 'x' + window.height);
-      window.onresize = () => log('resized ' + window.width + 'x' + window.height);
+    (pipWindow) => {
+      log('window ' + pipWindow.width + 'x' + pipWindow.height);
+      pipWindow.onresize = () => log('resized ' + pipWindow.width + 'x' + pipWindow.height);
     },
     (error) => log('refused: ' + error.name + ': ' + error.message));
 };

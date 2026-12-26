@@ -6,9 +6,11 @@ namespace ManagedWebEngine.Core;
 /// <summary>The Picture-in-Picture part of the script host (#1508): the page's video in the host's always-on-top window.</summary>
 internal sealed partial class ScriptRunner
 {
-    bool IScriptHost.PictureInPictureSupported => _context is not null && _worker is null;
+    // A cross-site frame in a renderer of its own (its page has the policy its iframe passed on) has no window at the host.
+    bool IScriptHost.PictureInPictureSupported => _context is { Page.FramePolicy: null } && _worker is null;
 
-    bool IScriptHost.PictureInPictureAllowed => _worker is null && BrowsingContext.FeatureEnabled(_document, "picture-in-picture");
+    bool IScriptHost.PictureInPictureAllowed(Document document) =>
+        _worker is null && BrowsingContext.FeatureEnabled(document, "picture-in-picture");
 
     Element? IScriptHost.PictureInPictureElement(Document document) =>
         _context?.Page.PictureInPictureElement is { } element && element.OwnerDocument == document ? element : null;

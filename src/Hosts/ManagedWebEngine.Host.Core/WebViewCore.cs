@@ -426,6 +426,7 @@ public sealed class WebViewCore
     /// <summary>The size the page asked for the Picture-in-Picture window, in view units (CSS px).</summary>
     public int PictureInPictureWidth { get; private set; }
 
+    /// <summary>The height the page asked for the Picture-in-Picture window, in view units (CSS px).</summary>
     public int PictureInPictureHeight { get; private set; }
 
     /// <summary>Whether the video in Picture-in-Picture is paused (the window's play/pause button shows play).</summary>
@@ -1659,8 +1660,10 @@ public sealed class WebViewCore
                 break;
 
             case PageCrashed crashed:
-                // A crashed page asks nothing any more: a waiting close may go on, a running print fails.
+                // A crashed page asks nothing any more: a waiting close may go on, a running print fails, and its video is no
+                // longer in Picture-in-Picture (#1508), so the wrapper closes the window.
                 CompleteCloseRequest();
+                EndPictureInPicture();
                 foreach (var (_, (_, _, done)) in _prints)
                 {
                     done.TrySetException(new InvalidOperationException(crashed.Message));
@@ -1741,14 +1744,7 @@ public sealed class WebViewCore
         var connection = _connection!;
         try
         {
-            var pixels = connection.Frames.GetPixels(frame.Buffer);
-            var rowBytes = frame.Width * 4;
-            var target = Frame is { } last && last.Pixels.Length == rowBytes * frame.Height ? last.Pixels : new byte[rowBytes * frame.Height];
-            for (var y = 0; y < frame.Height; y++)
-            {
-                pixels.Slice(y * frame.Buffer.Stride, rowBytes).CopyTo(target.AsSpan(y * rowBytes, rowBytes));
-            }
-
+            var target = CopyRows(connection.Frames.GetPixels(frame.Buffer), frame.Buffer.Stride, frame.Width, frame.Height, Frame?.Pixels);
             LastFrame = frame;
             Frame = new WebViewFrame(frame.FrameId, frame.Width, frame.Height, frame.DeviceScale, target);
             FrameReceived?.Invoke(this, EventArgs.Empty);
@@ -1767,20 +1763,41 @@ public sealed class WebViewCore
         }
     }
 
+    // A frame's BGRA rows out of the engine's buffer into a tight array: reuse when it has the size, else a new one.
+    private static byte[] CopyRows(ReadOnlySpan<byte> pixels, int stride, int width, int height, byte[]? reuse)
+    {
+        var rowBytes = width * 4;
+        var target = reuse is { } last && last.Length == rowBytes * height ? last : new byte[rowBytes * height];
+        for (var y = 0; y < height; y++)
+        {
+            pixels.Slice(y * stride, rowBytes).CopyTo(target.AsSpan(y * rowBytes, rowBytes));
+        }
+
+        return target;
+    }
+
+    // The page's video is no longer in Picture-in-Picture without the page saying so (its renderer crashed).
+    private void EndPictureInPicture()
+    {
+        if (!IsPictureInPicture)
+        {
+            return;
+        }
+
+        IsPictureInPicture = false;
+        PictureInPictureWidth = 0;
+        PictureInPictureHeight = 0;
+        PictureInPictureFrame = null;
+        PictureInPictureChanged?.Invoke(this, EventArgs.Empty);
+    }
+
     // The window's frame stream (#1508): copied out of the engine's buffer and acknowledged, as the page's frames.
     private async Task ShowPictureInPictureFrameAsync(Host.PictureInPictureFrame frame)
     {
         var connection = _connection!;
         try
         {
-            var pixels = connection.Frames.GetPixels(frame.Buffer);
-            var rowBytes = frame.Width * 4;
-            var target = new byte[rowBytes * frame.Height];
-            for (var y = 0; y < frame.Height; y++)
-            {
-                pixels.Slice(y * frame.Buffer.Stride, rowBytes).CopyTo(target.AsSpan(y * rowBytes, rowBytes));
-            }
-
+            var target = CopyRows(connection.Frames.GetPixels(frame.Buffer), frame.Buffer.Stride, frame.Width, frame.Height, null);
             PictureInPictureFrame = new WebViewFrame(frame.FrameId, frame.Width, frame.Height, 1, target);
             PictureInPictureFrameReceived?.Invoke(this, EventArgs.Empty);
         }

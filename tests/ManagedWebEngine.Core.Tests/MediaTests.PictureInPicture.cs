@@ -75,7 +75,7 @@ public sealed partial class MediaTests
     }
 
     [Fact]
-    public async Task Picture_in_picture_is_refused_by_the_disable_attribute_and_left_when_the_video_is_removed()
+    public async Task Picture_in_picture_follows_the_disable_attribute_moves_between_videos_and_ends_when_the_video_is_removed()
     {
         await using var session = await Session.OpenAsync(
             """<video id="v" src="/clip.test" width="320" height="180" disablepictureinpicture></video>""" + PictureInPictureLog);
@@ -91,8 +91,29 @@ public sealed partial class MediaTests
         // A second request of the video in it needs no activation and gives the same window.
         Assert.Equal("[64,36]", await session.EvaluateAsync("pv.requestPictureInPicture().then(w => [w.width, w.height])"));
 
-        await session.EvaluateAsync("pv.remove(); 0");
-        Assert.False((await session.NextMessageAsync<PictureInPictureChanged>(m => !m.Active)).Active);
+        // While a video is in it, another one needs no activation either (the standard, as Chrome); the first one leaves. The
+        // other video was never in a document (as the WPT helpers make theirs): it stays in Picture-in-Picture after the task.
+        await session.EvaluateAsync("""
+            window.other = document.createElement('video');
+            other.src = '/clip.test';
+            other.addEventListener('loadedmetadata', () => other.requestPictureInPicture().then(() => pip.push('other'), e => pip.push('other:' + e.name))); 0
+            """);
+        Assert.EndsWith(",leave:0:true:true,other", await session.WaitForAsync("pip.join()", "other", contains: true), StringComparison.Ordinal);
+        await session.EvaluateAsync("0");
+        Assert.Equal("true", await session.EvaluateAsync("document.pictureInPictureElement === other"));
+
+        // Back to the video of the page, then it gets the disable attribute: it leaves Picture-in-Picture.
+        await session.EvaluateAsync("pip.length = 0; pv.requestPictureInPicture().then(() => pip.push('back')); 0");
+        await session.WaitForAsync("pip.join()", "back", contains: true);
+        await session.EvaluateAsync("pv.disablePictureInPicture = true; 0");
         Assert.Contains("leave:0:true", await session.WaitForAsync("pip.join()", "leave", contains: true), StringComparison.Ordinal);
+
+        // Nothing in it now: the request needs a gesture again; removing the video from its document ends it.
+        await session.EvaluateAsync("pip.length = 0; pv.disablePictureInPicture = false; 0");
+        await session.ClickAsync(new Primitives.Point(100, 50));
+        await session.WaitForAsync("pip.join()", "resolved", contains: true);
+        await session.EvaluateAsync("pv.remove(); 0");
+        Assert.Contains("leave:0:true", await session.WaitForAsync("pip.join()", "leave", contains: true), StringComparison.Ordinal);
+        Assert.False(session.Seen.OfType<PictureInPictureChanged>().LastOrDefault()?.Active ?? false);
     }
 }

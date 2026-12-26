@@ -237,7 +237,7 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   the directories have no `-print` and no worker-only tests. Also left out: the WPT server's Python handlers (5 in
   `html/semantics/forms/`, so the form submission pages that post to them fail), `META.yml`, `WEB_FEATURES.yml`, READMEs
   and `webrtc/tools/` (a Node codemod, no test). The runner has no https and no fake media devices, and does not drive
-  testdriver.js: `needs-https-or-devices.txt` names the 325 vendored tests that need one of these (`https`: an `.https.`
+  testdriver.js: `needs-https-or-devices.txt` names the 325 vendored tests (341 with Picture-in-Picture, #1508) that need one of these (`https`: an `.https.`
   page, which the static server serves over http, so it is no secure context; `testdriver`: user input or permissions
   through testdriver.js; `devices`: calls `getUserMedia`, `enumerateDevices` or `getDisplayMedia`), and they are
   expected to fail: `css/cssom` none, `html/semantics/forms` 165 (164 testdriver, 1 https), `webrtc` 103 (102 https, 17
@@ -250,6 +250,15 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   (forms 4 of 439, webrtc 3 of 614, mediacapture-streams 6 of 212). `baseline.txt` went up by the reftests (4578 + 54 of 11209 + 158),
   `baseline-testharness-all.txt` by the testharness.js subtests (37285 + 3911 of 81475 + 11257). Their testharness.js pages run in
   the nightly run of every page (`--wpt-testharness-all`), not in the default one.
+- Picture-in-Picture (#1508), at the same commit: the testharness.js pages of `picture-in-picture/` and all of
+  `picture-in-picture/resources/`, with the media they load (`media/movie_5.mp4`, `movie_5.webm`, `sound_5.mp3` and
+  `sound_5.oga`; `/common/media.js` and `shadow-dom/resources/shadow-dom.js` were here already). Left out and listed in
+  `needs-javascript.txt`: `idlharness.window.js` (`/resources/WebIDLParser.js` is not vendored) and
+  `permissions-policy.https.sub.html` (`.sub.`); also `META.yml` and `WEB_FEATURES.yml`. Every one of the 16 pages enters
+  Picture-in-Picture through `test_driver.bless` (a user gesture), which the runner does not drive, so all 16 are in
+  `needs-https-or-devices.txt` (`testdriver`, 341 tests there now) and expected to fail beyond their subtests without a
+  gesture. Their pages run in the nightly run of every page (`--wpt-testharness-all`), not in the default one; the
+  baselines are unchanged.
 - The runner's reftest run takes the reftests of `css/` (so also `css/css-shadow/`), of the JavaScript directories, of
   `html/canvas/`, of the dialog, popover and inert directories, of `shadow-dom/`, `intersection-observer/`,
   `resize-observer/` and `svg/`; its testharness run takes every testharness.js page that is no reftest and the generated window

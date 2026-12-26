@@ -676,7 +676,7 @@ internal sealed class MediaBindings
             }
 
             var state = host.GetMediaState(element);
-            if (PictureInPictureSteps.Check(host.PictureInPictureSupported, host.PictureInPictureAllowed, state?.ReadyState ?? 0,
+            if (PictureInPictureSteps.Check(host.PictureInPictureSupported, host.PictureInPictureAllowed(element.NodeDocument), state?.ReadyState ?? 0,
                 state is { VideoWidth: > 0, VideoHeight: > 0 }, element.HasAttribute("disablepictureinpicture")) is { } error)
             {
                 return new JsArray(engine, [error.Name, error.Message]);
@@ -687,7 +687,7 @@ internal sealed class MediaBindings
                 : new JsArray(engine, ["NotAllowedError", "Must be handling a user gesture if there isn't already an element in Picture-in-Picture."]);
         }));
         native.Set("pictureInPictureEnabled", new ClrFunction(engine, "pictureInPictureEnabled", (_, args) =>
-            args[0] is NodeWrapper { Node: Document } && host.PictureInPictureSupported && host.PictureInPictureAllowed));
+            args[0] is NodeWrapper { Node: Document document } && host.PictureInPictureSupported && host.PictureInPictureAllowed(document)));
         native.Set("pictureInPictureElement", new ClrFunction(engine, "pictureInPictureElement", (_, args) =>
             args[0] is NodeWrapper { Node: Document document } ? bindings.Wrap(host.PictureInPictureElement(document)) : JsValue.Null));
         native.Set("exitPictureInPicture", new ClrFunction(engine, "exitPictureInPicture", (_, args) =>

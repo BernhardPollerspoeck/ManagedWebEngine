@@ -23,7 +23,8 @@ namespace ManagedWebEngine.Host.Demo.Tests;
 /// with the page's matches highlighted (screenshots/demo/find-in-page.png, #1297), the login dialog of a page behind HTTP authentication
 /// (screenshots/demo/http-auth.png, #1299),
 /// and "Nicht sicher" at the address bar after continuing past an invalid certificate (screenshots/demo/not-secure.png, #1300),
-/// and the Linux check page (screenshots/demo/linux-check.png, #1461).
+/// and the Linux check page (screenshots/demo/linux-check.png, #1461), and the Picture-in-Picture window with the sample page
+/// behind it (screenshots/demo/picture-in-picture.png and picture-in-picture-sample.png, #1508).
 /// </summary>
 public sealed class WindowScreenshotTests
 {
@@ -524,16 +525,20 @@ public sealed class WindowScreenshotTests
                 var pip = view.PictureInPicture;
                 Assert.NotNull(pip);
                 var file = Save(pip, "picture-in-picture.png");
+                // The sample page behind it, with its log of the window's size.
+                RunUntil(window, () => lines.Contains("pip-sample: window 320x180"));
+                var sample = Save(window, "picture-in-picture-sample.png");
                 var topmost = pip.Topmost;
                 pip.Close();
                 RunUntil(window, () => lines.Contains("pip-sample: leavepictureinpicture"));
                 var closed = view.PictureInPicture is null && !view.Core.IsPictureInPicture;
                 window.Close();
-                return (File: file, Lines: lines, Topmost: topmost, Closed: closed, Connection: connection);
+                return (File: file, Sample: sample, Lines: lines, Topmost: topmost, Closed: closed, Connection: connection);
             }, TestContext.Current.CancellationToken);
 
             await result.Connection.DisposeAsync();
             Assert.True(new FileInfo(result.File).Length > 0);
+            Assert.True(new FileInfo(result.Sample).Length > 0);
             Assert.True(result.Topmost);
             Assert.True(result.Closed);
             Assert.Contains("pip-sample: window 320x180", result.Lines);
