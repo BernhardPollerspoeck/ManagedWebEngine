@@ -5,6 +5,7 @@ using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Descriptors;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Script.Bindings;
 
 namespace ManagedWebEngine.Script.Jint.Bindings;
 
@@ -430,40 +431,8 @@ internal sealed class DomStringMapWrapper : ObjectInstance
     }
 
     /// <summary>A dataset name to its attribute: every ASCII upper-case letter becomes a dash and its lower-case letter.</summary>
-    private static string AttributeName(string name)
-    {
-        var builder = new StringBuilder("data-", name.Length + 8);
-        foreach (var c in name)
-        {
-            if (char.IsAsciiLetterUpper(c))
-            {
-                builder.Append('-').Append(char.ToLowerInvariant(c));
-            }
-            else
-            {
-                builder.Append(c);
-            }
-        }
-
-        return builder.ToString();
-    }
+    private static string AttributeName(string name) => DatasetNames.AttributeName(name);
 
     /// <summary>The part of an attribute name after data- to its dataset name: a dash before a lower-case letter is dropped and the letter raised.</summary>
-    private static string PropertyName(string rest)
-    {
-        var builder = new StringBuilder(rest.Length);
-        for (var i = 0; i < rest.Length; i++)
-        {
-            if (rest[i] == '-' && i + 1 < rest.Length && char.IsAsciiLetterLower(rest[i + 1]))
-            {
-                builder.Append(char.ToUpperInvariant(rest[++i]));
-            }
-            else
-            {
-                builder.Append(rest[i]);
-            }
-        }
-
-        return builder.ToString();
-    }
+    private static string PropertyName(string rest) => DatasetNames.PropertyName(rest);
 }

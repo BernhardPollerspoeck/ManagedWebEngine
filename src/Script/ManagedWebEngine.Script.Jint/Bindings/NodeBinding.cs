@@ -1,10 +1,9 @@
-using System.Runtime.CompilerServices;
 using Jint;
 using Jint.Native;
 using Jint.Native.Object;
 using Jint.Runtime;
 using ManagedWebEngine.Dom;
-using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Script.Bindings;
 
 namespace ManagedWebEngine.Script.Jint.Bindings;
 
@@ -93,32 +92,7 @@ internal sealed partial class DomBindings
         // compareDocumentPosition (DOM 4.4, #1421: the WPT editing harness orders its boundary points with it); attributes are no
         // nodes of their own here.
         Method(node, "compareDocumentPosition", 1, (t, args) =>
-        {
-            var self = This<Node>(t);
-            var other = ToNode(args, 0, "compareDocumentPosition");
-            if (self == other)
-            {
-                return 0;
-            }
-
-            if (self.GetRootNode() != other.GetRootNode())
-            {
-                // Disconnected: preceding or following, consistently for the pair.
-                return 1 | 32 | (RuntimeHelpers.GetHashCode(other) < RuntimeHelpers.GetHashCode(self) ? 2 : 4);
-            }
-
-            if (other.Contains(self))
-            {
-                return 8 | 2;
-            }
-
-            if (self.Contains(other))
-            {
-                return 16 | 4;
-            }
-
-            return Dom.Range.CompareTreeOrder(other, self) < 0 ? 2 : 4;
-        });
+            NodeOperations.CompareDocumentPosition(This<Node>(t), ToNode(args, 0, "compareDocumentPosition")));
         Method(node, "isSameNode", 1, (t, args) => This<Node>(t) == ToNullableNode(args, 0, "isSameNode"));
     }
 
@@ -126,31 +100,7 @@ internal sealed partial class DomBindings
     /// The document base URL (HTML): the href of the first base element with one, in tree order, parsed against the
     /// document's URL; otherwise the document's URL. Blazor reads it as document.baseURI for its navigation manager.
     /// </summary>
-    private static string DocumentBaseUrl(Document document)
-    {
-        static Element? FirstBaseWithHref(Element element)
-        {
-            if (element.LocalName == HtmlNames.Base && element.IsHtml && element.HasAttribute("href"))
-            {
-                return element;
-            }
-
-            for (var child = element.FirstElementChild; child is not null; child = child.NextElementSibling)
-            {
-                if (FirstBaseWithHref(child) is { } found)
-                {
-                    return found;
-                }
-            }
-
-            return null;
-        }
-
-        return document.DocumentElement is { } root && FirstBaseWithHref(root) is { } baseElement
-            && Url.TryParse(baseElement.GetAttribute("href")!, document.Url, out var url) && url is not null
-            ? url.Href
-            : document.Url.Href;
-    }
+    private static string DocumentBaseUrl(Document document) => NodeOperations.DocumentBaseUrl(document);
 
     /// <summary>ParentNode (Document, DocumentFragment, Element): element children, append/prepend and the selector queries.</summary>
     private void DefineParentNode(ObjectInstance prototype)
@@ -263,29 +213,9 @@ internal sealed partial class DomBindings
         Accessor(prototype, "nextElementSibling", t => Wrap(ElementSiblings(This<Node>(t).NextSibling, forward: true)));
     }
 
-    private static Element? ElementSiblings(Node? start, bool forward)
-    {
-        for (var node = start; node is not null; node = forward ? node.NextSibling : node.PreviousSibling)
-        {
-            if (node is Element element)
-            {
-                return element;
-            }
-        }
+    private static Element? ElementSiblings(Node? start, bool forward) => NodeOperations.ElementSibling(start, forward);
 
-        return null;
-    }
-
-    private static Node? ViableNextSibling(Node self, HashSet<Node> nodes)
-    {
-        var next = self.NextSibling;
-        while (next is not null && nodes.Contains(next))
-        {
-            next = next.NextSibling;
-        }
-
-        return next;
-    }
+    private static Node? ViableNextSibling(Node self, HashSet<Node> nodes) => NodeOperations.ViableNextSibling(self, nodes);
 
     private HashSet<Node> NodesOf(JsValue[] args)
     {

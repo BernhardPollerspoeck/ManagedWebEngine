@@ -2,6 +2,7 @@ using Jint;
 using Jint.Native;
 using Jint.Native.Object;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Script.Bindings;
 
 namespace ManagedWebEngine.Script.Jint.Bindings;
 
@@ -83,29 +84,9 @@ internal sealed partial class DomBindings
     }
 
     /// <summary>The position of the insertAdjacent methods, ASCII case-insensitive; anything else is a SyntaxError.</summary>
-    private string Position(string where, string method) => where.ToLowerInvariant() switch
-    {
-        "beforebegin" => "beforebegin",
-        "afterbegin" => "afterbegin",
-        "beforeend" => "beforeend",
-        "afterend" => "afterend",
-        _ => throw DomError("SyntaxError",
-            $"Failed to execute '{method}': the value provided ('{where}') is not one of 'beforeBegin', 'afterBegin', 'beforeEnd', or 'afterEnd'."),
-    };
+    private string Position(string where, string method) =>
+        MarkupOperations.Position(where) ?? throw DomError("SyntaxError", MarkupOperations.PositionError(method, where));
 
     /// <summary>The DOM standard's "insert adjacent": the inserted node, or null before or after an element without a parent.</summary>
-    private static Node? InsertAdjacent(Element target, string where, Node node)
-    {
-        switch (where)
-        {
-            case "beforebegin":
-                return target.ParentNode?.InsertBefore(node, target);
-            case "afterbegin":
-                return target.InsertBefore(node, target.FirstChild);
-            case "beforeend":
-                return target.AppendChild(node);
-            default:
-                return target.ParentNode?.InsertBefore(node, target.NextSibling);
-        }
-    }
+    private static Node? InsertAdjacent(Element target, string where, Node node) => MarkupOperations.InsertAdjacent(target, where, node);
 }
