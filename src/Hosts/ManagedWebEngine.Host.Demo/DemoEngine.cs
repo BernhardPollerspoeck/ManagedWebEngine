@@ -220,24 +220,103 @@ internal static class DemoEngine
     /// Landlock) unless <paramref name="sandbox"/> is false (--no-sandbox, to debug them); that goes to the log.
     /// Throws <see cref="FileNotFoundException"/> when the renderer program is missing.
     /// </summary>
-    public static RendererProcessManager StartOutOfProcess(bool sandbox = true)
+    public static RendererProcessManager StartOutOfProcess(bool sandbox = true) => StartOutOfProcess(sandbox, RendererPath);
+
+    private static RendererProcessManager StartOutOfProcess(bool sandbox, string rendererPath)
     {
         if (!sandbox)
         {
             DemoLog.Info(NoSandboxLine);
         }
 
-        return new(Path.Combine(AppContext.BaseDirectory, "ManagedWebEngine.Renderer.dll"), ["--system-fonts"], OutOfProcessOptions(sandbox));
+        return new(rendererPath, ["--system-fonts"], OutOfProcessOptions(sandbox));
+    }
+
+    /// <summary>The renderer program, which the build and the publish put next to the demo.</summary>
+    private static string RendererPath => Path.Combine(AppContext.BaseDirectory, "ManagedWebEngine.Renderer.dll");
+
+    /// <summary>
+    /// The demo windows' arguments <c>[--in-process | --no-sandbox] [--script-engine il|jint] [url-or-file]</c>: --in-process
+    /// (#1488: the engine in the window's own process; renderer processes are the default, so --out-of-process, the old option,
+    /// does nothing), --no-sandbox, --script-engine il|jint (#1473: il runs the pages on the own JavaScript engine; Jint stays the
+    /// default) and the start address, the first other non-empty argument (null: the start page).
+    /// </summary>
+    internal static (bool InProcess, bool Sandbox, bool OwnScriptEngine, string? StartUrl) ParseArguments(IReadOnlyList<string> args)
+    {
+        bool inProcess = false, sandbox = true, ownScriptEngine = false;
+        string? startUrl = null;
+        for (var i = 0; i < args.Count; i++)
+        {
+            switch (args[i])
+            {
+                case "--in-process":
+                    inProcess = true;
+                    break;
+                case "--out-of-process":
+                    break;
+                case "--no-sandbox":
+                    sandbox = false;
+                    break;
+                case "--script-engine":
+                    // Its value is the next argument; anything but il (jint, an unknown value, none) keeps Jint.
+                    ownScriptEngine = i + 1 < args.Count && args[++i] == "il";
+                    break;
+                case { Length: > 0 } address when startUrl is null:
+                    startUrl = address;
+                    break;
+            }
+        }
+
+        return (inProcess, sandbox, ownScriptEngine, startUrl);
+    }
+
+    /// <summary>The start URL of a demo window's arguments (<see cref="ParseArguments"/>), or <paramref name="startPageUrl"/>.</summary>
+    public static string StartUrl(IReadOnlyList<string> args, string startPageUrl) => ParseArguments(args).StartUrl ?? startPageUrl;
+
+    /// <summary>
+    /// Starts the engine the way the demo windows do (#1488), from their arguments (<see cref="ParseArguments"/>, which also sets
+    /// <see cref="OwnScriptEngine"/>): out of process with a renderer per page and the sandbox (off with --no-sandbox), unless
+    /// --in-process asks for the engine in this process. When the renderer does not
+    /// start (the program is missing, the sandbox cannot be set up), the engine runs in this process after all, the reason goes
+    /// to the log and <paramref name="startError"/> is the text of the window's red bar. <paramref name="rendererPath"/> is the
+    /// renderer program next to the demo; the test of that way out passes one that does not exist.
+    /// </summary>
+    public static IEngineConnection StartForWindow(IReadOnlyList<string> args, out string? startError, string? rendererPath = null)
+    {
+        startError = null;
+        var (inProcess, sandbox, ownScriptEngine, _) = ParseArguments(args);
+        OwnScriptEngine = ownScriptEngine;
+        if (inProcess)
+        {
+            return Start();
+        }
+
+        try
+        {
+            return StartOutOfProcess(sandbox, rendererPath ?? RendererPath);
+        }
+        catch (IOException exception)
+        {
+            DemoLog.Error("The renderer process did not start.", exception);
+            startError = $"The renderer process did not start ({exception.Message}); the engine runs in this process. Details in {DemoLog.FilePath}";
+            return Start();
+        }
     }
 
     /// <summary>The log line of --no-sandbox.</summary>
     internal const string NoSandboxLine =
         "Renderer-Sandbox abgeschaltet (--no-sandbox): die Renderer laufen ohne Sandbox (Windows ohne AppContainer, Linux ohne Namespaces, seccomp-Filter und Landlock).";
 
-    /// <summary>The renderer process options of <see cref="StartOutOfProcess"/>: both sandboxes on or both off.</summary>
+    /// <summary>
+    /// The renderer process options of <see cref="StartOutOfProcess"/>: both sandboxes on or both off, and the recommended memory
+    /// limit per renderer (<see cref="RendererProcessOptions.RecommendedMemoryLimitBytes"/>), so a page that takes too much
+    /// memory crashes alone and shows the crash page. The renderers keep localStorage and IndexedDB in memory, per process: only
+    /// <see cref="Start"/> (--in-process) keeps them in <see cref="StorageFolder"/> and <see cref="IndexedDbFolder"/> (#1488, a known gap).
+    /// </summary>
     internal static RendererProcessOptions OutOfProcessOptions(bool sandbox) => new()
     {
         HeartbeatInterval = TimeSpan.FromSeconds(1),
+        MemoryLimitBytes = RendererProcessOptions.RecommendedMemoryLimitBytes,
         UserAgent = UserAgent,
         Sandbox = sandbox && OperatingSystem.IsWindowsVersionAtLeast(10) ? new AppContainerSandbox() : null,
         LinuxSandbox = new SandboxOptions { Enabled = sandbox },
