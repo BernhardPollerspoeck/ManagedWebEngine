@@ -22,12 +22,19 @@ internal sealed partial class DomBindings
         {
             Define(definition);
         }
+
+        DefineDocument();
     }
 
     public Realm Realm { get; }
 
     /// <summary>The interface tables of this ticket's scope, each after the interface it inherits from.</summary>
-    private IEnumerable<InterfaceDefinition> Interfaces() => [DomExceptionInterface(), EventTargetInterface(), EventInterface()];
+    private IEnumerable<InterfaceDefinition> Interfaces() =>
+    [
+        DomExceptionInterface(), EventTargetInterface(), EventInterface(), NodeInterface(), DocumentInterface(), DocumentFragmentInterface(),
+        DocumentTypeInterface(), CharacterDataInterface(), TextInterface(), CommentInterface(), ElementInterface(),
+        .. CollectionInterfaces(), .. HtmlInterfaceDefinitions(),
+    ];
 
     /// <summary>Builds an interface object and its prototype from the table row and defines the interface object on the global.</summary>
     private void Define(InterfaceDefinition definition)
@@ -82,6 +89,18 @@ internal sealed partial class DomBindings
                     prototype.DefineOwn(attribute.Name, new PropertySlot(Undefined.Value,
                         PropertyFlags.Accessor | PropertyFlags.Enumerable | PropertyFlags.Configurable) { Getter = getter, Setter = setter });
                     break;
+                case FunctionMember function:
+                    var flags = PropertyFlags.Writable | PropertyFlags.Configurable | (function.Enumerable ? PropertyFlags.Enumerable : PropertyFlags.None);
+                    if (function.Name == "@@iterator")
+                    {
+                        prototype.DefineOwnKey(JsSymbol.Iterator, new PropertySlot(function.Function, flags));
+                    }
+                    else
+                    {
+                        prototype.DefineOwn(function.Name, new PropertySlot(function.Function, flags));
+                    }
+
+                    break;
                 case ConstantMember constant:
                     interfaceObject.DefineOwn(constant.Name, new PropertySlot(constant.Value, PropertyFlags.Enumerable));
                     prototype.DefineOwn(constant.Name, new PropertySlot(constant.Value, PropertyFlags.Enumerable));
@@ -94,24 +113,62 @@ internal sealed partial class DomBindings
         Realm.GlobalObject.DefineOwn(name, new PropertySlot(interfaceObject, PropertyFlags.Writable | PropertyFlags.Configurable));
     }
 
+    /// <summary>Defines <c>document</c> on the global object (a getter, as the Window's [LegacyUnforgeable] attribute).</summary>
+    private void DefineDocument()
+    {
+        var getter = new NativeFunction(Realm, "get document", 0, (_, _) => Wrap(RealmDocument));
+        Realm.GlobalObject.DefineOwn("document", new PropertySlot(Undefined.Value, PropertyFlags.Accessor | PropertyFlags.Enumerable)
+        {
+            Getter = getter,
+            Setter = Undefined.Value,
+        });
+    }
+
     /// <summary>The wrapper of a host object in this realm (one per object and realm), with the prototype of its interface.</summary>
     public object Wrap(object? target) => target switch
     {
         null => null!,
         _ => _wrappers.GetOrCreate(target, key =>
         {
-            var wrapper = new HostObject(_prototypes[InterfaceNameOf(key)], key, this);
+            var prototype = _prototypes[InterfaceNameOf(key)];
+            HostObject wrapper = key switch
+            {
+                NodeListData list => new ListObject(prototype, key, this, () => list.Items.Count, i => Wrap(list.Items[i])),
+                HtmlCollectionData collection => new ListObject(prototype, key, this, () => collection.Items.Count, i => Wrap(collection.Items[i])),
+                TokenListData tokens => new ListObject(prototype, key, this, () => tokens.Tokens.Count, i => tokens.Tokens[i]),
+                NamedNodeMapData map => new ListObject(prototype, key, this, () => map.Owner.Attributes.Count,
+                    i => Wrap(AttrOf(map.Owner, map.Owner.Attributes[i]))),
+                StyleData style => StyleObject(prototype, style),
+                DatasetData dataset => DatasetObject(prototype, dataset),
+                _ => new HostObject(prototype, key, this),
+            };
             Initialize(wrapper);
             return wrapper;
         }),
     };
 
-    /// <summary>The interface of a host object; the DOM core's interfaces come with its follow-up tickets.</summary>
-    private static string InterfaceNameOf(object target) => target switch
+    /// <summary>The interface of a host object; an element's by its local name (the DOM has one element class).</summary>
+    private string InterfaceNameOf(object target) => target switch
     {
         DomExceptionData => "DOMException",
         Event => "Event",
+        Document => "Document",
+        DocumentFragment => "DocumentFragment",
+        DocumentType => "DocumentType",
+        Comment => "Comment",
+        Dom.Text => "Text",
+        CharacterData => "CharacterData",
+        Element { IsHtml: true } element => _htmlInterfaceByLocalName.GetValueOrDefault(element.LocalName, "HTMLElement"),
+        Element => "Element",
+        Node => "Node",
         EventTarget => "EventTarget",
+        NodeListData => "NodeList",
+        HtmlCollectionData => "HTMLCollection",
+        TokenListData => "DOMTokenList",
+        NamedNodeMapData => "NamedNodeMap",
+        AttrData => "Attr",
+        StyleData => "CSSStyleDeclaration",
+        DatasetData => "DOMStringMap",
         _ => throw new InvalidOperationException($"No interface binds {target.GetType().Name}."),
     };
 
