@@ -53,7 +53,7 @@ internal sealed partial class Realm
 
     private NativeFunction _promiseConstructor = null!;
 
-    private void QueueJob(Action job) => Host.QueueMicrotask(new Callback(new PromiseJob(this, job)));
+    private void QueueJob(Action job) => QueueMicrotask(new Callback(new PromiseJob(this, job)));
 
     private void SetUpPromise()
     {

@@ -306,15 +306,17 @@ internal sealed partial class Realm : IScriptRealm
     {
         if (callback is HostCallback hostCallback)
         {
+            _enteringMicrotask = hostCallback.Microtask;
             return Run(_options.DocumentUrl, () => hostCallback.Body(arguments ?? []));
         }
 
-        if (callback is not Callback { Function: var function })
+        if (callback is not Callback { Function: var function } scriptCallback)
         {
             return new ScriptResult(new ScriptError(ScriptErrorKind.Runtime, "TypeError: The callback is not a function of this realm", null, _options.DocumentUrl, 0, 0) { Name = "TypeError" });
         }
 
         var args = arguments?.Select(FromHost).ToArray() ?? [];
+        _enteringMicrotask = scriptCallback.Microtask;
         return Run(_options.DocumentUrl, () => function.Call(Undefined.Value, args));
     }
 
@@ -393,6 +395,13 @@ internal sealed partial class Realm : IScriptRealm
 
         try
         {
+            if (outermost)
+            {
+                var microtask = _enteringMicrotask;
+                _enteringMicrotask = 0;
+                Bindings?.Entering(microtask);
+            }
+
             value = body();
             return null;
         }
@@ -482,6 +491,35 @@ internal sealed partial class Realm : IScriptRealm
     private sealed class Callback(JsFunction function) : ScriptCallback
     {
         public JsFunction Function { get; } = function;
+
+        /// <summary>The number of the microtask it was queued as (<see cref="QueueMicrotask"/>); 0 for any other callback.</summary>
+        public long Microtask { get; set; }
+    }
+
+    private long _lastMicrotask;
+
+    // The microtask the next outermost job runs (Invoke), for the bindings' Entering; 0 for a script or any other callback.
+    private long _enteringMicrotask;
+
+    /// <summary>
+    /// Hands a callback to the host as a microtask, numbered from 1 per realm in queue order, and returns its number. The host
+    /// runs microtasks in that order and drops them only all at once, so the bindings can tell a dropped one (#1475).
+    /// </summary>
+    public long QueueMicrotask(ScriptCallback callback)
+    {
+        var number = ++_lastMicrotask;
+        switch (callback)
+        {
+            case Callback script:
+                script.Microtask = number;
+                break;
+            case HostCallback host:
+                host.Microtask = number;
+                break;
+        }
+
+        Host.QueueMicrotask(callback);
+        return number;
     }
 
     /// <summary>A script function as a callback the host keeps and later runs through <see cref="Invoke"/> (timers, frames).</summary>
@@ -496,6 +534,8 @@ internal sealed partial class Realm : IScriptRealm
     private sealed class HostCallback(Func<IReadOnlyList<object?>, object> body) : ScriptCallback
     {
         public Func<IReadOnlyList<object?>, object> Body { get; } = body;
+
+        public long Microtask { get; set; }
     }
 
     /// <summary>JSON.stringify as the realm made it: the text, or undefined for a value JSON does not represent.</summary>

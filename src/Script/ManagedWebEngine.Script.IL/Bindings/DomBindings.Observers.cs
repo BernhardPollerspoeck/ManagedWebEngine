@@ -1,8 +1,8 @@
 using System.Diagnostics;
 using System.Globalization;
-using System.Text.RegularExpressions;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Script.Bindings;
 
 namespace ManagedWebEngine.Script.IL.Bindings;
 
@@ -84,7 +84,8 @@ internal sealed partial class DomBindings
     private readonly List<PerformanceObserverData> _performanceObservers = [];
     private readonly List<MutationObserverData> _pendingMutationObservers = [];
     private long _mutationObserverSequence;
-    private bool _mutationNotifyQueued;
+    // The number of the queued notify microtask; 0 while none is queued.
+    private long _mutationNotifyMicrotask;
 
     private IEnumerable<InterfaceDefinition> PerformanceInterfaces()
     {
@@ -145,7 +146,7 @@ internal sealed partial class DomBindings
         [
             new AttributeMember("detail", self => This<PerformanceEntryData>(self).Detail),
         ]);
-        var observer = new InterfaceDefinition("PerformanceObserver", null, 1, args =>
+        yield return new InterfaceDefinition("PerformanceObserver", null, 1, args =>
         {
             WebIdl.RequireConstruct(args, 1, "PerformanceObserver");
             return new PerformanceObserverData(args[0] as JsFunction ?? throw Operations.TypeError(
@@ -163,7 +164,9 @@ internal sealed partial class DomBindings
                     throw Operations.TypeError("Failed to execute 'observe' on 'PerformanceObserver': An observe() call must include either entryTypes or type arguments.");
                 }
 
-                var types = type is Undefined ? Strings(entryTypes) : [WebIdl.DomString(type)];
+                var types = type is Undefined
+                    ? WebIdl.Sequence(entryTypes, WebIdl.DomString, "Failed to execute 'observe' on 'PerformanceObserver'")
+                    : [WebIdl.DomString(type)];
                 if (type is Undefined)
                 {
                     data.Types.Clear();
@@ -200,7 +203,6 @@ internal sealed partial class DomBindings
                 return records;
             }),
         ]);
-        yield return observer;
         yield return new InterfaceDefinition("PerformanceObserverEntryList", null, 0, null,
         [
             new OperationMember("getEntries", 0, (self, _) => EntryArray(This<PerformanceObserverEntryListData>(self).Entries)),
@@ -222,21 +224,6 @@ internal sealed partial class DomBindings
         var array = new JsArray(Realm.ArrayPrototype);
         array.Items.AddRange(entries.OrderBy(entry => entry.StartTime).Select(Wrap));
         return array;
-    }
-
-    private List<string> Strings(object value)
-    {
-        var list = new List<string>();
-        if (value is JsObject sequence)
-        {
-            var length = Operations.ToUint32(Operations.ToNumber(Operations.Get(sequence, "length")));
-            for (var i = 0u; i < length; i++)
-            {
-                list.Add(WebIdl.DomString(Operations.Get(sequence, i.ToString(CultureInfo.InvariantCulture))));
-            }
-        }
-
-        return list;
     }
 
     private PerformanceEntryData MarkEntry(object[] args, string interfaceName, string operation)
@@ -269,65 +256,37 @@ internal sealed partial class DomBindings
         WebIdl.Require(args, 1, "Performance", "measure");
         var name = WebIdl.DomString(args[0]);
         var startOrOptions = WebIdl.Arg(args, 1);
-        double start = 0, end = performance.Now();
+        var options = startOrOptions as JsObject;
         object detail = null!;
-        if (startOrOptions is JsObject options)
+        UserTiming.Endpoint? start, end;
+        double? duration = null;
+        if (options is not null)
         {
-            var startMember = Operations.Get(options, "start");
-            var endMember = Operations.Get(options, "end");
-            var duration = Operations.Get(options, "duration");
-            detail = Operations.Get(options, "detail") is Undefined ? null! : CloneDetail(Operations.Get(options, "detail"));
-            if (startMember is not Undefined)
-            {
-                start = TimeOf(performance, startMember);
-            }
-
-            if (endMember is not Undefined)
-            {
-                end = TimeOf(performance, endMember);
-            }
-
-            if (duration is not Undefined)
-            {
-                if (startMember is not Undefined)
-                {
-                    end = start + Operations.ToNumber(duration);
-                }
-                else
-                {
-                    start = end - Operations.ToNumber(duration);
-                }
-            }
+            start = Endpoint(Operations.Get(options, "start"));
+            end = Endpoint(Operations.Get(options, "end"));
+            duration = Operations.Get(options, "duration") is var value and not Undefined ? Operations.ToNumber(value) : null;
+            detail = Operations.Get(options, "detail") is var given and not Undefined ? CloneDetail(given) : null!;
         }
         else
         {
-            if (startOrOptions is not Undefined)
-            {
-                start = TimeOf(performance, startOrOptions);
-            }
-
-            if (args.Length > 2 && args[2] is not Undefined)
-            {
-                end = TimeOf(performance, args[2]);
-            }
+            start = Endpoint(startOrOptions);
+            end = Endpoint(WebIdl.Arg(args, 2));
         }
 
-        var entry = new PerformanceEntryData(name, "measure", start, end - start, detail);
+        var (startTime, endTime) = UserTiming.Measure(options is not null, start, end, duration, performance.Now(),
+            mark => performance.Entries.LastOrDefault(entry => entry.EntryType == "mark" && entry.Name == mark)?.StartTime);
+        var entry = new PerformanceEntryData(name, "measure", startTime, endTime - startTime, detail);
         AddEntry(performance, entry);
         return Wrap(entry);
     }
 
-    /// <summary>A mark's name (its latest mark) or a time in ms; an unknown mark is the SyntaxError DOMException.</summary>
-    private double TimeOf(PerformanceData performance, object value)
+    /// <summary>A start or end of measure(): a mark's name (a string) or a time; null when absent.</summary>
+    private static UserTiming.Endpoint? Endpoint(object value) => value switch
     {
-        if (value is string name)
-        {
-            return performance.Entries.LastOrDefault(entry => entry.EntryType == "mark" && entry.Name == name)?.StartTime
-                ?? throw DomError("SyntaxError", $"Failed to execute 'measure' on 'Performance': The mark '{name}' does not exist.");
-        }
-
-        return Operations.ToNumber(value);
-    }
+        Undefined => null,
+        string mark => new UserTiming.Endpoint(mark, 0),
+        _ => new UserTiming.Endpoint(null, Operations.ToNumber(value)),
+    };
 
     private object Clear(PerformanceData performance, string type, object[] args)
     {
@@ -545,61 +504,17 @@ internal sealed partial class DomBindings
         return array;
     }
 
-    /// <summary>The options of observe() with the DOM standard's defaults and checks (DOM 4.3.1, steps 1 to 6).</summary>
+    /// <summary>The options of observe(): the members read from the dictionary, the defaults and checks of the shared rules.</summary>
     private static MutationObserverOptions MutationOptions(JsObject? init)
     {
-        const string Prefix = "Failed to execute 'observe' on 'MutationObserver': ";
-        var attributesMember = WebIdl.Member(init, "attributes");
-        var characterDataMember = WebIdl.Member(init, "characterData");
-        var attributeOldValueMember = WebIdl.Member(init, "attributeOldValue");
-        var characterDataOldValueMember = WebIdl.Member(init, "characterDataOldValue");
-        var filterMember = WebIdl.Member(init, "attributeFilter");
-        var childList = WebIdl.Boolean(WebIdl.Member(init, "childList"));
-        var subtree = WebIdl.Boolean(WebIdl.Member(init, "subtree"));
-        var attributeOldValue = WebIdl.Boolean(attributeOldValueMember);
-        var characterDataOldValue = WebIdl.Boolean(characterDataOldValueMember);
-        List<string>? filter = null;
-        if (filterMember is not Undefined)
-        {
-            if (filterMember is not JsObject sequence)
-            {
-                throw Operations.TypeError(Prefix + "The provided value cannot be converted to a sequence.");
-            }
-
-            filter = [];
-            var length = Operations.ToUint32(Operations.ToNumber(Operations.Get(sequence, "length")));
-            for (var i = 0u; i < length; i++)
-            {
-                filter.Add(WebIdl.DomString(Operations.Get(sequence, i.ToString(CultureInfo.InvariantCulture))));
-            }
-        }
-
-        var attributes = attributesMember is Undefined ? attributeOldValueMember is not Undefined || filter is not null : WebIdl.Boolean(attributesMember);
-        var characterData = characterDataMember is Undefined ? characterDataOldValueMember is not Undefined : WebIdl.Boolean(characterDataMember);
-        if (!childList && !attributes && !characterData)
-        {
-            throw Operations.TypeError(Prefix + "The options object must set at least one of 'attributes', 'characterData', or 'childList' to true.");
-        }
-
-        if (attributeOldValue && !attributes)
-        {
-            throw Operations.TypeError(Prefix + "The options object may only set 'attributeOldValue' to true when 'attributes' is true or not present.");
-        }
-
-        if (filter is not null && !attributes)
-        {
-            throw Operations.TypeError(Prefix + "The options object may only set 'attributeFilter' when 'attributes' is true or not present.");
-        }
-
-        if (characterDataOldValue && !characterData)
-        {
-            throw Operations.TypeError(Prefix + "The options object may only set 'characterDataOldValue' to true when 'characterData' is true or not present.");
-        }
-
-        return new MutationObserverOptions(childList, attributes, characterData, subtree, attributeOldValue, characterDataOldValue, filter);
+        var filter = WebIdl.Member(init, "attributeFilter");
+        return ObserverRules.MutationOptions(WebIdl.Boolean(WebIdl.Member(init, "childList")), WebIdl.OptionalBoolean(init, "attributes"),
+            WebIdl.OptionalBoolean(init, "characterData"), WebIdl.Boolean(WebIdl.Member(init, "subtree")),
+            WebIdl.OptionalBoolean(init, "attributeOldValue"), WebIdl.OptionalBoolean(init, "characterDataOldValue"),
+            filter is Undefined ? null : WebIdl.Sequence(filter, WebIdl.DomString, "Failed to execute 'observe' on 'MutationObserver'"));
     }
 
-    /// <summary>Queues the realm's one "notify mutation observers" microtask, if none is queued yet.</summary>
+    /// <summary>An observer got records: it is pending, and the realm's one "notify mutation observers" microtask is queued.</summary>
     private void MutationNotifyNeeded(MutationObserverData data)
     {
         if (!_pendingMutationObservers.Contains(data))
@@ -607,19 +522,50 @@ internal sealed partial class DomBindings
             _pendingMutationObservers.Add(data);
         }
 
-        if (_mutationNotifyQueued)
-        {
-            return;
-        }
+        QueueMutationNotify();
+    }
 
-        _mutationNotifyQueued = true;
-        Host.QueueMicrotask(Realm.CallbackOf(_ =>
+    private void QueueMutationNotify()
+    {
+        if (_mutationNotifyMicrotask == 0)
         {
-            _mutationNotifyQueued = false;
-            var observers = _pendingMutationObservers.OrderBy(observer => observer.Sequence).ToList();
-            _pendingMutationObservers.Clear();
-            foreach (var observer in observers)
+            _mutationNotifyMicrotask = Realm.QueueMicrotask(Realm.CallbackOf(_ => NotifyMutationObservers()));
+        }
+    }
+
+    /// <summary>
+    /// The realm is about to run a script or callback (<paramref name="microtask"/> 0) or the microtask with that number. The
+    /// host runs microtasks in queue order and drops them only all at once, so while the notify microtask is queued only one
+    /// queued before it can run; anything else means the host dropped it, and the pending observers get a new one (as Jint).
+    /// </summary>
+    public void Entering(long microtask)
+    {
+        if (_mutationNotifyMicrotask != 0 && (microtask == 0 || microtask > _mutationNotifyMicrotask))
+        {
+            _mutationNotifyMicrotask = 0;
+            if (_pendingMutationObservers.Count > 0)
             {
+                QueueMutationNotify();
+            }
+        }
+    }
+
+    /// <summary>
+    /// "Notify mutation observers" (DOM 4.3): the pending observers in creation order, each called with its records. A
+    /// callback that throws is reported and the others go on; one stopped by a limit ends the step, and the observers not
+    /// called yet stay pending in a new microtask.
+    /// </summary>
+    private object NotifyMutationObservers()
+    {
+        _mutationNotifyMicrotask = 0;
+        var observers = _pendingMutationObservers.OrderBy(observer => observer.Sequence).ToArray();
+        _pendingMutationObservers.Clear();
+        var done = 0;
+        try
+        {
+            while (done < observers.Length)
+            {
+                var observer = observers[done++];
                 var records = observer.Observer.TakeRecordsForNotify();
                 if (records.Count == 0)
                 {
@@ -630,9 +576,21 @@ internal sealed partial class DomBindings
                 var array = RecordArray(records);
                 Realm.RunCallback(() => observer.Callback.Call(wrapper, [array, wrapper]));
             }
+        }
+        finally
+        {
+            if (done < observers.Length)
+            {
+                foreach (var observer in observers[done..].Where(observer => !_pendingMutationObservers.Contains(observer)))
+                {
+                    _pendingMutationObservers.Add(observer);
+                }
 
-            return Undefined.Value;
-        }));
+                QueueMutationNotify();
+            }
+        }
+
+        return Undefined.Value;
     }
 
     private object CreateIntersectionObserver(object[] args)
@@ -649,28 +607,17 @@ internal sealed partial class DomBindings
             _ => throw Operations.TypeError(Prefix +
                 "Failed to read the 'root' property from 'IntersectionObserverInit': The provided value is not of type '(Document or Element)'."),
         };
-        var margin = ParseMargin(WebIdl.Member(options, "rootMargin") is Undefined ? "0px" : WebIdl.DomString(WebIdl.Member(options, "rootMargin")));
+        var margin = ObserverRules.RootMargin(WebIdl.StringMember(options, "rootMargin", "0px"));
         var thresholdMember = WebIdl.Member(options, "threshold");
-        var thresholds = thresholdMember switch
+        var thresholds = ObserverRules.Thresholds(thresholdMember switch
         {
             Undefined => [0.0],
-            JsObject sequence => ThresholdList(sequence),
+            JsObject sequence => WebIdl.Sequence(sequence, Operations.ToNumber, Prefix.TrimEnd(' ', ':')),
             _ => [Operations.ToNumber(thresholdMember)],
-        };
-        if (thresholds.Count == 0)
-        {
-            thresholds.Add(0);
-        }
-
-        if (thresholds.Any(value => !(value >= 0 && value <= 1)))
-        {
-            throw Operations.RangeError(Prefix + "Threshold values must be numbers between 0 and 1");
-        }
-
-        thresholds.Sort();
-        var text = string.Join(" ", margin.Select(length => length.Value.ToString(CultureInfo.InvariantCulture) + (length.Percent ? "%" : "px")));
-        var data = new IntersectionObserverData(root, text, [.. thresholds]);
-        data.Id = Host.CreateIntersectionObserver(new ScriptIntersectionOptions(root, margin, [.. thresholds]), Realm.CallbackOf(arguments =>
+        });
+        var text = ObserverRules.RootMarginText(margin);
+        var data = new IntersectionObserverData(root, text, thresholds);
+        data.Id = Host.CreateIntersectionObserver(new ScriptIntersectionOptions(root, [.. margin.Select(length => new ScriptMarginLength(length.Value, length.Percent))], thresholds), Realm.CallbackOf(arguments =>
         {
             var entries = IntersectionArray(arguments.Count > 0 && arguments[0] is IReadOnlyList<ScriptIntersectionEntry> list ? list : []);
             var wrapper = Wrap(data);
@@ -679,50 +626,10 @@ internal sealed partial class DomBindings
         return data;
     }
 
-    private List<double> ThresholdList(JsObject sequence)
-    {
-        var list = new List<double>();
-        var length = Operations.ToUint32(Operations.ToNumber(Operations.Get(sequence, "length")));
-        for (var i = 0u; i < length; i++)
-        {
-            list.Add(Operations.ToNumber(Operations.Get(sequence, i.ToString(CultureInfo.InvariantCulture))));
-        }
-
-        return list;
-    }
-
     private JsArray IntersectionArray(IReadOnlyList<ScriptIntersectionEntry> entries)
     {
         var array = new JsArray(Realm.ArrayPrototype);
         array.Items.AddRange(entries.Select(entry => Wrap(new IntersectionEntryData(entry))));
         return array;
-    }
-
-    /// <summary>rootMargin (Intersection Observer 3.2): one to four lengths in px or %, as the CSS margin shorthand.</summary>
-    private ScriptMarginLength[] ParseMargin(string text)
-    {
-        var parts = text.Split((char[])[' ', '\t', '\n', '\r', '\f'], StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length > 4)
-        {
-            throw DomError("SyntaxError", "Failed to construct 'IntersectionObserver': Extra text found at the end of rootMargin.");
-        }
-
-        var values = (parts.Length == 0 ? ["0px"] : parts).Select(part =>
-        {
-            if (part == "0")
-            {
-                return new ScriptMarginLength(0, false);
-            }
-
-            var match = Regex.Match(part, @"^(-?(?:\d+\.?\d*|\.\d+))(px|%)$", RegexOptions.CultureInvariant);
-            return match.Success
-                ? new ScriptMarginLength(double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture), match.Groups[2].Value == "%")
-                : throw DomError("SyntaxError", "Failed to construct 'IntersectionObserver': rootMargin must be specified in pixels or percent.");
-        }).ToArray();
-        var top = values[0];
-        var right = values.Length > 1 ? values[1] : top;
-        var bottom = values.Length > 2 ? values[2] : top;
-        var left = values.Length > 3 ? values[3] : right;
-        return [top, right, bottom, left];
     }
 }
