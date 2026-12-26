@@ -140,6 +140,36 @@ public abstract class ScriptDebuggerContract
     }
 
     [Fact]
+    public void An_evaluation_on_a_frame_stops_at_the_time_limit_and_the_pause_stays_usable()
+    {
+        var (realm, debugHost, _) = CreateRealm(new ScriptLimits { Timeout = TimeSpan.FromMilliseconds(200) });
+        realm.Debugger!.SetBreakpoint(Url, 3);
+        debugHost.OnPause = pause =>
+        {
+            debugHost.Evaluations.Add(pause.EvaluateOnFrame(0, "for (;;) {}", new ScriptValueOptions()).Exception?.Kind.ToString() ?? "no error");
+            debugHost.Evaluations.Add(Describe(pause.EvaluateOnFrame(0, "a + b", new ScriptValueOptions(ReturnByValue: true))));
+        };
+
+        var result = realm.Evaluate(new ScriptSource(Program, Url));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal(["Limit", "3"], debugHost.Evaluations);
+    }
+
+    [Fact]
+    public void A_pause_cannot_evaluate_once_the_realm_goes_on()
+    {
+        var (realm, debugHost, _) = CreateRealm();
+        IScriptPause? kept = null;
+        realm.Debugger!.SetBreakpoint(Url, 3);
+        debugHost.OnPause = pause => kept = pause;
+
+        realm.Evaluate(new ScriptSource(Program, Url));
+
+        Assert.Throws<InvalidOperationException>(() => kept!.EvaluateOnFrame(0, "a", new ScriptValueOptions()));
+    }
+
+    [Fact]
     public void A_debugger_statement_pauses()
     {
         var (realm, debugHost, _) = CreateRealm();

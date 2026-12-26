@@ -54,7 +54,9 @@ internal sealed class DebugScript(ScriptInfo info, Parser.Program program)
                 continue;
             }
 
-            if (node is Parser.Statement and not (Parser.BlockStatement or Parser.EmptyStatement or Parser.DebuggerStatement))
+            // The compiler gives a module's import and export declarations no point of their own (an exported declaration has one).
+            if (node is Parser.Statement and not (Parser.BlockStatement or Parser.EmptyStatement or Parser.DebuggerStatement
+                or Parser.ImportDeclaration or Parser.ExportNamedDeclaration or Parser.ExportDefaultDeclaration or Parser.ExportAllDeclaration))
             {
                 starts.Add(Position(node.Start));
             }
