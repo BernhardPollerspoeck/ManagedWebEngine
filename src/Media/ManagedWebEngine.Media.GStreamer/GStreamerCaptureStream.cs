@@ -23,12 +23,11 @@ internal sealed unsafe class GStreamerCaptureStream(string deviceId, GStreamerCa
     private Thread? _thread;
     private volatile bool _stopping;
     private volatile string? _failure;
-
-    public string DeviceId => deviceId;
-
     private readonly Lock _lock = new();
     private EventHandler<CaptureEndedEventArgs>? _ended;
     private CaptureEndedEventArgs? _endedWith;
+
+    public string DeviceId => deviceId;
 
     /// <summary>A handler added after the stream ended hears it at once, so an end right after the start is never missed.</summary>
     public event EventHandler<CaptureEndedEventArgs>? Ended

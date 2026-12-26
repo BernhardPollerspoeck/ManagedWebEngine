@@ -72,6 +72,41 @@ public class CaptureDeviceListTests
         Assert.Throws<ArgumentException>(() => backend.OpenAudio("audio:gone", new AudioCaptureSettings(48000, 2), new NoSamples()));
     }
 
+    // The settings come from a renderer: a huge size, rate or channel count would take down the shared media process.
+    [Theory]
+    [InlineData(4097, 480, 30.0)]
+    [InlineData(640, 100_000, 30.0)]
+    [InlineData(640, 480, 241.0)]
+    [InlineData(640, 480, double.PositiveInfinity)]
+    [InlineData(640, 480, double.NaN)]
+    [InlineData(0, 480, 30.0)]
+    public void A_camera_does_not_open_beyond_the_limits(int width, int height, double frameRate)
+    {
+        using var backend = new GStreamerCaptureBackend(new FakeMonitor(Webcam), null);
+
+        Assert.Throws<ArgumentException>(() => backend.OpenVideo(Webcam.Id, new VideoCaptureSettings(width, height, frameRate), new NoFrames()));
+    }
+
+    [Theory]
+    [InlineData(384_001, 2)]
+    [InlineData(48000, 9)]
+    [InlineData(48000, 0)]
+    public void A_microphone_does_not_open_beyond_the_limits(int sampleRate, int channels)
+    {
+        using var backend = new GStreamerCaptureBackend(new FakeMonitor(Microphone), null);
+
+        Assert.Throws<ArgumentException>(() => backend.OpenAudio(Microphone.Id, new AudioCaptureSettings(sampleRate, channels), new NoSamples()));
+    }
+
+    // A webcam's camera and microphone are interfaces of one USB device: one group.
+    [Theory]
+    [InlineData("pci-0000:00:14.0-usb-0:1:1.0", "pci-0000:00:14.0-usb-0:1")]
+    [InlineData("pci-0000:00:14.0-usb-0:1:1.2", "pci-0000:00:14.0-usb-0:1")]
+    [InlineData("pci-0000:00:14.0-usb-0:2.3:1.0", "pci-0000:00:14.0-usb-0:2.3")]
+    [InlineData("platform-sound", "platform-sound")]
+    public void The_group_is_the_bus_path_without_the_usb_interface(string busPath, string group) =>
+        Assert.Equal(group, GstDeviceMonitor.Group(busPath));
+
     [Fact]
     public void A_backend_without_its_elements_lists_nothing_and_says_why()
     {

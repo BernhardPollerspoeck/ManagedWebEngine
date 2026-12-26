@@ -13,9 +13,9 @@ internal sealed class App : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             // ManagedWebEngine.Host.Demo [--out-of-process [--no-sandbox]] [--script-engine il|jint] [--fake-capture-devices] [url-or-file]
-            var (outOfProcess, sandbox, ownScriptEngine, startUrl) = ParseArguments(desktop.Args ?? []);
+            var (outOfProcess, sandbox, ownScriptEngine, fakeCaptureDevices, startUrl) = ParseArguments(desktop.Args ?? []);
             DemoEngine.OwnScriptEngine = ownScriptEngine;
-            DemoEngine.FakeCaptureDevices = desktop.Args?.Contains("--fake-capture-devices") == true;
+            DemoEngine.FakeCaptureDevices = fakeCaptureDevices;
             string? startError = null;
             IEngineConnection connection;
             try
@@ -49,11 +49,13 @@ internal sealed class App : Application
 
     /// <summary>
     /// The demo's arguments: --out-of-process, --no-sandbox, --script-engine il|jint (#1473: il runs the pages on the own
-    /// JavaScript engine; Jint stays the default), --fake-capture-devices (#1505, read by the caller) and the start address, the first other non-empty argument (null: the start page).
+    /// JavaScript engine; Jint stays the default), --fake-capture-devices (#1505: the media process's test camera and
+    /// microphone) and the start address, the first other non-empty argument (null: the start page).
     /// </summary>
-    internal static (bool OutOfProcess, bool Sandbox, bool OwnScriptEngine, string? StartUrl) ParseArguments(IReadOnlyList<string> args)
+    internal static (bool OutOfProcess, bool Sandbox, bool OwnScriptEngine, bool FakeCaptureDevices, string? StartUrl) ParseArguments(
+        IReadOnlyList<string> args)
     {
-        bool outOfProcess = false, sandbox = true, ownScriptEngine = false;
+        bool outOfProcess = false, sandbox = true, ownScriptEngine = false, fakeCaptureDevices = false;
         string? startUrl = null;
         for (var i = 0; i < args.Count; i++)
         {
@@ -66,7 +68,7 @@ internal sealed class App : Application
                     sandbox = false;
                     break;
                 case "--fake-capture-devices":
-                    // The test camera and microphone of the media process (#1505): read by the caller, no start address.
+                    fakeCaptureDevices = true;
                     break;
                 case "--script-engine":
                     // Its value is the next argument; anything but il (jint, an unknown value, none) keeps Jint.
@@ -78,6 +80,6 @@ internal sealed class App : Application
             }
         }
 
-        return (outOfProcess, sandbox, ownScriptEngine, startUrl);
+        return (outOfProcess, sandbox, ownScriptEngine, fakeCaptureDevices, startUrl);
     }
 }

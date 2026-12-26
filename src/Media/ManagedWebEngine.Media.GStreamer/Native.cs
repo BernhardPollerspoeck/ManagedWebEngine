@@ -216,6 +216,15 @@ internal static unsafe partial class Native
     [LibraryImport(Gst)]
     public static partial void gst_structure_free(nint structure);
 
+    [LibraryImport(Gst)]
+    public static partial nint gst_structure_copy(nint structure);
+
+    [LibraryImport(Gst, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial int gst_structure_fixate_field_nearest_int(nint structure, string field, int target);
+
+    [LibraryImport(Gst, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial int gst_structure_fixate_field_nearest_fraction(nint structure, string field, int numerator, int denominator);
+
     [LibraryImport(Gst, StringMarshalling = StringMarshalling.Utf8)]
     public static partial nint gst_pipeline_new(string? name);
 

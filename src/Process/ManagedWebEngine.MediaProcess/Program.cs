@@ -9,7 +9,8 @@ using ManagedWebEngine.Media.MediaFoundation;
 // GStreamer elsewhere (none when it is missing: every type is answered "" then). Prints "listening" once renderers can connect
 // and ends when its standard input closes (the host disposed it or ended). With --allow the renderers' sandbox identity (their
 // AppContainer SID on Windows) may connect to the pipe too. The capture backend (#1505) is GStreamer's on Linux (none on
-// Windows yet); with --fake-capture-devices it lists the test camera and the test microphone instead of the system's devices.
+// Windows yet); the renderers get its test camera and test microphone with --fake-capture-devices, and no device without it
+// (the system's devices need the host's permission, which does not exist yet).
 // ManagedWebEngine.MediaProcess --capture-check [--fake-capture-devices] [seconds] is the manual check of the capture backend
 // (#1505, CLAUDE.md), run by people: it lists the cameras and microphones, opens the first of each and prints what they
 // deliver every second, and the devices plugged in or out, for the given seconds (20 by default).
@@ -54,7 +55,10 @@ if (endpoint is null)
 
 using var stop = new CancellationTokenSource();
 IMediaBackend? backend = OperatingSystem.IsWindows() ? new MediaFoundationBackend() : GStreamerMediaBackend.TryCreate();
-using var capture = OperatingSystem.IsLinux() ? GStreamerCaptureBackend.Create(fakeCaptureDevices) : null;
+// The renderers get only the test devices for now: a real camera or microphone needs the host's permission (getUserMedia and
+// its prompt come later), and a renderer, sandboxed or compromised, must not switch one on unasked. The capture check above
+// opens the real devices in this process, for people.
+using var capture = OperatingSystem.IsLinux() && fakeCaptureDevices ? GStreamerCaptureBackend.Create(testDevice: true) : null;
 var serve = MediaServer.ServeAsync(backend, endpoint, () =>
 {
     Console.Out.WriteLine("listening");

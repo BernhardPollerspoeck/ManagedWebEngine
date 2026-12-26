@@ -1,3 +1,6 @@
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+
 namespace ManagedWebEngine.Media.GStreamer;
 
 /// <summary>
@@ -12,6 +15,15 @@ public sealed class GStreamerCaptureBackend : ICaptureBackend, IDisposable
 {
     /// <summary>The ids of the test device's camera and microphone, and the group of both.</summary>
     public const string TestCameraId = "test-camera", TestMicrophoneId = "test-microphone", TestGroupId = "test-device";
+
+    /// <summary>
+    /// The largest settings a device opens with: the settings come from a renderer, and a huge size or rate would make the
+    /// converters allocate buffers that take down the media process every renderer shares.
+    /// </summary>
+    public const int MaxFrameSize = 4096, MaxSampleRate = 384_000, MaxChannels = 8;
+
+    /// <summary>The highest frame rate a camera opens with.</summary>
+    public const double MaxFrameRate = 240;
 
     private static readonly Lock InitLock = new();
     private static bool? _initialized;
@@ -30,10 +42,11 @@ public sealed class GStreamerCaptureBackend : ICaptureBackend, IDisposable
             return;
         }
 
-        var current = monitor.Start(Added, Removed);
+        // Under the lock: the monitor's thread runs once Start returns, and its additions and removals wait for the devices
+        // of now, so a device removed right after the start does not stay listed.
         lock (_lock)
         {
-            // A device the monitor reported meanwhile (its thread runs already) is listed once.
+            var current = monitor.Start(Added, Removed);
             foreach (var device in current)
             {
                 _devices.RemoveAll(known => known.Info.Id == device.Info.Id);
@@ -96,9 +109,10 @@ public sealed class GStreamerCaptureBackend : ICaptureBackend, IDisposable
     public ICaptureStream OpenVideo(string deviceId, VideoCaptureSettings settings, IVideoFrameSink frames)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        if (settings.Width <= 0 || settings.Height <= 0 || !(settings.FrameRate > 0))
+        if (settings.Width is <= 0 or > MaxFrameSize || settings.Height is <= 0 or > MaxFrameSize || !(settings.FrameRate is > 0 and <= MaxFrameRate))
         {
-            throw new ArgumentException("A camera opens with a positive size and frame rate.", nameof(settings));
+            throw new ArgumentException(
+                $"A camera opens with a size of 1 to {MaxFrameSize} pixels each way and a frame rate above 0 and at most {MaxFrameRate}.", nameof(settings));
         }
 
         var (numerator, denominator) = Fraction(settings.FrameRate);
@@ -110,9 +124,10 @@ public sealed class GStreamerCaptureBackend : ICaptureBackend, IDisposable
     public ICaptureStream OpenAudio(string deviceId, AudioCaptureSettings settings, IAudioSampleSink samples)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        if (settings.SampleRate <= 0 || settings.Channels <= 0)
+        if (settings.SampleRate is <= 0 or > MaxSampleRate || settings.Channels is <= 0 or > MaxChannels)
         {
-            throw new ArgumentException("A microphone opens with a positive sample rate and channel count.", nameof(settings));
+            throw new ArgumentException(
+                $"A microphone opens with a sample rate of 1 to {MaxSampleRate} and 1 to {MaxChannels} channels.", nameof(settings));
         }
 
         var tail = "audioconvert ! audioresample ! audio/x-raw,format=F32LE,layout=interleaved,"
@@ -137,14 +152,6 @@ public sealed class GStreamerCaptureBackend : ICaptureBackend, IDisposable
 
     private GStreamerCaptureStream Open(string deviceId, CaptureDeviceKind kind, string tail, GStreamerCaptureStream.Deliver deliver)
     {
-        MonitoredDevice device;
-        lock (_lock)
-        {
-            device = _devices.FirstOrDefault(candidate => candidate.Info.Id == deviceId && candidate.Info.Kind == kind)
-                ?? throw new ArgumentException($"\"{deviceId}\" is no {(kind == CaptureDeviceKind.VideoInput ? "camera" : "microphone")} of this backend.", nameof(deviceId));
-        }
-
-        var source = device.CreateSource();
         var stream = new GStreamerCaptureStream(deviceId, deliver, closed =>
         {
             lock (_lock)
@@ -152,8 +159,14 @@ public sealed class GStreamerCaptureBackend : ICaptureBackend, IDisposable
                 _streams.Remove(closed);
             }
         });
+        nint source;
+        // Under the lock: the monitor frees a removed device only after Removed, which waits here, so the source is never made
+        // from a freed device; and a stream registered here gets the Fail of a removal that comes after.
         lock (_lock)
         {
+            var device = _devices.FirstOrDefault(candidate => candidate.Info.Id == deviceId && candidate.Info.Kind == kind)
+                ?? throw new ArgumentException($"\"{deviceId}\" is no {(kind == CaptureDeviceKind.VideoInput ? "camera" : "microphone")} of this backend.", nameof(deviceId));
+            source = device.CreateSource();
             _streams.Add(stream);
         }
 
@@ -248,7 +261,6 @@ public sealed class GStreamerCaptureBackend : ICaptureBackend, IDisposable
         Native.gst_object_unref(found);
         return true;
     }
-
 }
 
 /// <summary>
@@ -311,7 +323,7 @@ internal interface ICaptureDeviceMonitor : IDisposable
 internal sealed record MonitoredDevice(CaptureDevice Info, Func<nint> CreateSource);
 
 /// <summary>GStreamer's device monitor on video and audio sources, watched on a thread of its own.</summary>
-internal sealed class GstDeviceMonitor : ICaptureDeviceMonitor
+internal sealed partial class GstDeviceMonitor : ICaptureDeviceMonitor
 {
     private const ulong PollNanoseconds = 100_000_000;
 
@@ -348,9 +360,9 @@ internal sealed class GstDeviceMonitor : ICaptureDeviceMonitor
     {
         List<MonitoredDevice> current = [];
         var list = Native.gst_device_monitor_get_devices(_monitor);
-        for (var node = list; node != 0; node = System.Runtime.InteropServices.Marshal.ReadIntPtr(node, nint.Size))
+        for (var node = list; node != 0; node = Marshal.ReadIntPtr(node, nint.Size))
         {
-            var device = System.Runtime.InteropServices.Marshal.ReadIntPtr(node, 0);
+            var device = Marshal.ReadIntPtr(node, 0);
             if (Describe(device) is { } described)
             {
                 current.Add(described);
@@ -401,7 +413,7 @@ internal sealed class GstDeviceMonitor : ICaptureDeviceMonitor
                 continue;
             }
 
-            var type = System.Runtime.InteropServices.Marshal.ReadInt32(message, Native.MessageTypeOffset);
+            var type = Marshal.ReadInt32(message, Native.MessageTypeOffset);
             if (type == Native.MessageDeviceAdded)
             {
                 Native.gst_message_parse_device_added(message, out var device);
@@ -423,13 +435,15 @@ internal sealed class GstDeviceMonitor : ICaptureDeviceMonitor
                     _ids.Remove(device, out id);
                 }
 
-                // The removal's ref, and the one kept since the addition.
-                Native.gst_object_unref(device);
+                // The backend forgets the device first (it makes sources only under its lock), then the removal's ref and the
+                // one kept since the addition go.
                 if (id is not null)
                 {
-                    Native.gst_object_unref(device);
                     removed(id);
+                    Native.gst_object_unref(device);
                 }
+
+                Native.gst_object_unref(device);
             }
 
             Native.gst_mini_object_unref(message);
@@ -439,6 +453,15 @@ internal sealed class GstDeviceMonitor : ICaptureDeviceMonitor
     // A camera or microphone (not an audio monitor of an output), keeping the ref of the device; null for others.
     private MonitoredDevice? Describe(nint device)
     {
+        lock (_lock)
+        {
+            // Listed already (a provider reports a device of the start in get_devices and as DEVICE_ADDED): one ref is kept.
+            if (_ids.ContainsKey(device))
+            {
+                return null;
+            }
+        }
+
         var deviceClass = Native.TakeString(Native.gst_device_get_device_class(device)) ?? "";
         CaptureDeviceKind? kind = deviceClass.Contains("Video/Source", StringComparison.Ordinal) ? CaptureDeviceKind.VideoInput
             : deviceClass.Contains("Audio/Source", StringComparison.Ordinal) ? CaptureDeviceKind.AudioInput : null;
@@ -455,7 +478,7 @@ internal sealed class GstDeviceMonitor : ICaptureDeviceMonitor
             {
                 if (properties != 0 && Native.gst_structure_get_string(properties, property) is var value and not 0)
                 {
-                    return System.Runtime.InteropServices.Marshal.PtrToStringUTF8(value);
+                    return Marshal.PtrToStringUTF8(value);
                 }
             }
 
@@ -464,7 +487,7 @@ internal sealed class GstDeviceMonitor : ICaptureDeviceMonitor
 
         var monitorOfOutput = Property("device.class") == "monitor" || Property("media.class") == "Audio/Sink";
         var key = Property("object.serial", "node.name", "api.v4l2.path", "device.path", "device.name") ?? name;
-        var group = Property("device.bus-path", "device.bus_path", "api.v4l2.cap.bus_info", "device.serial", "device.id");
+        var group = Group(Property("device.bus-path", "device.bus_path")) ?? Property("device.serial", "device.id");
         if (properties != 0)
         {
             Native.gst_structure_free(properties);
@@ -486,7 +509,17 @@ internal sealed class GstDeviceMonitor : ICaptureDeviceMonitor
             ? element : throw new IOException($"GStreamer could not make the source of \"{name}\"."));
     }
 
-    // The fixed formats of the device's caps; ranges and lists are left out.
+    /// <summary>
+    /// The group of a device by its bus path: the path of the physical device, without the USB interface (a webcam's camera
+    /// and microphone are interfaces 1.0 and 1.2 of one USB device, <c>pci-0000:00:14.0-usb-0:1:1.0</c>).
+    /// </summary>
+    internal static string? Group(string? busPath) => busPath is null ? null : UsbInterface().Replace(busPath, "");
+
+    [GeneratedRegex(@"(?<=-usb-[0-9]+:[0-9.]+):[0-9]+\.[0-9]+$")]
+    private static partial Regex UsbInterface();
+
+    // A format per structure of the device's caps; a field that is a range or a list is fixated to its largest value (the
+    // largest size and the highest frame rate) or, for audio, to the value nearest to 48 kHz and stereo.
     private static IReadOnlyList<CaptureFormat> Formats(nint device, CaptureDeviceKind kind)
     {
         var caps = Native.gst_device_get_caps(device);
@@ -498,9 +531,12 @@ internal sealed class GstDeviceMonitor : ICaptureDeviceMonitor
         HashSet<CaptureFormat> formats = [];
         for (var i = 0u; i < Native.gst_caps_get_size(caps); i++)
         {
-            var structure = Native.gst_caps_get_structure(caps, i);
+            var structure = Native.gst_structure_copy(Native.gst_caps_get_structure(caps, i));
             if (kind == CaptureDeviceKind.VideoInput)
             {
+                Native.gst_structure_fixate_field_nearest_int(structure, "width", int.MaxValue);
+                Native.gst_structure_fixate_field_nearest_int(structure, "height", int.MaxValue);
+                Native.gst_structure_fixate_field_nearest_fraction(structure, "framerate", 1000, 1);
                 if (Native.gst_structure_get_int(structure, "width", out var width) != 0 && Native.gst_structure_get_int(structure, "height", out var height) != 0)
                 {
                     var rate = Native.gst_structure_get_fraction(structure, "framerate", out var numerator, out var denominator) != 0 && denominator != 0
@@ -508,11 +544,18 @@ internal sealed class GstDeviceMonitor : ICaptureDeviceMonitor
                     formats.Add(new CaptureFormat(width, height, rate, 0, 0));
                 }
             }
-            else if (Native.gst_structure_get_int(structure, "rate", out var sampleRate) != 0)
+            else
             {
-                var channels = Native.gst_structure_get_int(structure, "channels", out var count) != 0 ? count : 0;
-                formats.Add(new CaptureFormat(0, 0, 0, sampleRate, channels));
+                Native.gst_structure_fixate_field_nearest_int(structure, "rate", 48000);
+                Native.gst_structure_fixate_field_nearest_int(structure, "channels", 2);
+                if (Native.gst_structure_get_int(structure, "rate", out var sampleRate) != 0)
+                {
+                    var channels = Native.gst_structure_get_int(structure, "channels", out var count) != 0 ? count : 0;
+                    formats.Add(new CaptureFormat(0, 0, 0, sampleRate, channels));
+                }
             }
+
+            Native.gst_structure_free(structure);
         }
 
         Native.gst_mini_object_unref(caps);

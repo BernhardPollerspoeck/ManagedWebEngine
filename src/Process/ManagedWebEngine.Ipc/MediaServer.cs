@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using ManagedWebEngine.Media;
 using ManagedWebEngine.Sandbox.Linux;
@@ -16,6 +17,10 @@ namespace ManagedWebEngine.Ipc;
 /// </summary>
 public static class MediaServer
 {
+    /// <summary>Why a connection gets no devices when the media process serves none to the renderers.</summary>
+    public const string NoCapture = "The media process serves no cameras or microphones to renderers: a real device needs the host's permission "
+        + "(not there yet), the test devices need the fake capture devices option (Linux).";
+
     /// <summary>Listens on <paramref name="endpoint"/> and serves every connection until <paramref name="cancellationToken"/> is cancelled.</summary>
     public static Task ServeAsync(IMediaBackend? backend, string endpoint, Action listening, CancellationToken cancellationToken,
         string? allowedIdentity = null, ICaptureBackend? capture = null)
@@ -144,8 +149,8 @@ public static class MediaServer
 
     private sealed class Connection : IDisposable
     {
-        private readonly IMediaBackend? backend;
-        private readonly Stream stream;
+        private readonly IMediaBackend? _backend;
+        private readonly Stream _stream;
         private readonly ICaptureBackend? _capture;
         private readonly ConcurrentDictionary<int, ICaptureStream> _captures = new();
         private readonly Lock _write = new();
@@ -158,8 +163,8 @@ public static class MediaServer
 
         public Connection(IMediaBackend? backend, Stream stream, ICaptureBackend? capture)
         {
-            this.backend = backend;
-            this.stream = stream;
+            _backend = backend;
+            _stream = stream;
             _capture = capture;
             if (capture is not null)
             {
@@ -188,7 +193,7 @@ public static class MediaServer
 
                     return true;
                 case MediaMessageKind.Segment:
-                    var segment = OpenSegment(stream, reader.ReadString());
+                    var segment = OpenSegment(_stream, reader.ReadString());
                     if (_players.TryGetValue(id, out var framed))
                     {
                         framed.NewSegment(segment);
@@ -243,12 +248,12 @@ public static class MediaServer
             {
                 case MediaMessageKind.CanPlayType:
                     var type = reader.ReadString();
-                    var support = backend?.CanPlayType(type) ?? MediaSupport.No;
+                    var support = _backend?.CanPlayType(type) ?? MediaSupport.No;
                     Send(MediaMessageKind.Reply, id, w => w.Write((byte)support));
                     break;
                 case MediaMessageKind.CanPlaySegments:
                     var segmentType = reader.ReadString();
-                    var segmentSupport = backend?.CanPlaySegments(segmentType) ?? MediaSupport.No;
+                    var segmentSupport = _backend?.CanPlaySegments(segmentType) ?? MediaSupport.No;
                     Send(MediaMessageKind.Reply, id, w => w.Write((byte)segmentSupport));
                     break;
                 case MediaMessageKind.CreatePlayer:
@@ -256,12 +261,12 @@ public static class MediaServer
                     var length = reader.ReadInt64();
                     var served = new ServedPlayer(this, id);
                     var source = new RemoteByteSource(this, id, mimeType, length);
-                    served.Attach(backend?.CreatePlayer(source, served));
+                    served.Attach(_backend?.CreatePlayer(source, served));
                     _players[id] = served;
                     break;
                 case MediaMessageKind.CreateSegmentPlayer:
                     var segments = new ServedPlayer(this, id);
-                    segments.Attach(backend?.CreateSegmentPlayer(segments));
+                    segments.Attach(_backend?.CreateSegmentPlayer(segments));
                     _players[id] = segments;
                     break;
                 case MediaMessageKind.Load:
@@ -346,7 +351,7 @@ public static class MediaServer
                     break;
                 case MediaMessageKind.ListDevices:
                     Send(MediaMessageKind.Reply, id, w => w.WriteDevices(
-                        _capture is null ? "The media process has no capture backend on this system." : _capture.UnavailableReason,
+                        _capture is null ? NoCapture : _capture.UnavailableReason,
                         _capture?.Devices ?? []));
                     break;
                 case MediaMessageKind.OpenVideo:
@@ -373,7 +378,7 @@ public static class MediaServer
             var unknownDevice = false;
             try
             {
-                var opened = open(_capture ?? throw new IOException("The media process has no capture backend on this system."));
+                var opened = open(_capture ?? throw new IOException(NoCapture));
                 _captures[streamId] = opened;
                 opened.Ended += (sender, e) =>
                 {
@@ -519,8 +524,8 @@ public static class MediaServer
             {
                 lock (_write)
                 {
-                    stream.Write(message);
-                    stream.Flush();
+                    _stream.Write(message);
+                    _stream.Flush();
                 }
             }
             catch (Exception exception) when (exception is IOException or SocketException or ObjectDisposedException)
@@ -584,7 +589,7 @@ public static class MediaServer
                 w.Write(samples.Channels);
                 w.Write(samples.Time);
                 w.Write(samples.Samples.Length);
-                w.Write(System.Runtime.InteropServices.MemoryMarshal.AsBytes(samples.Samples.Span));
+                w.Write(MemoryMarshal.AsBytes(samples.Samples.Span));
             });
     }
 

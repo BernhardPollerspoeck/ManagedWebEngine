@@ -31,8 +31,28 @@ public sealed class FakeCaptureBackendThroughProcessContractTests : CaptureBacke
         var client = Serve(null);
 
         Assert.Empty(client.Devices);
-        Assert.Contains("no capture backend", client.UnavailableReason);
+        Assert.Equal(MediaServer.NoCapture, client.UnavailableReason);
         Assert.Throws<IOException>(() => client.OpenVideo(CameraId, new VideoCaptureSettings(320, 240, 30), new Frames()));
+    }
+
+    // The proxy raises its events off its read loop: a handler that asks the media process again gets its answer.
+    [Fact]
+    public async Task A_handler_may_read_the_devices_on_a_change_and_open_another_device_on_an_end()
+    {
+        var fake = new FakeCaptureBackend();
+        var client = Serve(fake);
+        var listed = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.DevicesChanged += (_, _) => listed.TrySetResult(client.Devices.Count);
+        var reopened = new TaskCompletionSource<ICaptureStream>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var camera = client.OpenVideo(CameraId, new VideoCaptureSettings(320, 240, 30), new Frames());
+        camera.Ended += (_, _) => reopened.TrySetResult(client.OpenAudio(MicrophoneId, new AudioCaptureSettings(48000, 2), new Samples()));
+
+        fake.Unplug(CameraId);
+
+        // Generous limits: they only matter when the proxy hangs.
+        Assert.Equal(1, await listed.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+        using var microphone = await reopened.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        Assert.Equal(MicrophoneId, microphone.DeviceId);
     }
 
     // A media server with only a capture backend, and the renderer's proxy connected to it.
