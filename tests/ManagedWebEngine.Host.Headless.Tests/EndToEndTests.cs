@@ -326,8 +326,8 @@ public class EndToEndTests : IDisposable
     }
 
     // #1473: the script engine option runs the page on the own engine (Script.IL), in process and in the renderer process
-    // (RendererProcessOptions.OwnScriptEngine, the renderer's --script-engine il): it has DOMException and EventTarget but no
-    // document yet, where Jint, the default, has one.
+    // (RendererProcessOptions.OwnScriptEngine, the renderer's --script-engine il): it has DOMException, EventTarget and, since
+    // #1475, the window with its location, but no document yet, where Jint, the default, has one.
     [Fact]
     public async Task The_script_engine_option_runs_the_page_on_the_own_engine()
     {
@@ -335,7 +335,8 @@ public class EndToEndTests : IDisposable
         await File.WriteAllTextAsync(page, """
             <p>text</p><script>
             const target = new EventTarget();
-            target.addEventListener('ping', e => console.log(typeof document, e.type, new DOMException('', 'NotFoundError').code));
+            target.addEventListener('ping', e => console.log(typeof document, e.type, new DOMException('', 'NotFoundError').code,
+              window === self && window instanceof EventTarget, location.protocol));
             target.dispatchEvent(new Event('ping'));
             </script>
             """, TestContext.Current.CancellationToken);
@@ -346,7 +347,7 @@ public class EndToEndTests : IDisposable
             ownScriptEngine: true);
 
         Assert.True(result.Succeeded, result.Error);
-        Assert.StartsWith("[console.log] undefined ping 8 ", Assert.Single(lines), StringComparison.Ordinal);
+        Assert.StartsWith("[console.log] undefined ping 8 true file: ", Assert.Single(lines), StringComparison.Ordinal);
     }
 
     [Fact]
