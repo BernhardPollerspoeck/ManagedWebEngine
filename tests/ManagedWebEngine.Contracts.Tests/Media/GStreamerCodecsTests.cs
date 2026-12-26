@@ -86,11 +86,20 @@ public sealed class GStreamerCodecsTests
         decoder.Decode(key);
         var pending = decoder.FlushAsync(TestContext.Current.CancellationToken);
         decoder.Reset();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+        // GStreamer may have drained before the reset (the flush completed) or not (the reset cancelled it): both are right;
+        // what counts is that no output of before comes once Reset returned.
+        var beforeReset = decoded.Frames.Count;
+        try
+        {
+            await pending;
+        }
+        catch (OperationCanceledException)
+        {
+        }
 
         decoder.Decode(key with { Timestamp = 5_000 });
         await decoder.FlushAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(5_000, decoded.Frames.Last().Timestamp);
+        Assert.Equal([5_000L], decoded.Frames.Skip(beforeReset).Select(f => f.Timestamp));
     }
 
     [Fact]

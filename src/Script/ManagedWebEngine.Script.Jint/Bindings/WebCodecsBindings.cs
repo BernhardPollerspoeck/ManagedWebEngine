@@ -295,7 +295,7 @@ internal sealed class WebCodecsBindings
                 if (typeof init.output !== 'function') throw new TypeError(fail(iface, 'constructor', "required member output is undefined or not a function."));
                 if (typeof init.error !== 'function') throw new TypeError(fail(iface, 'constructor', "required member error is undefined or not a function."));
                 priv.set(this, { output: init.output, error: init.error, state: 'unconfigured', queue: 0, handle: null, keyRequired: true,
-                  flushes: new Map(), nextFlush: 1, config: null, sentConfig: false, sentDescription: '', ondequeue: null, dequeueScheduled: false });
+                  flushes: new Map(), nextFlush: 1, config: null, sentConfig: false, sentDescription: '', retiring: [], ondequeue: null, dequeueScheduled: false });
               }
               get state() { return P(this).state; }
               get [k.queue]() { return P(this).queue; }
@@ -306,8 +306,16 @@ internal sealed class WebCodecsBindings
                 const checked = checkConfig(iface, config);
                 if (typeof checked === 'string') throw new TypeError(fail(iface, 'configure', checked));
                 if (s.state === 'closed') throw domError('InvalidStateError', fail(iface, 'configure', 'Cannot call \'configure\' on a closed codec.'));
-                if (s.handle !== null) { native.close(s.handle); s.handle = null; }
-                s.state = 'configured'; s.keyRequired = true; s.config = checked; s.sentConfig = false;
+                if (s.handle !== null && s.state === 'configured') {
+                  // configure() queues behind the inputs and flushes before it (WebCodecs' control message queue): the old
+                  // backend codec is flushed (id 0) and keeps delivering until then, before any output of the new one.
+                  native.flush(s.handle, 0);
+                  s.retiring.push({ handle: s.handle, config: s.config, sentConfig: s.sentConfig, sentDescription: s.sentDescription });
+                } else if (s.handle !== null) {
+                  native.close(s.handle);
+                }
+                s.handle = null;
+                s.state = 'configured'; s.keyRequired = true; s.config = checked; s.sentConfig = false; s.sentDescription = '';
                 const handle = native.create(iface, checked, () => drain(this));
                 if (handle === null) {
                   // Unsupported: the codec closes with a NotSupportedError, from a task as the specification's control message.
@@ -398,6 +406,7 @@ internal sealed class WebCodecsBindings
             const s = P(codec);
             s.state = 'unconfigured'; s.queue = 0; s.keyRequired = true; s.config = null;
             if (s.handle !== null) native.reset(s.handle);
+            for (const old of s.retiring.splice(0)) native.close(old.handle);
             const pending = [...s.flushes.values()];
             s.flushes.clear();
             for (const { reject } of pending) reject(exception);
@@ -409,12 +418,18 @@ internal sealed class WebCodecsBindings
             s.state = 'closed';
             if (exception.name !== 'AbortError') s.error.call(undefined, exception);
           }
-          // The host's outputs of one codec, in order.
+          // The host's outputs of one codec, in order: those of a codec replaced by configure() first, until its flush (id 0)
+          // came; meanwhile the new codec's outputs wait in the host.
           function drain(codec) {
             const s = P(codec);
-            for (let out = s.handle === null ? null : native.take(s.handle); out !== null; out = s.handle === null ? null : native.take(s.handle)) {
+            for (;;) {
+              // The source of the next output: the oldest replaced codec, else the current one (its config and sent state).
+              const from = s.retiring.length > 0 ? s.retiring[0] : s;
+              const out = from.handle === null ? null : native.take(from.handle);
+              if (out === null) return;
               if (out.error !== undefined) { closeWith(codec, domError('EncodingError', out.error)); return; }
               if (out.flushed !== undefined) {
+                if (out.flushed === 0 && from !== s) { native.close(from.handle); s.retiring.shift(); continue; }
                 const pending = s.flushes.get(out.flushed);
                 if (pending !== undefined) { s.flushes.delete(out.flushed); pending.resolve(); }
                 continue;
@@ -427,14 +442,14 @@ internal sealed class WebCodecsBindings
                 // The decoder configuration with the first chunk and when the description changed (an H.264 encoder in avc
                 // format hands its avcC with every chunk).
                 const description = out.description === undefined ? '' : Array.prototype.join.call(out.description, ',');
-                if (!s.sentConfig || description !== s.sentDescription) {
-                  const decoderConfig = { codec: s.config.codec };
-                  if (s.config.width !== undefined) { decoderConfig.codedWidth = s.config.width; decoderConfig.codedHeight = s.config.height; }
-                  if (s.config.sampleRate !== undefined) { decoderConfig.sampleRate = s.config.sampleRate; decoderConfig.numberOfChannels = s.config.numberOfChannels; }
+                if (!from.sentConfig || description !== from.sentDescription) {
+                  const decoderConfig = { codec: from.config.codec };
+                  if (from.config.width !== undefined) { decoderConfig.codedWidth = from.config.width; decoderConfig.codedHeight = from.config.height; }
+                  if (from.config.sampleRate !== undefined) { decoderConfig.sampleRate = from.config.sampleRate; decoderConfig.numberOfChannels = from.config.numberOfChannels; }
                   if (out.description !== undefined) decoderConfig.description = out.description;
                   metadata.decoderConfig = decoderConfig;
-                  s.sentConfig = true;
-                  s.sentDescription = description;
+                  from.sentConfig = true;
+                  from.sentDescription = description;
                 }
                 s.output.call(undefined, chunk, metadata);
               }

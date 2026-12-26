@@ -105,6 +105,18 @@ public sealed partial class MediaTests
             const videoCopy = new Uint8Array(fromVideo.allocationSize());
             await fromVideo.copyTo(videoCopy);
             r.fromVideo = [fromVideo.format, fromVideo.codedWidth, fromVideo.codedHeight, fromVideo.timestamp, Array.from(videoCopy.slice(0, 4))];
+
+            // configure() again queues behind the inputs before it: their chunks still come, and a flush before it resolves.
+            const again = [];
+            const reencoder = new VideoEncoder({ output: c => again.push(c.timestamp), error: e => r.reconfigureError = e.name });
+            reencoder.configure({ codec: 'vp8', width: 2, height: 2 });
+            reencoder.encode(new VideoFrame(new Uint8Array(pixel(1, 2, 3)), { format: 'RGBA', codedWidth: 2, codedHeight: 2, timestamp: 1 }));
+            const before = reencoder.flush();
+            reencoder.configure({ codec: 'vp8', width: 2, height: 2 });
+            reencoder.encode(new VideoFrame(new Uint8Array(pixel(4, 5, 6)), { format: 'RGBA', codedWidth: 2, codedHeight: 2, timestamp: 2 }));
+            await before;
+            await reencoder.flush();
+            r.reconfigured = again;
             return JSON.stringify(r);
           })().then(v => window.result = v, e => window.result = 'failed: ' + e);
         </script>
@@ -123,7 +135,7 @@ public sealed partial class MediaTests
             "frames":[["BGRX",2,2,-1000,33333],["BGRX",2,2,32333,null]],"keyAfterFlush":"DataError","dequeued":true,
             "resetFlush":"AbortError","closedConfigure":"InvalidStateError","unsupported":["NotSupportedError","closed"],
             "audio":[20000,3,48000,[1,0,0.2]],"drawn":[[200,30,40,255],[20,180,60,255]],
-            "fromCanvas":["BGRA",80,60,7,[40,30,200,255]],"closedDraw":"InvalidStateError","fromVideo":["BGRX",64,36,0,[0,128,200,255]]}
+            "fromCanvas":["BGRA",80,60,7,[40,30,200,255]],"closedDraw":"InvalidStateError","fromVideo":["BGRX",64,36,0,[0,128,200,255]],"reconfigured":[1,2]}
             """;
         Assert.Equal(Expected.Replace("\n", "", StringComparison.Ordinal),
             JsonSerializer.Deserialize<string>(result));

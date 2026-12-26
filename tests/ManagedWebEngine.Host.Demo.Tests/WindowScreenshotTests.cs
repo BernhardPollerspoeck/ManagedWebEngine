@@ -689,6 +689,47 @@ public sealed class WindowScreenshotTests
     }
 
     [Fact]
+    public async Task The_webcodecs_sample_of_the_start_page_lists_the_codecs_and_runs_vp8_both_ways_where_the_system_has_it()
+    {
+        // The start page links the sample (#1512): a table of what isConfigSupported says for this system's codecs, then VP8
+        // both ways between two canvases where GStreamer has it. Without GStreamer every codec says no and the status line
+        // says so; with it, 30 chunks come out and 30 frames come back with their timestamps.
+        Assert.Contains("href=\"WebCodecsSample.html\"", File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "StartPage.html")));
+        var sampleUrl = new Uri(Path.Combine(AppContext.BaseDirectory, "WebCodecsSample.html")).AbsoluteUri;
+
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, sampleUrl) { Width = 1024, Height = 768 };
+            var view = window.WebView;
+            string? status = null;
+            long? doneAfter = null;
+            view.ConsoleMessageReceived += (_, e) =>
+            {
+                if (status is null && e.Text.StartsWith("webcodecs-sample: ", StringComparison.Ordinal))
+                {
+                    status = e.Text["webcodecs-sample: ".Length..];
+                    doneAfter = view.LastFrame?.FrameId ?? 0;
+                }
+            };
+            window.Show();
+            // The status can come before the first frame: then any frame after it shows it.
+            RunUntil(window, () => doneAfter is { } after && view.LastFrame is { } last && last.FrameId > after && IsDone(view, 1));
+            var file = Save(window, "webcodecs-sample.png");
+            window.Close();
+            return (Status: status, File: file, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+        Assert.Contains(result.Status, new[]
+        {
+            "VP8 is not supported on this system: no round trip.",
+            "30 chunks (first key), 30 decoded frames, timestamps kept",
+        });
+        Assert.True(new FileInfo(result.File).Length > 0);
+    }
+
+    [Fact]
     public async Task The_drag_and_drop_sample_of_the_start_page_lists_a_file_dropped_from_the_computer()
     {
         // The start page links the sample, which the demo's build puts next to it (#1424). A file dropped from the computer onto

@@ -453,6 +453,8 @@ public sealed class MediaClient : IMediaBackend, IDisposable
         : IMediaDecoder, IMediaEncoder
     {
         private readonly Lock _lock = new();
+        // Taken by Reset and around every output: once Reset returned, no output of before reaches the codec's output.
+        private readonly Lock _delivering = new();
         private MappedSegment? _segment;
         private int _generation;
         private int _lost;
@@ -493,7 +495,11 @@ public sealed class MediaClient : IMediaBackend, IDisposable
 
         public void Reset()
         {
-            Interlocked.Increment(ref _generation);
+            lock (_delivering)
+            {
+                _generation++;
+            }
+
             Send(MediaMessageKind.ResetCodec);
         }
 
@@ -517,7 +523,8 @@ public sealed class MediaClient : IMediaBackend, IDisposable
 
         private void Send(MediaMessageKind kind, Action<BinaryWriter>? payload = null) => channel.Send(MediaWire.Message(kind, id, payload));
 
-        private bool Current(int generation) => generation == Volatile.Read(ref _generation);
+        // Under _delivering.
+        private bool Current(int generation) => generation == _generation;
 
         // A decoded frame in the codec's segment: copied out, since the segment takes the next frame after FrameDone.
         internal void OnFrame(BinaryReader reader)
@@ -529,7 +536,7 @@ public sealed class MediaClient : IMediaBackend, IDisposable
             byte[] pixels;
             lock (_lock)
             {
-                if (_disposed || _segment is not { } segment || size > segment.Capacity || size < 0 || !Current(generation))
+                if (_disposed || _segment is not { } segment || size > segment.Capacity || size < 0)
                 {
                     return;
                 }
@@ -537,16 +544,28 @@ public sealed class MediaClient : IMediaBackend, IDisposable
                 pixels = segment.Bytes(size).ToArray();
             }
 
-            decoded?.Frame(new CodecVideoFrame(width, height, stride, pixels, timestamp, duration));
+            lock (_delivering)
+            {
+                if (Current(generation))
+                {
+                    decoded?.Frame(new CodecVideoFrame(width, height, stride, pixels, timestamp, duration));
+                }
+            }
         }
 
         internal void OnOutput(MediaMessageKind kind, BinaryReader reader)
         {
-            if (!Current(reader.ReadInt32()))
+            lock (_delivering)
             {
-                return;
+                if (Current(reader.ReadInt32()))
+                {
+                    Deliver(kind, reader);
+                }
             }
+        }
 
+        private void Deliver(MediaMessageKind kind, BinaryReader reader)
+        {
             switch (kind)
             {
                 case MediaMessageKind.CodecAudio:

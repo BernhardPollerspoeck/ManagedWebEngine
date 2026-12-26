@@ -37,9 +37,9 @@ loss). Without GStreamer every codec says no and the round trip is skipped.</p>
   ];
   for (const [iface, name, config] of configs) {
     const { supported } = await globalThis[iface].isConfigSupported(config);
-    const row = support.insertRow();
-    row.insertCell().textContent = iface + ' ' + name;
-    const cell = row.insertCell();
+    const row = support.appendChild(document.createElement('tr'));
+    row.appendChild(document.createElement('td')).textContent = iface + ' ' + name;
+    const cell = row.appendChild(document.createElement('td'));
     cell.textContent = supported ? 'supported' : 'not supported';
     cell.className = supported ? 'yes' : 'no';
   }
@@ -72,7 +72,10 @@ loss). Without GStreamer every codec says no and the round trip is skipped.</p>
   say(chunks.length + ' chunks (first ' + (chunks[0] && chunks[0].type) + '), ' + decoded.length + ' decoded frames, timestamps '
     + (same ? 'kept' : 'differ'));
   decoded.forEach(f => f.close());
-})().catch(e => document.getElementById('status').textContent = 'Failed: ' + e);
+})().catch(e => {
+  document.getElementById('status').textContent = 'Failed: ' + e;
+  console.log('webcodecs-sample: Failed: ' + e);
+});
 </script>
 </body>
 </html>

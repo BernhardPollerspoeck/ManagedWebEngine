@@ -208,7 +208,6 @@ internal sealed class GStreamerCodecs : IMediaCodecs
               + $"audioconvert ! audioresample ! {encoder} ! appsink name=sink sync=false";
     }
 
-
     /// <summary>The first of <paramref name="factories"/> that GStreamer's registry has, or null.</summary>
     private static string? First(params string[] factories)
     {
