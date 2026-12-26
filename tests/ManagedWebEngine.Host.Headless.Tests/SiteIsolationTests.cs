@@ -13,7 +13,7 @@ namespace ManagedWebEngine.Host.Headless.Tests;
 /// (different hosts without a registrable domain, so different sites). A cross-site iframe runs in its own renderer
 /// process and looks the same as a same-site iframe, which stays in the page's process (also at device scale 2); clicks
 /// reach it; killing its process shows a crashed frame inside the page, which keeps running
-/// (<c>screenshots/site-isolation/crashed-frame.png</c>).
+/// (<c>screenshots/site-isolation/crashed-frame.png</c>); a frame in its own process asks for fullscreen as the top-level page (#1507).
 /// </summary>
 public sealed class SiteIsolationTests
 {
@@ -296,6 +296,45 @@ public sealed class SiteIsolationTests
         Assert.Equal(1u, authenticator.Credentials[0].SignCount);
 
         Assert.Equal("webauthn failed NotAllowedError", results[SameSite]);
+    }
+
+    [Fact]
+    public async Task A_cross_site_frame_in_fullscreen_asks_as_the_top_level_page_and_leaves_it_when_its_iframe_is_removed()
+    {
+        // #1507: the localhost frame of a 127.0.0.1 page (allow="fullscreen"), in its own process, asks for fullscreen after a
+        // click; the host hears it as the top-level page's and its answer reaches the frame. Removing the iframe ends the frame
+        // page: the host hears that the page left fullscreen, and the top-level page's own request afterwards gets the answer.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(90));
+        await using var server = new TwoSiteServer();
+        await using var manager = new RendererProcessManager(HeadlessEngine.RendererPath, ["--no-caret-blink"]);
+        await using var reader = new Reader(manager, timeout.Token);
+        await manager.SendAsync(new CreatePage(CrossSite, 400, 340, 1), timeout.Token);
+        await manager.SendAsync(new Navigate(CrossSite, new NavigationId(1), server.Url("127.0.0.1", "/fullscreen.html")), timeout.Token);
+        await reader.UntilAsync(_ => reader.Completed.Contains(CrossSite) && reader.Seen.Any(m => m is ConsoleMessage { Text: "fullscreen frame ready" }));
+        Assert.Single(manager.GetFrameProcessIds(CrossSite));
+
+        await Click(5, 5);
+        Assert.Equal(new FullscreenRequested(CrossSite, true), await reader.UntilAsync(m => m is FullscreenRequested));
+        await manager.SendAsync(new FullscreenAnswered(CrossSite, true), timeout.Token);
+        await reader.UntilAsync(m => m is ConsoleMessage { Text: "frame fullscreen entered" });
+
+        await Click(100, 300);
+        Assert.Equal(new FullscreenRequested(CrossSite, false), await reader.UntilAsync(m => m is FullscreenRequested));
+        await reader.UntilAsync(_ => manager.GetFrameProcessIds(CrossSite).Length == 0);
+
+        await Click(100, 300);
+        Assert.Equal(new FullscreenRequested(CrossSite, true), await reader.UntilAsync(m => m is FullscreenRequested));
+        await manager.SendAsync(new FullscreenAnswered(CrossSite, true), timeout.Token);
+        await reader.UntilAsync(m => m is ConsoleMessage { Text: "top fullscreen entered" or "top fullscreen failed" });
+        Assert.Contains(reader.Seen, m => m is ConsoleMessage { Text: "top fullscreen entered" });
+        Assert.DoesNotContain(reader.Seen, m => m is PageCrashed);
+
+        async Task Click(float x, float y)
+        {
+            await manager.SendAsync(new PointerInput(CrossSite, PointerAction.Down, x, y, MouseButton.Left, MouseButtons.Left, Modifiers.None, 1), timeout.Token);
+            await manager.SendAsync(new PointerInput(CrossSite, PointerAction.Up, x, y, MouseButton.Left, MouseButtons.None, Modifiers.None, 2), timeout.Token);
+        }
     }
 
     [Fact]
@@ -620,6 +659,26 @@ public sealed class SiteIsolationTests
                       """
                     : context.Request.Url.AbsolutePath == "/webauthn-frame.html"
                     ? "<!DOCTYPE html><html><body style=\"margin:0;height:200px\">" + WebAuthnFrame + "</body></html>"
+                    : context.Request.Url.AbsolutePath == "/fullscreen.html"
+                    ? $$"""
+                      <!DOCTYPE html><html><body style="margin:0;height:340px;background:#0000ff">
+                      <iframe id="f" src="{{Url("localhost", "/fullscreen-frame.html")}}" allow="fullscreen" style="display:block;border:0;width:360px;height:200px"></iframe>
+                      <script>
+                        document.body.addEventListener('click', () => {
+                          const frame = document.getElementById('f');
+                          if (frame) frame.remove();
+                          else document.body.requestFullscreen().then(() => console.log('top fullscreen entered'), () => console.log('top fullscreen failed'));
+                        });
+                      </script>
+                      </body></html>
+                      """
+                    : context.Request.Url.AbsolutePath == "/fullscreen-frame.html"
+                    ? """
+                      <!DOCTYPE html><html><body style="margin:0;height:200px;background:#00ff00"><script>
+                        document.body.onclick = () => document.body.requestFullscreen().then(() => console.log('frame fullscreen entered'), (e) => console.log('frame fullscreen failed ' + e.message));
+                        console.log('fullscreen frame ready');
+                      </script></body></html>
+                      """
                     : context.Request.Url.AbsolutePath == "/broadcast.html"
                     ? """
                       <!DOCTYPE html><html><body><script>
