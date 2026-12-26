@@ -2,6 +2,7 @@ dom/events/AddEventListenerOptions-once.any.html	Once listener should be invoked
 dom/events/AddEventListenerOptions-passive.any.html	Supports passive option on addEventListener only
 dom/events/Event-constructors.any.html	Event-constructors
 dom/events/Event-returnValue.html	When an event is created, returnValue should be initialized to true.
+dom/events/EventListener-handleEvent-not-callable-after-caught-exception.html	reports a TypeError when the handleEvent getter caught an exception before returning a non-callable value
 dom/events/EventTarget-add-remove-listener.any.html	Removing an event listener without explicit capture arg should succeed
 dom/events/EventTarget-addEventListener.any.html	Adding a null event listener should succeed
 dom/events/EventTarget-constructible.any.html	A constructed EventTarget can be used as expected
