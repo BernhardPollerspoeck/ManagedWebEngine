@@ -69,7 +69,8 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         _options = options ?? new RendererProcessOptions { HeartbeatInterval = TimeSpan.FromSeconds(1) };
         _network = NetworkProcess.Start(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.Network.dll"),
             allowedIdentity: _options.Sandbox?.ChannelIdentity, cookieFolder: _options.CookieFolder, userAgent: _options.UserAgent,
-            cacheFolder: _options.CacheFolder, cacheMaxBytes: _options.CacheMaxBytes, linuxSandbox: _options.LinuxSandbox);
+            cacheFolder: _options.CacheFolder, cacheMaxBytes: _options.CacheMaxBytes, linuxSandbox: _options.LinuxSandbox,
+            storageFolder: _options.StorageFolder, indexedDbFolder: _options.IndexedDbFolder);
         _gpu = _options.GpuInProcess
             ? null
             : new GpuProcess(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.GpuProcess.dll"),

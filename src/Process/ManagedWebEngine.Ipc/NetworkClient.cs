@@ -13,7 +13,7 @@ namespace ManagedWebEngine.Ipc;
 /// <see cref="NetErrorKind.ConnectionReset"/> (a failed connection to the page), and the next call connects again, to the
 /// network process the host started anew.
 /// </summary>
-public sealed class NetworkClient : IAsyncDisposable
+public sealed partial class NetworkClient : IAsyncDisposable
 {
     private readonly Func<CancellationToken, Task<Stream>> _connect;
     private readonly TimeSpan _connectTimeout;
@@ -119,7 +119,7 @@ public sealed class NetworkClient : IAsyncDisposable
                 try
                 {
                     var stream = await _connect(timeout.Token).ConfigureAwait(false);
-                    _connection = new Connection(stream);
+                    _connection = new Connection(stream, ReceiveStorageChange);
                     return _connection;
                 }
                 catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -212,9 +212,12 @@ public sealed class NetworkClient : IAsyncDisposable
         private readonly Task _reader;
         private volatile bool _lost;
 
-        public Connection(Stream stream)
+        private readonly Action<ArraySegment<byte>> _storageChanged;
+
+        public Connection(Stream stream, Action<ArraySegment<byte>> storageChanged)
         {
             _stream = stream;
+            _storageChanged = storageChanged;
             _reader = Task.Run(ReadLoopAsync);
         }
 
@@ -285,6 +288,13 @@ public sealed class NetworkClient : IAsyncDisposable
             {
                 while (await NetworkWire.ReadAsync(_stream, _stop.Token).ConfigureAwait(false) is var (kind, id, payload))
                 {
+                    // Another renderer's change of localStorage (#1565), for this renderer's storage events.
+                    if (kind == NetworkMessageKind.StorageChanged)
+                    {
+                        _storageChanged(payload);
+                        continue;
+                    }
+
                     if (!_pending.TryGetValue(id, out var pending))
                     {
                         continue;

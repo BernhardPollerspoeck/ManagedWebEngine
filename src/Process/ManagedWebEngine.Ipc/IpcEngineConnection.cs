@@ -150,7 +150,7 @@ public sealed class IpcEngineConnection : IEngineConnection
         var ownedNetwork = network is null
             ? NetworkProcess.Start(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.Network.dll"), connectTimeout,
                 processSandbox?.ChannelIdentity, options?.CookieFolder, options?.UserAgent, options?.CacheFolder, options?.CacheMaxBytes,
-                options?.LinuxSandbox)
+                options?.LinuxSandbox, options?.StorageFolder, options?.IndexedDbFolder)
             : null;
         var sessionDirectory = CreateSessionDirectory();
         var endpoint = IpcTransport.NewEndpoint(sessionDirectory);

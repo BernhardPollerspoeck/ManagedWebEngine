@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Threading.Channels;
 using ManagedWebEngine.Net;
+using ManagedWebEngine.WebApi;
 
 namespace ManagedWebEngine.Ipc;
 
@@ -32,11 +33,18 @@ public static class NetworkServer
     /// <paramref name="controlSecret"/>; without them it creates the endpoint and reads the files below the folders granted
     /// to it itself.
     /// </param>
+    /// <param name="storage">
+    /// The localStorage of every renderer (#1565), with <paramref name="indexedDb"/> their IndexedDB databases; without both
+    /// every storage call fails.
+    /// </param>
+    /// <param name="indexedDb">The IndexedDB databases of every renderer (#1565).</param>
     public static async Task ServeAsync(IHttpTransport http, ICookieStore cookies, IHttpCache cache, string endpoint,
         Action? listening = null, CancellationToken cancellationToken = default, string? allowedIdentity = null,
         string? controlSecret = null, IWebSocketTransport? webSockets = null, IHttpCredentialStore? credentials = null,
-        CertificateExceptionList? certificateExceptions = null, NetworkSockets? sockets = null)
+        CertificateExceptionList? certificateExceptions = null, NetworkSockets? sockets = null, IStorageBackend? storage = null,
+        IIndexedDbBackend? indexedDb = null)
     {
+        var storageServer = storage is not null && indexedDb is not null ? new StorageServer(storage, indexedDb) : null;
         credentials ??= new MemoryHttpCredentialStore();
         using var owned = sockets;
         var grants = new FileGrants(sockets?.HostFiles, controlSecret);
@@ -54,7 +62,7 @@ public static class NetworkServer
                 {
                     connections.RemoveAll(c => c.IsCompleted);
                     connections.Add(Task.Run(() => ServeConnectionAsync(http, cookies, cache, credentials, stream, grants, controlSecret, webSockets,
-                        certificateExceptions, cancellationToken), CancellationToken.None));
+                        certificateExceptions, storageServer, cancellationToken), CancellationToken.None));
                 }
             }, cancellationToken, allowedIdentity, sockets?.Listener).ConfigureAwait(false);
         }
@@ -74,8 +82,11 @@ public static class NetworkServer
     private static async Task ServeConnectionAsync(IHttpTransport http, ICookieStore cookies, IHttpCache cache,
         IHttpCredentialStore credentials, Stream stream,
         FileGrants grants, string? controlSecret, IWebSocketTransport? webSockets, CertificateExceptionList? certificateExceptions,
-        CancellationToken cancellationToken)
+        StorageServer? storageServer, CancellationToken cancellationToken)
     {
+        // The connection's part of the renderers' storage (#1565), from its first message on unless that makes it the host's
+        // control connection: its transactions, and the other renderers' changes of localStorage.
+        StorageServer.Session? storage = null;
         // Set by the connection's first message only: the host's, before it hands the connection to a renderer or uses it itself.
         string? token = null;
         var control = false;
@@ -119,6 +130,30 @@ public static class NetworkServer
                         else if (isFirst && controlSecret is not null && value == controlSecret)
                         {
                             control = true;
+                        }
+
+                        if (!control)
+                        {
+                            storage ??= storageServer?.Connect(Write);
+                        }
+
+                        continue;
+                    }
+
+                    if (!control)
+                    {
+                        storage ??= storageServer?.Connect(Write);
+                    }
+
+                    if (StorageServer.Handles(kind))
+                    {
+                        if (storage is null)
+                        {
+                            await Write(Failure(id, NetErrorKind.Other, "This network process keeps no storage.")).ConfigureAwait(false);
+                        }
+                        else if (await storage.AnswerAsync(kind, id, payload).ConfigureAwait(false) is { } answer)
+                        {
+                            await Write(answer).ConfigureAwait(false);
                         }
 
                         continue;
@@ -230,6 +265,7 @@ public static class NetworkServer
             }
             finally
             {
+                storage?.Dispose();
                 await stop.CancelAsync().ConfigureAwait(false);
                 await Task.WhenAll(running).ConfigureAwait(false);
             }

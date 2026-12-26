@@ -462,6 +462,66 @@ public sealed class SiteIsolationTests
     }
 
     [Fact]
+    public async Task Local_storage_and_indexeddb_are_shared_by_two_renderers_fire_storage_events_and_survive_a_restart_of_the_manager()
+    {
+        // #1565: the network process keeps both in the host's folders; the renderers write no file themselves.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(120));
+        var folder = Directory.CreateTempSubdirectory("mwe-storage-").FullName;
+        try
+        {
+            var options = new RendererProcessOptions
+            {
+                HeartbeatInterval = TimeSpan.FromSeconds(1),
+                StorageFolder = Path.Combine(folder, "storage"),
+                IndexedDbFolder = Path.Combine(folder, "indexeddb"),
+            };
+            await using var server = new TwoSiteServer();
+            PageId writer = new(1), other = new(2);
+            await using (var manager = new RendererProcessManager(HeadlessEngine.RendererPath, ["--no-caret-blink"], options))
+            {
+                await using var reader = new Reader(manager, timeout.Token);
+                foreach (var page in (PageId[])[writer, other])
+                {
+                    await manager.SendAsync(new CreatePage(page, 200, 100, 1), timeout.Token);
+                    await manager.SendAsync(new Navigate(page, new NavigationId(1), server.Url("127.0.0.1", "/storage.html")), timeout.Token);
+                }
+
+                await reader.UntilAsync(_ => reader.Completed.SetEquals([writer, other]));
+                Assert.NotEqual(manager.GetProcessId(writer), manager.GetProcessId(other));
+
+                await manager.SendAsync(new EvaluateScript(writer, 1, "localStorage.setItem('count', '1'); put(42)", true, false, null), timeout.Token);
+                var changed = (ConsoleMessage)await reader.UntilAsync(m => m is ConsoleMessage { Text: var t } && t.StartsWith("storage", StringComparison.Ordinal));
+                Assert.Equal((other, "storage count null 1 /storage.html"), (changed.Page, changed.Text));
+                await reader.UntilAsync(m => m is ConsoleMessage { Text: "idb stored" });
+
+                // The other tab reads what the first one wrote, from the same network process.
+                await manager.SendAsync(new EvaluateScript(other, 2, "console.log('read ' + localStorage.getItem('count')); get()", true, false, null),
+                    timeout.Token);
+                Assert.Equal(other, (await reader.UntilAsync(m => m is ConsoleMessage { Text: "read 1" })).Page);
+                Assert.Equal(other, (await reader.UntilAsync(m => m is ConsoleMessage { Text: "idb 42" })).Page);
+            }
+
+            // A new manager, a new network process: both come back from the folders.
+            await using (var manager = new RendererProcessManager(HeadlessEngine.RendererPath, ["--no-caret-blink"], options))
+            {
+                await using var reader = new Reader(manager, timeout.Token);
+                await manager.SendAsync(new CreatePage(writer, 200, 100, 1), timeout.Token);
+                await manager.SendAsync(new Navigate(writer, new NavigationId(1), server.Url("127.0.0.1", "/storage.html")), timeout.Token);
+                await reader.UntilAsync(_ => reader.Completed.Contains(writer));
+                await manager.SendAsync(new EvaluateScript(writer, 1, "console.log('read ' + localStorage.getItem('count')); get()", true, false, null),
+                    timeout.Token);
+                await reader.UntilAsync(m => m is ConsoleMessage { Text: "read 1" });
+                await reader.UntilAsync(m => m is ConsoleMessage { Text: "idb 42" });
+            }
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task The_performance_figures_of_a_page_include_its_cross_site_frame_as_in_one_process()
     {
         // #1487: the same page with its iframe in its own process (cross-site) and in the page's process (same-site).
@@ -625,6 +685,23 @@ public sealed class SiteIsolationTests
                       <!DOCTYPE html><html><body><script>
                         const channel = new BroadcastChannel('news');
                         channel.onmessage = (e) => console.log('news ' + e.data.text + ' ' + e.data.list + ' at ' + location.host.split(':')[0]);
+                      </script></body></html>
+                      """
+                    : context.Request.Url.AbsolutePath == "/storage.html"
+                    ? """
+                      <!DOCTYPE html><html><body><script>
+                        addEventListener('storage', (e) => console.log('storage ' + e.key + ' ' + e.oldValue + ' ' + e.newValue + ' ' + new URL(e.url).pathname));
+                        function db(then) {
+                          const open = indexedDB.open('counter', 1);
+                          open.onupgradeneeded = () => open.result.createObjectStore('values');
+                          open.onsuccess = () => then(open.result);
+                        }
+                        function put(value) {
+                          db((d) => { const t = d.transaction('values', 'readwrite'); t.objectStore('values').put(value, 'n'); t.oncomplete = () => console.log('idb stored'); });
+                        }
+                        function get() {
+                          db((d) => { const q = d.transaction('values').objectStore('values').get('n'); q.onsuccess = () => console.log('idb ' + q.result); });
+                        }
                       </script></body></html>
                       """
                     : context.Request.Url.AbsolutePath == "/policy-inner.html"

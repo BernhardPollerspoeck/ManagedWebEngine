@@ -16,5 +16,7 @@
     <ProjectReference Include="..\..\Net\ManagedWebEngine.Net.HttpClient\ManagedWebEngine.Net.HttpClient.csproj" />
     <ProjectReference Include="..\..\Net\ManagedWebEngine.Net.Cookies\ManagedWebEngine.Net.Cookies.csproj" />
     <ProjectReference Include="..\..\Net\ManagedWebEngine.Net.Cache\ManagedWebEngine.Net.Cache.csproj" />
+    <!-- The renderers' localStorage and IndexedDB (#1565), in memory or in the host's folders. -->
+    <ProjectReference Include="..\..\WebApi\ManagedWebEngine.WebApi.Storage\ManagedWebEngine.WebApi.Storage.csproj" />
   </ItemGroup>
 </Project>

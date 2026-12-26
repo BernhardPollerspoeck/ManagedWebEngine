@@ -61,6 +61,9 @@ internal static class RendererEngine
         var paint = new SkiaPaintBackend();
         var block = new BlockFormattingContext();
         var inline = new InlineFormattingContext();
+        // The storage events of the engine's other renderers, which share this one's localStorage (#1565).
+        var storageEvents = new StorageRelay(network.PostStorageChange);
+        network.StorageChanged += storageEvents.Deliver;
         var engine = new EngineServices
         {
             Http = network.Http,
@@ -69,9 +72,11 @@ internal static class RendererEngine
             Cookies = network.Cookies,
             // The known HTTP credentials (#1299): the network process's, shared by every renderer of the engine.
             HttpCredentials = network.Credentials,
-            // localStorage in memory, per renderer process.
-            Storage = new MemoryStorageBackend(),
-            IndexedDb = new MemoryIndexedDbBackend(),
+            // localStorage and IndexedDB in the network process (#1565), shared by every renderer of the engine and kept in the
+            // host's folders there: the renderer writes no file.
+            Storage = network.Storage,
+            IndexedDb = network.IndexedDb,
+            StorageRelay = storageEvents,
             HttpCache = network.Cache,
             // The Cache API in the renderer's memory: the sandbox gives it no folder to write to.
             CacheStore = new MemoryCacheStore(),

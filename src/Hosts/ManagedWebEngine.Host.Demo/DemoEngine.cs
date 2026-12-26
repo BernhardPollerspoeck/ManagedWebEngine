@@ -243,6 +243,9 @@ internal static class DemoEngine
         LinuxSandbox = new SandboxOptions { Enabled = sandbox },
         CookieFolder = CookieFolder,
         CacheFolder = CacheFolder,
+        // localStorage and IndexedDB in the folders of the in-process engine, kept by the network process (#1565).
+        StorageFolder = StorageFolder,
+        IndexedDbFolder = IndexedDbFolder,
         OwnScriptEngine = OwnScriptEngine,
     };
 }
