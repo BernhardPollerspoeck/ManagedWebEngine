@@ -1178,14 +1178,10 @@ internal sealed partial class Compiler
     /// A call's arguments; with a debugger, once they are evaluated the frame's position becomes the call's, so the call stack
     /// shows where each caller is.
     /// </summary>
-    private E CallArguments(Node call, IReadOnlyList<JsExpression> argumentNodes)
-    {
-        var values = E.Variable(typeof(object[]), "callArguments");
-        var site = _debug is null
-            ? E.Call(Rt(nameof(Runtime.At)), E.Constant(CallSite.Of(call.Start.Line, call.Start.Column + 1)))
-            : E.Call(Rt(nameof(Runtime.DebugAt)), E.Constant(NewDebugPoint(call)));
-        return E.Block(typeof(object[]), [values], E.Assign(values, Arguments(argumentNodes)), site, values);
-    }
+    private E CallArguments(Node call, IReadOnlyList<JsExpression> argumentNodes) => _debug is null
+        // No temporary: in an async function or generator every local is kept across its awaits and yields.
+        ? E.Call(Rt(nameof(Runtime.At)), Arguments(argumentNodes), E.Constant(CallSite.Of(call.Start.Line, call.Start.Column + 1)))
+        : E.Call(Rt(nameof(Runtime.DebugAt)), Arguments(argumentNodes), E.Constant(NewDebugPoint(call)));
 
     private DebugPoint NewDebugPoint(Node node) => ILDebugger.NewPoint(_debug!, node.Start, _tryDepth > 0);
 

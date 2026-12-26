@@ -203,14 +203,15 @@ internal sealed class ScriptFunctionObject : JsFunction
         }
 
         realm.EnterCall(this);
-        realm.DebugState?.Enter(this, thisValue);
+        var debugger = realm.DebugState;
+        debugger?.Enter(this, thisValue);
         try
         {
             return Template.Code(this, thisValue, arguments, Undefined.Value);
         }
         finally
         {
-            realm.DebugState?.Exit();
+            debugger?.Exit();
             realm.ExitCall();
         }
     }

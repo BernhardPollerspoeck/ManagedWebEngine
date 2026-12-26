@@ -228,8 +228,12 @@ internal static partial class Runtime
 
     // ----- The frames of Error.prototype.stack (Realm.Frames.cs): compiled into every call and construct -----
 
-    /// <summary>A call or construct: the frame is at its site (<see cref="CallSite"/>).</summary>
-    public static void At(long site) => R.At(site);
+    /// <summary>A call's or construct's evaluated arguments: the frame is at its site (<see cref="CallSite"/>) from now on.</summary>
+    public static object[] At(object[] arguments, long site)
+    {
+        R.At(site);
+        return arguments;
+    }
 
     // ----- The debugger's sequence points (Debugger.cs): compiled only into code of a realm with a debugger -----
 
@@ -240,11 +244,12 @@ internal static partial class Runtime
         realm.DebugState?.Step(point, env);
     }
 
-    public static void DebugAt(DebugPoint point)
+    public static object[] DebugAt(object[] arguments, DebugPoint point)
     {
         var realm = R;
         realm.At(point.Site);
         realm.DebugState?.At(point);
+        return arguments;
     }
 
     public static void DebuggerStatement(DebugPoint point, Env? env) => R.DebugState?.DebuggerStatement(point, env);

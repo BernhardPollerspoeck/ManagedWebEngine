@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace ManagedWebEngine.Script.IL;
@@ -23,36 +24,45 @@ internal static class CallSite
 /// </summary>
 internal sealed partial class Realm
 {
-    private ScriptFunctionObject?[] _frameFunctions = new ScriptFunctionObject?[64];
-    private ScriptOrigin?[] _frameOrigins = new ScriptOrigin?[64];
-    private long[] _frameSites = new long[64];
+    // One entry per call depth, so a call writes one array element (a single bounds check).
+    private Frame[] _frames = new Frame[64];
 
     /// <summary>The code at the current depth: a function's origin, or (only for a top level) the script's or module's.</summary>
-    public ScriptOrigin? CurrentOrigin => _depth < _frameFunctions.Length ? OriginAt(_depth) : null;
+    public ScriptOrigin? CurrentOrigin => _depth < _frames.Length ? OriginAt(_depth) : null;
 
     /// <summary>The code of the current frame is at <paramref name="site"/> (<see cref="CallSite"/>).</summary>
-    public void At(long site) => _frameSites[_depth] = site;
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void At(long site) => _frames[_depth].Site = site;
 
-    private ScriptOrigin? OriginAt(int depth) => _frameFunctions[depth] is { } function ? function.Origin : _frameOrigins[depth];
+    private ScriptOrigin? OriginAt(int depth) => _frames[depth].Function is { } function ? function.Origin : _frames[depth].Origin;
 
     /// <summary>A new frame at the current depth (EnterCall raised it): its function, or for a top level its origin.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void PushFrame(ScriptFunctionObject? function, ScriptOrigin? origin)
     {
-        if (_depth >= _frameFunctions.Length)
+        if ((uint)_depth >= (uint)_frames.Length)
         {
-            var size = _frameFunctions.Length * 2;
-            Array.Resize(ref _frameFunctions, size);
-            Array.Resize(ref _frameOrigins, size);
-            Array.Resize(ref _frameSites, size);
+            GrowFrames();
         }
 
         // A function's origin is read through the function, so only a top level writes its own.
-        _frameFunctions[_depth] = function;
-        _frameSites[_depth] = 0;
+        ref var frame = ref _frames[_depth];
+        frame.Function = function;
+        frame.Site = 0;
         if (function is null)
         {
-            _frameOrigins[_depth] = origin;
+            frame.Origin = origin;
         }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void GrowFrames() => Array.Resize(ref _frames, Math.Max(_frames.Length * 2, _depth + 1));
+
+    private struct Frame
+    {
+        public ScriptFunctionObject? Function;
+        public ScriptOrigin? Origin;
+        public long Site;
     }
 
     /// <summary>
@@ -64,16 +74,16 @@ internal sealed partial class Realm
         var text = new StringBuilder();
         (string Url, int Line, int Column)? top = null;
         var count = 0;
-        for (var depth = Math.Min(_depth, _frameFunctions.Length - 1); depth >= 0 && count < 10; depth--)
+        for (var depth = Math.Min(_depth, _frames.Length - 1); depth >= 0 && count < 10; depth--)
         {
-            var function = _frameFunctions[depth];
+            var function = _frames[depth].Function;
             if (OriginAt(depth) is not { } origin)
             {
                 continue;
             }
 
             // A frame that has made no call yet is where its function starts.
-            var (line, column) = _frameSites[depth] != 0 ? CallSite.Split(_frameSites[depth])
+            var (line, column) = _frames[depth].Site != 0 ? CallSite.Split(_frames[depth].Site)
                 : function?.Template.Node is Parser.Node node ? (node.Start.Line, node.Start.Column + 1) : (1, 1);
             line += origin.LineOffset;
             var location = $"{origin.Url}:{line}:{column}";
