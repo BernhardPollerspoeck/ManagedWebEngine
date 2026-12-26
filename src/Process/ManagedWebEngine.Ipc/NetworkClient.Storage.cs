@@ -22,12 +22,12 @@ public sealed partial class NetworkClient
     public IIndexedDbBackend IndexedDb => _indexedDb ??= new IndexedDbProxy(this);
 
     /// <summary>A storage call: its reply after the status byte, or the backend's exception.</summary>
-    private BinaryReader StorageCall(NetworkMessageKind kind, Action<BinaryWriter> payload)
+    private BinaryReader StorageCall(NetworkMessageKind kind, Action<BinaryWriter> payload, Connection? on = null)
     {
         BinaryReader reader;
         try
         {
-            reader = Call(kind, payload);
+            reader = Call(kind, payload, on);
         }
         catch (NetException exception)
         {
@@ -197,13 +197,23 @@ public sealed partial class NetworkClient
 
         public IIndexedDbTransaction Begin(bool versionChange)
         {
+            Connection connection;
+            try
+            {
+                connection = client.ConnectionAsync(CancellationToken.None).GetAwaiter().GetResult();
+            }
+            catch (NetException exception)
+            {
+                throw new IOException($"The network process keeps the storage: {exception.Message}", exception);
+            }
+
             using var reader = client.StorageCall(NetworkMessageKind.IndexedDbBegin, w =>
             {
                 w.Write(origin);
                 w.Write(Name);
                 w.Write(versionChange);
-            });
-            return new IndexedDbTransaction(client, reader.ReadInt32());
+            }, connection);
+            return new IndexedDbTransaction(client, connection, reader.ReadInt32());
         }
 
         private BinaryReader Info() => client.StorageCall(NetworkMessageKind.IndexedDbInfo, w =>
@@ -213,8 +223,11 @@ public sealed partial class NetworkClient
         });
     }
 
-    /// <summary>A transaction in the network process, named by the number it answered to IndexedDbBegin.</summary>
-    private sealed class IndexedDbTransaction(NetworkClient client, int number) : IIndexedDbTransaction
+    /// <summary>
+    /// A transaction in the network process, named by the number it answered to IndexedDbBegin on its connection: its calls go
+    /// only there, so after a restart of the network process they fail instead of reaching a new transaction of that number.
+    /// </summary>
+    private sealed class IndexedDbTransaction(NetworkClient client, Connection connection, int number) : IIndexedDbTransaction
     {
         public IReadOnlyList<IndexedDbStoreSchema> Stores
         {
@@ -367,6 +380,6 @@ public sealed partial class NetworkClient
                 w.Write(number);
                 w.Write((byte)operation);
                 payload(w);
-            });
+            }, connection);
     }
 }

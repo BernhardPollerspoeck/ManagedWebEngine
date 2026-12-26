@@ -10,57 +10,73 @@ namespace ManagedWebEngine.Ipc;
 /// <remarks>
 /// Each renderer's engine schedules its own transactions (the IndexedDB contract), but no engine sees another renderer's. The
 /// backends write a transaction's changes at once and undo them on abort, so two renderers' transactions must never be open
-/// at the same time: an abort would undo the other's commit as well. So IndexedDB has a turn: a renderer's first open
-/// transaction waits until no other renderer has one open, and its transactions keep the turn until the last of them commits
-/// or aborts (or the renderer is gone). One turn for all databases, so no two renderers can wait on each other. A transaction
-/// ends within its own tasks; the wait has a limit only as a safety net, after which the transaction fails.
+/// on the same database at the same time: an abort would undo the other's commit as well. So each database (origin and name)
+/// has a turn: a renderer's first open transaction on it waits until no other renderer has one open there, and its
+/// transactions on it keep the turn until the last of them commits or aborts (or the renderer is gone; a realm that ends
+/// aborts its open transactions). A turn per database, so a page cannot hold up the databases of other origins. The wait
+/// blocks the waiting renderer's engine thread (Begin is synchronous); a transaction ends within its own tasks, so the wait
+/// has a limit only as a safety net (also for two renderers of one site waiting on each other's database), after which the
+/// transaction fails.
 /// </remarks>
 internal sealed class StorageServer(IStorageBackend storage, IIndexedDbBackend indexedDb, TimeSpan? turnTimeout = null)
 {
     private readonly Lock _lock = new();
-    private readonly SemaphoreSlim _turn = new(1, 1);
+    private readonly Dictionary<(string Origin, string Name), SemaphoreSlim> _turns = [];
     private readonly TimeSpan _turnTimeout = turnTimeout ?? TimeSpan.FromSeconds(10);
     private readonly IStorageBackend _storage = storage;
     private readonly IIndexedDbBackend _indexedDb = indexedDb;
 
     public static bool Handles(NetworkMessageKind kind) => kind is >= NetworkMessageKind.StorageKeys and <= NetworkMessageKind.IndexedDbOperation;
 
-    /// <summary>A renderer's connection: its open transactions and its IndexedDB turn.</summary>
+    /// <summary>A renderer's connection: its open transactions and its IndexedDB turns.</summary>
     public Session Connect() => new(this);
 
     internal sealed class Session(StorageServer server) : IDisposable
     {
-        private readonly Dictionary<int, IIndexedDbTransaction> _transactions = [];
+        private readonly Dictionary<int, (IIndexedDbTransaction Transaction, (string, string) Database)> _transactions = [];
+        private readonly HashSet<(string Origin, string Name)> _turns = [];
         private int _nextTransaction;
-        private bool _hasTurn;
         private bool _disposed;
 
-        /// <summary>The reply to a storage message; a transaction's begin may first wait for the renderer's turn.</summary>
+        /// <summary>The reply to a storage message; a transaction's begin may first wait for the renderer's turn on its database.</summary>
         public async Task<byte[]> AnswerAsync(NetworkMessageKind kind, int id, ArraySegment<byte> payload, CancellationToken cancellationToken)
         {
+            (string, string) database;
+            SemaphoreSlim turn;
             lock (server._lock)
             {
-                if (kind != NetworkMessageKind.IndexedDbBegin || _hasTurn)
+                if (kind != NetworkMessageKind.IndexedDbBegin)
                 {
                     return Locked(kind, id, payload);
                 }
+
+                using (var reader = NetworkWire.Reader(payload))
+                {
+                    database = (reader.ReadString(), reader.ReadString());
+                }
+
+                if (_turns.Contains(database))
+                {
+                    return Locked(kind, id, payload);
+                }
+
+                if (!server._turns.TryGetValue(database, out turn!))
+                {
+                    server._turns[database] = turn = new SemaphoreSlim(1, 1);
+                }
             }
 
-            if (!await server._turn.WaitAsync(server._turnTimeout, cancellationToken).ConfigureAwait(false))
+            if (!await turn.WaitAsync(server._turnTimeout, cancellationToken).ConfigureAwait(false))
             {
-                return Status(id, StorageStatus.Io, "An IndexedDB transaction of another tab did not end.");
+                return Status(id, StorageStatus.Io, "An IndexedDB transaction of another tab on this database did not end.");
             }
 
             lock (server._lock)
             {
-                if (_hasTurn || _disposed)
+                if (_disposed || !_turns.Add(database))
                 {
-                    // Another begin of this renderer got the turn meanwhile, or the renderer is gone.
-                    server._turn.Release();
-                }
-                else
-                {
-                    _hasTurn = true;
+                    // The renderer is gone, or another begin of it got the turn meanwhile.
+                    turn.Release();
                 }
 
                 return _disposed ? Status(id, StorageStatus.Io, "The connection has ended.") : Locked(kind, id, payload);
@@ -73,7 +89,7 @@ internal sealed class StorageServer(IStorageBackend storage, IIndexedDbBackend i
             lock (server._lock)
             {
                 _disposed = true;
-                foreach (var transaction in _transactions.Values)
+                foreach (var (transaction, _) in _transactions.Values)
                 {
                     try
                     {
@@ -86,7 +102,7 @@ internal sealed class StorageServer(IStorageBackend storage, IIndexedDbBackend i
                 }
 
                 _transactions.Clear();
-                GiveUpTurn();
+                GiveUpTurns();
             }
         }
 
@@ -110,19 +126,17 @@ internal sealed class StorageServer(IStorageBackend storage, IIndexedDbBackend i
             }
             finally
             {
-                if (_transactions.Count == 0)
-                {
-                    GiveUpTurn();
-                }
+                GiveUpTurns();
             }
         }
 
-        private void GiveUpTurn()
+        // Under the server's lock: the turns of the databases the renderer has no open transaction on any more.
+        private void GiveUpTurns()
         {
-            if (_hasTurn)
+            foreach (var database in _turns.Where(d => !_transactions.Values.Any(t => t.Database == d)).ToList())
             {
-                _hasTurn = false;
-                server._turn.Release();
+                _turns.Remove(database);
+                server._turns[database].Release();
             }
         }
 
@@ -212,10 +226,11 @@ internal sealed class StorageServer(IStorageBackend storage, IIndexedDbBackend i
 
                 case NetworkMessageKind.IndexedDbBegin:
                 {
-                    var database = server._indexedDb.Open(reader.ReadString()).Open(reader.ReadString());
-                    var transaction = database.Begin(reader.ReadBoolean());
+                    var origin = reader.ReadString();
+                    var name = reader.ReadString();
+                    var transaction = server._indexedDb.Open(origin).Open(name).Begin(reader.ReadBoolean());
                     var number = ++_nextTransaction;
-                    _transactions[number] = transaction;
+                    _transactions[number] = (transaction, (origin, name));
                     return Ok(id, w => w.Write(number));
                 }
 
@@ -229,10 +244,12 @@ internal sealed class StorageServer(IStorageBackend storage, IIndexedDbBackend i
         private byte[] Operate(int id, BinaryReader reader)
         {
             var number = reader.ReadInt32();
-            if (!_transactions.TryGetValue(number, out var transaction))
+            if (!_transactions.TryGetValue(number, out var open))
             {
                 throw new InvalidOperationException("The transaction has finished.");
             }
+
+            var transaction = open.Transaction;
 
             switch ((IndexedDbOperation)reader.ReadByte())
             {
@@ -355,5 +372,4 @@ internal sealed class StorageServer(IStorageBackend storage, IIndexedDbBackend i
             payload?.Invoke(w);
         });
     }
-
 }

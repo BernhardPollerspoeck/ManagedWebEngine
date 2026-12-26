@@ -4,8 +4,9 @@ using ManagedWebEngine.WebApi.Storage;
 namespace ManagedWebEngine.Contracts.Tests.WebApi;
 
 /// <summary>
-/// The IndexedDB turn of the network process (#1565): two renderers' transactions are never open at the same time, so one
-/// renderer's abort cannot undo another's commit. Each session is one renderer's connection.
+/// The IndexedDB turns of the network process (#1565): two renderers' transactions on one database are never open at the
+/// same time, so one renderer's abort cannot undo another's commit; other databases and origins do not wait. Each session is
+/// one renderer's connection.
 /// </summary>
 public sealed class StorageServerTurnTests
 {
@@ -46,10 +47,25 @@ public sealed class StorageServerTurnTests
         Assert.Equal(0, Status(await second.AnswerAsync(NetworkMessageKind.IndexedDbBegin, 3, Begin(), cancellationToken)));
     }
 
-    private static ArraySegment<byte> Begin() => Payload(w =>
+    [Fact]
+    public async Task An_open_transaction_holds_up_neither_another_database_nor_another_origin()
     {
-        w.Write("https://example.com");
-        w.Write("db");
+        var cancellationToken = TestContext.Current.CancellationToken;
+        // A small limit: were the turn shared, the second renderer's begins would fail with it.
+        var server = new StorageServer(new MemoryStorageBackend(), new MemoryIndexedDbBackend(), TimeSpan.FromMilliseconds(50));
+        using var first = server.Connect();
+        using var second = server.Connect();
+        Number(await first.AnswerAsync(NetworkMessageKind.IndexedDbBegin, 1, Begin(), cancellationToken));
+
+        Number(await second.AnswerAsync(NetworkMessageKind.IndexedDbBegin, 2, Begin(name: "other"), cancellationToken));
+        Number(await second.AnswerAsync(NetworkMessageKind.IndexedDbBegin, 3, Begin(origin: "https://other.example"), cancellationToken));
+        Assert.Equal((byte)StorageStatus.Io, Status(await second.AnswerAsync(NetworkMessageKind.IndexedDbBegin, 4, Begin(), cancellationToken)));
+    }
+
+    private static ArraySegment<byte> Begin(string origin = "https://example.com", string name = "db") => Payload(w =>
+    {
+        w.Write(origin);
+        w.Write(name);
         w.Write(false);
     });
 

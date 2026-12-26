@@ -596,7 +596,7 @@ public sealed class IpcEngineConnection : IEngineConnection
 
                 if (message is StorageChangePosted change)
                 {
-                    // So do only they the localStorage changes for the storage events (#1565).
+                    // And so does it pass the localStorage changes on for the other renderers' storage events (#1565).
                     StorageChange?.Invoke(change);
                     continue;
                 }

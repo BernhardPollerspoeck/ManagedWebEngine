@@ -185,6 +185,28 @@ internal sealed class IndexedDbBindings
         return JsValue.Undefined;
     }
 
+    /// <summary>
+    /// Aborts the transactions the realm leaves open when it ends (a navigation, a reload, a removed frame), as a document's
+    /// transactions end with it. A backend shared by several processes holds a turn for them (#1565), which would otherwise
+    /// stay taken.
+    /// </summary>
+    public void AbortOpenTransactions()
+    {
+        foreach (var transaction in _transactions.Values)
+        {
+            try
+            {
+                transaction.Abort();
+            }
+            catch (Exception exception) when (exception is InvalidOperationException or IOException)
+            {
+                // Finished meanwhile, or its storage is gone: nothing left to undo.
+            }
+        }
+
+        _transactions.Clear();
+    }
+
     private IIndexedDbTransaction Tx(JsValue[] args) =>
         _transactions.TryGetValue(Handle(args, 0), out var transaction) ? transaction : throw new InvalidOperationException("The transaction has finished.");
 

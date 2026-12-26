@@ -214,6 +214,19 @@ public sealed class SiteIsolationTests
         }
     }
 
+    private static string RepositoryRoot()
+    {
+        for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder is not null; folder = folder.Parent)
+        {
+            if (File.Exists(Path.Combine(folder.FullName, "ManagedWebEngine.slnx")))
+            {
+                return folder.FullName;
+            }
+        }
+
+        throw new InvalidOperationException("The repository root was not found.");
+    }
+
     private static string ScreenshotFolder() =>
         Environment.GetEnvironmentVariable("MANAGEDWEBENGINE_SCREENSHOTS") is { Length: > 0 } folder
             ? folder
@@ -465,7 +478,9 @@ public sealed class SiteIsolationTests
     public async Task Local_storage_and_indexeddb_are_shared_by_two_renderers_fire_storage_events_and_survive_a_restart_of_the_manager()
     {
         // #1565: the network process keeps both in the host's folders; the renderers write no file themselves. The storage
-        // event goes through the manager like a BroadcastChannel message: not to a renderer of another site.
+        // event goes through the manager like a BroadcastChannel message: not to a renderer of another site. A page that leaves
+        // with an open transaction gives up its renderer's turn on the database. The reference page indexeddb.html counts on
+        // after the restart: screenshots/web-apis/indexeddb-after-restart.png.
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(120));
         var folder = Directory.CreateTempSubdirectory("mwe-storage-").FullName;
@@ -478,7 +493,8 @@ public sealed class SiteIsolationTests
                 IndexedDbFolder = Path.Combine(folder, "indexeddb"),
             };
             await using var server = new TwoSiteServer();
-            PageId writer = new(1), other = new(2), otherSite = new(3);
+            PageId writer = new(1), other = new(2), otherSite = new(3), visits = new(4);
+            var visitsUrl = new Uri(Path.Combine(RepositoryRoot(), "tests", "reference-pages", "web-apis", "indexeddb.html")).AbsoluteUri + "#run";
             await using (var manager = new RendererProcessManager(HeadlessEngine.RendererPath, ["--no-caret-blink"], options))
             {
                 await using var reader = new Reader(manager, timeout.Token);
@@ -506,6 +522,20 @@ public sealed class SiteIsolationTests
                 await manager.SendAsync(new EvaluateScript(otherSite, 3, "1", true, false, null), timeout.Token);
                 await reader.UntilAsync(m => m is ScriptEvaluated { Page: var p, RequestId: 3 } && p == otherSite);
                 Assert.Single(reader.Seen, m => m is ConsoleMessage { Text: var t } && t.StartsWith("storage", StringComparison.Ordinal));
+
+                // The writer's page keeps a transaction open with one request after another, then leaves: its realm aborts the
+                // transaction, so the other renderer gets the database at once (it would fail after the turn's limit otherwise).
+                await manager.SendAsync(new Navigate(writer, new NavigationId(2), server.Url("127.0.0.1", "/idb-busy.html")), timeout.Token);
+                await reader.UntilAsync(m => m is ConsoleMessage { Text: "idb busy" });
+                await manager.SendAsync(new Navigate(writer, new NavigationId(3), server.Url("127.0.0.1", "/storage.html")), timeout.Token);
+                await reader.UntilAsync(m => m is LoadStateChanged { State: LoadState.Complete, Navigation: var n } c && c.Page == writer && n == new NavigationId(3));
+                await manager.SendAsync(new EvaluateScript(other, 4, "get()", true, false, null), timeout.Token);
+                Assert.Equal(other, (await reader.UntilAsync(m => m is ConsoleMessage { Text: "idb 42" or "idb failed" })).Page);
+                Assert.DoesNotContain(reader.Seen, m => m is ConsoleMessage { Text: "idb failed" });
+
+                await manager.SendAsync(new CreatePage(visits, 640, 300, 1), timeout.Token);
+                await manager.SendAsync(new Navigate(visits, new NavigationId(1), visitsUrl), timeout.Token);
+                await reader.UntilAsync(m => m is ConsoleMessage { Text: "indexeddb visits 1" });
             }
 
             // A new manager, a new network process: both come back from the folders.
@@ -519,6 +549,15 @@ public sealed class SiteIsolationTests
                     timeout.Token);
                 await reader.UntilAsync(m => m is ConsoleMessage { Text: "read 1" });
                 await reader.UntilAsync(m => m is ConsoleMessage { Text: "idb 42" });
+
+                // The reference page of the ticket's steps counts its second visit; its box is green once counted.
+                await manager.SendAsync(new CreatePage(visits, 640, 300, 1), timeout.Token);
+                await manager.SendAsync(new Navigate(visits, new NavigationId(1), visitsUrl), timeout.Token);
+                await reader.UntilAsync(m => m is ConsoleMessage { Text: "indexeddb visits 2" });
+                await reader.UntilAsync(m => m is FrameReady f && f.Page == visits && reader.Color(visits, 30, 30) == "008000FF");
+                var screenshots = Path.Combine(ScreenshotFolder(), "web-apis");
+                Directory.CreateDirectory(screenshots);
+                await File.WriteAllBytesAsync(Path.Combine(screenshots, "indexeddb-after-restart.png"), reader.Png(visits), timeout.Token);
             }
         }
         finally
@@ -706,8 +745,29 @@ public sealed class SiteIsolationTests
                           db((d) => { const t = d.transaction('values', 'readwrite'); t.objectStore('values').put(value, 'n'); t.oncomplete = () => console.log('idb stored'); });
                         }
                         function get() {
-                          db((d) => { const q = d.transaction('values').objectStore('values').get('n'); q.onsuccess = () => console.log('idb ' + q.result); });
+                          db((d) => {
+                            const t = d.transaction('values');
+                            const q = t.objectStore('values').get('n');
+                            q.onsuccess = () => console.log('idb ' + q.result);
+                            t.onabort = () => console.log('idb failed');
+                          });
                         }
+                      </script></body></html>
+                      """
+                    : context.Request.Url.AbsolutePath == "/idb-busy.html"
+                    ? """
+                      <!DOCTYPE html><html><body><script>
+                        const open = indexedDB.open('counter', 1);
+                        open.onupgradeneeded = () => open.result.createObjectStore('values');
+                        open.onsuccess = () => {
+                          const store = open.result.transaction('values', 'readwrite').objectStore('values');
+                          let first = true;
+                          const spin = () => {
+                            const q = store.get('n');
+                            q.onsuccess = () => { if (first) { first = false; console.log('idb busy'); } spin(); };
+                          };
+                          spin();
+                        };
                       </script></body></html>
                       """
                     : context.Request.Url.AbsolutePath == "/policy-inner.html"

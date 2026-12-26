@@ -148,11 +148,13 @@ public sealed partial class NetworkClient : IAsyncDisposable
     }
 
     /// <summary>A cookie or cache call: one message, one reply (blocking, as the contracts are synchronous).</summary>
-    private BinaryReader Call(NetworkMessageKind kind, Action<BinaryWriter> payload) => CallAsync(kind, payload).GetAwaiter().GetResult();
+    /// <paramref name="on"/>: only on that connection (an IndexedDB transaction's, #1565), which fails once it is lost.
+    private BinaryReader Call(NetworkMessageKind kind, Action<BinaryWriter> payload, Connection? on = null) =>
+        CallAsync(kind, payload, on).GetAwaiter().GetResult();
 
-    private async Task<BinaryReader> CallAsync(NetworkMessageKind kind, Action<BinaryWriter> payload)
+    private async Task<BinaryReader> CallAsync(NetworkMessageKind kind, Action<BinaryWriter> payload, Connection? on = null)
     {
-        var connection = await ConnectionAsync(CancellationToken.None).ConfigureAwait(false);
+        var connection = on ?? await ConnectionAsync(CancellationToken.None).ConfigureAwait(false);
         var id = Interlocked.Increment(ref _nextId);
         var reply = new PendingReply();
         connection.Add(id, reply);

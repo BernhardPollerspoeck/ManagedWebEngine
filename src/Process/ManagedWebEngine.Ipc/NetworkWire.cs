@@ -57,11 +57,11 @@ internal enum NetworkMessageKind : byte
     StorageRemove = 33,
     StorageClear = 34,
     StorageUsage = 35,
-    IndexedDbDatabases = 37,
-    IndexedDbDelete = 38,
-    IndexedDbInfo = 39,
-    IndexedDbBegin = 40,
-    IndexedDbOperation = 41,
+    IndexedDbDatabases = 36,
+    IndexedDbDelete = 37,
+    IndexedDbInfo = 38,
+    IndexedDbBegin = 39,
+    IndexedDbOperation = 40,
 
     // Network process to renderer.
     ResponseHead = 20,
