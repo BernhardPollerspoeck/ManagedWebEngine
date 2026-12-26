@@ -286,7 +286,10 @@ public sealed class WebViewCore
     /// </summary>
     public event EventHandler<WebViewFullscreenEventArgs>? FullscreenRequested;
 
-    /// <summary>Whether the page is in fullscreen (#1507): a request was granted and the page has not left it.</summary>
+    /// <summary>
+    /// Whether the page is in fullscreen (#1507): a request was granted and the page has not left it. A change raises
+    /// <see cref="StateChanged"/>, so a view can hide its scrollbar meanwhile.
+    /// </summary>
     public bool IsFullscreen { get; private set; }
 
     /// <summary>
@@ -302,6 +305,7 @@ public sealed class WebViewCore
 
         IsFullscreen = false;
         Send(new Host.ExitFullscreen(_page));
+        OnStateChanged();
     }
 
     /// <summary>
@@ -1378,6 +1382,7 @@ public sealed class WebViewCore
                 FullscreenRequested?.Invoke(this, enter);
                 IsFullscreen = !enter.Cancel;
                 Send(new FullscreenAnswered(_page, IsFullscreen));
+                OnStateChanged();
                 break;
 
             case Host.FullscreenRequested:
@@ -1385,6 +1390,7 @@ public sealed class WebViewCore
                 {
                     IsFullscreen = false;
                     FullscreenRequested?.Invoke(this, new WebViewFullscreenEventArgs(false));
+                    OnStateChanged();
                 }
 
                 break;

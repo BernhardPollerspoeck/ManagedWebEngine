@@ -9,7 +9,8 @@ namespace ManagedWebEngine.Core;
 /// <c>allow="fullscreen"</c>) and transient user activation of its context, which it consumes. Then the host is asked
 /// (<see cref="FullscreenRequested"/>); on its <see cref="FullscreenAnswered"/> the element and the iframes around its
 /// document become fullscreen (the top layer, <c>:fullscreen</c>, the UA style that fills the viewport over a black
-/// <c>::backdrop</c>). The events (fullscreenchange, fullscreenerror) are queued in the document of their element and fire in
+/// <c>::backdrop</c>; the root only gets its flag and stays the page that scrolls). The state changes in the next rendering
+/// update, as in Chrome; the events (fullscreenchange, fullscreenerror) are queued in the document of their element and fire in
 /// the next rendering update, document by document in frame tree order (the top-level document first, as the spec's
 /// "run the fullscreen steps"), and the promises settle after them. <c>exitFullscreen()</c>, Esc, the host's <see cref="ExitFullscreen"/> and a removed
 /// fullscreen element fully exit fullscreen; the host hears <see cref="FullscreenRequested"/> with false.
@@ -20,6 +21,12 @@ internal sealed partial class Page
     private readonly List<(string Type, Element Target, Document Document)> _fullscreenEvents = [];
     private readonly List<(TaskCompletionSource<string?> Promise, string? Error)> _fullscreenPromises = [];
     private (Element Element, BrowsingContext Context, TaskCompletionSource<string?> Promise)? _fullscreenPending;
+
+    /// <summary>
+    /// The state changes of granted requests and of exits, in the order they came: as in Chrome, the fullscreen element changes
+    /// only in the next rendering update, with its fullscreenchange, not when the script asks.
+    /// </summary>
+    private readonly List<Action> _fullscreenChanges = [];
 
     /// <summary>Whether the host shows the page in fullscreen (it granted a request and was not told to leave yet).</summary>
     private bool _hostFullscreen;
@@ -45,7 +52,8 @@ internal sealed partial class Page
         if (_hostFullscreen)
         {
             // The window is in fullscreen already: the element takes over without asking the host again.
-            ApplyFullscreen(element, context!, promise);
+            _fullscreenChanges.Add(() => ApplyFullscreen(element, context!, promise));
+            _needsFrame = true;
             return promise.Task;
         }
 
@@ -95,18 +103,26 @@ internal sealed partial class Page
             _hostFullscreen = true;
         }
 
-        if (!answer.Granted || !pending.Element.IsConnected || pending.Context.Document != pending.Element.NodeDocument)
+        if (!answer.Granted)
         {
             Fail(pending.Element, pending.Promise, "Fullscreen request denied");
             return;
         }
 
-        ApplyFullscreen(pending.Element, pending.Context, pending.Promise);
+        _fullscreenChanges.Add(() => ApplyFullscreen(pending.Element, pending.Context, pending.Promise));
+        _needsFrame = true;
     }
 
-    // The element and the iframes around its document, each its document's fullscreen element.
+    // The element and the iframes around its document, each its document's fullscreen element; an element that left its
+    // document since it asked fails.
     private void ApplyFullscreen(Element element, BrowsingContext context, TaskCompletionSource<string?> promise)
     {
+        if (!element.IsConnected || context.Document != element.NodeDocument)
+        {
+            Fail(element, promise, "Fullscreen request denied");
+            return;
+        }
+
         var target = element;
         for (var each = context; ; each = each.Parent!)
         {
@@ -146,11 +162,25 @@ internal sealed partial class Page
     public void HostExitedFullscreen()
     {
         _hostFullscreen = false;
+        if (_fullscreenPending is { } pending)
+        {
+            // A request the host has not answered yet: it fails, and its answer, should one come, is dropped.
+            _fullscreenPending = null;
+            Fail(pending.Element, pending.Promise, "Fullscreen request denied");
+        }
+
         FullyExitFullscreen();
     }
 
-    // "Fully exit fullscreen": every fullscreen element of every document.
+    // "Fully exit fullscreen", in the next rendering update.
     private void FullyExitFullscreen()
+    {
+        _fullscreenChanges.Add(LeaveFullscreen);
+        _needsFrame = true;
+    }
+
+    // Every fullscreen element of every document leaves fullscreen now.
+    private void LeaveFullscreen()
     {
         foreach (var context in _top.Descendants().Reverse().ToList())
         {
@@ -159,7 +189,7 @@ internal sealed partial class Page
                 continue;
             }
 
-            foreach (var element in document.TopLayer.Where(Fullscreen.IsFullscreen).Reverse().ToList())
+            foreach (var element in Fullscreen.ElementsOf(document).Reverse().ToList())
             {
                 Fullscreen.Leave(document, element);
                 _fullscreenEvents.Add(("fullscreenchange", element, document));
@@ -204,15 +234,22 @@ internal sealed partial class Page
     /// </summary>
     private void RunFullscreenSteps()
     {
-        if (_fullscreenEvents.Count == 0 && _fullscreenPromises.Count == 0 && !_hostFullscreen)
+        if (_fullscreenChanges.Count == 0 && _fullscreenEvents.Count == 0 && _fullscreenPromises.Count == 0 && !_hostFullscreen)
         {
             return;
+        }
+
+        var changes = _fullscreenChanges.ToList();
+        _fullscreenChanges.Clear();
+        foreach (var change in changes)
+        {
+            change();
         }
 
         if (_top.Descendants().Any(context => context.Document is { } document
             && document.TopLayer.Any(element => Fullscreen.IsFullscreen(element) && (!element.IsConnected || context.Document != element.NodeDocument))))
         {
-            FullyExitFullscreen();
+            LeaveFullscreen();
         }
 
         // Document by document in frame tree order, each document's events in the order they were queued (OrderBy is stable);

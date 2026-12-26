@@ -390,13 +390,13 @@ internal sealed class MainWindow : Window
     /// <summary>The window's render scaling for the check page's address; null while the window is not shown yet and does not know it.</summary>
     private double? SessionScaling => IsVisible ? RenderScaling : null;
 
-    /// <summary>The window of the page's last popup; null before the first.</summary>
     /// <summary>The hint "Esc zum Beenden" while the page is in fullscreen (#1507).</summary>
     internal Border FullscreenHint => _fullscreenHint;
 
     /// <summary>How long the fullscreen hint shows; a test sets it longer than it runs, so its screenshot shows the hint.</summary>
     internal TimeSpan FullscreenHintDuration { get; set; } = TimeSpan.FromSeconds(3);
 
+    /// <summary>The window of the page's last popup; null before the first.</summary>
     internal MainWindow? LastPopup { get; private set; }
 
     /// <summary>

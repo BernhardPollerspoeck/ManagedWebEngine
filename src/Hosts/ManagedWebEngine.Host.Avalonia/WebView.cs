@@ -631,6 +631,8 @@ public sealed class WebView : Control
         MaskedSite = Core.MaskedSite;
         IsUserAgentMasked = Core.IsUserAgentMasked;
         IsCertificateErrorAllowed = Core.IsCertificateErrorAllowed;
+        // An element in fullscreen fills the view without the page's scrollbar, as in Chrome (#1507).
+        _scrollBar.IsVisible = !Core.IsFullscreen;
 
         var scrollbar = Core.Scrollbar;
         _scrollBar.ViewportSize = scrollbar.ViewportSize;

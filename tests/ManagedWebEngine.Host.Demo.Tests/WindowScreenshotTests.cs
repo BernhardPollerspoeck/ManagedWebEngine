@@ -776,7 +776,8 @@ public sealed class WindowScreenshotTests
     public async Task The_fullscreen_sample_puts_its_player_and_the_window_into_fullscreen_with_the_hint_and_esc_leaves_it()
     {
         // The start page links the sample (#1507): a player of its own whose button calls requestFullscreen(). A click on it
-        // (user activation) puts the player into fullscreen; the window goes fullscreen without its toolbar and shows the hint
+        // (user activation) puts the player into fullscreen; the window goes fullscreen without its toolbar and the view without its
+        // scrollbar, and shows the hint
         // "Esc zum Beenden" (here longer than the test runs, so the screenshot shows it). Esc gives the window and the page back.
         Assert.Contains("href=\"FullscreenSample.html\"", File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "StartPage.html")));
         var sampleUrl = new Uri(Path.Combine(AppContext.BaseDirectory, "FullscreenSample.html")).AbsoluteUri;
@@ -803,20 +804,20 @@ public sealed class WindowScreenshotTests
             _ = connection.SendAsync(new PointerInput(view.Page, PointerAction.Down, x, y, MouseButton.Left, MouseButtons.Left, Modifiers.None, 0));
             _ = connection.SendAsync(new PointerInput(view.Page, PointerAction.Up, x, y, MouseButton.Left, MouseButtons.None, Modifiers.None, 50));
             RunUntil(window, () => lines.Contains("fullscreen player") && window.WindowState == global::Avalonia.Controls.WindowState.FullScreen && LayOut(window) && IsDone(view, 1));
-            var entered = (State: window.WindowState, Hint: window.FullscreenHint.IsVisible, view.Core.IsFullscreen);
+            var entered = (State: window.WindowState, Hint: window.FullscreenHint.IsVisible, view.Core.IsFullscreen, Scrollbar: view.ScrollBar.IsVisible);
             var fullscreen = Save(window, "fullscreen.png");
 
             window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
             window.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
             RunUntil(window, () => lines.Contains("fullscreen none") && window.WindowState != global::Avalonia.Controls.WindowState.FullScreen);
-            var left = (State: window.WindowState, Hint: window.FullscreenHint.IsVisible, view.Core.IsFullscreen);
+            var left = (State: window.WindowState, Hint: window.FullscreenHint.IsVisible, view.Core.IsFullscreen, Scrollbar: view.ScrollBar.IsVisible);
             window.Close();
             return (Entered: entered, Left: left, Files: new[] { sample, fullscreen }, Lines: lines, Connection: connection);
         }, TestContext.Current.CancellationToken);
 
         await result.Connection.DisposeAsync();
-        Assert.Equal((global::Avalonia.Controls.WindowState.FullScreen, true, true), result.Entered);
-        Assert.Equal((global::Avalonia.Controls.WindowState.Normal, false, false), result.Left);
+        Assert.Equal((global::Avalonia.Controls.WindowState.FullScreen, true, true, false), result.Entered);
+        Assert.Equal((global::Avalonia.Controls.WindowState.Normal, false, false, true), result.Left);
         Assert.Equal(["fullscreen player", "fullscreen none"], result.Lines.Where(line => line.StartsWith("fullscreen ", StringComparison.Ordinal)));
         Assert.All(result.Files, file => Assert.True(new FileInfo(file).Length > 0));
     }

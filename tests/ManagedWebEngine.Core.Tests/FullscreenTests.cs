@@ -63,8 +63,13 @@ public sealed class FullscreenTests
         await session.WaitForAsync("fs.join()", "change box box,resolved true");
         Assert.Equal("[true,true,true,\"0 0 400 300\"]", await session.EvaluateAsync(
             "[box.matches(':fullscreen'), document.querySelector(':fullscreen') === box, document.fullscreen, rect(box)]"));
-        await session.EvaluateAsync("fs = []; document.exitFullscreen().then(() => fs.push('exited')), 0");
-        await session.WaitForAsync("fs.join()", "change box null,exited");
+        // The fullscreen element changes with fullscreenchange in the rendering update, not at once (as in Chrome), so a
+        // second exitFullscreen() before it is fulfilled too.
+        await session.EvaluateAsync("""
+            fs = []; document.exitFullscreen().then(() => fs.push('exited'));
+            fs.push('still ' + name(document.fullscreenElement)); document.exitFullscreen().then(() => fs.push('exited twice')), 0
+            """);
+        await session.WaitForAsync("fs.join()", "still box,change box null,exited,exited twice");
         Assert.Equal(new FullscreenRequested(Page, false), await session.NextMessageAsync<FullscreenRequested>());
         Assert.Equal("[false,null,\"10 10 100 50\"]", await session.EvaluateAsync("[box.matches(':fullscreen'), document.fullscreenElement, rect(box)]"));
 
@@ -79,6 +84,33 @@ public sealed class FullscreenTests
         Assert.False((await session.NextMessageAsync<FullscreenRequested>()).Fullscreen);
         await session.WaitForAsync("fs.join()", "change box box,resolved true,change box null");
         Assert.Equal("[null,\"10 10 100 50\"]", await session.EvaluateAsync("[document.fullscreenElement, rect(box)]"));
+    }
+
+    [Fact]
+    public async Task The_root_in_fullscreen_stays_the_page_that_fills_the_viewport_and_scrolls()
+    {
+        // document.documentElement.requestFullscreen(), common on real pages: the root only gets its flag (as in Chrome), it
+        // is no top-layer box, so the page keeps its layout and its scrolling.
+        await using var session = await MediaTests.Session.OpenAsync("""
+            <script>
+              var fs = [];
+              document.addEventListener('click', () => document.documentElement.requestFullscreen().then(() => fs.push('resolved')));
+              document.addEventListener('fullscreenchange', () => fs.push('change ' + (document.fullscreenElement === document.documentElement)));
+            </script>
+            <div id="tall" style="height:2000px;background:green"></div>
+            """);
+        Assert.Equal("[400,2000]", await session.WaitForAsync(
+            "[document.documentElement.clientWidth, document.getElementById('tall').offsetHeight]", "[400,2000]"));
+
+        await session.ClickAsync(new Primitives.Point(20, 20));
+        Assert.True((await session.NextMessageAsync<FullscreenRequested>()).Fullscreen);
+        await session.SendAsync(new FullscreenAnswered(Page, true));
+        await session.WaitForAsync("fs.join()", "change true,resolved");
+        Assert.Equal("[true,400,2000,500]", await session.EvaluateAsync("""
+            scrollTo(0, 500);
+            [document.documentElement.matches(':fullscreen'), document.documentElement.clientWidth,
+              document.getElementById('tall').offsetHeight, scrollY]
+            """));
     }
 
     [Fact]
