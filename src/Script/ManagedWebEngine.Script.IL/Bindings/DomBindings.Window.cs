@@ -28,9 +28,20 @@ internal sealed class ScreenData
 }
 
 /// <summary>A MediaQueryList (CSSOM View 4.2): an event target over its query; matches asks the host each time.</summary>
-internal sealed class MediaQueryListData(string media) : EventTarget
+internal sealed class MediaQueryListData(string media, bool matches) : EventTarget
 {
     public string Media { get; } = media;
+
+    /// <summary>The outcome at the last evaluation, so a resize that changes it fires change.</summary>
+    public bool Matches { get; set; } = matches;
+}
+
+/// <summary>A MediaQueryListEvent (CSSOM View 4.2): the change event of a MediaQueryList.</summary>
+internal sealed class MediaQueryListEventData(string type) : Event(type)
+{
+    public string Media { get; init; } = string.Empty;
+
+    public bool Matches { get; init; }
 }
 
 /// <summary>A DOMRect or DOMRectReadOnly (Geometry 1, 4).</summary>
@@ -70,6 +81,7 @@ internal sealed class ComputedStyleData(Element element, string? pseudoElement)
 /// </summary>
 internal sealed partial class DomBindings
 {
+    private readonly List<WeakReference<MediaQueryListData>> _mediaQueryLists = [];
     private string _windowName = string.Empty;
     private object _opener = null!;
     private string? _stateText;
@@ -84,6 +96,7 @@ internal sealed partial class DomBindings
     {
         var global = Realm.GlobalObject;
         global.Prototype = _prototypes["Window"];
+        Window.AddEventListener("resize", new MediaQueryUpdate(this));
         var location = Wrap(new LocationData());
         var history = Wrap(new HistoryData());
         var navigator = Wrap(new NavigatorData());
@@ -164,12 +177,16 @@ internal sealed partial class DomBindings
                 Host.Print();
                 return Undefined.Value;
             }),
+            new OperationMember("reportError", 1, (_, args) => ReportError(args)),
             new OperationMember("focus", 0, (_, _) => Undefined.Value),
             new OperationMember("blur", 0, (_, _) => Undefined.Value),
             new OperationMember("matchMedia", 1, (_, args) =>
             {
                 WebIdl.Require(args, 1, "Window", "matchMedia");
-                return Wrap(new MediaQueryListData(WebIdl.DomString(args[0])));
+                var media = WebIdl.DomString(args[0]);
+                var list = new MediaQueryListData(media, Host.MatchMedia(media));
+                _mediaQueryLists.Add(new WeakReference<MediaQueryListData>(list));
+                return Wrap(list);
             }),
             new OperationMember("getComputedStyle", 1, (_, args) =>
             {
@@ -254,30 +271,34 @@ internal sealed partial class DomBindings
     private object ScrollViewport(object[] args, bool relative)
     {
         var viewport = Host.GetViewport();
-        double x, y;
-        var behavior = ScriptScrollBehavior.Auto;
+        var (x, y) = ScrollArguments(args, relative ? 0 : viewport.ScrollX, relative ? 0 : viewport.ScrollY);
+        Host.ScrollViewport(relative ? viewport.ScrollX + x : x, relative ? viewport.ScrollY + y : y, BehaviorOf(args), relative);
+        return Undefined.Value;
+    }
+
+    /// <summary>The x and y of scroll arguments: two numbers, or an options object whose missing left or top keep the given values.</summary>
+    private static (double X, double Y) ScrollArguments(object[] args, double currentX, double currentY)
+    {
         if (args.Length > 0 && args[0] is JsObject options)
         {
             var left = Operations.Get(options, "left");
             var top = Operations.Get(options, "top");
-            x = left is Undefined ? relative ? 0 : viewport.ScrollX : Finite(Operations.ToNumber(left));
-            y = top is Undefined ? relative ? 0 : viewport.ScrollY : Finite(Operations.ToNumber(top));
-            behavior = WebIdl.DomString(Operations.Get(options, "behavior")) switch
+            return (left is Undefined ? currentX : Finite(Operations.ToNumber(left)), top is Undefined ? currentY : Finite(Operations.ToNumber(top)));
+        }
+
+        return (args.Length > 0 ? Finite(Operations.ToNumber(args[0])) : currentX, args.Length > 1 ? Finite(Operations.ToNumber(args[1])) : currentY);
+    }
+
+    /// <summary>The behavior member of a scroll call's options object: auto when there is none, or an unknown value.</summary>
+    private static ScriptScrollBehavior BehaviorOf(object[] args) =>
+        args.Length > 0 && args[0] is JsObject options
+            ? WebIdl.DomString(Operations.Get(options, "behavior")) switch
             {
                 "smooth" => ScriptScrollBehavior.Smooth,
                 "instant" => ScriptScrollBehavior.Instant,
                 _ => ScriptScrollBehavior.Auto,
-            };
-        }
-        else
-        {
-            x = args.Length > 0 ? Finite(Operations.ToNumber(args[0])) : relative ? 0 : viewport.ScrollX;
-            y = args.Length > 1 ? Finite(Operations.ToNumber(args[1])) : relative ? 0 : viewport.ScrollY;
-        }
-
-        Host.ScrollViewport(relative ? viewport.ScrollX + x : x, relative ? viewport.ScrollY + y : y, behavior, relative);
-        return Undefined.Value;
-    }
+            }
+            : ScriptScrollBehavior.Auto;
 
     private static double Finite(double value) => double.IsFinite(value) ? value : 0;
 
@@ -522,6 +543,40 @@ internal sealed partial class DomBindings
             return Undefined.Value;
         }),
     ]);
+
+    private InterfaceDefinition MediaQueryListEventInterface() => new("MediaQueryListEvent", "Event", 1, args =>
+    {
+        var (type, init, bubbles, cancelable, composed) = EventInit(args, "MediaQueryListEvent", "MediaQueryListEventInit");
+        return new MediaQueryListEventData(type)
+        {
+            Bubbles = bubbles, Cancelable = cancelable, Composed = composed, Media = WebIdl.StringMember(init, "media"),
+            Matches = WebIdl.Boolean(WebIdl.Member(init, "matches")),
+        };
+    },
+    [
+        new AttributeMember("media", self => This<MediaQueryListEventData>(self).Media),
+        new AttributeMember("matches", self => This<MediaQueryListEventData>(self).Matches),
+    ]);
+
+    /// <summary>
+    /// After a resize of the window, every live MediaQueryList whose outcome changed fires change (CSSOM View 4.2,
+    /// "evaluate media queries and report changes"), in the order the lists were made, as in Jint.
+    /// </summary>
+    private sealed class MediaQueryUpdate(DomBindings bindings) : IEventListener
+    {
+        public void HandleEvent(Event @event)
+        {
+            bindings._mediaQueryLists.RemoveAll(reference => !reference.TryGetTarget(out _));
+            foreach (var reference in bindings._mediaQueryLists.ToArray())
+            {
+                if (reference.TryGetTarget(out var list) && bindings.Host.MatchMedia(list.Media) is var matches && matches != list.Matches)
+                {
+                    list.Matches = matches;
+                    list.DispatchEvent(new MediaQueryListEventData("change") { Media = list.Media, Matches = matches, IsTrusted = true });
+                }
+            }
+        }
+    }
 
     // ----- Geometry -----
 

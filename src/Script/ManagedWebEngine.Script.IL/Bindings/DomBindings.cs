@@ -27,6 +27,7 @@ internal sealed partial class DomBindings
         }
 
         SetUpWindow();
+        SetUpGeometry();
         SetUpEventHandlers();
     }
 
@@ -42,7 +43,7 @@ internal sealed partial class DomBindings
     private IEnumerable<InterfaceDefinition> Interfaces() =>
     [
         DomExceptionInterface(), EventTargetInterface(), EventInterface(), .. EventInterfaces(), WindowInterface(), LocationInterface(),
-        HistoryInterface(), NavigatorInterface(), ScreenInterface(), MediaQueryListInterface(), .. GeometryInterfaces(),
+        HistoryInterface(), NavigatorInterface(), ScreenInterface(), MediaQueryListInterface(), MediaQueryListEventInterface(), .. GeometryInterfaces(),
         ComputedStyleInterface(), .. PerformanceInterfaces(), .. ObserverInterfaces(),
     ];
 

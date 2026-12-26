@@ -287,7 +287,7 @@ internal sealed partial class Realm : IScriptRealm
             return new ScriptResult(new ScriptError(ScriptErrorKind.Syntax, "SyntaxError: This control flow is not supported yet (" + compileError.Message + ")", null, source.Url, 0, 0) { Name = "SyntaxError" });
         }
 
-        return Run(source.Url, () =>
+        return RunReported(source.Url, () =>
         {
             var previousUrl = _scriptUrl;
             _scriptUrl = source.Url;
@@ -317,7 +317,7 @@ internal sealed partial class Realm : IScriptRealm
 
         var args = arguments?.Select(FromHost).ToArray() ?? [];
         _enteringMicrotask = scriptCallback.Microtask;
-        return Run(_options.DocumentUrl, () => function.Call(Undefined.Value, args));
+        return RunReported(_options.DocumentUrl, () => function.Call(Undefined.Value, args));
     }
 
     public void DefineGlobal(string name, object? value)
@@ -370,6 +370,21 @@ internal sealed partial class Realm : IScriptRealm
     }
 
     private ScriptResult Run(string url, Func<object> body) => new(Execute(url, body, out _, out _));
+
+    /// <summary>
+    /// Runs a script or a callback of the host as a job; a JavaScript exception it did not catch goes to the bindings' "report
+    /// an exception" (the error event at the window) before the result goes back to the host.
+    /// </summary>
+    private ScriptResult RunReported(string url, Func<object> body)
+    {
+        var error = Execute(url, body, out _, out var thrown);
+        if (error is not null && thrown is not null && Bindings is { } bindings && !_disposed)
+        {
+            bindings.ReportUncaught(thrown, error);
+        }
+
+        return new ScriptResult(error);
+    }
 
     /// <summary>
     /// Runs <paramref name="body"/> as a job of the realm under its limits: its value, or the error it ended with and, for a
@@ -445,6 +460,12 @@ internal sealed partial class Realm : IScriptRealm
             Operations.CurrentRealm = previous;
         }
     }
+
+    /// <summary>The report of an uncaught exception of the running script (reportError, #1475).</summary>
+    public ScriptError ErrorFor(object value) => ErrorOf(value, _scriptUrl ?? _options.DocumentUrl);
+
+    /// <summary>A value's string for a report; "exception" when converting it throws.</summary>
+    public string SafeText(object value) => SafeString(value);
 
     private ScriptError ErrorOf(object value, string url)
     {

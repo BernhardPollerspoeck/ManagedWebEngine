@@ -10,8 +10,54 @@ namespace ManagedWebEngine.Script.IL.Bindings;
 /// handlers (HTML 8.1.8): the <c>on*</c> attributes of the window (and of HTMLElement and Document once the DOM core defines
 /// them) and the handler content attributes, compiled on first use after the host's CSP check.
 /// </summary>
+/// <summary>An ErrorEvent (HTML 8.1.7.1): the error event of "report an exception" at the window, or one a script makes.</summary>
+internal sealed class ErrorEventData(string type) : Event(type)
+{
+    public string Message { get; init; } = string.Empty;
+
+    public string Filename { get; init; } = string.Empty;
+
+    public uint Lineno { get; init; }
+
+    public uint Colno { get; init; }
+
+    public object Error { get; init; } = null!;
+}
+
 internal sealed partial class DomBindings
 {
+    /// <summary>
+    /// HTML "report an exception" for an exception no script caught (a script's or a callback's of the host, #1475): a
+    /// cancelable ErrorEvent at the window, so window.onerror and the error listeners (testharness.js's) see it. The console
+    /// report stays the host's, from the script's result, as for Jint.
+    /// </summary>
+    public void ReportUncaught(object thrown, ScriptError error) => Realm.RunCallback(() =>
+        Window.DispatchEvent(new ErrorEventData("error")
+        {
+            Cancelable = true, IsTrusted = true, Message = error.Message.StartsWith("Uncaught ", StringComparison.Ordinal) ? error.Message : "Uncaught " + error.Message,
+            Filename = error.Url, Lineno = (uint)Math.Max(0, error.Line), Colno = (uint)Math.Max(0, error.Column), Error = thrown,
+        }));
+
+    /// <summary>
+    /// reportError(e) (HTML 8.1.4.6): a cancelable ErrorEvent at the window; when nobody cancels it, the host's report of an
+    /// uncaught exception, as in Jint.
+    /// </summary>
+    private object ReportError(object[] args)
+    {
+        WebIdl.Require(args, 1, "Window", "reportError");
+        var error = Realm.ErrorFor(args[0]);
+        var @event = new ErrorEventData("error")
+        {
+            Cancelable = true, Message = "Uncaught " + Realm.SafeText(args[0]), Filename = error.Url, Error = args[0],
+        };
+        if (Window.DispatchEvent(@event))
+        {
+            Host.ReportError(error);
+        }
+
+        return Undefined.Value;
+    }
+
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<EventTarget, Dictionary<string, HandlerListener>> _handlers = new();
 
     private static string EventInterfaceNameOf(Event @event) => @event switch
@@ -29,6 +75,8 @@ internal sealed partial class DomBindings
         HashChangeEvent => "HashChangeEvent",
         BeforeUnloadEvent => "BeforeUnloadEvent",
         ToggleEvent => "ToggleEvent",
+        ErrorEventData => "ErrorEvent",
+        MediaQueryListEventData => "MediaQueryListEvent",
         _ => "Event",
     };
 
@@ -320,6 +368,24 @@ internal sealed partial class DomBindings
                 }
             }),
         ]);
+        yield return new InterfaceDefinition("ErrorEvent", "Event", 1, args =>
+        {
+            var (type, init, bubbles, cancelable, composed) = EventInit(args, "ErrorEvent", "ErrorEventInit");
+            var error = WebIdl.Member(init, "error");
+            return new ErrorEventData(type)
+            {
+                Bubbles = bubbles, Cancelable = cancelable, Composed = composed, Message = WebIdl.StringMember(init, "message"),
+                Filename = WebIdl.StringMember(init, "filename"), Lineno = (uint)WebIdl.IntegerMember(init, "lineno"),
+                Colno = (uint)WebIdl.IntegerMember(init, "colno"), Error = error is Undefined ? null! : error,
+            };
+        },
+        [
+            new AttributeMember("message", self => This<ErrorEventData>(self).Message),
+            new AttributeMember("filename", self => This<ErrorEventData>(self).Filename),
+            new AttributeMember("lineno", self => (double)This<ErrorEventData>(self).Lineno),
+            new AttributeMember("colno", self => (double)This<ErrorEventData>(self).Colno),
+            new AttributeMember("error", self => This<ErrorEventData>(self).Error),
+        ]);
         yield return new InterfaceDefinition("ToggleEvent", "Event", 1, args =>
         {
             var (type, init, bubbles, cancelable, composed) = EventInit(args, "ToggleEvent", "ToggleEventInit");
@@ -512,6 +578,20 @@ internal sealed partial class DomBindings
         {
             if (bindings.Compile(this) is not JsFunction function)
             {
+                return Undefined.Value;
+            }
+
+            if (@event is ErrorEventData { Type: "error" } error && ReferenceEquals(@event.CurrentTarget, bindings.Window))
+            {
+                // The window's onerror is an OnErrorEventHandler (HTML 8.1.8.1): called with message, filename, lineno, colno and
+                // error of an ErrorEvent, and true cancels the event.
+                var handled = function.Call(bindings.Realm.GlobalObject,
+                    [error.Message, error.Filename, (double)error.Lineno, (double)error.Colno, error.Error]);
+                if (handled is true)
+                {
+                    @event.PreventDefault();
+                }
+
                 return Undefined.Value;
             }
 
