@@ -33,6 +33,9 @@ public interface IMediaBackend
     /// <paramref name="frames"/>.
     /// </summary>
     IMediaSegmentPlayer CreateSegmentPlayer(IVideoFrameSink frames);
+
+    /// <summary>The decoders and encoders of WebCodecs (#1512); null where the backend has none.</summary>
+    IMediaCodecs? Codecs => null;
 }
 
 /// <summary>

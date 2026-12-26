@@ -52,6 +52,9 @@ public sealed class GStreamerMediaBackend : IMediaBackend
 
     public IMediaSegmentPlayer CreateSegmentPlayer(IVideoFrameSink frames) => new Segments.SegmentedPlayer(CreatePlayer, CanPlaySegments, frames);
 
+    /// <summary>The WebCodecs decoders and encoders (#1512) on the elements of this system (GStreamerCodecs).</summary>
+    public IMediaCodecs? Codecs { get; } = new GStreamerCodecs();
+
     private static bool Initialize()
     {
         if (Native.gst_init_check(0, 0, out var error) == 0)

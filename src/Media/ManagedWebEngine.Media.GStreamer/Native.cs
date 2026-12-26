@@ -32,6 +32,14 @@ internal static unsafe partial class Native
     public const int BufferPtsOffset = 72;
     public const int MapInfoSize = 104, MapInfoDataOffset = 16, MapInfoSizeOffset = 24;
 
+    // WebCodecs (#1512): GstMiniObject's flags, GstBuffer's duration, GST_BUFFER_FLAG_DELTA_UNIT, GST_CLOCK_TIME_NONE and the
+    // message types EOS and ERROR; stable through GStreamer 1.x as the offsets above.
+    public const int MiniObjectFlagsOffset = 16, BufferDurationOffset = 88;
+    public const uint BufferFlagDeltaUnit = 1 << 13;
+    public const long ClockTimeNone = -1;
+    public const int MessageEos = 1, MessageError = 2;
+    private const string GstVideo = "libgstvideo-1.0.so.0";
+
     /// <summary>True if the GStreamer core, app, GObject and GLib libraries of the system can be loaded.</summary>
     public static bool TryLoad()
     {
@@ -156,6 +164,27 @@ internal static unsafe partial class Native
 
     [LibraryImport(GstApp)]
     public static partial int gst_app_src_end_of_stream(nint appsrc);
+
+    [LibraryImport(Gst, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial nint gst_bin_get_by_name(nint bin, string name);
+
+    [LibraryImport(Gst)]
+    public static partial int gst_element_send_event(nint element, nint gstEvent);
+
+    [LibraryImport(Gst, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial nint gst_structure_get_value(nint structure, string field);
+
+    [LibraryImport(GstApp)]
+    public static partial nint gst_app_sink_try_pull_sample(nint appsink, ulong timeout);
+
+    [LibraryImport(GstApp)]
+    public static partial int gst_app_sink_is_eos(nint appsink);
+
+    [LibraryImport(GstVideo)]
+    public static partial nint gst_video_event_new_upstream_force_key_unit(ulong runningTime, int allHeaders, uint count);
+
+    [LibraryImport(GObject)]
+    public static partial nint g_value_get_boxed(nint value);
 
     [LibraryImport(GObject, StringMarshalling = StringMarshalling.Utf8)]
     public static partial ulong g_signal_connect_data(nint instance, string signal, nint handler, nint data, nint destroy, int flags);

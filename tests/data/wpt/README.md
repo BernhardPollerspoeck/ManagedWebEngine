@@ -250,6 +250,26 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   (forms 4 of 439, webrtc 3 of 614, mediacapture-streams 6 of 212). `baseline.txt` went up by the reftests (4578 + 54 of 11209 + 158),
   `baseline-testharness-all.txt` by the testharness.js subtests (37285 + 3911 of 81475 + 11257). Their testharness.js pages run in
   the nightly run of every page (`--wpt-testharness-all`), not in the default one.
+- WebCodecs (#1512), at the same commit: all of `webcodecs/` (163 files, 0.9 MB): its 11 testharness.js pages, its 75
+  `.any.js` and 6 `.window.js` tests (every `.any.js` has a window global; 180 window pages with their
+  `// META: variant=`s), the `.headers` files of the `crossOriginIsolated` tests, the helper pages and scripts (`utils.js`,
+  the `*-utils.js` and `*-setup.js` scripts, `webgl-test-utils.js`, the four `.helper.html` pages,
+  `serialization.crossAgentCluster.serviceworker.js`) and every media file (0.35 MB together): the video samples
+  (`av1.mp4`, `h264.mp4`, `h264_444.mp4`, `h264_interlaced.mp4`, `h264_sei.mp4`, `h265.mp4`, `vp8.webm`, `vp9.mp4`,
+  `four-colors.mp4` and the Annex B streams `h264.annexb`, `h264_sei.annexb`, `h265.annexb`), the audio samples (`sfx-*`
+  and `sfx.*`: AAC in MP4 and ADTS, FLAC, MP3, Opus and Vorbis in Ogg, PCM, A-law and µ-law in WAV) and the images
+  (`four-colors*` in AVIF, GIF, JPEG, PNG and WebP, `animated-zero-delay.gif`, and `pattern.png`, which no test names).
+  The files they name outside it were here already (`/common/media.js`, `/common/get-host-info.sub.js`,
+  `/resources/idlharness.js`, `/service-workers/service-worker/resources/test-helpers.sub.js`,
+  `/webrtc/RTCPeerConnection-helper.js`); `/resources/WebIDLParser.js`, which `idlharness.https.any.js` names, is not
+  upstream. Left out as above: the `.sub.` page `videoFrame-construction.crossOriginSource.sub.html`, the four `-crash`
+  pages (`image-decoder-disconnect-readable-stream-crash`, `image-decoder-transfer-nondetachable-crash`,
+  `imagedecoder-bmp-in-ico-crash` and `imagedecoder-zero-length-crash`, all `.https.html`), `META.yml`, `WEB_FEATURES.yml`
+  and the README; the directory has no tentative, `-manual` and `.worker.js` tests. 54 of the vendored tests are
+  `.https.` pages or scripts (no secure context here); the static server sends no `.headers` files (so the
+  `crossOriginIsolated` tests are not cross-origin isolated), has no second origin for the `crossAgentCluster` and
+  `crossOrigin` pages, and serves the audio and video files and `.avif` as `application/octet-stream`. Their pages run in
+  the nightly run of every page (`--wpt-testharness-all`), not in the default one.
 - The runner's reftest run takes the reftests of `css/` (so also `css/css-shadow/`), of the JavaScript directories, of
   `html/canvas/`, of the dialog, popover and inert directories, of `shadow-dom/`, `intersection-observer/`,
   `resize-observer/` and `svg/`; its testharness run takes every testharness.js page that is no reftest and the generated window
