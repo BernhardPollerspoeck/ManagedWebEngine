@@ -26,10 +26,10 @@ two hours in all, so the runs here are 30 min and 20 min. The 2 h run is the sam
 | Renderers ended by the heartbeat (`Unresponsive`, 10 s) | 9 | 6 |
 | Navigations without a load event within 60 s | 67 | 24 |
 | Figures (`GetPerformanceMetrics`) not answered within 40 s | 54 | 18 |
-| Leak suspects (steady growth: > 50 MB/h, R² ≥ 0.5) | host, tab-2 (one renderer) | host, tab-4 (two renderers), tab-8 (one renderer) |
+| Leak suspects (steady growth: > 50 MB/h, R² ≥ 0.5, at least 10 min after the warm-up) | host | host |
 | Crash check | failed (page 8's renderer ended by the heartbeat 21 s after the kill) | failed, falsely (see below) |
 
-Run 1 is rated with the growth rule of the final tool (warm-up per process, R² ≥ 0.5), computed again from its `samples.csv`.
+Both runs are rated here with the growth rule of the final tool (warm-up per process, R² ≥ 0.5, a series rated only when it covers at least 10 min after its warm-up), computed again from their `samples.csv`. The `report.md` in `soak-first-run/` was written by an earlier version of the tool, which rated series of 3 samples and so also named tab-4 and tab-8 as suspects.
 
 ### Leak suspects
 
@@ -38,11 +38,12 @@ Run 1 is rated with the growth rule of the final tool (warm-up per process, R² 
    only the `RendererProcessManager` and the soak tool, which keeps about 600 small sample records, so the growth is most
    likely in the process manager (per-page state, frames of remote frames, metrics gatherings). Next step: a heap dump
    (`dotnet-gcdump`) of the host after an hour. Follow-up ticket.
-2. **Renderers that grow while they go through the sites**: tab-4 (6431 MB/h over 6 samples and 3285 MB/h over 18 samples,
-   R² 0.55 and 0.63) and tab-8 (3 samples) in run 2, tab-2 (1389 MB/h, R² 0.51) in run 1. Most renderer series go up and
-   down by 100 to 400 MB between sites (R² below 0.3) and are not suspects. The steep series are short, because the
-   renderers were ended (OOM, heartbeat) before they were long enough. A 2 h run on a machine with more memory says whether they keep
-   growing. Follow-up ticket after that run.
+2. **Renderers that climb steeply for a few minutes**: tab-4 (6431 MB/h over 6 samples and 3285 MB/h over 18 samples,
+   R² 0.55 and 0.63) and tab-8 (98 → 398 MB in 40 s while loading vandle) in run 2, tab-2 (1389 MB/h over 26 samples, R²
+   0.51) in run 1. These series cover less than 10 min after their warm-up, because the renderers were ended (OOM,
+   heartbeat) or started late; that is the loading of a site or two, not yet steady growth, so the tool does not rate them.
+   Most renderer series go up and down by 100 to 400 MB between sites (R² below 0.3). A 2 h run on a machine with more
+   memory says whether the renderers grow over hours.
 3. **Frame renderers** (cross-site iframes, summed): 32 MB to 158 MB in run 2, but not steady (R² 0.11). Not a suspect yet.
 4. **The network process** stays flat (10.5 MB/h, R² 0.00; 88 to 103 MB).
 
@@ -66,8 +67,10 @@ Run 1 is rated with the growth rule of the final tool (warm-up per process, R² 
   load of the parallel builds). The check counts every crash in its window, also unrelated ones.
 - Run 2 failed falsely: page 3's renderer had been ended by the heartbeat 46 s before the kill and was started again on
   its next site after the kill, which the check counted as a changed renderer. Fixed in the tool afterwards: only pages that
-  had a renderer at the kill count. The short whole run of `tests/ManagedWebEngine.Soak.Tests` (two pages, local pages)
-  passes the check every time.
+  had a renderer at the kill count. Also changed afterwards: a crashed page goes on at once on its next site (before, it
+  waited for the end of its dwell time), and the check waits the load timeout plus 60 s for its new load (before, a fixed
+  120 s). The short whole run of `tests/ManagedWebEngine.Soak.Tests` (two pages, local pages) passes the check every time;
+  the long runs were not repeated with the final tool.
 
 ## Follow-up points
 

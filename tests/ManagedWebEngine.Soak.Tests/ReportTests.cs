@@ -50,21 +50,4 @@ public sealed class ReportTests : IDisposable
         Assert.Contains("No leak suspect", md, StringComparison.Ordinal);
         Assert.Contains("Crash check: not done: no kill asked (--no-kill).", md, StringComparison.Ordinal);
     }
-
-    [Fact]
-    public void The_crash_check_passes_only_when_the_killed_page_alone_crashed_and_loaded_again()
-    {
-        var before = new Dictionary<int, int?> { [1] = 21, [2] = 22 };
-
-        Assert.True(SoakRun.Judge(20, true, false, TimeSpan.FromMinutes(31), before, before).Passed);
-        var other = SoakRun.Judge(20, true, true, TimeSpan.FromMinutes(31), before, new Dictionary<int, int?> { [1] = 21, [2] = null });
-        Assert.False(other.Passed);
-        Assert.Contains("another page crashed as well", other.Detail, StringComparison.Ordinal);
-        Assert.Contains("the renderer of page 3 changed", other.Detail, StringComparison.Ordinal);
-        Assert.Contains("did not load again", SoakRun.Judge(20, true, false, null, before, before).Detail, StringComparison.Ordinal);
-        Assert.False(SoakRun.Judge(null, false, false, null, before, before).Passed);
-        // Page 3 had no renderer at the kill (it crashed before); its new one is no sign of the kill.
-        Assert.True(SoakRun.Judge(20, true, false, TimeSpan.FromMinutes(31), new Dictionary<int, int?> { [1] = 21, [2] = null },
-            new Dictionary<int, int?> { [1] = 21, [2] = 30 }).Passed);
-    }
 }

@@ -68,6 +68,7 @@ internal static class ProcessMemory
             }
             catch (UnauthorizedAccessException)
             {
+                // A process of another user: never one below the host.
             }
         }
 

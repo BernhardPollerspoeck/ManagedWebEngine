@@ -29,9 +29,16 @@ internal static class GrowthRating
     public const double MinRSquared = 0.5;
 
     /// <summary>
+    /// The shortest time a series must cover after its warm-up to be rated (and at least the warm-up itself): a few minutes
+    /// are only the loading of a site or two, which climbs steadily but is no leak.
+    /// </summary>
+    public static readonly TimeSpan MinSpan = TimeSpan.FromMinutes(10);
+
+    /// <summary>
     /// The growth of every series in <paramref name="samples"/> after its warm-up (<paramref name="warmup"/> from the series'
     /// first sample, so a renderer started again warms up too), in the order the series first appear; a series with fewer than
-    /// <see cref="MinSamples"/> samples after its warm-up is left out.
+    /// <see cref="MinSamples"/> samples after its warm-up, or covering less than <see cref="MinSpan"/> and less than the warm-up
+    /// after it, is left out.
     /// </summary>
     public static IReadOnlyList<Growth> Rate(IEnumerable<Sample> samples, TimeSpan warmup, double thresholdMbPerHour)
     {
@@ -40,7 +47,7 @@ internal static class GrowthRating
         {
             var start = series.Min(sample => sample.Elapsed);
             var points = series.Where(sample => sample.Elapsed >= start + warmup).OrderBy(sample => sample.Elapsed).ToList();
-            if (points.Count < MinSamples)
+            if (points.Count < MinSamples || points[^1].Elapsed - points[0].Elapsed < (warmup > MinSpan ? warmup : MinSpan))
             {
                 continue;
             }

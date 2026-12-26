@@ -71,6 +71,18 @@ public sealed class GrowthTests
     }
 
     [Fact]
+    public void A_series_that_covers_only_a_few_minutes_after_the_warm_up_is_not_rated()
+    {
+        // A renderer started late in the run: 20 s samples, loading a site steeply for 3 minutes after its warm-up.
+        var late = Enumerable.Range(0, 54).Select(i => new Sample(TimeSpan.FromSeconds(i * 20), "tab-8", 50, (100 + i * 5L) * Mb));
+
+        Assert.Empty(GrowthRating.Rate(late, TimeSpan.FromMinutes(15), 50));
+        // Without a warm-up the series still has to cover the shortest span.
+        Assert.Empty(GrowthRating.Rate(late.Take(28), TimeSpan.Zero, 50));
+        Assert.Single(GrowthRating.Rate(late, TimeSpan.Zero, 50));
+    }
+
+    [Fact]
     public void The_fit_of_points_without_spread_is_zero()
     {
         Assert.Equal((0, 0), GrowthRating.Fit([(1, 5), (1, 7)]));

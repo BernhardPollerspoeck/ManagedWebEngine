@@ -21,10 +21,12 @@ internal sealed record SoakResult(IReadOnlyList<Sample> Samples, IReadOnlyList<S
 /// shared network process, the GPU and media processes on demand), each going through the sites in its own order and
 /// staying <see cref="SoakOptions.Dwell"/> on each. Every <see cref="SoakOptions.Interval"/> it samples the resident set of
 /// every process below the host and asks every page for its performance figures. A <see cref="PageCrashed"/> is a crash
-/// (or a hang, when the renderer stopped answering its heartbeat), a navigation without a load event within
+/// (or a hang, when the renderer stopped answering its heartbeat), after which the page goes on at once on its next site in a
+/// new renderer; a navigation without a load event within
 /// <see cref="SoakOptions.LoadTimeout"/> and figures that do not come within two intervals are hangs. At
 /// <see cref="SoakOptions.KillAt"/> the renderer of the first page is killed: only that page may crash, the others keep their
-/// renderers, and the page loads again on its next site.
+/// renderers, and the page loads again on its next site. An exception or a cancellation ends the run early with what it
+/// measured so far, as a "stopped" event.
 /// </summary>
 internal sealed class SoakRun(SoakOptions options, IReadOnlyList<Site> sites)
 {
@@ -38,12 +40,10 @@ internal sealed class SoakRun(SoakOptions options, IReadOnlyList<Site> sites)
         public TimeSpan NavigatedAt;
         public bool Loaded;
         public bool HangReported;
-        public bool Crashed;
-        public long LastLoadedNavigation;
     }
 
-    /// <summary>The longest wait after the kill for the killed page to load again.</summary>
-    internal static readonly TimeSpan KillVerdictLimit = TimeSpan.FromSeconds(120);
+    /// <summary>The time a renderer may take to start, on top of the load timeout, in the crash check's wait.</summary>
+    private static readonly TimeSpan RendererStartAllowance = TimeSpan.FromSeconds(60);
 
     private readonly List<Sample> _samples = [];
     private readonly List<SoakEvent> _events = [];
@@ -72,6 +72,33 @@ internal sealed class SoakRun(SoakOptions options, IReadOnlyList<Site> sites)
         }, CancellationToken.None);
 
         _clock.Start();
+        var killCheck = new KillCheck(false, false, options.KillAt is null ? "no kill asked (--no-kill)" : "the run ended before the kill");
+        try
+        {
+            killCheck = await LoopAsync(manager, messages, killCheck, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            _events.Add(new SoakEvent(_clock.Elapsed, "stopped", 0, "-", "the run was cancelled"));
+        }
+        catch (Exception exception)
+        {
+            // The samples so far still go into the report.
+            _events.Add(new SoakEvent(_clock.Elapsed, "stopped", 0, "-", $"the run stopped: {exception.GetType().Name}: {exception.Message}"));
+        }
+
+        await stop.CancelAsync();
+        await reading;
+        return new SoakResult(_samples, _events, killCheck, _clock.Elapsed);
+    }
+
+    /// <summary>The longest wait after the kill for the killed page to load again: the load timeout and a renderer's start.</summary>
+    private TimeSpan KillVerdictLimit => options.LoadTimeout + RendererStartAllowance;
+
+    private async Task<KillCheck> LoopAsync(RendererProcessManager manager, Channel<EngineMessage> messages, KillCheck killCheck,
+        CancellationToken cancellationToken)
+    {
         var tabs = Enumerable.Range(0, options.Tabs).Select(i => new Tab(i) { Next = i * sites.Count / Math.Max(1, options.Tabs) }).ToList();
         foreach (var tab in tabs)
         {
@@ -81,7 +108,6 @@ internal sealed class SoakRun(SoakOptions options, IReadOnlyList<Site> sites)
 
         var nextSample = TimeSpan.Zero;
         (TimeSpan At, Dictionary<int, int?> Others, int Victim, bool CrashSeen, bool OthersCrashed, TimeSpan? ReloadedAt)? kill = null;
-        var killCheck = new KillCheck(false, false, options.KillAt is null ? "no kill asked (--no-kill)" : "the run ended before the kill");
         // A crash check under way holds the end of the run until its verdict (at most KillVerdictLimit after the kill).
         while ((_clock.Elapsed < options.Duration || kill is not null && !killCheck.Done) && !cancellationToken.IsCancellationRequested)
         {
@@ -112,7 +138,6 @@ internal sealed class SoakRun(SoakOptions options, IReadOnlyList<Site> sites)
                         break;
                     case LoadStateChanged { State: LoadState.Complete } load when load.Navigation == tab.Navigation:
                         tab.Loaded = true;
-                        tab.LastLoadedNavigation = load.Navigation.Value;
                         if (kill is { } k && tab.Index == 0 && k.CrashSeen && k.ReloadedAt is null)
                         {
                             kill = k with { ReloadedAt = _clock.Elapsed };
@@ -125,11 +150,16 @@ internal sealed class SoakRun(SoakOptions options, IReadOnlyList<Site> sites)
                         await manager.SendAsync(new Navigate(tab.Page, tab.Navigation, requested.Url), cancellationToken);
                         break;
                     case NavigationFailed failed when failed.Navigation == tab.Navigation:
-                        // Not a crash nor a hang: a site that is not reachable; the page stays until its next site.
+                        // Not a crash nor a hang: a site that is not reachable; the page stays until its next site. After the
+                        // kill it still shows the page's new renderer answering.
                         tab.Loaded = true;
+                        if (kill is { } kf && tab.Index == 0 && kf.CrashSeen && kf.ReloadedAt is null)
+                        {
+                            kill = kf with { ReloadedAt = _clock.Elapsed };
+                        }
+
                         break;
                     case PageCrashed crashed:
-                        tab.Crashed = true;
                         var isKill = kill is { } kk && tab.Index == 0 && !kk.CrashSeen;
                         _events.Add(new SoakEvent(_clock.Elapsed, isKill ? "kill" : crashed.Reason == PageCrashReason.Unresponsive ? "hang" : "crash",
                             tab.Index + 1, tab.Site.Name, $"{crashed.Reason}: {crashed.Message}"));
@@ -138,6 +168,13 @@ internal sealed class SoakRun(SoakOptions options, IReadOnlyList<Site> sites)
                             kill = tab.Index == 0 ? kc with { CrashSeen = true } : kc with { OthersCrashed = kc.OthersCrashed || kc.ReloadedAt is null };
                         }
 
+                        // The crashed renderer answers no figures; the page goes on at once on its next site (a new renderer).
+                        foreach (var id in _pendingMetrics.Where(p => p.Value.Tab == tab).Select(p => p.Key).ToList())
+                        {
+                            _pendingMetrics.Remove(id);
+                        }
+
+                        await NavigateAsync(manager, tab, cancellationToken);
                         break;
                     case PerformanceMetricsReported metrics when _pendingMetrics.Remove(metrics.RequestId, out var pending):
                         _samples[pending.Row] = _samples[pending.Row] with
@@ -164,13 +201,13 @@ internal sealed class SoakRun(SoakOptions options, IReadOnlyList<Site> sites)
             var now = _clock.Elapsed;
             foreach (var tab in tabs)
             {
-                if (!tab.Loaded && !tab.HangReported && !tab.Crashed && now - tab.NavigatedAt > options.LoadTimeout)
+                if (!tab.Loaded && !tab.HangReported && now - tab.NavigatedAt > options.LoadTimeout)
                 {
                     tab.HangReported = true;
                     _events.Add(new SoakEvent(now, "hang", tab.Index + 1, tab.Site.Name, $"no load event within {options.LoadTimeout.TotalSeconds:0} s"));
                 }
 
-                if (now - tab.NavigatedAt >= options.Dwell && (tab.Loaded || tab.HangReported || tab.Crashed))
+                if (now - tab.NavigatedAt >= options.Dwell && (tab.Loaded || tab.HangReported))
                 {
                     await NavigateAsync(manager, tab, cancellationToken);
                 }
@@ -179,11 +216,8 @@ internal sealed class SoakRun(SoakOptions options, IReadOnlyList<Site> sites)
             foreach (var (id, pending) in _pendingMetrics.Where(p => now - p.Value.Asked > 2 * options.Interval).ToList())
             {
                 _pendingMetrics.Remove(id);
-                if (!pending.Tab.Crashed)
-                {
-                    _events.Add(new SoakEvent(now, "hang", pending.Tab.Index + 1, _samples[pending.Row].Site ?? "-",
-                        $"no answer to GetPerformanceMetrics within {(2 * options.Interval).TotalSeconds:0} s"));
-                }
+                _events.Add(new SoakEvent(now, "hang", pending.Tab.Index + 1, _samples[pending.Row].Site ?? "-",
+                    $"no answer to GetPerformanceMetrics within {(2 * options.Interval).TotalSeconds:0} s"));
             }
 
             if (now >= nextSample)
@@ -195,9 +229,17 @@ internal sealed class SoakRun(SoakOptions options, IReadOnlyList<Site> sites)
             // The kill waits for the first page's renderer (it may still start, or be started again after a crash).
             if (options.KillAt is { } killAt && kill is null && now >= killAt && manager.GetProcessId(tabs[0].Page) is { } victim)
             {
-                kill = (now, tabs.Skip(1).ToDictionary(t => t.Index, t => manager.GetProcessId(t.Page)), victim, false, false, null);
-                using var renderer = Process.GetProcessById(victim);
-                renderer.Kill(entireProcessTree: true);
+                try
+                {
+                    using var renderer = Process.GetProcessById(victim);
+                    renderer.Kill(entireProcessTree: true);
+                    kill = (now, tabs.Skip(1).ToDictionary(t => t.Index, t => manager.GetProcessId(t.Page)), victim, false, false, null);
+                }
+                catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
+                {
+                    // The renderer ended on its own just before (the manager has not reported it yet): the kill waits for
+                    // the page's next renderer.
+                }
             }
 
             if (kill is { } check && !killCheck.Done && (check.ReloadedAt is not null || now - check.At > KillVerdictLimit))
@@ -206,16 +248,14 @@ internal sealed class SoakRun(SoakOptions options, IReadOnlyList<Site> sites)
             }
         }
 
-
-        await stop.CancelAsync();
-        await reading;
-        return new SoakResult(_samples, _events, killCheck, _clock.Elapsed);
+        return killCheck;
     }
 
     private KillCheck JudgeKill(RendererProcessManager manager, List<Tab> tabs, int? victim, bool crashSeen, bool othersCrashed,
         TimeSpan? reloadedAt, Dictionary<int, int?> others, TimeSpan now)
     {
-        var verdict = Judge(victim, crashSeen, othersCrashed, reloadedAt, others, tabs.Skip(1).ToDictionary(t => t.Index, t => manager.GetProcessId(t.Page)));
+        var verdict = Judge(victim, crashSeen, othersCrashed, reloadedAt, others,
+            tabs.Skip(1).ToDictionary(t => t.Index, t => manager.GetProcessId(t.Page)), KillVerdictLimit);
         _events.Add(new SoakEvent(now, "kill-check", 1, tabs[0].Site.Name, (verdict.Passed ? "passed: " : "FAILED: ") + verdict.Detail));
         return verdict;
     }
@@ -223,9 +263,10 @@ internal sealed class SoakRun(SoakOptions options, IReadOnlyList<Site> sites)
     /// <summary>
     /// The verdict of the crash check: the killed renderer's page crashed and loaded again on a new renderer, and every other
     /// page that had a renderer at the kill kept it (the same process id before and after) without a crash in between.
+    /// <paramref name="limit"/>: how long the check waited for the new load.
     /// </summary>
     internal static KillCheck Judge(int? victim, bool crashSeen, bool othersCrashed, TimeSpan? reloadedAt,
-        IReadOnlyDictionary<int, int?> othersBefore, IReadOnlyDictionary<int, int?> othersAfter)
+        IReadOnlyDictionary<int, int?> othersBefore, IReadOnlyDictionary<int, int?> othersAfter, TimeSpan limit)
     {
         if (victim is null)
         {
@@ -243,7 +284,7 @@ internal sealed class SoakRun(SoakOptions options, IReadOnlyList<Site> sites)
 
         if (reloadedAt is null)
         {
-            problems.Add($"the page did not load again within {KillVerdictLimit.TotalSeconds:0} s");
+            problems.Add($"the page did not load again within {limit.TotalSeconds:0} s");
         }
 
         if (othersCrashed)
@@ -269,7 +310,6 @@ internal sealed class SoakRun(SoakOptions options, IReadOnlyList<Site> sites)
         tab.NavigatedAt = _clock.Elapsed;
         tab.Loaded = false;
         tab.HangReported = false;
-        tab.Crashed = false;
         await manager.SendAsync(new Navigate(tab.Page, tab.Navigation, tab.Site.Url), cancellationToken);
     }
 

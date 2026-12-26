@@ -16,6 +16,6 @@ internal sealed record SoakOptions(int Tabs, TimeSpan Duration, TimeSpan Interva
     public static SoakOptions Default { get; } = new(8, TimeSpan.FromHours(2), TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(60),
         TimeSpan.FromSeconds(60), TimeSpan.FromMinutes(15), 50, KillAt: null);
 
-    /// <summary>The kill of the crash check: the time given, or half the run.</summary>
+    /// <summary>The default time of the crash check's kill: half the run.</summary>
     public static TimeSpan HalfTime(TimeSpan duration) => duration / 2;
 }
