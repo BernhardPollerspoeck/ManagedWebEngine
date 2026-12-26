@@ -362,7 +362,8 @@ public sealed class WasmTests
 
         public async ValueTask DisposeAsync()
         {
-            _listener.Stop();
+            // Close alone: after Stop, Close removes the prefixes again and so binds the port anew, which fails with "Address
+            // already in use" once another test has taken the port.
             _listener.Close();
             try
             {
