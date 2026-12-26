@@ -774,17 +774,19 @@ public sealed class WindowScreenshotTests
     [Fact]
     public async Task A_confirm_of_the_page_shows_the_demos_dialog_and_its_answer_goes_back_to_the_script_and_print_opens_the_print_preview()
     {
-        // The page draws first and asks after its load, so the screenshot shows the page under the dialog (#1271).
+        // The page draws first and asks once it is loaded, so the screenshot shows the page under the dialog (#1271). The test
+        // starts the question after the view saw the load complete: a timer of the page could ask before the engine reports
+        // Complete, and the open confirm would hold that back until the test's wait ran out.
         // A fixed name: the address bar in the screenshot stays the same from run to run.
         var page = Path.Combine(Path.GetTempPath(), "managedwebengine-js-dialog.html");
         File.WriteAllText(page, """
             <!DOCTYPE html><title>Drafts</title>
             <body style="font-family:sans-serif;margin:24px"><h1>Drafts</h1><p>One draft, last saved 5 minutes ago.</p>
             <script>
-              onload = () => setTimeout(() => {
+              function ask() {
                 console.log('confirm ' + confirm('Delete the draft "Holiday plans"?'));
                 print();
-              }, 50);
+              }
             </script></body>
             """);
         var pdfFolder = Directory.CreateTempSubdirectory("mwe-demo-print-").FullName;
@@ -823,7 +825,9 @@ public sealed class WindowScreenshotTests
                 };
                 window.Show();
 
-                RunUntil(window, () => window.ScriptDialog.Open is not null && !view.IsLoading && view.LastFrame is not null);
+                WaitFor(window, () => IsDone(view, 1), "the loaded page");
+                _ = connection.SendAsync(new EvaluateScript(view.Page, 1, "setTimeout(ask)", true, false, null));
+                WaitFor(window, () => window.ScriptDialog.Open is not null && view.LastFrame is not null, "the confirm dialog");
                 var dialog = window.ScriptDialog.Open;
                 Assert.NotNull(dialog);
                 Assert.Equal(JavaScriptDialogKind.Confirm, dialog.Kind);
@@ -833,38 +837,37 @@ public sealed class WindowScreenshotTests
                 var file = Save(window, "js-dialog.png");
 
                 window.ScriptDialog.Close(accept: true);
-                RunUntil(window, () => lines.Contains("confirm true"));
 
                 // window.print() after the confirm opens the print preview (#1485); "Drucken" there prints through the system dialog.
-                RunUntil(window, () => previews.Count == 1 && previews[0].IsVisible && previews[0].IsPrinterAvailable && !previews[0].IsBusy);
-                Assert.True(previews.Count == 1 && previews[0].IsVisible && previews[0].IsPrinterAvailable && !previews[0].IsBusy, $"Waited in vain: previews.Count == 1 && previews[0].IsVisible && previews[0].IsPrinterAvailable && !previews[0].IsBusy (previews {previews.Count}, printed {printed.Count})");
+                // The preview is waited for first: the confirm's console line may come only once the page's script goes on.
+                WaitFor(window, () => previews.Count == 1 && previews[0].IsVisible && previews[0].IsPrinterAvailable && !previews[0].IsBusy,
+                    "the preview of window.print()");
                 previews[0].PrintButton.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.Button.ClickEvent));
-                RunUntil(window, () => printed.Count == 1 && !previews[0].IsVisible);
-                Assert.True(printed.Count == 1 && !previews[0].IsVisible, $"Waited in vain: printed.Count == 1 && !previews[0].IsVisible (previews {previews.Count}, printed {printed.Count})");
+                WaitFor(window, () => printed.Count == 1 && !previews[0].IsVisible, "the first print and the preview closed");
+                WaitFor(window, () => lines.Contains("confirm true"), "the confirm's answer in the console");
                 // Ctrl+P and the menu entry "Drucken…" open the preview too; its "Kopf- und Fußzeilen" asks for headers and footers.
                 window.KeyPressQwerty(PhysicalKey.P, RawInputModifiers.Control);
-                RunUntil(window, () => previews.Count == 2 && previews[1].IsVisible && previews[1].IsPrinterAvailable && !previews[1].IsBusy);
-                Assert.True(previews.Count == 2 && previews[1].IsVisible && previews[1].IsPrinterAvailable && !previews[1].IsBusy, $"Waited in vain: previews.Count == 2 && previews[1].IsVisible && previews[1].IsPrinterAvailable && !previews[1].IsBusy (previews {previews.Count}, printed {printed.Count})");
+                WaitFor(window, () => previews.Count == 2 && previews[1].IsVisible && previews[1].IsPrinterAvailable && !previews[1].IsBusy,
+                    "the preview of Ctrl+P");
                 previews[1].Close();
                 window.PrintMenuItem.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
-                RunUntil(window, () => previews.Count == 3 && previews[2].IsVisible && previews[2].IsPrinterAvailable && !previews[2].IsBusy);
-                Assert.True(previews.Count == 3 && previews[2].IsVisible && previews[2].IsPrinterAvailable && !previews[2].IsBusy, $"Waited in vain: previews.Count == 3 && previews[2].IsVisible && previews[2].IsPrinterAvailable && !previews[2].IsBusy (previews {previews.Count}, printed {printed.Count})");
+                WaitFor(window, () => previews.Count == 3 && previews[2].IsVisible && previews[2].IsPrinterAvailable && !previews[2].IsBusy,
+                    "the preview of the menu entry");
                 previews[2].HeadersBox.IsChecked = true;
-                RunUntil(window, () => !previews[2].IsBusy);
-                Assert.True(!previews[2].IsBusy, $"Waited in vain: !previews[2].IsBusy (previews {previews.Count}, printed {printed.Count})");
+                WaitFor(window, () => !previews[2].IsBusy, "the preview with headers and footers");
                 previews[2].PrintButton.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.Button.ClickEvent));
-                RunUntil(window, () => printed.Count == 2 && !previews[2].IsVisible);
-                Assert.True(printed.Count == 2 && !previews[2].IsVisible, $"Waited in vain: printed.Count == 2 && !previews[2].IsVisible (previews {previews.Count}, printed {printed.Count})");
+                WaitFor(window, () => printed.Count == 2 && !previews[2].IsVisible, "the second print and the preview closed");
                 // "Kopf- und Fußzeilen" of the menu (#1455): checked, "Als PDF drucken…" asks for a file and prints with them.
                 window.HeadersAndFootersMenuItem.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
                 window.PrintToPdfMenuItem.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
-                RunUntil(window, () => pdfs.Count == 1 && File.Exists(pdfs[0]) && window.Notice is { } shown && shown.Contains(Path.GetFileName(pdfs[0]), StringComparison.Ordinal));
+                WaitFor(window, () => pdfs.Count == 1 && File.Exists(pdfs[0]) && window.Notice is { } shown && shown.Contains(Path.GetFileName(pdfs[0]), StringComparison.Ordinal),
+                    "the PDF of \"Als PDF drucken…\" and its notice");
                 var notice = window.Notice;
                 // "Cache leeren" (#1431) clears the engine's HTTP cache; the page stays as it is.
                 window.ClearCacheMenuItem.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
                 // The window's menu "⋮" with both print entries, "Kopf- und Fußzeilen" checked and "Cache leeren".
                 window.MenuButton.Flyout!.ShowAt(window.MenuButton);
-                RunUntil(window, () => window.MenuButton.Flyout.IsOpen);
+                WaitFor(window, () => window.MenuButton.Flyout.IsOpen, "the open menu");
                 var menu = Save(window, "print-menu.png");
                 window.MenuButton.Flyout.Hide();
                 window.Close();
@@ -1636,6 +1639,13 @@ public sealed class WindowScreenshotTests
     // settled window: its pending layout pass runs first, so a size change that a handled message caused (the loading bar
     // hidden at Complete, the inspector docked) is in the bounds before the condition reads them. Nothing runs between the
     // last check and the return, so the state the condition saw is the state the caller asserts and captures.
+    /// <summary>Runs the window until <paramref name="done"/> holds and fails with <paramref name="what"/> when it does not within RunUntil's time.</summary>
+    private static void WaitFor(global::Avalonia.Controls.Window window, Func<bool> done, string what)
+    {
+        RunUntil(window, done);
+        Assert.True(done(), $"Waited in vain for {what}.");
+    }
+
     private static void RunUntil(global::Avalonia.Controls.Window window, Func<bool> done)
     {
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);

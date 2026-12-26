@@ -53,6 +53,7 @@ public sealed class PrintPreviewDialog : Window
     private readonly CheckBox _headers = new() { Content = "Kopf- und Fußzeilen" };
     private readonly TextBlock _summary = new() { FontWeight = FontWeight.SemiBold };
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brushes.Firebrick, IsVisible = false };
+    private readonly TextBlock _previewError = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brushes.Firebrick, IsVisible = false };
     private readonly Button _print = new() { Content = "Drucken", MinWidth = 96, HorizontalContentAlignment = HorizontalAlignment.Center };
     private readonly Button _cancel = new() { Content = "Abbrechen", MinWidth = 96, HorizontalContentAlignment = HorizontalAlignment.Center };
     private readonly Button _previous = new() { Content = "‹", Padding = new Thickness(10, 2) };
@@ -128,6 +129,7 @@ public sealed class PrintPreviewDialog : Window
         options.Children.Add(new TextBlock { Text = "Optionen", Margin = new Thickness(0, 8, 0, 0), Opacity = 0.75 });
         options.Children.Add(_backgrounds);
         options.Children.Add(_headers);
+        options.Children.Add(_previewError);
         options.Children.Add(_status);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(16) };
         buttons.Children.Add(_print);
@@ -187,6 +189,10 @@ public sealed class PrintPreviewDialog : Window
     /// <summary>The number and size of a page's image (its pixels are in the bitmap only), or null while it is not rendered.</summary>
     internal PrintPreviewPage? PageImage(int number) => _slots.FirstOrDefault(slot => slot.Number == number)?.Page;
 
+    /// <summary>The size of a page's sheet in the preview (DIPs) and its top in the scrolled panel, or null for a page not shown.</summary>
+    internal (double Width, double Height, double Top)? Sheet(int number) =>
+        _slots.FirstOrDefault(slot => slot.Number == number) is { } slot ? (slot.Image.Width, slot.Height, slot.Top) : null;
+
     /// <summary>The pixels of a page's image as shown (BGRA8 premultiplied, tightly packed), or null while it is not rendered.</summary>
     internal unsafe byte[]? PagePixels(int number)
     {
@@ -215,7 +221,10 @@ public sealed class PrintPreviewDialog : Window
     /// <summary>The hint below the destination, or null when it is hidden.</summary>
     internal string? PrinterHint => _printerHint.IsVisible ? _printerHint.Text : null;
 
-    /// <summary>The error below the buttons, or null.</summary>
+    /// <summary>The error of the last preview request, or null.</summary>
+    internal string? PreviewError => _previewError.IsVisible ? _previewError.Text : null;
+
+    /// <summary>The error of the last "Drucken" or "Speichern", or null; it stays until the next one.</summary>
     internal string? Status => _status.IsVisible ? _status.Text : null;
 
     /// <summary>The text of the page navigation, e.g. "Seite 2 von 5".</summary>
@@ -375,9 +384,15 @@ public sealed class PrintPreviewDialog : Window
 
                 if (!_dirty)
                 {
+                    var resized = false;
                     foreach (var page in rendered.Pages)
                     {
-                        _slots.FirstOrDefault(slot => slot.Number == page.Number)?.Show(page);
+                        resized |= _slots.FirstOrDefault(slot => slot.Number == page.Number)?.Show(page) ?? false;
+                    }
+
+                    if (resized)
+                    {
+                        Restack();
                     }
                 }
             }
@@ -455,6 +470,20 @@ public sealed class PrintPreviewDialog : Window
         UpdateLayout();
     }
 
+    // A page of another size than the first (a named @page, a landscape page between portrait ones) moves the pages below it.
+    private void Restack()
+    {
+        var top = _pagePanel.Margin.Top;
+        foreach (var slot in _slots)
+        {
+            slot.Top = top;
+            top += slot.Height + PageGap + 20;
+        }
+
+        UpdateLayout();
+        UpdatePageLabel();
+    }
+
     private void ClearPages()
     {
         _slots.Clear();
@@ -470,13 +499,13 @@ public sealed class PrintPreviewDialog : Window
         try
         {
             var preview = await _view.Core.RenderPrintPreviewAsync(options, PreviewZoom * RenderScaling, pages);
-            _status.IsVisible = false;
+            _previewError.IsVisible = false;
             return preview;
         }
         catch (InvalidOperationException exception)
         {
-            _status.Text = $"Vorschau nicht möglich: {exception.Message}";
-            _status.IsVisible = true;
+            _previewError.Text = $"Vorschau nicht möglich: {exception.Message}";
+            _previewError.IsVisible = true;
             return null;
         }
     }
@@ -601,11 +630,12 @@ public sealed class PrintPreviewDialog : Window
             Top = top;
             Image = new Image { Width = width, Height = height, Stretch = Stretch.Fill };
             Root = new StackPanel { Spacing = 4 };
-            Root.Children.Add(new Border
+            _sheet = new Border
             {
                 Width = width, Height = height, Background = Brushes.White, Child = Image,
                 BoxShadow = BoxShadows.Parse("0 1 4 0 #60000000"),
-            });
+            };
+            Root.Children.Add(_sheet);
             Root.Children.Add(new TextBlock
             {
                 Text = number.ToString(CultureInfo.CurrentCulture), Foreground = Brushes.White, FontSize = 12, Height = 16,
@@ -615,9 +645,11 @@ public sealed class PrintPreviewDialog : Window
 
         public int Number { get; }
 
-        public double Height { get; }
+        private readonly Border _sheet;
 
-        public double Top { get; }
+        public double Height { get; private set; }
+
+        public double Top { get; set; }
 
         public Image Image { get; }
 
@@ -627,13 +659,22 @@ public sealed class PrintPreviewDialog : Window
 
         public PrintPreviewPage? Page { get; private set; }
 
-        public unsafe void Show(PrintPreviewPage page)
+        /// <summary>Shows the page's image at its own size; true when that size differs from the sheet's so far.</summary>
+        public unsafe bool Show(PrintPreviewPage page)
         {
             // The pixels live on in the bitmap only, so a page in view costs one image.
             Page = page with { Pixels = [] };
+            var (width, height) = (page.WidthMm * 96 / 25.4 * PreviewZoom, page.HeightMm * 96 / 25.4 * PreviewZoom);
+            var resized = Math.Abs(width - _sheet.Width) > 0.5 || Math.Abs(height - Height) > 0.5;
+            if (resized)
+            {
+                _sheet.Width = Image.Width = width;
+                _sheet.Height = Image.Height = Height = height;
+            }
+
             if (page.PixelWidth <= 0 || page.PixelHeight <= 0)
             {
-                return;
+                return resized;
             }
 
             var bitmap = new WriteableBitmap(new PixelSize(page.PixelWidth, page.PixelHeight), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
@@ -647,6 +688,7 @@ public sealed class PrintPreviewDialog : Window
             }
 
             Image.Source = bitmap;
+            return resized;
         }
     }
 }

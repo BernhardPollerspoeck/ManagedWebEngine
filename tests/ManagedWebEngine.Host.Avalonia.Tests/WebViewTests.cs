@@ -612,6 +612,35 @@ public sealed class WebViewTests
     });
 
     [Fact]
+    public Task A_page_of_another_size_gets_a_sheet_of_its_size_and_the_pages_below_it_move() => Run((view, engine) =>
+    {
+        PrintPreviewDialog? opened = null;
+        view.PrintPreviewOpening = dialog =>
+        {
+            opened = dialog;
+            dialog.SystemPrintAvailable = () => Task.FromResult(false);
+        };
+        var closed = view.ShowPrintPreviewAsync();
+
+        // Three pages: A4 portrait, then a landscape one (its own @page), then portrait again.
+        AnswerPreview(engine, NextPreview(engine, 0), 3, 1);
+        var preview = opened!;
+        Pump(() => !preview.IsBusy && preview.PageNumbers.Count == 3);
+        preview.GoToPage(1);
+        var request = NextPreview(engine, 1);
+        Assert.StartsWith("2", request.PreviewPages, StringComparison.Ordinal);
+        AnswerPreview(engine, request, 3, 2, 1122.5f, 793.7f);
+        Pump(() => preview.PageImage(2) is not null);
+        var (first, second, third) = (preview.Sheet(1)!.Value, preview.Sheet(2)!.Value, preview.Sheet(3)!.Value);
+        Assert.Equal((673.5, 476.2), (Math.Round(second.Width, 1), Math.Round(second.Height, 1)));
+        Assert.Equal((476.2, 673.5), (Math.Round(first.Width, 1), Math.Round(first.Height, 1)));
+        // The landscape sheet is lower than the others: the third page starts right below it.
+        Assert.Equal(second.Top + second.Height + 36, third.Top, 3);
+        preview.Close();
+        Pump(() => closed.IsCompleted);
+    });
+
+    [Fact]
     public Task Every_option_of_the_print_preview_reaches_the_preview_the_system_print_dialog_and_the_pdf() => Run((view, engine) =>
     {
         var folder = Directory.CreateTempSubdirectory("mwe-preview-options-").FullName;
