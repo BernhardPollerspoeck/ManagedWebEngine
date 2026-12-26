@@ -86,6 +86,7 @@ internal sealed class MainWindow : Window
     private readonly ScriptDialog _scriptDialog = new();
     private readonly AuthDialog _authDialog = new();
     private readonly ClipboardDialog _clipboardDialog = new();
+    private readonly PermissionDialog _permissionDialog = new();
     private readonly SecurityKeyDialog _securityKeyDialog = new();
     private readonly PasskeyList _passkeys;
 
@@ -256,7 +257,7 @@ internal sealed class MainWindow : Window
         var layers = new Grid();
         // The passkey list (#1427) lies under the field of the page, over the page but below the dialogs.
         _passkeys = new PasskeyList(_view);
-        layers.Children.AddRange([content, _passkeys, _scriptDialog, _authDialog, _clipboardDialog, _securityKeyDialog]);
+        layers.Children.AddRange([content, _passkeys, _scriptDialog, _authDialog, _clipboardDialog, _permissionDialog, _securityKeyDialog]);
         Content = layers;
 
         // The tab and the split view's test side are pages of one engine, so they share its cookies.
@@ -286,6 +287,9 @@ internal sealed class MainWindow : Window
         _view.AuthenticationRequested += (_, e) => _authDialog.Show(e);
         // navigator.clipboard.read (#1423): the person is asked every time.
         _view.Core.ClipboardReadRequested += (_, e) => _clipboardDialog.Show(e);
+        // Camera, microphone and screen (#1504): the stored decisions answer without asking, the rest asks the person.
+        _view.Core.PermissionStore = DemoEngine.Permissions;
+        _view.Core.PermissionRequested += (_, e) => _permissionDialog.Show(e);
         _view.AuthenticatorPromptRequested += (_, e) => _securityKeyDialog.Show(e);
         // The check page learns the desktop session from its address (#1461).
         _view.LinkClicked += (_, e) =>
@@ -684,6 +688,8 @@ internal sealed class MainWindow : Window
     internal AuthDialog AuthDialog => _authDialog;
 
     internal ClipboardDialog ClipboardDialog => _clipboardDialog;
+
+    internal PermissionDialog PermissionDialog => _permissionDialog;
 
     internal SecurityKeyDialog SecurityKeyDialog => _securityKeyDialog;
 
