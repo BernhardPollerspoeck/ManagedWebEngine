@@ -396,16 +396,22 @@ if [ "$run_wpt" -eq 1 ]; then
     2>&1 | tee "$results/wpt-testharness.log"
   testharness_status=${PIPESTATUS[0]}
   phase_end
+  # The own engine's step below gets what both steps left of the budget (#1533: it was the only WPT step without one).
+  if [ "$wpt_all" -eq 0 ]; then
+    left=$((wpt_budget_seconds - ($(date +%s) - wpt_started)))
+    wpt_budget_args=(--budget "$((left > 0 ? left : 0))")
+  fi
 fi
 
 # The dom/events testharness.js pages once more on the own engine Script.IL (#1473), against its own baseline: whenever the
 # step above takes them against their baseline, and with --wpt-all. Its pages fail fast while the own engine has no DOM core
-# yet (about half a minute); numbers into report.md, never the exit code without --gate.
+# yet (about half a minute); without --wpt-all within what the two steps above left of the WPT budget (#1533), as they are;
+# numbers into report.md, never the exit code without --gate.
 testharness_il_status=skipped
 if [ "$run_wpt" -eq 1 ] && { [ "$wpt_all" -eq 1 ] || [ "${testharness_args[0]}" = tests/ManagedWebEngine.Conformance.Wpt/baseline-testharness.txt ]; }; then
   phase_begin "WPT testharness.js pages (own engine)"
   dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release --no-build -- \
-    "${gate_args[@]}" --engine il --testharness tests/data/wpt "$results/wpt-testharness-il" \
+    "${wpt_budget_args[@]}" "${gate_args[@]}" --engine il --testharness tests/data/wpt "$results/wpt-testharness-il" \
     tests/ManagedWebEngine.Conformance.Wpt/baseline-testharness-il.txt dom/events/ \
     2>&1 | tee "$results/wpt-testharness-il.log"
   testharness_il_status=${PIPESTATUS[0]}
