@@ -271,7 +271,8 @@ internal static class DemoEngine
     /// <summary>
     /// The renderer process options of <see cref="StartOutOfProcess"/>: both sandboxes on or both off, and the recommended memory
     /// limit per renderer (<see cref="RendererProcessOptions.RecommendedMemoryLimitBytes"/>), so a page that takes too much
-    /// memory crashes alone and shows the crash page.
+    /// memory crashes alone and shows the crash page. The renderers keep localStorage and IndexedDB in memory, per process: only
+    /// <see cref="Start"/> (--in-process) keeps them in <see cref="StorageFolder"/> and <see cref="IndexedDbFolder"/> (#1488, a known gap).
     /// </summary>
     internal static RendererProcessOptions OutOfProcessOptions(bool sandbox) => new()
     {
