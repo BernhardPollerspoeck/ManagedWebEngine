@@ -42,6 +42,9 @@ internal sealed class SoakRun(SoakOptions options, IReadOnlyList<Site> sites)
         public long LastLoadedNavigation;
     }
 
+    /// <summary>The longest wait after the kill for the killed page to load again.</summary>
+    internal static readonly TimeSpan KillVerdictLimit = TimeSpan.FromSeconds(120);
+
     private readonly List<Sample> _samples = [];
     private readonly List<SoakEvent> _events = [];
     private readonly Dictionary<long, (Tab Tab, TimeSpan Asked, int Row)> _pendingMetrics = [];
@@ -77,9 +80,10 @@ internal sealed class SoakRun(SoakOptions options, IReadOnlyList<Site> sites)
         }
 
         var nextSample = TimeSpan.Zero;
-        (TimeSpan At, Dictionary<int, int?> Others, int? Victim, bool CrashSeen, bool OthersCrashed, TimeSpan? ReloadedAt)? kill = null;
+        (TimeSpan At, Dictionary<int, int?> Others, int Victim, bool CrashSeen, bool OthersCrashed, TimeSpan? ReloadedAt)? kill = null;
         var killCheck = new KillCheck(false, false, options.KillAt is null ? "no kill asked (--no-kill)" : "the run ended before the kill");
-        while (_clock.Elapsed < options.Duration && !cancellationToken.IsCancellationRequested)
+        // A crash check under way holds the end of the run until its verdict (at most KillVerdictLimit after the kill).
+        while ((_clock.Elapsed < options.Duration || kill is not null && !killCheck.Done) && !cancellationToken.IsCancellationRequested)
         {
             using (var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
             {
@@ -188,28 +192,32 @@ internal sealed class SoakRun(SoakOptions options, IReadOnlyList<Site> sites)
                 await SampleAsync(manager, tabs, now, cancellationToken);
             }
 
-            if (options.KillAt is { } killAt && kill is null && now >= killAt)
+            // The kill waits for the first page's renderer (it may still start, or be started again after a crash).
+            if (options.KillAt is { } killAt && kill is null && now >= killAt && manager.GetProcessId(tabs[0].Page) is { } victim)
             {
-                var victim = manager.GetProcessId(tabs[0].Page);
                 kill = (now, tabs.Skip(1).ToDictionary(t => t.Index, t => manager.GetProcessId(t.Page)), victim, false, false, null);
-                if (victim is { } pid)
-                {
-                    using var renderer = Process.GetProcessById(pid);
-                    renderer.Kill(entireProcessTree: true);
-                }
+                using var renderer = Process.GetProcessById(victim);
+                renderer.Kill(entireProcessTree: true);
             }
 
-            if (kill is { } check && !killCheck.Done && (check.ReloadedAt is not null || now - check.At > TimeSpan.FromSeconds(120)))
+            if (kill is { } check && !killCheck.Done && (check.ReloadedAt is not null || now - check.At > KillVerdictLimit))
             {
-                killCheck = Judge(check.Victim, check.CrashSeen, check.OthersCrashed, check.ReloadedAt,
-                    check.Others, tabs.Skip(1).ToDictionary(t => t.Index, t => manager.GetProcessId(t.Page)));
-                _events.Add(new SoakEvent(now, "kill-check", 1, tabs[0].Site.Name, (killCheck.Passed ? "passed: " : "FAILED: ") + killCheck.Detail));
+                killCheck = JudgeKill(manager, tabs, check.Victim, check.CrashSeen, check.OthersCrashed, check.ReloadedAt, check.Others, now);
             }
         }
+
 
         await stop.CancelAsync();
         await reading;
         return new SoakResult(_samples, _events, killCheck, _clock.Elapsed);
+    }
+
+    private KillCheck JudgeKill(RendererProcessManager manager, List<Tab> tabs, int? victim, bool crashSeen, bool othersCrashed,
+        TimeSpan? reloadedAt, Dictionary<int, int?> others, TimeSpan now)
+    {
+        var verdict = Judge(victim, crashSeen, othersCrashed, reloadedAt, others, tabs.Skip(1).ToDictionary(t => t.Index, t => manager.GetProcessId(t.Page)));
+        _events.Add(new SoakEvent(now, "kill-check", 1, tabs[0].Site.Name, (verdict.Passed ? "passed: " : "FAILED: ") + verdict.Detail));
+        return verdict;
     }
 
     /// <summary>
@@ -233,7 +241,7 @@ internal sealed class SoakRun(SoakOptions options, IReadOnlyList<Site> sites)
 
         if (reloadedAt is null)
         {
-            problems.Add("the page did not load again within 120 s");
+            problems.Add($"the page did not load again within {KillVerdictLimit.TotalSeconds:0} s");
         }
 
         if (othersCrashed)
