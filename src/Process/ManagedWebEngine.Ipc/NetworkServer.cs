@@ -84,8 +84,8 @@ public static class NetworkServer
         FileGrants grants, string? controlSecret, IWebSocketTransport? webSockets, CertificateExceptionList? certificateExceptions,
         StorageServer? storageServer, CancellationToken cancellationToken)
     {
-        // The connection's part of the renderers' storage (#1565), from its first message on unless that makes it the host's
-        // control connection: its transactions, and the other renderers' changes of localStorage.
+        // The connection's part of the renderers' storage (#1565), from its first storage call on: its open transactions and
+        // its IndexedDB turn.
         StorageServer.Session? storage = null;
         // Set by the connection's first message only: the host's, before it hands the connection to a renderer or uses it itself.
         string? token = null;
@@ -132,28 +132,36 @@ public static class NetworkServer
                             control = true;
                         }
 
-                        if (!control)
-                        {
-                            storage ??= storageServer?.Connect(Write);
-                        }
-
                         continue;
-                    }
-
-                    if (!control)
-                    {
-                        storage ??= storageServer?.Connect(Write);
                     }
 
                     if (StorageServer.Handles(kind))
                     {
+                        storage ??= storageServer?.Connect();
                         if (storage is null)
                         {
                             await Write(Failure(id, NetErrorKind.Other, "This network process keeps no storage.")).ConfigureAwait(false);
                         }
-                        else if (await storage.AnswerAsync(kind, id, payload).ConfigureAwait(false) is { } answer)
+                        else if (kind == NetworkMessageKind.IndexedDbBegin)
                         {
-                            await Write(answer).ConfigureAwait(false);
+                            // A begin may wait for the renderer's IndexedDB turn: off this loop, so the renderer's requests go on.
+                            var session = storage;
+                            running.Add(Task.Run(async () =>
+                            {
+                                try
+                                {
+                                    await Write(await session.AnswerAsync(kind, id, payload, stop.Token).ConfigureAwait(false)).ConfigureAwait(false);
+                                }
+                                catch (Exception exception) when (exception is IOException or OperationCanceledException or ObjectDisposedException)
+                                {
+                                    // The renderer is gone (or the server stops).
+                                }
+                            }, CancellationToken.None));
+                            running.RemoveAll(t => t.IsCompleted);
+                        }
+                        else
+                        {
+                            await Write(await storage.AnswerAsync(kind, id, payload, stop.Token).ConfigureAwait(false)).ConfigureAwait(false);
                         }
 
                         continue;

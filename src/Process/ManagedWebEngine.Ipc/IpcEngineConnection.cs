@@ -93,6 +93,12 @@ public sealed class IpcEngineConnection : IEngineConnection
     /// </summary>
     internal Action<BroadcastPosted>? Broadcast { get; set; }
 
+    /// <summary>
+    /// What the renderer posts of its localStorage changes for the other renderers' storage events (#1565); set by the process
+    /// manager, like <see cref="Broadcast"/>.
+    /// </summary>
+    internal Action<StorageChangePosted>? StorageChange { get; set; }
+
     /// <summary>Why the renderer is gone (the message of the faults it caused), or null while it runs.</summary>
     public string? LostReason
     {
@@ -585,6 +591,13 @@ public sealed class IpcEngineConnection : IEngineConnection
                 {
                     // Only the process manager passes BroadcastChannel messages on to its other renderers (#1487).
                     Broadcast?.Invoke(broadcast);
+                    continue;
+                }
+
+                if (message is StorageChangePosted change)
+                {
+                    // So do only they the localStorage changes for the storage events (#1565).
+                    StorageChange?.Invoke(change);
                     continue;
                 }
 

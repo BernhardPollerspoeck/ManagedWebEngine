@@ -76,7 +76,7 @@ internal static class StorageWire
             case IndexedDbKeyType.Binary:
                 return IndexedDbKey.FromBinary(reader.ReadBytes());
             case IndexedDbKeyType.Array:
-                var items = new IndexedDbKey[reader.ReadInt32()];
+                var items = new IndexedDbKey[reader.ReadCount()];
                 for (var i = 0; i < items.Length; i++)
                 {
                     items[i] = reader.ReadKey();
@@ -110,7 +110,7 @@ internal static class StorageWire
 
     public static IndexedDbKey[] ReadKeys(this BinaryReader reader)
     {
-        var keys = new IndexedDbKey[reader.ReadInt32()];
+        var keys = new IndexedDbKey[reader.ReadCount()];
         for (var i = 0; i < keys.Length; i++)
         {
             keys[i] = reader.ReadKey();
@@ -157,7 +157,7 @@ internal static class StorageWire
         }
 
         var isArray = reader.ReadBoolean();
-        var paths = new string[reader.ReadInt32()];
+        var paths = new string[reader.ReadCount()];
         for (var i = 0; i < paths.Length; i++)
         {
             paths[i] = reader.ReadString();
@@ -195,13 +195,13 @@ internal static class StorageWire
 
     public static IndexedDbStoreSchema[] ReadStores(this BinaryReader reader)
     {
-        var stores = new IndexedDbStoreSchema[reader.ReadInt32()];
+        var stores = new IndexedDbStoreSchema[reader.ReadCount()];
         for (var i = 0; i < stores.Length; i++)
         {
             var name = reader.ReadString();
             var keyPath = reader.ReadKeyPath();
             var autoIncrement = reader.ReadBoolean();
-            var indexes = new IndexedDbIndexSchema[reader.ReadInt32()];
+            var indexes = new IndexedDbIndexSchema[reader.ReadCount()];
             for (var j = 0; j < indexes.Length; j++)
             {
                 indexes[j] = reader.ReadIndex();
@@ -221,4 +221,16 @@ internal static class StorageWire
     }
 
     public static IndexedDbRecord ReadRecord(this BinaryReader reader) => new(reader.ReadKey(), reader.ReadKey(), reader.ReadBytes());
+
+    /// <summary>
+    /// A count of items that follow: a renderer is not trusted, so a negative one, or one larger than the bytes left, ends the
+    /// connection as damaged data instead of allocating for it.
+    /// </summary>
+    public static int ReadCount(this BinaryReader reader)
+    {
+        var count = reader.ReadInt32();
+        return count >= 0 && count <= reader.BaseStream.Length - reader.BaseStream.Position
+            ? count
+            : throw new InvalidDataException("A storage message with an impossible count.");
+    }
 }

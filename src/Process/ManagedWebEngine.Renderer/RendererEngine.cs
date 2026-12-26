@@ -49,21 +49,22 @@ internal static class RendererEngine
     /// </param>
     /// <param name="urlCheck">The host's URL check, asked over the connection (#1487); null checks nothing.</param>
     /// <param name="broadcasts">The BroadcastChannels of the process manager's other renderers (#1487); null for none.</param>
+    /// <param name="storageEvents">
+    /// The storage events of the process manager's other renderers, which share this one's localStorage in the network process
+    /// (#1565); null for none.
+    /// </param>
     /// <param name="timings">Receives the pages' phase timings for the host (#1487); null measures nothing for it.</param>
     /// <param name="ownScriptEngine">The own JavaScript engine (Script.IL) instead of Jint (#1473, <c>--script-engine il</c>).</param>
     /// <param name="filesThroughNetwork">The sandboxed renderer: file: URLs are read by the network process, not here.</param>
     public static IEngineConnection Start(NetworkClient network, bool useSystemFonts, bool caretBlinks = true, TimeSpan? animationTime = null,
         bool filesThroughNetwork = false, bool siteIsolation = false, GpuClient? gpu = null, UserAgentOptions? userAgent = null,
         MediaClient? media = null, ManagedWebEngine.UrlCheck.IUrlCheck? urlCheck = null, BroadcastRelay? broadcasts = null,
-        Action<NavigationTimingsReported>? timings = null, bool ownScriptEngine = false)
+        Action<NavigationTimingsReported>? timings = null, bool ownScriptEngine = false, StorageRelay? storageEvents = null)
     {
         var fonts = new HarfBuzzFontSystem(useSystemFonts);
         var paint = new SkiaPaintBackend();
         var block = new BlockFormattingContext();
         var inline = new InlineFormattingContext();
-        // The storage events of the engine's other renderers, which share this one's localStorage (#1565).
-        var storageEvents = new StorageRelay(network.PostStorageChange);
-        network.StorageChanged += storageEvents.Deliver;
         var engine = new EngineServices
         {
             Http = network.Http,

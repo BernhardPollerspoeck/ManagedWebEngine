@@ -29,7 +29,7 @@ public static class IpcSerializer
         typeof(ResumeScript), typeof(EvaluateOnCallFrame), typeof(JavaScriptDialogClosed), typeof(RequestClose),
         typeof(AcceptDownload), typeof(CancelDownload), typeof(DownloadUrl), typeof(InspectNode), typeof(Find), typeof(StopFind), typeof(AuthenticationAnswered), typeof(WebAuthnAnswered), typeof(ClipboardReadAnswered), typeof(ExternalDrag),
         typeof(FillLogin), typeof(LoadHtml), typeof(InlineResourceAnswered), typeof(SetContentPolicy), typeof(AllowRemoteContent),
-        typeof(UrlCheckReply), typeof(BroadcastDelivered),
+        typeof(UrlCheckReply), typeof(BroadcastDelivered), typeof(StorageChangeDelivered),
     ];
 
     private static readonly Type[] EngineMessageTypes =
@@ -52,7 +52,7 @@ public static class IpcSerializer
         typeof(WebAuthnRequested), typeof(WebAuthnCancelled), typeof(WebAuthnFieldFocused),
         typeof(PrintData), typeof(PrintBand), typeof(PrintFinished), typeof(PrintRequested),
         typeof(LoginFormsFound), typeof(LoginFieldFocused), typeof(LoginSubmitted), typeof(InlineResourceRequested), typeof(RemoteContentBlocked),
-        typeof(UrlCheckRequest), typeof(BroadcastPosted), typeof(NavigationTimingsReported),
+        typeof(UrlCheckRequest), typeof(BroadcastPosted), typeof(NavigationTimingsReported), typeof(StorageChangePosted),
     ];
 
     private static readonly JsonSerializerOptions Options = new()
@@ -284,6 +284,8 @@ public static class IpcSerializer
 [JsonSerializable(typeof(UrlCheckReply))]
 [JsonSerializable(typeof(BroadcastPosted))]
 [JsonSerializable(typeof(BroadcastDelivered))]
+[JsonSerializable(typeof(StorageChangePosted))]
+[JsonSerializable(typeof(StorageChangeDelivered))]
 internal sealed partial class IpcJsonContext : JsonSerializerContext;
 
 // The control messages of the boundary itself: they never reach the engine or the host.
@@ -343,3 +345,13 @@ internal sealed record BroadcastPosted(string Origin, string Name, byte[] Data) 
 
 /// <summary>A <see cref="BroadcastPosted"/> of another renderer, for this renderer's channels of the origin and name.</summary>
 internal sealed record BroadcastDelivered(string Origin, string Name, byte[] Data) : HostMessage(new PageId(0));
+
+/// <summary>
+/// A change of the renderer's localStorage (#1565) for the storage events of the documents of <paramref name="Origin"/> in the
+/// other renderers, which share the items through the network process: the key, the old and the new value (all three null for
+/// a clear) and the URL of the document that made it.
+/// </summary>
+internal sealed record StorageChangePosted(string Origin, string? Key, string? OldValue, string? NewValue, string Url) : EngineMessage(new PageId(0));
+
+/// <summary>A <see cref="StorageChangePosted"/> of another renderer, for the storage events of this renderer's documents.</summary>
+internal sealed record StorageChangeDelivered(string Origin, string? Key, string? OldValue, string? NewValue, string Url) : HostMessage(new PageId(0));

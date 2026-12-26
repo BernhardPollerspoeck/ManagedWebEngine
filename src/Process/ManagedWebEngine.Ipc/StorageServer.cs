@@ -5,74 +5,74 @@ namespace ManagedWebEngine.Ipc;
 /// <summary>
 /// The localStorage and IndexedDB of every renderer of an engine (#1565), served by the network process: the renderers are
 /// sandboxed and write no file, so the backends (in memory or in the host's folders) live here, and every renderer sees the
-/// same items and databases. One lock serialises the calls of all renderers, as an engine thread does in one process. A
-/// renderer's change of an origin's items goes to every other renderer, for their storage events.
+/// same items and databases. One lock serialises the calls of all renderers, as an engine thread does in one process.
 /// </summary>
-internal sealed class StorageServer(IStorageBackend storage, IIndexedDbBackend indexedDb)
+/// <remarks>
+/// Each renderer's engine schedules its own transactions (the IndexedDB contract), but no engine sees another renderer's. The
+/// backends write a transaction's changes at once and undo them on abort, so two renderers' transactions must never be open
+/// at the same time: an abort would undo the other's commit as well. So IndexedDB has a turn: a renderer's first open
+/// transaction waits until no other renderer has one open, and its transactions keep the turn until the last of them commits
+/// or aborts (or the renderer is gone). One turn for all databases, so no two renderers can wait on each other. A transaction
+/// ends within its own tasks; the wait has a limit only as a safety net, after which the transaction fails.
+/// </remarks>
+internal sealed class StorageServer(IStorageBackend storage, IIndexedDbBackend indexedDb, TimeSpan? turnTimeout = null)
 {
     private readonly Lock _lock = new();
-    private readonly List<Session> _sessions = [];
+    private readonly SemaphoreSlim _turn = new(1, 1);
+    private readonly TimeSpan _turnTimeout = turnTimeout ?? TimeSpan.FromSeconds(10);
+    private readonly IStorageBackend _storage = storage;
+    private readonly IIndexedDbBackend _indexedDb = indexedDb;
 
     public static bool Handles(NetworkMessageKind kind) => kind is >= NetworkMessageKind.StorageKeys and <= NetworkMessageKind.IndexedDbOperation;
 
-    /// <summary>A renderer's connection: its transactions, and where the other renderers' changes go.</summary>
-    public Session Connect(Func<byte[], Task> write)
-    {
-        var session = new Session(this, write);
-        lock (_lock)
-        {
-            _sessions.Add(session);
-        }
+    /// <summary>A renderer's connection: its open transactions and its IndexedDB turn.</summary>
+    public Session Connect() => new(this);
 
-        return session;
-    }
-
-    internal sealed class Session(StorageServer server, Func<byte[], Task> write) : IDisposable
+    internal sealed class Session(StorageServer server) : IDisposable
     {
-        private readonly Func<byte[], Task> _write = write;
         private readonly Dictionary<int, IIndexedDbTransaction> _transactions = [];
         private int _nextTransaction;
+        private bool _hasTurn;
+        private bool _disposed;
 
-        /// <summary>The reply to a storage message; null for <see cref="NetworkMessageKind.StorageChanged"/>, which has none.</summary>
-        public async Task<byte[]?> AnswerAsync(NetworkMessageKind kind, int id, ArraySegment<byte> payload)
+        /// <summary>The reply to a storage message; a transaction's begin may first wait for the renderer's turn.</summary>
+        public async Task<byte[]> AnswerAsync(NetworkMessageKind kind, int id, ArraySegment<byte> payload, CancellationToken cancellationToken)
         {
-            if (kind == NetworkMessageKind.StorageChanged)
+            lock (server._lock)
             {
-                await PassOnAsync(payload).ConfigureAwait(false);
-                return null;
-            }
-
-            using var reader = NetworkWire.Reader(payload);
-            try
-            {
-                lock (server._lock)
+                if (kind != NetworkMessageKind.IndexedDbBegin || _hasTurn)
                 {
-                    return Answer(kind, id, reader);
+                    return Locked(kind, id, payload);
                 }
             }
-            catch (Exception exception) when (exception is InvalidOperationException or KeyNotFoundException or IOException or ArgumentException)
+
+            if (!await server._turn.WaitAsync(server._turnTimeout, cancellationToken).ConfigureAwait(false))
             {
-                var status = exception switch
+                return Status(id, StorageStatus.Io, "An IndexedDB transaction of another tab did not end.");
+            }
+
+            lock (server._lock)
+            {
+                if (_hasTurn || _disposed)
                 {
-                    KeyNotFoundException => StorageStatus.KeyNotFound,
-                    IOException => StorageStatus.Io,
-                    ArgumentException => StorageStatus.Argument,
-                    _ => StorageStatus.InvalidOperation,
-                };
-                return NetworkWire.Message(NetworkMessageKind.Reply, id, w =>
+                    // Another begin of this renderer got the turn meanwhile, or the renderer is gone.
+                    server._turn.Release();
+                }
+                else
                 {
-                    w.Write((byte)status);
-                    w.Write(exception.Message);
-                });
+                    _hasTurn = true;
+                }
+
+                return _disposed ? Status(id, StorageStatus.Io, "The connection has ended.") : Locked(kind, id, payload);
             }
         }
 
-        /// <summary>The renderer is gone: its open transactions are undone, and it gets no more changes.</summary>
+        /// <summary>The renderer is gone: its open transactions are undone, and it gives up its turn.</summary>
         public void Dispose()
         {
             lock (server._lock)
             {
-                server._sessions.Remove(this);
+                _disposed = true;
                 foreach (var transaction in _transactions.Values)
                 {
                     try
@@ -81,34 +81,56 @@ internal sealed class StorageServer(IStorageBackend storage, IIndexedDbBackend i
                     }
                     catch (InvalidOperationException)
                     {
+                        // Already finished in the backend: nothing to undo.
                     }
                 }
 
                 _transactions.Clear();
+                GiveUpTurn();
             }
         }
 
-        private async Task PassOnAsync(ArraySegment<byte> payload)
+        // Under the server's lock: the answer, and the turn given up once the renderer's last transaction ended.
+        private byte[] Locked(NetworkMessageKind kind, int id, ArraySegment<byte> payload)
         {
-            Session[] others;
-            lock (server._lock)
+            using var reader = NetworkWire.Reader(payload);
+            try
             {
-                others = [.. server._sessions.Where(s => s != this)];
+                return Answer(kind, id, reader);
             }
-
-            var message = NetworkWire.Message(NetworkMessageKind.StorageChanged, 0, w => w.Write(payload.AsSpan()));
-            foreach (var other in others)
+            catch (Exception exception) when (exception is InvalidOperationException or KeyNotFoundException or IOException or ArgumentException)
             {
-                try
+                return Status(id, exception switch
                 {
-                    await other._write(message).ConfigureAwait(false);
-                }
-                catch (Exception exception) when (exception is IOException or OperationCanceledException or ObjectDisposedException)
+                    KeyNotFoundException => StorageStatus.KeyNotFound,
+                    IOException => StorageStatus.Io,
+                    ArgumentException => StorageStatus.Argument,
+                    _ => StorageStatus.InvalidOperation,
+                }, exception.Message);
+            }
+            finally
+            {
+                if (_transactions.Count == 0)
                 {
-                    // That renderer is gone; its connection ends on its own loop.
+                    GiveUpTurn();
                 }
             }
         }
+
+        private void GiveUpTurn()
+        {
+            if (_hasTurn)
+            {
+                _hasTurn = false;
+                server._turn.Release();
+            }
+        }
+
+        private static byte[] Status(int id, StorageStatus status, string message) => NetworkWire.Message(NetworkMessageKind.Reply, id, w =>
+        {
+            w.Write((byte)status);
+            w.Write(message);
+        });
 
         private byte[] Answer(NetworkMessageKind kind, int id, BinaryReader reader)
         {
@@ -116,7 +138,7 @@ internal sealed class StorageServer(IStorageBackend storage, IIndexedDbBackend i
             {
                 case NetworkMessageKind.StorageKeys:
                 {
-                    var keys = server.Storage.Open(reader.ReadString()).Keys;
+                    var keys = server._storage.Open(reader.ReadString()).Keys;
                     return Ok(id, w =>
                     {
                         w.Write(keys.Count);
@@ -129,28 +151,28 @@ internal sealed class StorageServer(IStorageBackend storage, IIndexedDbBackend i
 
                 case NetworkMessageKind.StorageGet:
                 {
-                    var value = server.Storage.Open(reader.ReadString()).Get(reader.ReadString());
+                    var value = server._storage.Open(reader.ReadString()).Get(reader.ReadString());
                     return Ok(id, w => w.WriteNullableString(value));
                 }
 
                 case NetworkMessageKind.StorageSet:
                 {
-                    var stored = server.Storage.Open(reader.ReadString()).Set(reader.ReadString(), reader.ReadString());
+                    var stored = server._storage.Open(reader.ReadString()).Set(reader.ReadString(), reader.ReadString());
                     return Ok(id, w => w.Write(stored));
                 }
 
                 case NetworkMessageKind.StorageRemove:
                 {
-                    var removed = server.Storage.Open(reader.ReadString()).Remove(reader.ReadString());
+                    var removed = server._storage.Open(reader.ReadString()).Remove(reader.ReadString());
                     return Ok(id, w => w.Write(removed));
                 }
 
                 case NetworkMessageKind.StorageClear:
-                    server.Storage.Open(reader.ReadString()).Clear();
+                    server._storage.Open(reader.ReadString()).Clear();
                     return Ok(id);
                 case NetworkMessageKind.StorageUsage:
                 {
-                    var area = server.Storage.Open(reader.ReadString());
+                    var area = server._storage.Open(reader.ReadString());
                     return Ok(id, w =>
                     {
                         w.Write(area.Quota);
@@ -160,7 +182,7 @@ internal sealed class StorageServer(IStorageBackend storage, IIndexedDbBackend i
 
                 case NetworkMessageKind.IndexedDbDatabases:
                 {
-                    var databases = server.IndexedDb.Open(reader.ReadString()).Databases;
+                    var databases = server._indexedDb.Open(reader.ReadString()).Databases;
                     return Ok(id, w =>
                     {
                         w.Write(databases.Count);
@@ -174,13 +196,13 @@ internal sealed class StorageServer(IStorageBackend storage, IIndexedDbBackend i
 
                 case NetworkMessageKind.IndexedDbDelete:
                 {
-                    var deleted = server.IndexedDb.Open(reader.ReadString()).Delete(reader.ReadString());
+                    var deleted = server._indexedDb.Open(reader.ReadString()).Delete(reader.ReadString());
                     return Ok(id, w => w.Write(deleted));
                 }
 
                 case NetworkMessageKind.IndexedDbInfo:
                 {
-                    var database = server.IndexedDb.Open(reader.ReadString()).Open(reader.ReadString());
+                    var database = server._indexedDb.Open(reader.ReadString()).Open(reader.ReadString());
                     return Ok(id, w =>
                     {
                         w.Write(database.Version);
@@ -190,7 +212,7 @@ internal sealed class StorageServer(IStorageBackend storage, IIndexedDbBackend i
 
                 case NetworkMessageKind.IndexedDbBegin:
                 {
-                    var database = server.IndexedDb.Open(reader.ReadString()).Open(reader.ReadString());
+                    var database = server._indexedDb.Open(reader.ReadString()).Open(reader.ReadString());
                     var transaction = database.Begin(reader.ReadBoolean());
                     var number = ++_nextTransaction;
                     _transactions[number] = transaction;
@@ -232,7 +254,7 @@ internal sealed class StorageServer(IStorageBackend storage, IIndexedDbBackend i
                 {
                     var store = reader.ReadString();
                     var index = reader.ReadIndex();
-                    var entries = new KeyValuePair<IndexedDbKey, IReadOnlyList<IndexedDbKey>>[reader.ReadInt32()];
+                    var entries = new KeyValuePair<IndexedDbKey, IReadOnlyList<IndexedDbKey>>[reader.ReadCount()];
                     for (var i = 0; i < entries.Length; i++)
                     {
                         entries[i] = new(reader.ReadKey(), reader.ReadKeys());
@@ -260,7 +282,7 @@ internal sealed class StorageServer(IStorageBackend storage, IIndexedDbBackend i
                     var key = reader.ReadKey();
                     var value = reader.ReadBytes();
                     var indexKeys = new Dictionary<string, IReadOnlyList<IndexedDbKey>>(StringComparer.Ordinal);
-                    for (var count = reader.ReadInt32(); count > 0; count--)
+                    for (var count = reader.ReadCount(); count > 0; count--)
                     {
                         indexKeys[reader.ReadString()] = reader.ReadKeys();
                     }
@@ -334,7 +356,4 @@ internal sealed class StorageServer(IStorageBackend storage, IIndexedDbBackend i
         });
     }
 
-    private IStorageBackend Storage { get; } = storage;
-
-    private IIndexedDbBackend IndexedDb { get; } = indexedDb;
 }

@@ -629,7 +629,15 @@ internal sealed class IndexedDbBindings
               const transaction = new IDBTransaction(secret, connection, null, 'versionchange');
               const t = S(transaction);
               t.upgrade = { request, oldVersion: current, oldStores: c.stores };
-              start(t);
+              try { start(t); } catch (err) {
+                // The backend could not begin the upgrade (#1565): the open request fails with its error.
+                e.connections.delete(connection);
+                s.done = true;
+                s.error = err;
+                fire([request], 'error', true, true);
+                finishQueued(e);
+                return;
+              }
               native.setVersion(t.handle, version);
               c.version = version;
               s.transaction = transaction;
@@ -785,7 +793,8 @@ internal sealed class IndexedDbBindings
             if (t.finished || t.active) return;
             if (t.handle === null) {
               if (!canStart(t)) return;
-              start(t);
+              // A backend that cannot begin it (one shared by several processes, whose turn did not come, #1565) aborts it with that error.
+              try { start(t); } catch (err) { abortTransaction(t, err); return; }
             }
             if (t.requests.length > 0) {
               const item = t.requests.shift();

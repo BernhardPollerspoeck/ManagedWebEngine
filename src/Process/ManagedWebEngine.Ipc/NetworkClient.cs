@@ -119,7 +119,7 @@ public sealed partial class NetworkClient : IAsyncDisposable
                 try
                 {
                     var stream = await _connect(timeout.Token).ConfigureAwait(false);
-                    _connection = new Connection(stream, ReceiveStorageChange);
+                    _connection = new Connection(stream);
                     return _connection;
                 }
                 catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -212,12 +212,9 @@ public sealed partial class NetworkClient : IAsyncDisposable
         private readonly Task _reader;
         private volatile bool _lost;
 
-        private readonly Action<ArraySegment<byte>> _storageChanged;
-
-        public Connection(Stream stream, Action<ArraySegment<byte>> storageChanged)
+        public Connection(Stream stream)
         {
             _stream = stream;
-            _storageChanged = storageChanged;
             _reader = Task.Run(ReadLoopAsync);
         }
 
@@ -288,13 +285,6 @@ public sealed partial class NetworkClient : IAsyncDisposable
             {
                 while (await NetworkWire.ReadAsync(_stream, _stop.Token).ConfigureAwait(false) is var (kind, id, payload))
                 {
-                    // Another renderer's change of localStorage (#1565), for this renderer's storage events.
-                    if (kind == NetworkMessageKind.StorageChanged)
-                    {
-                        _storageChanged(payload);
-                        continue;
-                    }
-
                     if (!_pending.TryGetValue(id, out var pending))
                     {
                         continue;

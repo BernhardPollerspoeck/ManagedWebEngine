@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using ManagedWebEngine.Net;
 using ManagedWebEngine.WebApi;
 
@@ -6,7 +7,8 @@ namespace ManagedWebEngine.Ipc;
 /// <summary>
 /// localStorage and IndexedDB through the network process (#1565, see <see cref="StorageServer"/>): the renderer writes no
 /// file, and every renderer of the engine sees the same items and databases. Each call of the contracts is one message and
-/// one reply, blocking like the cookie calls; the exceptions the backend throws there are thrown here.
+/// one reply, blocking like the cookie calls; the exceptions the backend throws there are thrown here. The storage events
+/// between the renderers go through the process manager (<see cref="HostBridge.PostStorageChange"/>), which knows their sites.
 /// </summary>
 public sealed partial class NetworkClient
 {
@@ -18,44 +20,6 @@ public sealed partial class NetworkClient
 
     /// <summary>The IndexedDB databases of every renderer of the engine, kept by the network process.</summary>
     public IIndexedDbBackend IndexedDb => _indexedDb ??= new IndexedDbProxy(this);
-
-    /// <summary>
-    /// Another renderer changed localStorage of an origin (#1565): the origin, the key, the old and the new value (all three
-    /// null for a clear) and the URL of the document that changed it. Raised on the connection's reading thread.
-    /// </summary>
-    public event Action<string, string?, string?, string?, string>? StorageChanged;
-
-    /// <summary>Tells the engine's other renderers of a change of localStorage, for their storage events; nothing waits for it.</summary>
-    public void PostStorageChange(string origin, string? key, string? oldValue, string? newValue, string url)
-    {
-        var message = NetworkWire.Message(NetworkMessageKind.StorageChanged, 0, w =>
-        {
-            w.Write(origin);
-            w.WriteNullableString(key);
-            w.WriteNullableString(oldValue);
-            w.WriteNullableString(newValue);
-            w.Write(url);
-        });
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                var connection = await ConnectionAsync(CancellationToken.None).ConfigureAwait(false);
-                await connection.WriteAsync(message, CancellationToken.None).ConfigureAwait(false);
-            }
-            catch (Exception exception) when (exception is NetException or ObjectDisposedException)
-            {
-                // The network process is gone: the other renderers miss this event.
-            }
-        });
-    }
-
-    private void ReceiveStorageChange(ArraySegment<byte> payload)
-    {
-        using var reader = NetworkWire.Reader(payload);
-        StorageChanged?.Invoke(reader.ReadString(), reader.ReadNullableString(), reader.ReadNullableString(), reader.ReadNullableString(),
-            reader.ReadString());
-    }
 
     /// <summary>A storage call: its reply after the status byte, or the backend's exception.</summary>
     private BinaryReader StorageCall(NetworkMessageKind kind, Action<BinaryWriter> payload)
@@ -164,13 +128,19 @@ public sealed partial class NetworkClient
         public void Clear() => client.StorageCall(NetworkMessageKind.StorageClear, w => w.Write(Origin)).Dispose();
     }
 
+    // One object per origin and per database, as the backends in the renderer's own process give: the script bindings keep
+    // their handles by object.
     private sealed class IndexedDbProxy(NetworkClient client) : IIndexedDbBackend
     {
-        public IIndexedDbOrigin Open(string origin) => new IndexedDbOrigin(client, origin);
+        private readonly ConcurrentDictionary<string, IndexedDbOrigin> _origins = new(StringComparer.Ordinal);
+
+        public IIndexedDbOrigin Open(string origin) => _origins.GetOrAdd(origin, o => new IndexedDbOrigin(client, o));
     }
 
     private sealed class IndexedDbOrigin(NetworkClient client, string origin) : IIndexedDbOrigin
     {
+        private readonly ConcurrentDictionary<string, IndexedDbDatabase> _databases = new(StringComparer.Ordinal);
+
         public string Origin { get; } = origin;
 
         public IReadOnlyList<IndexedDbDatabaseInfo> Databases
@@ -188,10 +158,11 @@ public sealed partial class NetworkClient
             }
         }
 
-        public IIndexedDbDatabase Open(string name) => new IndexedDbDatabase(client, Origin, name);
+        public IIndexedDbDatabase Open(string name) => _databases.GetOrAdd(name, n => new IndexedDbDatabase(client, Origin, n));
 
         public bool Delete(string name)
         {
+            _databases.TryRemove(name, out _);
             using var reader = client.StorageCall(NetworkMessageKind.IndexedDbDelete, w =>
             {
                 w.Write(Origin);
