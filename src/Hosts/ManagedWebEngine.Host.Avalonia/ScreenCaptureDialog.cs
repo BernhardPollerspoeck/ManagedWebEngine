@@ -21,7 +21,10 @@ public sealed class ScreenCaptureDialog : Window
     private readonly TabControl _tabs = new();
     private readonly ListBox _monitors = Sources();
     private readonly ListBox _windows = Sources();
-    private readonly Button _share = new() { Content = "Teilen", MinWidth = 96, IsEnabled = false, HorizontalContentAlignment = HorizontalAlignment.Center };
+    private readonly Button _share = new()
+    {
+        Content = "Teilen", MinWidth = 96, IsEnabled = false, HorizontalContentAlignment = HorizontalAlignment.Center, Classes = { "accent" },
+    };
     private readonly Button _cancel = new()
     {
         Content = "Abbrechen", MinWidth = 96, Margin = new Thickness(8, 0, 0, 0), HorizontalContentAlignment = HorizontalAlignment.Center,
