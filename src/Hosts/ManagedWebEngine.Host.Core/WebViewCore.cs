@@ -251,6 +251,12 @@ public sealed class WebViewCore
     /// <summary>A new <see cref="Frame"/> arrived: the wrapper copies it into its bitmap and redraws.</summary>
     public event EventHandler? FrameReceived;
 
+    /// <summary>A video entered or left Picture-in-Picture, or its paused state changed (#1508); see <see cref="IsPictureInPicture"/>.</summary>
+    public event EventHandler? PictureInPictureChanged;
+
+    /// <summary>A new <see cref="PictureInPictureFrame"/> arrived (#1508).</summary>
+    public event EventHandler? PictureInPictureFrameReceived;
+
     /// <summary>The page scrolled (<see cref="ScrollX"/>, <see cref="ScrollY"/>, the scrollbar's value).</summary>
     public event EventHandler? ScrollChanged;
 
@@ -409,6 +415,24 @@ public sealed class WebViewCore
 
     /// <summary>The latest frame (null before the first one).</summary>
     public WebViewFrame? Frame { get; private set; }
+
+    /// <summary>
+    /// Whether a video of the page is in Picture-in-Picture (#1508): the wrapper shows its always-on-top window of
+    /// <see cref="PictureInPictureWidth"/> × <see cref="PictureInPictureHeight"/> view units with
+    /// <see cref="PictureInPictureFrame"/> and closes it when this turns false (<see cref="PictureInPictureChanged"/>).
+    /// </summary>
+    public bool IsPictureInPicture { get; private set; }
+
+    /// <summary>The size the page asked for the Picture-in-Picture window, in view units (CSS px).</summary>
+    public int PictureInPictureWidth { get; private set; }
+
+    public int PictureInPictureHeight { get; private set; }
+
+    /// <summary>Whether the video in Picture-in-Picture is paused (the window's play/pause button shows play).</summary>
+    public bool PictureInPicturePaused { get; private set; }
+
+    /// <summary>The latest frame of the video in Picture-in-Picture, already acknowledged; null while none is.</summary>
+    public WebViewFrame? PictureInPictureFrame { get; private set; }
 
     /// <summary>The view's page area in view units (device-independent pixels), as the wrapper reported it.</summary>
     public double ViewportWidth => _view.Width;
@@ -1079,6 +1103,15 @@ public sealed class WebViewCore
         Send(new Host.Find(_page, text, options.Forward, options.MatchCase, FindNext: false));
     }
 
+    /// <summary>
+    /// A control of the Picture-in-Picture window (#1508): play, pause, back to the tab or close (the window's close button,
+    /// which pauses the video); the last two leave Picture-in-Picture.
+    /// </summary>
+    public void ControlPictureInPicture(PictureInPictureAction action) => Send(new PictureInPictureControl(_page, action));
+
+    /// <summary>The person resized the Picture-in-Picture window to this size in view units (#1508).</summary>
+    public void ResizePictureInPicture(int width, int height) => Send(new PictureInPictureResized(_page, width, height));
+
     /// <summary>Moves to the next match of the last <see cref="Find"/> (or the previous one), wrapping around at the ends.</summary>
     public void FindNext(bool forward = true)
     {
@@ -1303,6 +1336,19 @@ public sealed class WebViewCore
             case FrameReady frame:
                 FrameArrived(frame, arrived == 0 ? Stopwatch.GetTimestamp() : arrived);
                 await ShowFrameAsync(frame);
+                break;
+
+            case Host.PictureInPictureChanged picture:
+                IsPictureInPicture = picture.Active;
+                PictureInPictureWidth = picture.Width;
+                PictureInPictureHeight = picture.Height;
+                PictureInPicturePaused = picture.Paused;
+                PictureInPictureFrame = picture.Active ? PictureInPictureFrame : null;
+                PictureInPictureChanged?.Invoke(this, EventArgs.Empty);
+                break;
+
+            case Host.PictureInPictureFrame picture:
+                await ShowPictureInPictureFrameAsync(picture);
                 break;
 
             case DropEffectChanged drop:
@@ -1718,6 +1764,29 @@ public sealed class WebViewCore
         {
             _pendingScrollRatio = null;
             Send(new ScrollTo(_page, 0, (float)(ratio * _documentHeight)));
+        }
+    }
+
+    // The window's frame stream (#1508): copied out of the engine's buffer and acknowledged, as the page's frames.
+    private async Task ShowPictureInPictureFrameAsync(Host.PictureInPictureFrame frame)
+    {
+        var connection = _connection!;
+        try
+        {
+            var pixels = connection.Frames.GetPixels(frame.Buffer);
+            var rowBytes = frame.Width * 4;
+            var target = new byte[rowBytes * frame.Height];
+            for (var y = 0; y < frame.Height; y++)
+            {
+                pixels.Slice(y * frame.Buffer.Stride, rowBytes).CopyTo(target.AsSpan(y * rowBytes, rowBytes));
+            }
+
+            PictureInPictureFrame = new WebViewFrame(frame.FrameId, frame.Width, frame.Height, 1, target);
+            PictureInPictureFrameReceived?.Invoke(this, EventArgs.Empty);
+        }
+        finally
+        {
+            await connection.SendAsync(new PictureInPictureFrameAck(_page, frame.FrameId));
         }
     }
 

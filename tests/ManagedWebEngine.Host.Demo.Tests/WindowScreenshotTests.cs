@@ -495,6 +495,58 @@ public sealed class WindowScreenshotTests
     }
 
     [Fact]
+    public async Task The_picture_in_picture_sample_opens_the_always_on_top_window_with_the_running_video()
+    {
+        // The start page links the sample (#1508). The test backend stands in for GStreamer: its clip (320 × 180) is a file next
+        // to the test, named with the sample's src parameter. P asks for Picture-in-Picture (a key press is a user gesture);
+        // the web view opens its window, which shows the video's frames; its close button leaves Picture-in-Picture.
+        Assert.Contains("href=\"PictureInPictureSample.html\"", File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "StartPage.html")));
+        var folder = Directory.CreateTempSubdirectory("mwe-pip-").FullName;
+        try
+        {
+            var clip = Path.Combine(folder, "clip.test");
+            await File.WriteAllBytesAsync(clip, TestDoubles.TestMediaBackend.CreateResource(320, 180, 30), TestContext.Current.CancellationToken);
+            var sampleUrl = new Uri(Path.Combine(AppContext.BaseDirectory, "PictureInPictureSample.html")).AbsoluteUri
+                + "?src=" + Uri.EscapeDataString(new Uri(clip).AbsoluteUri);
+
+            var result = await Session.Dispatch(() =>
+            {
+                var connection = ManagedWebEngine.Core.InProcessEngine.Start(DemoEngine.Services() with { Media = new TestDoubles.TestMediaBackend() });
+                var window = new MainWindow(connection, sampleUrl) { Width = 1024, Height = 900 };
+                var view = window.WebView;
+                var lines = new List<string>();
+                view.ConsoleMessageReceived += (_, e) => lines.Add(e.Text);
+                window.Show();
+                RunUntil(window, () => IsDone(view, 1) && lines.Contains("pip-sample: loaded 320x180"));
+                view.Core.SendKey(new WebViewKeyInput(KeyAction.Down, "p", "KeyP", Modifiers.None));
+                view.Core.SendKey(new WebViewKeyInput(KeyAction.Up, "p", "KeyP", Modifiers.None));
+                RunUntil(window, () => view.PictureInPicture is { } open && open.Picture.Source is not null && open.Picture.Bounds.Width > 0);
+                var pip = view.PictureInPicture;
+                Assert.NotNull(pip);
+                var file = Save(pip, "picture-in-picture.png");
+                var topmost = pip.Topmost;
+                pip.Close();
+                RunUntil(window, () => lines.Contains("pip-sample: leavepictureinpicture"));
+                var closed = view.PictureInPicture is null && !view.Core.IsPictureInPicture;
+                window.Close();
+                return (File: file, Lines: lines, Topmost: topmost, Closed: closed, Connection: connection);
+            }, TestContext.Current.CancellationToken);
+
+            await result.Connection.DisposeAsync();
+            Assert.True(new FileInfo(result.File).Length > 0);
+            Assert.True(result.Topmost);
+            Assert.True(result.Closed);
+            Assert.Contains("pip-sample: window 320x180", result.Lines);
+            Assert.Contains("pip-sample: enterpictureinpicture", result.Lines);
+            Assert.Contains("pip-sample: leavepictureinpicture", result.Lines);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task The_encrypted_media_sample_runs_the_clear_key_license_exchange_until_the_key_is_usable()
     {
         // The start page links the sample (#1206). On opening it runs the Clear Key license exchange, which needs no network:

@@ -74,6 +74,37 @@ public sealed class WebView : Control
     private bool _isCertificateErrorAllowed;
     private string? _maskedSite;
 
+    /// <summary>The open Picture-in-Picture window of the page's video (#1508), if any.</summary>
+    public PictureInPictureWindow? PictureInPicture { get; private set; }
+
+    // Opens the window when the page's video enters Picture-in-Picture, updates its play/pause button, closes it when it leaves.
+    private void SyncPictureInPicture()
+    {
+        if (!Core.IsPictureInPicture)
+        {
+            var open = PictureInPicture;
+            PictureInPicture = null;
+            open?.CloseByPage();
+            return;
+        }
+
+        if (PictureInPicture is null)
+        {
+            var window = new PictureInPictureWindow(Core);
+            window.Closed += (_, _) =>
+            {
+                if (PictureInPicture == window)
+                {
+                    PictureInPicture = null;
+                }
+            };
+            PictureInPicture = window;
+            window.Show();
+        }
+
+        PictureInPicture.UpdateState();
+    }
+
     public WebView()
     {
         Focusable = true;
@@ -117,6 +148,8 @@ public sealed class WebView : Control
         Core.StateChanged += (_, _) => SyncState();
         Core.ScrollChanged += (_, _) => _scrollBar.Value = Core.Scrollbar.Value;
         Core.FrameReceived += (_, _) => _surface.ShowFrame(Core.Frame!);
+        Core.PictureInPictureChanged += (_, _) => SyncPictureInPicture();
+        Core.PictureInPictureFrameReceived += (_, _) => PictureInPicture?.ShowFrame(Core.PictureInPictureFrame!);
         _surface.FrameRendered += Core.FramePresented;
         Core.CursorChanged += (_, _) => _surface.SetCursor(Core.Cursor);
         Core.CopyRequested += (_, e) => _ = CopyToClipboardAsync(e.Text, e.Html);
