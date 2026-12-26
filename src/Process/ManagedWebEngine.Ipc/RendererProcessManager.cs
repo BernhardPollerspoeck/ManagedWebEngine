@@ -236,7 +236,8 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                     break;
             }
 
-            // The host's fullscreen answer and exit (#1507) go to the frame page that asked for fullscreen, if one did.
+            // The host's fullscreen answer and exit (#1507) go to the frame page that asked for fullscreen, if one did; the exit
+            // goes on to the top-level page too, which may be in fullscreen itself (the window fully exits it).
             if (message is FullscreenAnswered or ExitFullscreen && _fullscreenFrames.TryGetValue(page, out var fullscreenFrame))
             {
                 if (message is ExitFullscreen || message is FullscreenAnswered { Granted: false })
@@ -244,12 +245,11 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                     _fullscreenFrames.Remove(page);
                 }
 
-                if (!fullscreenFrame.Crashed)
+                Send(fullscreenFrame, message with { Page = fullscreenFrame.Create.Page });
+                if (message is FullscreenAnswered)
                 {
-                    Send(fullscreenFrame, message with { Page = fullscreenFrame.Create.Page });
+                    return ValueTask.CompletedTask;
                 }
-
-                return ValueTask.CompletedTask;
             }
 
             // The host's answer to a frame page's WebAuthn request (#1426) goes to the frame's own renderer, under its own id.
@@ -600,6 +600,10 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                         // The top-level page asks for fullscreen itself (#1507): the frame page that had it leaves it, and the
                         // host's answer goes to the page that asked.
                         Send(frameBefore, new ExitFullscreen(frameBefore.Create.Page));
+                        break;
+                    case FullscreenRequested { Fullscreen: false } when page.Owner is null && _fullscreenFrames.Remove(page, out var frameAlso):
+                        // The top-level page left fullscreen (#1507): the window leaves it, so the frame page in it leaves it too.
+                        Send(frameAlso, new ExitFullscreen(frameAlso.Create.Page));
                         break;
                     case UserAgentMaskActive or UserAgentMaskEnded:
                         // The page's mask goes on to its remote frames (#1274); the host hears it too.

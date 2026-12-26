@@ -1678,6 +1678,13 @@ public sealed class WebViewCore
                     _ => "This page crashed",
                 };
                 CrashDetails = $"{crashed.Message} Other pages keep running. Reload starts the page again.";
+                if (IsFullscreen)
+                {
+                    // A crashed page in fullscreen (#1507) has left it, as if it had told so.
+                    IsFullscreen = false;
+                    FullscreenRequested?.Invoke(this, new WebViewFullscreenEventArgs(false));
+                }
+
                 OnStateChanged();
                 Crashed?.Invoke(this, new WebViewCrashedEventArgs(crashed.Reason, crashed.Message));
                 break;

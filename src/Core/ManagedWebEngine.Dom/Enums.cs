@@ -96,7 +96,10 @@ public enum ElementState : ushort
     /// <summary>:autofill and :-webkit-autofill: the host filled the field (a password manager, #1392) and the person has not edited it since.</summary>
     Autofill = 1 << 10,
 
-    /// <summary>:fullscreen: the element is fullscreen (#1507): a fullscreen element of its document, in its top layer.</summary>
+    /// <summary>
+    /// :fullscreen: the element is fullscreen (#1507): a fullscreen element of its document, in its top layer; the root only
+    /// gets this flag and stays out of the top layer.
+    /// </summary>
     Fullscreen = 1 << 11,
 }
 

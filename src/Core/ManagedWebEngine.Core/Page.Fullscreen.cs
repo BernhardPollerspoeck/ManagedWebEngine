@@ -98,17 +98,13 @@ internal sealed partial class Page
         }
 
         _fullscreenPending = null;
-        if (answer.Granted)
-        {
-            _hostFullscreen = true;
-        }
-
         if (!answer.Granted)
         {
             Fail(pending.Element, pending.Promise, "Fullscreen request denied");
             return;
         }
 
+        _hostFullscreen = true;
         _fullscreenChanges.Add(() => ApplyFullscreen(pending.Element, pending.Context, pending.Promise));
         _needsFrame = true;
     }

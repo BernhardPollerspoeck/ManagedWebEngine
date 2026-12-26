@@ -3,7 +3,7 @@ namespace ManagedWebEngine.Host.Core.Tests;
 /// <summary>
 /// The fullscreen of the web view core (#1507): a page's request is granted without a handler, refused when the handler
 /// cancels it, the page leaving fullscreen reaches the handler once, and the host's own exit (Esc in the host, the window
-/// restored) tells the engine and restores the old state.
+/// restored) tells the engine and restores the old state; so does a crash of the page in fullscreen.
 /// </summary>
 public sealed class FullscreenTests
 {
@@ -47,5 +47,11 @@ public sealed class FullscreenTests
         // The engine's own message after the host's exit changes nothing more.
         harness.Deliver(new FullscreenRequested(Page, false));
         Assert.Equal([true, false, true], seen);
+
+        // A page that crashes in fullscreen has left it: the handler hears it, as if the page had said so.
+        harness.Deliver(new FullscreenRequested(Page, true));
+        harness.Deliver(new PageCrashed(Page, PageCrashReason.Exited, "The renderer exited."));
+        Assert.False(harness.Core.IsFullscreen);
+        Assert.Equal([true, false, true, true, false], seen);
     }
 }

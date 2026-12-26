@@ -268,17 +268,13 @@ internal sealed class MainWindow : Window
         layers.Children.AddRange([content, _passkeys, _scriptDialog, _authDialog, _clipboardDialog, _securityKeyDialog, _fullscreenHint]);
         Content = layers;
 
-        // The page's fullscreen (#1507): the window goes fullscreen without its bars, and a short hint names Esc. Esc, or the
+        // The page's fullscreen (#1507): the window goes fullscreen without its toolbar, and a short hint names Esc. Esc, or the
         // window leaving fullscreen by other means, gives the page and the window their old state back.
         var restoreState = WindowState.Normal;
-        var bars = new Control[] { toolbar };
         void LeaveFullscreen()
         {
             _fullscreenHint.IsVisible = false;
-            foreach (var bar in bars)
-            {
-                bar.IsVisible = true;
-            }
+            toolbar.IsVisible = true;
 
             if (WindowState == WindowState.FullScreen)
             {
@@ -301,11 +297,7 @@ internal sealed class MainWindow : Window
             }
 
             restoreState = WindowState == WindowState.FullScreen ? WindowState.Normal : WindowState;
-            foreach (var bar in bars)
-            {
-                bar.IsVisible = false;
-            }
-
+            toolbar.IsVisible = false;
             WindowState = WindowState.FullScreen;
             _fullscreenHint.IsVisible = true;
             hintTimer.Stop();
