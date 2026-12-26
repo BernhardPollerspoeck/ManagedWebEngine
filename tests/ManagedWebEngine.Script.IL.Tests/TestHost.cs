@@ -180,7 +180,52 @@ internal sealed class TestHost : IScriptHost
 
     public ScriptNavigator Navigator { get; } = new("test", "5.0", "Linux", null, ["en"]);
 
-    public Task<ScriptResponse> Fetch(ScriptRequest request, ScriptCallback completion, CancellationToken abort) => throw new NotSupportedException();
+    /// <summary>The answer of fetch's requests, kept with them; without it a request is not supported.</summary>
+    public Func<ScriptRequest, ScriptResponse>? FetchResponse { get; set; }
 
-    public IScriptWebSocket OpenWebSocket(string url, IReadOnlyList<string> protocols, ScriptCallback onEvent) => throw new NotSupportedException();
+    public List<ScriptRequest> Requests { get; } = [];
+
+    /// <summary>Answers at once; the completion runs as the next task, as the engine's network task would.</summary>
+    public Task<ScriptResponse> Fetch(ScriptRequest request, ScriptCallback completion, CancellationToken abort)
+    {
+        var respond = FetchResponse ?? throw new NotSupportedException();
+        Requests.Add(request);
+        Timers.Enqueue(completion);
+        return Task.FromResult(respond(request));
+    }
+
+    /// <summary>The streamed requests of the realm (EventSource): the request and the callback the test reports to.</summary>
+    public List<(ScriptRequest Request, ScriptCallback OnEvent)> Streams { get; } = [];
+
+    public int ClosedStreams { get; private set; }
+
+    public IScriptStream FetchStream(ScriptRequest request, ScriptCallback onEvent)
+    {
+        Streams.Add((request, onEvent));
+        return new TestStream(this);
+    }
+
+    private sealed class TestStream(TestHost host) : IScriptStream
+    {
+        public void Close() => host.ClosedStreams++;
+    }
+
+    /// <summary>The WebSockets the realm opened: the URL, the event callback and what the script sent.</summary>
+    public List<(string Url, ScriptCallback OnEvent, List<string> Sent)> Sockets { get; } = [];
+
+    public IScriptWebSocket OpenWebSocket(string url, IReadOnlyList<string> protocols, ScriptCallback onEvent)
+    {
+        var socket = new TestWebSocket();
+        Sockets.Add((url, onEvent, socket.Sent));
+        return socket;
+    }
+
+    private sealed class TestWebSocket : IScriptWebSocket
+    {
+        public List<string> Sent { get; } = [];
+
+        public void Send(bool text, byte[] data) => Sent.Add((text ? "text " : "binary ") + System.Text.Encoding.UTF8.GetString(data));
+
+        public void Close(int? code, string reason) => Sent.Add($"close {code} {reason}");
+    }
 }

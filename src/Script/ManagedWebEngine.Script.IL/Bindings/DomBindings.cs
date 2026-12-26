@@ -43,7 +43,7 @@ internal sealed partial class DomBindings
     /// <summary>The interface tables, each after the interface it inherits from.</summary>
     private IEnumerable<InterfaceDefinition> Interfaces() =>
     [
-        DomExceptionInterface(), EventTargetInterface(), EventInterface(), .. EventInterfaces(), WindowInterface(), LocationInterface(),
+        DomExceptionInterface(), EventTargetInterface(), EventInterface(), AbortSignalInterface(), AbortControllerInterface(), .. EventInterfaces(), WindowInterface(), LocationInterface(),
         HistoryInterface(), NavigatorInterface(), ScreenInterface(), MediaQueryListInterface(), MediaQueryListEventInterface(), .. GeometryInterfaces(),
         ComputedStyleInterface(), .. PerformanceInterfaces(), .. ObserverInterfaces(), NodeInterface(), DocumentInterface(), DocumentFragmentInterface(),
         DocumentTypeInterface(), CharacterDataInterface(), TextInterface(), CommentInterface(), ElementInterface(),
@@ -209,6 +209,7 @@ internal sealed partial class DomBindings
         ResizeObserverData => "ResizeObserver",
         ResizeEntryData => "ResizeObserverEntry",
         ResizeSizeData => "ResizeObserverSize",
+        AbortSignal => "AbortSignal",
         EventTarget => "EventTarget",
         NodeListData => "NodeList",
         HtmlCollectionData => "HTMLCollection",
@@ -217,6 +218,7 @@ internal sealed partial class DomBindings
         AttrData => "Attr",
         StyleData => "CSSStyleDeclaration",
         DatasetData => "DOMStringMap",
+        AbortControllerData => "AbortController",
         _ => throw new InvalidOperationException($"No interface binds {target.GetType().Name}."),
     };
 

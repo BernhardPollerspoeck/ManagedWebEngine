@@ -25,6 +25,9 @@ internal sealed partial class Realm : IScriptRealm
     private long _nextForcedCollection;
     private bool _measuring;
 
+    // While the bindings' own scripts install (RunBindingScript): no time, statement or memory limit of the page applies.
+    private bool _settingUp;
+
     public Realm(ILScriptEngine engine, ScriptRealmOptions options)
     {
         _engine = engine;
@@ -51,13 +54,20 @@ internal sealed partial class Realm : IScriptRealm
             if (options.Document is not null)
             {
                 // The DOM bindings over the document (contracts.md 9.102): DOMException, EventTarget and Event (#1473), the
-                // window, its timers, dialogs, performance, the event classes, handlers and observers (#1475).
+                // window, its timers, dialogs, performance, the event classes, handlers and observers (#1475), AbortController
+                // and AbortSignal (#1492).
                 Bindings = new DomBindings(this, options.Document);
             }
         }
         finally
         {
             Operations.CurrentRealm = previous;
+        }
+
+        if (Bindings is not null)
+        {
+            // The network and data APIs (#1492): the streams' and the network's shared JavaScript, each a job of its own.
+            _ = new NetworkBindings(this, options.DocumentUrl);
         }
     }
 
@@ -143,7 +153,7 @@ internal sealed partial class Realm : IScriptRealm
     public void Tick()
     {
         _statements++;
-        if (_options.Limits.MaxStatements is { } maxStatements && _statements > maxStatements)
+        if (_options.Limits.MaxStatements is { } maxStatements && _statements > maxStatements && !_settingUp)
         {
             throw new ScriptLimitException($"The script ran more than {maxStatements} statements and was stopped.");
         }
@@ -168,7 +178,7 @@ internal sealed partial class Realm : IScriptRealm
             throw new ScriptLimitException("The script was cancelled.");
         }
 
-        if (_maxMemory != long.MaxValue)
+        if (_maxMemory != long.MaxValue && !_settingUp)
         {
             CheckMemory(0);
         }
@@ -410,9 +420,11 @@ internal sealed partial class Realm : IScriptRealm
         var depth = _depth;
         if (outermost)
         {
-            _deadline = _options.Limits.Timeout is { } timeout ? Stopwatch.GetTimestamp() + (long)(timeout.TotalSeconds * Stopwatch.Frequency) : long.MaxValue;
+            _deadline = _options.Limits.Timeout is { } timeout && !_settingUp
+                ? Stopwatch.GetTimestamp() + (long)(timeout.TotalSeconds * Stopwatch.Frequency)
+                : long.MaxValue;
             _statements = 0;
-            if (_maxMemory != long.MaxValue)
+            if (_maxMemory != long.MaxValue && !_settingUp)
             {
                 ResetMemory();
             }
@@ -518,6 +530,36 @@ internal sealed partial class Realm : IScriptRealm
 
     // ----- Host values -----
 
+    /// <summary>
+    /// A function of this realm as a callback the host keeps and later runs through <see cref="Invoke"/> (timers, frames, a
+    /// request's completion, a WebSocket's events).
+    /// </summary>
+    public ScriptCallback CallbackOf(JsFunction function) => new Callback(function);
+
+    /// <summary>
+    /// Evaluates a script of the bindings (a function expression of Script.Bindings) as a job of the realm and calls the
+    /// function it evaluates to with <paramref name="arguments"/>: its result. Not under the page's time, statement and memory
+    /// limits (as Jint's setup): a short limit or a busy machine must not stop a document's realm from being set up. A failure
+    /// is a defect of the bindings, never of the page, so it throws.
+    /// </summary>
+    public object RunBindingScript(string text, string url, object[] arguments)
+    {
+        // Evaluated as the tool evaluations are (the completion value, no CSP check: it is the engine's own script).
+        _settingUp = true;
+        ScriptError? error;
+        object? value;
+        try
+        {
+            error = Execute(url, () => Operations.Call(ToolEval(text), Undefined.Value, arguments, url), out value, out _);
+        }
+        finally
+        {
+            _settingUp = false;
+        }
+
+        return error is null ? value! : throw new InvalidOperationException($"{url}: {error.Message}");
+    }
+
     /// <summary>A script function the host keeps.</summary>
     private sealed class Callback(JsFunction function) : ScriptCallback
     {
@@ -552,9 +594,6 @@ internal sealed partial class Realm : IScriptRealm
         Host.QueueMicrotask(callback);
         return number;
     }
-
-    /// <summary>A script function as a callback the host keeps and later runs through <see cref="Invoke"/> (timers, frames).</summary>
-    public ScriptCallback CallbackOf(JsFunction function) => new Callback(function);
 
     /// <summary>
     /// A callback of the bindings the host keeps, whose arguments are host values (an observer's entries, an idle callback's
