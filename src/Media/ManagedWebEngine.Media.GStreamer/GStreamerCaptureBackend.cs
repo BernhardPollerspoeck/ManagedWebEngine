@@ -33,8 +33,10 @@ public sealed class GStreamerCaptureBackend : ICaptureBackend, IDisposable
         var current = monitor.Start(Added, Removed);
         lock (_lock)
         {
+            // A device the monitor reported meanwhile (its thread runs already) is listed once.
             foreach (var device in current)
             {
+                _devices.RemoveAll(known => known.Info.Id == device.Info.Id);
                 Insert(device);
             }
         }
@@ -142,6 +144,7 @@ public sealed class GStreamerCaptureBackend : ICaptureBackend, IDisposable
                 ?? throw new ArgumentException($"\"{deviceId}\" is no {(kind == CaptureDeviceKind.VideoInput ? "camera" : "microphone")} of this backend.", nameof(deviceId));
         }
 
+        var source = device.CreateSource();
         var stream = new GStreamerCaptureStream(deviceId, deliver, closed =>
         {
             lock (_lock)
@@ -154,7 +157,7 @@ public sealed class GStreamerCaptureBackend : ICaptureBackend, IDisposable
             _streams.Add(stream);
         }
 
-        stream.Start(device.CreateSource(), tail);
+        stream.Start(source, tail);
         return stream;
     }
 
