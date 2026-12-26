@@ -77,6 +77,7 @@ internal sealed class MainWindow : Window
 
     // The chosen source of "Bildschirm teilen…": kept (the portal's session open) until the next choice or the window closes.
     private ScreenCaptureSource? _screenCapture;
+    private bool _closed;
 
     /// <summary>The menu entry "Cache leeren" of the window's menu "⋮": clears the engine's whole HTTP cache (#1431).</summary>
     internal MenuItem ClearCacheMenuItem { get; } = new() { Header = "Cache leeren" };
@@ -168,7 +169,11 @@ internal sealed class MainWindow : Window
         // Screen sharing (#1513): only the choice of the source so far; recording its frames comes later.
         ScreenCaptureChooser = () => ScreenCaptureDialog.SelectAsync(this);
         ShareScreenMenuItem.Click += (_, _) => _ = ShareScreenAsync();
-        Closed += (_, _) => _ = EndScreenCaptureAsync();
+        Closed += (_, _) =>
+        {
+            _closed = true;
+            _ = EndScreenCaptureAsync();
+        };
         _menu.Flyout = new MenuFlyout
         {
             Items = { PrintMenuItem, PrintToPdfMenuItem, HeadersAndFootersMenuItem, new Separator(), ShareScreenMenuItem, new Separator(), ClearCacheMenuItem },
@@ -442,21 +447,41 @@ internal sealed class MainWindow : Window
 
     /// <summary>
     /// "Bildschirm teilen…" (#1513): ends the previous share, lets the person choose a source and names it in the notice bar
-    /// and the log; a cancelled choice says nothing, no way to share says so.
+    /// and the log; a cancelled choice says nothing, no way to share says so. The menu entry is off while a choice is open
+    /// (the portal's dialog need not be modal), and a source chosen after the window closed is ended at once.
     /// </summary>
     internal async Task ShareScreenAsync()
     {
+        if (!ShareScreenMenuItem.IsEnabled)
+        {
+            return;
+        }
+
+        ShareScreenMenuItem.IsEnabled = false;
         await EndScreenCaptureAsync();
         ScreenCaptureSelection selection;
         try
         {
             selection = await ScreenCaptureChooser();
         }
-        catch (Exception exception) when (exception is InvalidOperationException or IOException or Tmds.DBus.Protocol.DBusErrorReplyException
-                                             or Tmds.DBus.Protocol.DBusConnectionException)
+        catch (Exception exception) when (exception is InvalidOperationException or IOException)
         {
             DemoLog.Error($"Screen sharing failed: {exception.Message}", exception);
             ShowNotice($"Bildschirm teilen fehlgeschlagen: {exception.Message}");
+            return;
+        }
+        finally
+        {
+            ShareScreenMenuItem.IsEnabled = true;
+        }
+
+        if (_closed)
+        {
+            if (selection.Source is { } late)
+            {
+                await late.DisposeAsync();
+            }
+
             return;
         }
 
@@ -615,6 +640,9 @@ internal sealed class MainWindow : Window
 
     /// <summary>The hint below the toolbar (after "Geht beides nicht"), or null while it is hidden.</summary>
     internal string? Notice => _noticeBar.IsVisible ? _notice.Text : null;
+
+    /// <summary>The source chosen with "Bildschirm teilen…" that is still shared; null for none.</summary>
+    internal ScreenCaptureSource? ScreenCapture => _screenCapture;
 
     /// <summary>"Seite funktioniert nicht?": the current page on the left, a test load of its URL as Firefox on the right.</summary>
     internal void OpenSplitView()

@@ -12,16 +12,9 @@ namespace ManagedWebEngine.Host.ScreenCapture;
 /// </summary>
 internal static class PortalScreenCast
 {
-    private const string Destination = "org.freedesktop.portal.Desktop";
-    private const string ObjectPath = "/org/freedesktop/portal/desktop";
+    private const string Destination = XdgPortal.Destination;
+    private const string ObjectPath = XdgPortal.ObjectPath;
     private const string Interface = "org.freedesktop.portal.ScreenCast";
-
-    // The bus's answers that mean "there is no ScreenCast portal here".
-    private static readonly string[] Missing =
-    [
-        "org.freedesktop.DBus.Error.ServiceUnknown", "org.freedesktop.DBus.Error.UnknownMethod", "org.freedesktop.DBus.Error.UnknownInterface",
-        "org.freedesktop.DBus.Error.UnknownObject", "org.freedesktop.DBus.Error.NameHasNoOwner",
-    ];
 
     /// <summary>The source types of SelectSources: 1 monitor, 2 window.</summary>
     internal static uint SourceTypes(ScreenCaptureOptions options) => (options.Monitors ? 1u : 0) | (options.Windows ? 2u : 0);
@@ -31,30 +24,19 @@ internal static class PortalScreenCast
 
     public static async Task<ScreenCaptureSelection> SelectAsync(ScreenCaptureOptions options, string? busAddress)
     {
-        if (string.IsNullOrEmpty(busAddress) || SourceTypes(options) == 0)
+        if (SourceTypes(options) == 0 || await XdgPortal.ConnectAsync(busAddress) is not { } connection)
         {
             return ScreenCaptureSelection.NotAvailable;
         }
 
-        var connection = new DBusConnection(busAddress);
         var keep = false;
         string? session = null;
         try
         {
-            try
-            {
-                await connection.ConnectAsync();
-            }
-            catch (Exception exception) when (exception is DBusConnectionException or IOException or System.Net.Sockets.SocketException
-                                                  or NotSupportedException or ArgumentException)
-            {
-                return ScreenCaptureSelection.NotAvailable;
-            }
-
             (uint Code, Dictionary<string, VariantValue> Results) created;
             try
             {
-                created = await CallAsync(connection, (ref MessageWriter writer, string token) =>
+                created = await XdgPortal.RequestAsync(connection, (ref MessageWriter writer, string token) =>
                 {
                     writer.WriteMethodCallHeader(Destination, ObjectPath, Interface, "CreateSession", "a{sv}", MessageFlags.None);
                     writer.WriteDictionary(new Dictionary<string, VariantValue>
@@ -64,7 +46,7 @@ internal static class PortalScreenCast
                     });
                 });
             }
-            catch (DBusErrorReplyException exception) when (Missing.Contains(exception.ErrorName))
+            catch (DBusErrorReplyException exception) when (XdgPortal.IsMissing(exception))
             {
                 return ScreenCaptureSelection.NotAvailable;
             }
@@ -76,7 +58,7 @@ internal static class PortalScreenCast
 
             session = handle.Type == VariantValueType.ObjectPath ? handle.GetObjectPathAsString() : handle.GetString();
             var path = session;
-            var selected = await CallAsync(connection, (ref MessageWriter writer, string token) =>
+            var selected = await XdgPortal.RequestAsync(connection, (ref MessageWriter writer, string token) =>
             {
                 writer.WriteMethodCallHeader(Destination, ObjectPath, Interface, "SelectSources", "oa{sv}", MessageFlags.None);
                 writer.WriteObjectPath(path);
@@ -93,8 +75,8 @@ internal static class PortalScreenCast
                 return selected.Code == 1 ? ScreenCaptureSelection.Cancelled : ScreenCaptureSelection.NotAvailable;
             }
 
-            var parent = Printing.PortalPrinter.ParentWindow(options.OwnerWindow);
-            var started = await CallAsync(connection, (ref MessageWriter writer, string token) =>
+            var parent = XdgPortal.ParentWindow(options.OwnerWindow);
+            var started = await XdgPortal.RequestAsync(connection, (ref MessageWriter writer, string token) =>
             {
                 writer.WriteMethodCallHeader(Destination, ObjectPath, Interface, "Start", "osa{sv}", MessageFlags.None);
                 writer.WriteObjectPath(path);
@@ -200,46 +182,5 @@ internal static class PortalScreenCast
         {
             // The portal closed the session or the connection before.
         }
-    }
-
-    private delegate void WriteCall(ref MessageWriter writer, string handleToken);
-
-    // Calls a portal method and waits for the Response signal of its request: (0 success, 1 cancelled, 2 other; results).
-    private static async Task<(uint Code, Dictionary<string, VariantValue> Results)> CallAsync(DBusConnection connection, WriteCall write)
-    {
-        var handleToken = $"mwe{Guid.NewGuid():N}";
-        var response = new TaskCompletionSource<(uint, Dictionary<string, VariantValue>)>(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var watch = await connection.WatchSignalAsync(Destination, Printing.PortalPrinter.RequestPath(connection.UniqueName!, handleToken),
-            "org.freedesktop.portal.Request", "Response",
-            static (message, _) =>
-            {
-                var reader = message.GetBodyReader();
-                return (reader.ReadUInt32(), reader.ReadDictionaryOfStringToVariantValue());
-            },
-            notification =>
-            {
-                if (notification.HasValue)
-                {
-                    response.TrySetResult(notification.Value);
-                }
-                else
-                {
-                    response.TrySetException(notification.Exception ?? new InvalidOperationException("The screen cast portal closed the request."));
-                }
-            }, ObserverFlags.EmitOnConnectionClosed, false, null);
-        MessageBuffer call;
-        var writer = connection.GetMessageWriter();
-        try
-        {
-            write(ref writer, handleToken);
-            call = writer.CreateMessage();
-        }
-        finally
-        {
-            writer.Dispose();
-        }
-
-        await connection.CallMethodAsync(call, static (message, _) => message.GetBodyReader().ReadObjectPathAsString(), null);
-        return await response.Task;
     }
 }

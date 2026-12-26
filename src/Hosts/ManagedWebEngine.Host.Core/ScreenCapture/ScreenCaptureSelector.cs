@@ -1,3 +1,5 @@
+using Tmds.DBus.Protocol;
+
 namespace ManagedWebEngine.Host.ScreenCapture;
 
 /// <summary>
@@ -12,6 +14,7 @@ public static class ScreenCaptureSelector
     /// sources with titles and previews and returns the chosen one, or null for "Abbrechen"; it runs on the caller's
     /// context. Returns <see cref="ScreenCaptureStatus.Cancelled"/> when the person cancels and
     /// <see cref="ScreenCaptureStatus.NotAvailable"/> without a portal (Wayland), without a display or on another system.
+    /// Throws <see cref="InvalidOperationException"/> when the portal fails during the choice (an error reply, the bus gone).
     /// </summary>
     public static async Task<ScreenCaptureSelection> SelectAsync(ScreenCaptureOptions options,
         Func<IReadOnlyList<ScreenCaptureCandidate>, Task<ScreenCaptureCandidate?>> pick)
@@ -27,7 +30,15 @@ public static class ScreenCaptureSelector
                     Environment.GetEnvironmentVariable("DISPLAY")))
         {
             case CaptureSession.Portal:
-                return await Task.Run(() => PortalScreenCast.SelectAsync(options, Environment.GetEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS")));
+                try
+                {
+                    return await Task.Run(() => PortalScreenCast.SelectAsync(options, Environment.GetEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS")));
+                }
+                catch (Exception exception) when (exception is DBusErrorReplyException or DBusConnectionException)
+                {
+                    // The host need not know the D-Bus library.
+                    throw new InvalidOperationException($"The screen cast portal failed: {exception.Message}", exception);
+                }
             case CaptureSession.X11:
                 var candidates = await Task.Run(() =>
                 {

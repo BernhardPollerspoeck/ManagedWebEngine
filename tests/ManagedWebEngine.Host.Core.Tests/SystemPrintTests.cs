@@ -303,7 +303,7 @@ public sealed class SystemPrintTests
         {
             File.WriteAllBytes(path, "%PDF-1.7"u8.ToArray());
             using var pdf = File.OpenHandle(path);
-            var parent = PortalPrinter.ParentWindow(0x3a00007);
+            var parent = XdgPortal.ParentWindow(0x3a00007);
             var settings = PortalPrinter.SettingsOf(new SystemPrintOptions());
             var pageSetup = PortalPrinter.PageSetupOf(new SystemPrintOptions());
 
@@ -326,8 +326,8 @@ public sealed class SystemPrintTests
             RandomAccess.Read(print.Pdf!, head, 0);
             Assert.Equal("%PDF-"u8.ToArray(), head);
 
-            Assert.Equal(string.Empty, PortalPrinter.ParentWindow(0));
-            Assert.Equal("/org/freedesktop/portal/desktop/request/1_42/mwe1", PortalPrinter.RequestPath(":1.42", "mwe1"));
+            Assert.Equal(string.Empty, XdgPortal.ParentWindow(0));
+            Assert.Equal("/org/freedesktop/portal/desktop/request/1_42/mwe1", XdgPortal.RequestPath(":1.42", "mwe1"));
         }
         finally
         {

@@ -14,45 +14,27 @@ namespace ManagedWebEngine.Host.Printing;
 /// </summary>
 internal static class PortalPrinter
 {
-    private const string Destination = "org.freedesktop.portal.Desktop";
-    private const string ObjectPath = "/org/freedesktop/portal/desktop";
     private const string Interface = "org.freedesktop.portal.Print";
-
-    // The bus's answers that mean "there is no Print portal here".
-    private static readonly string[] Missing =
-    [
-        "org.freedesktop.DBus.Error.ServiceUnknown", "org.freedesktop.DBus.Error.UnknownMethod", "org.freedesktop.DBus.Error.UnknownInterface",
-        "org.freedesktop.DBus.Error.UnknownObject", "org.freedesktop.DBus.Error.NameHasNoOwner",
-    ];
 
     public static async Task<SystemPrintResult> PrintAsync(WebViewCore core, SystemPrintOptions options, string? busAddress)
     {
-        if (string.IsNullOrEmpty(busAddress))
+        using var connection = await XdgPortal.ConnectAsync(busAddress);
+        if (connection is null)
         {
             return SystemPrintResult.NotAvailable;
         }
 
-        using var connection = new DBusConnection(busAddress);
-        try
-        {
-            await connection.ConnectAsync();
-        }
-        catch (Exception exception) when (exception is DBusConnectionException or IOException or System.Net.Sockets.SocketException or NotSupportedException
-                                              or ArgumentException)
-        {
-            return SystemPrintResult.NotAvailable;
-        }
-
-        var parent = ParentWindow(options.OwnerWindow);
+        var parent = XdgPortal.ParentWindow(options.OwnerWindow);
         var title = options.Title.Length > 0 ? options.Title : "Page";
         var settings = SettingsOf(options);
         var pageSetup = PageSetupOf(options);
         (uint Code, Dictionary<string, VariantValue> Results) prepared;
         try
         {
-            prepared = await CallAsync(connection, handleToken => PreparePrintCall(parent, title, settings, pageSetup, handleToken));
+            prepared = await XdgPortal.RequestAsync(connection,
+                (ref MessageWriter writer, string handleToken) => PreparePrintCall(parent, title, settings, pageSetup, handleToken).Write(ref writer));
         }
-        catch (DBusErrorReplyException exception) when (Missing.Contains(exception.ErrorName))
+        catch (DBusErrorReplyException exception) when (XdgPortal.IsMissing(exception))
         {
             return SystemPrintResult.NotAvailable;
         }
@@ -74,7 +56,8 @@ internal static class PortalPrinter
             }
 
             using var pdf = File.OpenHandle(path);
-            var printed = await CallAsync(connection, handleToken => PrintCall(parent, title, pdf, token, handleToken));
+            var printed = await XdgPortal.RequestAsync(connection,
+                (ref MessageWriter writer, string handleToken) => PrintCall(parent, title, pdf, token, handleToken).Write(ref writer));
             return printed.Code == 0 ? SystemPrintResult.Printed : SystemPrintResult.Cancelled;
         }
         finally
@@ -82,9 +65,6 @@ internal static class PortalPrinter
             File.Delete(path);
         }
     }
-
-    /// <summary>The portal's parent window: "x11:&lt;id in hex&gt;", or empty without one.</summary>
-    internal static string ParentWindow(nint window) => window != 0 ? $"x11:{window:x}" : string.Empty;
 
     /// <summary>
     /// The print layout of the portal's answer: the paper (Width and Height in mm) and Orientation of the page setup
@@ -206,7 +186,7 @@ internal static class PortalPrinter
     {
         public void Write(ref MessageWriter writer)
         {
-            writer.WriteMethodCallHeader(Destination, ObjectPath, Interface, Member, Signature, MessageFlags.None);
+            writer.WriteMethodCallHeader(XdgPortal.Destination, XdgPortal.ObjectPath, Interface, Member, Signature, MessageFlags.None);
             writer.WriteString(Parent);
             writer.WriteString(Title);
             if (Pdf is null)
@@ -221,49 +201,5 @@ internal static class PortalPrinter
 
             writer.WriteDictionary(Options);
         }
-    }
-
-    /// <summary>The request object's path the portal answers on (Request interface): known before the call, so no answer is missed.</summary>
-    internal static string RequestPath(string uniqueName, string handleToken) =>
-        $"/org/freedesktop/portal/desktop/request/{uniqueName.TrimStart(':').Replace('.', '_')}/{handleToken}";
-
-    // Calls a portal method and waits for the Response signal of its request: (0 success, 1 cancelled, 2 other; results).
-    private static async Task<(uint Code, Dictionary<string, VariantValue> Results)> CallAsync(DBusConnection connection,
-        Func<string, PortalCall> callOf)
-    {
-        var handleToken = $"mwe{Guid.NewGuid():N}";
-        var response = new TaskCompletionSource<(uint, Dictionary<string, VariantValue>)>(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var watch = await connection.WatchSignalAsync(Destination, RequestPath(connection.UniqueName!, handleToken),
-            "org.freedesktop.portal.Request", "Response",
-            static (message, _) =>
-            {
-                var reader = message.GetBodyReader();
-                return (reader.ReadUInt32(), reader.ReadDictionaryOfStringToVariantValue());
-            },
-            notification =>
-            {
-                if (notification.HasValue)
-                {
-                    response.TrySetResult(notification.Value);
-                }
-                else
-                {
-                    response.TrySetException(notification.Exception ?? new InvalidOperationException("The print portal closed the request."));
-                }
-            }, ObserverFlags.EmitOnConnectionClosed, false, null);
-        MessageBuffer call;
-        var writer = connection.GetMessageWriter();
-        try
-        {
-            callOf(handleToken).Write(ref writer);
-            call = writer.CreateMessage();
-        }
-        finally
-        {
-            writer.Dispose();
-        }
-
-        await connection.CallMethodAsync(call, static (message, _) => message.GetBodyReader().ReadObjectPathAsString(), null);
-        return await response.Task;
     }
 }

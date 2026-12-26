@@ -159,8 +159,6 @@ internal sealed class FakePortalBus : IAsyncDisposable
             return;
         }
 
-        var options = (Dictionary<string, object>)message.Body[^1];
-        var request = $"/org/freedesktop/portal/desktop/request/{ClientName[1..].Replace('.', '_')}/{options["handle_token"]}";
         var results = new Dictionary<string, (string Signature, object Value)>();
         var code = 0u;
         if (message.Member == "PreparePrint")
@@ -173,12 +171,7 @@ internal sealed class FakePortalBus : IAsyncDisposable
             Print = message.Body;
         }
 
-        await SendAsync(stream, Reply(message, PortalName, ("o", request)));
-        var body = new Writer();
-        body.UInt32(code);
-        body.Dictionary(results);
-        await SendAsync(stream, Build(4, [(1, "o", request), (2, "s", "org.freedesktop.portal.Request"), (3, "s", "Response"),
-            (6, "s", ClientName), (7, "s", PortalName), (8, "g", "ua{sv}")], body));
+        await AnswerRequestAsync(stream, message, code, results);
     }
 
     private async Task AnswerScreenCastAsync(NetworkStream stream, Message message)
@@ -217,7 +210,6 @@ internal sealed class FakePortalBus : IAsyncDisposable
         }
 
         var options = (Dictionary<string, object>)message.Body[^1];
-        var request = $"/org/freedesktop/portal/desktop/request/{ClientName[1..].Replace('.', '_')}/{options["handle_token"]}";
         var code = 0u;
         var results = new Dictionary<string, (string Signature, object Value)>();
         if (message.Member == "CreateSession")
@@ -240,6 +232,14 @@ internal sealed class FakePortalBus : IAsyncDisposable
             }
         }
 
+        await AnswerRequestAsync(stream, message, code, results);
+    }
+
+    // Answers a portal call with its request object's path, then the request's Response signal with the code and results.
+    private async Task AnswerRequestAsync(NetworkStream stream, Message message, uint code, Dictionary<string, (string Signature, object Value)> results)
+    {
+        var options = (Dictionary<string, object>)message.Body[^1];
+        var request = $"/org/freedesktop/portal/desktop/request/{ClientName[1..].Replace('.', '_')}/{options["handle_token"]}";
         await SendAsync(stream, Reply(message, PortalName, ("o", request)));
         var body = new Writer();
         body.UInt32(code);
