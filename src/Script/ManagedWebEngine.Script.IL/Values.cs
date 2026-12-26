@@ -877,7 +877,8 @@ internal sealed class JsStringObject : JsObject
 /// <summary>
 /// An error object ([[ErrorData]]) with V8's own <c>stack</c>: as in V8, its text is made when it is first read, so a
 /// subclass's constructor can still set <c>name</c> and <c>message</c> after <c>super(...)</c>. The first line is the
-/// error's name and message; the engine has no stack frames yet, so one anonymous frame follows.
+/// error's name and message; the frames follow, taken when the error is made: in a realm with a debugger (whose code has
+/// sequence points, Debugger.cs) the real ones, otherwise one anonymous frame.
 /// </summary>
 internal sealed class JsError : JsObject
 {
@@ -885,9 +886,12 @@ internal sealed class JsError : JsObject
 
     private static readonly object Pending = new();
 
+    private readonly string _frames;
+
     public JsError(JsObject? prototype) : base(prototype)
     {
         Internal = "Error";
+        _frames = Operations.CurrentRealm?.StackFrames() ?? Realm.AnonymousFrame;
         DefineOwn("stack", new PropertySlot(Pending, PropertyFlags.Writable | PropertyFlags.Configurable));
     }
 
@@ -909,11 +913,11 @@ internal sealed class JsError : JsObject
         {
             var name = Operations.Get(this, "name") is var n && n is Undefined ? "Error" : Operations.ToString(n);
             var message = Operations.Get(this, "message") is var m && m is Undefined ? string.Empty : Operations.ToString(m);
-            return (name.Length == 0 ? message : message.Length == 0 ? name : name + ": " + message) + "\n    at <anonymous>";
+            return (name.Length == 0 ? message : message.Length == 0 ? name : name + ": " + message) + _frames;
         }
         catch (JsThrow)
         {
-            return "Error\n    at <anonymous>";
+            return "Error" + _frames;
         }
     }
 }

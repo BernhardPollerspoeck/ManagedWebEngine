@@ -282,7 +282,7 @@ internal sealed partial class Realm : IScriptRealm
         {
             // With a debugger the script is compiled with sequence points, outside the engine's cache of compiled scripts.
             code = DebugState is { } debugger
-                ? Compiler.CompileProgram(parsed.Program!, source.Text, debugger.Parsed(source.Url, source.Text, source.LineOffset))
+                ? Compiler.CompileProgram(parsed.Program!, source.Text, debugger.Parsed(source.Url, source.Text, source.LineOffset, parsed.Program!))
                 : _engine.Compile(parsed.Program!, source.Text);
         }
         catch (NotSupportedSyntaxException notSupported)

@@ -5,12 +5,69 @@ namespace ManagedWebEngine.Script.IL;
 // script functions push a DebugFrame each, and the debugger decides at each sequence point whether to pause: a breakpoint, a
 // step by the depth of the frame stack, a requested pause. A realm without a debug host compiles without any of it.
 
-/// <summary>A script compiled with sequence points: its contract info and the points compiled so far (functions compile lazily).</summary>
-internal sealed class DebugScript(ScriptInfo info)
+/// <summary>A script compiled with sequence points: its contract info and where its statements start.</summary>
+internal sealed class DebugScript(ScriptInfo info, Parser.Program program)
 {
+    // The properties of each node type that hold nodes, for the walk that finds the statement starts.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, System.Reflection.PropertyInfo[]> s_children = new();
+
     public ScriptInfo Info { get; } = info;
 
-    public List<DebugPoint> Points { get; } = [];
+    /// <summary>
+    /// The starts of every statement that gets a sequence point (in the resource's lines, 1-based columns), sorted: a
+    /// breakpoint resolves to the first at or after it, also in functions that are not compiled yet.
+    /// </summary>
+    public List<(int Line, int Column)> StatementStarts { get; } = Starts(program, info.LineOffset);
+
+    private static List<(int Line, int Column)> Starts(Parser.Program program, int lineOffset)
+    {
+        var starts = new List<(int Line, int Column)>();
+        var pending = new Stack<object>();
+        pending.Push(program);
+        while (pending.Count > 0)
+        {
+            var current = pending.Pop();
+            if (current is System.Collections.IEnumerable list and not string)
+            {
+                foreach (var item in list)
+                {
+                    if (item is not null)
+                    {
+                        pending.Push(item);
+                    }
+                }
+
+                continue;
+            }
+
+            if (current is not Parser.Node node)
+            {
+                continue;
+            }
+
+            if (node is Parser.Statement and not (Parser.BlockStatement or Parser.EmptyStatement or Parser.DebuggerStatement))
+            {
+                starts.Add((node.Start.Line + lineOffset, node.Start.Column + 1));
+            }
+
+            var properties = s_children.GetOrAdd(node.GetType(), type => type.GetProperties()
+                .Where(p => p.GetIndexParameters().Length == 0 && (typeof(Parser.Node).IsAssignableFrom(p.PropertyType)
+                    || typeof(Parser.IFunction).IsAssignableFrom(p.PropertyType)
+                    || (p.PropertyType != typeof(string) && typeof(System.Collections.IEnumerable).IsAssignableFrom(p.PropertyType)
+                        && p.PropertyType.IsGenericType)))
+                .ToArray());
+            foreach (var property in properties)
+            {
+                if (property.GetValue(node) is { } child)
+                {
+                    pending.Push(child);
+                }
+            }
+        }
+
+        starts.Sort();
+        return starts;
+    }
 }
 
 /// <summary>
@@ -94,9 +151,9 @@ internal sealed class ILDebugger(Realm realm, IScriptDebugHost host) : IScriptDe
     public void RequestPause() => _pauseRequested = true;
 
     /// <summary>A classic script is about to be compiled: the host learns it.</summary>
-    public DebugScript Parsed(string url, string text, int lineOffset)
+    public DebugScript Parsed(string url, string text, int lineOffset, Parser.Program program)
     {
-        var script = new DebugScript(new ScriptInfo($"{Realm.Number}.{++_lastScript}", url, text, lineOffset));
+        var script = new DebugScript(new ScriptInfo($"{Realm.Number}.{++_lastScript}", url, text, lineOffset), program);
         _scripts.Add(script.Info);
         if (!_byUrl.TryGetValue(url, out var list))
         {
@@ -108,11 +165,10 @@ internal sealed class ILDebugger(Realm realm, IScriptDebugHost host) : IScriptDe
         return script;
     }
 
-    /// <summary>A sequence point compiled: breakpoints are worked out again with it.</summary>
+    /// <summary>A sequence point of a script, made when its code is compiled.</summary>
     public static DebugPoint NewPoint(DebugScript script, Parser.SourcePosition position, bool inTry)
     {
         var point = new DebugPoint(script, position.Line + script.Info.LineOffset, position.Column + 1, inTry);
-        script.Points.Add(point);
         return point;
     }
 
@@ -135,6 +191,30 @@ internal sealed class ILDebugger(Realm realm, IScriptDebugHost host) : IScriptDe
         {
             Frames.RemoveRange(count, Frames.Count - count);
         }
+    }
+
+    /// <summary>
+    /// The frames of Error.prototype.stack as V8 writes them, innermost first ("\n    at name (url:line:column)", at most ten,
+    /// V8's default stack trace limit); null while no script frame runs.
+    /// </summary>
+    public string? StackFrames()
+    {
+        var text = new System.Text.StringBuilder();
+        var count = 0;
+        for (var i = Frames.Count - 1; i >= 0 && count < 10; i--)
+        {
+            if (Frames[i].Point is not { } point)
+            {
+                continue;
+            }
+
+            var location = $"{point.Script.Info.Url}:{point.Line}:{point.Column}";
+            var name = Frames[i].Function?.Template.Name ?? string.Empty;
+            text.Append("\n    at ").Append(name.Length > 0 ? $"{name} ({location})" : location);
+            count++;
+        }
+
+        return count > 0 ? text.ToString() : null;
     }
 
     /// <summary>A call: the frame's position is the call's, for the call stack while the callee runs.</summary>
@@ -231,26 +311,19 @@ internal sealed class ILDebugger(Realm realm, IScriptDebugHost host) : IScriptDe
 
     /// <summary>
     /// Whether a breakpoint at (line, column) resolves to the point: the first statement starting on that line at or after the
-    /// column; on a line without one, the first statement of a later line (among the points compiled so far).
+    /// column (0: anywhere on the line); on a line without one, the first statement of a later line.
     /// </summary>
     private static bool Resolves(int line, int column, DebugPoint point)
     {
-        if (point.Line < line || (point.Line == line && point.Column < column))
+        foreach (var start in point.Script.StatementStarts)
         {
-            return false;
-        }
-
-        foreach (var other in point.Script.Points)
-        {
-            var afterBreakpoint = other.Line > line || (other.Line == line && other.Column >= column);
-            var beforePoint = other.Line < point.Line || (other.Line == point.Line && other.Column < point.Column);
-            if (afterBreakpoint && beforePoint)
+            if (start.Line > line || (start.Line == line && start.Column >= column))
             {
-                return false;
+                return start == (point.Line, point.Column);
             }
         }
 
-        return true;
+        return false;
     }
 
     private void Pause(ScriptPauseReason reason, object? exception)

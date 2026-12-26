@@ -5,9 +5,15 @@ namespace ManagedWebEngine.Script.IL;
 /// <summary>Error and the native errors (ECMAScript 2025, 20.5), with the cause option and a Chrome-style stack.</summary>
 internal sealed partial class Realm
 {
-    /// <summary>The stack text as Chrome starts it; the engine has no call frames to list, so one anonymous frame follows.</summary>
-    private static string StackOf(string name, string message) =>
-        (message.Length == 0 ? name : name + ": " + message) + "\n    at <anonymous>";
+    /// <summary>The one frame of a stack without real frames (a realm without a debugger).</summary>
+    public const string AnonymousFrame = "\n    at <anonymous>";
+
+    /// <summary>The stack text as Chrome writes it: the frames of a realm with a debugger, otherwise one anonymous frame.</summary>
+    private string StackOf(string name, string message) =>
+        (message.Length == 0 ? name : name + ": " + message) + (StackFrames() ?? AnonymousFrame);
+
+    /// <summary>The real frames of Error.prototype.stack (Debugger.cs), in a realm with a debugger only; null otherwise.</summary>
+    public string? StackFrames() => DebugState?.StackFrames();
 
     private JsObject NewError(JsObject prototype, object message, object options)
     {
