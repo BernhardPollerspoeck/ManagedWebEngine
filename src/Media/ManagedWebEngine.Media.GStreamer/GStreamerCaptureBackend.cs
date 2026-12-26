@@ -246,38 +246,51 @@ public sealed class GStreamerCaptureBackend : ICaptureBackend, IDisposable
         return true;
     }
 
-    /// <summary>The test device (#1505): a camera with a test picture and a microphone with a test tone, never unplugged.</summary>
-    private sealed class TestDeviceMonitor : ICaptureDeviceMonitor
+}
+
+/// <summary>
+/// The test device (#1505): a camera with a test picture (videotestsrc) and a microphone with a test tone (audiotestsrc). Only
+/// a test unplugs them (<see cref="Unplug"/>).
+/// </summary>
+internal sealed class TestDeviceMonitor : ICaptureDeviceMonitor
+{
+    private Action<string>? _removed;
+
+    /// <summary>Reports the device <paramref name="id"/> gone, as the device monitor does for an unplugged one.</summary>
+    public void Unplug(string id) => _removed?.Invoke(id);
+
+    public IReadOnlyList<MonitoredDevice> Start(Action<MonitoredDevice> added, Action<string> removed)
     {
-        public IReadOnlyList<MonitoredDevice> Start(Action<MonitoredDevice> added, Action<string> removed) =>
+        _removed = removed;
+        return
         [
-            new(new CaptureDevice(CaptureDeviceKind.VideoInput, TestCameraId, "Test camera", TestGroupId,
+            new(new CaptureDevice(CaptureDeviceKind.VideoInput, GStreamerCaptureBackend.TestCameraId, "Test camera", GStreamerCaptureBackend.TestGroupId,
                 [new(320, 240, 30, 0, 0), new(640, 480, 30, 0, 0), new(1280, 720, 30, 0, 0)]),
                 () => Source("videotestsrc", ("is-live", "true"), ("pattern", "smpte"))),
-            new(new CaptureDevice(CaptureDeviceKind.AudioInput, TestMicrophoneId, "Test microphone", TestGroupId,
+            new(new CaptureDevice(CaptureDeviceKind.AudioInput, GStreamerCaptureBackend.TestMicrophoneId, "Test microphone", GStreamerCaptureBackend.TestGroupId,
                 [new(0, 0, 0, 48000, 1), new(0, 0, 0, 48000, 2), new(0, 0, 0, 44100, 2)]),
                 () => Source("audiotestsrc", ("is-live", "true"), ("wave", "sine"), ("freq", "440"), ("volume", "0.2"))),
         ];
+    }
 
-        public void Dispose()
+    public void Dispose()
+    {
+    }
+
+    private static nint Source(string factory, params (string Name, string Value)[] properties)
+    {
+        var element = Native.gst_element_factory_make(factory, null);
+        if (element == 0)
         {
+            throw new IOException($"GStreamer could not make {factory}.");
         }
 
-        private static nint Source(string factory, params (string Name, string Value)[] properties)
+        foreach (var (name, value) in properties)
         {
-            var element = Native.gst_element_factory_make(factory, null);
-            if (element == 0)
-            {
-                throw new IOException($"GStreamer could not make {factory}.");
-            }
-
-            foreach (var (name, value) in properties)
-            {
-                Native.gst_util_set_object_arg(element, name, value);
-            }
-
-            return element;
+            Native.gst_util_set_object_arg(element, name, value);
         }
+
+        return element;
     }
 }
 

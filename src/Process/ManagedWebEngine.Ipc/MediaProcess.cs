@@ -8,5 +8,12 @@ namespace ManagedWebEngine.Ipc;
 /// </summary>
 /// <param name="programPath">The media program (its .dll or executable).</param>
 /// <param name="allowedIdentity">The sandboxed renderers' identity, which may connect to its pipe too (Windows).</param>
-public sealed class MediaProcess(string programPath, string? allowedIdentity = null, TimeSpan? startTimeout = null)
-    : HelperProcess("media", programPath, allowedIdentity, startTimeout);
+/// <param name="fakeCaptureDevices">
+/// The capture backend lists the test camera and the test microphone instead of the system's devices (#1505,
+/// <c>--fake-capture-devices</c>).
+/// </param>
+public sealed class MediaProcess(string programPath, string? allowedIdentity = null, TimeSpan? startTimeout = null, bool fakeCaptureDevices = false)
+    : HelperProcess("media", programPath, allowedIdentity, startTimeout)
+{
+    protected override IEnumerable<string> Arguments => fakeCaptureDevices ? ["--fake-capture-devices"] : [];
+}

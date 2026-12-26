@@ -23,11 +23,41 @@ internal sealed unsafe class GStreamerCaptureStream(string deviceId, GStreamerCa
     private Thread? _thread;
     private volatile bool _stopping;
     private volatile string? _failure;
-    private int _ended;
 
     public string DeviceId => deviceId;
 
-    public event EventHandler<CaptureEndedEventArgs>? Ended;
+    private readonly Lock _lock = new();
+    private EventHandler<CaptureEndedEventArgs>? _ended;
+    private CaptureEndedEventArgs? _endedWith;
+
+    /// <summary>A handler added after the stream ended hears it at once, so an end right after the start is never missed.</summary>
+    public event EventHandler<CaptureEndedEventArgs>? Ended
+    {
+        add
+        {
+            CaptureEndedEventArgs? already;
+            lock (_lock)
+            {
+                already = _endedWith;
+                if (already is null)
+                {
+                    _ended += value;
+                }
+            }
+
+            if (already is not null)
+            {
+                value?.Invoke(this, already);
+            }
+        }
+        remove
+        {
+            lock (_lock)
+            {
+                _ended -= value;
+            }
+        }
+    }
 
     /// <summary>Builds the pipeline from <paramref name="source"/> (a floating element) and <paramref name="tail"/>, and starts it.</summary>
     public void Start(nint source, string tail)
@@ -130,9 +160,18 @@ internal sealed unsafe class GStreamerCaptureStream(string deviceId, GStreamerCa
             closed(this);
         }
 
-        if (!_stopping && _failure is { } failure && Interlocked.Exchange(ref _ended, 1) == 0)
+        if (!_stopping && _failure is { } failure)
         {
-            Ended?.Invoke(this, new CaptureEndedEventArgs(failure));
+            EventHandler<CaptureEndedEventArgs>? handlers;
+            var ended = new CaptureEndedEventArgs(failure);
+            lock (_lock)
+            {
+                _endedWith = ended;
+                handlers = _ended;
+                _ended = null;
+            }
+
+            handlers?.Invoke(this, ended);
         }
     }
 

@@ -51,6 +51,12 @@ internal static class DemoEngine
     /// </summary>
     public static bool OwnScriptEngine { get; set; }
 
+    /// <summary>
+    /// The media process lists the test camera and the test microphone instead of the system's devices: the demo's
+    /// <c>--fake-capture-devices</c> (#1505), out of process. Set before the first engine starts.
+    /// </summary>
+    public static bool FakeCaptureDevices { get; set; }
+
     // The transports' fallback Accept-Language (#1295): the engine sets one on every request itself, from the same languages.
     private static string FallbackAcceptLanguage => UserAgents.AcceptLanguage(UserAgents.Languages(UserAgent), false);
 
@@ -244,5 +250,6 @@ internal static class DemoEngine
         CookieFolder = CookieFolder,
         CacheFolder = CacheFolder,
         OwnScriptEngine = OwnScriptEngine,
+        FakeCaptureDevices = FakeCaptureDevices,
     };
 }

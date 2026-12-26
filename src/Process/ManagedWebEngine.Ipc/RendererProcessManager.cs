@@ -77,7 +77,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         _media = _options.MediaInProcess
             ? null
             : new MediaProcess(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.MediaProcess.dll"),
-                _options.Sandbox?.ChannelIdentity);
+                _options.Sandbox?.ChannelIdentity, fakeCaptureDevices: _options.FakeCaptureDevices);
     }
 
     /// <summary>The engine's GPU process: null when the options keep the GPU in the renderers' own processes.</summary>

@@ -37,6 +37,13 @@ internal enum MediaMessageKind : byte
     Segment = 23,
     FrameDone = 24,
 
+    // The capture backend (#1505): the devices (answered with Reply), and a camera or microphone opened under the stream id in
+    // the payload (answered with Reply: opened, or the reason). A capture stream stops with DisposePlayer; a camera's frames
+    // come as a player's (NeedSegment, Segment, Frame, FrameDone).
+    ListDevices = 25,
+    OpenVideo = 26,
+    OpenAudio = 27,
+
     // Media process to renderer.
     Reply = 40,
     Event = 41,
@@ -47,6 +54,11 @@ internal enum MediaMessageKind : byte
 
     // The player's properties after a call that raises no event of its own (play, pause, seek, rate).
     State = 46,
+
+    // The capture backend (#1505): the devices changed (id 0), a microphone's block of PCM, and a stream that ended by itself.
+    DevicesChanged = 47,
+    Samples = 48,
+    CaptureEnded = 49,
 }
 
 /// <summary>
@@ -108,6 +120,48 @@ internal static class MediaWire
     public static MediaSnapshot ReadSnapshot(this BinaryReader reader) =>
         new((MediaPlayerState)reader.ReadByte(), reader.ReadDouble(), reader.ReadDouble(), new MediaSize(reader.ReadInt32(), reader.ReadInt32()),
             reader.ReadRanges());
+
+    /// <summary>The capture backend's devices and why it has none (#1505).</summary>
+    public static void WriteDevices(this BinaryWriter writer, string? unavailableReason, IReadOnlyList<CaptureDevice> devices)
+    {
+        writer.WriteNullableString(unavailableReason);
+        writer.Write(devices.Count);
+        foreach (var device in devices)
+        {
+            writer.Write((byte)device.Kind);
+            writer.Write(device.Id);
+            writer.Write(device.Name);
+            writer.Write(device.GroupId);
+            writer.Write(device.Formats.Count);
+            foreach (var format in device.Formats)
+            {
+                writer.Write(format.Width);
+                writer.Write(format.Height);
+                writer.Write(format.FrameRate);
+                writer.Write(format.SampleRate);
+                writer.Write(format.Channels);
+            }
+        }
+    }
+
+    public static (string? UnavailableReason, CaptureDevice[] Devices) ReadDevices(this BinaryReader reader)
+    {
+        var reason = reader.ReadNullableString();
+        var devices = new CaptureDevice[reader.ReadInt32()];
+        for (var i = 0; i < devices.Length; i++)
+        {
+            var (kind, id, name, group) = ((CaptureDeviceKind)reader.ReadByte(), reader.ReadString(), reader.ReadString(), reader.ReadString());
+            var formats = new CaptureFormat[reader.ReadInt32()];
+            for (var j = 0; j < formats.Length; j++)
+            {
+                formats[j] = new CaptureFormat(reader.ReadInt32(), reader.ReadInt32(), reader.ReadDouble(), reader.ReadInt32(), reader.ReadInt32());
+            }
+
+            devices[i] = new CaptureDevice(kind, id, name, group, formats);
+        }
+
+        return (reason, devices);
+    }
 
     public static void WriteRanges(this BinaryWriter writer, IReadOnlyList<MediaTimeRange> ranges)
     {
