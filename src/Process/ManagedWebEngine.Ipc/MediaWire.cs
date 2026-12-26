@@ -37,6 +37,18 @@ internal enum MediaMessageKind : byte
     Segment = 23,
     FrameDone = 24,
 
+    // WebCodecs (#1512): a codec's id is given by the renderer, like a player's; CodecSupported and FlushCodec are requests
+    // answered with Reply. A decoder's video frames come through its shared memory segment (NeedSegment, Segment, FrameDone
+    // by the codec's id), everything else inline.
+    CodecSupported = 25,
+    CreateCodec = 26,
+    Decode = 27,
+    EncodeFrame = 28,
+    EncodeAudio = 29,
+    FlushCodec = 30,
+    ResetCodec = 31,
+    DisposeCodec = 32,
+
     // Media process to renderer.
     Reply = 40,
     Event = 41,
@@ -47,6 +59,12 @@ internal enum MediaMessageKind : byte
 
     // The player's properties after a call that raises no event of its own (play, pause, seek, rate).
     State = 46,
+
+    // A codec's outputs (#1512), each with the generation (the count of resets) it belongs to.
+    CodecFrame = 47,
+    CodecAudio = 48,
+    CodecChunk = 49,
+    CodecError = 50,
 }
 
 /// <summary>
@@ -130,6 +148,82 @@ internal static class MediaWire
         return ranges;
     }
 }
+
+/// <summary>The codec parts of the wire (#1512).</summary>
+internal static class CodecWire
+{
+    public static void WriteConfig(this BinaryWriter writer, MediaCodecConfig config)
+    {
+        writer.Write((byte)config.Kind);
+        writer.Write(config.Codec);
+        writer.Write(config.Width);
+        writer.Write(config.Height);
+        writer.Write(config.SampleRate);
+        writer.Write(config.Channels);
+        writer.Write(config.Bitrate);
+        writer.Write(config.Framerate);
+        writer.WriteBytes(config.Description.Span);
+        writer.Write(config.AnnexB);
+    }
+
+    public static MediaCodecConfig ReadConfig(this BinaryReader reader) =>
+        new((MediaCodecKind)reader.ReadByte(), reader.ReadString())
+        {
+            Width = reader.ReadInt32(),
+            Height = reader.ReadInt32(),
+            SampleRate = reader.ReadInt32(),
+            Channels = reader.ReadInt32(),
+            Bitrate = reader.ReadInt64(),
+            Framerate = reader.ReadDouble(),
+            Description = reader.ReadBytes(reader.ReadInt32()),
+            AnnexB = reader.ReadBoolean(),
+        };
+
+    public static void WriteChunk(this BinaryWriter writer, EncodedMediaChunk chunk)
+    {
+        writer.Write(chunk.Key);
+        writer.Write(chunk.Timestamp);
+        writer.WriteDuration(chunk.Duration);
+        writer.WriteBytes(chunk.Data.Span);
+    }
+
+    public static EncodedMediaChunk ReadChunk(this BinaryReader reader) =>
+        new(reader.ReadBoolean(), reader.ReadInt64(), reader.ReadDuration(), reader.ReadBytes(reader.ReadInt32()));
+
+    public static void WriteAudio(this BinaryWriter writer, CodecAudioData data)
+    {
+        writer.Write(data.SampleRate);
+        writer.Write(data.Channels);
+        writer.Write(data.Frames);
+        writer.Write(data.Timestamp);
+        writer.WriteBytes(System.Runtime.InteropServices.MemoryMarshal.AsBytes(data.Samples.Span));
+    }
+
+    public static CodecAudioData ReadAudio(this BinaryReader reader)
+    {
+        var (sampleRate, channels, frames, timestamp) = (reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt64());
+        var bytes = reader.ReadBytes(reader.ReadInt32());
+        var samples = new float[bytes.Length / sizeof(float)];
+        bytes.AsSpan(0, samples.Length * sizeof(float)).CopyTo(System.Runtime.InteropServices.MemoryMarshal.AsBytes(samples.AsSpan()));
+        return new CodecAudioData(sampleRate, channels, frames, samples, timestamp);
+    }
+
+    public static void WriteDuration(this BinaryWriter writer, long? duration)
+    {
+        writer.Write(duration.HasValue);
+        writer.Write(duration ?? 0);
+    }
+
+    public static long? ReadDuration(this BinaryReader reader)
+    {
+        var known = reader.ReadBoolean();
+        var duration = reader.ReadInt64();
+        return known ? duration : null;
+    }
+}
+
+/// <summary>The outcome of a codec's flush in the media process.</summary>
+internal enum CodecFlushStatus : byte { Done, Cancelled, Failed }
 
 /// <summary>A player's properties as the media process last reported them.</summary>
 internal sealed record MediaSnapshot(MediaPlayerState State, double Duration, double CurrentTime, MediaSize VideoSize,
