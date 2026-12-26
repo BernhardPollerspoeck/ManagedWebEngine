@@ -1,6 +1,7 @@
 using System.Globalization;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Script.Bindings;
 
 namespace ManagedWebEngine.Script.IL.Bindings;
 
@@ -235,11 +236,14 @@ internal sealed partial class DomBindings
         return (double)Host.RequestIdleCallback(Realm.CallbackOf(arguments =>
         {
             var didTimeout = arguments.Count > 0 && arguments[0] is true;
-            var left = arguments.Count > 1 && arguments[1] is double ms ? ms : 0;
+            // The time left counts down from the host's figure to the deadline (requestIdleCallback 4.2, timeRemaining()).
+            var deadlineTime = System.Diagnostics.Stopwatch.GetTimestamp()
+                + (long)((arguments.Count > 1 && arguments[1] is double ms ? ms : 0) / 1000 * System.Diagnostics.Stopwatch.Frequency);
             var deadline = new JsObject(Realm.ObjectPrototype);
             deadline.DefineOwn("didTimeout", new PropertySlot(didTimeout, PropertyFlags.Configurable));
             deadline.DefineOwn("timeRemaining", new PropertySlot(
-                new NativeFunction(Realm, "timeRemaining", 0, (_, _) => left), PropertyFlags.Writable | PropertyFlags.Configurable));
+                new NativeFunction(Realm, "timeRemaining", 0, (_, _) =>
+                    Math.Max(0, (double)(deadlineTime - System.Diagnostics.Stopwatch.GetTimestamp()) * 1000 / System.Diagnostics.Stopwatch.Frequency)), PropertyFlags.Writable | PropertyFlags.Configurable));
             return callback.Call(Undefined.Value, [deadline]);
         }), double.IsNaN(timeout) ? 0 : timeout);
     }
@@ -283,10 +287,10 @@ internal sealed partial class DomBindings
         new AttributeMember("height", self => Screen(self).InnerHeight),
         new AttributeMember("availWidth", self => Screen(self).InnerWidth),
         new AttributeMember("availHeight", self => Screen(self).InnerHeight),
-        new AttributeMember("availLeft", self => Screen(self) is var _ ? 0.0 : 0.0),
-        new AttributeMember("availTop", self => Screen(self) is var _ ? 0.0 : 0.0),
-        new AttributeMember("colorDepth", self => Screen(self) is var _ ? 24.0 : 24.0),
-        new AttributeMember("pixelDepth", self => Screen(self) is var _ ? 24.0 : 24.0),
+        new AttributeMember("availLeft", self => Branded<ScreenData>(self, 0.0)),
+        new AttributeMember("availTop", self => Branded<ScreenData>(self, 0.0)),
+        new AttributeMember("colorDepth", self => Branded<ScreenData>(self, 24.0)),
+        new AttributeMember("pixelDepth", self => Branded<ScreenData>(self, 24.0)),
     ]);
 
     private ScriptViewport Screen(object self)
@@ -305,23 +309,6 @@ internal sealed partial class DomBindings
 
     private void Navigate(string input, bool replace) => Host.Navigate(Resolve(input).Href, replace);
 
-    private static string HostOf(Url url) => url.Port is { } port ? $"{url.Host}:{port.ToString(CultureInfo.InvariantCulture)}" : url.Host;
-
-    private static string OriginOf(Url url) =>
-        url.Scheme is "http" or "https" or "ws" or "wss" or "ftp" ? $"{url.Scheme}://{HostOf(url)}" : "null";
-
-    private static string Search(Url url) => url.Query.Length > 0 ? "?" + url.Query : string.Empty;
-
-    private static string Hash(Url url) => url.Fragment.Length > 0 ? "#" + url.Fragment : string.Empty;
-
-    /// <summary>The current URL with one part replaced, as text, for the setters of Location.</summary>
-    private static string Rebuild(Url url, string? scheme = null, string? host = null, string? path = null, string? search = null, string? hash = null)
-    {
-        var authority = host ?? HostOf(url);
-        var prefix = (scheme ?? url.Scheme) + ":" + (authority.Length > 0 || url.Href.Contains("//", StringComparison.Ordinal) ? "//" + authority : string.Empty);
-        return prefix + (path ?? url.Path) + (search ?? Search(url)) + (hash ?? Hash(url));
-    }
-
     private Url Current(object self)
     {
         This<LocationData>(self);
@@ -338,19 +325,19 @@ internal sealed partial class DomBindings
     private InterfaceDefinition LocationInterface() => new("Location", null, 0, null,
     [
         new AttributeMember("href", self => Current(self).Href, LocationSetter((_, value) => value)),
-        new AttributeMember("origin", self => OriginOf(Current(self))),
-        new AttributeMember("protocol", self => Current(self).Scheme + ":", LocationSetter((url, value) => Rebuild(url, scheme: value.TrimEnd(':')))),
-        new AttributeMember("host", self => HostOf(Current(self)), LocationSetter((url, value) => Rebuild(url, host: value))),
+        new AttributeMember("origin", self => UrlRules.Origin(Current(self))),
+        new AttributeMember("protocol", self => Current(self).Scheme + ":", LocationSetter((url, value) => UrlRules.Rebuild(url, scheme: value.TrimEnd(':')))),
+        new AttributeMember("host", self => UrlRules.Host(Current(self)), LocationSetter((url, value) => UrlRules.Rebuild(url, host: value))),
         new AttributeMember("hostname", self => Current(self).Host, LocationSetter((url, value) =>
-            Rebuild(url, host: url.Port is { } port ? $"{value}:{port.ToString(CultureInfo.InvariantCulture)}" : value))),
+            UrlRules.Rebuild(url, host: url.Port is { } port ? $"{value}:{port.ToString(CultureInfo.InvariantCulture)}" : value))),
         new AttributeMember("port", self => Current(self).Port?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
-            LocationSetter((url, value) => Rebuild(url, host: value.Length > 0 ? $"{url.Host}:{value}" : url.Host))),
+            LocationSetter((url, value) => UrlRules.Rebuild(url, host: value.Length > 0 ? $"{url.Host}:{value}" : url.Host))),
         new AttributeMember("pathname", self => Current(self).Path, LocationSetter((url, value) =>
-            Rebuild(url, path: value.StartsWith('/') ? value : "/" + value))),
-        new AttributeMember("search", self => Search(Current(self)), LocationSetter((url, value) =>
-            Rebuild(url, search: value.Length == 0 ? string.Empty : value.StartsWith('?') ? value : "?" + value))),
-        new AttributeMember("hash", self => Hash(Current(self)), LocationSetter((url, value) =>
-            Rebuild(url, hash: value.Length == 0 ? string.Empty : value.StartsWith('#') ? value : "#" + value))),
+            UrlRules.Rebuild(url, path: value.StartsWith('/') ? value : "/" + value))),
+        new AttributeMember("search", self => UrlRules.Search(Current(self)), LocationSetter((url, value) =>
+            UrlRules.Rebuild(url, search: value.Length == 0 ? string.Empty : value.StartsWith('?') ? value : "?" + value))),
+        new AttributeMember("hash", self => UrlRules.Hash(Current(self)), LocationSetter((url, value) =>
+            UrlRules.Rebuild(url, hash: value.Length == 0 ? string.Empty : value.StartsWith('#') ? value : "#" + value))),
         new OperationMember("assign", 1, (self, args) => Guard(() =>
         {
             This<LocationData>(self);
@@ -409,15 +396,17 @@ internal sealed partial class DomBindings
         This<HistoryData>(self);
         WebIdl.Require(args, 2, "History", operation);
         var state = SerializeState(args[0]);
-        var current = DocumentUrlParsed();
-        var url = current?.Href ?? Host.DocumentUrl;
+        // HTML "URL and history update steps" step: the realm checks the target (Core relies on it, IScriptHost.PushHistory).
+        var current = DocumentUrlParsed() ?? throw DomError("SecurityError",
+            $"Failed to execute '{operation}' on 'History': The document's URL '{Host.DocumentUrl}' is not a valid URL.");
+        var url = current.Href;
         if (args.Length > 2 && args[2] is not (Undefined or null))
         {
             var target = Resolve(WebIdl.DomString(args[2]));
-            if (current is not null && !string.Equals(OriginOf(target), OriginOf(current), StringComparison.Ordinal))
+            if (!UrlRules.CanRewrite(current, target))
             {
                 throw DomError("SecurityError",
-                    $"Failed to execute '{operation}' on 'History': A history state object with URL '{target.Href}' cannot be created in a document with origin '{OriginOf(current)}' and URL '{current.Href}'.");
+                    $"Failed to execute '{operation}' on 'History': A history state object with URL '{target.Href}' cannot be created in a document with origin '{UrlRules.Origin(current)}' and URL '{current.Href}'.");
             }
 
             url = target.Href;
@@ -429,8 +418,8 @@ internal sealed partial class DomBindings
 
     private InterfaceDefinition HistoryInterface() => new("History", null, 0, null,
     [
-        new AttributeMember("length", self => This<HistoryData>(self) is var _ ? (double)Host.HistoryLength : 0),
-        new AttributeMember("state", self => This<HistoryData>(self) is var _ ? ParseState(Host.HistoryState) : null!),
+        new AttributeMember("length", self => Branded<HistoryData>(self, () => (double)Host.HistoryLength)),
+        new AttributeMember("state", self => Branded<HistoryData>(self, () => ParseState(Host.HistoryState))),
         new AttributeMember("scrollRestoration", self => This<HistoryData>(self).ScrollRestoration, (self, value) =>
         {
             var history = This<HistoryData>(self);
@@ -476,12 +465,12 @@ internal sealed partial class DomBindings
         new AttributeMember("appVersion", self => NavigatorOf(self).AppVersion),
         new AttributeMember("platform", self => NavigatorOf(self).Platform),
         new AttributeMember("oscpu", self => NavigatorOf(self).Oscpu is { } oscpu ? oscpu : Undefined.Value),
-        new AttributeMember("appName", self => NavigatorOf(self) is var _ ? "Netscape" : string.Empty),
-        new AttributeMember("appCodeName", self => NavigatorOf(self) is var _ ? "Mozilla" : string.Empty),
-        new AttributeMember("product", self => NavigatorOf(self) is var _ ? "Gecko" : string.Empty),
-        new AttributeMember("productSub", self => NavigatorOf(self) is var _ ? "20030107" : string.Empty),
-        new AttributeMember("vendor", self => NavigatorOf(self) is var _ ? "Google Inc." : string.Empty),
-        new AttributeMember("vendorSub", self => NavigatorOf(self) is var _ ? string.Empty : string.Empty),
+        new AttributeMember("appName", self => Branded<NavigatorData>(self, "Netscape")),
+        new AttributeMember("appCodeName", self => Branded<NavigatorData>(self, "Mozilla")),
+        new AttributeMember("product", self => Branded<NavigatorData>(self, "Gecko")),
+        new AttributeMember("productSub", self => Branded<NavigatorData>(self, "20030107")),
+        new AttributeMember("vendor", self => Branded<NavigatorData>(self, "Google Inc.")),
+        new AttributeMember("vendorSub", self => Branded<NavigatorData>(self, string.Empty)),
         new AttributeMember("language", self => NavigatorOf(self).Languages is [var first, ..] ? first : "en-US"),
         new AttributeMember("languages", self =>
         {
@@ -494,13 +483,13 @@ internal sealed partial class DomBindings
 
             return data.Languages;
         }),
-        new AttributeMember("onLine", self => NavigatorOf(self) is var _),
-        new AttributeMember("cookieEnabled", self => NavigatorOf(self) is var _),
-        new AttributeMember("webdriver", self => NavigatorOf(self) is var _ && false),
-        new AttributeMember("pdfViewerEnabled", self => NavigatorOf(self) is var _ && false),
-        new AttributeMember("hardwareConcurrency", self => NavigatorOf(self) is var _ ? (double)Environment.ProcessorCount : 0),
-        new AttributeMember("maxTouchPoints", self => NavigatorOf(self) is var _ ? 0.0 : 0.0),
-        new OperationMember("javaEnabled", 0, (self, _) => NavigatorOf(self) is var _ && false),
+        new AttributeMember("onLine", self => Branded<NavigatorData>(self, true)),
+        new AttributeMember("cookieEnabled", self => Branded<NavigatorData>(self, true)),
+        new AttributeMember("webdriver", self => Branded<NavigatorData>(self, false)),
+        new AttributeMember("pdfViewerEnabled", self => Branded<NavigatorData>(self, false)),
+        new AttributeMember("hardwareConcurrency", self => Branded<NavigatorData>(self, (double)Environment.ProcessorCount)),
+        new AttributeMember("maxTouchPoints", self => Branded<NavigatorData>(self, 0.0)),
+        new OperationMember("javaEnabled", 0, (self, _) => Branded<NavigatorData>(self, false)),
     ]);
 
     // ----- matchMedia -----
@@ -609,7 +598,7 @@ internal sealed partial class DomBindings
                 ? value
                 : string.Empty;
         }),
-        new OperationMember("getPropertyPriority", 1, (self, _) => StyleOf(self) is var _ ? string.Empty : string.Empty),
+        new OperationMember("getPropertyPriority", 1, (self, _) => Branded<ComputedStyleData>(self, string.Empty)),
         new OperationMember("item", 1, (self, args) =>
         {
             var style = StyleOf(self);

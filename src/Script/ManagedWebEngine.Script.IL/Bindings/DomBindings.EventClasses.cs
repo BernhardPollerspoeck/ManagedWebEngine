@@ -1,4 +1,5 @@
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Script.Bindings;
 using JavaScriptParser = ManagedWebEngine.Script.Parser.JavaScriptParser;
 using FunctionDeclaration = ManagedWebEngine.Script.Parser.FunctionDeclaration;
 
@@ -11,31 +12,7 @@ namespace ManagedWebEngine.Script.IL.Bindings;
 /// </summary>
 internal sealed partial class DomBindings
 {
-    /// <summary>The event handlers of the engine's events and the common ones of GlobalEventHandlers (as Jint's).</summary>
-    private static readonly string[] HandlerEvents =
-    [
-        "abort", "auxclick", "beforeinput", "beforetoggle", "beforeunload", "blur", "cancel", "change", "click", "close", "contextmenu", "copy", "cut", "dblclick", "drag", "dragend", "dragenter", "dragleave", "dragover", "dragstart", "drop",
-        "error", "focus", "hashchange", "input", "invalid",
-        "keydown", "keypress", "keyup", "load", "message", "mousedown", "mouseenter", "mouseleave", "mousemove", "mouseout", "mouseover",
-        "mouseup", "pagehide", "pageshow", "paste", "pointercancel", "pointerdown", "pointerenter", "pointerleave", "pointermove", "pointerout", "pointerover",
-        "pointerup", "popstate", "reset", "resize", "scroll", "scrollend", "selectionchange", "selectstart", "storage", "submit", "unload", "wheel",
-    ];
-
-    /// <summary>The handlers of body (and frameset) that are the window's (HTML "window-reflecting body element event handler set").</summary>
-    private static readonly HashSet<string> WindowReflecting = new(StringComparer.Ordinal)
-    {
-        "beforeunload", "blur", "error", "focus", "hashchange", "load", "message", "pagehide", "pageshow", "popstate", "resize", "scroll", "storage", "unload",
-    };
-
-    /// <summary>The handlers only the window (and body) has (HTML WindowEventHandlers), not every element and the document.</summary>
-    private static readonly HashSet<string> WindowOnly = new(StringComparer.Ordinal)
-    {
-        "beforeunload", "hashchange", "message", "pagehide", "pageshow", "popstate", "storage", "unload",
-    };
-
-    private static readonly HashSet<string> HandlerEventSet = new(HandlerEvents, StringComparer.Ordinal);
-
-    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<EventTarget, Dictionary<string, EventHandler>> _handlers = new();
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<EventTarget, Dictionary<string, HandlerListener>> _handlers = new();
 
     private static string EventInterfaceNameOf(Event @event) => @event switch
     {
@@ -65,14 +42,23 @@ internal sealed partial class DomBindings
             WebIdl.Boolean(WebIdl.Member(init, "composed")));
     }
 
-    private static double Number(JsObject? init, string member, double fallback = 0) =>
-        WebIdl.Member(init, member) is Undefined ? fallback : Operations.ToNumber(WebIdl.Member(init, member));
 
-    private static int Integer(JsObject? init, string member) =>
-        WebIdl.Member(init, member) is Undefined ? 0 : Operations.ToInt32(WebIdl.Member(init, member));
 
-    private static string Text(JsObject? init, string member, string fallback = "") =>
-        WebIdl.Member(init, member) is Undefined ? fallback : WebIdl.DomString(WebIdl.Member(init, member));
+
+    /// <summary>The members of MouseEventInit (UI Events 3.5.1) every mouse event constructor reads, in one place.</summary>
+    private readonly record struct MouseInit(EventTarget? View, int Detail, double ScreenX, double ScreenY, double ClientX, double ClientY,
+        double PageX, double PageY, KeyModifiers Modifiers, int Button, int Buttons, EventTarget? RelatedTarget);
+
+    private MouseInit MouseInitOf(JsObject? init, string name)
+    {
+        var clientX = WebIdl.NumberMember(init, "clientX");
+        var clientY = WebIdl.NumberMember(init, "clientY");
+        // A constructed event's page coordinates are its client coordinates plus the viewport's scroll position (CSSOM View 9).
+        var viewport = Host.GetViewport();
+        return new MouseInit(View(init, name), WebIdl.IntegerMember(init, "detail"), WebIdl.NumberMember(init, "screenX"),
+            WebIdl.NumberMember(init, "screenY"), clientX, clientY, clientX + viewport.ScrollX, clientY + viewport.ScrollY, Modifiers(init),
+            (short)WebIdl.IntegerMember(init, "button"), (ushort)WebIdl.IntegerMember(init, "buttons"), TargetMember(init, "relatedTarget", name));
+    }
 
     private static KeyModifiers Modifiers(JsObject? init) =>
         (WebIdl.Boolean(WebIdl.Member(init, "shiftKey")) ? KeyModifiers.Shift : KeyModifiers.None)
@@ -143,14 +129,20 @@ internal sealed partial class DomBindings
             {
                 var @event = This<CustomEvent>(self);
                 WebIdl.Require(args, 1, "CustomEvent", "initCustomEvent");
-                @event.InitEvent(WebIdl.DomString(args[0]), WebIdl.Boolean(WebIdl.Arg(args, 1)), WebIdl.Boolean(WebIdl.Arg(args, 2)));
+                // DOM 2.4: nothing changes while the event is dispatched; otherwise type, flags and detail are set again.
+                if (!@event.Dispatching)
+                {
+                    @event.InitEvent(WebIdl.DomString(args[0]), WebIdl.Boolean(WebIdl.Arg(args, 1)), WebIdl.Boolean(WebIdl.Arg(args, 2)));
+                    @event.Detail = WebIdl.Arg(args, 3) is Undefined ? null : args[3];
+                }
+
                 return Undefined.Value;
             }),
         ]);
         yield return new InterfaceDefinition("UIEvent", "Event", 1, args =>
         {
             var (type, init, bubbles, cancelable, composed) = EventInit(args, "UIEvent", "UIEventInit");
-            return new UIEvent(type) { Bubbles = bubbles, Cancelable = cancelable, Composed = composed, View = View(init, "UIEvent"), Detail = Integer(init, "detail") };
+            return new UIEvent(type) { Bubbles = bubbles, Cancelable = cancelable, Composed = composed, View = View(init, "UIEvent"), Detail = WebIdl.IntegerMember(init, "detail") };
         },
         [
             new AttributeMember("view", self => Wrap(This<UIEvent>(self).View)),
@@ -165,12 +157,12 @@ internal sealed partial class DomBindings
         yield return new InterfaceDefinition("MouseEvent", "UIEvent", 1, args =>
         {
             var (type, init, bubbles, cancelable, composed) = EventInit(args, "MouseEvent", "MouseEventInit");
+            var mouse = MouseInitOf(init, "MouseEvent");
             return new MouseEvent(type)
             {
-                Bubbles = bubbles, Cancelable = cancelable, Composed = composed, View = View(init, "MouseEvent"), Detail = Integer(init, "detail"),
-                ScreenX = Number(init, "screenX"), ScreenY = Number(init, "screenY"), ClientX = Number(init, "clientX"), ClientY = Number(init, "clientY"),
-                PageX = Number(init, "clientX"), PageY = Number(init, "clientY"), Modifiers = Modifiers(init), Button = (short)Integer(init, "button"),
-                Buttons = (ushort)Integer(init, "buttons"), RelatedTarget = TargetMember(init, "relatedTarget", "MouseEvent"),
+                Bubbles = bubbles, Cancelable = cancelable, Composed = composed, View = mouse.View, Detail = mouse.Detail, ScreenX = mouse.ScreenX, ScreenY = mouse.ScreenY, ClientX = mouse.ClientX,
+                ClientY = mouse.ClientY, PageX = mouse.PageX, PageY = mouse.PageY, Modifiers = mouse.Modifiers, Button = mouse.Button,
+                Buttons = mouse.Buttons, RelatedTarget = mouse.RelatedTarget,
             };
         },
         [
@@ -184,8 +176,8 @@ internal sealed partial class DomBindings
             new AttributeMember("pageY", self => This<MouseEvent>(self).PageY),
             new AttributeMember("offsetX", self => This<MouseEvent>(self).ClientX),
             new AttributeMember("offsetY", self => This<MouseEvent>(self).ClientY),
-            new AttributeMember("movementX", self => This<MouseEvent>(self) is var _ ? 0.0 : 0.0),
-            new AttributeMember("movementY", self => This<MouseEvent>(self) is var _ ? 0.0 : 0.0),
+            new AttributeMember("movementX", self => Branded<MouseEvent>(self, 0.0)),
+            new AttributeMember("movementY", self => Branded<MouseEvent>(self, 0.0)),
             new AttributeMember("button", self => (double)This<MouseEvent>(self).Button),
             new AttributeMember("buttons", self => (double)This<MouseEvent>(self).Buttons),
             new AttributeMember("relatedTarget", self => Wrap(This<MouseEvent>(self).RelatedTarget)),
@@ -195,14 +187,14 @@ internal sealed partial class DomBindings
         yield return new InterfaceDefinition("PointerEvent", "MouseEvent", 1, args =>
         {
             var (type, init, bubbles, cancelable, composed) = EventInit(args, "PointerEvent", "PointerEventInit");
+            var mouse = MouseInitOf(init, "PointerEvent");
             return new PointerEvent(type)
             {
-                Bubbles = bubbles, Cancelable = cancelable, Composed = composed, View = View(init, "PointerEvent"), Detail = Integer(init, "detail"),
-                ScreenX = Number(init, "screenX"), ScreenY = Number(init, "screenY"), ClientX = Number(init, "clientX"), ClientY = Number(init, "clientY"),
-                PageX = Number(init, "clientX"), PageY = Number(init, "clientY"), Modifiers = Modifiers(init), Button = (short)Integer(init, "button"),
-                Buttons = (ushort)Integer(init, "buttons"), RelatedTarget = TargetMember(init, "relatedTarget", "PointerEvent"),
-                PointerId = Integer(init, "pointerId"), Width = Number(init, "width", 1), Height = Number(init, "height", 1),
-                Pressure = Number(init, "pressure"), PointerType = Text(init, "pointerType"), IsPrimary = WebIdl.Boolean(WebIdl.Member(init, "isPrimary")),
+                Bubbles = bubbles, Cancelable = cancelable, Composed = composed, View = mouse.View, Detail = mouse.Detail, ScreenX = mouse.ScreenX, ScreenY = mouse.ScreenY, ClientX = mouse.ClientX,
+                ClientY = mouse.ClientY, PageX = mouse.PageX, PageY = mouse.PageY, Modifiers = mouse.Modifiers, Button = mouse.Button,
+                Buttons = mouse.Buttons, RelatedTarget = mouse.RelatedTarget,
+                PointerId = WebIdl.IntegerMember(init, "pointerId"), Width = WebIdl.NumberMember(init, "width", 1), Height = WebIdl.NumberMember(init, "height", 1),
+                Pressure = WebIdl.NumberMember(init, "pressure"), PointerType = WebIdl.StringMember(init, "pointerType"), IsPrimary = WebIdl.Boolean(WebIdl.Member(init, "isPrimary")),
             };
         },
         [
@@ -216,13 +208,13 @@ internal sealed partial class DomBindings
         yield return new InterfaceDefinition("WheelEvent", "MouseEvent", 1, args =>
         {
             var (type, init, bubbles, cancelable, composed) = EventInit(args, "WheelEvent", "WheelEventInit");
+            var mouse = MouseInitOf(init, "WheelEvent");
             return new WheelEvent(type)
             {
-                Bubbles = bubbles, Cancelable = cancelable, Composed = composed, View = View(init, "WheelEvent"), Detail = Integer(init, "detail"),
-                ScreenX = Number(init, "screenX"), ScreenY = Number(init, "screenY"), ClientX = Number(init, "clientX"), ClientY = Number(init, "clientY"),
-                PageX = Number(init, "clientX"), PageY = Number(init, "clientY"), Modifiers = Modifiers(init), Button = (short)Integer(init, "button"),
-                Buttons = (ushort)Integer(init, "buttons"), RelatedTarget = TargetMember(init, "relatedTarget", "WheelEvent"),
-                DeltaX = Number(init, "deltaX"), DeltaY = Number(init, "deltaY"), DeltaZ = Number(init, "deltaZ"), DeltaMode = (WheelDeltaUnit)Integer(init, "deltaMode"),
+                Bubbles = bubbles, Cancelable = cancelable, Composed = composed, View = mouse.View, Detail = mouse.Detail, ScreenX = mouse.ScreenX, ScreenY = mouse.ScreenY, ClientX = mouse.ClientX,
+                ClientY = mouse.ClientY, PageX = mouse.PageX, PageY = mouse.PageY, Modifiers = mouse.Modifiers, Button = mouse.Button,
+                Buttons = mouse.Buttons, RelatedTarget = mouse.RelatedTarget,
+                DeltaX = WebIdl.NumberMember(init, "deltaX"), DeltaY = WebIdl.NumberMember(init, "deltaY"), DeltaZ = WebIdl.NumberMember(init, "deltaZ"), DeltaMode = (WheelDeltaUnit)WebIdl.IntegerMember(init, "deltaMode"),
             };
         },
         [
@@ -239,8 +231,8 @@ internal sealed partial class DomBindings
             var (type, init, bubbles, cancelable, composed) = EventInit(args, "KeyboardEvent", "KeyboardEventInit");
             return new KeyboardEvent(type)
             {
-                Bubbles = bubbles, Cancelable = cancelable, Composed = composed, View = View(init, "KeyboardEvent"), Detail = Integer(init, "detail"),
-                Key = Text(init, "key"), Code = Text(init, "code"), Location = Integer(init, "location"), Modifiers = Modifiers(init),
+                Bubbles = bubbles, Cancelable = cancelable, Composed = composed, View = View(init, "KeyboardEvent"), Detail = WebIdl.IntegerMember(init, "detail"),
+                Key = WebIdl.StringMember(init, "key"), Code = WebIdl.StringMember(init, "code"), Location = WebIdl.IntegerMember(init, "location"), Modifiers = Modifiers(init),
                 Repeat = WebIdl.Boolean(WebIdl.Member(init, "repeat")), IsComposing = WebIdl.Boolean(WebIdl.Member(init, "isComposing")),
             };
         },
@@ -264,7 +256,7 @@ internal sealed partial class DomBindings
             var (type, init, bubbles, cancelable, composed) = EventInit(args, "FocusEvent", "FocusEventInit");
             return new FocusEvent(type)
             {
-                Bubbles = bubbles, Cancelable = cancelable, Composed = composed, View = View(init, "FocusEvent"), Detail = Integer(init, "detail"),
+                Bubbles = bubbles, Cancelable = cancelable, Composed = composed, View = View(init, "FocusEvent"), Detail = WebIdl.IntegerMember(init, "detail"),
                 RelatedTarget = TargetMember(init, "relatedTarget", "FocusEvent"),
             };
         },
@@ -277,8 +269,8 @@ internal sealed partial class DomBindings
             var data = WebIdl.Member(init, "data");
             return new InputEvent(type)
             {
-                Bubbles = bubbles, Cancelable = cancelable, Composed = composed, View = View(init, "InputEvent"), Detail = Integer(init, "detail"),
-                Data = data is Undefined or null ? null : WebIdl.DomString(data), InputType = Text(init, "inputType"),
+                Bubbles = bubbles, Cancelable = cancelable, Composed = composed, View = View(init, "InputEvent"), Detail = WebIdl.IntegerMember(init, "detail"),
+                Data = data is Undefined or null ? null : WebIdl.DomString(data), InputType = WebIdl.StringMember(init, "inputType"),
                 IsComposing = WebIdl.Boolean(WebIdl.Member(init, "isComposing")),
             };
         },
@@ -292,8 +284,8 @@ internal sealed partial class DomBindings
             var (type, init, bubbles, cancelable, composed) = EventInit(args, "CompositionEvent", "CompositionEventInit");
             return new CompositionEvent(type)
             {
-                Bubbles = bubbles, Cancelable = cancelable, Composed = composed, View = View(init, "CompositionEvent"), Detail = Integer(init, "detail"),
-                Data = Text(init, "data"),
+                Bubbles = bubbles, Cancelable = cancelable, Composed = composed, View = View(init, "CompositionEvent"), Detail = WebIdl.IntegerMember(init, "detail"),
+                Data = WebIdl.StringMember(init, "data"),
             };
         },
         [
@@ -310,7 +302,7 @@ internal sealed partial class DomBindings
         yield return new InterfaceDefinition("HashChangeEvent", "Event", 1, args =>
         {
             var (type, init, bubbles, cancelable, composed) = EventInit(args, "HashChangeEvent", "HashChangeEventInit");
-            return new HashChangeEvent(type) { Bubbles = bubbles, Cancelable = cancelable, Composed = composed, OldUrl = Text(init, "oldURL"), NewUrl = Text(init, "newURL") };
+            return new HashChangeEvent(type) { Bubbles = bubbles, Cancelable = cancelable, Composed = composed, OldUrl = WebIdl.StringMember(init, "oldURL"), NewUrl = WebIdl.StringMember(init, "newURL") };
         },
         [
             new AttributeMember("oldURL", self => This<HashChangeEvent>(self).OldUrl),
@@ -331,7 +323,7 @@ internal sealed partial class DomBindings
         yield return new InterfaceDefinition("ToggleEvent", "Event", 1, args =>
         {
             var (type, init, bubbles, cancelable, composed) = EventInit(args, "ToggleEvent", "ToggleEventInit");
-            return new ToggleEvent(type) { Bubbles = bubbles, Cancelable = cancelable, Composed = composed, OldState = Text(init, "oldState"), NewState = Text(init, "newState") };
+            return new ToggleEvent(type) { Bubbles = bubbles, Cancelable = cancelable, Composed = composed, OldState = WebIdl.StringMember(init, "oldState"), NewState = WebIdl.StringMember(init, "newState") };
         },
         [
             new AttributeMember("oldState", self => This<ToggleEvent>(self).OldState),
@@ -342,18 +334,17 @@ internal sealed partial class DomBindings
     // ----- Event handlers -----
 
     /// <summary>
-    /// The <c>on*</c> attributes of the window, of HTMLElement and Document (when the DOM core has defined them) and of
-    /// AbortSignal's onabort, and the handler content attributes of the document: those already there in tree order, later
-    /// ones as they are set.
+    /// The <c>on*</c> attributes of the window and of HTMLElement and Document (when the DOM core has defined them), and the
+    /// handler content attributes of the document: those already there in tree order, later ones as they are set.
     /// </summary>
     private void SetUpEventHandlers()
     {
-        foreach (var type in HandlerEvents)
+        foreach (var type in EventHandlerNames.Events)
         {
             var property = "on" + type;
             DefineMembers(Realm.GlobalObject,
                 [new AttributeMember(property, _ => GetHandler(Window, type), (_, value) => SetHandler(Window, type, value))], null);
-            if (WindowOnly.Contains(type))
+            if (EventHandlerNames.WindowOnly.Contains(type))
             {
                 continue;
             }
@@ -402,16 +393,15 @@ internal sealed partial class DomBindings
 
     /// <summary>Where a handler of <paramref name="node"/> lives: body's window-reflecting handlers are the window's.</summary>
     private EventTarget HandlerTarget(Node node, string type) =>
-        node is Element { IsHtml: true, LocalName: "body" or "frameset" } && WindowReflecting.Contains(type) ? Window : node;
+        node is Element { IsHtml: true, LocalName: "body" or "frameset" } && EventHandlerNames.WindowReflecting.Contains(type) ? Window : node;
 
     private void HandlerAttributeChanged(Element element, string name, string? value)
     {
-        if (!name.StartsWith("on", StringComparison.Ordinal) || !HandlerEventSet.Contains(name[2..]))
+        if (EventHandlerNames.EventOfAttribute(name) is not { } type)
         {
             return;
         }
 
-        var type = name[2..];
         var target = HandlerTarget(element, type);
         if (value is null)
         {
@@ -445,12 +435,12 @@ internal sealed partial class DomBindings
     }
 
     // HTML "event handler": the first value registers one listener, which stays in place while the value changes.
-    private EventHandler Activate(EventTarget target, string type)
+    private HandlerListener Activate(EventTarget target, string type)
     {
         var handlers = _handlers.GetOrCreateValue(target);
         if (!handlers.TryGetValue(type, out var handler))
         {
-            handler = new EventHandler(this);
+            handler = new HandlerListener(this);
             handlers[type] = handler;
             target.AddEventListener(type, handler);
         }
@@ -471,7 +461,7 @@ internal sealed partial class DomBindings
     /// document and the element in its scope (HTML "getting the current value of the event handler"), once the host's CSP
     /// check allows it. A body that does not parse on its own as a function body is reported and leaves no handler.
     /// </summary>
-    private JsObject? Compile(EventHandler handler)
+    private JsObject? Compile(HandlerListener handler)
     {
         if (handler.Body is not { } body || handler.Owner is not { } owner)
         {
@@ -510,7 +500,7 @@ internal sealed partial class DomBindings
     }
 
     /// <summary>The listener of one event handler: calls the handler's current function; a return value of false cancels the event.</summary>
-    private sealed class EventHandler(DomBindings bindings) : IEventListener
+    private sealed class HandlerListener(DomBindings bindings) : IEventListener
     {
         public JsObject? Function { get; set; }
 

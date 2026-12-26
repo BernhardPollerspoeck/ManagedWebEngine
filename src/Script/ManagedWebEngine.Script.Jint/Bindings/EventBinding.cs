@@ -8,6 +8,7 @@ using Jint.Runtime.Descriptors;
 using Jint.Runtime.Descriptors.Specialized;
 using Jint.Runtime.Interop;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Script.Bindings;
 
 namespace ManagedWebEngine.Script.Jint.Bindings;
 
@@ -19,24 +20,6 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 /// </summary>
 internal sealed partial class DomBindings
 {
-    /// <summary>The event handlers of the engine's events and the common ones of GlobalEventHandlers.</summary>
-    private static readonly string[] HandlerEvents =
-    [
-        "abort", "auxclick", "beforeinput", "beforetoggle", "beforeunload", "blur", "cancel", "change", "click", "close", "contextmenu", "copy", "cut", "dblclick", "drag", "dragend", "dragenter", "dragleave", "dragover", "dragstart", "drop",
-        "error", "focus", "input", "invalid",
-        "keydown", "keypress", "keyup", "load", "mousedown", "mouseenter", "mouseleave", "mousemove", "mouseout", "mouseover",
-        "mouseup", "paste", "pointercancel", "pointerdown", "pointerenter", "pointerleave", "pointermove", "pointerout", "pointerover",
-        "pointerup", "reset", "resize", "scroll", "scrollend", "selectionchange", "selectstart", "submit", "wheel",
-    ];
-
-    /// <summary>The handlers of body (and frameset) that are the window's (HTML "window-reflecting body element event handler set").</summary>
-    private static readonly HashSet<string> WindowReflecting = new(StringComparer.Ordinal) { "beforeunload", "blur", "error", "focus", "load", "resize", "scroll" };
-
-    /// <summary>The handlers only the window (and body) has (HTML WindowEventHandlers), not every element and the document.</summary>
-    private static readonly HashSet<string> WindowOnly = new(StringComparer.Ordinal) { "beforeunload" };
-
-    private static readonly HashSet<string> HandlerEventSet = new(HandlerEvents, StringComparer.Ordinal);
-
     private readonly ConditionalWeakTable<ObjectInstance, ScriptListener> _listeners = new();
     private readonly ConditionalWeakTable<EventTarget, Dictionary<string, EventHandler>> _handlers = new();
     private JsValue? _arrayBufferOf;
@@ -615,10 +598,10 @@ internal sealed partial class DomBindings
     /// </summary>
     private void DefineEventHandlers()
     {
-        foreach (var type in HandlerEvents)
+        foreach (var type in EventHandlerNames.Events)
         {
             var property = "on" + type;
-            foreach (var prototype in WindowOnly.Contains(type) ? [] : new[] { _prototypes["HTMLElement"], _prototypes["Document"] })
+            foreach (var prototype in EventHandlerNames.WindowOnly.Contains(type) ? [] : new[] { _prototypes["HTMLElement"], _prototypes["Document"] })
             {
                 Accessor(prototype, property, t => GetHandler(HandlerTarget(This<Node>(t), type), type),
                     (t, value) => SetHandler(HandlerTarget(This<Node>(t), type), type, value));
@@ -667,16 +650,15 @@ internal sealed partial class DomBindings
 
     /// <summary>Where a handler of <paramref name="node"/> lives: body's window-reflecting handlers are the window's.</summary>
     private EventTarget HandlerTarget(Node node, string type) =>
-        node is Element { IsHtml: true, LocalName: "body" or "frameset" } && WindowReflecting.Contains(type) ? Window : node;
+        node is Element { IsHtml: true, LocalName: "body" or "frameset" } && EventHandlerNames.WindowReflecting.Contains(type) ? Window : node;
 
     private void HandlerAttributeChanged(Element element, string name, string? value)
     {
-        if (!name.StartsWith("on", StringComparison.Ordinal) || !HandlerEventSet.Contains(name[2..]))
+        if (EventHandlerNames.EventOfAttribute(name) is not { } type)
         {
             return;
         }
 
-        var type = name[2..];
         var target = HandlerTarget(element, type);
         if (value is null)
         {

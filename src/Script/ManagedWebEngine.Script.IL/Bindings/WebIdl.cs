@@ -56,4 +56,41 @@ internal static class WebIdl
         _ => throw Operations.TypeError(
             $"Failed to execute '{operation}' on '{interfaceName}': parameter {position} is not of type 'Object'."),
     };
+
+    /// <summary>A dictionary member as a double (unrestricted double): the fallback when it is absent.</summary>
+    public static double NumberMember(JsObject? dictionary, string name, double fallback = 0) =>
+        Member(dictionary, name) is var value and not Undefined ? Operations.ToNumber(value) : fallback;
+
+    /// <summary>A dictionary member as a long (ToInt32): 0 when it is absent.</summary>
+    public static int IntegerMember(JsObject? dictionary, string name) =>
+        Member(dictionary, name) is var value and not Undefined ? Operations.ToInt32(value) : 0;
+
+    /// <summary>A dictionary member as a DOMString: the fallback when it is absent.</summary>
+    public static string StringMember(JsObject? dictionary, string name, string fallback = "") =>
+        Member(dictionary, name) is var value and not Undefined ? DomString(value) : fallback;
+
+    /// <summary>A dictionary member as a boolean, null when it is absent (the rules that ask whether a member was present).</summary>
+    public static bool? OptionalBoolean(JsObject? dictionary, string name) =>
+        Member(dictionary, name) is var value and not Undefined ? Boolean(value) : null;
+
+    /// <summary>
+    /// A sequence (WebIDL 3.2.21) read as an array-like object, its items converted by <paramref name="convert"/>; anything
+    /// but an object is a TypeError.
+    /// </summary>
+    public static List<T> Sequence<T>(object value, Func<object, T> convert, string what)
+    {
+        if (value is not JsObject sequence)
+        {
+            throw Operations.TypeError(what + ": The provided value cannot be converted to a sequence.");
+        }
+
+        var list = new List<T>();
+        var length = Operations.ToUint32(Operations.ToNumber(Operations.Get(sequence, "length")));
+        for (var i = 0u; i < length; i++)
+        {
+            list.Add(convert(Operations.Get(sequence, i.ToString(System.Globalization.CultureInfo.InvariantCulture))));
+        }
+
+        return list;
+    }
 }

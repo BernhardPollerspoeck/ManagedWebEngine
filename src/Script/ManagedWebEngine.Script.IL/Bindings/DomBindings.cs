@@ -193,9 +193,26 @@ internal sealed partial class DomBindings
             _ => throw Operations.TypeError("Illegal invocation"),
         };
 
+    /// <summary>A member whose value does not depend on its object: the brand check, then the value.</summary>
+    public object Branded<T>(object thisValue, object value)
+        where T : class
+    {
+        This<T>(thisValue);
+        return value;
+    }
+
+    /// <summary>A member computed after the brand check.</summary>
+    public object Branded<T>(object thisValue, Func<object> value)
+        where T : class
+    {
+        This<T>(thisValue);
+        return value();
+    }
+
     /// <summary>
     /// Runs a binding body; a <see cref="DomException"/> of the DOM becomes a JavaScript DOMException with the same name and
-    /// message (contracts.md 9.102 "exceptions").
+    /// message (contracts.md 9.102 "exceptions"); a <see cref="Script.Bindings.BindingError"/> of the engine-neutral rules becomes
+    /// the TypeError or RangeError it names.
     /// </summary>
     public object Guard(Func<object> body)
     {
@@ -206,6 +223,10 @@ internal sealed partial class DomBindings
         catch (DomException exception)
         {
             throw DomError(exception.Name, exception.Message);
+        }
+        catch (Script.Bindings.BindingError error)
+        {
+            throw new JsThrow(Realm.MakeError(error.ErrorName, error.Message));
         }
     }
 
