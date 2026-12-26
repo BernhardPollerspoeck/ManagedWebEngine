@@ -82,8 +82,8 @@ internal sealed unsafe class GStreamerAudioOutput(string sink) : IAudioOutput
         {
             _format = format;
             (_written, _played, _deviceLatency) = (0, 0, 0);
-            var description = $"appsrc name=src format=time caps=audio/x-raw,format=F32LE,layout=interleaved,rate={format.SampleRate}," +
-                $"channels={format.Channels} ! audioconvert ! audioresample ! {sink}";
+            var description = $"appsrc name=src format=time caps=\"audio/x-raw,format=F32LE,layout=interleaved,rate={format.SampleRate}," +
+                $"channels={format.Channels}\" ! audioconvert ! audioresample ! {sink}";
             _pipeline = Native.gst_parse_launch(description, out var error);
             if (error != 0)
             {
@@ -91,7 +91,7 @@ internal sealed unsafe class GStreamerAudioOutput(string sink) : IAudioOutput
             }
 
             _source = _pipeline == 0 ? 0 : Native.gst_bin_get_by_name(_pipeline, "src");
-            if (_pipeline == 0 || _source == 0 || Native.gst_element_set_state(_pipeline, Native.StatePlaying) == 0)
+            if (failure is not null || _pipeline == 0 || _source == 0 || Native.gst_element_set_state(_pipeline, Native.StatePlaying) == 0)
             {
                 failure ??= "The audio pipeline could not start.";
                 Release();
