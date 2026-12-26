@@ -286,7 +286,7 @@ internal sealed class MainWindow : Window
             }
         }
 
-        var hintTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        var hintTimer = new DispatcherTimer();
         hintTimer.Tick += (_, _) =>
         {
             hintTimer.Stop();
@@ -309,6 +309,7 @@ internal sealed class MainWindow : Window
             WindowState = WindowState.FullScreen;
             _fullscreenHint.IsVisible = true;
             hintTimer.Stop();
+            hintTimer.Interval = FullscreenHintDuration;
             hintTimer.Start();
         };
         AddHandler(KeyDownEvent, (_, e) =>
@@ -390,6 +391,12 @@ internal sealed class MainWindow : Window
     private double? SessionScaling => IsVisible ? RenderScaling : null;
 
     /// <summary>The window of the page's last popup; null before the first.</summary>
+    /// <summary>The hint "Esc zum Beenden" while the page is in fullscreen (#1507).</summary>
+    internal Border FullscreenHint => _fullscreenHint;
+
+    /// <summary>How long the fullscreen hint shows; a test sets it longer than it runs, so its screenshot shows the hint.</summary>
+    internal TimeSpan FullscreenHintDuration { get; set; } = TimeSpan.FromSeconds(3);
+
     internal MainWindow? LastPopup { get; private set; }
 
     /// <summary>

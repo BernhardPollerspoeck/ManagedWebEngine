@@ -23,7 +23,8 @@ namespace ManagedWebEngine.Host.Demo.Tests;
 /// with the page's matches highlighted (screenshots/demo/find-in-page.png, #1297), the login dialog of a page behind HTTP authentication
 /// (screenshots/demo/http-auth.png, #1299),
 /// and "Nicht sicher" at the address bar after continuing past an invalid certificate (screenshots/demo/not-secure.png, #1300),
-/// and the Linux check page (screenshots/demo/linux-check.png, #1461).
+/// the Linux check page (screenshots/demo/linux-check.png, #1461), and the fullscreen sample (screenshots/demo/fullscreen-sample.png)
+/// with its player in fullscreen in the fullscreen window with the hint (screenshots/demo/fullscreen.png, #1507).
 /// </summary>
 public sealed class WindowScreenshotTests
 {
@@ -769,6 +770,55 @@ public sealed class WindowScreenshotTests
         await result.Connection.DisposeAsync();
 
         Assert.Contains(result.Lines, line => line.StartsWith("linux-check: session Wayland (über XWayland), scaling 1.25, devicePixelRatio ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task The_fullscreen_sample_puts_its_player_and_the_window_into_fullscreen_with_the_hint_and_esc_leaves_it()
+    {
+        // The start page links the sample (#1507): a player of its own whose button calls requestFullscreen(). A click on it
+        // (user activation) puts the player into fullscreen; the window goes fullscreen without its toolbar and shows the hint
+        // "Esc zum Beenden" (here longer than the test runs, so the screenshot shows it). Esc gives the window and the page back.
+        Assert.Contains("href=\"FullscreenSample.html\"", File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "StartPage.html")));
+        var sampleUrl = new Uri(Path.Combine(AppContext.BaseDirectory, "FullscreenSample.html")).AbsoluteUri;
+
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, sampleUrl) { Width = 1024, Height = 768, FullscreenHintDuration = TimeSpan.FromHours(1) };
+            var view = window.WebView;
+            var lines = new List<string>();
+            view.ConsoleMessageReceived += (_, e) => lines.Add(e.Text);
+            window.Show();
+            RunUntil(window, () => IsDone(view, 1));
+            var sample = Save(window, "fullscreen-sample.png");
+
+            _ = connection.SendAsync(new EvaluateScript(view.Page, 1, """
+                document.addEventListener('fullscreenchange', () => console.log('fullscreen ' + (document.fullscreenElement ? document.fullscreenElement.id : 'none')));
+                const r = document.getElementById('fullscreen').getBoundingClientRect();
+                console.log('button ' + Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2));
+                """, true, false, null));
+            RunUntil(window, () => lines.Any(line => line.StartsWith("button ", StringComparison.Ordinal)));
+            var at = lines.First(line => line.StartsWith("button ", StringComparison.Ordinal)).Split(' ');
+            var (x, y) = (float.Parse(at[1], System.Globalization.CultureInfo.InvariantCulture), float.Parse(at[2], System.Globalization.CultureInfo.InvariantCulture));
+            _ = connection.SendAsync(new PointerInput(view.Page, PointerAction.Down, x, y, MouseButton.Left, MouseButtons.Left, Modifiers.None, 0));
+            _ = connection.SendAsync(new PointerInput(view.Page, PointerAction.Up, x, y, MouseButton.Left, MouseButtons.None, Modifiers.None, 50));
+            RunUntil(window, () => lines.Contains("fullscreen player") && window.WindowState == global::Avalonia.Controls.WindowState.FullScreen && LayOut(window) && IsDone(view, 1));
+            var entered = (State: window.WindowState, Hint: window.FullscreenHint.IsVisible, view.Core.IsFullscreen);
+            var fullscreen = Save(window, "fullscreen.png");
+
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            RunUntil(window, () => lines.Contains("fullscreen none") && window.WindowState != global::Avalonia.Controls.WindowState.FullScreen);
+            var left = (State: window.WindowState, Hint: window.FullscreenHint.IsVisible, view.Core.IsFullscreen);
+            window.Close();
+            return (Entered: entered, Left: left, Files: new[] { sample, fullscreen }, Lines: lines, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+        Assert.Equal((global::Avalonia.Controls.WindowState.FullScreen, true, true), result.Entered);
+        Assert.Equal((global::Avalonia.Controls.WindowState.Normal, false, false), result.Left);
+        Assert.Equal(["fullscreen player", "fullscreen none"], result.Lines.Where(line => line.StartsWith("fullscreen ", StringComparison.Ordinal)));
+        Assert.All(result.Files, file => Assert.True(new FileInfo(file).Length > 0));
     }
 
     [Fact]
