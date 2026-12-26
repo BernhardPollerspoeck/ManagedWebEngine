@@ -37,6 +37,23 @@ public sealed class DebuggerTests
         Assert.Equal("Error: boom\n    at <anonymous>", host.Lines.Single());
     }
 
+    [Fact]
+    public void CodeWithSequencePointsRunsAsWithout()
+    {
+        // Async functions, generators, classes and calls with an await in their arguments, compiled with sequence points.
+        var host = new TestHost();
+        var realm = new ILScriptEngine().CreateRealm(new ScriptRealmOptions("https://site.test/", host) { Debugger = new ResumingDebugHost() });
+        const string Source = "function add(a, b) { return a + b; }\nasync function f() { return add(await 1, await Promise.resolve(2)); }\n"
+            + "function* g() { yield 1; yield 2; }\nclass C { m() { try { throw new Error('x'); } catch (e) { return [...g()].join(); } } }\n"
+            + "f().then(v => console.log(v + ' ' + new C().m()));";
+
+        var result = realm.Evaluate(new ScriptSource(Source, "https://site.test/app.js"));
+        host.RunEventLoop(realm);
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal("3 1,2", host.Lines.Single());
+    }
+
     private sealed class ResumingDebugHost : IScriptDebugHost
     {
         public void ScriptParsed(ScriptInfo script)

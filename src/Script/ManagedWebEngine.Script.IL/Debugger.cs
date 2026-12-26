@@ -217,6 +217,9 @@ internal sealed class ILDebugger(Realm realm, IScriptDebugHost host) : IScriptDe
         return count > 0 ? text.ToString() : null;
     }
 
+    /// <summary>A job of the realm ended: a step still pending ends with it (the next task does not pause for it).</summary>
+    public void EndOfJob() => _step = null;
+
     /// <summary>A call: the frame's position is the call's, for the call stack while the callee runs.</summary>
     public void At(DebugPoint point)
     {

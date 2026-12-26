@@ -431,6 +431,7 @@ internal sealed partial class Realm : IScriptRealm
             DebugState?.TrimFrames(frames);
             if (outermost && !_disposed)
             {
+                DebugState?.EndOfJob();
                 EndOfJob();
             }
 
