@@ -50,8 +50,9 @@ internal sealed partial class Realm : IScriptRealm
             _jsonParse = (JsFunction)json.GetOwn("parse")!.Value;
             if (options.Document is not null)
             {
-                // The DOM bindings over the document (contracts.md 9.102): so far DOMException, EventTarget and Event.
-                Bindings = new DomBindings(this);
+                // The DOM bindings over the document (contracts.md 9.102): DOMException, EventTarget and Event (#1473), the
+                // window, its timers, dialogs, performance, the event classes, handlers and observers (#1475).
+                Bindings = new DomBindings(this, options.Document);
             }
         }
         finally
@@ -289,7 +290,7 @@ internal sealed partial class Realm : IScriptRealm
             return new ScriptResult(new ScriptError(ScriptErrorKind.Syntax, "SyntaxError: This control flow is not supported yet (" + compileError.Message + ")", null, source.Url, 0, 0) { Name = "SyntaxError" });
         }
 
-        return Run(source.Url, () =>
+        return RunReported(source.Url, () =>
         {
             var previousUrl = _scriptUrl;
             _scriptUrl = source.Url;
@@ -306,13 +307,20 @@ internal sealed partial class Realm : IScriptRealm
 
     public ScriptResult Invoke(ScriptCallback callback, IReadOnlyList<object?>? arguments = null)
     {
-        if (callback is not Callback { Function: var function })
+        if (callback is HostCallback hostCallback)
+        {
+            _enteringMicrotask = hostCallback.Microtask;
+            return RunReported(_options.DocumentUrl, () => hostCallback.Body(arguments ?? []));
+        }
+
+        if (callback is not Callback { Function: var function } scriptCallback)
         {
             return new ScriptResult(new ScriptError(ScriptErrorKind.Runtime, "TypeError: The callback is not a function of this realm", null, _options.DocumentUrl, 0, 0) { Name = "TypeError" });
         }
 
         var args = arguments?.Select(FromHost).ToArray() ?? [];
-        return Run(_options.DocumentUrl, () => function.Call(Undefined.Value, args));
+        _enteringMicrotask = scriptCallback.Microtask;
+        return RunReported(_options.DocumentUrl, () => function.Call(Undefined.Value, args));
     }
 
     public void DefineGlobal(string name, object? value)
@@ -352,19 +360,41 @@ internal sealed partial class Realm : IScriptRealm
             }
             catch (JsThrow thrown)
             {
-                Host.ReportError(ErrorOf(thrown.Value, _scriptUrl ?? _options.DocumentUrl));
+                var report = ErrorOf(thrown.Value, _scriptUrl ?? _options.DocumentUrl);
+                Bindings?.ReportUncaught(thrown.Value, report);
+                Host.ReportError(report);
             }
 
             return;
         }
 
-        if (Execute(_options.DocumentUrl, body, out _, out _) is { } error)
+        if (Execute(_options.DocumentUrl, body, out _, out var thrownValue) is { } error)
         {
+            if (thrownValue is not null)
+            {
+                Bindings?.ReportUncaught(thrownValue, error);
+            }
+
             Host.ReportError(error);
         }
     }
 
     private ScriptResult Run(string url, Func<object> body) => new(Execute(url, body, out _, out _));
+
+    /// <summary>
+    /// Runs a script or a callback of the host as a job; a JavaScript exception it did not catch goes to the bindings' "report
+    /// an exception" (the error event at the window) before the result goes back to the host.
+    /// </summary>
+    private ScriptResult RunReported(string url, Func<object> body)
+    {
+        var error = Execute(url, body, out _, out var thrown);
+        if (error is not null && thrown is not null && Bindings is { } bindings && !_disposed)
+        {
+            bindings.ReportUncaught(thrown, error);
+        }
+
+        return new ScriptResult(error);
+    }
 
     /// <summary>
     /// Runs <paramref name="body"/> as a job of the realm under its limits: its value, or the error it ended with and, for a
@@ -390,6 +420,13 @@ internal sealed partial class Realm : IScriptRealm
 
         try
         {
+            if (outermost)
+            {
+                var microtask = _enteringMicrotask;
+                _enteringMicrotask = 0;
+                Bindings?.Entering(microtask);
+            }
+
             value = body();
             return null;
         }
@@ -433,6 +470,12 @@ internal sealed partial class Realm : IScriptRealm
             Operations.CurrentRealm = previous;
         }
     }
+
+    /// <summary>The report of an uncaught exception of the running script (reportError, #1475).</summary>
+    public ScriptError ErrorFor(object value) => ErrorOf(value, _scriptUrl ?? _options.DocumentUrl);
+
+    /// <summary>A value's string for a report; "exception" when converting it throws.</summary>
+    public string SafeText(object value) => SafeString(value);
 
     private ScriptError ErrorOf(object value, string url)
     {
@@ -479,7 +522,61 @@ internal sealed partial class Realm : IScriptRealm
     private sealed class Callback(JsFunction function) : ScriptCallback
     {
         public JsFunction Function { get; } = function;
+
+        /// <summary>The number of the microtask it was queued as (<see cref="QueueMicrotask"/>); 0 for any other callback.</summary>
+        public long Microtask { get; set; }
     }
+
+    private long _lastMicrotask;
+
+    // The microtask the next outermost job runs (Invoke), for the bindings' Entering; 0 for a script or any other callback.
+    private long _enteringMicrotask;
+
+    /// <summary>
+    /// Hands a callback to the host as a microtask, numbered from 1 per realm in queue order, and returns its number. The host
+    /// runs microtasks in that order and drops them only all at once, so the bindings can tell a dropped one (#1475).
+    /// </summary>
+    public long QueueMicrotask(ScriptCallback callback)
+    {
+        var number = ++_lastMicrotask;
+        switch (callback)
+        {
+            case Callback script:
+                script.Microtask = number;
+                break;
+            case HostCallback host:
+                host.Microtask = number;
+                break;
+        }
+
+        Host.QueueMicrotask(callback);
+        return number;
+    }
+
+    /// <summary>A script function as a callback the host keeps and later runs through <see cref="Invoke"/> (timers, frames).</summary>
+    public ScriptCallback CallbackOf(JsFunction function) => new Callback(function);
+
+    /// <summary>
+    /// A callback of the bindings the host keeps, whose arguments are host values (an observer's entries, an idle callback's
+    /// deadline): the bindings convert them themselves when the host runs it through <see cref="Invoke"/>.
+    /// </summary>
+    public ScriptCallback CallbackOf(Func<IReadOnlyList<object?>, object> body) => new HostCallback(body);
+
+    private sealed class HostCallback(Func<IReadOnlyList<object?>, object> body) : ScriptCallback
+    {
+        public Func<IReadOnlyList<object?>, object> Body { get; } = body;
+
+        public long Microtask { get; set; }
+    }
+
+    /// <summary>JSON.stringify as the realm made it: the text, or undefined for a value JSON does not represent.</summary>
+    public object JsonStringify(object value) => _jsonStringify.Call(Undefined.Value, [value]);
+
+    /// <summary>JSON.parse as the realm made it.</summary>
+    public object JsonParse(string text) => _jsonParse.Call(Undefined.Value, [text]);
+
+    /// <summary>The URL of the realm's document, for the bindings' reports.</summary>
+    public string DocumentUrl => _options.DocumentUrl;
 
     private object FromHost(object? value) => value switch
     {

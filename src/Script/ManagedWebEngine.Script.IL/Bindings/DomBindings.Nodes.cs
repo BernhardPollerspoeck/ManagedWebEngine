@@ -50,11 +50,11 @@ internal sealed partial class DomBindings
         new AttributeMember("nodeValue", self => (object?)This<Node>(self).NodeValue ?? null!,
             (self, value) => This<Node>(self).NodeValue = NullToEmpty(value)),
         new AttributeMember("textContent",
-            self => This<Node>(self) is Document or DocumentType ? null! : (object?)This<Node>(self).TextContent ?? null!,
+            self => This<Node>(self) is Dom.Document or DocumentType ? null! : (object?)This<Node>(self).TextContent ?? null!,
             (self, value) =>
             {
                 var target = This<Node>(self);
-                if (target is not (Document or DocumentType))
+                if (target is not (Dom.Document or DocumentType))
                 {
                     Guard(() => target.TextContent = NullToEmpty(value));
                 }

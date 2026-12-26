@@ -326,8 +326,8 @@ public class EndToEndTests : IDisposable
     }
 
     // #1473: the script engine option runs the page on the own engine (Script.IL), in process and in the renderer process
-    // (RendererProcessOptions.OwnScriptEngine, the renderer's --script-engine il): DOMException, EventTarget and, since #1474,
-    // the DOM core with document.
+    // (RendererProcessOptions.OwnScriptEngine, the renderer's --script-engine il): DOMException, EventTarget, since #1474 the
+    // DOM core with document and, since #1475, the window with its location.
     [Fact]
     public async Task The_script_engine_option_runs_the_page_on_the_own_engine()
     {
@@ -335,7 +335,8 @@ public class EndToEndTests : IDisposable
         await File.WriteAllTextAsync(page, """
             <p>text</p><script>
             const target = new EventTarget();
-            target.addEventListener('ping', e => console.log(document.querySelector('p').textContent, e.type, new DOMException('', 'NotFoundError').code));
+            target.addEventListener('ping', e => console.log(document.querySelector('p').textContent, e.type, new DOMException('', 'NotFoundError').code,
+              window === self && window instanceof EventTarget, location.protocol));
             target.dispatchEvent(new Event('ping'));
             </script>
             """, TestContext.Current.CancellationToken);
@@ -346,7 +347,7 @@ public class EndToEndTests : IDisposable
             ownScriptEngine: true);
 
         Assert.True(result.Succeeded, result.Error);
-        Assert.StartsWith("[console.log] text ping 8 ", Assert.Single(lines), StringComparison.Ordinal);
+        Assert.StartsWith("[console.log] text ping 8 true file: ", Assert.Single(lines), StringComparison.Ordinal);
     }
 
     [Fact]

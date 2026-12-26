@@ -333,6 +333,8 @@ public interface IScriptHost
     /// <c>queueMicrotask</c>: the callback runs at the next microtask checkpoint of the event loop. An engine with shared
     /// memory (Script.IL, #1469) also calls it from another thread: an <c>Atomics.notify</c> in another agent settles this
     /// realm's <c>Atomics.waitAsync</c> promise through it. A host whose realms share memory accepts that call from any thread.
+    /// The host runs a realm's microtasks in the order they were queued and drops them only all at once (Core after a time
+    /// limit); the engines rely on that to tell a dropped mutation observer notification (#1475).
     /// </summary>
     void QueueMicrotask(ScriptCallback callback);
 
