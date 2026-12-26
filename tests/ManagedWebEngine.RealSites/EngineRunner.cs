@@ -4,7 +4,6 @@ using ManagedWebEngine.Host;
 using ManagedWebEngine.Host.Headless;
 using ManagedWebEngine.Net;
 using ManagedWebEngine.Net.Cache;
-using SkiaSharp;
 
 namespace ManagedWebEngine.RealSites;
 
@@ -437,7 +436,7 @@ internal static class EngineRunner
                 default:
                     if (_full is { } full)
                     {
-                        await WritePngAsync(full, fullPagePath);
+                        await FramePng.WriteAsync(full, fullPagePath);
                     }
                     else
                     {
@@ -463,11 +462,11 @@ internal static class EngineRunner
                 return false;
             }
 
-            await WritePngAsync(latest, viewportPath);
+            await FramePng.WriteAsync(latest, viewportPath);
             var target = Math.Min(RunOptions.MaxFullPageHeight, (int)MathF.Ceiling(_documentHeight));
             if (target <= latest.Height)
             {
-                await WritePngAsync(latest, fullPagePath);
+                await FramePng.WriteAsync(latest, fullPagePath);
                 await send(["done", _status.ToString(), _reason]);
                 return true;
             }
@@ -496,20 +495,6 @@ internal static class EngineRunner
 
         private void Note(string text) => _reason = _reason.Length == 0 ? text : $"{_reason}; {text}";
 
-        private static async Task WritePngAsync((byte[] Pixels, int Width, int Height, int Stride) frame, string path)
-        {
-            var info = new SKImageInfo(frame.Width, frame.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
-            using var bitmap = new SKBitmap(info);
-            var target = bitmap.GetPixelSpan();
-            for (var y = 0; y < frame.Height; y++)
-            {
-                frame.Pixels.AsSpan(y * frame.Stride, frame.Width * 4).CopyTo(target.Slice(y * bitmap.RowBytes, frame.Width * 4));
-            }
-
-            using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            await File.WriteAllBytesAsync(path, data.ToArray());
-        }
     }
 }
 

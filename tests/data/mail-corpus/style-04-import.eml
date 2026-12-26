@@ -1,0 +1,40 @@
+Content-Type: multipart/alternative; boundary="=_corpus_style-04-import_0"
+MIME-Version: 1.0
+From: info@import.example
+To: empfaenger@example.org
+Subject: =?utf-8?q?Kursprogramm_Fr=C3=BChjahr?=
+Date: Mon, 28 Dec 2026 09:00:00 +0000
+Message-ID: <style-04-import@mail-corpus.example>
+
+--=_corpus_style-04-import_0
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: quoted-printable
+
+Kursprogramm Fr=C3=BChjahr
+
+Diese Mail ist am besten als HTML zu lesen.
+
+--=_corpus_style-04-import_0
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: quoted-printable
+
+<!DOCTYPE html>
+<html><head><meta charset=3D"utf-8"><meta name=3D"viewport" content=3D"widt=
+h=3Ddevice-width"><style type=3D"text/css">
+@import url("http://fonts.kursprogramm.example/kurs.css"); .kurs { padding:=
+ 10px; border-bottom: 1px dashed #999; } .kurs b { color: #a0522d; }
+</style></head>
+<body style=3D"margin:0;padding:0;background:#eeeeee;font-family:Arial,Helv=
+etica,sans-serif">
+<div style=3D"max-width:600px;margin:0 auto;background:#fff;padding:16px"><=
+h2>Kurse ab M=C3=A4rz</h2><div class=3D"kurs"><b>Kurs 1</b> =E2=80=93 donne=
+rstags 18:00</div><div class=3D"kurs"><b>Kurs 2</b> =E2=80=93 donnerstags 1=
+8:00</div><div class=3D"kurs"><b>Kurs 3</b> =E2=80=93 donnerstags 18:00</di=
+v><div class=3D"kurs"><b>Kurs 4</b> =E2=80=93 donnerstags 18:00</div><div c=
+lass=3D"kurs"><b>Kurs 5</b> =E2=80=93 donnerstags 18:00</div><div class=3D"=
+remote-banner" style=3D"display:none">Anmeldung ab sofort.</div></div>
+</body></html>
+
+--=_corpus_style-04-import_0--

@@ -1,0 +1,51 @@
+Content-Type: multipart/alternative;
+ boundary="=_corpus_notification-02-shipping_0"
+MIME-Version: 1.0
+From: no-reply@shipping-dienst.example
+To: empfaenger@example.org
+Subject: =?utf-8?q?Ihr_Paket_ist_unterwegs?=
+Date: Mon, 14 Dec 2026 09:00:00 +0000
+Message-ID: <notification-02-shipping@mail-corpus.example>
+
+--=_corpus_notification-02-shipping_0
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: quoted-printable
+
+Ihr Paket ist unterwegs
+
+Diese Mail ist am besten als HTML zu lesen.
+
+--=_corpus_notification-02-shipping_0
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: quoted-printable
+
+<!DOCTYPE html>
+<html><head><meta charset=3D"utf-8"><meta name=3D"viewport" content=3D"widt=
+h=3Ddevice-width"></head>
+<body style=3D"margin:0;padding:0;background:#f4f4f4;font-family:Arial,Helv=
+etica,sans-serif">
+<table width=3D"100%" cellpadding=3D"0" cellspacing=3D"0"><tr><td align=3D"=
+center" style=3D"padding:24px 8px">
+<table width=3D"520" cellpadding=3D"0" cellspacing=3D"0" style=3D"backgroun=
+d:#fff;border:1px solid #dadce0;border-radius:8px">
+<tr><td style=3D"padding:24px 32px 8px"><img src=3D"http://static.shipping-=
+dienst.example/brand-120x32.png" width=3D"120" height=3D"32" alt=3D"Paketpo=
+st"></td></tr>
+<tr><td style=3D"padding:8px 32px"><h2 style=3D"font-size:20px;font-weight:=
+normal;color:#202124;margin:8px 0">Ihr Paket ist unterwegs</h2>
+<p style=3D"font-size:14px;line-height:21px;color:#3c4043;margin:0 0 16px">=
+Die Sendung 00340434161094042557 wird heute zwischen 10:00 und 14:00 Uhr zu=
+gestellt.</p>
+<a href=3D"https://shipping-dienst.example/aktion" style=3D"display:inline-=
+block;background:#ffcc00;color:#fff;padding:10px 20px;border-radius:4px;tex=
+t-decoration:none;font-size:14px">Sendung verfolgen</a></td></tr>
+<tr><td style=3D"padding:24px 32px;font-size:11px;color:#70757a">Sie erhalt=
+en diese E-Mail, weil Sie ein Konto bei Paketpost haben. =C2=A9 2026 Paketp=
+ost</td></tr>
+</table><img src=3D"http://track.shipping-dienst.example/o-1/1x1.gif" width=
+=3D"1" height=3D"1" alt=3D""></td></tr></table>
+</body></html>
+
+--=_corpus_notification-02-shipping_0--

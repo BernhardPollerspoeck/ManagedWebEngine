@@ -1,0 +1,43 @@
+Content-Type: multipart/alternative; boundary="=_corpus_wide-01_0"
+MIME-Version: 1.0
+From: info@breit-1.example
+To: empfaenger@example.org
+Subject: =?utf-8?q?Gro=C3=9Fer_Produktkatalog?=
+Date: Tue, 01 Dec 2026 09:00:00 +0000
+Message-ID: <wide-01@mail-corpus.example>
+
+--=_corpus_wide-01_0
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: quoted-printable
+
+Gro=C3=9Fer Produktkatalog
+
+Diese Mail ist am besten als HTML zu lesen.
+
+--=_corpus_wide-01_0
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+
+PCFET0NUWVBFIGh0bWw+CjxodG1sPjxoZWFkPjxtZXRhIGNoYXJzZXQ9InV0Zi04Ij48bWV0YSBu
+YW1lPSJ2aWV3cG9ydCIgY29udGVudD0id2lkdGg9ZGV2aWNlLXdpZHRoIj48L2hlYWQ+Cjxib2R5
+IHN0eWxlPSJtYXJnaW46MDtwYWRkaW5nOjA7YmFja2dyb3VuZDojZjRmNGY0O2ZvbnQtZmFtaWx5
+OkFyaWFsLEhlbHZldGljYSxzYW5zLXNlcmlmIj4KPGgyIHN0eWxlPSJtYXJnaW46MTJweCI+R3Jv
+w59lciBQcm9kdWt0a2F0YWxvZzwvaDI+PHRhYmxlIHdpZHRoPSIxMjAwIiBjZWxscGFkZGluZz0i
+MCIgY2VsbHNwYWNpbmc9IjAiIHN0eWxlPSJiYWNrZ3JvdW5kOiNmZmYiPjx0cj48dGQgY29sc3Bh
+bj0iOSI+PGltZyBzcmM9Imh0dHA6Ly9pbWcuYnJlaXQtMS5leGFtcGxlL2tvcGYtMTIwMHgxNjAu
+cG5nIiB3aWR0aD0iMTIwMCIgaGVpZ2h0PSIxNjAiIGFsdD0iS29wZiI+PC90ZD48L3RyPjx0cj48
+dGQgc3R5bGU9InBhZGRpbmc6OHB4Ij48aW1nIHNyYz0iaHR0cDovL2ltZy5icmVpdC0xLmV4YW1w
+bGUvdGVpbC0xLTI4MHgxODAucG5nIiB3aWR0aD0iMjgwIiBoZWlnaHQ9IjE4MCIgYWx0PSJUZWls
+IDEiPjxicj5BcnRpa2VsIDE8L3RkPjx0ZCBzdHlsZT0icGFkZGluZzo4cHgiPjxpbWcgc3JjPSJo
+dHRwOi8vaW1nLmJyZWl0LTEuZXhhbXBsZS90ZWlsLTItMjgweDE4MC5wbmciIHdpZHRoPSIyODAi
+IGhlaWdodD0iMTgwIiBhbHQ9IlRlaWwgMiI+PGJyPkFydGlrZWwgMjwvdGQ+PHRkIHN0eWxlPSJw
+YWRkaW5nOjhweCI+PGltZyBzcmM9Imh0dHA6Ly9pbWcuYnJlaXQtMS5leGFtcGxlL3RlaWwtMy0y
+ODB4MTgwLnBuZyIgd2lkdGg9IjI4MCIgaGVpZ2h0PSIxODAiIGFsdD0iVGVpbCAzIj48YnI+QXJ0
+aWtlbCAzPC90ZD48dGQgc3R5bGU9InBhZGRpbmc6OHB4Ij48aW1nIHNyYz0iaHR0cDovL2ltZy5i
+cmVpdC0xLmV4YW1wbGUvdGVpbC00LTI4MHgxODAucG5nIiB3aWR0aD0iMjgwIiBoZWlnaHQ9IjE4
+MCIgYWx0PSJUZWlsIDQiPjxicj5BcnRpa2VsIDQ8L3RkPjwvdHI+PC90YWJsZT4KPC9ib2R5Pjwv
+aHRtbD4K
+
+--=_corpus_wide-01_0--
