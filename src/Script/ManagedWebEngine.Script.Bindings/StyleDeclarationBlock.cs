@@ -59,12 +59,14 @@ public sealed class StyleDeclarationBlock(Func<string> read, Action<string> writ
     /// <summary>Sets <c>cssText</c>: the declarations the parse keeps.</summary>
     public void SetCssText(string text) => Write(Parse(text));
 
+    /// <summary>The declaration of a property (lower-cased, a custom property as written); null without one.</summary>
     public CssDeclaration? Find(string name)
     {
         name = Normalize(name);
         return Declarations().FirstOrDefault(declaration => declaration.Property == name);
     }
 
+    /// <summary>CSSOM getPropertyValue: the property's value, or the empty string.</summary>
     public string GetPropertyValue(string name) => Find(name)?.Value ?? string.Empty;
 
     /// <summary>CSSOM getPropertyPriority: "important" or the empty string.</summary>

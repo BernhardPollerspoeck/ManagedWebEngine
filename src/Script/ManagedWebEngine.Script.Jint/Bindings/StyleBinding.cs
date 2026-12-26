@@ -189,19 +189,10 @@ internal sealed class DomStringMapWrapper : ObjectInstance
         var keys = new List<JsValue>();
         if ((types & Types.String) != 0)
         {
-            foreach (var attribute in Owner.Attributes)
-            {
-                if (attribute.NamespaceUri is null && attribute.LocalName.StartsWith("data-", StringComparison.Ordinal)
-                    && !attribute.LocalName.Any(char.IsAsciiLetterUpper))
-                {
-                    keys.Add(new JsString(DatasetNames.PropertyName(attribute.LocalName[5..])));
-                }
-            }
+            keys.AddRange(DatasetNames.Of(Owner).Select(name => (JsValue)new JsString(name)));
         }
 
         keys.AddRange(base.GetOwnPropertyKeys(types));
         return keys;
     }
-
-
 }

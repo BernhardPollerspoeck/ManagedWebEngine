@@ -107,19 +107,7 @@ internal sealed partial class DomBindings
         });
         Accessor(prototype, "firstElementChild", t => Wrap(NodeOperations.ElementSibling(This<Node>(t).FirstChild, forward: true)));
         Accessor(prototype, "lastElementChild", t => Wrap(NodeOperations.ElementSibling(This<Node>(t).LastChild, forward: false)));
-        Accessor(prototype, "childElementCount", t =>
-        {
-            var count = 0;
-            for (var child = This<Node>(t).FirstChild; child is not null; child = child.NextSibling)
-            {
-                if (child is Element)
-                {
-                    count++;
-                }
-            }
-
-            return count;
-        });
+        Accessor(prototype, "childElementCount", t => NodeOperations.ChildElementCount(This<Node>(t)));
         Method(prototype, "append", 0, (t, args) =>
         {
             var parent = This<Node>(t);

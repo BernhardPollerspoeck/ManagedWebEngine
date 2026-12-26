@@ -53,6 +53,25 @@ public static class MarkupOperations
         return contextElement;
     }
 
+    /// <summary>
+    /// The outerHTML setter (HTML 8.5.2): nothing without a parent, a NoModificationAllowedError under a document, else the
+    /// fragment <paramref name="parse"/> makes in the parent element (or a new body) takes the element's place.
+    /// </summary>
+    public static void ReplaceWithMarkup(Element target, Func<Element, DocumentFragment> parse)
+    {
+        switch (target.ParentNode)
+        {
+            case null:
+                return;
+            case Document:
+                throw new DomException("NoModificationAllowedError", "Failed to set 'outerHTML': the element's parent is a document.");
+            case var parent:
+                var context = parent as Element ?? target.NodeDocument.CreateElement("body");
+                parent.ReplaceChild(parse(context), target);
+                return;
+        }
+    }
+
     /// <summary>The innerHTML setter's step after the parse: the fragment replaces the children (of a template, its content's).</summary>
     public static void ReplaceChildren(Element target, DocumentFragment fragment)
     {

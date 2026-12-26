@@ -54,20 +54,30 @@ internal sealed record NamedNodeMapData(Element Owner);
 
 /// <summary>
 /// An Attr: the attribute of its element while that attribute (by its identity in the element's list) is there, else a
-/// copy with the value it had; an attribute of the same name added later is a new one.
+/// copy with the value it had when it was removed; an attribute of the same name added later is a new one.
 /// </summary>
 internal sealed class AttrData(Element owner, Dom.Attribute attribute, int id)
 {
+    private bool _detached;
+
     public Element Owner { get; } = owner;
 
     /// <summary>The attribute's identity in the owner's list (<see cref="AttributeList.IdAt"/>).</summary>
     public int Id { get; } = id;
 
+    /// <summary>The attribute's names, and its value once it is detached.</summary>
     public Dom.Attribute Attribute { get; set; } = attribute;
 
-    public bool Attached => Owner.Attributes.ContainsId(Id);
+    public bool Attached => !_detached;
 
     public string Value => Attached ? Owner.GetAttributeNS(Attribute.NamespaceUri, Attribute.LocalName) ?? Attribute.Value : Attribute.Value;
+
+    /// <summary>The attribute left the element: from now on the Attr keeps it as it was then.</summary>
+    public void Detach(Dom.Attribute removed)
+    {
+        Attribute = removed;
+        _detached = true;
+    }
 }
 
 /// <summary>The CSSStyleDeclaration of an element's style attribute: the shared steps over the attribute text, its only state.</summary>

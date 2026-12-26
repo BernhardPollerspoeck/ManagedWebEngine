@@ -41,8 +41,11 @@ public sealed class AttributeList
     /// <summary>The identity of the attribute at an index: the same while it stays on the element (its value may change).</summary>
     public int IdAt(int index) => (uint)index < (uint)_count ? _ids[index] : throw new ArgumentOutOfRangeException(nameof(index));
 
-    /// <summary>Whether the attribute with this identity is still on the element.</summary>
-    public bool ContainsId(int id) => Array.IndexOf(_ids, id, 0, _count) >= 0;
+    /// <summary>
+    /// Raised after an attribute left the element, with its identity (<see cref="IdAt"/>) and the attribute as it was then:
+    /// the bindings detach the script's Attr of it with its last value.
+    /// </summary>
+    public event Action<int, Attribute>? Removed;
 
     internal int IndexOfQualifiedName(string qualifiedName)
     {
@@ -91,6 +94,7 @@ public sealed class AttributeList
 
     internal void RemoveAt(int index)
     {
+        var (id, removed) = (_ids[index], _items[index]);
         _count--;
         if (index < _count)
         {
@@ -100,6 +104,7 @@ public sealed class AttributeList
 
         _items[_count] = default;
         _ids[_count] = 0;
+        Removed?.Invoke(id, removed);
     }
 
     private static bool MatchesPrefixed(in Attribute attribute, string qualifiedName)

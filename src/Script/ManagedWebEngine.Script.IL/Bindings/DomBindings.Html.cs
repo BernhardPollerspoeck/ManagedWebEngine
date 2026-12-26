@@ -300,20 +300,10 @@ internal sealed partial class DomBindings
         new AttributeMember("outerHTML", self => Realm.Host.SerializeNode(This<Element>(self), includeNode: true), (self, value) =>
         {
             var target = This<Element>(self);
+            var markup = NullToEmpty(value);
             Guard(() =>
             {
-                switch (target.ParentNode)
-                {
-                    case null:
-                        break;
-                    case Document:
-                        throw new DomException("NoModificationAllowedError", "Failed to set 'outerHTML': the element's parent is a document.");
-                    case var parent:
-                        var context = parent as Element ?? target.NodeDocument.CreateElement("body");
-                        parent.ReplaceChild(Realm.Host.ParseFragment(NullToEmpty(value), context), target);
-                        break;
-                }
-
+                MarkupOperations.ReplaceWithMarkup(target, context => Realm.Host.ParseFragment(markup, context));
                 return Undefined.Value;
             });
         }),

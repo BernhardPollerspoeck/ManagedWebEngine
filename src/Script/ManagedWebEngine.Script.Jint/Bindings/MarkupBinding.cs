@@ -22,18 +22,8 @@ internal sealed partial class DomBindings
         });
         Accessor(element, "outerHTML", t => Host.SerializeNode(This<Element>(t), includeNode: true), (t, value) =>
         {
-            var target = This<Element>(t);
-            switch (target.ParentNode)
-            {
-                case null:
-                    return;
-                case Dom.Document:
-                    throw DomError("NoModificationAllowedError", "Failed to set 'outerHTML': the element's parent is a document.");
-                case var parent:
-                    var context = parent as Element ?? target.NodeDocument.CreateElement("body");
-                    parent.ReplaceChild(Host.ParseFragment(NullToEmpty(value), context), target);
-                    return;
-            }
+            var markup = NullToEmpty(value);
+            MarkupOperations.ReplaceWithMarkup(This<Element>(t), context => Host.ParseFragment(markup, context));
         });
         Method(element, "insertAdjacentHTML", 2, (t, args) =>
         {

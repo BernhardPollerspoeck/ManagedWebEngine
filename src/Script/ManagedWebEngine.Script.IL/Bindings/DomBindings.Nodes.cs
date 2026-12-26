@@ -430,7 +430,19 @@ internal sealed partial class DomBindings
             }
         }
 
-        var attrs = _attrs.GetValue(element, _ => []);
+        var attrs = _attrs.GetValue(element, key =>
+        {
+            // The Attr of a removed attribute is detached with its last value and leaves the table.
+            Dictionary<int, AttrData> table = [];
+            key.Attributes.Removed += (removedId, removed) =>
+            {
+                if (table.Remove(removedId, out var detached))
+                {
+                    detached.Detach(removed);
+                }
+            };
+            return table;
+        });
         if (!attrs.TryGetValue(id, out var attr))
         {
             attr = new AttrData(element, attribute, id);
@@ -461,8 +473,9 @@ internal sealed partial class DomBindings
             : throw Operations.TypeError($"Failed to execute '{operation}' on '{interfaceName}': parameter {index + 1} is not of type 'Node'.");
     }
 
+    /// <summary>A Node? argument (WebIDL nullable types): null and undefined are null, anything else must be a node of this realm.</summary>
     private Node? NullableNodeArg(object[] args, int index, string interfaceName, string operation) =>
-        WebIdl.Arg(args, index) is null ? null : NodeArg(args, index, interfaceName, operation);
+        WebIdl.Arg(args, index) is null or Undefined ? null : NodeArg(args, index, interfaceName, operation);
 
     /// <summary>[LegacyNullToEmptyString] DOMString: null is the empty string.</summary>
     private static string NullToEmpty(object value) => value is null ? string.Empty : WebIdl.DomString(value);

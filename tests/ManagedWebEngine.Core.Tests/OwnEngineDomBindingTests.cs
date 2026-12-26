@@ -129,6 +129,25 @@ public sealed class OwnEngineDomBindingTests
         ], log);
     }
 
+    [Fact]
+    public void Nullable_node_arguments_take_undefined_and_a_removed_attr_keeps_its_last_value()
+    {
+        var log = Run("""
+            const main = document.getElementById('main');
+            const added = main.insertBefore(document.createElement('hr'), undefined);
+            log(main.lastChild === added, main.contains(undefined), main.isSameNode(undefined));
+            const p = document.getElementById('one');
+            p.setAttribute('x', '1');
+            const x = p.getAttributeNode('x');
+            p.setAttribute('x', '2');
+            p.removeAttribute('x');
+            p.setAttribute('x', '3');
+            log(x.value, x.ownerElement, p.getAttributeNode('x').value);
+            """);
+
+        Assert.Equal(["true false false", "2 null 3"], log);
+    }
+
     private static List<string> Run(string script)
     {
         var url = Url.TryParse("https://dom.test/page.html", null, out var parsed) ? parsed! : throw new InvalidOperationException();
