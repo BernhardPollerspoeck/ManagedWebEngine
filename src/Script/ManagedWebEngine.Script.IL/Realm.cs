@@ -58,6 +58,12 @@ internal sealed partial class Realm : IScriptRealm
         {
             Operations.CurrentRealm = previous;
         }
+
+        if (Bindings is not null)
+        {
+            // The network and data APIs (#1492): the streams' and the network's shared JavaScript, each a job of its own.
+            _ = new NetworkBindings(this, options.DocumentUrl);
+        }
     }
 
     public JsObject ObjectPrototype { get; }
@@ -471,6 +477,21 @@ internal sealed partial class Realm : IScriptRealm
     }
 
     // ----- Host values -----
+
+    /// <summary>A function of this realm as a callback the host keeps (a request's completion, a WebSocket's events).</summary>
+    public ScriptCallback CallbackOf(JsFunction function) => new Callback(function);
+
+    /// <summary>
+    /// Evaluates a script of the bindings (a function expression of Script.Bindings) as a job of the realm and calls the
+    /// function it evaluates to with <paramref name="arguments"/>: its result. A failure is a defect of the bindings, never of
+    /// the page, so it throws.
+    /// </summary>
+    public object RunBindingScript(string text, string url, object[] arguments)
+    {
+        // Evaluated as the tool evaluations are (the completion value, no CSP check: it is the engine's own script).
+        var error = Execute(url, () => Operations.Call(ToolEval(text), Undefined.Value, arguments, url), out var value, out _);
+        return error is null ? value! : throw new InvalidOperationException($"{url}: {error.Message}");
+    }
 
     /// <summary>A script function the host keeps.</summary>
     private sealed class Callback(JsFunction function) : ScriptCallback

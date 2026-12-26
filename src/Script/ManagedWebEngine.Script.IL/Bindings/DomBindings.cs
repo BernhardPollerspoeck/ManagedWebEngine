@@ -27,7 +27,7 @@ internal sealed partial class DomBindings
     public Realm Realm { get; }
 
     /// <summary>The interface tables of this ticket's scope, each after the interface it inherits from.</summary>
-    private IEnumerable<InterfaceDefinition> Interfaces() => [DomExceptionInterface(), EventTargetInterface(), EventInterface()];
+    private IEnumerable<InterfaceDefinition> Interfaces() => [DomExceptionInterface(), EventTargetInterface(), EventInterface(), AbortSignalInterface(), AbortControllerInterface()];
 
     /// <summary>Builds an interface object and its prototype from the table row and defines the interface object on the global.</summary>
     private void Define(InterfaceDefinition definition)
@@ -111,7 +111,9 @@ internal sealed partial class DomBindings
     {
         DomExceptionData => "DOMException",
         Event => "Event",
+        AbortSignal => "AbortSignal",
         EventTarget => "EventTarget",
+        AbortControllerData => "AbortController",
         _ => throw new InvalidOperationException($"No interface binds {target.GetType().Name}."),
     };
 

@@ -122,7 +122,19 @@ internal sealed class TestHost : IScriptHost
 
     public ScriptNavigator Navigator { get; } = new("test", "5.0", "Linux", null, ["en"]);
 
-    public Task<ScriptResponse> Fetch(ScriptRequest request, ScriptCallback completion, CancellationToken abort) => throw new NotSupportedException();
+    /// <summary>The answer of fetch's requests, kept with them; without it a request is not supported.</summary>
+    public Func<ScriptRequest, ScriptResponse>? FetchResponse { get; set; }
+
+    public List<ScriptRequest> Requests { get; } = [];
+
+    /// <summary>Answers at once; the completion runs as the next task, as the engine's network task would.</summary>
+    public Task<ScriptResponse> Fetch(ScriptRequest request, ScriptCallback completion, CancellationToken abort)
+    {
+        var respond = FetchResponse ?? throw new NotSupportedException();
+        Requests.Add(request);
+        Timers.Enqueue(completion);
+        return Task.FromResult(respond(request));
+    }
 
     public IScriptWebSocket OpenWebSocket(string url, IReadOnlyList<string> protocols, ScriptCallback onEvent) => throw new NotSupportedException();
 }

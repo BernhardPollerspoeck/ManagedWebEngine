@@ -25,7 +25,8 @@ internal sealed partial class DomBindings
                 ? new EventListenerOptions(
                     WebIdl.Boolean(WebIdl.Member(dictionary, "capture")),
                     WebIdl.Boolean(WebIdl.Member(dictionary, "once")),
-                    WebIdl.Boolean(WebIdl.Member(dictionary, "passive")))
+                    WebIdl.Boolean(WebIdl.Member(dictionary, "passive")),
+                    SignalOf(WebIdl.Member(dictionary, "signal")))
                 : new EventListenerOptions(WebIdl.Boolean(options));
             target.AddEventListener(type, callback is null ? null : ListenerOf(callback), listenerOptions);
             return Undefined.Value;
@@ -64,6 +65,14 @@ internal sealed partial class DomBindings
             return target.DispatchEvent(@event);
         })),
     ]);
+
+    /// <summary>The signal member of AddEventListenerOptions: an AbortSignal of this realm, or none when undefined.</summary>
+    private AbortSignal? SignalOf(object value) => value switch
+    {
+        Undefined => null,
+        HostObject { Target: AbortSignal signal } wrapper when wrapper.Bindings == this => signal,
+        _ => throw Operations.TypeError("Failed to read the 'signal' property: it is not of type 'AbortSignal'."),
+    };
 
     private InterfaceDefinition EventInterface() => new("Event", null, 1, args =>
     {
