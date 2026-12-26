@@ -1,0 +1,107 @@
+Content-Type: multipart/related; boundary="=_corpus_cid-02-photos_0"
+MIME-Version: 1.0
+From: kim@musterfirma.example
+To: empfaenger@example.org
+Subject: =?utf-8?q?Fotos_vom_Ausflug?=
+Date: Mon, 21 Dec 2026 09:00:00 +0000
+Message-ID: <cid-02-photos@mail-corpus.example>
+
+--=_corpus_cid-02-photos_0
+Content-Type: multipart/alternative; boundary="=_corpus_cid-02-photos_1"
+MIME-Version: 1.0
+
+--=_corpus_cid-02-photos_1
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: quoted-printable
+
+Fotos vom Ausflug
+
+Diese Mail ist am besten als HTML zu lesen.
+
+--=_corpus_cid-02-photos_1
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: quoted-printable
+
+<!DOCTYPE html>
+<html><head><meta charset=3D"utf-8"><meta name=3D"viewport" content=3D"widt=
+h=3Ddevice-width"></head>
+<body style=3D"margin:0;padding:0;background:#ffffff;font-family:Arial,Helv=
+etica,sans-serif">
+<div style=3D"max-width:640px;margin:0 auto;padding:16px;background:#fff">
+<h2 style=3D"font-size:20px;margin:0 0 12px;color:#333">Fotos vom Ausflug</=
+h2>
+<p style=3D"font-size:14px;line-height:20px">Hallo zusammen, anbei die Bild=
+er direkt in der Mail (eingebettete Teile).</p>
+<div style=3D"padding:8px;background:url(cid:hintergrund.photos@mail.exampl=
+e)"><img src=3D"cid:bild0.photos@mail.example" width=3D"96" height=3D"96" a=
+lt=3D"Bild 0" style=3D"margin:4px;vertical-align:top"><img src=3D"cid:bild1=
+.photos@mail.example" width=3D"200" height=3D"120" alt=3D"Bild 1" style=3D"=
+margin:4px;vertical-align:top"><img src=3D"cid:bild2.photos@mail.example" w=
+idth=3D"200" height=3D"120" alt=3D"Bild 2" style=3D"margin:4px;vertical-ali=
+gn:top"></div>
+<p style=3D"font-size:14px">Viele Gr=C3=BC=C3=9Fe<br>Kim</p>
+<table cellpadding=3D"0" cellspacing=3D"0"><tr><td><img src=3D"cid:bild0.ph=
+otos@mail.example" width=3D"32" height=3D"32" alt=3D""></td><td style=3D"pa=
+dding-left:8px;font-size:12px;color:#666">Kim Beispiel =C2=B7 Musterfirma G=
+mbH</td></tr></table></div>
+</body></html>
+
+--=_corpus_cid-02-photos_1--
+
+--=_corpus_cid-02-photos_0
+Content-Type: image/png
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+Content-ID: <bild0.photos@mail.example>
+Content-Disposition: inline
+
+iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAIAAABt+uBvAAABDUlEQVR4nO3OMREAIAwAscpGLGLq
+gPUzcBcBmXvme+gHuH6A6we4foDrB7h+gOsHuH6A6we4foDrB7h+gOsHuH6A6we4foDrB7h+gOsH
+uH6A6we4foDrB7h+gOsHuH6A6we4foDrB7h+gOsHuH6A6we4foDrB7h+gOsHuH6A6we4foDrB7h+
+gOsHuH6A6we4foDrB7h+gOsHuH6A6we4foDrB7h+gOsHuH6A6we4foDrB7h+gOsHuH6A6we4foDr
+B7h+gOsHuH6A6we4foDrB7h+gOsHuH6A6we4foDrB7h+gOsHuH6A6we4foDrB7h+gOsHuH6A6we4
+foDrB7h+gOsHuH6A6we4foDrB7gFNbLSwm9NEjoAAAAASUVORK5CYII=
+
+--=_corpus_cid-02-photos_0
+Content-Type: image/png
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+Content-ID: <bild1.photos@mail.example>
+Content-Disposition: inline
+
+iVBORw0KGgoAAAANSUhEUgAAAMgAAAB4CAIAAAA48Cq8AAABTUlEQVR4nO3SQQkAIADAQJMYzMTG
+soRDkIMLsMfGXBuuG88L+JKxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuE
+sUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFI
+GIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiL
+hLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4Sx
+SBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgY
+i4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIvEAYGpNtwYlmTGAAAAAElFTkSuQmCC
+
+--=_corpus_cid-02-photos_0
+Content-Type: image/png
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+Content-ID: <bild2.photos@mail.example>
+Content-Disposition: inline
+
+iVBORw0KGgoAAAANSUhEUgAAAMgAAAB4CAIAAAA48Cq8AAABTUlEQVR4nO3SQQkAIADAQJOYxNgG
+tIRDkIMLsMfGnguuG88L+JKxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuE
+sUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFI
+GIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiL
+hLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4Sx
+SBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgY
+i4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIvEAUBc5j+Wo2/RAAAAAElFTkSuQmCC
+
+--=_corpus_cid-02-photos_0
+Content-Type: image/png
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+Content-ID: <hintergrund.photos@mail.example>
+Content-Disposition: inline
+
+iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR4nGN4/fAESYhhVMOohuGr
+AQABTZQfp7RE9AAAAABJRU5ErkJggg==
+
+--=_corpus_cid-02-photos_0--

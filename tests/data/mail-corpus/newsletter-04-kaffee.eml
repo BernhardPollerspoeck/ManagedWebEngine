@@ -1,0 +1,83 @@
+Content-Type: multipart/alternative;
+ boundary="=_corpus_newsletter-04-kaffee_0"
+MIME-Version: 1.0
+From: news@kaffee-news.example
+To: empfaenger@example.org
+Subject: =?utf-8?q?R=C3=B6sterei_Feinkorn=3A_Drei_neue_Bohnen_aus_=C3=84thio?=
+ =?utf-8?q?pien?=
+Date: Fri, 04 Dec 2026 09:00:00 +0000
+Message-ID: <newsletter-04-kaffee@mail-corpus.example>
+
+--=_corpus_newsletter-04-kaffee_0
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: quoted-printable
+
+R=C3=B6sterei Feinkorn: Drei neue Bohnen aus =C3=84thiopien
+
+Diese Mail ist am besten als HTML zu lesen.
+
+--=_corpus_newsletter-04-kaffee_0
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: quoted-printable
+
+<!DOCTYPE html>
+<html><head><meta charset=3D"utf-8"><meta name=3D"viewport" content=3D"widt=
+h=3Ddevice-width"></head>
+<body style=3D"margin:0;padding:0;background:#f4f4f4;font-family:Arial,Helv=
+etica,sans-serif">
+<table role=3D"presentation" width=3D"100%" cellpadding=3D"0" cellspacing=
+=3D"0" border=3D"0" bgcolor=3D"#f4f4f4"><tr><td align=3D"center" style=3D"p=
+adding:16px 0">
+<table role=3D"presentation" width=3D"600" cellpadding=3D"0" cellspacing=3D=
+"0" border=3D"0" bgcolor=3D"#ffffff">
+<tr><td style=3D"padding:8px 16px;font-size:11px;color:#888" align=3D"right=
+"><a href=3D"https://kaffee-news.example/web" style=3D"color:#888">Im Brows=
+er ansehen</a></td></tr>
+<tr><td align=3D"center" style=3D"padding:16px"><img src=3D"http://img.kaff=
+ee-news.example/logo-160x48.png" width=3D"160" height=3D"48" alt=3D"R=C3=B6=
+sterei Feinkorn" style=3D"border:0"></td></tr>
+<tr><td height=3D"40" style=3D"background-color:#5b3a29;color:#fff;font-siz=
+e:14px;padding:0 16px">R=C3=B6sterei Feinkorn =C2=B7 Ausgabe 15</td></tr>
+<tr><td><img src=3D"http://img.kaffee-news.example/hero-600x220.jpg" width=
+=3D"600" height=3D"220" alt=3D"Drei neue Bohnen aus =C3=84thiopien" style=
+=3D"display:block;border:0"></td></tr>
+<tr><td style=3D"padding:16px 24px"><h1 style=3D"margin:0 0 8px;font-size:2=
+4px;color:#5b3a29">Drei neue Bohnen aus =C3=84thiopien</h1>
+<p style=3D"margin:0;font-size:15px;line-height:22px;color:#333">Liebe Lese=
+rinnen und Leser, in dieser Ausgabe finden Sie unsere Empfehlungen und zwei=
+ Angebote, die nur bis Monatsende gelten.</p></td></tr>
+<tr><td style=3D"padding:0 16px"><table role=3D"presentation" width=3D"100%=
+" cellpadding=3D"0" cellspacing=3D"0"><tr>
+<td width=3D"50%" valign=3D"top" style=3D"padding:8px">
+<img src=3D"http://img.kaffee-news.example/produkt-1-264x140.jpg" width=3D"=
+264" height=3D"140" alt=3D"Produkt 1" style=3D"display:block;border:0">
+<h3 style=3D"margin:8px 0 4px;font-size:16px;color:#5b3a29">Angebot 1</h3>
+<p style=3D"margin:0;font-size:14px;line-height:20px;color:#444">Kurzer Tex=
+t zum Angebot 1, mit einem Preis von 10,90 =E2=82=AC.</p>
+<a href=3D"https://kaffee-news.example/angebot/1" style=3D"display:inline-b=
+lock;margin-top:8px;padding:6px 12px;background:#5b3a29;color:#fff;text-dec=
+oration:none;font-size:13px">Ansehen</a>
+</td>
+<td width=3D"50%" valign=3D"top" style=3D"padding:8px">
+<img src=3D"http://img.kaffee-news.example/produkt-2-264x140.jpg" width=3D"=
+264" height=3D"140" alt=3D"Produkt 2" style=3D"display:block;border:0">
+<h3 style=3D"margin:8px 0 4px;font-size:16px;color:#5b3a29">Angebot 2</h3>
+<p style=3D"margin:0;font-size:14px;line-height:20px;color:#444">Kurzer Tex=
+t zum Angebot 2, mit einem Preis von 11,90 =E2=82=AC.</p>
+<a href=3D"https://kaffee-news.example/angebot/2" style=3D"display:inline-b=
+lock;margin-top:8px;padding:6px 12px;background:#5b3a29;color:#fff;text-dec=
+oration:none;font-size:13px">Ansehen</a>
+</td></tr></table></td></tr>
+<tr><td style=3D"padding:16px 24px;font-size:12px;line-height:18px;color:#7=
+77;border-top:1px solid #eee">R=C3=B6sterei Feinkorn, Musterstra=C3=9Fe 4, =
+12345 Musterstadt<br>
+<a href=3D"https://kaffee-news.example/abmelden" style=3D"color:#777">Abmel=
+den</a> =C2=B7 <a href=3D"https://kaffee-news.example/datenschutz" style=3D=
+"color:#777">Datenschutz</a></td></tr>
+</table><img src=3D"http://t.kaffee-news.example/open/4/pixel.gif" width=3D=
+"1" height=3D"1" alt=3D"" style=3D"display:block"></td></tr></table>
+</body></html>
+
+--=_corpus_newsletter-04-kaffee_0--

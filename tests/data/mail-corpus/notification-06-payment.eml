@@ -1,0 +1,51 @@
+Content-Type: multipart/alternative;
+ boundary="=_corpus_notification-06-payment_0"
+MIME-Version: 1.0
+From: no-reply@payment-dienst.example
+To: empfaenger@example.org
+Subject: =?utf-8?q?Sie_haben_25=2C00_=E2=82=AC_erhalten?=
+Date: Fri, 18 Dec 2026 09:00:00 +0000
+Message-ID: <notification-06-payment@mail-corpus.example>
+
+--=_corpus_notification-06-payment_0
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: quoted-printable
+
+Sie haben 25,00 =E2=82=AC erhalten
+
+Diese Mail ist am besten als HTML zu lesen.
+
+--=_corpus_notification-06-payment_0
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: quoted-printable
+
+<!DOCTYPE html>
+<html><head><meta charset=3D"utf-8"><meta name=3D"viewport" content=3D"widt=
+h=3Ddevice-width"></head>
+<body style=3D"margin:0;padding:0;background:#f4f4f4;font-family:Arial,Helv=
+etica,sans-serif">
+<table width=3D"100%" cellpadding=3D"0" cellspacing=3D"0"><tr><td align=3D"=
+center" style=3D"padding:24px 8px">
+<table width=3D"520" cellpadding=3D"0" cellspacing=3D"0" style=3D"backgroun=
+d:#fff;border:1px solid #dadce0;border-radius:8px">
+<tr><td style=3D"padding:24px 32px 8px"><img src=3D"http://static.payment-d=
+ienst.example/brand-120x32.png" width=3D"120" height=3D"32" alt=3D"Zahlfix"=
+></td></tr>
+<tr><td style=3D"padding:8px 32px"><h2 style=3D"font-size:20px;font-weight:=
+normal;color:#202124;margin:8px 0">Sie haben 25,00 =E2=82=AC erhalten</h2>
+<p style=3D"font-size:14px;line-height:21px;color:#3c4043;margin:0 0 16px">=
+Max Mustermann hat Ihnen 25,00 =E2=82=AC gesendet: =E2=80=9EPizza vom Freit=
+ag=E2=80=9C.</p>
+<a href=3D"https://payment-dienst.example/aktion" style=3D"display:inline-b=
+lock;background:#003087;color:#fff;padding:10px 20px;border-radius:4px;text=
+-decoration:none;font-size:14px">Zahlung ansehen</a></td></tr>
+<tr><td style=3D"padding:24px 32px;font-size:11px;color:#70757a">Sie erhalt=
+en diese E-Mail, weil Sie ein Konto bei Zahlfix haben. =C2=A9 2026 Zahlfix<=
+/td></tr>
+</table><img src=3D"http://track.payment-dienst.example/o-5/1x1.gif" width=
+=3D"1" height=3D"1" alt=3D""></td></tr></table>
+</body></html>
+
+--=_corpus_notification-06-payment_0--

@@ -1,0 +1,90 @@
+Content-Type: multipart/related; boundary="=_corpus_cid-04-report_0"
+MIME-Version: 1.0
+From: kim@musterfirma.example
+To: empfaenger@example.org
+Subject: =?utf-8?q?Monatsbericht_November?=
+Date: Wed, 23 Dec 2026 09:00:00 +0000
+Message-ID: <cid-04-report@mail-corpus.example>
+
+--=_corpus_cid-04-report_0
+Content-Type: multipart/alternative; boundary="=_corpus_cid-04-report_1"
+MIME-Version: 1.0
+
+--=_corpus_cid-04-report_1
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: quoted-printable
+
+Monatsbericht November
+
+Diese Mail ist am besten als HTML zu lesen.
+
+--=_corpus_cid-04-report_1
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: quoted-printable
+
+<!DOCTYPE html>
+<html><head><meta charset=3D"utf-8"><meta name=3D"viewport" content=3D"widt=
+h=3Ddevice-width"></head>
+<body style=3D"margin:0;padding:0;background:#ffffff;font-family:Arial,Helv=
+etica,sans-serif">
+<div style=3D"max-width:640px;margin:0 auto;padding:16px;background:#fff">
+<h2 style=3D"font-size:20px;margin:0 0 12px;color:#333">Monatsbericht Novem=
+ber</h2>
+<p style=3D"font-size:14px;line-height:20px">Hallo zusammen, anbei die Bild=
+er direkt in der Mail (eingebettete Teile).</p>
+<div style=3D"padding:8px;background:url(cid:hintergrund.report@mail.exampl=
+e)"><img src=3D"cid:bild0.report@mail.example" width=3D"96" height=3D"96" a=
+lt=3D"Bild 0" style=3D"margin:4px;vertical-align:top"><img src=3D"cid:bild1=
+.report@mail.example" width=3D"200" height=3D"120" alt=3D"Bild 1" style=3D"=
+margin:4px;vertical-align:top"></div>
+<p style=3D"font-size:14px">Viele Gr=C3=BC=C3=9Fe<br>Kim</p>
+<table cellpadding=3D"0" cellspacing=3D"0"><tr><td><img src=3D"cid:bild0.re=
+port@mail.example" width=3D"32" height=3D"32" alt=3D""></td><td style=3D"pa=
+dding-left:8px;font-size:12px;color:#666">Kim Beispiel =C2=B7 Musterfirma G=
+mbH</td></tr></table></div>
+</body></html>
+
+--=_corpus_cid-04-report_1--
+
+--=_corpus_cid-04-report_0
+Content-Type: image/png
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+Content-ID: <bild0.report@mail.example>
+Content-Disposition: inline
+
+iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAIAAABt+uBvAAAApElEQVR4nO3QQQ0AIBDAsFOCEmQj
+EAd82aPJBCyds7YezfeDeIAAAQIEKBwgQIAAAQoHCBAgQIDCAQIECBCgcIAAAQIEKBwgQIAAAQoH
+CBAgQIDCAQIECBCgcIAAAQIEKBwgQIAAAQoHCBAgQIDCAQIECBCgcIAAAQIEKBwgQIAAAQoHCBAg
+QIDCAQIECBCgcIAAAQIEKBwgQIAAAQoHCBAgQD+7Yej6LE38tpwAAAAASUVORK5CYII=
+
+--=_corpus_cid-04-report_0
+Content-Type: image/png
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+Content-ID: <bild1.report@mail.example>
+Content-Disposition: inline
+
+iVBORw0KGgoAAAANSUhEUgAAAMgAAAB4CAIAAAA48Cq8AAABs0lEQVR4nO3OAQkAMQDEsAp7YZMz
+qW9icFAKERDOd5PnmA+ixHwQJeaDKDEfRIn5IErMB1FiPogS80GUmA+ixHwQJeaDKDEfRIn5IErM
+B1FiPogS80GUmA+ixHwQJeaDKDEfRIn5IErMB1FiPogS80GUmA+ixHwQJeaDKDEfRIn5IErMB1Fi
+PogS80GUmA+ixHwQJeaDKDEfRIn5IErMB1FiPogS80GUmA+ixHwQJeaDKDEfRIn5IErMB1FiPogS
+80GUmA+ixHwQJeaDKDEfRIn5IErMB1FiPogS80GUmA+ixHwQJeaDKDEfRIn5IErMB1FiPogS80GU
+mA+ixHwQJeaDKDEfRIn5IErMB1FiPogS80GUmA+ixHwQJeaDKDEfRIn5IErMB1FiPogS80GUmA+i
+xHwQJeaDKDEfRIn5IErMB1FiPogS80GUmA+ixHwQJeaDKDEfRIn5IErMB1FiPogS80GUmA+ixHwQ
+JeaDKDEfRIn5IErMB1FiPogS80GUmA+ixHwQJeaDKDEfRIn5IErMB1FiPogS80GUmA+ixHwQJeaD
+KDEfRIn5IErMB1FiPojSD+q+ikW8l3BlAAAAAElFTkSuQmCC
+
+--=_corpus_cid-04-report_0
+Content-Type: image/png
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+Content-ID: <hintergrund.report@mail.example>
+Content-Disposition: inline
+
+iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR4nGN4/fAESYhhVMOohuGr
+AQABTZQfp7RE9AAAAABJRU5ErkJggg==
+
+--=_corpus_cid-04-report_0--

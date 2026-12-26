@@ -143,7 +143,7 @@ public sealed class DependencyRuleTests
 
         Assert.All(implementations, project =>
             Assert.All(project.ProjectReferences, name => Assert.True(IsContract(name) || IsSandboxOfIpc(project.Name, name) || IsFido2OfHostCore(project.Name, name)
-                || IsParserOfOwnEngine(project.Name, name), $"{project.Name} -> {name}")));
+                || IsParserOfOwnEngine(project.Name, name) || IsSharedBindingsOfAnEngine(project.Name, name), $"{project.Name} -> {name}")));
     }
 
     [Fact]
@@ -262,14 +262,29 @@ public sealed class DependencyRuleTests
     private static bool IsParserOfOwnEngine(string project, string reference) =>
         project == "ManagedWebEngine.Script.IL" && reference == "ManagedWebEngine.Script.Parser";
 
+    // #1473: the engine-neutral part of the DOM and web API bindings (contracts.md 9.102), which both script engines call.
+    private const string SharedBindings = "ManagedWebEngine.Script.Bindings";
+
+    private static bool IsSharedBindingsOfAnEngine(string project, string reference) =>
+        project is "ManagedWebEngine.Script.IL" or "ManagedWebEngine.Script.Jint" && reference == SharedBindings;
+
     [Fact]
-    public void The_own_javascript_engine_references_only_the_script_contract_and_the_parser_and_nothing_in_src_references_it()
+    public void The_own_javascript_engine_references_only_the_script_contract_the_parser_and_the_shared_bindings()
     {
         var own = Projects["ManagedWebEngine.Script.IL"];
-        Assert.Equal(["ManagedWebEngine.Script.Abstractions", "ManagedWebEngine.Script.Parser"], own.ProjectReferences.Order());
+        Assert.Equal(["ManagedWebEngine.Script.Abstractions", SharedBindings, "ManagedWebEngine.Script.Parser"], own.ProjectReferences.Order());
         Assert.Empty(own.PackageReferences);
-        // #1391: no host, renderer or composition root uses it yet; Jint stays the engine everywhere.
-        Assert.DoesNotContain(Projects.Values, p => p.ProjectReferences.Contains("ManagedWebEngine.Script.IL"));
+        // #1473: only composition roots choose it (the script engine option); Jint stays the default engine.
+        Assert.All(Projects.Values.Where(p => p.ProjectReferences.Contains("ManagedWebEngine.Script.IL")), p => Assert.True(p.IsHost, p.Name));
+    }
+
+    [Fact]
+    public void The_shared_bindings_reference_only_dom_and_no_package()
+    {
+        var shared = Projects[SharedBindings];
+
+        Assert.Equal(["ManagedWebEngine.Dom"], shared.ProjectReferences);
+        Assert.Empty(shared.PackageReferences);
     }
 
     [Fact]

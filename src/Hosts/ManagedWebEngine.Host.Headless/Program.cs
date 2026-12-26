@@ -5,10 +5,10 @@ using ManagedWebEngine.Host;
 using ManagedWebEngine.Host.Headless;
 using ManagedWebEngine.Net.HttpClient;
 
-// render <url-or-file> --out <file.png> | --pdf <file.pdf> [--width 1024] [--height 768] [--scale 1] [--full-page] [--console] [--timings] [--animation-time <ms>] [--out-of-process]
-// serve --cdp-port <port> [--width 1024] [--height 768] [--out-of-process]
-const string Usage = "Usage: render <url-or-file> [--out <file.png>] [--pdf <file.pdf>] [--width 1024] [--height 768] [--scale 1] [--full-page] [--console] [--timings] [--animation-time <ms>] [--out-of-process]\n"
-    + "       serve --cdp-port <port> [--width 1024] [--height 768] [--out-of-process]";
+// render <url-or-file> --out <file.png> | --pdf <file.pdf> [--width 1024] [--height 768] [--scale 1] [--full-page] [--console] [--timings] [--animation-time <ms>] [--out-of-process] [--script-engine il|jint]
+// serve --cdp-port <port> [--width 1024] [--height 768] [--out-of-process] [--script-engine il|jint]
+const string Usage = "Usage: render <url-or-file> [--out <file.png>] [--pdf <file.pdf>] [--width 1024] [--height 768] [--scale 1] [--full-page] [--console] [--timings] [--animation-time <ms>] [--out-of-process] [--script-engine il|jint]\n"
+    + "       serve --cdp-port <port> [--width 1024] [--height 768] [--out-of-process] [--script-engine il|jint]";
 
 if (args.Length >= 1 && args[0] == "serve")
 {
@@ -32,6 +32,7 @@ var printConsole = false;
 var printTimings = false;
 TimeSpan? animationTime = null;
 var outOfProcess = false;
+var ownScriptEngine = false;
 for (var i = 1; i < args.Length; i++)
 {
     var arg = args[i];
@@ -72,6 +73,10 @@ for (var i = 1; i < args.Length; i++)
         case "--out-of-process":
             outOfProcess = true;
             break;
+        case "--script-engine" when hasValue && args[i + 1] is "il" or "jint":
+            // The own JavaScript engine (Script.IL) instead of Jint, the default (#1473).
+            ownScriptEngine = args[++i] == "il";
+            break;
         default:
             if (target is null && !arg.StartsWith("--", StringComparison.Ordinal))
             {
@@ -99,7 +104,7 @@ try
 {
     var result = await HeadlessRenderer.RenderToPngAsync(url, width, height, scale, fullPage && pdf is null, output ?? string.Empty, timeout.Token,
         printConsole ? message => Console.WriteLine(ConsoleLine.Format(message)) : null, animationTime, outOfProcess,
-        printConsole ? request => Console.WriteLine(ConsoleLine.Format(request)) : null, pdf);
+        printConsole ? request => Console.WriteLine(ConsoleLine.Format(request)) : null, pdf, ownScriptEngine);
     if (printTimings && result.Timings is { } timings)
     {
         Console.WriteLine(HeadlessRenderer.FormatTimings(timings));
@@ -146,11 +151,19 @@ static async Task<int> ServeAsync(string[] args)
     var width = 1024;
     var height = 768;
     var outOfProcess = false;
+    var ownScriptEngine = false;
     for (var i = 1; i < args.Length; i++)
     {
         if (args[i] == "--out-of-process")
         {
             outOfProcess = true;
+            continue;
+        }
+
+        if (args[i] == "--script-engine" && i + 1 < args.Length && args[i + 1] is "il" or "jint")
+        {
+            // The own JavaScript engine (Script.IL) instead of Jint, the default (#1473).
+            ownScriptEngine = args[++i] == "il";
             continue;
         }
 
@@ -199,7 +212,7 @@ static async Task<int> ServeAsync(string[] args)
     IEngineConnection engine;
     try
     {
-        engine = outOfProcess ? HeadlessEngine.StartOutOfProcess() : HeadlessEngine.Start();
+        engine = outOfProcess ? HeadlessEngine.StartOutOfProcess(ownScriptEngine: ownScriptEngine) : HeadlessEngine.Start(ownScriptEngine: ownScriptEngine);
     }
     catch (IOException exception) when (outOfProcess)
     {

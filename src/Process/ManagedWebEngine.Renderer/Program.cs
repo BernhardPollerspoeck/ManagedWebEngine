@@ -36,6 +36,7 @@ var caretBlinks = true;
 TimeSpan? animationTime = null;
 var siteIsolation = false;
 var testHooks = false;
+var ownScriptEngine = false;
 var urlCheck = false;
 var timings = false;
 ManagedWebEngine.Host.UserAgentOptions? userAgent = null;
@@ -78,6 +79,10 @@ for (var i = 0; i < args.Length; i++)
             break;
         case "--media-process":
             mediaProcess = true;
+            break;
+        case "--script-engine" when hasValue && args[i + 1] is "il" or "jint":
+            // The script engine of the pages (#1473): the own engine (Script.IL) or Jint, the default.
+            ownScriptEngine = args[++i] == "il";
             break;
         case "--system-fonts":
             systemFonts = true;
@@ -176,7 +181,7 @@ await using (processBrokerStream)
 
     await using var engine = RendererEngine.Start(networkClient, systemFonts, caretBlinks, animationTime, filesThroughNetwork: sandbox is not null,
         siteIsolation: siteIsolation, gpu: gpuClient, userAgent: userAgent, media: mediaClient, urlCheck: urlCheck ? bridge : null,
-        broadcasts: broadcasts, timings: timings ? bridge.ReportTimings : null);
+        broadcasts: broadcasts, timings: timings ? bridge.ReportTimings : null, ownScriptEngine: ownScriptEngine);
     if (sandbox is not null)
     {
         // From here on: no new socket, no program, no ptrace, no mount (and in the full sandbox no network, no other files).

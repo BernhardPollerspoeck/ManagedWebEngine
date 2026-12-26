@@ -22,6 +22,7 @@ using ManagedWebEngine.Net.Cache;
 using ManagedWebEngine.Net;
 using ManagedWebEngine.Net.HttpClient;
 using ManagedWebEngine.Paint.Skia;
+using ManagedWebEngine.Script.IL;
 using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.Text.HarfBuzz;
 using ManagedWebEngine.Text.Unicode;
@@ -51,10 +52,12 @@ public static class HeadlessEngine
     /// <paramref name="userAgent"/> replaces <see cref="UserAgent"/>, e.g. to name the languages (#1295).
     /// <paramref name="httpCache"/> replaces the in-memory HTTP cache, e.g. with a <see cref="FileHttpCache"/> the caller opens
     /// and disposes (#1431).
+    /// <paramref name="ownScriptEngine"/> runs the pages on the own JavaScript engine (Script.IL) instead of Jint, the default
+    /// (#1473; its DOM bindings are still being built).
     /// </summary>
     public static IEngineConnection Start(bool useSystemFonts = false, Action<PageId, RenderTimings>? timings = null,
         TimeSpan? animationTime = null, Script.ScriptLimits? scriptLimits = null, UserAgentOptions? userAgent = null,
-        IHttpCache? httpCache = null)
+        IHttpCache? httpCache = null, bool ownScriptEngine = false)
     {
         userAgent ??= UserAgent;
         var fonts = new HarfBuzzFontSystem(useSystemFonts);
@@ -107,7 +110,7 @@ public static class HeadlessEngine
             // GStreamer on Linux where it is installed (#1203); otherwise none, and the media elements say "Media not available".
             Media = GStreamerMediaBackend.TryCreate(),
             KeySystems = [new ManagedWebEngine.Drm.ClearKey.ClearKeySystem()],
-            Script = new JintScriptEngine(),
+            Script = ownScriptEngine ? new ILScriptEngine() : new JintScriptEngine(),
             Timings = timings,
             // Frames of the headless host are screenshots: the caret of a focused field stays on.
             CaretBlinkInterval = null,
@@ -122,9 +125,10 @@ public static class HeadlessEngine
     /// page's phase timings before its frames (<see cref="NavigationTimingsReported"/>, #1487). As in
     /// <see cref="Start"/>, the caret of a focused field stays on and <paramref name="animationTime"/> fixes the animation time.
     /// With <paramref name="cacheFolder"/> the network process keeps the HTTP cache on disk in that folder (#1431).
+    /// <paramref name="ownScriptEngine"/> runs the renderer's pages on the own JavaScript engine (#1473).
     /// </summary>
     public static IEngineConnection StartOutOfProcess(bool useSystemFonts = false, TimeSpan? animationTime = null, UserAgentOptions? userAgent = null,
-        string? cacheFolder = null, bool timings = false)
+        string? cacheFolder = null, bool timings = false, bool ownScriptEngine = false)
     {
         List<string> arguments = ["--no-caret-blink"];
         if (timings)
@@ -144,7 +148,7 @@ public static class HeadlessEngine
 
         return IpcEngineConnection.Start(RendererPath, arguments, options: new RendererProcessOptions
         {
-            UserAgent = userAgent ?? UserAgent, CacheFolder = cacheFolder,
+            UserAgent = userAgent ?? UserAgent, CacheFolder = cacheFolder, OwnScriptEngine = ownScriptEngine,
         });
     }
 

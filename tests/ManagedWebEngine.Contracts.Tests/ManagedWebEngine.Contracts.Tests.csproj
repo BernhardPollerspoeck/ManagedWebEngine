@@ -53,6 +53,8 @@
     <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Compositor\ManagedWebEngine.Compositor.csproj" />
     <ProjectReference Include="..\..\src\Rendering\ManagedWebEngine.Layout\ManagedWebEngine.Layout.csproj" />
     <ProjectReference Include="..\..\src\Script\ManagedWebEngine.Script.Jint\ManagedWebEngine.Script.Jint.csproj" />
+    <!-- The own engine (#1473): the tool values and the first binding interfaces of the script contract (ScriptToolValueContract). -->
+    <ProjectReference Include="..\..\src\Script\ManagedWebEngine.Script.IL\ManagedWebEngine.Script.IL.csproj" />
     <ProjectReference Include="..\..\src\Wasm\ManagedWebEngine.Wasm.Compiler\ManagedWebEngine.Wasm.Compiler.csproj" />
     <ProjectReference Include="..\..\src\Gpu\ManagedWebEngine.Gpu.WebGpu\ManagedWebEngine.Gpu.WebGpu.csproj" />
     <ProjectReference Include="..\..\src\Gpu\ManagedWebEngine.Gpu.WebGl\ManagedWebEngine.Gpu.WebGl.csproj" />

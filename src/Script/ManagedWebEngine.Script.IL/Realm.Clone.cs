@@ -14,33 +14,12 @@ namespace ManagedWebEngine.Script.IL;
 /// SharedArrayBuffer travels as its memory itself (<see cref="ClonedArrayBuffer.Shared"/>), only from and into a cross-origin
 /// isolated realm, as in Chrome; every realm that receives the same memory gets the same <see cref="SharedBlock"/>, so
 /// Atomics.wait and notify meet across realms and threads. Anything else (functions, symbols, proxies, other host objects,
-/// message ports) is a DataCloneError.
+/// message ports) is a DataCloneError. The handles are the tool values' (Realm.Values.cs, #1473).
 /// </summary>
 internal sealed partial class Realm
 {
     /// <summary>The shared memory by its bytes, so a SharedArrayBuffer received by another realm has the same block.</summary>
     private static readonly ConditionalWeakTable<byte[], SharedBlock> SharedBlocks = new();
-
-    private readonly Dictionary<string, object> _handles = new(StringComparer.Ordinal);
-    private int _nextHandle;
-
-    /// <summary>
-    /// Evaluates <paramref name="expression"/> as an indirect eval and returns its value, an object as a handle (no value by
-    /// JSON and no awaiting of promises yet: those come back as an error).
-    /// </summary>
-    public Task<ScriptEvaluation> EvaluateValue(string expression, ScriptValueOptions options)
-    {
-        if (options.ReturnByValue || options.AwaitPromise)
-        {
-            return Task.FromResult(new ScriptEvaluation(null, NotSupported("Returning values by value or awaiting them")));
-        }
-
-        object value = Undefined.Value;
-        var result = Run(_options.DocumentUrl, () => value = IndirectEval(expression));
-        return Task.FromResult(result.Error is { } error ? new ScriptEvaluation(null, error) : new ScriptEvaluation(ToScriptValue(value)));
-    }
-
-    public void ReleaseObject(string objectId) => _handles.Remove(objectId);
 
     public StructuredData Serialize(ScriptArgument value, IReadOnlyList<ScriptArgument>? transfer = null)
     {
@@ -48,11 +27,11 @@ internal sealed partial class Realm
         CurrentRealm = this;
         try
         {
-            var root = FromArgument(value);
+            var root = CloneArgument(value);
             var buffers = new List<JsArrayBuffer>();
             foreach (var entry in transfer ?? [])
             {
-                if (FromArgument(entry) is not JsArrayBuffer { Shared: null, Detached: false } buffer || buffers.Contains(buffer))
+                if (CloneArgument(entry) is not JsArrayBuffer { Shared: null, Detached: false } buffer || buffers.Contains(buffer))
                 {
                     throw CloneError("Only distinct ArrayBuffers that are not detached can be transferred by the own engine.");
                 }
@@ -87,7 +66,7 @@ internal sealed partial class Realm
         CurrentRealm = this;
         try
         {
-            return ToScriptValue(DeserializeValue(data));
+            return Describe(DeserializeValue(data), options.ReturnByValue, options.ObjectGroup);
         }
         finally
         {
@@ -286,12 +265,15 @@ internal sealed partial class Realm
         }
     }
 
-    /// <summary>A <see cref="ScriptArgument"/> as a value of this realm: a handle's object, JSON text or an unserializable value.</summary>
-    private object FromArgument(ScriptArgument argument)
+    /// <summary>
+    /// A <see cref="ScriptArgument"/> of the structured clone as a value of this realm: a handle's object, JSON text or an
+    /// unserializable value; anything it cannot take is a DataCloneError (never a script exception: no script runs).
+    /// </summary>
+    private object CloneArgument(ScriptArgument argument)
     {
         if (argument.ObjectId is { } id)
         {
-            return _handles.TryGetValue(id, out var target) ? target : throw CloneError($"No remote object {id} in this realm.");
+            return _handles.TryGetValue(id, out var target) ? target.Value : throw CloneError($"No remote object {id} in this realm.");
         }
 
         if (argument.Unserializable is { } text)
@@ -343,37 +325,5 @@ internal sealed partial class Realm
             default:
                 return null!;
         }
-    }
-
-    /// <summary>A value for a tool: a primitive as JSON (or unserializable text), an object or a symbol as a new handle.</summary>
-    private ScriptValue ToScriptValue(object value)
-    {
-        switch (value)
-        {
-            case Undefined:
-                return new ScriptValue("undefined");
-            case null:
-                return new ScriptValue("object", "null", Json: "null");
-            case bool b:
-                return new ScriptValue("boolean", Json: b ? "true" : "false");
-            case double d:
-                return double.IsNaN(d) || double.IsInfinity(d) || (d == 0 && double.IsNegative(d))
-                    ? new ScriptValue("number", Unserializable: NumberToString(d) is var s && s == "0" ? "-0" : NumberToString(d))
-                    : new ScriptValue("number", Json: NumberToString(d));
-            case string text:
-                return new ScriptValue("string", Json: JsonSerializer.Serialize(text));
-            case BigInteger big:
-                return new ScriptValue("bigint", Unserializable: big.ToString(CultureInfo.InvariantCulture) + "n");
-        }
-
-        var id = "il-" + (++_nextHandle).ToString(CultureInfo.InvariantCulture);
-        _handles[id] = value;
-        return value switch
-        {
-            JsSymbol symbol => new ScriptValue("symbol", Description: symbol.ToString(), ObjectId: id),
-            JsFunction => new ScriptValue("function", ObjectId: id),
-            JsArray => new ScriptValue("object", "array", "Array", ObjectId: id),
-            _ => new ScriptValue("object", ObjectId: id),
-        };
     }
 }
