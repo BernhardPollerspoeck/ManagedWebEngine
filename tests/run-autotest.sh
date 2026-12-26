@@ -56,8 +56,116 @@ mkdir -p "$results/trx" "$results/screenshots"
 run_started=$(date +%s)
 # Wall-clock seconds of each phase, as "name|seconds", for the "Where the time went" section of report.md.
 phases=()
-phase_begin() { phase_name=$1; phase_started=$(date +%s); }
-phase_end() { phases+=("$phase_name|$(($(date +%s) - phase_started))"); }
+phase_running=0
+progress_pid=""
+phase_begin() { phase_name=$1; phase_started=$(date +%s); phase_running=1; write_progress_report "running"; }
+phase_end() { phases+=("$phase_name|$(($(date +%s) - phase_started))"); phase_running=0; write_progress_report "running"; }
+
+# The time of every test from the TRX files there are so far: <results>/test-times.tsv (class, test, seconds, outcome),
+# slowest first.
+collect_test_times() {
+  local trx
+  for trx in "$results"/trx/*.trx; do
+    [ -f "$trx" ] || continue
+    awk -v RS='<' '
+      function attr(name) {
+        if (match($0, " " name "=\"[^\"]*\"")) return substr($0, RSTART + length(name) + 3, RLENGTH - length(name) - 4)
+        return ""
+      }
+      function seconds(duration, parts) { split(duration, parts, ":"); return parts[1] * 3600 + parts[2] * 60 + parts[3] }
+      /^UnitTestResult / { id = attr("testId"); names[id] = attr("testName"); times[id] = seconds(attr("duration")); outcomes[id] = attr("outcome") }
+      /^UnitTest / { test = attr("id") }
+      /^TestMethod / { classes[test] = attr("className") }
+      END { for (id in times) printf "%s\t%s\t%.3f\t%s\n", classes[id], names[id], times[id], outcomes[id] }
+    ' "$trx"
+  done | sed 's/&quot;/"/g; s/&apos;/'"'"'/g; s/&lt;/</g; s/&gt;/>/g; s/&amp;/\&/g' | sort -t $'\t' -k3,3 -g -r > "$results/test-times.tsv"
+}
+
+# The wall-clock seconds of every test project that has finished (its TRX file's start and finish), slowest first, as
+# Markdown table rows; the projects of one dotnet test run side by side, as many as the machine has cores.
+test_project_rows() {
+  local trx suite start finish
+  for trx in "$results"/trx/*.trx; do
+    [ -f "$trx" ] || continue
+    suite=$(grep -o 'storage="[^"]*"' "$trx" | head -1 | sed -E 's/storage="(.*)"/\1/; s#.*[/\\]##; s/\.dll$//')
+    start=$(grep -o '<Times [^>]*' "$trx" | head -1 | sed -E 's/.* start="([^"]*)".*/\1/')
+    finish=$(grep -o '<Times [^>]*' "$trx" | head -1 | sed -E 's/.* finish="([^"]*)".*/\1/')
+    start=$(date -d "$start" +%s 2> /dev/null) || continue
+    finish=$(date -d "$finish" +%s 2> /dev/null) || continue
+    printf '%d\t%s\n' "$((finish - start))" "${suite:-unknown}"
+  done | sort -g -r | awk -F '\t' '{ printf "| `%s` | %d |\n", $2, $1 }'
+}
+
+# The report of a run that has not finished (#1533): written at the start and the end of every phase, every 30 s while
+# the tests run, and when the run is stopped (SIGTERM, SIGINT, SIGHUP: a time limit), so a run that times out still leaves
+# report.md with the phases so far, the phase it was in, the test projects that finished with their times and the ones
+# still running, and the time of every test class and test that finished. The full report at the end replaces it.
+write_progress_report() {
+  local state=$1 now entry project done_suites
+  now=$(date +%s)
+  collect_test_times
+  done_suites=$(for entry in "$results"/trx/*.trx; do
+    [ -f "$entry" ] && grep -o 'storage="[^"]*"' "$entry" | head -1 | sed -E 's/storage="(.*)"/\1/; s#.*[/\\]##; s/\.dll$//'
+  done)
+  {
+    echo "# Automated tests"
+    echo
+    if [ "$state" = "stopped" ]; then
+      echo "Result: **stopped** after $(((now - run_started) / 60)):$(printf '%02d' $(((now - run_started) % 60))) min, in the phase \"${phase_name:-before the build}\" (the run was ended from outside, for example by its time limit). This is the report so far."
+    else
+      echo "Result: **not finished yet** ($(((now - run_started) / 60)):$(printf '%02d' $(((now - run_started) % 60))) min so far, in the phase \"${phase_name:-before the build}\"). This is the report so far; the full report replaces it when the run ends."
+    fi
+    echo
+    echo "## Where the time went (so far)"
+    echo
+    echo "| Phase | Seconds |"
+    echo "|---|---:|"
+    for entry in "${phases[@]}"; do echo "| ${entry%|*} | ${entry##*|} |"; done
+    if [ "$phase_running" -eq 1 ]; then
+      echo "| ${phase_name} (not finished; started at $(((phase_started - run_started) / 60)):$(printf '%02d' $(((phase_started - run_started) % 60))) min) | at least $((now - phase_started)) |"
+    fi
+    echo
+    if [ -n "${selected_tests[*]:-}" ] && [ -d "$results/trx" ]; then
+      echo "### Test projects"
+      echo
+      echo "Finished, with their wall-clock seconds:"
+      echo
+      echo "| Test project | Seconds |"
+      echo "|---|---:|"
+      test_project_rows
+      echo
+      echo "Not finished:$(for project in "${selected_tests[@]}"; do
+        project=$(basename "$project" .csproj)
+        [ "$project" = ManagedWebEngine.Host.Wpf.Tests ] && continue
+        grep -qx -F "$project" <<< "$done_suites" || printf ' `%s`' "$project"
+      done)"
+      echo
+    fi
+    if [ -s "$results/test-times.tsv" ]; then
+      echo "### Test classes (finished projects)"
+      echo
+      echo "| Test class | Tests | Seconds |"
+      echo "|---|---:|---:|"
+      awk -F '\t' '{ count[$1]++; sum[$1] += $3 } END { for (c in sum) printf "%.3f\t%s\t%d\n", sum[c], c, count[c] }' "$results/test-times.tsv" \
+        | sort -g -r | awk -F '\t' '{ printf "| `%s` | %d | %.1f |\n", $2, $3, $1 }'
+      echo
+      echo "### Slowest tests (finished projects)"
+      echo
+      echo "| Test | Seconds | Outcome |"
+      echo "|---|---:|---|"
+      head -50 "$results/test-times.tsv" | awk -F '\t' '{ gsub(/\|/, "\\|", $2); printf "| `%s` | %.2f | %s |\n", $2, $3, $4 }'
+      echo
+    fi
+  } > "$results/report.md.part" 2> /dev/null && mv -f "$results/report.md.part" "$results/report.md"
+}
+on_stop() {
+  trap - TERM INT HUP
+  [ -n "${progress_pid:-}" ] && kill "$progress_pid" 2> /dev/null
+  write_progress_report "stopped"
+  if [ "${scope_mode:-full}" != "full" ]; then cut -f1 "$results/test-times.tsv" | sort -u > "$results/partial-run.txt"; fi
+  exit 143
+}
+trap on_stop TERM INT HUP
 
 # shellcheck source=tests/test-scope.sh
 source tests/test-scope.sh
@@ -201,10 +309,18 @@ elif [ "$runnable_tests" -eq 0 ]; then
   status=0
   echo "No test project that runs on Linux is reached by the changed paths." | tee "$results/dotnet-test.log"
 else
+  # The report so far every 30 s while the tests run (write_progress_report): the projects that finished and the ones
+  # still running, should the run be stopped in the middle of the tests.
+  # It ends with the run, also when the run is killed (kill -0 on the run's own process).
+  (trap - TERM INT HUP; while sleep 30 && kill -0 $$ 2> /dev/null; do write_progress_report "running"; done) &
+  progress_pid=$!
   dotnet test --solution "$test_solution" -c Release --no-build --no-ansi --no-progress \
     --results-directory "$results/trx" --report-xunit-trx \
     "${left_out[@]}" 2>&1 | tee "$results/dotnet-test.log"
   status=${PIPESTATUS[0]}
+  kill "$progress_pid" 2> /dev/null
+  wait "$progress_pid" 2> /dev/null
+  progress_pid=""
 fi
 phase_end
 
@@ -488,19 +604,7 @@ run_seconds=$(($(date +%s) - run_started))
 # The time of every test from the TRX files: <results>/test-times.tsv (class, test, seconds, outcome), slowest first.
 shopt -s nullglob
 trx_files=("$results"/trx/*.trx)
-for trx in "${trx_files[@]}"; do
-  awk -v RS='<' '
-    function attr(name) {
-      if (match($0, " " name "=\"[^\"]*\"")) return substr($0, RSTART + length(name) + 3, RLENGTH - length(name) - 4)
-      return ""
-    }
-    function seconds(duration, parts) { split(duration, parts, ":"); return parts[1] * 3600 + parts[2] * 60 + parts[3] }
-    /^UnitTestResult / { id = attr("testId"); names[id] = attr("testName"); times[id] = seconds(attr("duration")); outcomes[id] = attr("outcome") }
-    /^UnitTest / { test = attr("id") }
-    /^TestMethod / { classes[test] = attr("className") }
-    END { for (id in times) printf "%s\t%s\t%.3f\t%s\n", classes[id], names[id], times[id], outcomes[id] }
-  ' "$trx"
-done | sed 's/&quot;/"/g; s/&apos;/'"'"'/g; s/&lt;/</g; s/&gt;/>/g; s/&amp;/\&/g' | sort -t $'\t' -k3,3 -g -r > "$results/test-times.tsv"
+collect_test_times
 # On a ticket branch: the test classes that ran, one per line.
 if [ "$scope_mode" != "full" ]; then
   cut -f1 "$results/test-times.tsv" | sort -u > "$results/partial-run.txt"
@@ -611,6 +715,16 @@ report="$results/report.md"
   echo "|---|---:|"
   for phase in "${phases[@]}"; do echo "| ${phase%|*} | ${phase##*|} |"; done
   echo
+  if [ ${#trx_files[@]} -gt 0 ]; then
+    echo "### Test projects"
+    echo
+    echo "Wall-clock seconds of each test project (start to finish of its TRX file), slowest first; dotnet test runs as many projects side by side as the machine has cores."
+    echo
+    echo "| Test project | Seconds |"
+    echo "|---|---:|"
+    test_project_rows
+    echo
+  fi
   if [ -s "$results/test-times.tsv" ]; then
     echo "### Test classes"
     echo
