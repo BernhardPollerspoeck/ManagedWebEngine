@@ -10,6 +10,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using ManagedWebEngine.Host.Avalonia;
 using ManagedWebEngine.Host.Avalonia.DevTools;
+using ManagedWebEngine.Host.ScreenCapture;
 
 namespace ManagedWebEngine.Host.Demo;
 
@@ -64,6 +65,18 @@ internal sealed class MainWindow : Window
     /// printing and printing to PDF add the date, the title, the URL and the page numbers in the page margins.
     /// </summary>
     internal MenuItem HeadersAndFootersMenuItem { get; } = new() { Header = "Kopf- und Fußzeilen", ToggleType = MenuItemToggleType.CheckBox };
+
+    /// <summary>
+    /// The menu entry "Bildschirm teilen…" of the window's menu "⋮" (#1513): the choice of a screen share's source (the
+    /// portal's dialog under Wayland, the own dialog under X11); the notice bar names the chosen source.
+    /// </summary>
+    internal MenuItem ShareScreenMenuItem { get; } = new() { Header = "Bildschirm teilen…" };
+
+    /// <summary>Chooses the source of "Bildschirm teilen…": the web view package's dialog. Tests replace it.</summary>
+    internal Func<Task<ScreenCaptureSelection>> ScreenCaptureChooser { get; set; }
+
+    // The chosen source of "Bildschirm teilen…": kept (the portal's session open) until the next choice or the window closes.
+    private ScreenCaptureSource? _screenCapture;
 
     /// <summary>The menu entry "Cache leeren" of the window's menu "⋮": clears the engine's whole HTTP cache (#1431).</summary>
     internal MenuItem ClearCacheMenuItem { get; } = new() { Header = "Cache leeren" };
@@ -152,7 +165,14 @@ internal sealed class MainWindow : Window
         HeadersAndFootersMenuItem.Click += (_, _) => HeadersAndFootersMenuItem.IsChecked = _headersAndFooters = !_headersAndFooters;
         // The HTTP cache on disk (#1431): emptied for every page of the engine.
         ClearCacheMenuItem.Click += (_, _) => _view.ClearHttpCache();
-        _menu.Flyout = new MenuFlyout { Items = { PrintMenuItem, PrintToPdfMenuItem, HeadersAndFootersMenuItem, new Separator(), ClearCacheMenuItem } };
+        // Screen sharing (#1513): only the choice of the source so far; recording its frames comes later.
+        ScreenCaptureChooser = () => ScreenCaptureDialog.SelectAsync(this);
+        ShareScreenMenuItem.Click += (_, _) => _ = ShareScreenAsync();
+        Closed += (_, _) => _ = EndScreenCaptureAsync();
+        _menu.Flyout = new MenuFlyout
+        {
+            Items = { PrintMenuItem, PrintToPdfMenuItem, HeadersAndFootersMenuItem, new Separator(), ShareScreenMenuItem, new Separator(), ClearCacheMenuItem },
+        };
         ToolTip.SetTip(_menu, "Menü");
         _address.KeyDown += (_, e) =>
         {
@@ -417,6 +437,56 @@ internal sealed class MainWindow : Window
         if (result == SystemPrintResult.NotAvailable)
         {
             await PrintToPdfAsync();
+        }
+    }
+
+    /// <summary>
+    /// "Bildschirm teilen…" (#1513): ends the previous share, lets the person choose a source and names it in the notice bar
+    /// and the log; a cancelled choice says nothing, no way to share says so.
+    /// </summary>
+    internal async Task ShareScreenAsync()
+    {
+        await EndScreenCaptureAsync();
+        ScreenCaptureSelection selection;
+        try
+        {
+            selection = await ScreenCaptureChooser();
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or IOException or Tmds.DBus.Protocol.DBusErrorReplyException
+                                             or Tmds.DBus.Protocol.DBusConnectionException)
+        {
+            DemoLog.Error($"Screen sharing failed: {exception.Message}", exception);
+            ShowNotice($"Bildschirm teilen fehlgeschlagen: {exception.Message}");
+            return;
+        }
+
+        var notice = Describe(selection);
+        DemoLog.Info($"Screen sharing: {selection.Status} {notice}");
+        _screenCapture = selection.Source;
+        ShowNotice(notice);
+    }
+
+    /// <summary>The notice of a choice: the source with its size, or that sharing is not possible here; null when cancelled.</summary>
+    internal static string? Describe(ScreenCaptureSelection selection)
+    {
+        var size = selection.Source is { Width: > 0, Height: > 0 } sized ? $", {sized.Width} × {sized.Height}" : string.Empty;
+        var kind = selection.Source?.Kind == ScreenCaptureKind.Window ? "Fenster" : "Bildschirm";
+        return selection.Source switch
+        {
+            PipeWireCaptureSource pipeWire => $"Freigabe gewählt: {kind}{size} (PipeWire-Knoten {pipeWire.NodeId})",
+            X11CaptureSource x11 => $"Freigabe gewählt: {kind} „{x11.Title}“{size} (X11)",
+            _ => selection.Status == ScreenCaptureStatus.NotAvailable
+                ? "Bildschirm teilen ist hier nicht möglich: kein Bildschirmfreigabe-Portal und keine X11-Sitzung."
+                : null,
+        };
+    }
+
+    private async Task EndScreenCaptureAsync()
+    {
+        if (_screenCapture is { } source)
+        {
+            _screenCapture = null;
+            await source.DisposeAsync();
         }
     }
 
