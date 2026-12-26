@@ -2,14 +2,19 @@ using System.Globalization;
 using ManagedWebEngine.RealSites;
 
 // The real-site check: every site of the list in ManagedWebEngine and in Playwright's Chromium, side by side.
-// Usage: <site-list> <results-folder> [--site-seconds 30] [--settle-seconds 2] [--firefox-mask] [--cache <folder>] [--out-of-process]
+// Usage: <site-list> <results-folder> [--site-seconds 30] [--settle-seconds 2] [--firefox-mask] [--cache <folder>] [--out-of-process] [--layout-metrics]
 //        <acceptance-list> <results-folder> --acceptance [--site-seconds 30] [--settle-seconds 2]
 //                           the acceptance check (#1490): tests/acceptance-sites.txt, the steps of every site in both browsers,
 //                           report.md with a verdict per site; exit code 1 when a site fails
+//        <corpus-folder> <results-folder> --mail-corpus [--site-seconds 30] [--settle-seconds 2]
+//                           the mail corpus check (#1491): every .eml of tests/data/mail-corpus in mail mode, before and after
+//                           the release, and in Chromium; report.md with a verdict per mail; exit code 1 when a mail fails
 //        [--firefox-mask]   each site once more in the engine with the Firefox mask for its site (tests/bot-checks.txt, #1389)
 //        [--cache <folder>] the engine's HTTP cache on disk in that folder, kept across sites and runs, as in the demo window
 //                           (#1431); the summary counts the requests that went to the network and those served from the cache
 //        [--out-of-process] the engine in its renderer and network processes, the renderer sandboxed (#1463)
+//        [--layout-metrics] the summary's section "Style and layout": the engine's layouts, layout ms and long tasks of kind
+//                           StyleLayout per site (#1477)
 //        --engine-worker <url> <viewport-png> <full-page-png> <timeout-s> <settle-s> <mask-site or -> <cache-folder or -> <in-process|out-of-process>
 //                           (the child process of one site)
 if (args is ["--engine-worker", var url, var viewportPng, var fullPagePng, var timeoutSeconds, var settleSeconds, var maskSite, var cacheFolder, var mode])
@@ -30,6 +35,7 @@ if (args is ["--acceptance-worker", var siteUrl, var siteFolder, var siteTimeout
 
 var positional = new List<string>();
 var acceptance = false;
+var mailCorpus = false;
 var options = RunOptions.Default;
 for (var i = 0; i < args.Length; i++)
 {
@@ -44,11 +50,17 @@ for (var i = 0; i < args.Length; i++)
         case "--acceptance":
             acceptance = true;
             break;
+        case "--mail-corpus":
+            mailCorpus = true;
+            break;
         case "--firefox-mask":
             options = options with { FirefoxMask = true };
             break;
         case "--out-of-process":
             options = options with { OutOfProcess = true };
+            break;
+        case "--layout-metrics":
+            options = options with { LayoutMetrics = true };
             break;
         case "--cache" when i + 1 < args.Length:
             options = options with { CacheFolder = Path.GetFullPath(args[++i]) };
@@ -61,8 +73,9 @@ for (var i = 0; i < args.Length; i++)
 
 if (positional.Count != 2)
 {
-    Console.Error.WriteLine("Usage: <site-list> <results-folder> [--site-seconds 30] [--settle-seconds 2] [--firefox-mask] [--cache <folder>] [--out-of-process]");
+    Console.Error.WriteLine("Usage: <site-list> <results-folder> [--site-seconds 30] [--settle-seconds 2] [--firefox-mask] [--cache <folder>] [--out-of-process] [--layout-metrics]");
     Console.Error.WriteLine("       <acceptance-list> <results-folder> --acceptance [--site-seconds 30] [--settle-seconds 2]");
+    Console.Error.WriteLine("       <corpus-folder> <results-folder> --mail-corpus [--site-seconds 30] [--settle-seconds 2]");
     return 2;
 }
 
@@ -72,6 +85,15 @@ if (acceptance)
     var failed = verdicts.Count(verdict => !verdict.Passed);
     Console.WriteLine($"Acceptance: {verdicts.Count} sites, {verdicts.Count - failed} passed, {failed} failed");
     return failed == 0 ? 0 : 1;
+}
+
+if (mailCorpus)
+{
+    var mails = await MailCorpus.RunAsync(positional[0], positional[1], options);
+    var failedMails = mails.Count(mail => !mail.Passed);
+    Console.WriteLine($"Mail corpus: {mails.Count} mails, {mails.Count - failedMails} passed, {failedMails} failed, " +
+        $"{mails.Sum(mail => mail.Engine.RequestsBeforeRelease.Count)} requests before the release");
+    return failedMails == 0 ? 0 : 1;
 }
 
 var results = await RealSiteRun.RunAsync(SiteList.Load(positional[0]), positional[1], options);

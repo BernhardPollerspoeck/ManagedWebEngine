@@ -1,0 +1,54 @@
+Content-Type: multipart/alternative;
+ boundary="=_corpus_notification-04-calendar_0"
+MIME-Version: 1.0
+From: no-reply@calendar-dienst.example
+To: empfaenger@example.org
+Subject: =?utf-8?q?Einladung=3A_Quartalsplanung_am_12=2E01=2E2027_10=3A00?=
+Date: Wed, 16 Dec 2026 09:00:00 +0000
+Message-ID: <notification-04-calendar@mail-corpus.example>
+
+--=_corpus_notification-04-calendar_0
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: quoted-printable
+
+Einladung: Quartalsplanung am 12.01.2027 10:00
+
+Diese Mail ist am besten als HTML zu lesen.
+
+--=_corpus_notification-04-calendar_0
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: quoted-printable
+
+<!DOCTYPE html>
+<html><head><meta charset=3D"utf-8"><meta name=3D"viewport" content=3D"widt=
+h=3Ddevice-width"><link rel=3D"stylesheet" href=3D"http://static.calendar-d=
+ienst.example/mail.css"></head>
+<body style=3D"margin:0;padding:0;background:#f4f4f4;font-family:Arial,Helv=
+etica,sans-serif">
+<table width=3D"100%" cellpadding=3D"0" cellspacing=3D"0"><tr><td align=3D"=
+center" style=3D"padding:24px 8px">
+<table width=3D"520" cellpadding=3D"0" cellspacing=3D"0" style=3D"backgroun=
+d:#fff;border:1px solid #dadce0;border-radius:8px">
+<tr><td style=3D"padding:24px 32px 8px"><img src=3D"http://static.calendar-=
+dienst.example/brand-120x32.png" width=3D"120" height=3D"32" alt=3D"Terminp=
+laner"></td></tr>
+<tr><td style=3D"padding:8px 32px"><div class=3D"remote-banner" style=3D"di=
+splay:none">Dieser Hinweis kommt aus dem externen Stylesheet.</div><h2 styl=
+e=3D"font-size:20px;font-weight:normal;color:#202124;margin:8px 0">Einladun=
+g: Quartalsplanung am 12.01.2027 10:00</h2>
+<p style=3D"font-size:14px;line-height:21px;color:#3c4043;margin:0 0 16px">=
+Organisator: anna@example.org. Ort: Raum 3.14 und online. Bitte sagen Sie z=
+u oder ab.</p>
+<a href=3D"https://calendar-dienst.example/aktion" style=3D"display:inline-=
+block;background:#0b8043;color:#fff;padding:10px 20px;border-radius:4px;tex=
+t-decoration:none;font-size:14px">Zusagen</a></td></tr>
+<tr><td style=3D"padding:24px 32px;font-size:11px;color:#70757a">Sie erhalt=
+en diese E-Mail, weil Sie ein Konto bei Terminplaner haben. =C2=A9 2026 Ter=
+minplaner</td></tr>
+</table><img src=3D"http://track.calendar-dienst.example/o-3/1x1.gif" width=
+=3D"1" height=3D"1" alt=3D""></td></tr></table>
+</body></html>
+
+--=_corpus_notification-04-calendar_0--

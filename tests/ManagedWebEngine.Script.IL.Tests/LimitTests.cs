@@ -53,7 +53,7 @@ public sealed class LimitTests
     public void AnEndlessArrayOrStringStopsAtTheMemoryLimit()
     {
         const long budget = 128L * 1024 * 1024;
-        var realm = Realm(new ScriptLimits { MaxMemoryBytes = budget });
+        var realm = Realm(new ScriptLimits { MaxMemoryBytes = budget, Timeout = MemoryTestTimeout });
 
         // Kept buffers of 1 MB each: the realm stops at about 128 of them. Each script starts on a collected heap: garbage from
         // before a script that is collected while it runs hides as much of its memory (contracts.md 9.102 "limits").
@@ -84,9 +84,7 @@ public sealed class LimitTests
     [Fact]
     public void ShortLivedAllocationsFarOverTheBudgetDoNotStop()
     {
-        // The script's time limit is generous, as in the Jint twin of this test: the churn takes about 5 s, the default limit,
-        // when other test projects run beside it, and this test is about the memory limit, not the time limit.
-        var realm = Realm(new ScriptLimits { MaxMemoryBytes = 16L * 1024 * 1024, Timeout = TimeSpan.FromSeconds(60) });
+        var realm = Realm(new ScriptLimits { MaxMemoryBytes = 16L * 1024 * 1024, Timeout = MemoryTestTimeout });
         // About ten times the budget in objects, arrays and strings that die at once, and in dropped 1 MB buffers.
         var result = realm.Evaluate(new ScriptSource(
             """
@@ -98,6 +96,13 @@ public sealed class LimitTests
         Assert.True(result.Succeeded, result.Error?.Message);
         Assert.Equal("2000200", _host.Lines.Single());
     }
+
+    /// <summary>
+    /// The time limit of the memory tests, as in Script.Jint's memory limit tests: a realm over its budget confirms it with full
+    /// collections (up to one per eighth of the budget allocated), which on a busy machine can take longer than the default
+    /// 5 s. These tests check the memory limit, so the time limit must not stop them first.
+    /// </summary>
+    private static readonly TimeSpan MemoryTestTimeout = TimeSpan.FromSeconds(60);
 
     /// <summary>What the stopped script kept (an expression of the realm) is the budget within 25 %.</summary>
     private void AssertNearBudget(IScriptRealm realm, string keptBytes, long budget)

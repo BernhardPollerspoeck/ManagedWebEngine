@@ -59,6 +59,11 @@ internal static class Summary
                     $"HTTP cache on disk (#1431, kept across sites and runs, as in the demo window): {results.Sum(r => r.Engine.NetworkRequests ?? 0)} GET requests went to the network, {results.Sum(r => r.Engine.CacheHits ?? 0)} were served from the cache. "))
             .Append(CultureInfo.InvariantCulture, $"Took {duration.TotalMinutes:0.0} min ({date}). It never changes the exit code. All numbers: `results.json`.\n");
 
+        if (options.LayoutMetrics)
+        {
+            StyleAndLayout(text, results);
+        }
+
         foreach (var result in results)
         {
             text.Append(CultureInfo.InvariantCulture, $"\n### {result.Site.Name}\n\n{result.Site.Url}\n\n");
@@ -175,6 +180,35 @@ internal static class Summary
         }
 
         text.Append('\n');
+    }
+
+    /// <summary>The section "Style and layout" (#1477): the engine's figures per site, with the Firefox mask a row of its own.</summary>
+    private static void StyleAndLayout(StringBuilder text, IReadOnlyList<SiteResult> results)
+    {
+        text.Append("\n### Style and layout\n\n")
+            .Append("| Site | Run | Style recalcs | Style ms | Layouts | Layout ms | Long tasks StyleLayout | their ms | longest ms |\n")
+            .Append("|---|---|---:|---:|---:|---:|---:|---:|---:|\n");
+        foreach (var result in results)
+        {
+            LayoutRow(text, result.Site, "ManagedWebEngine", result.Engine);
+            if (result.EngineMasked is { } firefox)
+            {
+                LayoutRow(text, result.Site, "Firefox mask", firefox);
+            }
+        }
+
+        text.Append("\nThe engine's performance counters at the end of the settle time, before the screenshots (the page's whole lifetime, ")
+            .Append("forced layouts of scripts included); long tasks StyleLayout: the tasks over 50 ms that went mostly to style and layout, ")
+            .Append("among the latest 50 long tasks the engine keeps. `-`: the engine did not answer.\n");
+    }
+
+    private static void LayoutRow(StringBuilder text, Site site, string run, BrowserResult result)
+    {
+        text.Append(CultureInfo.InvariantCulture, $"| {site.Name} | {run} | ");
+        text.Append(result.Evidence?.Layout is { } layout
+            ? string.Create(CultureInfo.InvariantCulture,
+                $"{layout.StyleRecalcs} | {layout.StyleMs:0} | {layout.Layouts} | {layout.LayoutMs:0} | {layout.StyleLayoutTasks} | {layout.StyleLayoutTaskMs:0} | {layout.LongestStyleLayoutTaskMs:0} |\n")
+            : "- | - | - | - | - | - | - |\n");
     }
 
     private static string Ms(double? ms) => ms is { } value ? value.ToString("0", CultureInfo.InvariantCulture) + " ms" : "? ms";

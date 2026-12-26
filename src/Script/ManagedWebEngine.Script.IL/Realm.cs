@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Script.IL.Bindings;
 using ManagedWebEngine.Script.Parser;
 
 namespace ManagedWebEngine.Script.IL;
@@ -44,6 +45,14 @@ internal sealed partial class Realm : IScriptRealm
             ThrowTypeError = new NativeFunction(this, string.Empty, 0, (_, _) => throw Operations.TypeError("'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them"));
             ThrowTypeError.Extensible = false;
             SetUpGlobals();
+            var json = (JsObject)GlobalObject.GetOwn("JSON")!.Value;
+            _jsonStringify = (JsFunction)json.GetOwn("stringify")!.Value;
+            _jsonParse = (JsFunction)json.GetOwn("parse")!.Value;
+            if (options.Document is not null)
+            {
+                // The DOM bindings over the document (contracts.md 9.102): so far DOMException, EventTarget and Event.
+                Bindings = new DomBindings(this);
+            }
         }
         finally
         {
@@ -52,6 +61,13 @@ internal sealed partial class Realm : IScriptRealm
     }
 
     public JsObject ObjectPrototype { get; }
+
+    /// <summary>The DOM bindings of a realm with a document; null without one.</summary>
+    public DomBindings? Bindings { get; }
+
+    // JSON.stringify and JSON.parse as the realm made them, for the tool values (a page may replace the global JSON).
+    private readonly JsFunction _jsonStringify;
+    private readonly JsFunction _jsonParse;
 
     public JsObject FunctionPrototype { get; }
 
@@ -310,40 +326,51 @@ internal sealed partial class Realm : IScriptRealm
         }
     }
 
-    public Task<ScriptEvaluation> EvaluateValue(string expression, ScriptValueOptions options) =>
-        Task.FromResult(new ScriptEvaluation(null, NotSupported("Evaluating values for tools")));
-
-    public Task<ScriptEvaluation> CallFunction(string functionDeclaration, ScriptArgument thisValue, IReadOnlyList<ScriptArgument> arguments,
-        ScriptValueOptions options) =>
-        Task.FromResult(new ScriptEvaluation(null, NotSupported("Calling functions for tools")));
-
-    public IReadOnlyList<ScriptProperty>? GetProperties(string objectId, bool ownProperties, string? objectGroup) => null;
-
-    public void ReleaseObject(string objectId)
-    {
-    }
-
-    public void ReleaseObjectGroup(string objectGroup)
-    {
-    }
-
-    public StructuredData Serialize(ScriptArgument value, IReadOnlyList<ScriptArgument>? transfer = null) =>
-        throw new DomException("DataCloneError", "Structured clone is not supported yet by the own engine (Script.IL).");
-
-    public ScriptValue Deserialize(StructuredData data, ScriptValueOptions options) =>
-        throw new DomException("DataCloneError", "Structured clone is not supported yet by the own engine (Script.IL).");
-
     public void Dispose()
     {
         _disposed = true;
         GlobalLexicals.Clear();
+        _handles.Clear();
+        FailPendingPromises();
     }
 
-    private ScriptError NotSupported(string what) =>
-        new(ScriptErrorKind.Runtime, $"Error: {what} is not supported yet by the own engine (Script.IL)", null, _options.DocumentUrl, 0, 0) { Name = "Error" };
-
-    private ScriptResult Run(string url, Func<object> body)
+    /// <summary>
+    /// Runs a callback of the bindings (an event listener) and reports what it throws (HTML "report the exception"); the caller
+    /// goes on. Inside a running job of the realm (a script's dispatchEvent) it runs in that job, under its limits; a hit limit
+    /// ends the whole job. Otherwise (an event the engine fires) it is a job of its own, as <see cref="Invoke"/>.
+    /// </summary>
+    public void RunCallback(Func<object> body)
     {
+        if (ReferenceEquals(Operations.CurrentRealm, this))
+        {
+            try
+            {
+                body();
+            }
+            catch (JsThrow thrown)
+            {
+                Host.ReportError(ErrorOf(thrown.Value, _scriptUrl ?? _options.DocumentUrl));
+            }
+
+            return;
+        }
+
+        if (Execute(_options.DocumentUrl, body, out _, out _) is { } error)
+        {
+            Host.ReportError(error);
+        }
+    }
+
+    private ScriptResult Run(string url, Func<object> body) => new(Execute(url, body, out _, out _));
+
+    /// <summary>
+    /// Runs <paramref name="body"/> as a job of the realm under its limits: its value, or the error it ended with and, for a
+    /// thrown JavaScript value, that value.
+    /// </summary>
+    private ScriptError? Execute(string url, Func<object> body, out object? value, out object? thrown)
+    {
+        value = null;
+        thrown = null;
         var previous = Operations.CurrentRealm;
         var outermost = !ReferenceEquals(previous, this);
         Operations.CurrentRealm = this;
@@ -360,31 +387,32 @@ internal sealed partial class Realm : IScriptRealm
 
         try
         {
-            body();
-            return ScriptResult.Success;
+            value = body();
+            return null;
         }
-        catch (JsThrow thrown)
+        catch (JsThrow thrownValue)
         {
-            return new ScriptResult(ErrorOf(thrown.Value, url));
+            thrown = thrownValue.Value;
+            return ErrorOf(thrownValue.Value, url);
         }
         catch (NotSupportedSyntaxException notSupported)
         {
-            return new ScriptResult(new ScriptError(ScriptErrorKind.Syntax, "SyntaxError: " + notSupported.Message, null, url, 0, 0) { Name = "SyntaxError" });
+            return new ScriptError(ScriptErrorKind.Syntax, "SyntaxError: " + notSupported.Message, null, url, 0, 0) { Name = "SyntaxError" };
         }
         catch (ScriptLimitException limit)
         {
-            return new ScriptResult(new ScriptError(ScriptErrorKind.Limit, limit.Message, null, url, 0, 0));
+            return new ScriptError(ScriptErrorKind.Limit, limit.Message, null, url, 0, 0);
         }
         catch (InsufficientExecutionStackException)
         {
-            return new ScriptResult(new ScriptError(ScriptErrorKind.Runtime, "RangeError: Maximum call stack size exceeded", null, url, 0, 0) { Name = "RangeError" });
+            return new ScriptError(ScriptErrorKind.Runtime, "RangeError: Maximum call stack size exceeded", null, url, 0, 0) { Name = "RangeError" };
         }
         catch (Exception internalError) when (internalError is not OutOfMemoryException)
         {
             // A defect of the skeleton (a construct it compiles wrongly, e.g. a jump out of a finally block in a function
             // compiled on its first call) ends the script with an error naming it; the host and the realm go on.
-            return new ScriptResult(new ScriptError(ScriptErrorKind.Runtime,
-                $"Error: internal error of the own engine (Script.IL): {internalError.GetType().Name}: {internalError.Message}", null, url, 0, 0) { Name = "Error" });
+            return new ScriptError(ScriptErrorKind.Runtime,
+                $"Error: internal error of the own engine (Script.IL): {internalError.GetType().Name}: {internalError.Message}", null, url, 0, 0) { Name = "Error" };
         }
         finally
         {
@@ -459,6 +487,8 @@ internal sealed partial class Realm : IScriptRealm
         string s => s,
         ScriptFunction function => new NativeFunction(this, string.Empty, 0, (_, args) => FromHost(function(args.Select(ToHost).ToArray()))),
         Callback callback => callback.Function,
+        // A message callback's argument (IScriptRealm.Invoke): the structured clone's value in this realm.
+        StructuredData data => DeserializeValue(data),
         _ => Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty,
     };
 

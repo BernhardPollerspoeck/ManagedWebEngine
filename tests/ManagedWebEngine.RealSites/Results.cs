@@ -73,6 +73,9 @@ internal sealed record PageEvidence(
     double? LongTaskMs,
     IReadOnlyList<string> LongestTasks)
 {
+    /// <summary>The engine's style and layout figures (#1477); null in Chromium and when the engine did not answer.</summary>
+    public LayoutFigures? Layout { get; init; }
+
     /// <summary>How many characters of the page's text are kept.</summary>
     public const int TextLength = 300;
 
@@ -112,6 +115,14 @@ internal sealed record PageEvidence(
         }
     }
 }
+
+/// <summary>
+/// The engine's style and layout figures of a page at the end (#1477, <c>--layout-metrics</c>), from its performance counters:
+/// the style recalcs and layouts with their ms over the page's lifetime, and among its long tasks (the latest 50 the engine
+/// keeps) those that went mostly to style and layout (kind StyleLayout): their number, total ms and the longest in ms.
+/// </summary>
+internal sealed record LayoutFigures(long StyleRecalcs, double StyleMs, long Layouts, double LayoutMs, int StyleLayoutTasks,
+    double StyleLayoutTaskMs, double LongestStyleLayoutTaskMs);
 
 /// <summary>
 /// One site in both browsers, and the rough similarity of their first screens (0 to 1; null without both). EngineMasked: the

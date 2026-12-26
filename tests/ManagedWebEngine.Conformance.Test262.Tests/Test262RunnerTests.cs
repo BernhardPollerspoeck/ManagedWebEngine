@@ -104,6 +104,34 @@ public sealed class Test262RunnerTests : IDisposable
     }
 
     [Fact]
+    public void With_shared_memory_agents_run_and_only_CanBlockIsFalse_is_skipped()
+    {
+        var own = new Test262Runner(new ILScriptEngine(), HarnessFolder(), FeatureSkipList.For("il"), sharedMemory: true);
+        var path = Path.Combine(_folder, "blocking.js");
+        string[] sources =
+        [
+            "/*---\nflags: [CanBlockIsTrue]\nfeatures: [SharedArrayBuffer, Atomics]\n---*/\n" +
+            "assert.sameValue(Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 0), 'timed-out');",
+            "/*---\nflags: [CanBlockIsFalse]\n---*/\n",
+            // An agent waits on the broadcast buffer; the main realm notifies until it wakes it (a state, no fixed time).
+            "/*---\nincludes: [atomicsHelper.js]\nfeatures: [SharedArrayBuffer, Atomics]\n---*/\n" +
+            "$262.agent.start('$262.agent.receiveBroadcast(function (sab, id) { var i32 = new Int32Array(sab);' +\n" +
+            "  ' $262.agent.report(id + \\':\\' + Atomics.wait(i32, 0, 0)); $262.agent.leaving(); });');\n" +
+            "var i32 = new Int32Array(new SharedArrayBuffer(8));\n" +
+            "$262.agent.broadcast(i32.buffer, 7);\n" +
+            "while (Atomics.notify(i32, 0, 1) === 0) {}\n" +
+            "assert.sameValue($262.agent.getReport(), '7:ok');",
+        ];
+        var outcomes = sources.Select(source =>
+        {
+            File.WriteAllText(path, source);
+            return own.Run(source, new Uri(path).AbsoluteUri);
+        }).ToArray();
+
+        Assert.Equal([TestResult.Pass, TestResult.SkipAgent, TestResult.Pass], outcomes.Select(outcome => outcome.Result));
+    }
+
+    [Fact]
     public void A_module_test_runs_as_module_and_imports_the_files_next_to_it()
     {
         File.WriteAllText(Path.Combine(_folder, "answer_FIXTURE.js"), "export var answer = 42;");
@@ -130,6 +158,14 @@ public sealed class Test262RunnerTests : IDisposable
         Assert.Equal(TestResult.Pass, result.Result);
     }
 
+    [Fact]
+    public void The_own_engine_runs_Temporal_and_the_canonical_time_zone_tests()
+    {
+        var own = FeatureSkipList.For("il");
+        Assert.False(own.ContainsKey("Temporal"));
+        Assert.False(own.ContainsKey("canonical-tz"));
+    }
+
     /// <summary>Runs a test as the file test.js in this test's own folder.</summary>
     [Fact]
     public void The_own_engine_runs_the_harness_with_its_own_skip_list()
@@ -140,7 +176,7 @@ public sealed class Test262RunnerTests : IDisposable
         [
             "/*---\ndescription: ok\n---*/\nassert.sameValue(1 + 1, 2); assert.throws(TypeError, function () { null.x; });",
             "/*---\ndescription: bad\n---*/\nassert.sameValue(1, 2, 'one is not two');",
-            "/*---\nfeatures: [Temporal]\n---*/\nTemporal.Now.instant();",
+            "/*---\nfeatures: [Intl.DurationFormat]\n---*/\nnew Intl.DurationFormat();",
         ];
         var outcomes = sources.Select(source =>
         {

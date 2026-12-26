@@ -10,7 +10,8 @@
 #                          the own engine Script.IL (test262 (own engine), #1391) and its test/intl402 (test262 intl402 (own
 #                          engine), #1410), and its parse-only mode against the own
 #                          parser (test262 syntax, #1390).
-#   --wpt-all              runs every WPT reftest, the dom/events testharness.js pages (both against their baselines) and
+#   --wpt-all              runs every WPT reftest, the dom/events testharness.js pages (both against their baselines; the
+#                          pages also on the own engine Script.IL against baseline-testharness-il.txt, #1473) and
 #                          Acid2, whatever changed (about 13 minutes on two cores; nightly, and a ticket that moves a WPT
 #                          pass count to update the baselines). Without it the WPT runs take only the WPT directories the
 #                          changed paths touch (tests/test-scope.sh, #1282), within a time budget for both WPT steps
@@ -281,6 +282,20 @@ if [ "$run_wpt" -eq 1 ]; then
   phase_end
 fi
 
+# The dom/events testharness.js pages once more on the own engine Script.IL (#1473), against its own baseline: whenever the
+# step above takes them against their baseline, and with --wpt-all. Its pages fail fast while the own engine has no DOM core
+# yet (about half a minute); numbers into report.md, never the exit code without --gate.
+testharness_il_status=skipped
+if [ "$run_wpt" -eq 1 ] && { [ "$wpt_all" -eq 1 ] || [ "${testharness_args[0]}" = tests/ManagedWebEngine.Conformance.Wpt/baseline-testharness.txt ]; }; then
+  phase_begin "WPT testharness.js pages (own engine)"
+  dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release --no-build -- \
+    "${gate_args[@]}" --engine il --testharness tests/data/wpt "$results/wpt-testharness-il" \
+    tests/ManagedWebEngine.Conformance.Wpt/baseline-testharness-il.txt dom/events/ \
+    2>&1 | tee "$results/wpt-testharness-il.log"
+  testharness_il_status=${PIPESTATUS[0]}
+  phase_end
+fi
+
 # The WebAssembly spec tests (every .wast file of tests/data/wasm-spec) against IWasmEngine (the own compiler), in every
 # run, partial runs included (a few seconds): numbers into report.md, never the exit code without --gate.
 phase_begin "WebAssembly spec tests"
@@ -462,7 +477,7 @@ phase_end
 # the run (its report section still goes into report.md).
 gate_status=0
 if [ ${#gate_args[@]} -gt 0 ]; then
-  for runner_status in "$html5lib_status" "$wpt_status" "$testharness_status" "$wasmspec_status" "$test262_status" \
+  for runner_status in "$html5lib_status" "$wpt_status" "$testharness_status" "$testharness_il_status" "$wasmspec_status" "$test262_status" \
     "$test262_parser_status" "$test262_il_status" "$test262_intl402_status" "$acid2_status"; do
     if [ "$runner_status" = 3 ]; then gate_status=3; fi
   done
@@ -655,6 +670,15 @@ report="$results/report.md"
     echo "The WPT testharness.js pages did not run (exit code $testharness_status). See \`wpt-testharness.log\`."
   fi
   echo
+  if { [ "$testharness_il_status" = 0 ] || [ "$testharness_il_status" = 3 ]; } && [ -f "$results/wpt-testharness-il/report-section.md" ]; then
+    cat "$results/wpt-testharness-il/report-section.md"
+    echo
+  elif [ "$testharness_il_status" != skipped ]; then
+    echo "## WPT testharness (own engine)"
+    echo
+    echo "The WPT testharness.js pages on the own engine did not run (exit code $testharness_il_status). See \`wpt-testharness-il.log\`."
+    echo
+  fi
   if compgen -G "$results/reports/blazor-*.md" > /dev/null; then
     echo "## Blazor WebAssembly"
     echo

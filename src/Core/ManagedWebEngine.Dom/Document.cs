@@ -355,7 +355,7 @@ public sealed class Document : Node
         _topLayer.Remove(element);
         _topLayer.Add(element);
         element.MarkSubtreeStyleDirty();
-        MarkLayoutDirty();
+        element.MarkSelfLayoutDirty();
     }
 
     /// <summary>Removes <paramref name="element"/> from the top layer; false if it was not in it.</summary>
@@ -367,7 +367,7 @@ public sealed class Document : Node
         }
 
         element.MarkSubtreeStyleDirty();
-        MarkLayoutDirty();
+        element.MarkSelfLayoutDirty();
         return true;
     }
 

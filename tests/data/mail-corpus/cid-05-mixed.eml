@@ -1,0 +1,107 @@
+Content-Type: multipart/related; boundary="=_corpus_cid-05-mixed_0"
+MIME-Version: 1.0
+From: kim@musterfirma.example
+To: empfaenger@example.org
+Subject: =?utf-8?q?Ihr_Ticket_mit_QR-Code?=
+Date: Thu, 24 Dec 2026 09:00:00 +0000
+Message-ID: <cid-05-mixed@mail-corpus.example>
+
+--=_corpus_cid-05-mixed_0
+Content-Type: multipart/alternative; boundary="=_corpus_cid-05-mixed_1"
+MIME-Version: 1.0
+
+--=_corpus_cid-05-mixed_1
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: quoted-printable
+
+Ihr Ticket mit QR-Code
+
+Diese Mail ist am besten als HTML zu lesen.
+
+--=_corpus_cid-05-mixed_1
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+
+PCFET0NUWVBFIGh0bWw+CjxodG1sPjxoZWFkPjxtZXRhIGNoYXJzZXQ9InV0Zi04Ij48bWV0YSBu
+YW1lPSJ2aWV3cG9ydCIgY29udGVudD0id2lkdGg9ZGV2aWNlLXdpZHRoIj48L2hlYWQ+Cjxib2R5
+IHN0eWxlPSJtYXJnaW46MDtwYWRkaW5nOjA7YmFja2dyb3VuZDojZmZmZmZmO2ZvbnQtZmFtaWx5
+OkFyaWFsLEhlbHZldGljYSxzYW5zLXNlcmlmIj4KPGRpdiBzdHlsZT0ibWF4LXdpZHRoOjY0MHB4
+O21hcmdpbjowIGF1dG87cGFkZGluZzoxNnB4O2JhY2tncm91bmQ6I2ZmZiI+CjxoMiBzdHlsZT0i
+Zm9udC1zaXplOjIwcHg7bWFyZ2luOjAgMCAxMnB4O2NvbG9yOiMzMzMiPklociBUaWNrZXQgbWl0
+IFFSLUNvZGU8L2gyPgo8cCBzdHlsZT0iZm9udC1zaXplOjE0cHg7bGluZS1oZWlnaHQ6MjBweCI+
+SGFsbG8genVzYW1tZW4sIGFuYmVpIGRpZSBCaWxkZXIgZGlyZWt0IGluIGRlciBNYWlsIChlaW5n
+ZWJldHRldGUgVGVpbGUpLjwvcD4KPGRpdiBzdHlsZT0icGFkZGluZzo4cHg7YmFja2dyb3VuZDp1
+cmwoY2lkOmhpbnRlcmdydW5kLm1peGVkQG1haWwuZXhhbXBsZSkiPjxpbWcgc3JjPSJjaWQ6Ymls
+ZDAubWl4ZWRAbWFpbC5leGFtcGxlIiB3aWR0aD0iOTYiIGhlaWdodD0iOTYiIGFsdD0iQmlsZCAw
+IiBzdHlsZT0ibWFyZ2luOjRweDt2ZXJ0aWNhbC1hbGlnbjp0b3AiPjxpbWcgc3JjPSJjaWQ6Ymls
+ZDEubWl4ZWRAbWFpbC5leGFtcGxlIiB3aWR0aD0iMjAwIiBoZWlnaHQ9IjEyMCIgYWx0PSJCaWxk
+IDEiIHN0eWxlPSJtYXJnaW46NHB4O3ZlcnRpY2FsLWFsaWduOnRvcCI+PGltZyBzcmM9ImNpZDpi
+aWxkMi5taXhlZEBtYWlsLmV4YW1wbGUiIHdpZHRoPSIyMDAiIGhlaWdodD0iMTIwIiBhbHQ9IkJp
+bGQgMiIgc3R5bGU9Im1hcmdpbjo0cHg7dmVydGljYWwtYWxpZ246dG9wIj48L2Rpdj48cD48aW1n
+IHNyYz0iaHR0cDovL2Nkbi50aWNrZXRib3guZXhhbXBsZS9iYW5uZXItNDgweDgwLnBuZyIgd2lk
+dGg9IjQ4MCIgaGVpZ2h0PSI4MCIgYWx0PSJCYW5uZXIiPjwvcD4KPHAgc3R5bGU9ImZvbnQtc2l6
+ZToxNHB4Ij5WaWVsZSBHcsO8w59lPGJyPktpbTwvcD4KPHRhYmxlIGNlbGxwYWRkaW5nPSIwIiBj
+ZWxsc3BhY2luZz0iMCI+PHRyPjx0ZD48aW1nIHNyYz0iY2lkOmJpbGQwLm1peGVkQG1haWwuZXhh
+bXBsZSIgd2lkdGg9IjMyIiBoZWlnaHQ9IjMyIiBhbHQ9IiI+PC90ZD48dGQgc3R5bGU9InBhZGRp
+bmctbGVmdDo4cHg7Zm9udC1zaXplOjEycHg7Y29sb3I6IzY2NiI+S2ltIEJlaXNwaWVsIMK3IE11
+c3RlcmZpcm1hIEdtYkg8L3RkPjwvdHI+PC90YWJsZT48L2Rpdj4KPC9ib2R5PjwvaHRtbD4K
+
+--=_corpus_cid-05-mixed_1--
+
+--=_corpus_cid-05-mixed_0
+Content-Type: image/png
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+Content-ID: <bild0.mixed@mail.example>
+Content-Disposition: inline
+
+iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAIAAABt+uBvAAAApElEQVR4nO3QQQ0AIBDAsBOGMOQg
+FQd82aPJBCydvY4ezfeDeIAAAQIEKBwgQIAAAQoHCBAgQIDCAQIECBCgcIAAAQIEKBwgQIAAAQoH
+CBAgQIDCAQIECBCgcIAAAQIEKBwgQIAAAQoHCBAgQIDCAQIECBCgcIAAAQIEKBwgQIAAAQoHCBAg
+QIDCAQIECBCgcIAAAQIEKBwgQIAAAQoHCBAgQD+7o4fSwrGPb0gAAAAASUVORK5CYII=
+
+--=_corpus_cid-05-mixed_0
+Content-Type: image/png
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+Content-ID: <bild1.mixed@mail.example>
+Content-Disposition: inline
+
+iVBORw0KGgoAAAANSUhEUgAAAMgAAAB4CAIAAAA48Cq8AAABhElEQVR4nO3OAQkAMAzAsPlnIib1
+Jg6FUoiAzOwl//GDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGD
+KPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGD
+KPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGD
+KPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGD
+KPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGD
+KPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGD
+KPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDGD1gkeNkanrIHgAAAABJRU5ErkJggg==
+
+--=_corpus_cid-05-mixed_0
+Content-Type: image/png
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+Content-ID: <bild2.mixed@mail.example>
+Content-Disposition: inline
+
+iVBORw0KGgoAAAANSUhEUgAAAMgAAAB4CAIAAAA48Cq8AAABhElEQVR4nO3OAQkAMAzAsKmbxOm9
+iUOhFCIgM7fJf/wgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwg
+SvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwg
+SvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwg
+SvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwg
+SvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwg
+SvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwg
+SvwgSvwgSvwgSvwgSvwgSvwgSvwgSvwgRg8sv5Wx4+OOkwAAAABJRU5ErkJggg==
+
+--=_corpus_cid-05-mixed_0
+Content-Type: image/png
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+Content-ID: <hintergrund.mixed@mail.example>
+Content-Disposition: inline
+
+iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR4nGN4/fAESYhhVMOohuGr
+AQABTZQfp7RE9AAAAABJRU5ErkJggg==
+
+--=_corpus_cid-05-mixed_0--

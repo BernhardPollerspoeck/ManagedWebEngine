@@ -1,0 +1,126 @@
+Content-Type: multipart/related; boundary="=_corpus_cid-03-event_0"
+MIME-Version: 1.0
+From: kim@musterfirma.example
+To: empfaenger@example.org
+Subject: =?utf-8?q?Einladung_zum_Sommerfest?=
+Date: Tue, 22 Dec 2026 09:00:00 +0000
+Message-ID: <cid-03-event@mail-corpus.example>
+
+--=_corpus_cid-03-event_0
+Content-Type: multipart/alternative; boundary="=_corpus_cid-03-event_1"
+MIME-Version: 1.0
+
+--=_corpus_cid-03-event_1
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: quoted-printable
+
+Einladung zum Sommerfest
+
+Diese Mail ist am besten als HTML zu lesen.
+
+--=_corpus_cid-03-event_1
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+
+PCFET0NUWVBFIGh0bWw+CjxodG1sPjxoZWFkPjxtZXRhIGNoYXJzZXQ9InV0Zi04Ij48bWV0YSBu
+YW1lPSJ2aWV3cG9ydCIgY29udGVudD0id2lkdGg9ZGV2aWNlLXdpZHRoIj48L2hlYWQ+Cjxib2R5
+IHN0eWxlPSJtYXJnaW46MDtwYWRkaW5nOjA7YmFja2dyb3VuZDojZmZmZmZmO2ZvbnQtZmFtaWx5
+OkFyaWFsLEhlbHZldGljYSxzYW5zLXNlcmlmIj4KPGRpdiBzdHlsZT0ibWF4LXdpZHRoOjY0MHB4
+O21hcmdpbjowIGF1dG87cGFkZGluZzoxNnB4O2JhY2tncm91bmQ6I2ZmZiI+CjxoMiBzdHlsZT0i
+Zm9udC1zaXplOjIwcHg7bWFyZ2luOjAgMCAxMnB4O2NvbG9yOiMzMzMiPkVpbmxhZHVuZyB6dW0g
+U29tbWVyZmVzdDwvaDI+CjxwIHN0eWxlPSJmb250LXNpemU6MTRweDtsaW5lLWhlaWdodDoyMHB4
+Ij5IYWxsbyB6dXNhbW1lbiwgYW5iZWkgZGllIEJpbGRlciBkaXJla3QgaW4gZGVyIE1haWwgKGVp
+bmdlYmV0dGV0ZSBUZWlsZSkuPC9wPgo8ZGl2IHN0eWxlPSJwYWRkaW5nOjhweDtiYWNrZ3JvdW5k
+OnVybChjaWQ6aGludGVyZ3J1bmQuZXZlbnRAbWFpbC5leGFtcGxlKSI+PGltZyBzcmM9ImNpZDpi
+aWxkMC5ldmVudEBtYWlsLmV4YW1wbGUiIHdpZHRoPSI5NiIgaGVpZ2h0PSI5NiIgYWx0PSJCaWxk
+IDAiIHN0eWxlPSJtYXJnaW46NHB4O3ZlcnRpY2FsLWFsaWduOnRvcCI+PGltZyBzcmM9ImNpZDpi
+aWxkMS5ldmVudEBtYWlsLmV4YW1wbGUiIHdpZHRoPSIyMDAiIGhlaWdodD0iMTIwIiBhbHQ9IkJp
+bGQgMSIgc3R5bGU9Im1hcmdpbjo0cHg7dmVydGljYWwtYWxpZ246dG9wIj48aW1nIHNyYz0iY2lk
+OmJpbGQyLmV2ZW50QG1haWwuZXhhbXBsZSIgd2lkdGg9IjIwMCIgaGVpZ2h0PSIxMjAiIGFsdD0i
+QmlsZCAyIiBzdHlsZT0ibWFyZ2luOjRweDt2ZXJ0aWNhbC1hbGlnbjp0b3AiPjxpbWcgc3JjPSJj
+aWQ6YmlsZDMuZXZlbnRAbWFpbC5leGFtcGxlIiB3aWR0aD0iMjAwIiBoZWlnaHQ9IjEyMCIgYWx0
+PSJCaWxkIDMiIHN0eWxlPSJtYXJnaW46NHB4O3ZlcnRpY2FsLWFsaWduOnRvcCI+PC9kaXY+PHA+
+PGltZyBzcmM9Imh0dHA6Ly9pbWcuc29tbWVyZmVzdC5leGFtcGxlL2Jhbm5lci00ODB4ODAucG5n
+IiB3aWR0aD0iNDgwIiBoZWlnaHQ9IjgwIiBhbHQ9IkJhbm5lciI+PC9wPgo8cCBzdHlsZT0iZm9u
+dC1zaXplOjE0cHgiPlZpZWxlIEdyw7zDn2U8YnI+S2ltPC9wPgo8dGFibGUgY2VsbHBhZGRpbmc9
+IjAiIGNlbGxzcGFjaW5nPSIwIj48dHI+PHRkPjxpbWcgc3JjPSJjaWQ6YmlsZDAuZXZlbnRAbWFp
+bC5leGFtcGxlIiB3aWR0aD0iMzIiIGhlaWdodD0iMzIiIGFsdD0iIj48L3RkPjx0ZCBzdHlsZT0i
+cGFkZGluZy1sZWZ0OjhweDtmb250LXNpemU6MTJweDtjb2xvcjojNjY2Ij5LaW0gQmVpc3BpZWwg
+wrcgTXVzdGVyZmlybWEgR21iSDwvdGQ+PC90cj48L3RhYmxlPjwvZGl2Pgo8L2JvZHk+PC9odG1s
+Pgo=
+
+--=_corpus_cid-03-event_1--
+
+--=_corpus_cid-03-event_0
+Content-Type: image/png
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+Content-ID: <bild0.event@mail.example>
+Content-Disposition: inline
+
+iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAIAAABt+uBvAAAApElEQVR4nO3QQQ0AIBDAsFOCMBQj
+Cwd82aPJBCydtY8ezfeDeIAAAQIEKBwgQIAAAQoHCBAgQIDCAQIECBCgcIAAAQIEKBwgQIAAAQoH
+CBAgQIDCAQIECBCgcIAAAQIEKBwgQIAAAQoHCBAgQIDCAQIECBCgcIAAAQIEKBwgQIAAAQoHCBAg
+QIDCAQIECBCgcIAAAQIEKBwgQIAAAQoHCBAgQD+7a+kCpKgu77gAAAAASUVORK5CYII=
+
+--=_corpus_cid-03-event_0
+Content-Type: image/png
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+Content-ID: <bild1.event@mail.example>
+Content-Disposition: inline
+
+iVBORw0KGgoAAAANSUhEUgAAAMgAAAB4CAIAAAA48Cq8AAABTUlEQVR4nO3SQQkAIADAQJOYxNgG
+tIRDkIMLsMfGnguuG88L+JKxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuE
+sUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFI
+GIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiL
+hLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4Sx
+SBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIuEsUgY
+i4SxSBiLhLFIGIuEsUgYi4SxSBiLhLFIGIvEAUBc5j+Wo2/RAAAAAElFTkSuQmCC
+
+--=_corpus_cid-03-event_0
+Content-Type: image/png
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+Content-ID: <bild2.event@mail.example>
+Content-Disposition: inline
+
+iVBORw0KGgoAAAANSUhEUgAAAMgAAAB4CAIAAAA48Cq8AAABs0lEQVR4nO3OAQkAMQDEsAp7YZMz
+qW9icFAKERDOd5PnmA+ixHwQJeaDKDEfRIn5IErMB1FiPogS80GUmA+ixHwQJeaDKDEfRIn5IErM
+B1FiPogS80GUmA+ixHwQJeaDKDEfRIn5IErMB1FiPogS80GUmA+ixHwQJeaDKDEfRIn5IErMB1Fi
+PogS80GUmA+ixHwQJeaDKDEfRIn5IErMB1FiPogS80GUmA+ixHwQJeaDKDEfRIn5IErMB1FiPogS
+80GUmA+ixHwQJeaDKDEfRIn5IErMB1FiPogS80GUmA+ixHwQJeaDKDEfRIn5IErMB1FiPogS80GU
+mA+ixHwQJeaDKDEfRIn5IErMB1FiPogS80GUmA+ixHwQJeaDKDEfRIn5IErMB1FiPogS80GUmA+i
+xHwQJeaDKDEfRIn5IErMB1FiPogS80GUmA+ixHwQJeaDKDEfRIn5IErMB1FiPogS80GUmA+ixHwQ
+JeaDKDEfRIn5IErMB1FiPogS80GUmA+ixHwQJeaDKDEfRIn5IErMB1FiPogS80GUmA+ixHwQJeaD
+KDEfRIn5IErMB1FiPojSD+q+ikW8l3BlAAAAAElFTkSuQmCC
+
+--=_corpus_cid-03-event_0
+Content-Type: image/png
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+Content-ID: <bild3.event@mail.example>
+Content-Disposition: inline
+
+iVBORw0KGgoAAAANSUhEUgAAAMgAAAB4CAIAAAA48Cq8AAABhElEQVR4nO3OAQkAMAzAsPlnIib1
+Jg6FUoiAzOwl//GDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGD
+KPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGD
+KPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGD
+KPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGD
+KPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGD
+KPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGD
+KPGDKPGDKPGDKPGDKPGDKPGDKPGDKPGDGD1gkeNkanrIHgAAAABJRU5ErkJggg==
+
+--=_corpus_cid-03-event_0
+Content-Type: image/png
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+Content-ID: <hintergrund.event@mail.example>
+Content-Disposition: inline
+
+iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR4nGN4/fAESYhhVMOohuGr
+AQABTZQfp7RE9AAAAABJRU5ErkJggg==
+
+--=_corpus_cid-03-event_0--

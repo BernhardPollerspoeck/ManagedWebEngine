@@ -1,0 +1,37 @@
+Content-Type: multipart/alternative; boundary="=_corpus_style-01-responsive_0"
+MIME-Version: 1.0
+From: info@responsive.example
+To: empfaenger@example.org
+Subject: =?utf-8?q?Wochenr=C3=BCckblick?=
+Date: Fri, 25 Dec 2026 09:00:00 +0000
+Message-ID: <style-01-responsive@mail-corpus.example>
+
+--=_corpus_style-01-responsive_0
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: quoted-printable
+
+Wochenr=C3=BCckblick
+
+Diese Mail ist am besten als HTML zu lesen.
+
+--=_corpus_style-01-responsive_0
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: quoted-printable
+
+<!DOCTYPE html>
+<html><head><meta charset=3D"utf-8"><meta name=3D"viewport" content=3D"widt=
+h=3Ddevice-width"><style type=3D"text/css">
+@media (max-width: 620px) { .col { display:block !important; width:100% !im=
+portant; } } .col { width: 50%; }
+</style></head>
+<body style=3D"margin:0;padding:0;background:#eeeeee;font-family:Arial,Helv=
+etica,sans-serif">
+<table width=3D"600" align=3D"center" style=3D"background:#fff"><tr><td cla=
+ss=3D"col" valign=3D"top" style=3D"padding:12px"><h3>Montag</h3><p>Viel los=
+ im Projekt.</p></td><td class=3D"col" valign=3D"top" style=3D"padding:12px=
+"><h3>Dienstag</h3><p>Ruhiger Tag.</p></td></tr></table>
+</body></html>
+
+--=_corpus_style-01-responsive_0--

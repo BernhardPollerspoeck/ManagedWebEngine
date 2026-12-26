@@ -54,7 +54,7 @@ var prefix = args.Length == 4 ? args[3] : string.Empty;
 var testFolder = Path.Combine(dataFolder, "test");
 Directory.CreateDirectory(resultsFolder);
 IScriptEngine engine = engineName == "il" ? new ILScriptEngine() : new JintScriptEngine();
-var runner = new Test262Runner(engine, Path.Combine(dataFolder, "harness"), FeatureSkipList.For(engineName));
+var runner = new Test262Runner(engine, Path.Combine(dataFolder, "harness"), FeatureSkipList.For(engineName), sharedMemory: engineName == "il");
 var ownEngine = engineName == "il";
 
 var tests = Directory.EnumerateFiles(testFolder, "*.js", SearchOption.AllDirectories)
@@ -205,7 +205,8 @@ StringBuilder OwnEngineSection() => new StringBuilder()
     .Append(CultureInfo.InvariantCulture, $"| {passed} | {failed} | {skipFeature} | {skipAgent} |\n\n")
     .Append("Engine: the own engine `ManagedWebEngine.Script.IL` (walking skeleton, #1391) through `IScriptEngine`, with the same runner as Jint; ")
     .Append("`test/language` and `test/built-ins`. Skipped: the features on the own engine's skip list (`FeatureSkipList.OwnEngine`: what the skeleton ")
-    .Append("does not have yet, and what no runner of the contract can give) and Atomics/agent tests; module tests fail (no modules yet). ")
+    .Append("does not have yet, and what no runner of the contract can give) and the Atomics/agent tests (`$262.agent`, and CanBlockIsFalse: ")
+    .Append("the runner's realms are cross-origin isolated and can block, so the CanBlockIsTrue tests run, #1469). ")
     .Append(CultureInfo.InvariantCulture, $"Run time: {minutes} min on {Environment.ProcessorCount} threads. ")
     .Append("Per test: `test262-il/results.tsv`, per directory: `test262-il/per-dir.md`.\n\n")
     .Append(table);
@@ -216,8 +217,8 @@ StringBuilder Intl402Section() => new StringBuilder()
     .Append("| Passed | Failed | Skipped: feature | Skipped: Atomics/agent |\n|---:|---:|---:|---:|\n")
     .Append(CultureInfo.InvariantCulture, $"| {passed} | {failed} | {skipFeature} | {skipAgent} |\n\n")
     .Append("Engine: the own engine `ManagedWebEngine.Script.IL` with Intl on .NET globalization (#1410), through `IScriptEngine` with the same runner; ")
-    .Append("`test/intl402` only. Skipped: the features on the own engine's skip list (`FeatureSkipList.OwnEngine`, among them Temporal, ")
-    .Append("Intl.Segmenter, Intl.DurationFormat, Intl.supportedValuesOf and the Intl.Locale info methods). No threshold: small format differences to ")
+    .Append("`test/intl402` only. Skipped: the features on the own engine's skip list (`FeatureSkipList.OwnEngine`, among them ")
+    .Append("Intl.DurationFormat and the Intl.Locale info methods; Temporal runs since #1472, its intl402 formatting is not in the own engine yet). No threshold: small format differences to ")
     .Append("Chrome (CLDR versions) are accepted. ")
     .Append(CultureInfo.InvariantCulture, $"Run time: {minutes} min on {Environment.ProcessorCount} threads. ")
     .Append("Per test: `test262-intl402/results.tsv`, per directory: `test262-intl402/per-dir.md`.\n\n")

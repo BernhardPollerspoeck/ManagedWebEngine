@@ -1,0 +1,38 @@
+Content-Type: multipart/alternative; boundary="=_corpus_style-03-dark_0"
+MIME-Version: 1.0
+From: info@dark.example
+To: empfaenger@example.org
+Subject: =?utf-8?q?Release-Notes_4=2E2?=
+Date: Sun, 27 Dec 2026 09:00:00 +0000
+Message-ID: <style-03-dark@mail-corpus.example>
+
+--=_corpus_style-03-dark_0
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: quoted-printable
+
+Release-Notes 4.2
+
+Diese Mail ist am besten als HTML zu lesen.
+
+--=_corpus_style-03-dark_0
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: quoted-printable
+
+<!DOCTYPE html>
+<html><head><meta charset=3D"utf-8"><meta name=3D"viewport" content=3D"widt=
+h=3Ddevice-width"><style type=3D"text/css">
+body { background: #1e1e1e !important; color: #ddd; } a { color: #6cb6ff; }=
+ .card { background: #2a2a2a; padding: 16px; margin: 12px 0; border-left: 4=
+px solid #6cb6ff; }
+</style></head>
+<body style=3D"margin:0;padding:0;background:#eeeeee;font-family:Arial,Helv=
+etica,sans-serif">
+<div style=3D"max-width:600px;margin:0 auto;padding:16px"><h1>Version 4.2</=
+h1><div class=3D"card">Neu: Export als PDF</div><div class=3D"card">Behoben=
+: Absturz beim Speichern</div><p><a href=3D"https://release.example/4.2">Al=
+le =C3=84nderungen</a></p></div>
+</body></html>
+
+--=_corpus_style-03-dark_0--

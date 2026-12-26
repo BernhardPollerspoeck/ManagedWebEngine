@@ -2,8 +2,8 @@
   <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.RealSites\ManagedWebEngine.RealSites.csproj" />
   </ItemGroup>
-  <ItemGroup>
-    <!-- The local HTTP server: the pages, the page that never finishes loading and the closed port, no network. -->
-    <Compile Include="..\ManagedWebEngine.Contracts.Tests\Net\LocalHttpServer.cs" Link="LocalHttpServer.cs" />
-  </ItemGroup>
+  <!--
+    The local HTTP server (the pages, the page that never finishes loading and the closed port, no network) comes with the
+    program, which links it for the mail corpus check (#1491).
+  -->
 </Project>

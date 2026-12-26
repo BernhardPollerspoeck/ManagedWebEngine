@@ -74,8 +74,12 @@ public static class IpcEngineServer
     /// A sandboxed renderer's frames channel (Linux): the frames' shared memory becomes memfds passed to the host over it,
     /// instead of files in <paramref name="framesDirectory"/>.
     /// </param>
+    /// <param name="bridge">
+    /// The renderer's bridge to the host (#1487): its URL check questions and BroadcastChannel messages go over this connection,
+    /// and the host's answers and the other renderers' messages come back to it.
+    /// </param>
     public static async Task ServeAsync(IEngineConnection engine, Stream stream, string framesDirectory,
-        CancellationToken cancellationToken = default, bool testHooks = false, Stream? frameDescriptors = null)
+        CancellationToken cancellationToken = default, bool testHooks = false, Stream? frameDescriptors = null, HostBridge? bridge = null)
     {
         ArgumentNullException.ThrowIfNull(engine);
         ArgumentNullException.ThrowIfNull(stream);
@@ -84,7 +88,19 @@ public static class IpcEngineServer
         using var frames = new SharedFrameWriter(framesDirectory, (frameDescriptors as System.Net.Sockets.NetworkStream)?.Socket);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         using var writeLock = new SemaphoreSlim(1, 1);
-        var toHost = Task.Run(() => ForwardToHostAsync(engine, stream, frames, writeLock, stop), CancellationToken.None);
+        var toHost = Task.Run(() => ForwardToHostAsync(engine, stream, frames, writeLock, stop, bridge), CancellationToken.None);
+        bridge?.Connect(async (message, token) =>
+        {
+            try
+            {
+                using var both = CancellationTokenSource.CreateLinkedTokenSource(token, stop.Token);
+                await WriteAsync(stream, writeLock, IpcSerializer.Serialize(message), both.Token).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is IOException or OperationCanceledException or ObjectDisposedException)
+            {
+                // The host is gone or the server stops: a URL check waits for the engine's time limit (fail open).
+            }
+        });
         try
         {
             while (await MessageFraming.ReadAsync(stream, stop.Token).ConfigureAwait(false) is { } json)
@@ -142,6 +158,18 @@ public static class IpcEngineServer
                     continue;
                 }
 
+                if (message is UrlCheckReply reply)
+                {
+                    bridge?.Answer(reply);
+                    continue;
+                }
+
+                if (message is BroadcastDelivered broadcast)
+                {
+                    bridge?.Deliver(broadcast);
+                    continue;
+                }
+
                 if (message is FrameAck ack)
                 {
                     frames.Release(ack.Page, ack.FrameId);
@@ -160,6 +188,7 @@ public static class IpcEngineServer
         }
         finally
         {
+            bridge?.Connect(null);
             await stop.CancelAsync().ConfigureAwait(false);
             await toHost.ConfigureAwait(false);
         }
@@ -168,13 +197,19 @@ public static class IpcEngineServer
     // If this direction stops (the host is gone, a frame cannot be copied), the other one stops too, so the renderer ends and
     // the host sees the end of the connection instead of waiting for messages that never come.
     private static async Task ForwardToHostAsync(IEngineConnection engine, Stream stream, SharedFrameWriter frames,
-        SemaphoreSlim writeLock, CancellationTokenSource stop)
+        SemaphoreSlim writeLock, CancellationTokenSource stop, HostBridge? bridge)
     {
         var cancellationToken = stop.Token;
         try
         {
             await foreach (var message in engine.ReadMessagesAsync(cancellationToken).ConfigureAwait(false))
             {
+                // The page's phase timings go before its frame, as the engine's callback runs before the frame goes out.
+                if (message is FrameReady && bridge?.TakeTimings(message.Page) is { } timings)
+                {
+                    await WriteAsync(stream, writeLock, IpcSerializer.Serialize(timings), cancellationToken).ConfigureAwait(false);
+                }
+
                 var outgoing = message is FrameReady frame
                     ? frame with { Buffer = frames.Write(frame.Page, frame.FrameId, engine.Frames.GetPixels(frame.Buffer), frame.Buffer.Stride) }
                     : message;

@@ -64,13 +64,17 @@ internal sealed class HarfBuzzPageFontSystem(HarfBuzzFontSystem shared) : IPageF
         ArgumentNullException.ThrowIfNull(descriptor);
         var face = shared.AddWebFace(fontData, descriptor);
         _web.Add((face, descriptor));
+        Generation++;
         return face;
     }
+
+    public int Generation { get; private set; }
 
     public void Clear()
     {
         shared.Remove(_web.Select(web => web.Face.Id));
         _web.Clear();
+        Generation++;
     }
 
     public void Dispose() => Clear();

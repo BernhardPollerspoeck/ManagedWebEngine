@@ -18,6 +18,24 @@ public sealed partial class BoxTreeBuilder
     private readonly IMediaLookup? _media;
     private Element? _topLayerElement;
 
+    // Incremental box tree (#1478). Each element keeps the boxes it generated in its LayoutData slot; an element without layout
+    // flags whose style and parent style are the same objects as then gets them again instead of new ones. A subtree that
+    // reads state outside itself (images, nested documents, media, form controls with their state and measured text, the flat
+    // tree of shadow hosts and slots) counts a volatile use and is not reused, so it and its ancestors are always built new:
+    // these are the non-local cases, built as before. A subtree that uses counters or quotes is reused only where it begins
+    // with the counter state it began with when it was built (#1479, CounterState). With a top layer the whole tree is built new.
+    private bool _reuse;
+    private int _volatileUses;
+
+    // Counters and quotes (#1479) are not a volatile use: a subtree that uses them keeps the counter state it began and ended
+    // in, and is reused where it begins in the same state (CounterState).
+    private int _counterUses;
+
+    // Reusable is false for a subtree with a volatile use: its boxes are kept only to be released on the next build. Begin
+    // and End are null for a subtree that uses no counters and no quotes.
+    private sealed record CachedBoxes(ElementStyle? Style, ComputedStyle ParentStyle, Box[] Boxes, bool Reusable, CounterState? Begin,
+        CounterState? End);
+
     /// <summary>The ::backdrop boxes of the top layer and the element each belongs to (#1236).</summary>
     internal static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Box, Element> Backdrops = new();
 
@@ -46,6 +64,8 @@ public sealed partial class BoxTreeBuilder
         var icbStyle = ComputedStyle.CreateAnonymous(ComputedStyle.Initial, new Display(DisplayOutside.Block, DisplayInside.Flow, false));
         var children = new List<Box>();
         ResetCounters();
+        // The top layer moves elements out of their place and changes their style: no element keeps its boxes then.
+        _reuse = document.TopLayer.Count == 0;
         if (document.DocumentElement is { } root)
         {
             BuildNode(root, icbStyle, children, isRoot: true);
@@ -72,7 +92,107 @@ public sealed partial class BoxTreeBuilder
             _topLayerElement = null;
         }
 
+        document.ClearLayoutFlags();
         return CreateBlockContainer(document, icbStyle, children, establishesBfc: true);
+    }
+
+    // The old boxes of an element built again are dropped. The boxes of other elements still in them (those the builder did
+    // not visit this time: under display: none, in a closed details, removed from the tree) keep their own boxes in their
+    // LayoutData; they let go of their old parent here, so that a kept cache never holds a whole old box tree alive. Boxes
+    // that moved into the new tree (another parent) and the inside of other elements' boxes are not touched.
+    private static void Release(Box box, Element owner)
+    {
+        foreach (var child in box.Children)
+        {
+            if (child.Parent != box)
+            {
+                continue;
+            }
+
+            if (child.Node is Element other && other != owner)
+            {
+                child.DetachFromParent();
+                continue;
+            }
+
+            Release(child, owner);
+        }
+    }
+
+    // The boxes of an element that has not changed since the last build, moved into the new boxes of its parent.
+    private bool TryReuse(Element element, ComputedStyle parentStyle, List<Box> output)
+    {
+        if (!_reuse || (element.Flags & (NodeFlags.SelfLayoutDirty | NodeFlags.ChildLayoutDirty)) != 0
+            || element.LayoutData is not CachedBoxes { Reusable: true } cached || !ReferenceEquals(cached.Style, ElementStyle.Of(element))
+            || !(ReferenceEquals(cached.ParentStyle, parentStyle) || cached.ParentStyle.Equals(parentStyle)))
+        {
+            return false;
+        }
+
+        if (cached.Begin is { } begin)
+        {
+            if (!CaptureCounters().SameAs(begin))
+            {
+                return false;
+            }
+
+            RestoreCounters(begin, cached.End!);
+            // The kept subtree uses counters: so does every ancestor built around it, which must check the state it begins in too.
+            _counterUses++;
+        }
+
+        foreach (var box in cached.Boxes)
+        {
+            box.DetachFromParent();
+            output.Add(box);
+        }
+
+        return true;
+    }
+
+    /// <summary>The boxes this build gave a predecessor; the layout engine clears their links after the layout (#1479).</summary>
+    internal List<Box> LinkedBoxes { get; } = [];
+
+    // The element was built again with the same style (#1479): each of its new boxes replaces the old box at the same place,
+    // where both are of the same kind. Only the element's own boxes; the old boxes lose their own links, so no chain of old
+    // trees stays alive.
+    private void LinkPredecessors(Element element, CachedBoxes old, List<Box> output, int first)
+    {
+        if (!_reuse || !ReferenceEquals(old.Style, ElementStyle.Of(element)) || old.Boxes.Length != output.Count - first)
+        {
+            return;
+        }
+
+        for (var i = 0; i < old.Boxes.Length; i++)
+        {
+            var previous = old.Boxes[i];
+            var box = output[first + i];
+            previous.Predecessor = null;
+            if (box.Node == element && previous.Node == element && box.GetType() == previous.GetType()
+                && ReferenceEquals(box.Style, previous.Style))
+            {
+                box.Predecessor = previous;
+                LinkedBoxes.Add(box);
+            }
+        }
+    }
+
+    private CachedBoxes Cache(Element element, ComputedStyle parentStyle, Box[] boxes, bool reusable, CounterState? begin)
+    {
+        if (begin is null)
+        {
+            return new CachedBoxes(ElementStyle.Of(element), parentStyle, boxes, reusable, null, null);
+        }
+
+        // The counters on the stack at the begin are still there, in the same places (see CounterState).
+        var end = CaptureCounters();
+        var kept = end.Counters.Length >= begin.Counters.Length;
+        for (var i = 0; kept && i < begin.Counters.Length; i++)
+        {
+            kept = ReferenceEquals(end.Counters[i].Scope, begin.Counters[i].Scope) && end.Counters[i].Name == begin.Counters[i].Name;
+        }
+
+        return new CachedBoxes(ElementStyle.Of(element), parentStyle, boxes, reusable && kept, begin, end);
     }
 
     private void BuildNode(Node node, ComputedStyle parentStyle, List<Box> output, bool isRoot = false)
@@ -80,6 +200,7 @@ public sealed partial class BoxTreeBuilder
         switch (node)
         {
             case Dom.Text text:
+                text.ClearLayoutFlags();
                 if (text.Data.Length > 0)
                 {
                     output.Add(new TextBox(text, ComputedStyle.InheritFrom(parentStyle), text.Data));
@@ -87,13 +208,43 @@ public sealed partial class BoxTreeBuilder
 
                 break;
             case Element element:
+                if (TryReuse(element, parentStyle, output))
+                {
+                    break;
+                }
+
                 var first = output.Count;
+                var volatileUses = _volatileUses;
+                var counterUses = _counterUses;
+                var begin = _reuse ? CaptureCounters() : null;
+                // Dropped before the build, so a build that throws leaves nothing stale behind.
+                var old = element.LayoutData as CachedBoxes;
+                element.LayoutData = null;
+                element.ClearLayoutFlags();
                 BuildElement(element, parentStyle, output, isRoot);
                 if (ElementStyle.Of(element)?.Style is { HasMask: true } masked && ResolveMask(masked) is { } mask)
                 {
                     for (var i = first; i < output.Count; i++)
                     {
                         SetMask(output[i], element, mask);
+                    }
+                }
+
+                // With a top layer nothing is kept: its boxes are built outside their elements' places.
+                element.LayoutData = _reuse
+                    ? Cache(element, parentStyle, [.. output.Skip(first)], _volatileUses == volatileUses, _counterUses == counterUses ? null : begin)
+                    : null;
+                if (old is not null)
+                {
+                    LinkPredecessors(element, old, output, first);
+                    foreach (var box in old.Boxes)
+                    {
+                        // Only the element's own boxes: with display: contents (a slot, for example) its list holds its
+                        // children's boxes, which belong to them and may be in the new tree again.
+                        if (box.Node == element)
+                        {
+                            Release(box, element);
+                        }
                     }
                 }
 
@@ -280,6 +431,7 @@ public sealed partial class BoxTreeBuilder
         var background = ResolveBackground(style);
         if (element.IsOuterSvg)
         {
+            _volatileUses++;
             // Inline SVG (#1267): an outer <svg> is a replaced element, drawn as a whole from the image the image cache keeps
             // for it; its descendants generate no boxes.
             var found = _images.TryGetImage(element, out _, out var image);
@@ -290,6 +442,7 @@ public sealed partial class BoxTreeBuilder
 
         if (element.IsHtml && element.LocalName == HtmlNames.Img)
         {
+            _volatileUses++;
             var found = _images.TryGetImage(element, out var naturalSize, out var image);
             var complete = naturalSize is { Width: > 0, Height: > 0 };
             output.Add(new ReplacedBox(element, style, found ? image : null, found && complete ? naturalSize : null, background,
@@ -299,6 +452,7 @@ public sealed partial class BoxTreeBuilder
 
         if (element.IsHtml && element.LocalName == HtmlNames.Canvas)
         {
+            _volatileUses++;
             // A replaced element (#1200): the natural size is its bitmap's, from the width and height attributes (300×150 by
             // default); the bitmap is in the image cache under the element once a script drew on it. Fallback content is never rendered.
             var drawn = _images.TryGetImage(element, out _, out var bitmap);
@@ -309,12 +463,14 @@ public sealed partial class BoxTreeBuilder
 
         if (element.IsHtml && element.LocalName is HtmlNames.Video or HtmlNames.Audio)
         {
+            _volatileUses++;
             output.Add(BuildMedia(element, style, background));
             return;
         }
 
         if (element.IsHtml && element.LocalName == HtmlNames.Iframe)
         {
+            _volatileUses++;
             // A replaced element without natural size (300×150 by default); its children are never rendered.
             FrameContent? frame = _frames is not null && _frames.TryGetFrame(element, out var content) ? content : null;
             output.Add(new ReplacedBox(element, style, null, null, background) { Frame = frame });
@@ -323,6 +479,7 @@ public sealed partial class BoxTreeBuilder
 
         if (element.IsHtml && element.LocalName == HtmlNames.Object)
         {
+            _volatileUses++;
             // HTML §4.8.6 (#1483): an object whose data loaded as an image is a replaced element showing it, one whose data
             // loaded as a document shows its nested document (300×150 by default, as an iframe); otherwise, while it loads and
             // when it failed or has an unsupported type, it represents its fallback content, its children.
@@ -344,6 +501,8 @@ public sealed partial class BoxTreeBuilder
 
         if (BuildFormControl(element, style, background, output))
         {
+            // Its boxes show the control's state and text measured with the fonts (a web font may arrive later).
+            _volatileUses++;
             return;
         }
 
@@ -459,6 +618,17 @@ public sealed partial class BoxTreeBuilder
         {
             BuildDetailsChildren(details, parentStyle, output);
             return;
+        }
+
+        if (parent is SlotElement)
+        {
+            // A slot's assigned nodes change without a change below it (the light tree's marks go to the host).
+            _volatileUses++;
+        }
+        else if (parent is Element { ShadowRoot: { } shadowRoot })
+        {
+            _volatileUses++;
+            shadowRoot.ClearLayoutFlags();
         }
 
         foreach (var child in parent.FlatTreeChildren)
@@ -824,7 +994,14 @@ public sealed partial class BoxTreeBuilder
         BackgroundImage?[]? resolved = null;
         for (var i = 0; i < layers.Count; i++)
         {
-            if (layers[i].Image is UrlImage { Url: var url } && _images.TryGetImage(url, out var size, out var image))
+            if (layers[i].Image is not UrlImage { Url: var url })
+            {
+                continue;
+            }
+
+            // The image may load (or fail) after this build.
+            _volatileUses++;
+            if (_images.TryGetImage(url, out var size, out var image))
             {
                 resolved ??= new BackgroundImage?[layers.Count];
                 resolved[i] = new BackgroundImage(image, size, size is { Width: > 0, Height: > 0 } ? null : _images.GetNaturalRatio(image));
@@ -855,7 +1032,14 @@ public sealed partial class BoxTreeBuilder
         BackgroundImage?[]? resolved = null;
         for (var i = 0; i < layers.Count; i++)
         {
-            if (layers[i].Image is UrlImage { Url: var url } && _images.TryGetImage(url, out var size, out var image))
+            if (layers[i].Image is not UrlImage { Url: var url })
+            {
+                continue;
+            }
+
+            // The image may load (or fail) after this build.
+            _volatileUses++;
+            if (_images.TryGetImage(url, out var size, out var image))
             {
                 resolved ??= new BackgroundImage?[layers.Count];
                 resolved[i] = new BackgroundImage(image, size, size is { Width: > 0, Height: > 0 } ? null : _images.GetNaturalRatio(image));
