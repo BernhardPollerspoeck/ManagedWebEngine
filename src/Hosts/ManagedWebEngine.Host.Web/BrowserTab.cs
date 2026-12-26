@@ -1270,6 +1270,11 @@ internal sealed class BrowserTab
                     await SendAsync(CaretMessage(caret, "main"), cancellationToken).ConfigureAwait(false);
                     break;
 
+                case PermissionRequested permission:
+                    // The test browser has no permission question (#1504): refused, prompt, so a page's query does not wait forever.
+                    await _engine.SendAsync(new PermissionAnswered(_page, permission.RequestId, Allowed: false), cancellationToken)
+                        .ConfigureAwait(false);
+                    break;
                 case AuthenticationRequested login:
                     // The test browser has no login dialog (#1299): cancelled, the server's 401 page is shown.
                     await _engine.SendAsync(new AuthenticationAnswered(_page, login.RequestId, Cancelled: true), cancellationToken)

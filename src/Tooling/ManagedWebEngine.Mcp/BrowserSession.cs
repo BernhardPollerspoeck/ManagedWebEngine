@@ -1260,6 +1260,10 @@ internal sealed class BrowserSession : IAsyncDisposable
                 _dialog = dialog;
                 break;
 
+            case PermissionRequested permission:
+                // The agent has no permission tool (#1504): refused, prompt, so a page's query does not wait forever.
+                _ = _connection.SendAsync(new PermissionAnswered(_page, permission.RequestId, Allowed: false)).AsTask();
+                break;
             case AuthenticationRequested login:
                 // The agent has no login tool (#1299): cancelled, the server's 401 page is shown, so no navigation hangs.
                 _ = _connection.SendAsync(new AuthenticationAnswered(_page, login.RequestId, Cancelled: true)).AsTask();
