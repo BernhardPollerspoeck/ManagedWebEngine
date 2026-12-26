@@ -56,7 +56,7 @@ internal sealed class GeneratorRun : Coroutine
     private object RunCode()
     {
         Suspending = false;
-        _realm.EnterCall();
+        _realm.EnterCall(_callee);
         _realm.DebugState?.Enter(_callee, _thisValue);
         try
         {

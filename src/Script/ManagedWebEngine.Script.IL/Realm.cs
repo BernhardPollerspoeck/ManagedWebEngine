@@ -103,15 +103,17 @@ internal sealed partial class Realm : IScriptRealm
     {
         var error = new JsError(ErrorPrototypes.GetValueOrDefault(name) ?? ErrorPrototype);
         error.SetHidden("message", message);
-        error.SetHidden("stack", StackOf(name, message));
+        error.SetHidden("stack", (message.Length == 0 ? name : name + ": " + message) + error.Frames);
         return error;
     }
 
     // ----- Limits -----
 
-    public void EnterCall()
+    /// <summary>A call of <paramref name="function"/> (null: the top level of a script or module from <paramref name="origin"/>).</summary>
+    public void EnterCall(ScriptFunctionObject? function, ScriptOrigin? origin = null)
     {
         _depth++;
+        PushFrame(function, origin);
         if (_options.Limits.MaxRecursionDepth is { } max && _depth > max)
         {
             _depth--;
@@ -298,6 +300,7 @@ internal sealed partial class Realm : IScriptRealm
         {
             var previousUrl = _scriptUrl;
             _scriptUrl = source.Url;
+            EnterCall(null, new ScriptOrigin(source.Url, source.LineOffset));
             DebugState?.Enter(null, GlobalObject);
             try
             {
@@ -306,6 +309,7 @@ internal sealed partial class Realm : IScriptRealm
             finally
             {
                 DebugState?.Exit();
+                ExitCall();
                 _scriptUrl = previousUrl;
             }
         });
@@ -386,7 +390,11 @@ internal sealed partial class Realm : IScriptRealm
         Operations.CurrentRealm = this;
         var depth = _depth;
         var frames = DebugState?.Frames.Count ?? 0;
-        if (outermost)
+        // A tool's call while the realm is paused (an evaluation on a frame, a getter of a scope, a description) is a job of
+        // its own under fresh limits, as an outermost one; the paused job's limits come back afterwards.
+        var inPause = !outermost && DebugState?.IsPaused == true;
+        var pausedLimits = inPause ? SaveLimits() : default;
+        if (outermost || inPause)
         {
             _deadline = _options.Limits.Timeout is { } timeout ? Stopwatch.GetTimestamp() + (long)(timeout.TotalSeconds * Stopwatch.Frequency) : long.MaxValue;
             _statements = 0;
@@ -440,6 +448,11 @@ internal sealed partial class Realm : IScriptRealm
                 _measuring = false;
             }
 
+            if (inPause)
+            {
+                RestoreLimits(pausedLimits);
+            }
+
             Operations.CurrentRealm = previous;
         }
     }
@@ -450,6 +463,13 @@ internal sealed partial class Realm : IScriptRealm
         {
             var name = SafeString(Operations.Get(error, "name"));
             var message = SafeString(Operations.Get(error, "message"));
+            // The console shows the frames below the message (#1449, as Jint's): those the error was made with, and where.
+            if (error is JsError { Location: { } location } made)
+            {
+                return new ScriptError(ScriptErrorKind.Runtime, message.Length > 0 ? $"{name}: {message}" : name,
+                    made.Frames.TrimStart('\n'), location.Url, location.Line, location.Column) { Name = name };
+            }
+
             return new ScriptError(ScriptErrorKind.Runtime, message.Length > 0 ? $"{name}: {message}" : name, null, url, 0, 0) { Name = name };
         }
 

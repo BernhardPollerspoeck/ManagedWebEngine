@@ -228,9 +228,22 @@ internal static partial class Runtime
 
     // ----- The debugger's sequence points (Debugger.cs): compiled only into code of a realm with a debugger -----
 
-    public static void DebugStep(DebugPoint point, Env? env) => R.DebugState?.Step(point, env);
+    /// <summary>A call or construct: the frame is at its site, for Error.prototype.stack (Realm.Frames.cs).</summary>
+    public static void At(CallSite site) => R.At(site);
 
-    public static void DebugAt(DebugPoint point) => R.DebugState?.At(point);
+    public static void DebugStep(DebugPoint point, Env? env)
+    {
+        var realm = R;
+        realm.At(point.Site);
+        realm.DebugState?.Step(point, env);
+    }
+
+    public static void DebugAt(DebugPoint point)
+    {
+        var realm = R;
+        realm.At(point.Site);
+        realm.DebugState?.At(point);
+    }
 
     public static void DebuggerStatement(DebugPoint point, Env? env) => R.DebugState?.DebuggerStatement(point, env);
 

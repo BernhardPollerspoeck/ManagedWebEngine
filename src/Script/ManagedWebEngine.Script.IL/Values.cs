@@ -877,8 +877,8 @@ internal sealed class JsStringObject : JsObject
 /// <summary>
 /// An error object ([[ErrorData]]) with V8's own <c>stack</c>: as in V8, its text is made when it is first read, so a
 /// subclass's constructor can still set <c>name</c> and <c>message</c> after <c>super(...)</c>. The first line is the
-/// error's name and message; the frames follow, taken when the error is made: in a realm with a debugger (whose code has
-/// sequence points, Debugger.cs) the real ones, otherwise one anonymous frame.
+/// error's name and message; the frames follow, taken when the error is made (Realm.Frames.cs; one anonymous frame when no
+/// script code runs).
 /// </summary>
 internal sealed class JsError : JsObject
 {
@@ -891,9 +891,17 @@ internal sealed class JsError : JsObject
     public JsError(JsObject? prototype) : base(prototype)
     {
         Internal = "Error";
-        _frames = Operations.CurrentRealm?.StackFrames() ?? Realm.AnonymousFrame;
+        var stack = Operations.CurrentRealm?.CaptureStack();
+        _frames = stack?.Frames ?? Realm.AnonymousFrame;
+        Location = stack is { } s ? (s.Url, s.Line, s.Column) : null;
         DefineOwn("stack", new PropertySlot(Pending, PropertyFlags.Writable | PropertyFlags.Configurable));
     }
+
+    /// <summary>The frames of its stack as V8 writes them, each line "\n    at ...".</summary>
+    public string Frames => _frames;
+
+    /// <summary>Where the innermost frame was when the error was made; null when no script code ran.</summary>
+    public (string Url, int Line, int Column)? Location { get; }
 
     public override PropertySlot? GetOwn(string key)
     {

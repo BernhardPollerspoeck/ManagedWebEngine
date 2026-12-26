@@ -6,6 +6,7 @@ namespace ManagedWebEngine.Script.IL;
 internal sealed partial class Realm
 {
     private long _pausedAt;
+    private long _deadlineDuringPause;
 
     /// <summary>The debugger of a realm with a debug host; null without one, and then no code has sequence points.</summary>
     public ILDebugger? DebugState { get; private set; }
@@ -43,5 +44,12 @@ internal sealed partial class Realm
         _deadline = _deadlineDuringPause == long.MaxValue ? long.MaxValue : _deadlineDuringPause + (Stopwatch.GetTimestamp() - _pausedAt);
     }
 
-    private long _deadlineDuringPause;
+    /// <summary>The state of the limits of the paused job, while a tool's call runs under fresh ones.</summary>
+    private (long Deadline, long Statements, long HeapBaseline, long AllocatedAtRecount, long Retained, int Collections,
+        long NextForcedCollection, bool Measuring) SaveLimits() =>
+        (_deadline, _statements, _heapBaseline, _allocatedAtRecount, _retained, _collections, _nextForcedCollection, _measuring);
+
+    private void RestoreLimits((long Deadline, long Statements, long HeapBaseline, long AllocatedAtRecount, long Retained, int Collections,
+        long NextForcedCollection, bool Measuring) limits) =>
+        (_deadline, _statements, _heapBaseline, _allocatedAtRecount, _retained, _collections, _nextForcedCollection, _measuring) = limits;
 }

@@ -44,6 +44,9 @@ internal sealed class ModuleRecord(Realm realm, string url)
 
     public string Url { get; } = url;
 
+    /// <summary>The lines before an inline module in its document, for the frames of Error.prototype.stack.</summary>
+    public int LineOffset { get; init; }
+
     public ModuleCode? Code;
     public CompileScope Scope = null!;
     public Env Env = null!;

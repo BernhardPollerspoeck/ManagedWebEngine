@@ -1,3 +1,5 @@
+using ManagedWebEngine.Script.Parser;
+
 namespace ManagedWebEngine.Script.IL;
 
 /// <summary>eval: the global function (indirect eval) and the code both kinds of eval run.</summary>
@@ -20,7 +22,43 @@ internal sealed partial class Realm
             throw new JsThrow(MakeError("EvalError", refusal));
         }
 
-        return CompileAndRunEval(text, strict, env, inParameters);
+        return DebugState is { } debugger ? CompileAndRunDebuggableEval(text, strict, env, inParameters, debugger)
+            : CompileAndRunEval(text, strict, env, inParameters);
+    }
+
+    /// <summary>
+    /// The page's eval with a debugger: its code is a script of its own (no URL, as Chrome's VM scripts) with sequence points,
+    /// compiled outside the engine's eval cache.
+    /// </summary>
+    private object CompileAndRunDebuggableEval(string text, bool strict, Env? env, bool inParameters, ILDebugger debugger)
+    {
+        var parsed = JavaScriptParser.ParseScript(text, new ParserOptions { Strict = strict });
+        if (parsed.Error is { } error)
+        {
+            throw new JsThrow(MakeError("SyntaxError", error.Message));
+        }
+
+        var program = parsed.Program!;
+        if (inParameters && !program.Strict && program.Scope.VarNames.Contains("arguments"))
+        {
+            throw new JsThrow(MakeError("SyntaxError", "Identifier 'arguments' has already been declared"));
+        }
+
+        EvalCode code;
+        try
+        {
+            code = Compiler.CompileEval(program, text, debugger.Parsed(string.Empty, text, 0, program));
+        }
+        catch (NotSupportedSyntaxException notSupported)
+        {
+            throw new JsThrow(MakeError("SyntaxError", notSupported.Message));
+        }
+        catch (InvalidOperationException compileError)
+        {
+            throw new JsThrow(MakeError("SyntaxError", "This control flow is not supported yet (" + compileError.Message + ")"));
+        }
+
+        return code(env);
     }
 
     /// <summary>

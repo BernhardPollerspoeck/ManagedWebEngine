@@ -151,7 +151,7 @@ internal sealed class AsyncFunctionRun : Coroutine
         {
             object result;
             Suspending = false;
-            _realm.EnterCall();
+            _realm.EnterCall(_callee);
             _realm.DebugState?.Enter(_callee, _thisValue);
             try
             {

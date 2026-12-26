@@ -1,9 +1,10 @@
 namespace ManagedWebEngine.Script.IL;
 
 // The debugger of the own engine (contracts.md 9.102 "debugger", #1497): a realm with a ScriptRealmOptions.Debugger host
-// compiles its scripts with sequence points (Runtime.DebugStep before every statement, Runtime.DebugAt before every call), its
-// script functions push a DebugFrame each, and the debugger decides at each sequence point whether to pause: a breakpoint, a
-// step by the depth of the frame stack, a requested pause. A realm without a debug host compiles without any of it.
+// compiles its scripts and modules with sequence points (Runtime.DebugStep before every statement, Runtime.DebugAt before every
+// call), its script functions push a DebugFrame each, and the debugger decides at each sequence point whether to pause: a
+// breakpoint, a step by the depth of the frame stack, a requested pause, a thrown exception. A realm without a debug host
+// compiles without any of it.
 
 /// <summary>A script compiled with sequence points: its contract info and where its statements start.</summary>
 internal sealed class DebugScript(ScriptInfo info, Parser.Program program)
@@ -13,13 +14,21 @@ internal sealed class DebugScript(ScriptInfo info, Parser.Program program)
 
     public ScriptInfo Info { get; } = info;
 
+    /// <summary>The lines of the resource the script covers: a breakpoint outside them belongs to another script of the URL.</summary>
+    public (int First, int Last) Lines { get; } = (info.LineOffset + 1, info.LineOffset + 1 + info.Source.Count(c => c == '\n'));
+
+    /// <summary>A parser position as the debugger counts it: the resource's line (1-based) and a 1-based column.</summary>
+    public (int Line, int Column) Position(Parser.SourcePosition position) => (position.Line + Info.LineOffset, position.Column + 1);
+
     /// <summary>
     /// The starts of every statement that gets a sequence point (in the resource's lines, 1-based columns), sorted: a
     /// breakpoint resolves to the first at or after it, also in functions that are not compiled yet.
     /// </summary>
-    public List<(int Line, int Column)> StatementStarts { get; } = Starts(program, info.LineOffset);
+    public List<(int Line, int Column)> StatementStarts => _starts ??= Starts(program);
 
-    private static List<(int Line, int Column)> Starts(Parser.Program program, int lineOffset)
+    private List<(int Line, int Column)>? _starts;
+
+    private List<(int Line, int Column)> Starts(Parser.Program program)
     {
         var starts = new List<(int Line, int Column)>();
         var pending = new Stack<object>();
@@ -47,7 +56,7 @@ internal sealed class DebugScript(ScriptInfo info, Parser.Program program)
 
             if (node is Parser.Statement and not (Parser.BlockStatement or Parser.EmptyStatement or Parser.DebuggerStatement))
             {
-                starts.Add((node.Start.Line + lineOffset, node.Start.Column + 1));
+                starts.Add(Position(node.Start));
             }
 
             var properties = s_children.GetOrAdd(node.GetType(), type => type.GetProperties()
@@ -74,9 +83,12 @@ internal sealed class DebugScript(ScriptInfo info, Parser.Program program)
 /// A sequence point: the start of a statement (or of a call) in the resource's lines (1-based) and columns (1-based), and whether
 /// a <c>try</c> with a catch clause of its function encloses it (for pausing on uncaught exceptions).
 /// </summary>
-internal sealed class DebugPoint(DebugScript script, int line, int column, bool inTry)
+internal sealed class DebugPoint(DebugScript script, int line, int column, bool inTry, CallSite site)
 {
     public DebugScript Script { get; } = script;
+
+    /// <summary>The same place as a call site of Error.prototype.stack (Realm.Frames.cs).</summary>
+    public CallSite Site { get; } = site;
 
     public int Line { get; } = line;
 
@@ -105,12 +117,9 @@ internal sealed class DebugFrame(ScriptFunctionObject? function, object thisValu
 /// <summary>The debugger of one realm of the own engine (<see cref="IScriptDebugger"/>).</summary>
 internal sealed class ILDebugger(Realm realm, IScriptDebugHost host) : IScriptDebugger
 {
-    public Realm Realm { get; } = realm;
-
     private const string PauseGroup = "debugger-paused";
 
     private readonly List<ScriptInfo> _scripts = [];
-    private readonly Dictionary<string, List<DebugScript>> _byUrl = new(StringComparer.Ordinal);
     private readonly HashSet<(string Url, int Line, int Column)> _breakpoints = [];
     private int _version;
     private int _lastScript;
@@ -118,6 +127,11 @@ internal sealed class ILDebugger(Realm realm, IScriptDebugHost host) : IScriptDe
     private int _stepDepth;
     private volatile bool _pauseRequested;
     private bool _paused;
+
+    public Realm Realm { get; } = realm;
+
+    /// <summary>The realm is paused: the host's tool calls run now, each under fresh limits (Realm.Execute).</summary>
+    public bool IsPaused => _paused;
 
     /// <summary>The frames of the running code, the outermost first.</summary>
     public List<DebugFrame> Frames { get; } = [];
@@ -150,17 +164,11 @@ internal sealed class ILDebugger(Realm realm, IScriptDebugHost host) : IScriptDe
 
     public void RequestPause() => _pauseRequested = true;
 
-    /// <summary>A classic script is about to be compiled: the host learns it.</summary>
+    /// <summary>A classic script or a module is about to be compiled: the host learns it.</summary>
     public DebugScript Parsed(string url, string text, int lineOffset, Parser.Program program)
     {
         var script = new DebugScript(new ScriptInfo($"{Realm.Number}.{++_lastScript}", url, text, lineOffset), program);
         _scripts.Add(script.Info);
-        if (!_byUrl.TryGetValue(url, out var list))
-        {
-            _byUrl[url] = list = [];
-        }
-
-        list.Add(script);
         host.ScriptParsed(script.Info);
         return script;
     }
@@ -168,8 +176,8 @@ internal sealed class ILDebugger(Realm realm, IScriptDebugHost host) : IScriptDe
     /// <summary>A sequence point of a script, made when its code is compiled.</summary>
     public static DebugPoint NewPoint(DebugScript script, Parser.SourcePosition position, bool inTry)
     {
-        var point = new DebugPoint(script, position.Line + script.Info.LineOffset, position.Column + 1, inTry);
-        return point;
+        var (line, column) = script.Position(position);
+        return new DebugPoint(script, line, column, inTry, new CallSite(position.Line, position.Column + 1));
     }
 
     // ----- At run time -----
@@ -191,30 +199,6 @@ internal sealed class ILDebugger(Realm realm, IScriptDebugHost host) : IScriptDe
         {
             Frames.RemoveRange(count, Frames.Count - count);
         }
-    }
-
-    /// <summary>
-    /// The frames of Error.prototype.stack as V8 writes them, innermost first ("\n    at name (url:line:column)", at most ten,
-    /// V8's default stack trace limit); null while no script frame runs.
-    /// </summary>
-    public string? StackFrames()
-    {
-        var text = new System.Text.StringBuilder();
-        var count = 0;
-        for (var i = Frames.Count - 1; i >= 0 && count < 10; i--)
-        {
-            if (Frames[i].Point is not { } point)
-            {
-                continue;
-            }
-
-            var location = $"{point.Script.Info.Url}:{point.Line}:{point.Column}";
-            var name = Frames[i].Function?.Template.Name ?? string.Empty;
-            text.Append("\n    at ").Append(name.Length > 0 ? $"{name} ({location})" : location);
-            count++;
-        }
-
-        return count > 0 ? text.ToString() : null;
     }
 
     /// <summary>A job of the realm ended: a step still pending ends with it (the next task does not pause for it).</summary>
@@ -318,6 +302,11 @@ internal sealed class ILDebugger(Realm realm, IScriptDebugHost host) : IScriptDe
     /// </summary>
     private static bool Resolves(int line, int column, DebugPoint point)
     {
+        if (line < point.Script.Lines.First || line > point.Script.Lines.Last)
+        {
+            return false;
+        }
+
         foreach (var start in point.Script.StatementStarts)
         {
             if (start.Line > line || (start.Line == line && start.Column >= column))
@@ -336,14 +325,16 @@ internal sealed class ILDebugger(Realm realm, IScriptDebugHost host) : IScriptDe
         _paused = true;
         var depth = Frames.Count;
         ScriptResumeAction action;
+        PausedState? pause = null;
         Realm.SuspendLimits();
         try
         {
-            var pause = new PausedState(this, reason, exception);
+            pause = new PausedState(this, reason, exception);
             action = host.Paused(pause);
         }
         finally
         {
+            pause?.End();
             _paused = false;
             Realm.ResumeLimits();
             Realm.ReleaseObjectGroup(PauseGroup);
@@ -362,6 +353,7 @@ internal sealed class ILDebugger(Realm realm, IScriptDebugHost host) : IScriptDe
     {
         private readonly ILDebugger _debugger;
         private readonly List<DebugFrame> _frames;
+        private bool _ended;
 
         public PausedState(ILDebugger debugger, ScriptPauseReason reason, object? exception)
         {
@@ -381,8 +373,16 @@ internal sealed class ILDebugger(Realm realm, IScriptDebugHost host) : IScriptDe
 
         public string ObjectGroup => PauseGroup;
 
+        /// <summary>The realm goes on: the pause's frames and environments are no longer valid.</summary>
+        public void End() => _ended = true;
+
         public ScriptEvaluation EvaluateOnFrame(int frameIndex, string expression, ScriptValueOptions options)
         {
+            if (_ended)
+            {
+                throw new InvalidOperationException("The realm is no longer paused.");
+            }
+
             ArgumentOutOfRangeException.ThrowIfNegative(frameIndex);
             ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(frameIndex, _frames.Count);
             var frame = _frames[frameIndex];
@@ -394,6 +394,7 @@ internal sealed class ILDebugger(Realm realm, IScriptDebugHost host) : IScriptDe
             var realm = _debugger.Realm;
             var point = frame.Point;
             var scopes = new List<ScriptScope>();
+            // Only the variables of environments with a scope are listed; the script's own environment holds only its this.
             var sawFunction = false;
             for (var env = frame.Env; env is not null; env = env.Parent)
             {
@@ -402,10 +403,8 @@ internal sealed class ILDebugger(Realm realm, IScriptDebugHost host) : IScriptDe
                     continue;
                 }
 
-                var names = scope.Names.Where(n => !n.Key.StartsWith('%')).ToList();
                 if (env.Parent is null && !scope.VarScope)
                 {
-                    // The script's own environment: only its this.
                     continue;
                 }
 
@@ -414,6 +413,10 @@ internal sealed class ILDebugger(Realm realm, IScriptDebugHost host) : IScriptDe
                 if (env.With is not null)
                 {
                     type = ScriptScopeType.With;
+                }
+                else if (scope.Module is not null)
+                {
+                    type = ScriptScopeType.Module;
                 }
                 else if (sawFunction)
                 {
@@ -436,7 +439,7 @@ internal sealed class ILDebugger(Realm realm, IScriptDebugHost host) : IScriptDe
                 }
 
                 var variables = new JsObject(realm.ObjectPrototype);
-                foreach (var (name, (index, _, _)) in names)
+                foreach (var (name, (index, _, _)) in scope.Names.Where(n => !n.Key.StartsWith('%')))
                 {
                     if (index < env.Slots.Length && env.Slots[index] is { } value and not Hole)
                     {

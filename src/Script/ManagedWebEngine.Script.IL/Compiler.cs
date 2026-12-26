@@ -176,8 +176,8 @@ internal sealed partial class Compiler
     /// The function the Function constructor makes: <paramref name="node"/> parsed from <paramref name="source"/>, closing
     /// over the global scope only.
     /// </summary>
-    public static FunctionTemplate DynamicFunction(FunctionExpression node, string source) =>
-        new(node, new CompileScope(null, null), FunctionKind.Normal, "anonymous", source);
+    public static FunctionTemplate DynamicFunction(FunctionExpression node, string source, DebugScript? debug = null) =>
+        new(node, new CompileScope(null, null), FunctionKind.Normal, "anonymous", source) { Debug = debug };
 
     /// <summary>Compiles a function's body (lazily, on its first call).</summary>
     public static FunctionCode CompileFunction(FunctionTemplate template, CompileScope? outer)
@@ -1034,7 +1034,7 @@ internal sealed partial class Compiler
             case CallExpression call:
                 return Call(call);
             case NewExpression newExpression:
-                return E.Call(Op(nameof(Operations.Construct)), Expr(newExpression.Callee), Arguments(newExpression.Arguments),
+                return E.Call(Op(nameof(Operations.Construct)), Expr(newExpression.Callee), CallArguments(newExpression, newExpression.Arguments),
                     E.Constant(Describe(newExpression.Callee)));
             case FunctionExpression function:
                 return MakeFunction(function, string.Empty);
@@ -1157,8 +1157,8 @@ internal sealed partial class Compiler
             }
 
             return !member.Computed && member.Property is Identifier method
-                ? E.Call(E.Constant(new PropertyCache(method.Name)), CacheCall, Expr(member.Object), CallArguments(call), E.Constant(Describe(member)))
-                : E.Call(Op(nameof(Operations.CallMember)), Expr(member.Object), Key(member), CallArguments(call), E.Constant(Describe(member)));
+                ? E.Call(E.Constant(new PropertyCache(method.Name)), CacheCall, Expr(member.Object), CallArguments(call, call.Arguments), E.Constant(Describe(member)))
+                : E.Call(Op(nameof(Operations.CallMember)), Expr(member.Object), Key(member), CallArguments(call, call.Arguments), E.Constant(Describe(member)));
         }
 
         if (call.Callee is Identifier { Name: "eval" })
@@ -1171,24 +1171,20 @@ internal sealed partial class Compiler
             return DynamicCall(dynamic.Name, call);
         }
 
-        return E.Call(Op(nameof(Operations.Call)), Expr(callee), UndefinedConstant, CallArguments(call), E.Constant(Describe(callee)));
+        return E.Call(Op(nameof(Operations.Call)), Expr(callee), UndefinedConstant, CallArguments(call, call.Arguments), E.Constant(Describe(callee)));
     }
 
     /// <summary>
     /// A call's arguments; with a debugger, once they are evaluated the frame's position becomes the call's, so the call stack
     /// shows where each caller is.
     /// </summary>
-    private E CallArguments(CallExpression call)
+    private E CallArguments(Node call, IReadOnlyList<JsExpression> argumentNodes)
     {
-        var arguments = Arguments(call.Arguments);
-        if (_debug is null)
-        {
-            return arguments;
-        }
-
         var values = E.Variable(typeof(object[]), "callArguments");
-        return E.Block(typeof(object[]), [values], E.Assign(values, arguments),
-            E.Call(Rt(nameof(Runtime.DebugAt)), E.Constant(NewDebugPoint(call))), values);
+        var site = _debug is null
+            ? E.Call(Rt(nameof(Runtime.At)), E.Constant(new CallSite(call.Start.Line, call.Start.Column + 1)))
+            : E.Call(Rt(nameof(Runtime.DebugAt)), E.Constant(NewDebugPoint(call)));
+        return E.Block(typeof(object[]), [values], E.Assign(values, Arguments(argumentNodes)), site, values);
     }
 
     private DebugPoint NewDebugPoint(Node node) => ILDebugger.NewPoint(_debug!, node.Start, _tryDepth > 0);

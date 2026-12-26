@@ -39,7 +39,8 @@ internal sealed partial class Realm
         }
 
         // Compiled now, not on the first call: syntax the engine does not have yet is a SyntaxError of the constructor.
-        var template = Compiler.DynamicFunction(node, text);
+        // With a debugger the function's text is a script of its own (no URL, as Chrome's VM scripts) with sequence points.
+        var template = Compiler.DynamicFunction(node, text, DebugState?.Parsed(string.Empty, text, 0, parsed.Program));
         try
         {
             _ = template.Code;

@@ -27,7 +27,7 @@ internal sealed partial class Compiler
     private static E NewEnv(E parent, int size, CompileScope scope) => E.New(EnvConstructor, parent, E.Constant(size), E.Constant(scope));
 
     /// <summary>Compiles eval code (direct or indirect); its free names are resolved at run time in the caller's environments.</summary>
-    public static EvalCode CompileEval(Parser.Program program, string? source = null)
+    public static EvalCode CompileEval(Parser.Program program, string? source = null, DebugScript? debug = null)
     {
         var strict = program.Strict;
         var fn = new FunctionContext(strict);
@@ -35,7 +35,7 @@ internal sealed partial class Compiler
         // Strict eval code has its own variable environment; sloppy eval code declares its vars in the caller's.
         var scope = new CompileScope(boundary, fn) { VarScope = strict };
         var completion = E.Variable(typeof(object), "completion");
-        var compiler = new Compiler(fn, scope, source) { _completion = completion };
+        var compiler = new Compiler(fn, scope, source) { _completion = completion, _debug = debug };
         var caller = E.Parameter(typeof(Env), "caller");
         var env = E.Variable(typeof(Env), "evalEnv");
         scope.EnvVar = env;
