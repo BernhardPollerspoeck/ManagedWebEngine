@@ -10,9 +10,9 @@ internal sealed record Sample(TimeSpan Elapsed, string Process, int Pid, long Rs
     int? Gen2Collections = null, string? Site = null);
 
 /// <summary>
-/// The growth of one process (one name and id: a renderer started again after a crash is a series of its own) after the
+/// The growth of one process (one name and id: a renderer started again after a crash is a series of its own) after its
 /// warm-up: the least-squares slope of its resident set in MB per hour, the fit's R², the samples it rests on, and whether it is
-/// a leak suspect (slope above the threshold).
+/// a leak suspect (steady growth: slope above the threshold and R² at least <see cref="GrowthRating.MinRSquared"/>).
 /// </summary>
 internal sealed record Growth(string Process, int Pid, int Samples, double FirstMb, double LastMb, double MbPerHour, double RSquared,
     bool Suspect);
@@ -23,15 +23,23 @@ internal static class GrowthRating
     public const int MinSamples = 3;
 
     /// <summary>
-    /// The growth of every series in <paramref name="samples"/> after <paramref name="warmup"/>, in the order the series first
-    /// appear; a series with fewer than <see cref="MinSamples"/> samples after the warm-up is left out.
+    /// The least R² of a leak suspect: below it the resident set goes up and down with the sites more than it grows, which is
+    /// no steady growth.
+    /// </summary>
+    public const double MinRSquared = 0.5;
+
+    /// <summary>
+    /// The growth of every series in <paramref name="samples"/> after its warm-up (<paramref name="warmup"/> from the series'
+    /// first sample, so a renderer started again warms up too), in the order the series first appear; a series with fewer than
+    /// <see cref="MinSamples"/> samples after its warm-up is left out.
     /// </summary>
     public static IReadOnlyList<Growth> Rate(IEnumerable<Sample> samples, TimeSpan warmup, double thresholdMbPerHour)
     {
         var result = new List<Growth>();
-        foreach (var series in samples.Where(sample => sample.Elapsed >= warmup).GroupBy(sample => (sample.Process, sample.Pid)))
+        foreach (var series in samples.GroupBy(sample => (sample.Process, sample.Pid)))
         {
-            var points = series.OrderBy(sample => sample.Elapsed).ToList();
+            var start = series.Min(sample => sample.Elapsed);
+            var points = series.Where(sample => sample.Elapsed >= start + warmup).OrderBy(sample => sample.Elapsed).ToList();
             if (points.Count < MinSamples)
             {
                 continue;
@@ -39,7 +47,7 @@ internal static class GrowthRating
 
             var (slope, r2) = Fit(points.Select(p => (p.Elapsed.TotalHours, Mb(p.RssBytes))).ToList());
             result.Add(new Growth(series.Key.Process, series.Key.Pid, points.Count, Mb(points[0].RssBytes), Mb(points[^1].RssBytes),
-                slope, r2, slope > thresholdMbPerHour));
+                slope, r2, slope > thresholdMbPerHour && r2 >= MinRSquared));
         }
 
         return result;

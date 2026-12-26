@@ -44,6 +44,25 @@ public sealed class GrowthTests
     }
 
     [Fact]
+    public void A_restarted_renderer_warms_up_from_its_own_start_and_ups_and_downs_are_no_steady_growth()
+    {
+        // A renderer started again at 60 min grows steeply in its first 15 minutes, then stays flat.
+        var restarted = Series("tab-1", 40, 70, 800, 15).Select(s => s with { Elapsed = s.Elapsed + TimeSpan.FromMinutes(60) })
+            .Concat(Series("tab-1", 40, 270, 0, 45).Where(s => s.Elapsed > TimeSpan.FromMinutes(15)).Select(s => s with { Elapsed = s.Elapsed + TimeSpan.FromMinutes(60) }));
+        // A renderer that goes up and down by 300 MB between sites, upwards by about 100 MB/h overall.
+        var noisy = Enumerable.Range(0, 25).Select(i => new Sample(TimeSpan.FromMinutes(i * 5), "tab-2", 41,
+            (long)((i % 2 == 0 ? 100 : 400) + i * 10.0) * Mb));
+
+        var growth = GrowthRating.Rate([.. restarted, .. noisy], TimeSpan.FromMinutes(15), 5);
+
+        Assert.Equal(0, Assert.Single(growth, g => g.Process == "tab-1").MbPerHour, 3);
+        var up = Assert.Single(growth, g => g.Process == "tab-2");
+        Assert.True(up.MbPerHour > 5);
+        Assert.True(up.RSquared < GrowthRating.MinRSquared);
+        Assert.False(up.Suspect);
+    }
+
+    [Fact]
     public void A_series_with_too_few_samples_after_the_warm_up_is_not_rated()
     {
         var growth = GrowthRating.Rate(Series("gpu", 30, 50, 1000, 20), TimeSpan.FromMinutes(15), 50);

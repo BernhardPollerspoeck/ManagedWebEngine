@@ -54,16 +54,17 @@ internal static class Report
         var md = new StringBuilder("# Soak run\n\n");
         md.Append(Invariant, $"{options.Tabs} pages out of process, {result.Elapsed.TotalMinutes:0.0} min of {options.Duration.TotalMinutes:0} min, ")
             .Append(Invariant, $"a sample every {options.Interval.TotalSeconds:0} s, {options.Dwell.TotalSeconds:0} s per site, ")
-            .Append(Invariant, $"warm-up {options.Warmup.TotalMinutes:0.#} min, threshold {options.ThresholdMbPerHour:0.#} MB/h.\n\n");
+            .Append(Invariant, $"warm-up {options.Warmup.TotalMinutes:0.#} min per process, threshold {options.ThresholdMbPerHour:0.#} MB/h.\n\n");
 
         var suspects = growth.Where(g => g.Suspect).ToList();
         md.Append("## Verdict\n\n")
             .Append(suspects.Count == 0
-                ? "No leak suspect: no process grew faster than the threshold after the warm-up.\n"
+                ? "No leak suspect: no process grew steadily faster than the threshold after its warm-up.\n"
                 : $"{suspects.Count} leak suspect(s): {string.Join(", ", suspects.Select(g => $"{g.Process} ({g.MbPerHour.ToString("0.0", Invariant)} MB/h)"))}.\n")
             .Append(Invariant, $"\nCrash check: {(result.Kill.Done ? result.Kill.Passed ? "passed" : "FAILED" : "not done")}: {result.Kill.Detail}.\n");
 
-        md.Append("\n## Growth per process after the warm-up\n\n");
+        md.Append("\n## Growth per process after its warm-up\n\n")
+            .Append(Invariant, $"A leak suspect grows faster than the threshold with R² of at least {GrowthRating.MinRSquared:0.0#} (steady growth).\n\n");
         if (growth.Count == 0)
         {
             md.Append(Invariant, $"No series has {GrowthRating.MinSamples} samples after the warm-up.\n");
