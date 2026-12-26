@@ -65,6 +65,7 @@ public sealed class PrintPreviewDialog : Window
     private bool _busy;
     private bool _closed;
     private bool _working;
+    private int? _chosenPage;
 
     /// <summary>A preview of <paramref name="view"/>'s page; show it with <see cref="Window.ShowDialog(Window)"/> or <see cref="WebView.ShowPrintPreviewAsync"/>.</summary>
     public PrintPreviewDialog(WebView view)
@@ -274,7 +275,8 @@ public sealed class PrintPreviewDialog : Window
 
         index = Math.Clamp(index, 0, _slots.Count - 1);
         _scroller.Offset = new Vector(_scroller.Offset.X, _slots[index].Top);
-        CurrentPageIndex = index;
+        // The last pages may not reach the top of the view (the scroller stops at its end): the chosen page stays current there.
+        _chosenPage = index;
         UpdatePageLabel();
         Pump();
     }
@@ -399,18 +401,21 @@ public sealed class PrintPreviewDialog : Window
         {
             _pagesError.Text = "Ungültiger Seitenbereich, z. B. 1-5, 8, 11-13";
             _pagesError.IsVisible = true;
-            _print.IsEnabled = false;
             // No pages for options that cannot be printed: nothing is shown or asked for until the range is valid again.
-            _slots.Clear();
-            _pagePanel.Children.Clear();
-            _summary.Text = "Keine Seiten";
-            UpdatePageLabel();
+            ClearPages();
             return;
         }
 
         // The first selected page tells the page count and the page size.
         var first = ranges.Count == 0 ? 1 : ranges.Min(range => range.From);
-        if (await RenderAsync(options, $"{first}") is not { } preview || _dirty)
+        if (await RenderAsync(options, $"{first}") is not { } preview)
+        {
+            // The pages of the old options do not fit the new ones: none are shown until the next change lays out again.
+            ClearPages();
+            return;
+        }
+
+        if (_dirty)
         {
             return;
         }
@@ -425,6 +430,7 @@ public sealed class PrintPreviewDialog : Window
                 : (options.PaperSize.WidthMm, options.PaperSize.HeightMm);
         _slots.Clear();
         _pagePanel.Children.Clear();
+        _chosenPage = null;
         var top = _pagePanel.Margin.Top;
         foreach (var number in numbers)
         {
@@ -447,6 +453,16 @@ public sealed class PrintPreviewDialog : Window
         UpdatePageLabel();
         // The new slots are measured before the visible ones are known.
         UpdateLayout();
+    }
+
+    private void ClearPages()
+    {
+        _slots.Clear();
+        _pagePanel.Children.Clear();
+        _chosenPage = null;
+        _summary.Text = "Keine Seiten";
+        _print.IsEnabled = false;
+        UpdatePageLabel();
     }
 
     private async Task<PrintPreview?> RenderAsync(PdfPrintOptions options, string pages)
@@ -482,9 +498,21 @@ public sealed class PrintPreviewDialog : Window
             return;
         }
 
-        var middle = _scroller.Offset.Y + (_scroller.Viewport.Height / 3);
-        var index = _slots.FindLastIndex(slot => slot.Top <= middle);
-        CurrentPageIndex = Math.Max(0, index);
+        var offset = _scroller.Offset.Y;
+        var end = Math.Max(0, _scroller.Extent.Height - _scroller.Viewport.Height);
+        if (_chosenPage is { } chosen && chosen < _slots.Count
+            && (Math.Abs(offset - _slots[chosen].Top) < 1 || (_slots[chosen].Top >= end && Math.Abs(offset - end) < 1)))
+        {
+            CurrentPageIndex = chosen;
+        }
+        else
+        {
+            // Scrolled by the person: the page at the upper third of the view.
+            _chosenPage = null;
+            var middle = offset + (_scroller.Viewport.Height / 3);
+            CurrentPageIndex = Math.Max(0, _slots.FindLastIndex(slot => slot.Top <= middle));
+        }
+
         _pageLabel.Text = $"Seite {CurrentPageIndex + 1} von {_slots.Count}";
         _previous.IsEnabled = CurrentPageIndex > 0;
         _next.IsEnabled = CurrentPageIndex < _slots.Count - 1;

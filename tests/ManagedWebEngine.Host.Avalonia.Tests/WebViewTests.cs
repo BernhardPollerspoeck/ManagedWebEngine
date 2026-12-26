@@ -578,6 +578,40 @@ public sealed class WebViewTests
     });
 
     [Fact]
+    public Task The_print_preview_navigation_reaches_the_last_page_also_when_it_cannot_scroll_to_the_top_of_the_view() => Run((view, engine) =>
+    {
+        PrintPreviewDialog? opened = null;
+        view.PrintPreviewOpening = dialog =>
+        {
+            opened = dialog;
+            dialog.SystemPrintAvailable = () => Task.FromResult(false);
+        };
+        var closed = view.ShowPrintPreviewAsync();
+
+        // Two A5 landscape pages: both fit into the view almost, so the second never reaches its top.
+        AnswerPreview(engine, NextPreview(engine, 0), 2, 1, 793.7f, 559.4f);
+        var preview = opened!;
+        Pump(() => engine.Sent.OfType<PrintToPdf>().Count() > 1);
+        Assert.Equal(("2", 2), (engine.Sent.OfType<PrintToPdf>().Last().PreviewPages, preview.PageNumbers.Count));
+        AnswerPreview(engine, engine.Sent.OfType<PrintToPdf>().Last(), 2, 2, 793.7f, 559.4f);
+        Pump(() => !preview.IsBusy);
+        Assert.Equal("Seite 1 von 2", preview.PageLabel);
+
+        preview.GoToPage(preview.CurrentPageIndex + 1);
+        Pump(() => !preview.IsBusy);
+        Assert.Equal(("Seite 2 von 2", 1), (preview.PageLabel, preview.CurrentPageIndex));
+        // Back to the first page, and again to the last.
+        preview.GoToPage(preview.CurrentPageIndex - 1);
+        Pump(() => !preview.IsBusy);
+        Assert.Equal("Seite 1 von 2", preview.PageLabel);
+        preview.GoToPage(1);
+        Pump(() => !preview.IsBusy);
+        Assert.Equal("Seite 2 von 2", preview.PageLabel);
+        preview.Close();
+        Pump(() => closed.IsCompleted);
+    });
+
+    [Fact]
     public Task Every_option_of_the_print_preview_reaches_the_preview_the_system_print_dialog_and_the_pdf() => Run((view, engine) =>
     {
         var folder = Directory.CreateTempSubdirectory("mwe-preview-options-").FullName;
@@ -679,13 +713,14 @@ public sealed class WebViewTests
         return engine.Sent.OfType<PrintToPdf>().ElementAt(index);
     }
 
-    // An A4 page at the request's scale, one band, and the document's page count.
-    private static void AnswerPreview(ScriptedEngineConnection engine, PrintToPdf request, int total, int number)
+    // A page (A4 portrait unless given, in CSS px) at the request's scale, one band, and the document's page count.
+    private static void AnswerPreview(ScriptedEngineConnection engine, PrintToPdf request, int total, int number, float pageWidth = 793.7f,
+        float pageHeight = 1122.5f)
     {
-        var (width, height) = ((int)Math.Ceiling(793.7f * request.RasterScale), (int)Math.Ceiling(1122.5f * request.RasterScale));
+        var (width, height) = ((int)Math.Ceiling(pageWidth * request.RasterScale), (int)Math.Ceiling(pageHeight * request.RasterScale));
         engine.Deliver(new PrintBand(Page, request.RequestId, 0, width, height, 0, new byte[width * height * 4])
         {
-            PageNumber = number, PageWidth = 793.7f, PageHeight = 1122.5f,
+            PageNumber = number, PageWidth = pageWidth, PageHeight = pageHeight,
         });
         engine.Deliver(new PrintFinished(Page, request.RequestId, 1, null) { TotalPages = total });
     }

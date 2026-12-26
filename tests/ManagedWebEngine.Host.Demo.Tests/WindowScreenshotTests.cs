@@ -837,18 +837,24 @@ public sealed class WindowScreenshotTests
 
                 // window.print() after the confirm opens the print preview (#1485); "Drucken" there prints through the system dialog.
                 RunUntil(window, () => previews.Count == 1 && previews[0].IsVisible && previews[0].IsPrinterAvailable && !previews[0].IsBusy);
+                Assert.True(previews.Count == 1 && previews[0].IsVisible && previews[0].IsPrinterAvailable && !previews[0].IsBusy, $"Waited in vain: previews.Count == 1 && previews[0].IsVisible && previews[0].IsPrinterAvailable && !previews[0].IsBusy (previews {previews.Count}, printed {printed.Count})");
                 previews[0].PrintButton.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.Button.ClickEvent));
                 RunUntil(window, () => printed.Count == 1 && !previews[0].IsVisible);
+                Assert.True(printed.Count == 1 && !previews[0].IsVisible, $"Waited in vain: printed.Count == 1 && !previews[0].IsVisible (previews {previews.Count}, printed {printed.Count})");
                 // Ctrl+P and the menu entry "Drucken…" open the preview too; its "Kopf- und Fußzeilen" asks for headers and footers.
                 window.KeyPressQwerty(PhysicalKey.P, RawInputModifiers.Control);
                 RunUntil(window, () => previews.Count == 2 && previews[1].IsVisible && previews[1].IsPrinterAvailable && !previews[1].IsBusy);
+                Assert.True(previews.Count == 2 && previews[1].IsVisible && previews[1].IsPrinterAvailable && !previews[1].IsBusy, $"Waited in vain: previews.Count == 2 && previews[1].IsVisible && previews[1].IsPrinterAvailable && !previews[1].IsBusy (previews {previews.Count}, printed {printed.Count})");
                 previews[1].Close();
                 window.PrintMenuItem.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
                 RunUntil(window, () => previews.Count == 3 && previews[2].IsVisible && previews[2].IsPrinterAvailable && !previews[2].IsBusy);
+                Assert.True(previews.Count == 3 && previews[2].IsVisible && previews[2].IsPrinterAvailable && !previews[2].IsBusy, $"Waited in vain: previews.Count == 3 && previews[2].IsVisible && previews[2].IsPrinterAvailable && !previews[2].IsBusy (previews {previews.Count}, printed {printed.Count})");
                 previews[2].HeadersBox.IsChecked = true;
                 RunUntil(window, () => !previews[2].IsBusy);
+                Assert.True(!previews[2].IsBusy, $"Waited in vain: !previews[2].IsBusy (previews {previews.Count}, printed {printed.Count})");
                 previews[2].PrintButton.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.Button.ClickEvent));
                 RunUntil(window, () => printed.Count == 2 && !previews[2].IsVisible);
+                Assert.True(printed.Count == 2 && !previews[2].IsVisible, $"Waited in vain: printed.Count == 2 && !previews[2].IsVisible (previews {previews.Count}, printed {printed.Count})");
                 // "Kopf- und Fußzeilen" of the menu (#1455): checked, "Als PDF drucken…" asks for a file and prints with them.
                 window.HeadersAndFootersMenuItem.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
                 window.PrintToPdfMenuItem.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));

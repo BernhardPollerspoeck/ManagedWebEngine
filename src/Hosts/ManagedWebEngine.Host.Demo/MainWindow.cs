@@ -53,8 +53,7 @@ internal sealed class MainWindow : Window
     };
     private readonly Button _masked = new() { Content = "Maskiert als Firefox", Margin = new Thickness(4, 0, 0, 0), IsVisible = false };
     private bool _headersAndFooters;
-    private bool _printPreviewOpen;
-    /// <summary>The menu entry "Drucken…" of the window's menu "⋮": the system print dialog, also Ctrl+P (#1304).</summary>
+    /// <summary>The menu entry "Drucken…" of the window's menu "⋮": the print preview (#1485), also Ctrl+P.</summary>
     internal MenuItem PrintMenuItem { get; } = new() { Header = "Drucken…", InputGesture = new KeyGesture(Key.P, KeyModifiers.Control) };
 
     /// <summary>The menu entry "Als PDF drucken…" of the window's menu "⋮" (#1301).</summary>
@@ -397,23 +396,9 @@ internal sealed class MainWindow : Window
     /// Ctrl+P, the menu entry "Drucken…" and window.print() (#1485): the web view's print preview, with the system print dialog
     /// ("Drucker") and "Als PDF speichern" as destinations. One at a time: a window.print() while it is open does nothing.
     /// </summary>
-    internal async Task PrintAsync()
-    {
-        if (_printPreviewOpen)
-        {
-            return;
-        }
-
-        _printPreviewOpen = true;
-        try
-        {
-            await _view.ShowPrintPreviewAsync();
-        }
-        finally
-        {
-            _printPreviewOpen = false;
-        }
-    }
+    internal Task PrintAsync() =>
+        // An open preview is one of the window's owned windows until it closes (Closed removes it at once).
+        OwnedWindows.OfType<PrintPreviewDialog>().Any() ? Task.CompletedTask : _view.ShowPrintPreviewAsync();
 
     /// <summary>The menu entry "Als PDF drucken…" (#1301): asks for a file and prints the page into it as PDF (A4), without the preview.</summary>
     internal async Task PrintToPdfAsync()
