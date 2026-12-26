@@ -1,0 +1,13 @@
+dom/events/AddEventListenerOptions-once.any.html	Once listener should be invoked only once
+dom/events/AddEventListenerOptions-passive.any.html	Supports passive option on addEventListener only
+dom/events/Event-constructors.any.html	Event-constructors
+dom/events/Event-returnValue.html	When an event is created, returnValue should be initialized to true.
+dom/events/EventTarget-add-remove-listener.any.html	Removing an event listener without explicit capture arg should succeed
+dom/events/EventTarget-addEventListener.any.html	Adding a null event listener should succeed
+dom/events/EventTarget-constructible.any.html	A constructed EventTarget can be used as expected
+dom/events/EventTarget-removeEventListener.any.html	removing a null event listener should succeed
+dom/events/event-global-replaceable.html	Setting window.event replaces it
+dom/events/non-cancelable-when-passive/generic-events-stay-cancelable.html	A generic event with only passive listeners remains cancelable
+dom/events/non-cancelable-when-passive/synthetic-events-cancelable.html	Synthetic wheel event with interface WheelEvent is not cancelable
+dom/events/passive-by-default-non-node.html	wheel listeners on EventTarget are not passive by default
+dom/events/window-composed-path.html	window target has an empty path after dispatch
