@@ -222,7 +222,7 @@ internal sealed class SoakRun(SoakOptions options, IReadOnlyList<Site> sites)
 
     /// <summary>
     /// The verdict of the crash check: the killed renderer's page crashed and loaded again on a new renderer, and every other
-    /// page kept its renderer (the same process id before and after) without a crash in between.
+    /// page that had a renderer at the kill kept it (the same process id before and after) without a crash in between.
     /// </summary>
     internal static KillCheck Judge(int? victim, bool crashSeen, bool othersCrashed, TimeSpan? reloadedAt,
         IReadOnlyDictionary<int, int?> othersBefore, IReadOnlyDictionary<int, int?> othersAfter)
@@ -232,7 +232,9 @@ internal sealed class SoakRun(SoakOptions options, IReadOnlyList<Site> sites)
             return new KillCheck(true, false, "the first page had no renderer to kill");
         }
 
-        var changed = othersBefore.Where(pair => othersAfter.GetValueOrDefault(pair.Key) != pair.Value).Select(pair => pair.Key + 1).ToList();
+        // A page without a renderer at the kill (crashed before, its new one not started yet) is not hit by the kill.
+        var changed = othersBefore.Where(pair => pair.Value is not null && othersAfter.GetValueOrDefault(pair.Key) != pair.Value)
+            .Select(pair => pair.Key + 1).ToList();
         var problems = new List<string>();
         if (!crashSeen)
         {
