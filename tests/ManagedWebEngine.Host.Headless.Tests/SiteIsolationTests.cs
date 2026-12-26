@@ -502,6 +502,46 @@ public sealed class SiteIsolationTests
     [InlineData("http://localhost:5000", "localhost", true)]
     [InlineData("https://login.example.com", "com", false)]
     [InlineData("https://shop.example.co.uk", "co.uk", false)]
+    [Fact]
+    public async Task A_cross_site_frame_asks_for_a_permission_with_its_own_origin_only_with_the_allow_attribute()
+    {
+        // #1504: the localhost frame of a 127.0.0.1 page, in its own process, queries the camera permission; with
+        // allow="camera" the host is asked as the top-level page's for the frame's origin and its answer reaches the frame,
+        // without it the frame's Permissions Policy refuses it ("denied") and the host is never asked.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(90));
+        await using var server = new TwoSiteServer();
+        await using var manager = new RendererProcessManager(HeadlessEngine.RendererPath, ["--no-caret-blink"]);
+        await using var reader = new Reader(manager, timeout.Token);
+        var requests = new List<PermissionRequested>();
+        var results = new Dictionary<PageId, string>();
+        foreach (var (page, query) in ((PageId, string)[])[(CrossSite, "?allow"), (SameSite, "")])
+        {
+            await manager.SendAsync(new CreatePage(page, 400, 240, 1), timeout.Token);
+            await manager.SendAsync(new Navigate(page, new NavigationId(1), server.Url("127.0.0.1", "/permissions.html" + query)), timeout.Token);
+            while (!results.ContainsKey(page))
+            {
+                switch (await reader.UntilAsync(m => (m is PermissionRequested asked && !requests.Contains(asked))
+                    || (m is ConsoleMessage { Text: var text } line && line.Page == page && text.StartsWith("permission ", StringComparison.Ordinal))))
+                {
+                    case PermissionRequested request:
+                        requests.Add(request);
+                        await manager.SendAsync(new PermissionAnswered(request.Page, request.RequestId, true, PermissionState.Granted), timeout.Token);
+                        break;
+                    case ConsoleMessage line:
+                        results[page] = line.Text;
+                        break;
+                }
+            }
+        }
+
+        var request = Assert.Single(requests);
+        Assert.Equal((CrossSite, server.Url("localhost", ""), true, PermissionKind.Camera),
+            (request.Page, request.Origin, request.Query, request.Kinds.Single()));
+        Assert.Equal("permission granted", results[CrossSite]);
+        Assert.Equal("permission denied", results[SameSite]);
+    }
+
     [InlineData("https://anna.github.io", "github.io", false)]
     [InlineData("https://login.example.com", "bank.test", false)]
     [InlineData("https://login.example.com", "ample.com", false)]
@@ -620,6 +660,15 @@ public sealed class SiteIsolationTests
                       """
                     : context.Request.Url.AbsolutePath == "/webauthn-frame.html"
                     ? "<!DOCTYPE html><html><body style=\"margin:0;height:200px\">" + WebAuthnFrame + "</body></html>"
+                    : context.Request.Url.AbsolutePath == "/permissions.html"
+                    ? $"""
+                      <!DOCTYPE html><html><body style="margin:0">
+                      <iframe src="{Url("localhost", "/permissions-frame.html")}" {(context.Request.Url.Query == "?allow" ? "allow=\"camera\"" : "")} style="display:block;border:0;width:360px;height:200px"></iframe>
+                      </body></html>
+                      """
+                    : context.Request.Url.AbsolutePath == "/permissions-frame.html"
+                    ? "<!DOCTYPE html><html><body><script>navigator.permissions.query({ name: 'camera' })"
+                      + ".then((s) => console.log('permission ' + s.state));</script></body></html>"
                     : context.Request.Url.AbsolutePath == "/broadcast.html"
                     ? """
                       <!DOCTYPE html><html><body><script>
