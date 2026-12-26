@@ -817,6 +817,13 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             return;
         }
 
+        if (MailMode)
+        {
+            // Mail mode (#1457): the engine never navigates itself; every link, whatever its target or frame, is the host's.
+            Publish(new LinkClicked(_id, url));
+            return;
+        }
+
         var link = LinkElement(node);
         // <a download[=name]> (#1272): same-origin, data: and blob: URLs are saved, not shown; cross-origin ones navigate.
         if (link is { } anchor && anchor.HasAttribute("download") && context.Document is { } document
@@ -1022,6 +1029,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     /// </summary>
     public void Navigate(NavigationId navigation, string url, DocumentRequest? request = null)
     {
+        ResetRemoteContent();
         if (!MayLeave())
         {
             Publish(new NavigationFailed(_id, navigation, url, NavigationError.Cancelled, StayMessage));
@@ -1037,6 +1045,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
     /// </summary>
     public void LoadHtml(NavigationId navigation, string html, string? baseUrl)
     {
+        ResetRemoteContent();
         if (!MayLeave())
         {
             Publish(new NavigationFailed(_id, navigation, "about:blank", NavigationError.Cancelled, StayMessage));

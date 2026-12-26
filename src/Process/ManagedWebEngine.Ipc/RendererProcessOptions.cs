@@ -71,6 +71,12 @@ public sealed record RendererProcessOptions
     public bool GpuInProcess { get; init; }
 
     /// <summary>
+    /// The script engine of the renderers (#1473): true runs pages on the own JavaScript engine (Script.IL), whose DOM
+    /// bindings are still being built; false (the default) keeps Jint. Passed to each renderer as <c>--script-engine il</c>.
+    /// </summary>
+    public bool OwnScriptEngine { get; init; }
+
+    /// <summary>
     /// Keeps the media backend (GStreamer, Media Foundation) in each renderer's own process instead of the engine's media
     /// process (#1486): for debugging, and where a media process is not wanted. A sandboxed renderer has no media backend of its
     /// own, so its media elements do not play then. Off by default: the renderers play media only through the media process.

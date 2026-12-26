@@ -24,6 +24,7 @@ using ManagedWebEngine.Net.Cookies;
 using ManagedWebEngine.Net.Cache;
 using ManagedWebEngine.Net.HttpClient;
 using ManagedWebEngine.Paint.Skia;
+using ManagedWebEngine.Script.IL;
 using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.Text.HarfBuzz;
 using ManagedWebEngine.Text.Unicode;
@@ -43,6 +44,12 @@ internal static class DemoEngine
     /// product: the demo's name ("ManagedWebEngine Demo") is no product token, and the engine token names the engine already.
     /// </summary>
     public static UserAgentOptions UserAgent { get; } = new();
+
+    /// <summary>
+    /// The pages run on the own JavaScript engine (Script.IL) instead of Jint, the default: the demo's <c>--script-engine il</c>
+    /// (#1473), in process and in the renderers. Set before the first engine starts.
+    /// </summary>
+    public static bool OwnScriptEngine { get; set; }
 
     // The transports' fallback Accept-Language (#1295): the engine sets one on every request itself, from the same languages.
     private static string FallbackAcceptLanguage => UserAgents.AcceptLanguage(UserAgents.Languages(UserAgent), false);
@@ -148,7 +155,8 @@ internal static class DemoEngine
             // it is installed (#1203); otherwise none, and the media elements say "Media not available".
             Media = OperatingSystem.IsWindows() ? new MediaFoundationBackend() : GStreamerMediaBackend.TryCreate(),
             KeySystems = [new ManagedWebEngine.Drm.ClearKey.ClearKeySystem()],
-            Script = new JintScriptEngine(),
+            // Jint, or with --script-engine il the own engine (#1473).
+            Script = OwnScriptEngine ? new ILScriptEngine() : new JintScriptEngine(),
             UrlCheck = urlCheck,
         };
     }
@@ -227,34 +235,65 @@ internal static class DemoEngine
     /// <summary>The renderer program, which the build and the publish put next to the demo.</summary>
     private static string RendererPath => Path.Combine(AppContext.BaseDirectory, "ManagedWebEngine.Renderer.dll");
 
-    /// <summary>The demo windows' options; <c>--out-of-process</c>, the old option, is the default now and does nothing (#1488).</summary>
-    private static readonly string[] WindowOptions = ["--in-process", "--out-of-process", "--no-sandbox"];
-
     /// <summary>
-    /// The start URL of a demo window's arguments <c>[--in-process | --no-sandbox] [url-or-file]</c>: the first argument that
-    /// is no option, or <paramref name="startPageUrl"/>.
+    /// The demo windows' arguments <c>[--in-process | --no-sandbox] [--script-engine il|jint] [url-or-file]</c>: --in-process
+    /// (#1488: the engine in the window's own process; renderer processes are the default, so --out-of-process, the old option,
+    /// does nothing), --no-sandbox, --script-engine il|jint (#1473: il runs the pages on the own JavaScript engine; Jint stays the
+    /// default) and the start address, the first other non-empty argument (null: the start page).
     /// </summary>
-    public static string StartUrl(IReadOnlyCollection<string> args, string startPageUrl) =>
-        args.FirstOrDefault(a => a.Length > 0 && !WindowOptions.Contains(a)) ?? startPageUrl;
+    internal static (bool InProcess, bool Sandbox, bool OwnScriptEngine, string? StartUrl) ParseArguments(IReadOnlyList<string> args)
+    {
+        bool inProcess = false, sandbox = true, ownScriptEngine = false;
+        string? startUrl = null;
+        for (var i = 0; i < args.Count; i++)
+        {
+            switch (args[i])
+            {
+                case "--in-process":
+                    inProcess = true;
+                    break;
+                case "--out-of-process":
+                    break;
+                case "--no-sandbox":
+                    sandbox = false;
+                    break;
+                case "--script-engine":
+                    // Its value is the next argument; anything but il (jint, an unknown value, none) keeps Jint.
+                    ownScriptEngine = i + 1 < args.Count && args[++i] == "il";
+                    break;
+                case { Length: > 0 } address when startUrl is null:
+                    startUrl = address;
+                    break;
+            }
+        }
+
+        return (inProcess, sandbox, ownScriptEngine, startUrl);
+    }
+
+    /// <summary>The start URL of a demo window's arguments (<see cref="ParseArguments"/>), or <paramref name="startPageUrl"/>.</summary>
+    public static string StartUrl(IReadOnlyList<string> args, string startPageUrl) => ParseArguments(args).StartUrl ?? startPageUrl;
 
     /// <summary>
-    /// Starts the engine the way the demo windows do (#1488), from their arguments: out of process with a renderer per page and
-    /// the sandbox (off with --no-sandbox), unless --in-process asks for the engine in this process. When the renderer does not
+    /// Starts the engine the way the demo windows do (#1488), from their arguments (<see cref="ParseArguments"/>, which also sets
+    /// <see cref="OwnScriptEngine"/>): out of process with a renderer per page and the sandbox (off with --no-sandbox), unless
+    /// --in-process asks for the engine in this process. When the renderer does not
     /// start (the program is missing, the sandbox cannot be set up), the engine runs in this process after all, the reason goes
     /// to the log and <paramref name="startError"/> is the text of the window's red bar. <paramref name="rendererPath"/> is the
     /// renderer program next to the demo; the test of that way out passes one that does not exist.
     /// </summary>
-    public static IEngineConnection StartForWindow(IReadOnlyCollection<string> args, out string? startError, string? rendererPath = null)
+    public static IEngineConnection StartForWindow(IReadOnlyList<string> args, out string? startError, string? rendererPath = null)
     {
         startError = null;
-        if (args.Contains("--in-process"))
+        var (inProcess, sandbox, ownScriptEngine, _) = ParseArguments(args);
+        OwnScriptEngine = ownScriptEngine;
+        if (inProcess)
         {
             return Start();
         }
 
         try
         {
-            return StartOutOfProcess(!args.Contains("--no-sandbox"), rendererPath ?? RendererPath);
+            return StartOutOfProcess(sandbox, rendererPath ?? RendererPath);
         }
         catch (IOException exception)
         {
@@ -283,5 +322,6 @@ internal static class DemoEngine
         LinuxSandbox = new SandboxOptions { Enabled = sandbox },
         CookieFolder = CookieFolder,
         CacheFolder = CacheFolder,
+        OwnScriptEngine = OwnScriptEngine,
     };
 }

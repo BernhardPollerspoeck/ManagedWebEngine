@@ -39,12 +39,16 @@ public sealed class TinyMceEditorTests
                     case ConsoleMessage { Level: ConsoleLevel.Error } error:
                         errors.Add(error.Text);
                         break;
-                    case FrameReady frame:
-                        await connection.SendAsync(new FrameAck(Page, frame.FrameId), cancellation);
-                        break;
                 }
 
-                if (wanted(messages.Current))
+                // The check may read a frame's pixels: its buffer is acknowledged (and may be reused) only after it.
+                var found = wanted(messages.Current);
+                if (messages.Current is FrameReady frame)
+                {
+                    await connection.SendAsync(new FrameAck(Page, frame.FrameId), cancellation);
+                }
+
+                if (found)
                 {
                     return messages.Current is ScriptEvaluated { Result.Json: { } json } ? JsonDocument.Parse(json).RootElement : default;
                 }

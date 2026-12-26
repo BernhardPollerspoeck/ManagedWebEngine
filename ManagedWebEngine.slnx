@@ -22,6 +22,7 @@
     <Project Path="src/Script/ManagedWebEngine.Script.Abstractions/ManagedWebEngine.Script.Abstractions.csproj" />
     <Project Path="src/Script/ManagedWebEngine.Script.Jint/ManagedWebEngine.Script.Jint.csproj" />
     <Project Path="src/Script/ManagedWebEngine.Script.Parser/ManagedWebEngine.Script.Parser.csproj" />
+    <Project Path="src/Script/ManagedWebEngine.Script.Bindings/ManagedWebEngine.Script.Bindings.csproj" />
     <Project Path="src/Script/ManagedWebEngine.Script.IL/ManagedWebEngine.Script.IL.csproj" />
   </Folder>
   <Folder Name="/src/Rendering/">

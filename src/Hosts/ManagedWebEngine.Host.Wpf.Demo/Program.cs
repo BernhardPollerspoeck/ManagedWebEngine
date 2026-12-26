@@ -4,7 +4,7 @@ using ManagedWebEngine.Host.Demo;
 namespace ManagedWebEngine.Host.Wpf.Demo;
 
 /// <summary>
-/// The WPF sample window: <c>ManagedWebEngine.Host.Wpf.Demo [--in-process | --no-sandbox] [url-or-file]</c>; without a URL the
+/// The WPF sample window: <c>ManagedWebEngine.Host.Wpf.Demo [--in-process | --no-sandbox] [--script-engine il|jint] [url-or-file]</c>; without a URL the
 /// built-in start page opens. As in the Avalonia demo (#1488) the engine runs in renderer processes, sandboxed and with a memory
 /// limit per renderer, unless --in-process keeps it in this process; the Avalonia demo's composition root builds it (DemoEngine.cs, linked).
 /// </summary>

@@ -28,7 +28,7 @@ public static class IpcSerializer
         typeof(SetDebuggerEnabled), typeof(SetBreakpoint), typeof(RemoveBreakpoint), typeof(SetPauseOnExceptions), typeof(PauseScript),
         typeof(ResumeScript), typeof(EvaluateOnCallFrame), typeof(JavaScriptDialogClosed), typeof(RequestClose),
         typeof(AcceptDownload), typeof(CancelDownload), typeof(DownloadUrl), typeof(InspectNode), typeof(Find), typeof(StopFind), typeof(AuthenticationAnswered), typeof(WebAuthnAnswered), typeof(ClipboardReadAnswered), typeof(ExternalDrag),
-        typeof(FillLogin), typeof(LoadHtml), typeof(InlineResourceAnswered),
+        typeof(FillLogin), typeof(LoadHtml), typeof(InlineResourceAnswered), typeof(SetContentPolicy), typeof(AllowRemoteContent),
         typeof(UrlCheckReply), typeof(BroadcastDelivered),
     ];
 
@@ -51,7 +51,7 @@ public static class IpcSerializer
         typeof(DownloadStarted), typeof(DownloadData), typeof(DownloadFinished), typeof(ContextMenuRequested), typeof(AuthenticationRequested), typeof(ClipboardReadRequested), typeof(DropEffectChanged),
         typeof(WebAuthnRequested), typeof(WebAuthnCancelled), typeof(WebAuthnFieldFocused),
         typeof(PrintData), typeof(PrintBand), typeof(PrintFinished), typeof(PrintRequested),
-        typeof(LoginFormsFound), typeof(LoginFieldFocused), typeof(LoginSubmitted), typeof(InlineResourceRequested),
+        typeof(LoginFormsFound), typeof(LoginFieldFocused), typeof(LoginSubmitted), typeof(InlineResourceRequested), typeof(RemoteContentBlocked),
         typeof(UrlCheckRequest), typeof(BroadcastPosted), typeof(NavigationTimingsReported),
     ];
 
@@ -189,6 +189,9 @@ public static class IpcSerializer
 [JsonSerializable(typeof(CertificateErrorContinueRequested))]
 [JsonSerializable(typeof(SetUserAgentMasks))]
 [JsonSerializable(typeof(SetUserAgentMaskTest))]
+[JsonSerializable(typeof(SetContentPolicy))]
+[JsonSerializable(typeof(AllowRemoteContent))]
+[JsonSerializable(typeof(RemoteContentBlocked))]
 [JsonSerializable(typeof(ShowUserAgentMaskWarning))]
 [JsonSerializable(typeof(UserAgentMaskRequested))]
 [JsonSerializable(typeof(UserAgentMaskActive))]

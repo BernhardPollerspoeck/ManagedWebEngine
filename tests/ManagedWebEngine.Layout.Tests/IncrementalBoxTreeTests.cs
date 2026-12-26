@@ -121,6 +121,40 @@ public sealed class IncrementalBoxTreeTests
     }
 
     [Fact]
+    public void List_items_that_begin_with_the_same_counters_are_kept()
+    {
+        var page = new LayoutHarness();
+        var list = page.Add(page.Body, "ol", BlockStyle);
+        var item = ListItemStyle with { ListStyleType = ListStyleType.Decimal };
+        var texts = new List<Dom.Text>();
+        for (var i = 0; i < 10; i++)
+        {
+            texts.Add(page.AddText(page.Add(list, "li", item), "item " + i));
+        }
+
+        var after = page.AddText(page.Add(page.Body, "p", BlockStyle), "after the list");
+        var (first, _) = Build(page);
+
+        // A change after the list keeps the whole list (#1479): it begins with the same counters as before.
+        after.Data = "changed";
+        var (second, built) = Build(page);
+        // The initial containing block, html, body, the paragraph and its text.
+        Assert.Equal(5, built);
+        Assert.Same(BodyBox(first).Children[0], BodyBox(second).Children[0]);
+
+        // A change in one item builds that item again and keeps the others, with their markers.
+        texts[4].Data = "changed";
+        var (third, builtItem) = Build(page);
+        // The initial containing block, html, body, the list, the item, its marker and its text.
+        Assert.Equal(7, builtItem);
+        var markers = Walk(third).OfType<ListMarkerBox>().Select(marker => marker.Text).ToList();
+        var full = FullBuild(page);
+        Assert.Equal(Shape(full), Shape(third));
+        Assert.Equal(Walk(full).OfType<ListMarkerBox>().Select(marker => marker.Text), markers);
+        Assert.Equal(10, markers.Distinct().Count());
+    }
+
+    [Fact]
     public void Kept_table_cells_go_into_a_new_anonymous_row()
     {
         var page = new LayoutHarness();
@@ -252,6 +286,43 @@ public sealed class IncrementalBoxTreeTests
         Assert.Equal(4, texts.Count);
         Assert.Contains("2", texts[1]);
         Assert.Equal(3, texts.Skip(1).Distinct().Count());
+
+        static List<string> GeneratedTexts(Box root) =>
+            [.. Walk(root).OfType<InlineBox>().Where(box => box.Node is null).SelectMany(box => box.Children.OfType<TextBox>()).Select(text => text.Text)];
+    }
+
+    [Fact]
+    public void An_element_built_around_a_kept_counting_subtree_counts_again_when_the_counters_before_it_change()
+    {
+        // A counter reset on the body; h2 A, then a section with h2 B and a paragraph, then h2 C (#1479). A change in the
+        // paragraph builds the section again around its kept h2 B; the section then depends on the counters too, so removing
+        // h2 A builds it again with B at 1.
+        var page = new LayoutHarness();
+        page.Body.StyleData = new ElementStyle(BlockStyle with { CounterReset = [new CounterChange("n", 0)] });
+        var counted = BlockStyle with { CounterIncrement = [new CounterChange("n", 1)] };
+        var before = ComputedStyle.Initial with { Content = [new CounterContent("n", null, ListStyleType.Decimal)] };
+        Element Heading(Node parent)
+        {
+            var heading = page.Add(parent, "h2", counted);
+            heading.StyleData = new ElementStyle(counted, before);
+            return heading;
+        }
+
+        var first = Heading(page.Body);
+        var section = page.Add(page.Body, "section", BlockStyle);
+        Heading(section);
+        var text = page.AddText(page.Add(section, "p", BlockStyle), "x");
+        Heading(page.Body);
+        Build(page);
+
+        text.Data = "changed";
+        Build(page);
+        page.Body.RemoveChild(first);
+        var (root, _) = Build(page);
+
+        var texts = GeneratedTexts(root);
+        Assert.Equal(["1", "2"], texts);
+        Assert.Equal(GeneratedTexts(FullBuild(page)), texts);
 
         static List<string> GeneratedTexts(Box root) =>
             [.. Walk(root).OfType<InlineBox>().Where(box => box.Node is null).SelectMany(box => box.Children.OfType<TextBox>()).Select(text => text.Text)];

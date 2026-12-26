@@ -26,9 +26,35 @@ public abstract record EngineMessage(PageId Page);
 /// returned, with its name and <c>window.opener</c>. An unknown opener or request makes a page without opener (as with noopener).
 /// <paramref name="TopLevelUrl"/> is set by the process manager for a frame page (a cross-site iframe in a renderer of its own):
 /// the URL of the top-level page that embeds it, whose site partitions the HTTP cache for all the frame page's requests (#1431).
+/// <paramref name="Content"/> is the page's content policy (#1457, <see cref="SetContentPolicy"/>).
 /// </summary>
 public sealed record CreatePage(PageId Page, int Width, int Height, float DeviceScale, ProxySettings? Proxy = null,
-    PageId? Opener = null, long? OpenerRequest = null, string? TopLevelUrl = null) : HostMessage(Page);
+    PageId? Opener = null, long? OpenerRequest = null, string? TopLevelUrl = null,
+    ContentPolicy Content = ContentPolicy.Default) : HostMessage(Page);
+
+/// <summary>
+/// What a page may do with its content (#1457). Default: a page as in a browser. Mail (an HTML mail): no script runs (so
+/// <c>noscript</c> shows), no remote content (http, https, ws, wss and file: URLs with a host other than localhost: images,
+/// style sheets, fonts, media, iframes, icons, preloads) loads until the host sends <see cref="AllowRemoteContent"/> (the page
+/// reports what it blocked with <see cref="RemoteContentBlocked"/>), and the engine never navigates by itself: every link
+/// (also in an iframe and with any target) arrives as <see cref="LinkClicked"/>, every submitted form as
+/// <see cref="FormSubmitted"/> and every declarative refresh as <see cref="NavigationRequested"/>. data: and blob: URLs and
+/// the document the host navigates to always load.
+/// </summary>
+public enum ContentPolicy : byte { Default, Mail }
+
+/// <summary>
+/// The page's content policy (#1457): loads, links and forms follow it at once; a document already shown keeps its scripts,
+/// the next one is parsed with the new policy.
+/// </summary>
+public sealed record SetContentPolicy(PageId Page, ContentPolicy Policy) : HostMessage(Page);
+
+/// <summary>
+/// The host releases the remote content of a page in <see cref="ContentPolicy.Mail"/> (#1457): it loads from now on, and a
+/// document that blocked some loads again (a reload). The release holds until the host's next <see cref="Navigate"/> or
+/// <see cref="LoadHtml"/>; reloads keep it.
+/// </summary>
+public sealed record AllowRemoteContent(PageId Page) : HostMessage(Page);
 
 /// <summary>
 /// The host's answer to <see cref="NewWindowRequested"/> when it opens no window (no handler, or the handler declined): the
@@ -906,6 +932,22 @@ public enum CertificateErrorKind : byte { Expired, NotYetValid, NameMismatch, Un
 /// instead of adding one (<c>location.replace</c> and <c>location.reload</c>).
 /// </summary>
 public sealed record NavigationRequested(PageId Page, string Url, bool Replace) : EngineMessage(Page);
+
+/// <summary>
+/// A page in <see cref="ContentPolicy.Mail"/> blocked remote content of its current document (#1457): how many loads it blocked
+/// so far and their origins (sorted, each once). Sent at most once per engine task while the number grows, so the host sees one
+/// message per document that keeps up to date; a new document starts at zero.
+/// </summary>
+public sealed record RemoteContentBlocked(PageId Page, int Count, BlockedOrigin[] Origins) : EngineMessage(Page)
+{
+    public bool Equals(RemoteContentBlocked? other) =>
+        other is not null && base.Equals(other) && Count == other.Count && Origins.AsSpan().SequenceEqual(other.Origins);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Count, Origins.Length);
+}
+
+/// <summary>An origin of <see cref="RemoteContentBlocked"/> (#1457), e.g. "https://cdn.example".</summary>
+public readonly record struct BlockedOrigin(string Origin);
 
 /// <summary>
 /// The shown document added (<c>history.pushState</c>, a fragment navigation) or, with Replace, replaced

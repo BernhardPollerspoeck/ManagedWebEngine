@@ -4,7 +4,7 @@ using ManagedWebEngine.Host.Demo;
 namespace ManagedWebEngine.Host.WinForms.Demo;
 
 /// <summary>
-/// The WinForms sample window: <c>ManagedWebEngine.Host.WinForms.Demo [--in-process | --no-sandbox] [url-or-file]</c>;
+/// The WinForms sample window: <c>ManagedWebEngine.Host.WinForms.Demo [--in-process | --no-sandbox] [--script-engine il|jint] [url-or-file]</c>;
 /// without a URL the built-in start page opens. The engine runs in renderer processes (#1488), sandboxed (AppContainer on
 /// Windows, namespaces, seccomp filter and Landlock on Linux) unless --no-sandbox turns it off, and with a memory limit per
 /// renderer; with --in-process it runs in this process. The engine is the Avalonia demo's (DemoEngine.cs).
