@@ -61,6 +61,9 @@ internal sealed class MainWindow : Window
         Margin = new Thickness(6, 0), IsVisible = false,
     };
     private readonly Button _masked = new() { Content = "Maskiert als Firefox", Margin = new Thickness(4, 0, 0, 0), IsVisible = false };
+    // The page records (#1506): shown while a camera or microphone track runs, with the menu "Beenden".
+    private readonly Button _capturing = new() { Margin = new Thickness(4, 0, 0, 0), IsVisible = false, Foreground = Brushes.White,
+        Background = new SolidColorBrush(Color.FromRgb(0xc6, 0x28, 0x28)) };
     private bool _headersAndFooters;
     /// <summary>The menu entry "Drucken…" of the window's menu "⋮": the print preview (#1485), also Ctrl+P.</summary>
     internal MenuItem PrintMenuItem { get; } = new() { Header = "Drucken…", InputGesture = new KeyGesture(Key.P, KeyModifiers.Control) };
@@ -154,6 +157,9 @@ internal sealed class MainWindow : Window
             }
         };
         _masked.Flyout = new MenuFlyout { Items = { endMask } };
+        var endCapture = new MenuItem { Header = "Beenden" };
+        endCapture.Click += (_, _) => _view.Core.StopMediaCapture();
+        _capturing.Flyout = new MenuFlyout { Items = { endCapture } };
         // The window's menu: the print preview (#1485; also Ctrl+P and the page's window.print()) and printing to PDF directly (#1301).
         PrintMenuItem.Click += (_, _) => _ = PrintAsync();
         PrintToPdfMenuItem.Click += (_, _) => _ = PrintToPdfAsync();
@@ -184,8 +190,9 @@ internal sealed class MainWindow : Window
         DockPanel.SetDock(_menu, Dock.Right);
         DockPanel.SetDock(_notWorking, Dock.Right);
         DockPanel.SetDock(_masked, Dock.Right);
+        DockPanel.SetDock(_capturing, Dock.Right);
         DockPanel.SetDock(_notSecure, Dock.Left);
-        toolbar.Children.AddRange([_back, _forward, _reload, _favicon, _notSecure, _menu, _notWorking, _masked, _address]);
+        toolbar.Children.AddRange([_back, _forward, _reload, _favicon, _notSecure, _menu, _notWorking, _masked, _capturing, _address]);
 
         _errorBar = new Border { Background = new SolidColorBrush(Color.FromRgb(0xb9, 0x1c, 0x1c)), Child = _error, IsVisible = false };
         _noticeBar = new Border { Background = new SolidColorBrush(Color.FromRgb(0xfe, 0xf3, 0xc7)), Child = _notice, IsVisible = false };
@@ -352,6 +359,7 @@ internal sealed class MainWindow : Window
         // Camera, microphone and screen (#1504): the stored decisions answer without asking, the rest asks the person.
         _view.Core.PermissionStore = DemoEngine.Permissions;
         _view.Core.PermissionRequested += (_, e) => _permissionDialog.Show(e);
+        _view.Core.MediaCaptureChanged += (_, _) => ShowCapture();
         _view.AuthenticatorPromptRequested += (_, e) => _securityKeyDialog.Show(e);
         // The check page learns the desktop session from its address (#1461).
         _view.LinkClicked += (_, e) =>
@@ -593,6 +601,24 @@ internal sealed class MainWindow : Window
 
     /// <summary>"Maskiert als Firefox" next to the address bar, with its menu "Maskierung beenden".</summary>
     internal Button MaskIndicator => _masked;
+
+    /// <summary>The indicator of a running camera or microphone (#1506).</summary>
+    internal Button CaptureIndicator => _capturing;
+
+    // "Kamera aktiv", "Mikrofon aktiv" or both while the page records, with the site in the tooltip.
+    private void ShowCapture()
+    {
+        var core = _view.Core;
+        _capturing.IsVisible = core.IsCameraActive || core.IsMicrophoneActive;
+        var what = (core.IsCameraActive, core.IsMicrophoneActive) switch
+        {
+            (true, true) => "Kamera und Mikrofon",
+            (true, false) => "Kamera",
+            _ => "Mikrofon",
+        };
+        _capturing.Content = what + " aktiv";
+        ToolTip.SetTip(_capturing, core.MediaCaptureOrigin is { } origin ? $"{origin} verwendet {what}" : null);
+    }
 
     internal TextBlock NotSecureIndicator => _notSecure;
 

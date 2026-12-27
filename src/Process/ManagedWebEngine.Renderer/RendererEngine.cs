@@ -100,6 +100,8 @@ internal static class RendererEngine
             Media = media is not null ? media
                 : filesThroughNetwork ? null
                 : OperatingSystem.IsWindows() ? new MediaFoundationBackend() : GStreamerMediaBackend.TryCreate(),
+            // getUserMedia (#1506): the media process's capture devices (only its test device for now, contracts.md 9.138).
+            Capture = media,
             Images = new SkiaImageDecoder(),
             VectorImages = new SvgImageDecoder(),
             // Jint, or with --script-engine il the own engine (#1473).
