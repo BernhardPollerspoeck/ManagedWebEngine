@@ -134,7 +134,7 @@ section=$(mktemp)
 } > "$section"
 
 if [ ${#affected[@]} -eq 0 ]; then
-  echo "No suite has regressions (\`<suite>/regressions.txt\`): nothing to bisect." >> "$section"
+  echo "No conformance suite has regressions (\`<suite>/regressions.txt\`): nothing to bisect." >> "$section"
 elif [ -z "$good" ] || ! git cat-file -e "$good^{commit}" 2>/dev/null || ! git merge-base --is-ancestor "$good" HEAD; then
   {
     if [ -z "$good" ]; then
@@ -262,6 +262,28 @@ else
     } >> "$section"
     git -C "$tree" bisect reset > /dev/null 2>&1
   done
+fi
+
+# Missing test classes and newly skipped tests (run-autotest.sh --gate --previous) are not bisected: a longer
+# --filter-not-class list or a new Skip is one line of a commit of the range, which the report names.
+if [ -s "$results/gate/missing-classes.txt" ] || [ -s "$results/gate/newly-skipped.txt" ]; then
+  {
+    echo "### Test classes"
+    echo
+    if [ -n "$good" ] && git cat-file -e "$good^{commit}" 2>/dev/null; then
+      echo "The missing test classes and newly skipped tests (section \"Rückschritte\") are not bisected; they came with a commit of \`$(git rev-parse --short "$good")..$(git rev-parse --short "$head_commit")\` ($(git rev-list --count "$good..$head_commit") commits). The commits of the range that change \`tests/run-autotest.sh\` or \`tests/test-scope.sh\` (the lists of the classes left out):"
+      echo
+      list=$(git rev-list "$good..$head_commit" -- tests/run-autotest.sh tests/test-scope.sh)
+      if [ -n "$list" ]; then
+        echo "$list" | head -n 20 | while read -r sha; do echo "- $(describe "$sha")"; done
+      else
+        echo "- none"
+      fi
+    else
+      echo "The missing test classes and newly skipped tests (section \"Rückschritte\") are not bisected, and without a last green commit there is no range."
+    fi
+    echo
+  } >> "$section"
 fi
 
 cat "$section" >> "$report"
