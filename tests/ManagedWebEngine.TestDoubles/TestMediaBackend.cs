@@ -18,6 +18,7 @@ public sealed class TestMediaBackend : IMediaBackend
 
     private readonly List<TestMediaPlayer> _players = [];
     private readonly List<TestSegmentPlayer> _segmentPlayers = [];
+    private readonly List<TestAudioOutput> _audioOutputs = [];
 
     /// <summary>
     /// If set, every player fails on load as if the operating system's player lacked this codec plugin (#1203: the simulated
@@ -71,6 +72,40 @@ public sealed class TestMediaBackend : IMediaBackend
         }
 
         return player;
+    }
+
+    /// <summary>
+    /// The audio output of #1509: a test sink that keeps every sample it takes, in order (<see cref="TestAudioOutput"/>).
+    /// <see cref="AudioOutputPlaysAtOnce"/> sets whether it plays what it takes at once (a device that keeps up) or only when
+    /// the test says so.
+    /// </summary>
+    public IAudioOutput? CreateAudioOutput()
+    {
+        var output = new TestAudioOutput(AudioOutputCapacity) { PlaysAtOnce = AudioOutputPlaysAtOnce };
+        lock (_players)
+        {
+            _audioOutputs.Add(output);
+        }
+
+        return output;
+    }
+
+    /// <summary>The frames the audio outputs created from now on buffer.</summary>
+    public int AudioOutputCapacity { get; set; } = 4096;
+
+    /// <summary>Whether the audio outputs created from now on play what they take at once.</summary>
+    public bool AudioOutputPlaysAtOnce { get; set; }
+
+    /// <summary>Every audio output created so far, oldest first.</summary>
+    public IReadOnlyList<TestAudioOutput> AudioOutputs
+    {
+        get
+        {
+            lock (_players)
+            {
+                return [.. _audioOutputs];
+            }
+        }
     }
 
     /// <summary>Every segment player created so far, oldest first.</summary>

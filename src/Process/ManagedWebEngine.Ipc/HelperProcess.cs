@@ -80,6 +80,11 @@ public abstract class HelperProcess : IAsyncDisposable
             start.ArgumentList.Add(_allowedIdentity);
         }
 
+        foreach (var argument in Arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
         start = Confine(start, sessionDirectory);
         start.RedirectStandardInput = true;
         start.RedirectStandardOutput = true;
@@ -107,6 +112,9 @@ public abstract class HelperProcess : IAsyncDisposable
             throw;
         }
     }
+
+    /// <summary>The program's own arguments after the endpoint's.</summary>
+    protected virtual IEnumerable<string> Arguments => [];
 
     /// <summary>
     /// How the program starts confined: <paramref name="start"/> itself without a sandbox, else the start of the sandbox launcher

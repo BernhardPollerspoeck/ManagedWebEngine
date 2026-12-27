@@ -11,11 +11,16 @@ public sealed class GStreamerMediaBackend : IMediaBackend
     private static bool? _available;
 
     private readonly string _installPage;
+    private readonly string _audioSink;
 
-    private GStreamerMediaBackend(string installPage) => _installPage = installPage;
+    private GStreamerMediaBackend(string installPage, string audioSink) => (_installPage, _audioSink) = (installPage, audioSink);
 
     /// <summary>The backend, or null if this is not Linux or GStreamer with playbin, appsrc and appsink is not installed.</summary>
-    public static GStreamerMediaBackend? TryCreate() => IsAvailable() ? new GStreamerMediaBackend(InstallPages.ForThisSystem()) : null;
+    public static GStreamerMediaBackend? TryCreate() => TryCreate("autoaudiosink");
+
+    /// <summary>The backend with another sink of the audio output (#1509), a gst-launch description such as "fakesink sync=true".</summary>
+    internal static GStreamerMediaBackend? TryCreate(string audioSink) =>
+        IsAvailable() ? new GStreamerMediaBackend(InstallPages.ForThisSystem(), audioSink) : null;
 
     /// <summary>True if GStreamer is installed and initialised (once per process).</summary>
     internal static bool IsAvailable()
@@ -51,6 +56,12 @@ public sealed class GStreamerMediaBackend : IMediaBackend
         mimeType.Split(';')[0].Trim().ToLowerInvariant() is "video/mp4" or "audio/mp4" ? CanPlayType(mimeType) : MediaSupport.No;
 
     public IMediaSegmentPlayer CreateSegmentPlayer(IVideoFrameSink frames) => new Segments.SegmentedPlayer(CreatePlayer, CanPlaySegments, frames);
+
+    /// <summary>
+    /// The engine's own sound (#1509): <c>appsrc ! audioconvert ! audioresample ! autoaudiosink</c>, so PipeWire, PulseAudio or
+    /// ALSA, as the system ranks them.
+    /// </summary>
+    public IAudioOutput? CreateAudioOutput() => new GStreamerAudioOutput(_audioSink);
 
     private static bool Initialize()
     {
