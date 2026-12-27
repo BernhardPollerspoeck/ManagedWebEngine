@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Script.Bindings;
 using ManagedWebEngine.Script.IL.Bindings;
 using ManagedWebEngine.Script.Parser;
 
@@ -68,6 +69,8 @@ internal sealed partial class Realm : IScriptRealm
         {
             // The network and data APIs (#1492): the streams' and the network's shared JavaScript, each a job of its own.
             _ = new NetworkBindings(this, options.DocumentUrl);
+            // DOM traversal (#1496): NodeFilter, TreeWalker and NodeIterator, the JavaScript Jint runs.
+            RunBindingScript(TraversalScript.Source, TraversalScript.SourceUrl, []);
         }
     }
 

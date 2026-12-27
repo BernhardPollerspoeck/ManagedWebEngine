@@ -30,6 +30,7 @@ internal sealed partial class DomBindings
         SetUpWindow();
         SetUpGeometry();
         SetUpEventHandlers();
+        SetUpRanges();
     }
 
     public Realm Realm { get; }
@@ -47,7 +48,7 @@ internal sealed partial class DomBindings
         HistoryInterface(), NavigatorInterface(), ScreenInterface(), MediaQueryListInterface(), MediaQueryListEventInterface(), .. GeometryInterfaces(),
         ComputedStyleInterface(), .. PerformanceInterfaces(), .. ObserverInterfaces(), NodeInterface(), DocumentInterface(), DocumentFragmentInterface(),
         DocumentTypeInterface(), CharacterDataInterface(), TextInterface(), CommentInterface(), ElementInterface(),
-        .. CollectionInterfaces(), .. HtmlInterfaceDefinitions(),
+        .. CollectionInterfaces(), .. HtmlInterfaceDefinitions(), .. RangeInterfaces(),
     ];
 
     /// <summary>Builds an interface object and its prototype from the table row and defines the interface object on the global.</summary>
@@ -219,6 +220,9 @@ internal sealed partial class DomBindings
         StyleData => "CSSStyleDeclaration",
         DatasetData => "DOMStringMap",
         AbortControllerData => "AbortController",
+        StaticRange => "StaticRange",
+        Dom.Range => "Range",
+        Selection => "Selection",
         _ => throw new InvalidOperationException($"No interface binds {target.GetType().Name}."),
     };
 
