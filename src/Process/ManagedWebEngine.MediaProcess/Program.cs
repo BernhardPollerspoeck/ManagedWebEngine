@@ -14,6 +14,21 @@ using ManagedWebEngine.Media.MediaFoundation;
 // ManagedWebEngine.MediaProcess --capture-check [--fake-capture-devices] [seconds] is the manual check of the capture backend
 // (#1505, CLAUDE.md), run by people: it lists the cameras and microphones, opens the first of each and prints what they
 // deliver every second, and the devices plugged in or out, for the given seconds (20 by default).
+// ManagedWebEngine.MediaProcess --screen-check <seconds> x11 [window-id in hex] | pipewire <node-id> | test is the manual
+// check of screen capture (#1514, CLAUDE.md): it opens the X11 screen (or window), the portal's PipeWire stream (its
+// descriptor inherited as descriptor 3 from the program that asked the portal) or the test source at 1920×1080, 30 fps, and
+// prints every second the frames that came and the processor time used.
+if (args.Length > 2 && args[0] == "--screen-check")
+{
+    ScreenSource source = args[2] switch
+    {
+        "x11" => new X11ScreenSource(null, args.Length > 3 ? Convert.ToUInt64(args[3], 16) : 0),
+        "pipewire" when args.Length > 3 => new PipeWireScreenSource(3, uint.Parse(args[3])),
+        _ => new TestScreenSource(1920, 1080, 30),
+    };
+    return CaptureCheck.RunScreen(source, source is TestScreenSource, int.Parse(args[1]));
+}
+
 if (args.Length > 0 && args[0] == "--capture-check")
 {
     return CaptureCheck.Run(args.Contains("--fake-capture-devices"),

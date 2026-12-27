@@ -50,6 +50,10 @@ internal enum MediaMessageKind : byte
     StopAudio = 29,
     DisposeAudio = 30,
 
+    // A screen opened under the stream id in the payload (#1514), answered and stopped as a camera, its frames as a camera's.
+    // The payload starts with the source's kind; a PipeWire stream's descriptor follows the message on the socket (Linux).
+    OpenScreen = 31,
+
     // Media process to renderer.
     Reply = 40,
     Event = 41,
@@ -193,6 +197,9 @@ internal static class MediaWire
         return ranges;
     }
 }
+
+/// <summary>The kinds of screen sources on the wire (#1514).</summary>
+internal enum ScreenSourceKind : byte { PipeWire = 1, X11 = 2, Test = 3 }
 
 /// <summary>A player's properties as the media process last reported them.</summary>
 internal sealed record MediaSnapshot(MediaPlayerState State, double Duration, double CurrentTime, MediaSize VideoSize,

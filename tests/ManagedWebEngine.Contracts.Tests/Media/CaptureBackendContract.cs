@@ -131,6 +131,71 @@ public abstract class CaptureBackendContract
         Assert.Throws<ArgumentException>(() => backend.OpenAudio(CameraId, new AudioCaptureSettings(48000, 2), new Samples()));
     }
 
+    [Fact]
+    public async Task The_test_screen_source_delivers_frames_of_its_size_and_frame_rate()
+    {
+        var (backend, _) = CreateBackend();
+        var frames = new Frames();
+
+        using (var screen = backend.OpenScreen(new TestScreenSource(640, 480, 30), new ScreenCaptureSettings(1920, 1080, 60, ShowCursor: true), frames))
+        {
+            Assert.Equal("test-screen", screen.DeviceId);
+            await frames.AtLeast(10).WaitAsync(Generous, TestContext.Current.CancellationToken);
+        }
+
+        var received = frames.Received.ToArray();
+        Assert.All(received, frame => Assert.Equal((640, 480, 640 * 4), (frame.Width, frame.Height, frame.Stride)));
+        var interval = Median(received.Zip(received.Skip(1), (first, second) => second.Time - first.Time));
+        Assert.InRange(1 / interval, 27, 33);
+    }
+
+    // The constraints of getDisplayMedia: scaled down into the largest size with the aspect ratio kept, frames above the rate dropped.
+    [Fact]
+    public async Task A_screen_is_limited_to_the_largest_size_and_frame_rate()
+    {
+        var (backend, _) = CreateBackend();
+        var frames = new Frames();
+
+        using (backend.OpenScreen(new TestScreenSource(640, 480, 30), new ScreenCaptureSettings(320, 320, 15, ShowCursor: false), frames))
+        {
+            await frames.AtLeast(8).WaitAsync(Generous, TestContext.Current.CancellationToken);
+        }
+
+        var received = frames.Received.ToArray();
+        Assert.All(received, frame => Assert.Equal((320, 240), (frame.Width, frame.Height)));
+        var interval = Median(received.Zip(received.Skip(1), (first, second) => second.Time - first.Time));
+        Assert.InRange(1 / interval, 13.5, 16.5);
+    }
+
+    [Fact]
+    public async Task A_resized_screen_delivers_the_new_size_and_its_end_ends_the_stream_with_an_event()
+    {
+        var (backend, _) = CreateBackend();
+        var frames = new Frames();
+        var source = new TestScreenSource(320, 240, 30) { ResizeAfterFrames = 5, ResizedWidth = 160, ResizedHeight = 100, EndAfterFrames = 20 };
+        using var screen = backend.OpenScreen(source, new ScreenCaptureSettings(1920, 1080, 30, ShowCursor: false), frames);
+        var ended = new TaskCompletionSource<CaptureEndedEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
+        screen.Ended += (_, e) => ended.TrySetResult(e);
+
+        var reason = await ended.Task.WaitAsync(Generous, TestContext.Current.CancellationToken);
+
+        Assert.NotEmpty(reason.Message);
+        var sizes = frames.Received.Select(frame => (frame.Width, frame.Height)).ToArray();
+        Assert.Contains((320, 240), sizes);
+        Assert.Contains((160, 100), sizes);
+        // In order: no frame of the old size after the first of the new one.
+        Assert.DoesNotContain((320, 240), sizes.SkipWhile(size => size != (160, 100)));
+    }
+
+    [Fact]
+    public void Screen_settings_out_of_range_are_an_argument_error()
+    {
+        var (backend, _) = CreateBackend();
+
+        Assert.Throws<ArgumentException>(() => backend.OpenScreen(new TestScreenSource(320, 240, 30), new ScreenCaptureSettings(0, 1080, 30, false), new Frames()));
+        Assert.Throws<ArgumentException>(() => backend.OpenScreen(new TestScreenSource(320, 240, 30), new ScreenCaptureSettings(1920, 1080, 1000, false), new Frames()));
+    }
+
     private static double Median(IEnumerable<double> values)
     {
         var sorted = values.Order().ToArray();

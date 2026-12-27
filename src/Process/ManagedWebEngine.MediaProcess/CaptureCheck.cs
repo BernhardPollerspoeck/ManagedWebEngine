@@ -54,6 +54,43 @@ internal static class CaptureCheck
         return 0;
     }
 
+    /// <summary>
+    /// The manual check of screen capture (#1514): opens <paramref name="source"/> with at most 1920×1080, 30 fps and the
+    /// pointer, and prints every second the frames that came (their size and the rate their times give) and the processor
+    /// time the process used, until the seconds are over or the source ended (the window closed, the portal's session ended).
+    /// </summary>
+    public static int RunScreen(ScreenSource source, bool fakeDevices, int seconds)
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            Console.Error.WriteLine("The capture backend runs on Linux only.");
+            return 1;
+        }
+
+        using var backend = GStreamerCaptureBackend.Create(fakeDevices);
+        var frames = new Counter();
+        using var screen = backend.OpenScreen(source, new ScreenCaptureSettings(1920, 1080, 30, ShowCursor: true), frames);
+        using var ended = new ManualResetEventSlim();
+        screen.Ended += (_, e) =>
+        {
+            Console.WriteLine($"{screen.DeviceId} ended: {e.Message}");
+            ended.Set();
+        };
+
+        var clock = Stopwatch.StartNew();
+        var process = Process.GetCurrentProcess();
+        var busy = process.TotalProcessorTime;
+        while (clock.Elapsed < TimeSpan.FromSeconds(seconds) && !ended.Wait(1000))
+        {
+            process.Refresh();
+            var used = process.TotalProcessorTime;
+            Console.WriteLine($"{clock.Elapsed.TotalSeconds:0}s  screen: {frames.Report("fps")}  processor: {(used - busy).TotalMilliseconds / 10:0} % of one core");
+            busy = used;
+        }
+
+        return 0;
+    }
+
     private static void Print(IReadOnlyList<CaptureDevice> devices)
     {
         foreach (var device in devices)

@@ -33,10 +33,14 @@ public sealed class GStreamerCaptureBackend : ICaptureBackend, IDisposable
     private readonly List<MonitoredDevice> _devices = [];
     private readonly List<GStreamerCaptureStream> _streams = [];
 
-    internal GStreamerCaptureBackend(ICaptureDeviceMonitor? monitor, string? unavailableReason)
+    // Why no screen opens: null when GStreamer and the base elements are there (the screens need no device provider).
+    private readonly string? _screensUnavailable;
+
+    internal GStreamerCaptureBackend(ICaptureDeviceMonitor? monitor, string? unavailableReason, bool screens = false)
     {
         UnavailableReason = unavailableReason;
         _monitor = monitor;
+        _screensUnavailable = monitor is not null || screens ? null : unavailableReason;
         if (monitor is null)
         {
             return;
@@ -87,7 +91,7 @@ public sealed class GStreamerCaptureBackend : ICaptureBackend, IDisposable
 
         var monitor = GstDeviceMonitor.TryStart();
         return monitor is null
-            ? new GStreamerCaptureBackend(null, "GStreamer has no device provider for cameras or microphones (PipeWire's gstreamer1.0-pipewire, or V4L2 and PulseAudio of the good plugins).")
+            ? new GStreamerCaptureBackend(null, "GStreamer has no device provider for cameras or microphones (PipeWire's gstreamer1.0-pipewire, or V4L2 and PulseAudio of the good plugins).", screens: true)
             : new GStreamerCaptureBackend(monitor, null);
     }
 
@@ -133,6 +137,120 @@ public sealed class GStreamerCaptureBackend : ICaptureBackend, IDisposable
         var tail = "audioconvert ! audioresample ! audio/x-raw,format=F32LE,layout=interleaved,"
             + $"rate={settings.SampleRate},channels={settings.Channels} ! appsink name=sink sync=false";
         return Open(deviceId, CaptureDeviceKind.AudioInput, tail, sample => GStreamerCaptureStream.WriteSamples(sample, settings, samples));
+    }
+
+    /// <summary>
+    /// A screen (#1514): with the test device on only the test source (videotestsrc), else only a real one, a PipeWire stream
+    /// of the portal (pipewiresrc) or an X11 screen or window (ximagesrc); then videoconvert and videoscale to BGRA within
+    /// the largest size, the frame rate limited by the frames' times.
+    /// </summary>
+    public ICaptureStream OpenScreen(ScreenSource source, ScreenCaptureSettings settings, IVideoFrameSink frames)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(frames);
+        if (settings.MaxWidth is <= 0 or > MaxFrameSize || settings.MaxHeight is <= 0 or > MaxFrameSize || !(settings.MaxFrameRate is > 0 and <= MaxFrameRate))
+        {
+            throw new ArgumentException(
+                $"A screen opens with a largest size of 1 to {MaxFrameSize} pixels each way and a frame rate above 0 and at most {MaxFrameRate}.", nameof(settings));
+        }
+
+        if (_screensUnavailable is { } reason)
+        {
+            throw new IOException(reason);
+        }
+
+        var testDevice = _monitor is TestDeviceMonitor;
+        if ((source is TestScreenSource) != testDevice)
+        {
+            throw new ArgumentException(testDevice
+                ? "With the test device on only the test screen source opens."
+                : "The test screen source opens only with the test device on.", nameof(source));
+        }
+
+        // Only numbers go into the description; the display's name is set as a property, so nothing of a source is parsed.
+        var rate = (int)Math.Ceiling(settings.MaxFrameRate);
+        var (description, element) = source switch
+        {
+            PipeWireScreenSource pipeWire => ($"pipewiresrc name=source fd={pipeWire.Descriptor} path={pipeWire.NodeId} always-copy=true", "pipewiresrc"),
+            X11ScreenSource x11 => ($"ximagesrc name=source xid={x11.WindowId} show-pointer={(settings.ShowCursor ? "true" : "false")} ! video/x-raw,framerate={rate}/1", "ximagesrc"),
+            TestScreenSource test => (TestSourceDescription(test), "videotestsrc"),
+            _ => throw new ArgumentException($"{source.GetType().Name} is no screen source of this backend.", nameof(source)),
+        };
+        if (source is TestScreenSource { Width: <= 0 or > MaxFrameSize } or TestScreenSource { Height: <= 0 or > MaxFrameSize }
+            or TestScreenSource { FrameRate: not (> 0 and <= MaxFrameRate) }
+            or TestScreenSource { ResizeAfterFrames: > 0, ResizedWidth: <= 0 or > MaxFrameSize } or TestScreenSource { ResizeAfterFrames: > 0, ResizedHeight: <= 0 or > MaxFrameSize })
+        {
+            throw new ArgumentException("The test screen source's sizes and frame rate are out of range.", nameof(source));
+        }
+
+        if (!HasElement(element))
+        {
+            throw new IOException(element == "pipewiresrc"
+                ? "GStreamer lacks the element pipewiresrc (gstreamer1.0-pipewire)."
+                : $"GStreamer lacks the element {element} (gstreamer1.0-plugins-good for ximagesrc, gstreamer1.0-plugins-base for videotestsrc).");
+        }
+
+        var bin = Native.gst_parse_bin_from_description(description, 1, out var error);
+        if (bin == 0)
+        {
+            throw new IOException($"GStreamer could not build the screen source: {Native.TakeError(error).Message}");
+        }
+
+        Native.TakeError(error);
+        if (source is X11ScreenSource { Display: { } display })
+        {
+            var x11 = Native.gst_bin_get_by_name(bin, "source");
+            Native.gst_util_set_object_arg(x11, "display-name", display);
+            Native.gst_object_unref(x11);
+        }
+
+        // The test source's size filter: the bin keeps it as long as the stream's thread delivers, which resizes it.
+        nint size = 0;
+        if (source is TestScreenSource { ResizeAfterFrames: > 0 })
+        {
+            size = Native.gst_bin_get_by_name(bin, "size");
+            Native.gst_object_unref(size);
+        }
+
+        var limit = new ScreenFrameLimit(settings.MaxFrameRate);
+        var pulled = 0;
+        var tail = "videoconvert ! videoscale ! video/x-raw,format=BGRA,pixel-aspect-ratio=1/1,"
+            + $"width=[1,{settings.MaxWidth}],height=[1,{settings.MaxHeight}] ! appsink name=sink sync=false max-buffers=2 drop=true";
+        var stream = new GStreamerCaptureStream(source.Id, sample =>
+        {
+            if (source is TestScreenSource test && ++pulled == test.ResizeAfterFrames)
+            {
+                Native.gst_util_set_object_arg(size, "caps", TestCaps(test.ResizedWidth, test.ResizedHeight, test.FrameRate));
+            }
+
+            if (limit.Pass(GStreamerCaptureStream.Time(sample)))
+            {
+                GStreamerCaptureStream.PresentFrame(sample, frames);
+            }
+        }, closed =>
+        {
+            lock (_lock)
+            {
+                _streams.Remove(closed);
+            }
+        });
+        lock (_lock)
+        {
+            _streams.Add(stream);
+        }
+
+        stream.Start(bin, tail);
+        return stream;
+    }
+
+    private static string TestSourceDescription(TestScreenSource test) =>
+        $"videotestsrc is-live=true pattern=ball{(test.EndAfterFrames > 0 ? $" num-buffers={test.EndAfterFrames}" : "")} ! capsfilter name=size caps=\"{TestCaps(test.Width, test.Height, test.FrameRate)}\"";
+
+    private static string TestCaps(int width, int height, double frameRate)
+    {
+        var (numerator, denominator) = Fraction(frameRate);
+        return $"video/x-raw,width={width},height={height},framerate={numerator}/{denominator}";
     }
 
     public void Dispose()

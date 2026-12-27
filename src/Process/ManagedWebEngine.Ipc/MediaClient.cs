@@ -49,19 +49,73 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
     }
 
     public ICaptureStream OpenVideo(string deviceId, VideoCaptureSettings settings, IVideoFrameSink frames) =>
-        OpenCapture(MediaMessageKind.OpenVideo, deviceId, frames, null, w =>
+        OpenCapture(MediaMessageKind.OpenVideo, deviceId, frames, null, (w, id) =>
         {
+            w.Write(id);
+            w.Write(deviceId);
             w.Write(settings.Width);
             w.Write(settings.Height);
             w.Write(settings.FrameRate);
         });
 
     public ICaptureStream OpenAudio(string deviceId, AudioCaptureSettings settings, IAudioSampleSink samples) =>
-        OpenCapture(MediaMessageKind.OpenAudio, deviceId, null, samples, w =>
+        OpenCapture(MediaMessageKind.OpenAudio, deviceId, null, samples, (w, id) =>
         {
+            w.Write(id);
+            w.Write(deviceId);
             w.Write(settings.SampleRate);
             w.Write(settings.Channels);
         });
+
+    /// <summary>
+    /// A screen in the media process (#1514): a PipeWire stream's descriptor goes there over the socket (SCM_RIGHTS, Linux
+    /// only); the caller keeps its own and may close it once this returned.
+    /// </summary>
+    public ICaptureStream OpenScreen(ScreenSource source, ScreenCaptureSettings settings, IVideoFrameSink frames)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(settings);
+        if (source is PipeWireScreenSource { Descriptor: < 0 })
+        {
+            throw new ArgumentException("A PipeWire screen source needs the portal's descriptor.", nameof(source));
+        }
+
+        return OpenCapture(MediaMessageKind.OpenScreen, source.Id, frames, null, (w, id) =>
+        {
+            switch (source)
+            {
+                case PipeWireScreenSource pipeWire:
+                    w.Write((byte)ScreenSourceKind.PipeWire);
+                    w.Write(id);
+                    w.Write(pipeWire.NodeId);
+                    break;
+                case X11ScreenSource x11:
+                    w.Write((byte)ScreenSourceKind.X11);
+                    w.Write(id);
+                    w.WriteNullableString(x11.Display);
+                    w.Write(x11.WindowId);
+                    break;
+                case TestScreenSource test:
+                    w.Write((byte)ScreenSourceKind.Test);
+                    w.Write(id);
+                    w.Write(test.Width);
+                    w.Write(test.Height);
+                    w.Write(test.FrameRate);
+                    w.Write(test.ResizeAfterFrames);
+                    w.Write(test.ResizedWidth);
+                    w.Write(test.ResizedHeight);
+                    w.Write(test.EndAfterFrames);
+                    break;
+                default:
+                    throw new ArgumentException($"{source.GetType().Name} is no screen source the media process knows.", nameof(source));
+            }
+
+            w.Write(settings.MaxWidth);
+            w.Write(settings.MaxHeight);
+            w.Write(settings.MaxFrameRate);
+            w.Write(settings.ShowCursor);
+        }, (source as PipeWireScreenSource)?.Descriptor ?? -1);
+    }
 
     private (string? UnavailableReason, CaptureDevice[] Devices) ListDevices()
     {
@@ -70,20 +124,27 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
     }
 
     // A stream in the media process under a new id: its frames come to a player of that id, its PCM to the samples' sink.
+    // A descriptor of 0 or more follows the message on the socket (a PipeWire screen, #1514).
     private RemoteCaptureStream OpenCapture(MediaMessageKind kind, string deviceId, IVideoFrameSink? frames, IAudioSampleSink? samples,
-        Action<BinaryWriter> settings)
+        Action<BinaryWriter, int> payload, int descriptor = -1)
     {
         var channel = Connect() ?? throw new IOException("The media process cannot be reached.");
         var stream = new RemoteCaptureStream(deviceId, frames, samples);
         var transport = new RemotePlayer(channel, channel.NewId(), stream, source: null);
         stream.Attach(transport);
         channel.Register(transport, samples is null ? null : stream);
-        using var reply = channel.Call(kind, w =>
+        BinaryReader? reply;
+        try
         {
-            w.Write(transport.Id);
-            w.Write(deviceId);
-            settings(w);
-        });
+            reply = channel.Call(kind, w => payload(w, transport.Id), descriptor);
+        }
+        catch
+        {
+            channel.Unregister(transport.Id);
+            throw;
+        }
+
+        using var _ = reply;
         if (reply is null || !reply.ReadBoolean())
         {
             var unknown = reply?.ReadBoolean() ?? false;
@@ -248,6 +309,50 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
         /// <summary>Sends a request and waits for its answer; null when the connection broke.</summary>
         public BinaryReader? Call(MediaMessageKind kind, Action<BinaryWriter> payload) =>
             CallAsync(kind, payload, CancellationToken.None).AsTask().GetAwaiter().GetResult();
+
+        /// <summary>
+        /// Sends a request with <paramref name="descriptor"/> right after it on the socket (none below 0) and waits for its
+        /// answer; null when the connection broke.
+        /// </summary>
+        public BinaryReader? Call(MediaMessageKind kind, Action<BinaryWriter> payload, int descriptor)
+        {
+            if (descriptor < 0)
+            {
+                return Call(kind, payload);
+            }
+
+            if (_stream is not NetworkStream { Socket.AddressFamily: AddressFamily.Unix } network || !OperatingSystem.IsLinux())
+            {
+                throw new ArgumentException("A descriptor goes to the media process only over a Unix domain socket (Linux).");
+            }
+
+            var id = NewId();
+            var reply = new TaskCompletionSource<BinaryReader?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _replies[id] = reply;
+            // The message is built first, so a payload that throws sends nothing.
+            var message = MediaWire.Message(kind, id, payload);
+            try
+            {
+                lock (_write)
+                {
+                    if (IsBroken)
+                    {
+                        _replies.TryRemove(id, out _);
+                        return null;
+                    }
+
+                    _stream.Write(message);
+                    _stream.Flush();
+                    DescriptorPassing.Send(network.Socket, descriptor);
+                }
+            }
+            catch (Exception exception) when (exception is IOException or SocketException or ObjectDisposedException)
+            {
+                MarkBroken();
+            }
+
+            return reply.Task.GetAwaiter().GetResult();
+        }
 
         public async ValueTask<BinaryReader?> CallAsync(MediaMessageKind kind, Action<BinaryWriter> payload, CancellationToken cancellationToken)
         {

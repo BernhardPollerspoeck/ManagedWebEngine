@@ -223,9 +223,35 @@ internal sealed unsafe class GStreamerCaptureStream(string deviceId, GStreamerCa
         }
     }
 
-    private static double Time(nint sample)
+    /// <summary>The presentation time of the sample's buffer in seconds (0 without one).</summary>
+    public static double Time(nint sample)
     {
         var pts = Marshal.ReadInt64(Native.gst_sample_get_buffer(sample), Native.BufferPtsOffset);
         return pts < 0 ? 0 : pts / NanosecondsPerSecond;
+    }
+}
+
+/// <summary>
+/// The frame rate limit of a screen stream (#1514): a frame passes when its presentation time reaches the next slot of the
+/// highest rate, else it is dropped (none is repeated). By the frames' own times, so a source of a variable rate (a PipeWire
+/// stream sends a frame only when the screen changed) is limited the same; a frame up to a tenth of an interval early still
+/// takes its slot, so a source at exactly the limit loses none to jitter.
+/// </summary>
+internal sealed class ScreenFrameLimit(double maxFrameRate)
+{
+    private readonly double _interval = 1 / maxFrameRate;
+    private double? _next;
+
+    /// <summary>Whether the frame of <paramref name="time"/> (seconds) passes.</summary>
+    public bool Pass(double time)
+    {
+        if (_next is { } next && time < next - _interval / 10)
+        {
+            return false;
+        }
+
+        // After a pause of the source the slots start again at this frame, so the frames after it do not come in a burst.
+        _next = _next is { } slot && time - slot < _interval ? slot + _interval : time + _interval;
+        return true;
     }
 }
