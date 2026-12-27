@@ -103,20 +103,11 @@ internal sealed class ScreenCastPortal : IDisposable
     // OpenPipeWireRemote(o session_handle, a{sv} options) -> h fd, answered directly.
     private static async Task<SafeFileHandle> OpenRemoteAsync(DBusConnection connection, string session)
     {
-        MessageBuffer call;
-        var writer = connection.GetMessageWriter();
-        try
+        var call = Message(connection, "OpenPipeWireRemote", "oa{sv}", (ref MessageWriter writer, string _) =>
         {
-            writer.WriteMethodCallHeader(Destination, ObjectPath, Interface, "OpenPipeWireRemote", "oa{sv}", MessageFlags.None);
             writer.WriteObjectPath(session);
             writer.WriteDictionary(new Dictionary<string, VariantValue>());
-            call = writer.CreateMessage();
-        }
-        finally
-        {
-            writer.Dispose();
-        }
-
+        }, "");
         return await connection.CallMethodAsync(call, static (message, _) => message.GetBodyReader().ReadHandle<SafeFileHandle>()
             ?? throw new InvalidOperationException("The portal sent no PipeWire remote."), null);
     }
@@ -145,20 +136,24 @@ internal sealed class ScreenCastPortal : IDisposable
                     response.TrySetException(notification.Exception ?? new InvalidOperationException("The screen cast portal closed the request."));
                 }
             }, ObserverFlags.EmitOnConnectionClosed, false, null);
-        MessageBuffer call;
+        var call = Message(connection, member, signature, arguments, handleToken);
+        await connection.CallMethodAsync(call, static (message, _) => message.GetBodyReader().ReadObjectPathAsString(), null);
+        return await response.Task;
+    }
+
+    // A method call on the ScreenCast interface with its arguments.
+    private static MessageBuffer Message(DBusConnection connection, string member, string signature, Arguments arguments, string handleToken)
+    {
         var writer = connection.GetMessageWriter();
         try
         {
             writer.WriteMethodCallHeader(Destination, ObjectPath, Interface, member, signature, MessageFlags.None);
             arguments(ref writer, handleToken);
-            call = writer.CreateMessage();
+            return writer.CreateMessage();
         }
         finally
         {
             writer.Dispose();
         }
-
-        await connection.CallMethodAsync(call, static (message, _) => message.GetBodyReader().ReadObjectPathAsString(), null);
-        return await response.Task;
     }
 }

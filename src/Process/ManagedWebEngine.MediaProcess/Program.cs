@@ -30,8 +30,12 @@ if (args.Length > 0 && args[0] == "--screen-check")
 
     switch (args[2])
     {
-        case "x11" when args.Length <= 4:
-            return CaptureCheck.RunScreen(new X11ScreenSource(null, args.Length == 4 ? Convert.ToUInt64(args[3], 16) : 0), false, seconds);
+        case "x11" when args.Length == 3:
+            return CaptureCheck.RunScreen(new X11ScreenSource(null, 0), false, seconds);
+        // The window's id as xwininfo prints it, in hex with or without 0x.
+        case "x11" when args.Length == 4 && ulong.TryParse(args[3].StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? args[3][2..] : args[3],
+            System.Globalization.NumberStyles.AllowHexSpecifier, System.Globalization.CultureInfo.InvariantCulture, out var window):
+            return CaptureCheck.RunScreen(new X11ScreenSource(null, window), false, seconds);
         case "pipewire" when args.Length == 4 && uint.TryParse(args[3], out var node):
             return CaptureCheck.RunScreen(new PipeWireScreenSource(3, node), false, seconds);
         case "portal" when args.Length == 3:

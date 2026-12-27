@@ -266,23 +266,43 @@ internal sealed unsafe class GStreamerCaptureStream(string deviceId, GStreamerCa
 /// The frame rate limit of a screen stream (#1514): a frame passes when its presentation time reaches the next slot of the
 /// highest rate, else it is dropped (none is repeated). By the frames' own times, so a source of a variable rate (a PipeWire
 /// stream sends a frame only when the screen changed) is limited the same; a frame up to a tenth of an interval early still
-/// takes its slot, so a source at exactly the limit loses none to jitter.
+/// takes its slot, so a source at exactly the limit loses none to jitter. A dropped frame may be the screen's last state
+/// before it rests: the source then sends it again (pipewiresrc's keepalive), and that repeat passes, whether it comes with
+/// a new time (at its slot) or with the old one (as a repeat of the dropped frame), so the stream never stays behind the
+/// screen.
 /// </summary>
 internal sealed class ScreenFrameLimit(double maxFrameRate)
 {
     private readonly double _interval = 1 / maxFrameRate;
     private double? _next;
+    private double? _dropped;
+    private double? _passed;
 
     /// <summary>Whether the frame of <paramref name="time"/> (seconds) passes.</summary>
     public bool Pass(double time)
     {
+        // A repeat of a frame that passed (its time or an older one) shows nothing new.
+        if (time <= _passed)
+        {
+            return false;
+        }
+
+        // The repeat of the last frame dropped (its time or an older one): the latest state, which nobody has seen yet.
+        if (_dropped is { } dropped && time <= dropped)
+        {
+            (_dropped, _passed) = (null, dropped);
+            return true;
+        }
+
         if (_next is { } next && time < next - _interval / 10)
         {
+            _dropped = time;
             return false;
         }
 
         // After a pause of the source the slots start again at this frame, so the frames after it do not come in a burst.
         _next = _next is { } slot && time - slot < _interval ? slot + _interval : time + _interval;
+        (_dropped, _passed) = (null, time);
         return true;
     }
 }

@@ -22,6 +22,12 @@ public sealed class GStreamerCaptureBackend : ICaptureBackend, IDisposable
     /// </summary>
     public const int MaxFrameSize = 4096, MaxSampleRate = 384_000, MaxChannels = 8;
 
+    /// <summary>
+    /// How long a PipeWire screen goes without a frame before pipewiresrc sends the last one again (#1514): the longest a
+    /// frame the rate limit dropped waits when the screen rests after it.
+    /// </summary>
+    internal const int KeepaliveMilliseconds = 250;
+
     /// <summary>The highest frame rate a camera opens with.</summary>
     public const double MaxFrameRate = 240;
 
@@ -179,7 +185,9 @@ public sealed class GStreamerCaptureBackend : ICaptureBackend, IDisposable
         var rate = (int)Math.Ceiling(settings.MaxFrameRate);
         var (description, element) = source switch
         {
-            PipeWireScreenSource pipeWire => ($"pipewiresrc name=source fd={pipeWire.Descriptor} path={pipeWire.NodeId} always-copy=true", "pipewiresrc"),
+            // keepalive-time: the last frame again after a quarter second without one, so a frame the limit dropped right
+            // before the screen rested still comes (ScreenFrameLimit lets such a repeat pass).
+            PipeWireScreenSource pipeWire => ($"pipewiresrc name=source fd={pipeWire.Descriptor} path={pipeWire.NodeId} always-copy=true keepalive-time={KeepaliveMilliseconds}", "pipewiresrc"),
             X11ScreenSource x11 => ($"ximagesrc name=source xid={x11.WindowId} show-pointer={(settings.ShowCursor ? "true" : "false")} ! video/x-raw,framerate={rate}/1", "ximagesrc"),
             TestScreenSource testSource => (TestSourceDescription(testSource), "videotestsrc"),
             _ => throw new ArgumentException($"{source.GetType().Name} is no screen source of this backend.", nameof(source)),
@@ -205,7 +213,15 @@ public sealed class GStreamerCaptureBackend : ICaptureBackend, IDisposable
             Native.gst_object_unref(x11);
         }
 
-        GStreamerCaptureStream.LimitFrameRate(bin, settings.MaxFrameRate);
+        try
+        {
+            GStreamerCaptureStream.LimitFrameRate(bin, settings.MaxFrameRate);
+        }
+        catch (IOException)
+        {
+            Native.gst_object_unref(bin);
+            throw;
+        }
 
         // The test source's size filter: the bin keeps it as long as the stream's thread delivers, which resizes it.
         nint size = 0;

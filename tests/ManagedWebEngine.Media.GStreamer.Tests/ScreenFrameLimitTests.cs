@@ -35,4 +35,33 @@ public sealed class ScreenFrameLimitTests
         Assert.False(limit.Pass(2.10));
         Assert.True(limit.Pass(2.13));
     }
+
+    // The screen rests after a frame the limit dropped: pipewiresrc's keepalive sends that frame again, and it passes.
+    [Fact]
+    public void A_repeat_of_a_dropped_frame_passes_with_its_old_time_or_a_new_one()
+    {
+        var oldTime = new ScreenFrameLimit(15);
+        Assert.True(oldTime.Pass(0));
+        Assert.False(oldTime.Pass(0.033));
+
+        Assert.True(oldTime.Pass(0.033));
+
+        var newTime = new ScreenFrameLimit(15);
+        Assert.True(newTime.Pass(0));
+        Assert.False(newTime.Pass(0.033));
+
+        Assert.True(newTime.Pass(0.283));
+    }
+
+    // A repeat of a frame that passed shows nothing new: it keeps to the limit.
+    [Fact]
+    public void A_repeat_of_a_frame_that_passed_is_dropped_before_its_slot()
+    {
+        var limit = new ScreenFrameLimit(15);
+
+        Assert.True(limit.Pass(0.5));
+        Assert.False(limit.Pass(0.5));
+        Assert.False(limit.Pass(0.5));
+        Assert.True(limit.Pass(0.5 + 1 / 15.0));
+    }
 }
