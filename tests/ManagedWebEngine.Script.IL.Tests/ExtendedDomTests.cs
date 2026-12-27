@@ -58,7 +58,7 @@ public sealed class ExtendedDomTests
             const staticRange = new StaticRange({ startContainer: p, startOffset: 0, endContainer: p, endOffset: 3 });
             console.log(Object.prototype.toString.call(staticRange).slice(8, -1));
             console.log(staticRange.endOffset);
-            console.log(document.location === location);
+            console.log(document.location === location && document.currentScript === null);
             try { range.setStart({}, 0); } catch (e) { console.log(e.name); }
             try { range.setStart(p, 9); } catch (e) { console.log(e.name); }
             """));
