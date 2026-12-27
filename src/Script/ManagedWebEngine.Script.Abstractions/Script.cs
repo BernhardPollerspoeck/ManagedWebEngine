@@ -868,6 +868,46 @@ public interface IScriptHost
     }
 
     /// <summary>
+    /// <c>navigator.mediaDevices.getUserMedia</c> of a window (#1506) with <paramref name="constraintsJson"/> (a MediaStreamConstraints
+    /// object as JSON: audio and video, each false, true or a MediaTrackConstraints object): returns at once; the task holds the
+    /// answer as JSON, <c>{"tracks":[…]}</c> (each with id, kind, label, settings, capabilities and constraints) or
+    /// <c>{"error":name,"message":…,"constraint":…}</c> (NotAllowedError, NotFoundError, OverconstrainedError, NotReadableError),
+    /// and <paramref name="completion"/> runs as a task of its own once it is known. Null: no media devices (a worker).
+    /// </summary>
+    Task<string>? GetUserMedia(string constraintsJson, ScriptCallback completion) => null;
+
+    /// <summary>
+    /// <c>enumerateDevices</c> (#1506): the cameras and microphones as a JSON array of MediaDeviceInfo (deviceId, kind, label,
+    /// groupId); before the document was given a device, one entry per kind with empty ids and labels.
+    /// </summary>
+    string EnumerateMediaDevices() => "[]";
+
+    /// <summary>
+    /// A method of a getUserMedia track (#1506): "stop", "enable" or "disable" (answer <c>{}</c>), "describe" (the track's
+    /// JSON), "clone" (the new track's JSON) or "apply" with <paramref name="argumentJson"/> the MediaTrackConstraints (the
+    /// track's JSON, or <c>{"error":"OverconstrainedError","constraint":…}</c>; the track may switch to another device).
+    /// An unknown or ended track answers <c>{"ended":true}</c>.
+    /// </summary>
+    string MediaTrackCommand(string trackId, string command, string argumentJson) => "{\"ended\":true}";
+
+    /// <summary>
+    /// The realm's handler of capture events (#1506): the host invokes <paramref name="onEvent"/> as a task of its own with
+    /// ("devicechange", "") when the devices changed, and ("ended", track id) when a track ended without stop() (the host
+    /// ended it, or its device went away).
+    /// </summary>
+    void SetMediaCaptureListener(ScriptCallback onEvent)
+    {
+    }
+
+    /// <summary>
+    /// <c>HTMLMediaElement.srcObject</c> (#1506): <paramref name="trackIds"/> are the live tracks of the MediaStream the element
+    /// now shows (empty for a stream without them), null for no stream; the element loads again either way.
+    /// </summary>
+    void SetMediaSourceObject(Element media, IReadOnlyList<string>? trackIds)
+    {
+    }
+
+    /// <summary>
     /// <c>document.fullscreenEnabled</c> (#1507): whether the realm's document may use fullscreen (the Permissions Policy's
     /// "fullscreen"; an iframe needs <c>allowfullscreen</c>).
     /// </summary>

@@ -103,6 +103,12 @@ public sealed record EngineServices
     public ManagedWebEngine.Media.IMediaBackend? Media { get; init; }
 
     /// <summary>
+    /// The cameras and microphones of <c>getUserMedia</c> (#1506): the capture backend (#1505), in process or through the media
+    /// process. Null: <c>enumerateDevices</c> lists nothing and <c>getUserMedia</c> rejects with NotFoundError.
+    /// </summary>
+    public ManagedWebEngine.Media.ICaptureBackend? Capture { get; init; }
+
+    /// <summary>
     /// The key systems of Encrypted Media Extensions (#1206, e.g. Clear Key): <c>requestMediaKeySystemAccess</c> finds
     /// them by name, and the SourceBuffers of a media element with MediaKeys decrypt with their sessions. Empty: no EME.
     /// </summary>

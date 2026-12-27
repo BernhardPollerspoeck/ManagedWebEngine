@@ -1613,6 +1613,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         CancelAuthentications();
         _top.Dispose();
         Canvases.Dispose();
+        EndMediaCapture();
         Media.Clear();
         StopCaret();
         _surface?.Dispose();

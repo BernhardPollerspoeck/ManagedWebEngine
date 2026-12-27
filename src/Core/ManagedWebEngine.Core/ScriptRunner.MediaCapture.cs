@@ -1,0 +1,334 @@
+using System.Text.Json.Nodes;
+using ManagedWebEngine.Dom;
+using ManagedWebEngine.Host;
+using ManagedWebEngine.Media;
+using ManagedWebEngine.Script;
+
+namespace ManagedWebEngine.Core;
+
+/// <summary>
+/// The engine's half of <c>navigator.mediaDevices</c> (#1506): getUserMedia picks the devices that meet the constraints
+/// (<see cref="MediaConstraints"/>), asks the host for the permission with them (the person may choose another one), opens them
+/// through the capture backend and hands the realm its tracks; enumerateDevices lists the devices (names and ids only after
+/// the document was given one); the tracks' methods, srcObject and the events of the devices. A document's tracks end with it.
+/// The checks of the permission come first: a document that may not ask (no secure context, the Permissions Policy) is refused
+/// with NotAllowedError without asking.
+/// </summary>
+internal sealed partial class ScriptRunner
+{
+    private readonly Dictionary<string, CaptureTrack> _captureTracks = new(StringComparer.Ordinal);
+    private ScriptCallback? _captureListener;
+    private bool _devicesExposed;
+
+    Task<string>? IScriptHost.GetUserMedia(string constraintsJson, ScriptCallback completion)
+    {
+        if (_worker is not null || _disposed || _context is null)
+        {
+            return null;
+        }
+
+        var task = GetUserMediaAsync(_context, constraintsJson);
+        _ = CompleteFetchAsync(task, completion);
+        return task;
+    }
+
+    string IScriptHost.EnumerateMediaDevices()
+    {
+        var devices = _worker is null && !_disposed ? _context?.Page.Services.Capture?.Devices ?? [] : [];
+        var origin = _document.Origin.Serialize();
+        var list = new JsonArray();
+        foreach (var kind in new[] { CaptureDeviceKind.AudioInput, CaptureDeviceKind.VideoInput })
+        {
+            var name = kind == CaptureDeviceKind.AudioInput ? "audioinput" : "videoinput";
+            foreach (var device in devices.Where(d => d.Kind == kind))
+            {
+                // Before a device was given: one entry per kind, without ids and names (Media Capture and Streams §9.2.1).
+                list.Add(_devicesExposed
+                    ? new JsonObject
+                    {
+                        ["deviceId"] = MediaConstraints.IdFor(origin, device.Id), ["kind"] = name, ["label"] = device.Name,
+                        ["groupId"] = MediaConstraints.IdFor(origin, device.GroupId),
+                    }
+                    : new JsonObject { ["deviceId"] = "", ["kind"] = name, ["label"] = "", ["groupId"] = "" });
+                if (!_devicesExposed)
+                {
+                    break;
+                }
+            }
+        }
+
+        return list.ToJsonString();
+    }
+
+    string IScriptHost.MediaTrackCommand(string trackId, string command, string argumentJson)
+    {
+        if (_disposed || !_captureTracks.TryGetValue(trackId, out var track) || track.Ended)
+        {
+            return command == "describe" && _endedTracks.TryGetValue(trackId, out var last) ? last : """{"ended":true}""";
+        }
+
+        switch (command)
+        {
+            case "stop":
+                EndCaptureTrack(track, fire: false);
+                return "{}";
+            case "enable" or "disable":
+                track.Enabled = command == "enable";
+                return "{}";
+            case "clone":
+                var clone = new CaptureTrack(Guid.NewGuid().ToString(), this, track.Origin, track.Source, track.Constraints?.DeepClone() as JsonObject)
+                {
+                    Enabled = track.Enabled,
+                };
+                track.Source.Add(clone);
+                Started(clone);
+                return clone.Describe().ToJsonString();
+            case "apply":
+                return Apply(track, MediaConstraints.Parse(argumentJson));
+            default:
+                return track.Describe().ToJsonString();
+        }
+    }
+
+    void IScriptHost.SetMediaCaptureListener(ScriptCallback onEvent) => _captureListener = onEvent;
+
+    void IScriptHost.SetMediaSourceObject(Element media, IReadOnlyList<string>? trackIds)
+    {
+        if (_disposed || _context is null)
+        {
+            return;
+        }
+
+        var element = _context.Page.Media.Get(media, _context);
+        element.SetCaptureTracks(trackIds is null ? null
+            : [.. trackIds.Select(id => _captureTracks.GetValueOrDefault(id)).OfType<CaptureTrack>().Where(t => !t.Ended)]);
+    }
+
+    // The settings of the tracks that ended, for getSettings after stop (the last ones, as Chrome keeps them).
+    private readonly Dictionary<string, string> _endedTracks = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Ends <paramref name="track"/> (stop(), the host's stop, the device gone, the document's end) and frees its device with
+    /// the source's last track; with <paramref name="fire"/> the realm hears "ended".
+    /// </summary>
+    internal void EndCaptureTrack(CaptureTrack track, bool fire)
+    {
+        var described = track.Describe().ToJsonString();
+        if (!track.Stop())
+        {
+            return;
+        }
+
+        _captureTracks.Remove(track.Id);
+        _endedTracks[track.Id] = described;
+        _context?.Page.CaptureTrackEnded(track);
+        if (fire && !_disposed)
+        {
+            _ = QueueCaptureEvent("ended", track.Id);
+        }
+    }
+
+    /// <summary>The capture backend's devices changed: the realm fires devicechange.</summary>
+    internal void CaptureDevicesChanged()
+    {
+        if (!_disposed && _worker is null)
+        {
+            _ = QueueCaptureEvent("devicechange", string.Empty);
+        }
+    }
+
+    // The document ends: its tracks stop, without events.
+    private void EndCaptureTracks()
+    {
+        foreach (var track in _captureTracks.Values.ToArray())
+        {
+            EndCaptureTrack(track, fire: false);
+        }
+    }
+
+    private async Task QueueCaptureEvent(string type, string trackId)
+    {
+        await Task.Yield();
+        if (_disposed || _captureListener is not { } listener)
+        {
+            return;
+        }
+
+        Report(Timed(() => _realm.Invoke(listener, [type, trackId])));
+        PerformMicrotaskCheckpoint();
+    }
+
+    private async Task<string> GetUserMediaAsync(BrowsingContext context, string json)
+    {
+        var root = MediaConstraints.Parse(json);
+        var wanted = new List<(CaptureDeviceKind Kind, PermissionKind Permission, JsonObject? Constraints)>();
+        foreach (var (name, kind, permission) in new[]
+        {
+            ("audio", CaptureDeviceKind.AudioInput, PermissionKind.Microphone), ("video", CaptureDeviceKind.VideoInput, PermissionKind.Camera),
+        })
+        {
+            switch (root?[name])
+            {
+                case JsonObject constraints:
+                    wanted.Add((kind, permission, constraints));
+                    break;
+                case JsonValue value when value.TryGetValue<bool>(out var on) && on:
+                    wanted.Add((kind, permission, null));
+                    break;
+            }
+        }
+
+        if (wanted.Count == 0)
+        {
+            return Error("TypeError", "At least one of audio and video must be requested");
+        }
+
+        if (!Page.MayAskForPermission(context, _document, wanted.Select(w => w.Permission)))
+        {
+            return Error("NotAllowedError", "Permission denied");
+        }
+
+        var origin = _document.Origin.Serialize();
+        var capture = context.Page.Services.Capture;
+        var devices = capture is null ? [] : await Task.Run(() => capture.Devices);
+        var candidates = new List<List<MediaConstraints.Selection>>();
+        foreach (var (kind, _, constraints) in wanted)
+        {
+            var fitting = MediaConstraints.Select(devices, kind, constraints, origin, out var failed);
+            if (fitting.Count == 0)
+            {
+                return failed is null
+                    ? Error("NotFoundError", "Requested device not found")
+                    : Error("OverconstrainedError", string.Empty, failed);
+            }
+
+            candidates.Add(fitting);
+        }
+
+        CaptureDeviceChoice[] choices =
+        [
+            .. wanted.Zip(candidates).SelectMany(pair => pair.Second.Select(s => new CaptureDeviceChoice(pair.First.Permission, s.Device.Id, s.Device.Name))),
+        ];
+        var (allowed, chosen) = await context.Page.RequestPermissionAsync(context, _document, [.. wanted.Select(w => w.Permission)], choices);
+        if (_disposed)
+        {
+            return Error("AbortError", "The document is gone");
+        }
+
+        if (!allowed)
+        {
+            return Error("NotAllowedError", "Permission denied");
+        }
+
+        var selections = candidates.Select(fitting => fitting.FirstOrDefault(s => chosen?.Contains(s.Device.Id) == true) ?? fitting[0]).ToList();
+        var sources = new List<CaptureSource>();
+        try
+        {
+            foreach (var selection in selections)
+            {
+                sources.Add(await Task.Run(() => CaptureSource.Open(capture!, selection)));
+            }
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or IOException)
+        {
+            foreach (var source in sources)
+            {
+                source.Close();
+            }
+
+            return Error("NotReadableError", selections[sources.Count].Video is not null ? "Could not start video source" : "Could not start audio source");
+        }
+
+        if (_disposed)
+        {
+            foreach (var source in sources)
+            {
+                source.Close();
+            }
+
+            return Error("AbortError", "The document is gone");
+        }
+
+        _devicesExposed = true;
+        var tracks = new JsonArray();
+        for (var i = 0; i < sources.Count; i++)
+        {
+            var track = new CaptureTrack(Guid.NewGuid().ToString(), this, origin, sources[i], wanted[i].Constraints?.DeepClone() as JsonObject);
+            sources[i].Add(track);
+            Watch(sources[i]);
+            Started(track);
+            tracks.Add(track.Describe());
+        }
+
+        return new JsonObject { ["tracks"] = tracks }.ToJsonString();
+    }
+
+    // applyConstraints: the current device and settings where they still meet the constraints best; otherwise the track
+    // moves to the device and settings that do (a new device: the old one is freed with its last track).
+    private string Apply(CaptureTrack track, JsonObject? constraints)
+    {
+        var current = track.Source.Selection;
+        var devices = (_context?.Page.Services.Capture?.Devices ?? []).Where(d => d.Kind == current.Device.Kind)
+            .OrderBy(d => d.Id == current.Device.Id ? 0 : 1);
+        var fitting = MediaConstraints.Select(devices, current.Device.Kind, constraints, track.Origin, out var failed);
+        if (fitting.Count == 0)
+        {
+            return new JsonObject { ["error"] = "OverconstrainedError", ["constraint"] = failed ?? "deviceId" }.ToJsonString();
+        }
+
+        var best = fitting[0];
+        if (best.Device.Id == current.Device.Id && best.Video == current.Video && best.Audio == current.Audio)
+        {
+            track.Constrain(constraints);
+            return track.Describe().ToJsonString();
+        }
+
+        CaptureSource source;
+        try
+        {
+            source = CaptureSource.Open(_context!.Page.Services.Capture!, best);
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or IOException)
+        {
+            return new JsonObject { ["error"] = "NotReadableError", ["message"] = e.Message }.ToJsonString();
+        }
+
+        Watch(source);
+        track.Replace(source, constraints);
+        return track.Describe().ToJsonString();
+    }
+
+    private void Started(CaptureTrack track)
+    {
+        _captureTracks[track.Id] = track;
+        _context?.Page.CaptureTrackStarted(track);
+    }
+
+    // The device of a source goes away or fails: its tracks end and fire ended (on the engine thread).
+    private void Watch(CaptureSource source)
+    {
+        var sync = SynchronizationContext.Current;
+        source.Ended += _ =>
+        {
+            void End()
+            {
+                foreach (var track in _captureTracks.Values.Where(t => t.Source == source).ToArray())
+                {
+                    EndCaptureTrack(track, fire: true);
+                }
+            }
+
+            if (sync is null)
+            {
+                End();
+            }
+            else
+            {
+                sync.Post(static state => ((Action)state!)(), (Action)End);
+            }
+        };
+    }
+
+    private static string Error(string name, string message, string? constraint = null) =>
+        new JsonObject { ["error"] = name, ["message"] = message, ["constraint"] = constraint }.ToJsonString();
+}
