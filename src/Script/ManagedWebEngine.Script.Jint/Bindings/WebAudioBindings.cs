@@ -27,7 +27,7 @@ internal sealed class WebAudioBindings
         _host = host;
         var native = new JsObject(engine);
         void Fn(string name, Func<JsValue[], JsValue> body) =>
-            native.Set(name, new ClrFunction(engine, name, (_, args) => Guard(() => body(args))));
+            native.Set(name, new ClrFunction(engine, name, (_, args) => Guard(() => body(Padded(args)))));
 
         Fn("context", a =>
         {
@@ -277,6 +277,24 @@ internal sealed class WebAudioBindings
         {
             throw new JavaScriptException(_engine.Intrinsics.TypeError, "Illegal invocation");
         }
+    }
+
+    // The native functions read their arguments by position; the shim leaves trailing ones out.
+    private static JsValue[] Padded(JsValue[] args)
+    {
+        if (args.Length >= 6)
+        {
+            return args;
+        }
+
+        var padded = new JsValue[6];
+        args.CopyTo(padded, 0);
+        for (var i = args.Length; i < padded.Length; i++)
+        {
+            padded[i] = JsValue.Undefined;
+        }
+
+        return padded;
     }
 
     private int Handle(object value)
@@ -799,7 +817,6 @@ internal sealed class WebAudioBindings
             BiquadFilterNode, IIRFilterNode, DelayNode, DynamicsCompressorNode, ConvolverNode, WaveShaperNode, StereoPannerNode, PannerNode,
             AnalyserNode, ChannelSplitterNode, ChannelMergerNode,
           })) define(name, value);
-          define('webkitAudioContext', AudioContext);
         })
         """;
 }
