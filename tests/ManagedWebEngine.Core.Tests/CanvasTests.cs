@@ -12,6 +12,7 @@ using ManagedWebEngine.Layout.Inline;
 using ManagedWebEngine.Layout.Paint;
 using ManagedWebEngine.Paint.Skia;
 using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Script.IL;
 using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.Text.HarfBuzz;
 using ManagedWebEngine.Text.Unicode;
@@ -59,10 +60,12 @@ public sealed class CanvasTests
         Assert.Equal(layoutsAtLime, layoutsAtBlue);
     }
 
-    [Fact]
-    public async Task An_image_bitmap_of_a_canvas_draws_its_pixels()
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task An_image_bitmap_of_a_canvas_draws_its_pixels(string engine)
     {
-        await using var session = await Session.OpenAsync(new CountingLayout());
+        await using var session = await Session.OpenAsync(new CountingLayout(), engine: engine);
 
         await session.SendAsync(new EvaluateScript(Page, 1, """
             createImageBitmap(document.getElementById('a'), 10, 10, 4, 4).then((bitmap) => {
@@ -78,6 +81,52 @@ public sealed class CanvasTests
 
         Assert.Null(answer.Exception);
         Assert.Equal("\"4 255,0,0,255 0,0,0,0\"", answer.Result?.Json);
+    }
+
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task The_2D_context_draws_paths_gradients_text_and_image_data_alike_on_both_engines(string engine)
+    {
+        await using var session = await Session.OpenAsync(new CountingLayout(), engine: engine);
+
+        await session.SendAsync(new EvaluateScript(Page, 1, """
+            const c = document.createElement('canvas');
+            c.width = 20;
+            c.height = 20;
+            const ctx = c.getContext('2d');
+            const r = [ctx instanceof CanvasRenderingContext2D, ctx === c.getContext('2d'), ctx.canvas === c, String(c.getContext('bogus'))];
+            const path = new Path2D();
+            path.rect(0, 0, 10, 10);
+            ctx.fillStyle = '#00ff00';
+            ctx.fill(path);
+            r.push(ctx.fillStyle, Array.from(ctx.getImageData(5, 5, 1, 1).data).join(','), ctx.isPointInPath(path, 5, 5), ctx.isPointInPath(path, 15, 15));
+            const gradient = ctx.createLinearGradient(10, 0, 20, 0);
+            gradient.addColorStop(0, 'blue');
+            gradient.addColorStop(1, 'blue');
+            ctx.fillStyle = gradient;
+            ctx.save();
+            ctx.translate(10, 0);
+            ctx.fillRect(0, 0, 10, 10);
+            ctx.restore();
+            r.push(Array.from(ctx.getImageData(15, 5, 1, 1).data).join(','), ctx.getTransform().e);
+            ctx.font = 'bold 20px sans-serif';
+            r.push(ctx.font, ctx.measureText('Hello').width > 0);
+            const data = ctx.createImageData(2, 2);
+            data.data.fill(255);
+            ctx.putImageData(data, 0, 18);
+            r.push(Array.from(ctx.getImageData(1, 19, 1, 1).data).join(','), data instanceof ImageData);
+            ctx.beginPath();
+            ctx.arc(15, 15, 3, 0, Math.PI * 2);
+            ctx.strokeStyle = 'rgba(255, 0, 0, 0.5)';
+            ctx.stroke();
+            r.push(ctx.strokeStyle, c.toDataURL().startsWith('data:image/png;base64,'), document.createElement('canvas').getContext('2d').createPattern(c, 'repeat') instanceof CanvasPattern);
+            r.join(' ')
+            """, true, false, null));
+        var answer = await session.AnswerAsync(1);
+
+        Assert.Null(answer.Exception);
+        Assert.Equal("\"true true true null #00ff00 0,255,0,255 true false 0,0,255,255 0 bold 20px sans-serif true 255,255,255,255 true rgba(255, 0, 0, 0.502) true true\"", answer.Result?.Json);
     }
 
     [Fact]
@@ -96,10 +145,12 @@ public sealed class CanvasTests
         Assert.Equal("\"null null function true\"", answer.Result?.Json);
     }
 
-    [Fact]
-    public async Task WebGL_calls_reach_the_validation_layer_and_its_errors_reach_the_script()
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task WebGL_calls_reach_the_validation_layer_and_its_errors_reach_the_script(string engine)
     {
-        await using var session = await Session.OpenAsync(new CountingLayout(), new FakeWebGlBackend());
+        await using var session = await Session.OpenAsync(new CountingLayout(), new FakeWebGlBackend(), engine);
 
         await session.SendAsync(new EvaluateScript(Page, 1, """
             const c = document.createElement('canvas');
@@ -129,10 +180,12 @@ public sealed class CanvasTests
         Assert.Equal("\"true true true 300 true 4 5126 true false true 0 true true true 24 false [object WEBGL_lose_context]\"", answer.Result?.Json);
     }
 
-    [Fact]
-    public async Task WebGL2_context_has_its_interface_objects_and_validation()
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task WebGL2_context_has_its_interface_objects_and_validation(string engine)
     {
-        await using var session = await Session.OpenAsync(new CountingLayout(), new FakeWebGlBackend());
+        await using var session = await Session.OpenAsync(new CountingLayout(), new FakeWebGlBackend(), engine);
 
         await session.SendAsync(new EvaluateScript(Page, 1, """
             const c = document.createElement('canvas');
@@ -215,9 +268,15 @@ public sealed class CanvasTests
         }
 
         /// <summary>The page loaded, its frame after load state Complete received and acknowledged: from here on the page is idle.</summary>
-        public static async Task<Session> OpenAsync(CountingLayout layout, IWebGlBackend? webGl = null)
+        public static async Task<Session> OpenAsync(CountingLayout layout, IWebGlBackend? webGl = null, string engine = "jint")
         {
-            var session = new Session(InProcessEngine.Start(Services(layout) with { WebGl = webGl }), layout);
+            var services = Services(layout) with { WebGl = webGl };
+            if (engine == "il")
+            {
+                services = services with { Script = new ILScriptEngine() };
+            }
+
+            var session = new Session(InProcessEngine.Start(services), layout);
             await session.SendAsync(new CreatePage(Page, Width, Height, 1));
             await session.SendAsync(new Navigate(Page, new NavigationId(1), "data:text/html," + Uri.EscapeDataString(Html)));
             var complete = false;

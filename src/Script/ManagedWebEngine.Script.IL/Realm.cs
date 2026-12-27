@@ -68,6 +68,10 @@ internal sealed partial class Realm : IScriptRealm
         {
             // The network and data APIs (#1492): the streams' and the network's shared JavaScript, each a job of its own.
             _ = new NetworkBindings(this, options.DocumentUrl);
+            // The 2D canvas (#1495): getContext('2d') and its interfaces on the canvas's shared JavaScript.
+            _ = new CanvasBindings(this);
+            // WebGL 1 and 2 (#1495): getContext('webgl', 'experimental-webgl', 'webgl2') beside the 2D context.
+            _ = new WebGlBindings(this);
         }
     }
 
