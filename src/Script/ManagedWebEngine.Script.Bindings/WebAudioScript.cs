@@ -190,6 +190,8 @@ public static class WebAudioScript
           };
           const apply = (node, options, names) => {
             if (options === undefined || options === null) return;
+            // WebIDL: the options are a dictionary, so a number or a string is a TypeError.
+            if (typeof options !== 'object' && typeof options !== 'function') throw new TypeError(`Failed to construct '${node.constructor.name}': The provided value is not of type '${node.constructor.name}Options'.`);
             if (options.channelCount !== undefined) node.channelCount = options.channelCount;
             if (options.channelCountMode !== undefined) node.channelCountMode = options.channelCountMode;
             if (options.channelInterpretation !== undefined) node.channelInterpretation = options.channelInterpretation;
