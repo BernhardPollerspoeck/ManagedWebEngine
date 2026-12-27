@@ -35,30 +35,47 @@ internal sealed partial class Realm
         }
     }
 
+    /// <summary>The messaging bindings of a realm with a document: its MessagePort objects and their host ports (#1493).</summary>
+    public Bindings.MessagingBindings? Messaging { get; private set; }
+
     /// <summary>
     /// StructuredSerializeWithTransfer of a value of this realm: the ArrayBuffers of <paramref name="transfer"/> move into
-    /// the clone and are detached here.
+    /// the clone and are detached here, its MessagePorts go into <see cref="StructuredData.Ports"/> (#1493). Throws a
+    /// DataCloneError before anything is detached.
     /// </summary>
     public StructuredData SerializeWithTransfer(object value, IReadOnlyList<object> transfer)
     {
         var buffers = new List<JsArrayBuffer>();
+        var ports = new List<IScriptMessagePort>();
+        var memo = new Dictionary<object, object>(ReferenceEqualityComparer.Instance);
         foreach (var entry in transfer)
         {
+            if (Messaging?.PortOf(entry) is { } port)
+            {
+                if (ports.Contains(port))
+                {
+                    throw CloneError("A MessagePort is listed more than once in the transfer list.");
+                }
+
+                ports.Add(port);
+                memo[entry] = port;
+                continue;
+            }
+
             if (entry is not JsArrayBuffer { Shared: null, Detached: false } buffer || buffers.Contains(buffer))
             {
-                throw CloneError("Only distinct ArrayBuffers that are not detached can be transferred by the own engine.");
+                throw CloneError("Only distinct ArrayBuffers that are not detached and MessagePorts can be transferred by the own engine.");
             }
 
             buffers.Add(buffer);
         }
 
-        var memo = new Dictionary<object, object>(ReferenceEqualityComparer.Instance);
         foreach (var buffer in buffers)
         {
             memo[buffer] = new ClonedArrayBuffer(buffer.Data.AsSpan(0, buffer.ByteLength).ToArray());
         }
 
-        var data = new StructuredData(SerializeValue(value, memo), []);
+        var data = new StructuredData(SerializeValue(value, memo), ports);
         foreach (var buffer in buffers)
         {
             buffer.Detach();
@@ -67,38 +84,21 @@ internal sealed partial class Realm
         return data;
     }
 
-    /// <summary>
-    /// structuredClone(value, { transfer }) of a realm with a document (HTML 8.9.1, #1493): StructuredSerializeWithTransfer,
-    /// then StructuredDeserializeWithTransfer in the same realm.
-    /// </summary>
-    private object StructuredClone(object[] args)
+    /// <summary>The value of <paramref name="data"/> in this realm, and its transferred ports as MessagePort objects.</summary>
+    public object DeserializeValue(StructuredData data, out object[] ports)
     {
-        var options = args.Length > 1 ? args[1] : Undefined.Value;
-        var transfer = new List<object>();
-        if (options is not (Undefined or null))
+        var memo = new Dictionary<object, object>(ReferenceEqualityComparer.Instance);
+        ports = new object[data.Ports.Count];
+        for (var i = 0; i < ports.Length; i++)
         {
-            if (options is not JsObject)
-            {
-                throw TypeError("Failed to execute 'structuredClone' on 'Window': The provided value is not of type 'StructuredSerializeOptions'.");
-            }
-
-            if (Get(options, "transfer") is not Undefined and var list)
-            {
-                var iterator = Iteration.GetIterator(list);
-                while (Iteration.Step(iterator))
-                {
-                    transfer.Add(iterator.Value);
-                }
-            }
+            ports[i] = memo[data.Ports[i]] = Messaging?.CreatePort(data.Ports[i]) ?? throw CloneError("This realm cannot receive message ports.");
         }
 
-        return DeserializeValue(SerializeWithTransfer(args.Length > 0 ? args[0] : Undefined.Value, transfer));
+        return Deserialize(data.Value, memo);
     }
 
-    /// <summary>The global structuredClone of a realm with a document.</summary>
-    public void DefineStructuredClone() =>
-        GlobalObject.DefineOwn("structuredClone", new PropertySlot(new NativeFunction(this, "structuredClone", 1, (_, args) =>
-            Bindings!.Guard(() => StructuredClone(args))), PropertyFlags.Writable | PropertyFlags.Configurable));
+    /// <summary>The messaging bindings of a realm with a document, installed after the network bindings (#1493).</summary>
+    public void InstallMessaging() => Messaging = new Bindings.MessagingBindings(this, Bindings!);
 
     public ScriptValue Deserialize(StructuredData data, ScriptValueOptions options)
     {
@@ -116,17 +116,13 @@ internal sealed partial class Realm
     }
 
     /// <summary>
-    /// The structured clone of a value of this realm with no transfer list (structuredClone, IndexedDB's values, #1493): the
+    /// The structured clone of a value of this realm with no transfer list (IndexedDB's values, #1493): the
     /// same graph <see cref="Serialize"/> makes, so <see cref="Jint.StructuredDataCodec"/> stores it in the bytes Jint stores.
     /// </summary>
-    public StructuredData SerializeValue(object value) =>
-        new(SerializeValue(value, new Dictionary<object, object>(ReferenceEqualityComparer.Instance)), []);
+    public StructuredData SerializeValue(object value) => SerializeWithTransfer(value, []);
 
-    /// <summary>The value of <paramref name="data"/> in this realm; a message port is a DataCloneError (no ports yet).</summary>
-    public object DeserializeValue(StructuredData data) =>
-        data.Ports.Count > 0
-            ? throw CloneError("The own engine cannot receive message ports yet.")
-            : Deserialize(data.Value, new Dictionary<object, object>(ReferenceEqualityComparer.Instance));
+    /// <summary>The value of <paramref name="data"/> in this realm; its transferred ports become MessagePort objects.</summary>
+    public object DeserializeValue(StructuredData data) => DeserializeValue(data, out _);
 
     private static DomException CloneError(string message) => new("DataCloneError", message);
 

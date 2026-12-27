@@ -2,6 +2,7 @@ using ManagedWebEngine.Contracts.Tests.Net;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Html.AngleSharp;
 using ManagedWebEngine.Net.HttpClient;
+using ManagedWebEngine.Script.IL;
 using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.WebApi.Storage;
 
@@ -11,12 +12,14 @@ namespace ManagedWebEngine.Core.Tests;
 /// localStorage, sessionStorage and document.cookie (#1195) on real pages of a local server: areas per origin
 /// (127.0.0.1 and localhost are two origins on the same server), the Storage interface with named properties, the 5 MiB
 /// quota, storage events to the other pages of the engine and origin only, sessionStorage per page, and cookies a script
-/// reads and writes without HttpOnly ones, with path and expiry.
+/// reads and writes without HttpOnly ones, with path and expiry; each on Jint and on the own engine (#1493).
 /// </summary>
 public sealed class StorageTests
 {
-    [Fact]
-    public async Task Local_storage_is_shared_per_origin_with_quota_and_storage_events_and_session_storage_is_per_page()
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task Local_storage_is_shared_per_origin_with_quota_and_storage_events_and_session_storage_is_per_page(string engine)
     {
         var pages = new Dictionary<string, string>
         {
@@ -50,7 +53,7 @@ public sealed class StorageTests
         };
         await using var server = LocalHttpServer.Respond(request => LocalHttpServer.Response("HTTP/1.1 200 OK",
             "<!DOCTYPE html><script>" + pages[request.Target] + "</script>", ("Content-Type", "text/html; charset=utf-8")));
-        await using var connection = InProcessEngine.Start(Services());
+        await using var connection = InProcessEngine.Start(Services(engine));
         var token = TestContext.Current.CancellationToken;
         var log = new List<string>();
 
@@ -73,8 +76,10 @@ public sealed class StorageTests
         ], log);
     }
 
-    [Fact]
-    public async Task Document_cookie_hides_http_only_cookies_and_respects_path_and_expiry()
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task Document_cookie_hides_http_only_cookies_and_respects_path_and_expiry(string engine)
     {
         const string script = """
             const log = (...a) => console.log(a.join(' '));
@@ -96,7 +101,7 @@ public sealed class StorageTests
                 ("Content-Type", "text/plain"))
             : LocalHttpServer.Response("HTTP/1.1 200 OK", "<!DOCTYPE html><script>" + script + "</script>",
                 ("Content-Type", "text/html; charset=utf-8"), ("Set-Cookie", "sid=1; HttpOnly"), ("Set-Cookie", "theme=dark")));
-        await using var connection = InProcessEngine.Start(Services());
+        await using var connection = InProcessEngine.Start(Services(engine));
         var token = TestContext.Current.CancellationToken;
         var log = new List<string>();
 
@@ -112,12 +117,14 @@ public sealed class StorageTests
         ], log);
     }
 
-    [Fact]
-    public async Task An_opaque_origin_has_no_storage_and_no_cookies()
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task An_opaque_origin_has_no_storage_and_no_cookies(string engine)
     {
         const string page = "data:text/html,<script>try { localStorage.length } catch (e) { console.log(e.name) } "
             + "try { sessionStorage.length } catch (e) { console.log(e.name) } document.cookie = 'a=1'; console.log('cookie [' + document.cookie + ']'); console.log('done')</script>";
-        await using var connection = InProcessEngine.Start(Services());
+        await using var connection = InProcessEngine.Start(Services(engine));
         var token = TestContext.Current.CancellationToken;
         var log = new List<string>();
 
@@ -128,11 +135,12 @@ public sealed class StorageTests
         Assert.Equal(["1: SecurityError", "1: SecurityError", "1: cookie []"], log);
     }
 
-    private static EngineServices Services() => Fakes.Services() with
+    // Jint and the own engine (#1493) run the same storage JavaScript and give the same results.
+    private static EngineServices Services(string engine) => Fakes.Services() with
     {
         Http = new HttpClientTransport(),
         Html = new AngleSharpHtmlParser(),
-        Script = new JintScriptEngine(),
+        Script = engine == "il" ? new ILScriptEngine() : new JintScriptEngine(),
         Storage = new MemoryStorageBackend(),
     };
 
