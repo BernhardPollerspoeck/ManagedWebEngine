@@ -208,10 +208,11 @@ public static class WebAudioScript
           const playing = (node) => self(self(node).context).sources.set(self(node).id, node);
           class AudioScheduledSourceNode extends AudioNode {
             start(when = 0, offset, duration) {
+              finite(when, 'when');
               native.start(self(this).handle, when, offset ?? 0, duration);
               playing(this);
             }
-            stop(when = 0) { native.stop(self(this).handle, when); }
+            stop(when = 0) { finite(when, 'when'); native.stop(self(this).handle, when); }
           }
           handler(AudioScheduledSourceNode.prototype, 'ended');
 
@@ -257,6 +258,8 @@ public static class WebAudioScript
             get buffer() { return self(this).buffer; }
             set buffer(v) { bufferOf(this, v, 'AudioBufferSourceNode', self(this).started); }
             start(when = 0, offset = 0, duration) {
+              finite(when, 'when'); finite(offset, 'offset');
+              if (duration !== undefined && !Number.isFinite(Number(duration))) throw new TypeError("Failed to execute 'start' on 'AudioBufferSourceNode': The provided double value is non-finite.");
               if (duration !== undefined && !(Number(duration) >= 0)) throw new RangeError(`Failed to execute 'start' on 'AudioBufferSourceNode': The duration provided (${duration}) is less than the minimum bound (0).`);
               native.start(self(this).handle, when, offset, duration);
               const h = self(this);
@@ -287,7 +290,10 @@ public static class WebAudioScript
           class IIRFilterNode extends AudioNode {
             constructor(context, options) {
               if (!options || options.feedforward === undefined || options.feedback === undefined) throw new TypeError("Failed to construct 'IIRFilterNode': Required member is undefined.");
-              super(KEY, context, make(context, 'IIRFilter', [undefined, undefined, Array.from(options.feedforward, Number), Array.from(options.feedback, Number)]));
+              // WebIDL sequence<double>: a non-finite coefficient is a TypeError before the node exists.
+              const coefficients = (list, what) => Array.from(list, (v) => { const n = Number(v); if (!Number.isFinite(n)) throw new TypeError(`Failed to construct 'IIRFilterNode': The provided double value in '${what}' is non-finite.`); return n; });
+              const feedforward = coefficients(options.feedforward, 'feedforward'), feedback = coefficients(options.feedback, 'feedback');
+              super(KEY, context, make(context, 'IIRFilter', [undefined, undefined, feedforward, feedback]));
               apply(this, options, []);
             }
             getFrequencyResponse(frequencies, magnitude, phase) {

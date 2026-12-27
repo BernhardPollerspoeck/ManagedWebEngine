@@ -223,6 +223,22 @@ internal sealed class BiquadFilterNode : AudioNode
         var alphaQdB = sin / (2 * Math.Pow(10, q / 20));
         var alphaS = sin / 2 * Math.Sqrt(2);
         var sqrtA2 = 2 * Math.Sqrt(a) * alphaS;
+        // The limits Chrome takes where the cookbook's formulas divide by zero (Web Audio 1.13.5 leaves them open): a frequency
+        // at 0 or at or past Nyquist, and Q at or below 0, for the filters whose alpha comes from Q.
+        var normalized = 2 * f0 / Graph.SampleRate;
+        if (_type is "bandpass" or "notch" or "allpass" or "peaking" && (!(normalized > 0 && normalized < 1) || !(q > 0)))
+        {
+            var edge = !(normalized > 0 && normalized < 1);
+            var b = _type switch
+            {
+                "bandpass" => edge ? 0 : 1,
+                "notch" => edge ? 1 : 0,
+                "allpass" => edge ? 1 : -1,
+                _ => edge ? 1 : a * a,
+            };
+            return (b, 0, 0, 0, 0);
+        }
+
         double b0, b1, b2, a0, a1, a2;
         switch (_type)
         {
