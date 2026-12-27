@@ -305,8 +305,7 @@ public static class MessagingScript
           };
 
           if (native.scope === undefined) {
-            // An engine without dedicated workers (Script.IL, #1493) has no startWorker and so no Worker.
-            if (native.startWorker) define('Worker', Worker);
+            define('Worker', Worker);
             define('open', function open(url, target, features) {
               return windowOf(native.openWindow(url === undefined ? '' : String(url),
                 target === undefined || target === '' ? '_blank' : String(target), features === undefined ? '' : String(features)));

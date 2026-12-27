@@ -672,9 +672,10 @@ internal sealed partial class Realm : IScriptRealm
     /// <summary>The URL of the realm's document, for the bindings' reports.</summary>
     public string DocumentUrl => _options.DocumentUrl;
 
+    // A host value in this realm; null is JavaScript's null, as in Jint (the service worker scripts test a result for null, #1493).
     private object FromHost(object? value) => value switch
     {
-        null => Undefined.Value,
+        null => null!,
         bool b => b,
         int i => (double)i,
         double d => d,
