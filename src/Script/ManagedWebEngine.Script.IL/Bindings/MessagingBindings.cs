@@ -6,29 +6,31 @@ using ManagedWebEngine.Script.Bindings;
 namespace ManagedWebEngine.Script.IL.Bindings;
 
 /// <summary>
-/// Messaging of a realm with a document (#1493): MessageChannel, MessagePort, BroadcastChannel, structuredClone and the
-/// windows' postMessage, open, opener, parent, top, name and closed, the same JavaScript Jint runs
-/// (<see cref="MessagingScript"/>, contracts.md 9.102), on top of this realm's EventTarget, MessageEvent, ErrorEvent and
-/// reportError. This class gives it the native operations: the host's ports, broadcast channels and windows by handle, and
-/// the realm's structured clone with transferred ports. No dedicated workers yet (no startWorker, so no Worker), and a
-/// window of the same page is always the restricted proxy (no forwarder to its realm). Engine thread only.
+/// Messaging of a realm with a document or of a dedicated worker's global scope (#1493): Worker, MessageChannel, MessagePort,
+/// BroadcastChannel, structuredClone, the windows' postMessage, open, opener, parent, top, name and closed, and in a worker
+/// postMessage, close, importScripts and name; the same JavaScript Jint runs (<see cref="MessagingScript"/>, contracts.md
+/// 9.102), on top of this realm's EventTarget, MessageEvent, ErrorEvent and reportError. This class gives it the native
+/// operations: the host's ports, workers, broadcast channels and windows by handle, and the realm's structured clone with
+/// transferred ports. A window of the same page is always the restricted proxy (no forwarder to its realm). Engine thread only.
 /// </summary>
 internal sealed class MessagingBindings
 {
     private readonly Realm _realm;
     private readonly DomBindings _bindings;
     private readonly Dictionary<int, IScriptMessagePort> _ports = [];
+    private readonly Dictionary<int, IScriptWorker> _workers = [];
     private readonly Dictionary<int, IScriptBroadcastChannel> _channels = [];
     private readonly ConditionalWeakTable<JsObject, IScriptMessagePort> _portObjects = new();
     private readonly Dictionary<int, IScriptWindow> _windows = [];
     private readonly Dictionary<IScriptWindow, int> _windowHandles = new(ReferenceEqualityComparer.Instance);
     private readonly object _makePort;
     private readonly object _deliver;
+    private readonly object _deliverError;
     private readonly object _deliverBroadcast;
     private readonly object _deliverWindow;
     private int _lastHandle;
 
-    public MessagingBindings(Realm realm, DomBindings bindings)
+    public MessagingBindings(Realm realm, DomBindings bindings, ScriptWorkerScope? worker)
     {
         _realm = realm;
         _bindings = bindings;
@@ -99,13 +101,47 @@ internal sealed class MessagingBindings
 
             return Undefined.Value;
         });
-        DefineWindows(native);
+        Set(native, "startWorker", StartWorker);
+        Set(native, "terminate", args =>
+        {
+            var handle = Handle(args);
+            if (_workers.Remove(handle, out var started))
+            {
+                _ports.Remove(handle);
+                started.Terminate();
+            }
+
+            return Undefined.Value;
+        });
+        if (worker is null)
+        {
+            DefineWindows(native);
+        }
+        else
+        {
+            var handle = ++_lastHandle;
+            _ports[handle] = worker.Port;
+            native.DefineOwn("scope", new PropertySlot((double)handle, PropertyFlags.All));
+            native.DefineOwn("name", new PropertySlot(worker.Name, PropertyFlags.All));
+            Set(native, "closeScope", _ =>
+            {
+                host.CloseWorker();
+                return Undefined.Value;
+            });
+            Set(native, "importScript", ImportScript);
+        }
 
         var installed = realm.RunBindingScript(MessagingScript.Source, MessagingScript.SourceUrl, [native]);
         _makePort = Operations.Get(installed, "makePort");
         _deliver = Operations.Get(installed, "deliver");
+        _deliverError = Operations.Get(installed, "deliverError");
         _deliverBroadcast = Operations.Get(installed, "deliverBroadcast");
         _deliverWindow = Operations.Get(installed, "deliverWindow");
+        if (worker is not null)
+        {
+            return;
+        }
+
         host.ListenWindowMessages(realm.CallbackOf(arguments =>
         {
             object value;
@@ -150,6 +186,35 @@ internal sealed class MessagingBindings
             }));
         }
 
+        return Undefined.Value;
+    }
+
+    /// <summary>startWorker(url, module, name, worker): starts the worker; its messages and errors go to the Worker object.</summary>
+    private object StartWorker(object[] args)
+    {
+        var target = Arg(args, 3);
+        var onError = _realm.CallbackOf(arguments => Operations.Call(_deliverError, Undefined.Value,
+            [target, .. arguments.Select(argument => argument switch
+            {
+                string text => (object)text,
+                int number => (double)number,
+                double number => number,
+                _ => null!,
+            })], "deliverError"));
+        var started = _realm.Host.StartWorker(Text(args, 0), new ScriptWorkerOptions(Operations.ToBoolean(Arg(args, 1)), Text(args, 2)), onError);
+        var handle = ++_lastHandle;
+        _workers[handle] = started;
+        _ports[handle] = started.Port;
+        return (double)handle;
+    }
+
+    /// <summary>importScript(url): fetches the classic script (blocking the worker's thread) and runs it in the global scope.</summary>
+    private object ImportScript(object[] args)
+    {
+        var url = Text(args, 0);
+        var source = _realm.Host.ImportScript(url)
+                     ?? throw new DomException("NetworkError", $"Failed to execute 'importScripts': The script at '{url}' failed to load.");
+        _realm.RunImportedScript(source);
         return Undefined.Value;
     }
 

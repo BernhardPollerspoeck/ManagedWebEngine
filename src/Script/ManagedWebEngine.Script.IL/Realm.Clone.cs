@@ -97,8 +97,8 @@ internal sealed partial class Realm
         return Deserialize(data.Value, memo);
     }
 
-    /// <summary>The messaging bindings of a realm with a document, installed after the network bindings (#1493).</summary>
-    public void InstallMessaging() => Messaging = new Bindings.MessagingBindings(this, Bindings!);
+    /// <summary>The messaging bindings of a realm with a document or of a worker's global scope, installed after the network bindings (#1493).</summary>
+    public void InstallMessaging() => Messaging = new Bindings.MessagingBindings(this, Bindings!, _options.Worker);
 
     public ScriptValue Deserialize(StructuredData data, ScriptValueOptions options)
     {
