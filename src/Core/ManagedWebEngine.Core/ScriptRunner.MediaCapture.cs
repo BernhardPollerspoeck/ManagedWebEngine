@@ -220,7 +220,7 @@ internal sealed partial class ScriptRunner
             return Error("NotAllowedError", "Permission denied");
         }
 
-        var selections = candidates.Select(fitting => fitting.FirstOrDefault(s => chosen?.Contains(s.Device.Id) == true) ?? fitting[0]).ToList();
+        var selections = candidates.Select(fitting => fitting.FirstOrDefault(s => chosen?.Any(c => c.Id == s.Device.Id) == true) ?? fitting[0]).ToList();
         var sources = new List<CaptureSource>();
         try
         {

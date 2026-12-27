@@ -38,7 +38,7 @@ internal sealed partial class Page
     /// As <see cref="RequestPermissionAsync(BrowsingContext, Document, IReadOnlyList{PermissionKind})"/>, with the devices the
     /// person may choose from (getUserMedia, #1506): the answer names the chosen ones (null: the engine's pick).
     /// </summary>
-    internal async Task<(bool Allowed, string[]? Devices)> RequestPermissionAsync(BrowsingContext context, Document document,
+    internal async Task<(bool Allowed, CaptureDeviceChoice[]? Devices)> RequestPermissionAsync(BrowsingContext context, Document document,
         IReadOnlyList<PermissionKind> kinds, CaptureDeviceChoice[]? devices)
     {
         if (kinds.Count == 0 || !MayAskForPermission(context, document, kinds))

@@ -6,23 +6,23 @@ namespace ManagedWebEngine.Core;
 /// <summary>
 /// The page's cameras and microphones (#1506): the running getUserMedia tracks of all its documents. While one runs the host
 /// hears of it (<see cref="MediaCaptureStateChanged"/>, the first track on, each change of the kinds, and off after the last),
-/// and <see cref="StopMediaCapture"/> of the host ends them all. A change of the capture backend's devices reaches every
-/// document of the page (devicechange). Engine thread.
+/// and <see cref="StopMediaCapture"/> of the host ends them all. Once a track ran, a change of the capture backend's devices
+/// reaches every document of the page (devicechange; as the standard, only where device information may be exposed). Engine
+/// thread.
 /// </summary>
 internal sealed partial class Page
 {
     private readonly List<CaptureTrack> _captureTracks = [];
     private MediaCaptureStateChanged? _captureState;
-    private bool _listensToDevices;
+    private EventHandler? _devicesChanged;
 
     /// <summary>A track started (getUserMedia, clone).</summary>
     internal void CaptureTrackStarted(CaptureTrack track)
     {
-        if (!_listensToDevices && Services.Capture is { } capture)
+        if (_devicesChanged is null && Services.Capture is { } capture)
         {
-            _listensToDevices = true;
             var sync = SynchronizationContext.Current;
-            capture.DevicesChanged += (_, _) =>
+            _devicesChanged = (_, _) =>
             {
                 if (sync is null)
                 {
@@ -33,6 +33,7 @@ internal sealed partial class Page
                     sync.Post(static state => ((Page)state!).DevicesChanged(), this);
                 }
             };
+            capture.DevicesChanged += _devicesChanged;
         }
 
         _captureTracks.Add(track);
@@ -76,6 +77,12 @@ internal sealed partial class Page
     private void EndMediaCapture()
     {
         _disposedCapture = true;
+        // The engine's backend outlives the page: it lets go of the page's handler.
+        if (_devicesChanged is not null && Services.Capture is { } capture)
+        {
+            capture.DevicesChanged -= _devicesChanged;
+        }
+
         foreach (var track in _captureTracks.ToArray())
         {
             track.Owner.EndCaptureTrack(track, fire: false);

@@ -1077,7 +1077,7 @@ public sealed record InlineResourceRequested(PageId Page, long RequestId, string
 /// decision for the origin without asking, else after asking the person (allow, only this time, block); a host that does
 /// not ask answers Allowed false. The page waits for the answer. For getUserMedia (#1506) Devices lists the cameras and
 /// microphones that fit the page's constraints, the engine's pick of each kind first; the host may let the person choose one
-/// per kind and names it in <see cref="PermissionAnswered.Devices"/>. Null for other requests and for queries.
+/// per kind and returns it in <see cref="PermissionAnswered.Devices"/>. Null for other requests and for queries.
 /// </summary>
 public sealed record PermissionRequested(PageId Page, long RequestId, string Origin, PermissionKind[] Kinds, bool Query = false,
     CaptureDeviceChoice[]? Devices = null)
@@ -1095,11 +1095,12 @@ public sealed record PermissionRequested(PageId Page, long RequestId, string Ori
 /// every kind it asked for (for a query: when the stored state is granted). States holds, per kind of the request and in its
 /// order, what a query of that kind says from now on: <see cref="PermissionState.Granted"/> or
 /// <see cref="PermissionState.Denied"/> for a stored decision, <see cref="PermissionState.Prompt"/> when nothing is stored
-/// (also after "only this time"); null: every kind is prompt. Devices (#1506) names the ids of the devices of
+/// (also after "only this time"); null: every kind is prompt. Devices (#1506) holds the devices of
 /// <see cref="PermissionRequested.Devices"/> the person chose, at most one per kind; null or a kind without one: the engine's
 /// pick. An unknown RequestId is ignored.
 /// </summary>
-public sealed record PermissionAnswered(PageId Page, long RequestId, bool Allowed, PermissionState[]? States = null, string[]? Devices = null)
+public sealed record PermissionAnswered(PageId Page, long RequestId, bool Allowed, PermissionState[]? States = null,
+    CaptureDeviceChoice[]? Devices = null)
     : HostMessage(Page)
 {
     public bool Equals(PermissionAnswered? other) =>
@@ -1116,7 +1117,7 @@ public sealed record PermissionAnswered(PageId Page, long RequestId, bool Allowe
 /// A camera or a microphone a getUserMedia request may use (#1506): its kind (<see cref="PermissionKind.Camera"/> or
 /// <see cref="PermissionKind.Microphone"/>), its id (the capture backend's) and its name, for the device choice in the prompt.
 /// </summary>
-public sealed record CaptureDeviceChoice(PermissionKind Kind, string Id, string Name);
+public readonly record struct CaptureDeviceChoice(PermissionKind Kind, string Id, string Name);
 
 /// <summary>
 /// The page's camera or microphone use changed (#1506): Camera and Microphone say whether a track of that kind runs in one of

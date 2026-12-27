@@ -1198,8 +1198,8 @@ public sealed class WebViewCore
             }
 
             // The chosen devices (#1506): only ids the engine offered, one per kind.
-            string[]? chosen = allow && devices.Length > 0
-                ? [.. devices.Where(d => args!.ChosenDevices.Contains(d.Id)).GroupBy(d => d.Kind).Select(g => g.First().Id)]
+            CaptureDeviceChoice[]? chosen = allow && devices.Length > 0
+                ? [.. devices.Where(d => args!.ChosenDevices.Contains(d.Id)).GroupBy(d => d.Kind).Select(g => g.First())]
                 : null;
             Send(new PermissionAnswered(_page, id, allow, decided, chosen is { Length: > 0 } ? chosen : null));
         }, devices);

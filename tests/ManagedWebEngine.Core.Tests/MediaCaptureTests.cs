@@ -39,7 +39,7 @@ public sealed class MediaCaptureTests
         Assert.Equal([PermissionKind.Microphone, PermissionKind.Camera], asked.Kinds);
         Assert.Equal([TestCaptureBackend.Microphone, TestCaptureBackend.FirstCamera, TestCaptureBackend.SecondCamera], asked.Devices!.Select(d => d.Id));
         await session.SendAsync(new PermissionAnswered(Page, asked.RequestId, true, [PermissionState.Prompt, PermissionState.Prompt],
-            [TestCaptureBackend.SecondCamera]));
+            [asked.Devices!.Single(d => d.Id == TestCaptureBackend.SecondCamera)]));
         Assert.Equal("audio|Test microphone|live,video|Test camera 2|live",
             await session.WaitForAsync("window.got ?? ''", "audio|Test microphone|live,video|Test camera 2|live"));
         await session.EvaluateAsync("v.srcObject = stream; stream.getAudioTracks()[0].onended = () => out.push('audio ended')");
