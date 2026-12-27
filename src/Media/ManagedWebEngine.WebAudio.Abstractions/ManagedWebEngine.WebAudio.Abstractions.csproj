@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>ManagedWebEngine.WebAudio</RootNamespace>
+    <Description>The Web Audio contract of ManagedWebEngine (#1510): an audio graph of nodes and parameters with their automation, rendered in quanta of 128 frames, audio buffers and decoding, in own types.</Description>
+  </PropertyGroup>
+</Project>
