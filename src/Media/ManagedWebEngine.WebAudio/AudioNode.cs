@@ -155,6 +155,11 @@ internal abstract class AudioNode : IAudioNode
 
     internal bool OwnsParam(AudioParam param) => _params.ContainsValue(param);
 
+    public void Release() => Graph.Release(this);
+
+    /// <summary>Whether anything plays into the node: a connection to an input or to one of its parameters.</summary>
+    internal bool HasAnyInput => _inputs.Any(i => i.Count > 0) || _params.Values.Any(p => p.Inputs.Count > 0);
+
     private void CheckOutput(int output)
     {
         if (output < 0 || output >= NumberOfOutputs)

@@ -155,6 +155,7 @@ public static class MediaServer
         private readonly ConcurrentDictionary<int, ICaptureStream> _captures = new();
         private readonly Lock _write = new();
         private readonly ConcurrentDictionary<int, ServedPlayer> _players = new();
+        private readonly SemaphoreSlim _decodings = new(2);
         private readonly ConcurrentDictionary<int, (IMediaTrackBuffer Track, ServedPlayer Owner)> _tracks = new();
         private readonly ConcurrentDictionary<int, TaskCompletionSource<(long? Length, byte[]? Bytes, string? Error)>> _reads = new();
         private readonly ConcurrentDictionary<int, CancellationTokenSource> _operations = new();
@@ -506,16 +507,22 @@ public static class MediaServer
 
         // A file of decodeAudioData (#1510), decoded off the worker (it takes as long as the file is), answered with its samples;
         // a result too large for one message is answered as not decoded.
-        private void DecodeAudio(int request, int sampleRate, byte[] file) => _ = Task.Run(() =>
+        // At most two decodings of one renderer at a time, so one renderer cannot fill the shared media process with them.
+        private void DecodeAudio(int request, int sampleRate, byte[] file) => _ = Task.Run(async () =>
         {
             DecodedAudio? decoded = null;
+            await _decodings.WaitAsync().ConfigureAwait(false);
             try
             {
-                decoded = _backend?.DecodeAudio(file, sampleRate);
+                decoded = _closed ? null : _backend?.DecodeAudio(file, sampleRate);
             }
             catch (Exception)
             {
                 // A failing backend is a file it cannot decode.
+            }
+            finally
+            {
+                _decodings.Release();
             }
 
             if (decoded is not null && (long)decoded.Samples.Length * sizeof(float) > MessageFraming.MaxMessageLength - 64)

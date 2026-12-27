@@ -57,7 +57,7 @@ internal abstract class ScheduledSourceNode(AudioGraph graph, AudioNodeKind kind
         }
     }
 
-    internal override bool KeepsProcessing => !_ended;
+    internal override bool KeepsProcessing => Started && !_ended;
 
     /// <summary>Ends the source now (a buffer played to its end).</summary>
     protected void Finish()

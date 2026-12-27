@@ -19,6 +19,7 @@ internal sealed class AudioGraph : IAudioGraph
     private readonly DestinationNode _destination;
     private readonly Dictionary<string, AudioParam> _listener = [];
     private readonly List<AudioNode> _ended = [];
+    private readonly HashSet<AudioNode> _released = [];
     private int _nextId;
 
     public AudioGraph(float sampleRate, int channels)
@@ -140,8 +141,13 @@ internal sealed class AudioGraph : IAudioGraph
         }
     }
 
-    public float[][] RenderOffline(int length)
+    public float[][] RenderOffline(int length, CancellationToken cancellationToken = default)
     {
+        if (length < 0 || (long)length * Channels > AudioBufferData.MaxSamples)
+        {
+            throw new WebAudioException("NotSupportedError", $"An offline rendering of {length} frames is too large.");
+        }
+
         var channels = new float[Channels][];
         for (var c = 0; c < Channels; c++)
         {
@@ -150,6 +156,7 @@ internal sealed class AudioGraph : IAudioGraph
 
         for (var start = 0; start < length; start += IAudioGraph.Quantum)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             List<AudioNode> ended;
             lock (Sync)
             {
@@ -176,8 +183,49 @@ internal sealed class AudioGraph : IAudioGraph
         return channels;
     }
 
+    internal void Release(AudioNode node)
+    {
+        lock (Sync)
+        {
+            if (node is not DestinationNode && _nodes.Contains(node))
+            {
+                _released.Add(node);
+            }
+        }
+    }
+
+    // The released nodes that are silent for good: nothing plays into them and they do not play themselves. Their outputs are
+    // disconnected, which may leave the nodes after them without input for the next quantum's look.
+    private void DropReleased()
+    {
+        if (_released.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var node in _released.Where(n => !n.HasAnyInput && !n.KeepsProcessing).ToList())
+        {
+            node.Disconnect(null, -1, -1);
+            _nodes.Remove(node);
+            _released.Remove(node);
+        }
+    }
+
+    /// <summary>The nodes the graph still renders (the destination's not counted).</summary>
+    internal int NodeCount
+    {
+        get
+        {
+            lock (Sync)
+            {
+                return _nodes.Count;
+            }
+        }
+    }
+
     private AudioBus RenderQuantum()
     {
+        DropReleased();
         Epoch++;
         var bus = _destination.Pull(0);
         foreach (var node in _nodes)
@@ -202,6 +250,7 @@ internal sealed class AudioGraph : IAudioGraph
         lock (Sync)
         {
             _nodes.Clear();
+            _released.Clear();
         }
     }
 }

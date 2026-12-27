@@ -61,6 +61,7 @@ internal static unsafe class GStreamerAudioDecoder
     {
         var blocks = new List<float[]>();
         int rate = 0, channels = 0;
+        var total = 0L;
         while (true)
         {
             var sample = Native.gst_app_sink_try_pull_sample(sink, PullNanoseconds);
@@ -75,11 +76,18 @@ internal static unsafe class GStreamerAudioDecoder
                     {
                         (rate, channels) = (sampleRate, sampleChannels);
                         blocks.Add(block);
+                        total += block.Length;
                     }
                 }
                 finally
                 {
                     Native.gst_mini_object_unref(sample);
+                }
+
+                // A file that decodes to more than a buffer may hold is given up while decoding, not after.
+                if (total > DecodedAudio.MaxSamples)
+                {
+                    return null;
                 }
 
                 continue;

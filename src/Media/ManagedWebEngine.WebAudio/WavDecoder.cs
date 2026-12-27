@@ -43,13 +43,20 @@ internal static class WavDecoder
             at += 8 + size + (size & 1);
         }
 
-        if (!found || channels is < 1 or > 32 || rate <= 0 || format is not (1 or 3) || bits % 8 != 0 || bits == 0)
+        // The rates an AudioBuffer may have, and no more samples than AudioBufferData.MaxSamples before and after resampling,
+        // so a small file with an absurd header cannot make the engine allocate gigabytes.
+        if (!found || channels is < 1 or > 32 || rate is < 3000 or > 768000 || format is not (1 or 3) || bits % 8 != 0 || bits == 0)
         {
             return null;
         }
 
         var bytes = bits / 8;
         var frames = data.Length / (bytes * channels);
+        if ((long)frames * channels > AudioBufferData.MaxSamples
+            || (long)Math.Ceiling(frames * (double)sampleRate / rate) * channels > AudioBufferData.MaxSamples)
+        {
+            return null;
+        }
         var planar = new float[channels][];
         for (var c = 0; c < channels; c++)
         {

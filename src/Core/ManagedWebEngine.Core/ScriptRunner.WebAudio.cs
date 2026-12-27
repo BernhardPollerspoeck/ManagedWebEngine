@@ -13,6 +13,9 @@ internal sealed partial class ScriptRunner
 {
     private readonly List<AudioContextHost> _audioContexts = [];
 
+    // Cancelled when the document closes: its offline renderings stop between quanta.
+    private readonly CancellationTokenSource _audioWork = new();
+
     /// <summary>The rate of a context created without one: the usual rate of audio devices.</summary>
     internal const float DefaultAudioSampleRate = 48000;
 
@@ -54,7 +57,8 @@ internal sealed partial class ScriptRunner
             return null;
         }
 
-        var task = Task.Run(() => graph.RenderOffline(length));
+        var cancellation = _audioWork.Token;
+        var task = Task.Run(() => graph.RenderOffline(length, cancellation), cancellation);
         _ = CompleteFetchAsync(task, completion);
         return task;
     }
@@ -92,7 +96,9 @@ internal sealed partial class ScriptRunner
     }
 
     // Chrome's autoplay rule: the document may use "autoplay" (Permissions Policy) and the person has activated it.
-    private bool AutoplayAllowed => _document.HasStickyUserActivation && BrowsingContext.FeatureEnabled(_document, "autoplay");
+    private bool AutoplayAllowed => _document.HasStickyUserActivation && AutoplayFeatureEnabled;
+
+    private bool AutoplayFeatureEnabled => BrowsingContext.FeatureEnabled(_document, "autoplay");
 
     // A source's end comes on the rendering thread; the ended event is a task of the engine thread.
     private void ObserveEnded(IAudioGraph graph, ScriptCallback onEnded)
@@ -120,6 +126,8 @@ internal sealed partial class ScriptRunner
         }
 
         _audioContexts.Clear();
+        _audioWork.Cancel();
+        _audioWork.Dispose();
     }
 
     /// <summary>
@@ -154,8 +162,9 @@ internal sealed partial class ScriptRunner
 
             if (!runner.AutoplayAllowed)
             {
-                // Chrome keeps the promise pending until the person activates the page.
-                if (_waitingResumes.Count == 0 && runner._context is { } context)
+                // Chrome keeps the promise pending until the person activates the document. Where the Permissions Policy
+                // blocks "autoplay" (a frame without allow="autoplay"), no activation lets it start: it stays pending.
+                if (_waitingResumes.Count == 0 && runner.AutoplayFeatureEnabled && runner._context is { } context)
                 {
                     context.Page.UserActivated += OnUserActivated;
                 }
@@ -170,6 +179,12 @@ internal sealed partial class ScriptRunner
 
         private void OnUserActivated()
         {
+            // An activation of another document of the page does not count: this one must have it, and may use "autoplay".
+            if (!runner.AutoplayAllowed && !runner._disposed && _state != "closed")
+            {
+                return;
+            }
+
             runner._context?.Page.UserActivated -= OnUserActivated;
             if (_state == "closed" || runner._disposed)
             {
@@ -187,6 +202,19 @@ internal sealed partial class ScriptRunner
 
         public Task Suspend(ScriptCallback completion)
         {
+            // A suspend after a resume still waiting for activation wins, as the two calls would run in order: the waiting
+            // resumes are done, the context stays suspended.
+            if (_waitingResumes.Count > 0)
+            {
+                runner._context?.Page.UserActivated -= OnUserActivated;
+                foreach (var waiting in _waitingResumes)
+                {
+                    _ = Done(waiting);
+                }
+
+                _waitingResumes.Clear();
+            }
+
             if (_state == "running")
             {
                 StopRendering();
@@ -215,19 +243,37 @@ internal sealed partial class ScriptRunner
                 return;
             }
 
-            if (runner._context?.Page.Services.Media is { } backend
-                && AudioRenderLoop.Open(backend, new AudioOutputFormat((int)graph.SampleRate, graph.Channels), graph.Render) is { } loop
-                && loop.State == AudioOutputState.Playing)
+            var loop = runner._context?.Page.Services.Media is { } backend
+                ? AudioRenderLoop.Open(backend, new AudioOutputFormat((int)graph.SampleRate, graph.Channels), graph.Render)
+                : null;
+            if (loop?.State == AudioOutputState.Playing)
             {
+                // An output that fails later (the device is gone, the media process ended) hands over to the clock thread,
+                // so currentTime and the ended events go on.
+                var engineThread = SynchronizationContext.Current;
+                loop.Failed += () => engineThread?.Post(_ => FallBackToClock(loop), null);
                 _loop = loop;
                 loop.Start();
             }
             else
             {
+                loop?.Dispose();
                 StartClock();
             }
 
             SetState("running");
+        }
+
+        private void FallBackToClock(AudioRenderLoop failed)
+        {
+            if (_loop != failed || _state != "running")
+            {
+                return;
+            }
+
+            _loop = null;
+            failed.Dispose();
+            StartClock();
         }
 
         // No audio output: render at the device's pace and drop the samples.
@@ -268,6 +314,13 @@ internal sealed partial class ScriptRunner
         {
             StopRendering();
             runner._context?.Page.UserActivated -= OnUserActivated;
+
+            // Web Audio 1.2.3: closing rejects the resumes still waiting.
+            foreach (var waiting in _waitingResumes)
+            {
+                _ = Reject(waiting);
+            }
+
             _waitingResumes.Clear();
             if (_state != "closed")
             {
@@ -291,6 +344,12 @@ internal sealed partial class ScriptRunner
         {
             await Task.Yield();
             runner.RunAudioCallback(onStateChange, state);
+        }
+
+        private async Task Reject(ScriptCallback completion)
+        {
+            await Task.Yield();
+            runner.RunAudioCallback(completion, "Cannot resume a closed AudioContext.");
         }
 
         private Task Done(ScriptCallback completion)

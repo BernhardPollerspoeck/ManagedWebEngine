@@ -25,6 +25,12 @@ public sealed class AudioBufferData(float sampleRate, float[][] channels)
     public float[][] Channels { get; } = channels;
 
     public int Length => Channels.Length == 0 ? 0 : Channels[0].Length;
+
+    /// <summary>
+    /// The most samples (frames times channels) a decoded file or an offline rendering may have: 64 Mi floats (256 MiB, about
+    /// 11 minutes of stereo at 48 kHz), so a page cannot make the engine allocate past its script memory limit.
+    /// </summary>
+    public const int MaxSamples = 64 * 1024 * 1024;
 }
 
 /// <summary>The node types of the graph.</summary>
@@ -83,8 +89,12 @@ public interface IAudioGraph : IDisposable
     /// <summary>Renders <paramref name="interleaved"/>.Length / <see cref="Channels"/> frames, a whole number of quanta.</summary>
     void Render(Span<float> interleaved);
 
-    /// <summary>Renders <paramref name="length"/> frames into planar channels (an OfflineAudioContext).</summary>
-    float[][] RenderOffline(int length);
+    /// <summary>
+    /// Renders <paramref name="length"/> frames into planar channels (an OfflineAudioContext); at most
+    /// <see cref="AudioBufferData.MaxSamples"/> samples over all channels, else <see cref="WebAudioException"/>
+    /// (NotSupportedError). <paramref name="cancellationToken"/> stops it between quanta (the document closed).
+    /// </summary>
+    float[][] RenderOffline(int length, CancellationToken cancellationToken = default);
 
     /// <summary>A source node ended (its stop time or its buffer's end passed); raised on the rendering thread.</summary>
     event Action<IAudioNode>? Ended;
@@ -96,6 +106,13 @@ public interface IAudioGraph : IDisposable
 /// </summary>
 public interface IAudioNode
 {
+    /// <summary>
+    /// The page holds the node no more (its wrapper was collected): once nothing plays into it (no input, no parameter input)
+    /// and it does not play itself, the graph disconnects its outputs and renders it no more, so short-lived nodes (a source
+    /// per sound) do not add to the cost of every quantum.
+    /// </summary>
+    void Release();
+
     /// <summary>The node's number in its graph, unique while the graph lives.</summary>
     int Id { get; }
 

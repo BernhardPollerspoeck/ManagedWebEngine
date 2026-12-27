@@ -85,6 +85,12 @@ internal sealed class AudioRenderLoop : IDisposable
         return written;
     }
 
+    /// <summary>
+    /// Raised on the loop's thread when it ends because the output stopped playing (the device failed, the media process
+    /// ended), not when it is disposed.
+    /// </summary>
+    public event Action? Failed;
+
     /// <summary>Pumps on a thread of its own until disposed, looking a few times per quantum.</summary>
     public void Start()
     {
@@ -95,6 +101,11 @@ internal sealed class AudioRenderLoop : IDisposable
             {
                 Pump();
                 _stop.Token.WaitHandle.WaitOne(interval);
+            }
+
+            if (!_stop.IsCancellationRequested)
+            {
+                Failed?.Invoke();
             }
         }) { IsBackground = true, Name = "Audio render loop" };
         _thread.Start();

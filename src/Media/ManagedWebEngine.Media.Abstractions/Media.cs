@@ -53,6 +53,9 @@ public interface IMediaBackend
 public sealed record DecodedAudio(int SampleRate, int Channels, float[] Samples)
 {
     public int Frames => Channels == 0 ? 0 : Samples.Length / Channels;
+
+    /// <summary>The most samples (frames times channels) a backend decodes: 64 Mi floats (256 MiB); a larger file is null.</summary>
+    public const int MaxSamples = 64 * 1024 * 1024;
 }
 
 /// <summary>

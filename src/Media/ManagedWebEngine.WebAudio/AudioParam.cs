@@ -17,6 +17,9 @@ internal sealed class AudioParam : IAudioParam
 
         public double Duration { get; init; }
 
+        // The duration the curve's values are spread over: the scheduled one, also after cancelAndHoldAtTime cut it short.
+        public double CurveDuration { get; init; }
+
         // When a ramp is the first event: the time and value it starts from (the call's).
         public double StartTime { get; init; }
 
@@ -165,7 +168,7 @@ internal sealed class AudioParam : IAudioParam
 
         lock (_graph.Sync)
         {
-            Insert(new Event(EventKind.SetValueCurve, time, values[^1]) { Curve = (float[])values.Clone(), Duration = duration });
+            Insert(new Event(EventKind.SetValueCurve, time, values[^1]) { Curve = (float[])values.Clone(), Duration = duration, CurveDuration = duration });
         }
     }
 
@@ -327,7 +330,7 @@ internal sealed class AudioParam : IAudioParam
                 return e.Value + (_at[k] - e.Value) * Math.Exp(-(time - e.Time) / e.TimeConstant);
             case EventKind.SetValueCurve when time < e.End:
                 var n = e.Curve.Length;
-                var position = (n - 1) * (time - e.Time) / e.Duration;
+                var position = (n - 1) * (time - e.Time) / e.CurveDuration;
                 var index = (int)Math.Floor(position);
                 if (index >= n - 1)
                 {
