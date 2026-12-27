@@ -211,11 +211,19 @@ public sealed class IndexedDbTests
     public async Task A_begin_or_an_abort_the_backend_fails_ends_the_transaction_and_later_ones_still_run()
     {
         // #1565: the network process's backend can fail a begin (no turn in time) and, once its connection is lost, an abort.
+        // The upgrade to version 2 fails; a later open without an upgrade and its transactions must still run.
         var log = await Run("""
-            const open = () => { const r = indexedDB.open('flaky', 1); r.onupgradeneeded = () => r.result.createObjectStore('s'); return req(r); };
-            try { await open(); log('open ok'); } catch (e) { log('open failed', e.name); }
-            const db = await open();
-            log('open', db.version);
+            const open = (version) => {
+              const r = indexedDB.open('flaky', version);
+              r.onupgradeneeded = (e) => { if (e.oldVersion === 0) r.result.createObjectStore('s'); };
+              return req(r);
+            };
+            const first = await open(1);
+            log('open', first.version);
+            first.close();
+            try { await open(2); log('upgrade ok'); } catch (e) { log('upgrade failed', e.name); }
+            const db = await open(1);
+            log('open again', db.version);
             let tx = db.transaction('s', 'readwrite');
             tx.objectStore('s').put('a', 1);
             log('put', await done(tx));
@@ -227,7 +235,7 @@ public sealed class IndexedDbTests
             log('after', await done(tx));
             """, new FlakyIndexedDb());
 
-        Assert.Equal(["open failed UnknownError", "open 1", "put complete", "broken abort UnknownError", "after complete"],
+        Assert.Equal(["open 1", "upgrade failed UnknownError", "open again 1", "put complete", "broken abort UnknownError", "after complete"],
             log.Where(l => !l.StartsWith("Uncaught", StringComparison.Ordinal)));
     }
 
@@ -278,13 +286,14 @@ public sealed class IndexedDbTests
     }
 
     /// <summary>
-    /// A memory backend that fails its first begin, and whose transaction fails a put of the value "break" and then its abort,
+    /// A memory backend that fails the first upgrade of an existing database, and whose transaction fails a put of the value
+    /// "break" and then its abort,
     /// as the network process's backend does when it gives no turn in time or its connection is lost (#1565).
     /// </summary>
     private sealed class FlakyIndexedDb : WebApi.IIndexedDbBackend
     {
         private readonly MemoryIndexedDbBackend _inner = new();
-        private bool _beganOnce;
+        private bool _failedUpgrade;
 
         public WebApi.IIndexedDbOrigin Open(string origin) => new Origin(this, _inner.Open(origin));
 
@@ -309,9 +318,9 @@ public sealed class IndexedDbTests
 
             public WebApi.IIndexedDbTransaction Begin(bool versionChange)
             {
-                if (!backend._beganOnce)
+                if (versionChange && inner.Version > 0 && !backend._failedUpgrade)
                 {
-                    backend._beganOnce = true;
+                    backend._failedUpgrade = true;
                     throw new IOException("No turn in time.");
                 }
 

@@ -491,7 +491,7 @@ public sealed class SiteIsolationTests
         // #1565: the network process keeps both in the host's folders; the renderers write no file themselves. The storage
         // event goes through the manager like a BroadcastChannel message: not to a renderer of another site. A page that leaves
         // with an open transaction gives up its renderer's turn on the database. The reference page local-storage.html gets the
-        // storage event of a file: page in another renderer. The reference page indexeddb.html counts on after the restart
+        // storage event of a file: page in another renderer: screenshots/web-apis/local-storage-event.png. The reference page indexeddb.html counts on after the restart
         // (two visits before it, the third after it): screenshots/web-apis/indexeddb-after-restart.png.
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(120));
@@ -565,6 +565,11 @@ public sealed class SiteIsolationTests
                 await manager.SendAsync(new EvaluateScript(fileA, 5, "localStorage.setItem('reference-count', '1')", true, false, null), timeout.Token);
                 var counted = await reader.UntilAsync(m => m is ConsoleMessage { Text: var t } && t.StartsWith("storage event", StringComparison.Ordinal));
                 Assert.Equal((fileB, "storage event reference-count: - → 1"), (counted.Page, ((ConsoleMessage)counted).Text));
+                // The frame after the event's task shows the new count and the event in the list.
+                await reader.UntilAsync(m => m is FrameReady f && f.Page == fileB);
+                var eventShots = Path.Combine(ScreenshotFolder(), "web-apis");
+                Directory.CreateDirectory(eventShots);
+                await File.WriteAllBytesAsync(Path.Combine(eventShots, "local-storage-event.png"), reader.Png(fileB), timeout.Token);
             }
 
             // A new manager, a new network process: both come back from the folders.
@@ -579,7 +584,7 @@ public sealed class SiteIsolationTests
                 await reader.UntilAsync(m => m is ConsoleMessage { Text: "read 1" });
                 await reader.UntilAsync(m => m is ConsoleMessage { Text: "idb 42" });
 
-                // The reference page of the ticket's steps counts its second visit; its box is green once counted.
+                // The reference page of the ticket's steps counts its third visit; its box is green once counted.
                 await manager.SendAsync(new CreatePage(visits, 640, 300, 1), timeout.Token);
                 await manager.SendAsync(new Navigate(visits, new NavigationId(1), visitsUrl), timeout.Token);
                 await reader.UntilAsync(m => m is ConsoleMessage { Text: "indexeddb visits 3" });
