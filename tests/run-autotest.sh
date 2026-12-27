@@ -4,8 +4,7 @@
 # On a ticket branch (HUAIBRIDGE_TEST_SCOPE=ticket with HUAIBRIDGE_CHANGED_FILES, optionally HUAIBRIDGE_TEST_NARROW=1) it
 # runs only the part of the suite the changed paths reach (tests/test-scope.sh) and names the test classes that ran in
 # <results>/partial-run.txt.
-# Usage: tests/run-autotest.sh [--test262] [--wpt-all] [--wpt-testharness-all] [--speedometer] [--real-sites] [--gate]
-#        [--previous <folder>] [results-folder]
+# Usage: tests/run-autotest.sh [--test262] [--wpt-all] [--wpt-testharness-all] [--speedometer] [--real-sites] [--gate] [results-folder]
 #        (default results folder: artifacts/autotest)
 #   --test262              also runs the test262 suite against the script engine (long; the nightly workflow uses it), against
 #                          the own engine Script.IL (test262 (own engine), #1391) and its test/intl402 (test262 intl402 (own
@@ -34,10 +33,12 @@
 #                          The run's section "Rückschritte" in report.md (#1501) gathers the gates of all runners: the
 #                          regressions per suite, the newly passed tests (a hint to update the baselines) and the test
 #                          classes of dotnet test that ran (<results>/gate/test-classes.txt) and the skipped tests
-#                          (<results>/gate/skipped-tests.txt). tests/bisect-regression.sh then names the commit.
-#   --previous <folder>    with --gate: the gate folder of the last green nightly run (its test-classes.txt and
-#                          skipped-tests.txt); a test class that ran there and not now, or a test skipped now that was
-#                          not skipped there, is a regression too (<results>/gate/missing-classes.txt, newly-skipped.txt).
+#                          (<results>/gate/skipped-tests.txt) against their checked-in lists tests/gate-test-classes.txt
+#                          and tests/gate-skipped-tests.txt: a listed class that did not run, or a skipped test that is
+#                          not listed, is a regression too (<results>/gate/missing-classes.txt, newly-skipped.txt).
+#                          Without those lists, or without baseline-testharness-all-passed.txt with
+#                          --wpt-testharness-all, the run writes them (<results>/gate/, the runner's --update-baseline)
+#                          instead of comparing, to be checked in. tests/bisect-regression.sh then names the commit.
 # Exit code 0 means every test passed; any failing test, a failed build or a rendered reference page that differs from
 # its committed reference image makes it non-zero.
 set -uo pipefail
@@ -49,7 +50,6 @@ testharness_all=0
 run_speedometer=0
 run_real_sites=0
 gate_args=()
-previous_gate=
 while [ $# -gt 0 ]; do
   case "$1" in
     --test262) run_test262=1; shift ;;
@@ -58,7 +58,6 @@ while [ $# -gt 0 ]; do
     --speedometer) run_speedometer=1; shift ;;
     --real-sites) run_real_sites=1; shift ;;
     --gate) gate_args=(--gate); shift ;;
-    --previous) previous_gate=$2; shift 2 ;;
     *) break ;;
   esac
 done
@@ -288,8 +287,16 @@ fi
 # The WPT testharness.js pages: run in the headless engine, their results read from the console, passed subtests out of
 # all subtests into report.md, never the exit code without --gate. The default run takes dom/events/ (a few minutes on two cores) with
 # its baseline; --wpt-testharness-all (nightly) runs every vendored testharness.js page against the baseline of all.
+testharness_gate_args=("${gate_args[@]}")
+testharness_list_written=0
 if [ "$testharness_all" -eq 1 ]; then
   testharness_args=(tests/ManagedWebEngine.Conformance.Wpt/baseline-testharness-all.txt)
+  # --gate without the list of all pages yet (#1499, #1501): this run writes it (--update-baseline) instead of failing
+  # the gate, and it is checked in from <results>/wpt-testharness/ (CLAUDE.md, "Updating the baselines").
+  if [ ${#gate_args[@]} -gt 0 ] && [ ! -f tests/ManagedWebEngine.Conformance.Wpt/baseline-testharness-all-passed.txt ]; then
+    testharness_gate_args=(--update-baseline)
+    testharness_list_written=1
+  fi
 elif [ ${#wpt_prefixes[@]} -gt 0 ]; then
   # On a ticket branch: the pages of the changed WPT directories; the baseline of dom/events/ only when that is all.
   if [ "${wpt_prefixes[*]}" = "dom/events/" ]; then
@@ -304,9 +311,15 @@ testharness_status=skipped
 if [ "$run_wpt" -eq 1 ]; then
   phase_begin "WPT testharness.js pages"
   dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release --no-build -- \
-    "${wpt_budget_args[@]}" "${gate_args[@]}" --testharness tests/data/wpt "$results/wpt-testharness" "${testharness_args[@]}" \
+    "${wpt_budget_args[@]}" "${testharness_gate_args[@]}" --testharness tests/data/wpt "$results/wpt-testharness" "${testharness_args[@]}" \
     2>&1 | tee "$results/wpt-testharness.log"
   testharness_status=${PIPESTATUS[0]}
+  if [ "$testharness_list_written" -eq 1 ] && [ -f tests/ManagedWebEngine.Conformance.Wpt/baseline-testharness-all-passed.txt ]; then
+    cp tests/ManagedWebEngine.Conformance.Wpt/baseline-testharness-all.txt tests/ManagedWebEngine.Conformance.Wpt/baseline-testharness-all-passed.txt \
+      "$results/wpt-testharness/"
+  elif [ "$testharness_list_written" -eq 1 ]; then
+    testharness_status=3
+  fi
   phase_end
 fi
 
@@ -529,18 +542,21 @@ for trx in "${trx_files[@]}"; do
     END { for (id in times) printf "%s\t%s\t%.3f\t%s\n", classes[id], names[id], times[id], outcomes[id] }
   ' "$trx"
 done | sed 's/&quot;/"/g; s/&apos;/'"'"'/g; s/&lt;/</g; s/&gt;/>/g; s/&amp;/\&/g' | sort -t $'\t' -k3,3 -g -r > "$results/test-times.tsv"
-# --gate (#1501): the test classes that ran (a test of them that was not skipped) and the skipped tests, compared with those
-# of the last green nightly run (--previous): a class that ran there and not now (a longer --filter-not-class list, a
-# project left out) or a test skipped now that was not skipped there is a regression too.
+# --gate (#1501): the test classes that ran (a test of them that was not skipped) and the skipped tests, compared with their
+# checked-in lists: a listed class that did not run (a longer --filter-not-class list, a project left out, a class
+# removed) or a skipped test that is not listed is a regression too. A ticket that does that on purpose edits the lists.
+# Without the lists the run only writes its own, to be checked in.
 gate_classes_compared=0
 if [ ${#gate_args[@]} -gt 0 ]; then
   mkdir -p "$results/gate"
   awk -F '\t' '$4 != "NotExecuted" { print $1 }' "$results/test-times.tsv" | LC_ALL=C sort -u > "$results/gate/test-classes.txt"
   awk -F '\t' '$4 == "NotExecuted" { print $1 "\t" $2 }' "$results/test-times.tsv" | LC_ALL=C sort -u > "$results/gate/skipped-tests.txt"
-  if [ -n "$previous_gate" ] && [ -f "$previous_gate/test-classes.txt" ] && [ -f "$previous_gate/skipped-tests.txt" ]; then
+  if [ -f tests/gate-test-classes.txt ] && [ -f tests/gate-skipped-tests.txt ]; then
     gate_classes_compared=1
-    LC_ALL=C comm -23 <(LC_ALL=C sort -u "$previous_gate/test-classes.txt") "$results/gate/test-classes.txt" > "$results/gate/missing-classes.txt"
-    LC_ALL=C comm -13 <(LC_ALL=C sort -u "$previous_gate/skipped-tests.txt") "$results/gate/skipped-tests.txt" > "$results/gate/newly-skipped.txt"
+    LC_ALL=C comm -23 <(LC_ALL=C sort -u tests/gate-test-classes.txt) "$results/gate/test-classes.txt" > "$results/gate/missing-classes.txt"
+    LC_ALL=C comm -13 <(LC_ALL=C sort -u tests/gate-test-classes.txt) "$results/gate/test-classes.txt" > "$results/gate/new-classes.txt"
+    LC_ALL=C comm -13 <(LC_ALL=C sort -u tests/gate-skipped-tests.txt) "$results/gate/skipped-tests.txt" > "$results/gate/newly-skipped.txt"
+    LC_ALL=C comm -23 <(LC_ALL=C sort -u tests/gate-skipped-tests.txt) "$results/gate/skipped-tests.txt" > "$results/gate/no-longer-skipped.txt"
     if [ -s "$results/gate/missing-classes.txt" ] || [ -s "$results/gate/newly-skipped.txt" ]; then
       gate_status=3
       if [ "$status" -eq 0 ]; then status=3; fi
@@ -564,7 +580,8 @@ fi
 # the commit that caused them at the end of report.md (the nightly workflow).
 gate_lines() { if [ -f "$1" ]; then grep -c . "$1"; else echo 0; fi; }
 gate_report_section() {
-  local row label folder runner_status count newly listed total gate total_regressions=0 total_newly=0
+  local row label folder runner_status count newly gate total_regressions=0 total_newly=0
+  local missing_count newly_skipped_count new_classes_count no_longer_skipped_count
   local gate_rows=("html5lib|html5lib|$html5lib_status" "WPT reftests|wpt|$wpt_status"
     "WPT testharness|wpt-testharness|$testharness_status" "WPT testharness (own engine)|wpt-testharness-il|$testharness_il_status"
     "WebAssembly spec|wasm-spec|$wasmspec_status" "test262|test262|$test262_status"
@@ -585,7 +602,11 @@ gate_report_section() {
     total_regressions=$((total_regressions + count))
     total_newly=$((total_newly + newly))
     case "$runner_status" in
-      0) gate=passed ;;
+      0) if [ "$folder" = wpt-testharness ] && [ "$testharness_list_written" -eq 1 ]; then
+           gate="not gated: no list of the passed tests yet, this run wrote it (\`wpt-testharness/baseline-testharness-all-passed.txt\`), check it in"
+         else
+           gate=passed
+         fi ;;
       3) if [ -f "$results/$folder/regressions.txt" ]; then gate="**failed**"; else gate="**failed** (no list of the passed tests, see its section)"; fi ;;
       *) gate="did not run (exit code $runner_status, see \`$folder.log\`)" ;;
     esac
@@ -602,16 +623,22 @@ gate_report_section() {
     if [ "$count" -gt 20 ]; then echo "- and $((count - 20)) more in \`$folder/regressions.txt\`"; fi
     echo
   done
-  echo "### Test classes against the last green nightly run"
+  echo "### Test classes"
   echo
   if [ "$gate_classes_compared" -eq 1 ]; then
-    listed=$(gate_lines "$results/gate/missing-classes.txt")
-    total=$(gate_lines "$results/gate/newly-skipped.txt")
-    echo "Test classes that ran in the last green nightly run and not in this one: **$listed** (\`gate/missing-classes.txt\`); tests skipped now that were not skipped there: **$total** (\`gate/newly-skipped.txt\`). Both are regressions."
-    if [ "$listed" -gt 0 ]; then echo; head -n 20 "$results/gate/missing-classes.txt" | sed 's/^/- missing: `/; s/$/`/'; fi
-    if [ "$total" -gt 0 ]; then echo; head -n 20 "$results/gate/newly-skipped.txt" | sed 's/\t/ › /; s/^/- newly skipped: `/; s/$/`/'; fi
+    missing_count=$(gate_lines "$results/gate/missing-classes.txt")
+    newly_skipped_count=$(gate_lines "$results/gate/newly-skipped.txt")
+    new_classes_count=$(gate_lines "$results/gate/new-classes.txt")
+    no_longer_skipped_count=$(gate_lines "$results/gate/no-longer-skipped.txt")
+    echo "Against \`tests/gate-test-classes.txt\` and \`tests/gate-skipped-tests.txt\`: listed test classes that did not run: **$missing_count** (\`gate/missing-classes.txt\`); skipped tests that are not listed: **$newly_skipped_count** (\`gate/newly-skipped.txt\`). Both are regressions; a ticket that does that on purpose edits the lists."
+    if [ "$missing_count" -gt 0 ]; then echo; head -n 20 "$results/gate/missing-classes.txt" | sed 's/^/- missing: `/; s/$/`/'; fi
+    if [ "$newly_skipped_count" -gt 0 ]; then echo; head -n 20 "$results/gate/newly-skipped.txt" | sed 's/\t/ › /; s/^/- newly skipped: `/; s/$/`/'; fi
+    if [ "$new_classes_count" -gt 0 ] || [ "$no_longer_skipped_count" -gt 0 ]; then
+      echo
+      echo "Not on the lists yet: $new_classes_count test classes that ran (\`gate/new-classes.txt\`) and $no_longer_skipped_count listed skipped tests that ran (\`gate/no-longer-skipped.txt\`); take them over into the lists, so the gate guards them too."
+    fi
   else
-    echo "Not compared: no test classes of a last green nightly run (\`--previous\`). This run's are in \`gate/test-classes.txt\` and \`gate/skipped-tests.txt\`."
+    echo "Not compared: \`tests/gate-test-classes.txt\` and \`tests/gate-skipped-tests.txt\` are not checked in yet. This run wrote them as \`gate/test-classes.txt\` and \`gate/skipped-tests.txt\`; check them in under those names."
   fi
   echo
   if [ "$total_newly" -gt 0 ]; then
