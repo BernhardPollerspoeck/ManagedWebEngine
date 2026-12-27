@@ -75,8 +75,16 @@ internal sealed partial class Realm : IScriptRealm
             _ = new AnimationBindings(this, Bindings);
             // The media APIs (#1202, #1205, #1206, #1496): the JavaScript Jint runs, over the host's media, media sources and key systems.
             _ = new MediaBindings(this, Bindings);
+            // WebAssembly (#1253, #1258, #1496): the JavaScript Jint runs; no WebAssembly global without the host's engine.
+            if (Host.Wasm is { } wasm)
+            {
+                _wasm = new WasmBindings(this, wasm, options.Limits.WasmCallTimeout);
+            }
         }
     }
+
+    // The WebAssembly API of a realm with a document and the host's WebAssembly engine; null otherwise.
+    private readonly WasmBindings? _wasm;
 
     public JsObject ObjectPrototype { get; }
 
@@ -168,6 +176,18 @@ internal sealed partial class Realm : IScriptRealm
         if ((_statements & 255) == 0)
         {
             TickChecks();
+        }
+    }
+
+    /// <summary>
+    /// Moves the deadline of the running job by <paramref name="ticks"/> (stopwatch ticks): the time WebAssembly code ran, which
+    /// counts to its own limit, not to the script's (#1258).
+    /// </summary>
+    internal void ExcludeFromTimeLimit(long ticks)
+    {
+        if (_deadline != long.MaxValue)
+        {
+            _deadline += ticks;
         }
     }
 
@@ -357,6 +377,7 @@ internal sealed partial class Realm : IScriptRealm
     public void Dispose()
     {
         _disposed = true;
+        _wasm?.Dispose();
         GlobalLexicals.Clear();
         _handles.Clear();
         FailPendingPromises();

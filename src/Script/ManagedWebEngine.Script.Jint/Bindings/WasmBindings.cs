@@ -6,6 +6,7 @@ using Jint.Native;
 using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Interop;
+using ManagedWebEngine.Script.Bindings;
 using ManagedWebEngine.Wasm;
 
 namespace ManagedWebEngine.Script.Jint.Bindings;
@@ -13,19 +14,19 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 /// <summary>
 /// The JavaScript API of WebAssembly in window and worker realms (#1253): the <c>WebAssembly</c> namespace over the host's
 /// <see cref="IWasmEngine"/>. The interfaces, the import object's reading and the promises are written in JavaScript
-/// (<see cref="Source"/>); this class compiles, instantiates and converts values (JS API, ToWebAssemblyValue and ToJSValue).
-/// Contract objects cross as opaque handle objects. Exported functions are JS functions of their own, one per function, and a
+/// (<see cref="WasmScript"/>, shared with the own engine Script.IL, #1496); this class compiles, instantiates and converts
+/// values (JS API, ToWebAssemblyValue and ToJSValue). Contract objects cross as opaque handle objects. Exported functions are JS functions of their own, one per function, and a
 /// memory's buffer is an ArrayBuffer over the memory's own bytes (<see cref="IWasmMemory.Bytes"/>); a shared memory's is a
 /// frozen SharedArrayBuffer over them (#1312), and its wait and notify instructions use Jint's Atomics waiters of the same
 /// bytes (<see cref="JintSharedBuffers.WaiterList"/>). Every instance of the realm shares one interrupt, which the realm's
 /// time limit requests.
 /// </summary>
-internal sealed partial class WasmBindings : IDisposable
+internal sealed class WasmBindings : IDisposable
 {
     /// <summary>The script URL of the WebAssembly interfaces' JavaScript; never a page position.</summary>
-    public const string SourceUrl = "managedwebengine:wasm-bindings";
+    public const string SourceUrl = WasmScript.SourceUrl;
 
-    private static readonly Prepared<Acornima.Ast.Script> Prepared = Engine.PrepareScript(Source, SourceUrl);
+    private static readonly Prepared<Acornima.Ast.Script> Prepared = Engine.PrepareScript(WasmScript.Source, SourceUrl);
 
     private readonly Engine _engine;
     private readonly IScriptHost _host;
