@@ -56,7 +56,7 @@ public sealed class FakeCaptureBackendThroughProcessContractTests : CaptureBacke
     }
 
     // The system's devices out of process (#1506): a renderer's connection opens a device only when the host granted its kind
-    // to the connection's token, which only the host's first message names.
+    // to the connection's token, which only the host's first message names, until the host takes it back.
     [Fact]
     public void With_grants_a_connection_opens_only_the_kinds_the_host_granted_to_its_token()
     {
@@ -72,6 +72,9 @@ public sealed class FakeCaptureBackendThroughProcessContractTests : CaptureBacke
         Assert.Equal(CameraId, camera.DeviceId);
         Assert.Equal(MediaServer.NotGranted,
             Assert.Throws<IOException>(() => named.OpenAudio(MicrophoneId, new AudioCaptureSettings(48000, 2), new Samples())).Message);
+        // The host takes the grant back (a navigation, its stop): the open camera stays, a new one does not open.
+        Assert.True(grants.Apply("revoke renderer-1"));
+        Assert.Equal(MediaServer.NotGranted, Assert.Throws<IOException>(() => named.OpenVideo(CameraId, video, new Frames())).Message);
         // A connection without the host's token gets nothing, and still sees the list (the engine picks before it asks).
         Assert.Equal(2, unnamed.Devices.Count);
         Assert.Equal(MediaServer.NotGranted, Assert.Throws<IOException>(() => unnamed.OpenVideo(CameraId, video, new Frames())).Message);

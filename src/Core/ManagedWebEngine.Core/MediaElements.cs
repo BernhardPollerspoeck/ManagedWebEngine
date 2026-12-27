@@ -692,6 +692,13 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
         }
     }
 
+    /// <summary>The microphone of a srcObject track changed (applyConstraints): its sound plays again in the new format.</summary>
+    public void RestartCaptureSound() => Post(() =>
+    {
+        StopCaptureSound();
+        UpdateCaptureSound();
+    });
+
     private void UpdateCaptureSound()
     {
         var track = _captureTracks?.FirstOrDefault(t => !t.IsVideo && !t.Ended);

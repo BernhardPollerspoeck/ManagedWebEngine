@@ -48,11 +48,12 @@ public sealed class IpcEngineConnection : IEngineConnection
     private readonly Task _processBrokering;
 
     // getUserMedia out of process (#1506): the media process opens the system's devices for this renderer only by the host's
-    // grant of their kind to its capture token, given when the host allows a page of it the camera or the microphone; the
-    // renderer's open capture requests (their kinds) until then.
+    // grant of their kind to its capture token, given when the host allows a page of it the camera or the microphone and
+    // taken back when a page of it commits a navigation or the host stops its capture; the renderer's open capture requests
+    // (their kinds, by page and request id) until then.
     private readonly MediaProcess? _media;
     private readonly string _captureToken = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
-    private readonly ConcurrentDictionary<long, PermissionKind[]> _captureRequests = new();
+    private readonly ConcurrentDictionary<(PageId Page, long RequestId), PermissionKind[]> _captureRequests = new();
 
     // The host's URL check (#1487), which the renderer asks over this connection; null when the renderer checks nothing.
     private readonly ManagedWebEngine.UrlCheck.IUrlCheck? _urlCheck;
@@ -408,7 +409,12 @@ public sealed class IpcEngineConnection : IEngineConnection
         }
 
         // The camera or microphone the host allowed (#1506) is granted at the media process before the renderer hears of it.
-        if (message is PermissionAnswered answer && _captureRequests.TryRemove(answer.RequestId, out var kinds) && answer.Allowed
+        if (message is StopMediaCapture)
+        {
+            _media?.RevokeCapture(_captureToken);
+        }
+
+        if (message is PermissionAnswered answer && _captureRequests.TryRemove((answer.Page, answer.RequestId), out var kinds) && answer.Allowed
             && _media is not null)
         {
             foreach (var kind in kinds)
@@ -606,7 +612,12 @@ public sealed class IpcEngineConnection : IEngineConnection
 
                 if (message is PermissionRequested { Devices: not null, Query: false } capture)
                 {
-                    _captureRequests[capture.RequestId] = capture.Kinds;
+                    _captureRequests[(capture.Page, capture.RequestId)] = capture.Kinds;
+                }
+                else if (message is NavigationCommitted && _media is not null)
+                {
+                    // A new document (maybe of another site) gets no device the old one was allowed (#1506): it asks again.
+                    _media.RevokeCapture(_captureToken);
                 }
 
                 if (message is BroadcastPosted broadcast)

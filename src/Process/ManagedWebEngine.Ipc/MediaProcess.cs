@@ -38,6 +38,23 @@ public sealed class MediaProcess(string programPath, string? allowedIdentity = n
         WriteInput(line);
     }
 
+    /// <summary>
+    /// Takes every grant of <paramref name="token"/> back (#1506): the renderer's page went to another document, or the host
+    /// stopped its capture; the next allowed request grants again. Open devices stay open until their tracks stop.
+    /// </summary>
+    public void RevokeCapture(string token)
+    {
+        lock (_lock)
+        {
+            if (_grants.RemoveWhere(line => line.Split(' ')[1] == token) == 0)
+            {
+                return;
+            }
+        }
+
+        WriteInput($"revoke {token}");
+    }
+
     protected override void Started()
     {
         string[] grants;

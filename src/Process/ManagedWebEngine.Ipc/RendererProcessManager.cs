@@ -1059,7 +1059,6 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         }
     }
 
-    // Called under _lock: the top-level page around a frame page.
     // Called under _lock: the camera and microphone state of the top-level page and its frames (#1506) as one, to the host
     // when it changed: on while a track runs in any of them, the origin of the newest; off after the last.
     private void CaptureChanged(PageState top)
@@ -1077,6 +1076,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         _toHost.Writer.TryWrite(state);
     }
 
+    // Called under _lock: the top-level page around a frame page.
     private static PageState TopOf(PageState page)
     {
         while (page.Owner is { } around)

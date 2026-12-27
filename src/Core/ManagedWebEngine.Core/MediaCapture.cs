@@ -285,6 +285,14 @@ internal sealed class CaptureTrack(string id, ScriptRunner owner, string origin,
         {
             Deliver(frame);
         }
+        else if (!IsVideo)
+        {
+            // Another microphone may have another rate or channels: the elements' sound starts again in its format.
+            foreach (var element in Elements())
+            {
+                element.RestartCaptureSound();
+            }
+        }
     }
 
     /// <summary>Applies new constraints that the current source already meets.</summary>
