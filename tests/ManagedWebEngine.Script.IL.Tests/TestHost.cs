@@ -180,7 +180,6 @@ internal sealed class TestHost : IScriptHost
 
     public ScriptNavigator Navigator { get; } = new("test", "5.0", "Linux", null, ["en"]);
 
-    /// <summary>The answer of fetch's requests, kept with them; without it a request is not supported.</summary>
     /// <summary>When set, the answer of WebAuthn's operations (#1494); the completion runs as the next task.</summary>
     public Func<ScriptCredentialRequest, ScriptCredential>? WebAuthnAnswer { get; set; }
 
@@ -218,6 +217,7 @@ internal sealed class TestHost : IScriptHost
         return Task.FromResult(new ScriptClipboardData(true, Clipboard.Text, Clipboard.Html, []));
     }
 
+    /// <summary>The answer of fetch's requests, kept with them; without it a request is not supported.</summary>
     public Func<ScriptRequest, ScriptResponse>? FetchResponse { get; set; }
 
     public List<ScriptRequest> Requests { get; } = [];
