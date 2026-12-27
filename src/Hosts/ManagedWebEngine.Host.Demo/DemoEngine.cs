@@ -162,7 +162,8 @@ internal static class DemoEngine
             Media = OperatingSystem.IsWindows() ? new MediaFoundationBackend() : GStreamerMediaBackend.TryCreate(),
             // getUserMedia (#1506) in process: the system's cameras and microphones on Linux (the test device with
             // --fake-capture-devices), after the person's permission in the prompt; none on Windows yet.
-            Capture = OperatingSystem.IsLinux() ? GStreamerCaptureBackend.Create(testDevice: FakeCaptureDevices) : null,
+            // The system's device monitor starts with the page's first use, not with every window.
+            Capture = OperatingSystem.IsLinux() ? new LazyCaptureBackend(() => GStreamerCaptureBackend.Create(testDevice: FakeCaptureDevices)) : null,
             KeySystems = [new ManagedWebEngine.Drm.ClearKey.ClearKeySystem()],
             // Jint, or with --script-engine il the own engine (#1473).
             Script = OwnScriptEngine ? new ILScriptEngine() : new JintScriptEngine(),
@@ -366,4 +367,29 @@ internal static class DemoEngine
         OwnScriptEngine = OwnScriptEngine,
         FakeCaptureDevices = FakeCaptureDevices,
     };
+}
+
+/// <summary>A capture backend made on its first use (#1506), so a window that never records starts no device monitor.</summary>
+internal sealed class LazyCaptureBackend : ManagedWebEngine.Media.ICaptureBackend
+{
+    private readonly Lazy<ManagedWebEngine.Media.ICaptureBackend> _backend;
+
+    public LazyCaptureBackend(Func<ManagedWebEngine.Media.ICaptureBackend> create) => _backend = new(() =>
+    {
+        var backend = create();
+        backend.DevicesChanged += (_, e) => DevicesChanged?.Invoke(this, e);
+        return backend;
+    });
+
+    public IReadOnlyList<ManagedWebEngine.Media.CaptureDevice> Devices => _backend.Value.Devices;
+
+    public string? UnavailableReason => _backend.Value.UnavailableReason;
+
+    public event EventHandler? DevicesChanged;
+
+    public ManagedWebEngine.Media.ICaptureStream OpenVideo(string deviceId, ManagedWebEngine.Media.VideoCaptureSettings settings,
+        ManagedWebEngine.Media.IVideoFrameSink frames) => _backend.Value.OpenVideo(deviceId, settings, frames);
+
+    public ManagedWebEngine.Media.ICaptureStream OpenAudio(string deviceId, ManagedWebEngine.Media.AudioCaptureSettings settings,
+        ManagedWebEngine.Media.IAudioSampleSink samples) => _backend.Value.OpenAudio(deviceId, settings, samples);
 }

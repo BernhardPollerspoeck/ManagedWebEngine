@@ -398,12 +398,12 @@ public sealed partial class MediaTests
         public IReadOnlyList<EngineMessage> Seen => _seen;
 
         public static async Task<Session> OpenAsync(string body, Media.MediaMissingPlugin? missingPlugin = null,
-            (string Name, string Value)[]? headers = null)
+            (string Name, string Value)[]? headers = null, Media.ICaptureBackend? capture = null)
         {
             var html = "<!DOCTYPE html><style>body{margin:0}</style>" + body + Logger;
             var server = LocalHttpServer.Respond(request => Serve(request, html, headers));
             var backend = new TestMediaBackend { MissingPlugin = missingPlugin };
-            var session = new Session(InProcessEngine.Start(Services(backend)), server, backend);
+            var session = new Session(InProcessEngine.Start(Services(backend) with { Capture = capture }), server, backend);
             await session.SendAsync(new CreatePage(Page, Width, Height, 1));
             await session.SendAsync(new Navigate(Page, new NavigationId(1), server.Url("/")));
             await session.NextMessageAsync<LoadStateChanged>(m => m.State == LoadState.Complete);
@@ -497,7 +497,7 @@ public sealed partial class MediaTests
                     return typed;
                 }
 
-                if (message is FullscreenRequested)
+                if (message is FullscreenRequested or PermissionRequested or MediaCaptureStateChanged)
                 {
                     _seen.Add(message);
                 }

@@ -14,6 +14,7 @@ internal sealed class CaptureSource : IVideoFrameSink, IAudioSampleSink
     private readonly Lock _lock = new();
     private readonly List<CaptureTrack> _tracks = [];
     private ICaptureStream? _stream;
+    private bool _closed;
     private VideoFrame? _last;
     private VideoFrame? _black;
 
@@ -59,7 +60,7 @@ internal sealed class CaptureSource : IVideoFrameSink, IAudioSampleSink
             _tracks.Remove(track);
             if (_tracks.Count == 0)
             {
-                (stop, _stream) = (_stream, null);
+                (stop, _stream, _closed) = (_stream, null, true);
             }
         }
 
@@ -73,7 +74,7 @@ internal sealed class CaptureSource : IVideoFrameSink, IAudioSampleSink
         ICaptureStream? stop;
         lock (_lock)
         {
-            (stop, _stream) = (_stream, null);
+            (stop, _stream, _closed) = (_stream, null, true);
         }
 
         stop?.Stop();
@@ -96,7 +97,8 @@ internal sealed class CaptureSource : IVideoFrameSink, IAudioSampleSink
         VideoFrame black;
         lock (_lock)
         {
-            if (_stream is null && _tracks.Count == 0)
+            // The first frame may come while the device opens, before a track took the source: it is kept.
+            if (_closed)
             {
                 return;
             }
