@@ -70,6 +70,8 @@ internal sealed partial class Realm : IScriptRealm
             _ = new NetworkBindings(this, options.DocumentUrl);
             // The 2D canvas (#1495): getContext('2d') and its interfaces on the canvas's shared JavaScript.
             _ = new CanvasBindings(this);
+            // WebGPU (#1495): navigator.gpu and getContext('webgpu'); its adapters and devices go with the realm.
+            _gpu = new GpuBindings(this);
             // WebGL 1 and 2 (#1495): getContext('webgl', 'experimental-webgl', 'webgl2') beside the 2D context.
             _ = new WebGlBindings(this);
         }
@@ -79,6 +81,9 @@ internal sealed partial class Realm : IScriptRealm
 
     /// <summary>The DOM bindings of a realm with a document; null without one.</summary>
     public DomBindings? Bindings { get; }
+
+    // The WebGPU bindings of a realm with a document, whose devices are released with the realm.
+    private readonly GpuBindings? _gpu;
 
     /// <summary>The document of a realm with one.</summary>
     public Document? Document => _options.Document;
@@ -354,6 +359,7 @@ internal sealed partial class Realm : IScriptRealm
     public void Dispose()
     {
         _disposed = true;
+        _gpu?.Dispose();
         GlobalLexicals.Clear();
         _handles.Clear();
         FailPendingPromises();
