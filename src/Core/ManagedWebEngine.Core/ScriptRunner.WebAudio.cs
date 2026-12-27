@@ -13,8 +13,12 @@ internal sealed partial class ScriptRunner
 {
     private readonly List<AudioContextHost> _audioContexts = [];
 
-    // Cancelled when the document closes: its offline renderings stop between quanta.
+    // Cancelled when the document closes: its offline renderings stop between quanta, its waiting decodings do not start.
     private readonly CancellationTokenSource _audioWork = new();
+
+    // At most two offline renderings or decodings of a document at a time, so a page cannot allocate their buffers (up to
+    // AudioBufferData.MaxSamples each, outside the script engine's memory limit) many times over at once.
+    private readonly SemaphoreSlim _audioJobs = new(2);
 
     /// <summary>The rate of a context created without one: the usual rate of audio devices.</summary>
     internal const float DefaultAudioSampleRate = 48000;
@@ -57,8 +61,7 @@ internal sealed partial class ScriptRunner
             return null;
         }
 
-        var cancellation = _audioWork.Token;
-        var task = Task.Run(() => graph.RenderOffline(length, cancellation), cancellation);
+        var task = RunAudioJob(cancellation => graph.RenderOffline(length, cancellation));
         _ = CompleteFetchAsync(task, completion);
         return task;
     }
@@ -73,10 +76,28 @@ internal sealed partial class ScriptRunner
         // The renderer's own WAV decoder first, then the media backend (in this process or in the media process), which knows
         // the codecs of the system: MP3, Ogg, AAC, FLAC.
         var media = _context.Page.Services.Media;
-        var task = Task.Run(() => webAudio.Decode(data, sampleRate)
+        var task = RunAudioJob(_ => webAudio.Decode(data, sampleRate)
             ?? (media?.DecodeAudio(data, (int)MathF.Round(sampleRate)) is { Frames: > 0 } decoded ? Planar(decoded) : null));
         _ = CompleteFetchAsync(task, completion);
         return task;
+    }
+
+    // An offline rendering or a decoding on the thread pool, behind the document's limit of jobs at a time.
+    private Task<T> RunAudioJob<T>(Func<CancellationToken, T> job)
+    {
+        var cancellation = _audioWork.Token;
+        return Task.Run(async () =>
+        {
+            await _audioJobs.WaitAsync(cancellation).ConfigureAwait(false);
+            try
+            {
+                return job(cancellation);
+            }
+            finally
+            {
+                _audioJobs.Release();
+            }
+        }, cancellation);
     }
 
     // The media backend's interleaved samples as an AudioBuffer's channels.
@@ -147,7 +168,7 @@ internal sealed partial class ScriptRunner
 
         public string State => _state;
 
-        public double CurrentTime => graph.RenderedFrames / (double)graph.SampleRate;
+        public double CurrentTime => graph.CurrentTime;
 
         public double BaseLatency => IAudioGraph.Quantum / (double)graph.SampleRate;
 
@@ -179,22 +200,28 @@ internal sealed partial class ScriptRunner
 
         private void OnUserActivated()
         {
+            var gone = _state == "closed" || runner._disposed;
+
             // An activation of another document of the page does not count: this one must have it, and may use "autoplay".
-            if (!runner.AutoplayAllowed && !runner._disposed && _state != "closed")
+            if (!gone && !runner.AutoplayAllowed)
             {
                 return;
             }
 
             runner._context?.Page.UserActivated -= OnUserActivated;
-            if (_state == "closed" || runner._disposed)
+            if (!gone)
             {
-                return;
+                Start();
+                FinishWaitingResumes(Done);
             }
+        }
 
-            Start();
+        // Settles every resume() still waiting for the person's activation.
+        private void FinishWaitingResumes(Func<ScriptCallback, Task> settle)
+        {
             foreach (var waiting in _waitingResumes)
             {
-                _ = Done(waiting);
+                _ = settle(waiting);
             }
 
             _waitingResumes.Clear();
@@ -207,12 +234,7 @@ internal sealed partial class ScriptRunner
             if (_waitingResumes.Count > 0)
             {
                 runner._context?.Page.UserActivated -= OnUserActivated;
-                foreach (var waiting in _waitingResumes)
-                {
-                    _ = Done(waiting);
-                }
-
-                _waitingResumes.Clear();
+                FinishWaitingResumes(Done);
             }
 
             if (_state == "running")
@@ -285,15 +307,23 @@ internal sealed partial class ScriptRunner
             var first = graph.RenderedFrames;
             _clockThread = new Thread(() =>
             {
-                while (!stop.IsCancellationRequested)
+                try
                 {
-                    var due = first + (long)(Stopwatch.GetElapsedTime(started).TotalSeconds * graph.SampleRate);
-                    while (graph.RenderedFrames + IAudioGraph.Quantum <= due && !stop.IsCancellationRequested)
+                    while (!stop.IsCancellationRequested)
                     {
-                        graph.Render(buffer);
-                    }
+                        var due = first + (long)(Stopwatch.GetElapsedTime(started).TotalSeconds * graph.SampleRate);
+                        while (graph.RenderedFrames + IAudioGraph.Quantum <= due && !stop.IsCancellationRequested)
+                        {
+                            graph.Render(buffer);
+                        }
 
-                    stop.Token.WaitHandle.WaitOne(TimeSpan.FromMilliseconds(5));
+                        stop.Token.WaitHandle.WaitOne(TimeSpan.FromMilliseconds(5));
+                    }
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    // A failing node ends this context's rendering (it falls silent and its clock stops), never the process.
+                    Trace.TraceError($"Web Audio rendering stopped: {exception.Message}");
                 }
             }) { IsBackground = true, Name = "Audio clock" };
             _clockThread.Start();
@@ -316,12 +346,7 @@ internal sealed partial class ScriptRunner
             runner._context?.Page.UserActivated -= OnUserActivated;
 
             // Web Audio 1.2.3: closing rejects the resumes still waiting.
-            foreach (var waiting in _waitingResumes)
-            {
-                _ = Reject(waiting);
-            }
-
-            _waitingResumes.Clear();
+            FinishWaitingResumes(Reject);
             if (_state != "closed")
             {
                 _state = "closed";

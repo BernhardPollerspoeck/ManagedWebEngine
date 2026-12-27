@@ -4207,8 +4207,8 @@ calls `Render` (interleaved, whole 128-frame quanta) or a worker thread `RenderO
 set as `EngineServices.WebAudio` by the headless host, the renderer program and the demos. Out of process the renderer
 renders the graph itself and plays it through the media process's audio output (9.139).
 
-After the review: the JavaScript of the bindings is engine-neutral, `WebAudioScript` in Script.Bindings (9.102, as
-`NetworkScript`); Jint's `WebAudioBindings` only adds the native functions, whose graph objects are opaque script objects
+The JavaScript of the bindings is engine-neutral, `WebAudioScript` in Script.Bindings (9.102, as `NetworkScript`); Jint's
+`WebAudioBindings` only adds the native functions, whose graph objects are opaque script objects
 held by the wrappers (no handle table), so a dropped node is collected. A started source is held by its context until its
 `ended` event. `IAudioNode.Release()` (the wrapper was collected, through a `FinalizationRegistry`) lets the graph drop a
 node once nothing plays into it and it does not play itself, disconnecting its outputs, so a node per sound does not add to
@@ -4216,7 +4216,13 @@ every quantum. `AudioBufferData.MaxSamples` (64 Mi floats) bounds the WAV decode
 cancellation token that Core cancels when the document closes; the WAV decoder takes only the rates 3000 to 768000.
 `DecodedAudio.MaxSamples` bounds the media backend's decoding while it decodes, and the media process decodes at most two
 files of a renderer at a time. A context whose document may not use `autoplay` never starts, also after a click; closing a
-context rejects its waiting `resume()` promises; an audio output that fails hands over to the clock thread.
+context rejects its waiting `resume()` promises; an audio output that fails hands over to the clock thread. A document runs
+at most two offline renderings or decodings at a time, and an exception of a node ends that context's rendering thread, not
+the process. Cycles (Web Audio 2.4): the graph finds the strongly connected components of its connections after every change;
+the nodes of a cycle without a DelayNode are muted, and a DelayNode in a cycle renders its output from its delay line (at
+least one quantum late) and takes its input after the rest of the quantum. A node with a tail (delay, convolver, biquad and
+IIR filters) counts as playing for its tail time after its last sound, so a released node is not dropped mid-echo.
+`IAudioGraph.CurrentTime` is the one formula of `currentTime`.
 
 `decodeAudioData` takes WAV in the renderer's own decoder; every other file goes to the media backend:
 `IMediaBackend.DecodeAudio(byte[] file, int sampleRate)` returns a `DecodedAudio(SampleRate, Channels, Samples)` of

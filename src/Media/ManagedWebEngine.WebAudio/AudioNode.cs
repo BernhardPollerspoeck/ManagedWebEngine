@@ -88,8 +88,25 @@ internal abstract class AudioNode : IAudioNode
         }
     }
 
-    /// <summary>Whether the node still produces sound without input (a playing source, a filter's tail); sources say so themselves.</summary>
-    internal virtual bool KeepsProcessing => false;
+    /// <summary>
+    /// Whether the node still produces sound without input: a playing source (sources say so themselves), or a node within its
+    /// tail time after its last sound (<see cref="TailFrames"/>: a delay's echo, a convolver's reverb, a filter's ringing).
+    /// </summary>
+    internal virtual bool KeepsProcessing => TailFrames > 0 && Graph.Frame - _lastSound < TailFrames;
+
+    /// <summary>The frames the node may still sound after its input fell silent (Web Audio's tail time); none by default.</summary>
+    protected virtual long TailFrames => 0;
+
+    // The frame of the last quantum with a sound at an input.
+    private long _lastSound = long.MinValue / 2;
+
+    private void NoteSound()
+    {
+        if (_inputBuses.Any(b => !b.Silent))
+        {
+            _lastSound = Graph.Frame;
+        }
+    }
 
     protected virtual void CheckChannelCount(int value)
     {
@@ -263,6 +280,7 @@ internal abstract class AudioNode : IAudioNode
             MixInput(i);
         }
 
+        NoteSound();
         ConsumeCycleInput(_inputBuses);
     }
 
@@ -279,6 +297,7 @@ internal abstract class AudioNode : IAudioNode
             MixInput(i);
         }
 
+        NoteSound();
         foreach (var param in _params.Values)
         {
             param.Compute(Graph.Frame, Graph.Epoch);

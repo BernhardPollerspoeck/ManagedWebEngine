@@ -65,6 +65,8 @@ internal sealed class DelayNode : AudioNode
         _size = (int)Math.Ceiling(maxDelayTime * graph.SampleRate) + IAudioGraph.Quantum + 1;
     }
 
+    protected override long TailFrames => _size;
+
     protected override void Process(AudioBus[] inputs, AudioBus[] outputs)
     {
         var input = inputs[0];
@@ -195,6 +197,9 @@ internal sealed class BiquadFilterNode : AudioNode
         _q = AddParam("Q", 1, float.MinValue, float.MaxValue);
         _gain = AddParam("gain", 0, float.MinValue, 1541);
     }
+
+    // A filter rings on after its input fell silent: one second covers the decay of any stable filter of the page's audio range.
+    protected override long TailFrames => (long)Graph.SampleRate;
 
     public override string GetText(string name) => name == "type" ? _type : base.GetText(name);
 
@@ -375,6 +380,9 @@ internal sealed class IirFilterNode : AudioNode
         _b = [.. feedforward.Select(v => v / feedback[0])];
         _a = [.. feedback.Select(v => v / feedback[0])];
     }
+
+    // A filter rings on after its input fell silent: one second covers the decay of any stable filter of the page's audio range.
+    protected override long TailFrames => (long)Graph.SampleRate;
 
     protected override void Process(AudioBus[] inputs, AudioBus[] outputs)
     {

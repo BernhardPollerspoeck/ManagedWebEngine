@@ -70,7 +70,7 @@ internal sealed class AudioGraph : IAudioGraph
         }
     }
 
-    internal double CurrentTime => Frame / (double)SampleRate;
+    public double CurrentTime => RenderedFrames / (double)SampleRate;
 
     public IAudioNode Destination => _destination;
 

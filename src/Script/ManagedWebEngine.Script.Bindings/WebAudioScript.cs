@@ -235,13 +235,10 @@ public static class WebAudioScript
               native.wave(self(this).handle, w.real, w.imag, w.disableNormalization);
             }
           }
-          // "Acquire the content" (Web Audio 1.4): the node keeps the samples it took, the page's Float32Arrays of the buffer are
-          // detached, and getChannelData hands out copies of what was acquired.
-          const acquire = (b) => {
-            const fresh = b.data.map((channel) => channel.slice());
-            for (const channel of b.data) { try { structuredClone(channel.buffer, { transfer: [channel.buffer] }); } catch (e) { } }
-            b.data = fresh;
-          };
+          // "Acquire the content" (Web Audio 1.4), as Chrome does it: the node keeps the samples it took, and the buffer's
+          // getChannelData hands out copies of them from now on; the page's earlier Float32Arrays stay readable but no longer
+          // belong to the buffer.
+          const acquire = (b) => { b.data = b.data.map((channel) => channel.slice()); };
           const bufferOf = (node, value, what, acquireNow) => {
             if (value !== null && !(value instanceof AudioBuffer)) throw new TypeError(`Failed to set the 'buffer' property on '${what}': The provided value is not of type 'AudioBuffer'.`);
             const b = value === null ? null : self(value);
@@ -493,6 +490,8 @@ public static class WebAudioScript
               if (n < 1 || n > 32) throw new DOMException(`Failed to construct 'OfflineAudioContext': The number of channels provided (${n}) is outside the range [1, 32].`, 'NotSupportedError');
               if (frames < 1) throw new DOMException(`Failed to construct 'OfflineAudioContext': The number of frames provided (${frames}) is less than the minimum bound (1).`, 'NotSupportedError');
               if (!(rate >= 3000 && rate <= 768000)) throw new DOMException(`Failed to construct 'OfflineAudioContext': The sampleRate provided (${rate}) is outside the range [3000, 768000].`, 'NotSupportedError');
+              // AudioBufferData.MaxSamples: the engine renders at most 64 Mi samples over all channels.
+              if (n * frames > 67108864) throw new DOMException(`Failed to construct 'OfflineAudioContext': ${n} channels of ${frames} frames are more than the engine renders (67108864 samples).`, 'NotSupportedError');
               let target = null;
               const graphHandle = native.offline(n, rate, (id) => ended(() => target)(id));
               if (graphHandle === null) throw new DOMException("Failed to construct 'OfflineAudioContext': Web Audio is not available.", 'NotSupportedError');

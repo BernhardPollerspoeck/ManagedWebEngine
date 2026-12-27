@@ -53,11 +53,7 @@ internal sealed class WebAudioBindings
             return JsValue.Undefined;
         });
         Fn("time", a => Get<IScriptAudioContext>(a[0]).CurrentTime);
-        Fn("offlineTime", a =>
-        {
-            var graph = Get<IAudioGraph>(a[0]);
-            return graph.RenderedFrames / (double)graph.SampleRate;
-        });
+        Fn("offlineTime", a => Get<IAudioGraph>(a[0]).CurrentTime);
         Fn("rate", a => Get<IAudioGraph>(a[0]).SampleRate);
         Fn("render", a =>
         {

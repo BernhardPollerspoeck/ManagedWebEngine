@@ -78,6 +78,9 @@ public interface IAudioGraph : IDisposable
     /// <summary>The frames rendered so far: <c>currentTime</c> is this over <see cref="SampleRate"/>.</summary>
     long RenderedFrames { get; }
 
+    /// <summary>The graph's <c>currentTime</c>: <see cref="RenderedFrames"/> over <see cref="SampleRate"/>, in seconds.</summary>
+    double CurrentTime { get; }
+
     IAudioNode Destination { get; }
 
     /// <summary>The AudioListener's parameters: positionX/Y/Z, forwardX/Y/Z, upX/Y/Z.</summary>

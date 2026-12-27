@@ -236,6 +236,9 @@ internal sealed class ConvolverNode(AudioGraph graph) : AudioNode(graph, AudioNo
     private int _irChannels;
     private bool _normalize = true;
 
+    // The reverb lasts as long as the impulse response.
+    protected override long TailFrames => (long)_partitions.Length * Block;
+
     protected override void CheckChannelCount(int value) => StereoLimits.Count(value);
 
     protected override void CheckChannelCountMode(ChannelCountMode value) => StereoLimits.Mode(value);
