@@ -26,7 +26,7 @@ public sealed class ExtendedDomTests
     [Fact]
     public void Ranges_and_the_selection_work_on_the_tree()
     {
-        Assert.Equal("Range|true|llo wo|P|2|1|true|-1|he|Range|1|lo|true|forward|StaticRange|3|TypeError|IndexSizeError", Run("""
+        Assert.Equal("Range|true|llo wo|P|2|1|true|-1|he|Range|1|lo|true|forward|StaticRange|3|true|TypeError|IndexSizeError", Run("""
             const p = document.createElement('p');
             const b = document.createElement('b');
             b.textContent = 'big ';
@@ -58,6 +58,7 @@ public sealed class ExtendedDomTests
             const staticRange = new StaticRange({ startContainer: p, startOffset: 0, endContainer: p, endOffset: 3 });
             console.log(Object.prototype.toString.call(staticRange).slice(8, -1));
             console.log(staticRange.endOffset);
+            console.log(document.location === location);
             try { range.setStart({}, 0); } catch (e) { console.log(e.name); }
             try { range.setStart(p, 9); } catch (e) { console.log(e.name); }
             """));

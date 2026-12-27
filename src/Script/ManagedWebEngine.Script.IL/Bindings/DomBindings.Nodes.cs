@@ -114,6 +114,15 @@ internal sealed partial class DomBindings
         new AttributeMember("title", self => This<Document>(self).Title, (self, value) => This<Document>(self).Title = WebIdl.DomString(value)),
         new AttributeMember("URL", self => This<Document>(self).Url.Href),
         new AttributeMember("documentURI", self => This<Document>(self).Url.Href),
+        // The window's Location for the realm's document, null for any other (HTML 7.2.4), as Jint's.
+        new AttributeMember("location", self => This<Document>(self) == Document ? Operations.Get(Realm.GlobalObject, "location") : null!,
+            (self, value) =>
+            {
+                if (This<Document>(self) == Document && Operations.Get(Realm.GlobalObject, "location") is JsObject location)
+                {
+                    Operations.Set(location, "href", value, true);
+                }
+            }),
         new AttributeMember("contentType", self => This<Document>(self).ContentType),
         new AttributeMember("characterSet", self => This<Document>(self).CharacterSet),
         new AttributeMember("charset", self => This<Document>(self).CharacterSet),
