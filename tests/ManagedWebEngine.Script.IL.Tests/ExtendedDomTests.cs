@@ -3,7 +3,7 @@ using ManagedWebEngine.Primitives;
 
 namespace ManagedWebEngine.Script.IL.Tests;
 
-/// <summary>The extended DOM of the own engine (#1496): Range, StaticRange, Selection, TreeWalker and NodeIterator.</summary>
+/// <summary>The extended DOM of the own engine (#1496): Range, StaticRange, Selection, TreeWalker, NodeIterator and shadow DOM.</summary>
 public sealed class ExtendedDomTests
 {
     private static string Run(string script)
@@ -16,6 +16,7 @@ public sealed class ExtendedDomTests
         var realm = new ILScriptEngine().CreateRealm(new ScriptRealmOptions("https://example.test/page.html", host) { Document = document });
         var result = realm.Evaluate(new ScriptSource(script, "extended-dom.js"));
         Assert.True(result.Error is null, result.Error?.Message);
+        host.RunEventLoop(realm);
         return string.Join("|", host.Lines);
     }
 
@@ -85,6 +86,41 @@ public sealed class ExtendedDomTests
             console.log(seen.join(','));
             console.log(walker instanceof TreeWalker && iterator instanceof NodeIterator);
             try { new TreeWalker(); } catch (e) { console.log(e.name); }
+            """));
+    }
+
+    [Fact]
+    public void Shadow_roots_slot_their_host_children_and_adopt_constructed_sheets()
+    {
+        Assert.Equal("ShadowRoot|open|true|true|SLOT|x|1|null|closed|1|true|IndexSizeError|TypeError|resolved", Run("""
+            const host = document.createElement('div');
+            const child = document.createElement('span');
+            child.slot = 'x';
+            host.append(child);
+            document.body.append(host);
+            const root = host.attachShadow({ mode: 'open' });
+            console.log(Object.prototype.toString.call(root).slice(8, -1));
+            console.log(root.mode);
+            console.log(host.shadowRoot === root && root.host === host);
+            const slot = document.createElement('slot');
+            slot.name = 'x';
+            root.append(slot);
+            console.log(slot instanceof HTMLSlotElement && root instanceof DocumentFragment);
+            console.log(child.assignedSlot.tagName);
+            console.log(child.slot);
+            console.log(slot.assignedNodes().length);
+            const closedHost = document.createElement('p');
+            const closed = closedHost.attachShadow({ mode: 'closed' });
+            console.log(String(closedHost.shadowRoot));
+            console.log(closed.mode);
+            const sheet = new CSSStyleSheet();
+            sheet.replaceSync('p { color: red }');
+            root.adoptedStyleSheets = [sheet];
+            console.log(root.adoptedStyleSheets.length);
+            console.log(root.adoptedStyleSheets[0] === sheet && sheet instanceof StyleSheet);
+            try { new CSSStyleSheet().deleteRule(5); } catch (e) { console.log(e.name); }
+            try { root.adoptedStyleSheets = [{}]; } catch (e) { console.log(e.name); }
+            sheet.replace('b { color: blue }').then(s => console.log(s === sheet ? 'resolved' : 'other'));
             """));
     }
 }
