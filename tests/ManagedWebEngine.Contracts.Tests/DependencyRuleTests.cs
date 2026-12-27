@@ -24,6 +24,7 @@ public sealed class DependencyRuleTests
         ["ManagedWebEngine.Script.Abstractions"] =
         [
             "ManagedWebEngine.Dom", "ManagedWebEngine.Paint.Abstractions", "ManagedWebEngine.WebApi.Abstractions", "ManagedWebEngine.Gpu.Abstractions",
+            // #1510: the Web Audio bindings drive the graph of the AudioContext the host keeps.
             "ManagedWebEngine.WebAudio.Abstractions",
             // #1253: the WebAssembly global passes through to the host's WebAssembly engine.
             "ManagedWebEngine.Wasm.Abstractions",

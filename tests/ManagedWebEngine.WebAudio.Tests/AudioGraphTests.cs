@@ -1,4 +1,3 @@
-
 namespace ManagedWebEngine.WebAudio.Tests;
 
 /// <summary>The managed renderer (#1510): offline rendering of small graphs against the values the specification gives.</summary>
@@ -9,6 +8,32 @@ public sealed class AudioGraphTests
 
     private static IAudioNode Node(IAudioGraph graph, AudioNodeKind kind, AudioNodeOptions? options = null) =>
         graph.CreateNode(kind, options ?? new AudioNodeOptions());
+
+    [Fact]
+    public void Released_nodes_leave_the_rendering_once_nothing_plays_into_them()
+    {
+        using var graph = new AudioGraph(Rate, 1);
+        var idle = Node(graph, AudioNodeKind.Gain);
+        var source = Node(graph, AudioNodeKind.ConstantSource);
+        var envelope = Node(graph, AudioNodeKind.Gain);
+        source.Connect(envelope, 0, 0);
+        envelope.Connect(graph.Destination, 0, 0);
+        source.Start(0, 0, double.PositiveInfinity);
+        source.Stop(256 / (double)Rate);
+        Assert.Equal(3, graph.NodeCount);
+
+        // The page dropped all three: the idle gain goes at once, the playing source and its envelope stay while it plays.
+        idle.Release();
+        source.Release();
+        envelope.Release();
+        Assert.Equal(1f, graph.RenderOffline(128, TestContext.Current.CancellationToken)[0][127]);
+        Assert.Equal(2, graph.NodeCount);
+
+        // Once the source ended it goes, and then its envelope, which nothing plays into any more.
+        graph.RenderOffline(512, TestContext.Current.CancellationToken);
+        Assert.Equal(0, graph.NodeCount);
+        Assert.Equal(0, graph.RenderOffline(128, TestContext.Current.CancellationToken)[0].Max());
+    }
 
     [Fact]
     public void A_constant_source_through_a_gain_renders_the_product_from_its_start_frame()
@@ -22,7 +47,7 @@ public sealed class AudioGraphTests
         gain.Connect(graph.Destination, 0, 0);
         source.Start(200 / (double)Rate, 0, double.PositiveInfinity);
 
-        var output = graph.RenderOffline(512)[0];
+        var output = graph.RenderOffline(512, TestContext.Current.CancellationToken)[0];
 
         Assert.All(output[..200], v => Assert.Equal(0, v));
         Assert.All(output[200..], v => Assert.Equal(0.4f, v, 6));
@@ -41,7 +66,7 @@ public sealed class AudioGraphTests
         source.Connect(graph.Destination, 0, 0);
         source.Start(0, 0, double.PositiveInfinity);
 
-        var output = graph.RenderOffline(4096)[0];
+        var output = graph.RenderOffline(4096, TestContext.Current.CancellationToken)[0];
 
         Assert.Equal(1.5f, output[500], 5);
         Assert.Equal(2 * MathF.Pow(4, 0.5f), output[1500], 4);
@@ -60,7 +85,7 @@ public sealed class AudioGraphTests
         source.Start(0, 0, double.PositiveInfinity);
 
         var error = Assert.Throws<WebAudioException>(() => offset.SetValueAtTime(3, 100 / (double)Rate));
-        var output = graph.RenderOffline(1280)[0];
+        var output = graph.RenderOffline(1280, TestContext.Current.CancellationToken)[0];
 
         Assert.Equal("NotSupportedError", error.Name);
         Assert.Equal(0.5f, output[256], 4);
@@ -80,7 +105,7 @@ public sealed class AudioGraphTests
         var ended = 0;
         graph.Ended += node => ended += node == oscillator ? 1 : 0;
 
-        var output = graph.RenderOffline(2048)[0];
+        var output = graph.RenderOffline(2048, TestContext.Current.CancellationToken)[0];
 
         for (var i = 0; i < 1024; i++)
         {
@@ -103,7 +128,7 @@ public sealed class AudioGraphTests
         source.Connect(graph.Destination, 0, 0);
         source.Start(0, 0, double.PositiveInfinity);
 
-        var output = graph.RenderOffline(128);
+        var output = graph.RenderOffline(128, TestContext.Current.CancellationToken);
 
         var x = (0.5 + 1) / 2;
         Assert.Equal(1 + Math.Cos(x * Math.PI / 2), output[0][10], 5);
@@ -120,7 +145,7 @@ public sealed class AudioGraphTests
         source.Connect(graph.Destination, 0, 0);
         source.Start(0, 0, double.PositiveInfinity);
 
-        var output = graph.RenderOffline(128)[0];
+        var output = graph.RenderOffline(128, TestContext.Current.CancellationToken)[0];
 
         Assert.Equal([1f, 2, 3, 4, 1, 2, 3, 4], output[..8]);
     }
@@ -138,7 +163,7 @@ public sealed class AudioGraphTests
         filter.Connect(graph.Destination, 0, 0);
         source.Start(0, 0, double.PositiveInfinity);
 
-        var output = graph.RenderOffline(48000)[0];
+        var output = graph.RenderOffline(48000, TestContext.Current.CancellationToken)[0];
 
         Assert.Equal(0, output[299], 6);
         Assert.Equal(1, output[47999], 3);
@@ -171,7 +196,7 @@ public sealed class AudioGraphTests
         convolver.Connect(graph.Destination, 0, 0);
         source.Start(0, 0, double.PositiveInfinity);
 
-        var output = graph.RenderOffline(512)[0];
+        var output = graph.RenderOffline(512, TestContext.Current.CancellationToken)[0];
 
         Assert.Equal(0.5f, output[200], 5);
         Assert.Equal(0, output[199], 5);
@@ -227,7 +252,6 @@ public sealed class AudioGraphTests
             panner.Connect(mix, 0, 0);
             oscillator.Start(0, 0, double.PositiveInfinity);
         }
-
 
         var buffer = new float[IAudioGraph.Quantum * 2 * 4];
         graph.Render(buffer);
