@@ -20,6 +20,10 @@ internal sealed class AudioGraph : IAudioGraph
     private readonly Dictionary<string, AudioParam> _listener = [];
     private readonly List<AudioNode> _ended = [];
     private readonly HashSet<AudioNode> _released = [];
+    private readonly List<AudioNode> _cycleDelays = [];
+
+    /// <summary>A connection was made or removed: the cycles are found again before the next quantum.</summary>
+    internal bool TopologyChanged { get; set; }
     private int _nextId;
 
     public AudioGraph(float sampleRate, int channels)
@@ -223,9 +227,92 @@ internal sealed class AudioGraph : IAudioGraph
         }
     }
 
+    // Web Audio 2.4: the nodes of a cycle without a DelayNode are muted; a DelayNode in a cycle splits into a reader (its output
+    // from the delay line, at least one quantum late) and a writer (its input, taken after the quantum rendered). Tarjan's
+    // strongly connected components over the node connections and the connections into parameters (to their node).
+    private void FindCycles()
+    {
+        TopologyChanged = false;
+        _cycleDelays.Clear();
+        var all = _nodes.Append<AudioNode>(_destination).ToList();
+        var owner = new Dictionary<AudioParam, AudioNode>();
+        foreach (var node in all)
+        {
+            node.Cycle = NodeCycle.None;
+            foreach (var param in node.AllParams)
+            {
+                owner[param] = node;
+            }
+        }
+
+        var index = new Dictionary<AudioNode, int>();
+        var low = new Dictionary<AudioNode, int>();
+        var stack = new Stack<AudioNode>();
+        var onStack = new HashSet<AudioNode>();
+        IEnumerable<AudioNode> Next(AudioNode node) =>
+            node.NodeTargets.Select(t => t.Node).Concat(node.ParamTargets.Select(t => owner.GetValueOrDefault(t.Param)).OfType<AudioNode>());
+
+        void Visit(AudioNode node)
+        {
+            index[node] = low[node] = index.Count;
+            stack.Push(node);
+            onStack.Add(node);
+            foreach (var next in Next(node))
+            {
+                if (!index.ContainsKey(next))
+                {
+                    Visit(next);
+                    low[node] = Math.Min(low[node], low[next]);
+                }
+                else if (onStack.Contains(next))
+                {
+                    low[node] = Math.Min(low[node], index[next]);
+                }
+            }
+
+            if (low[node] != index[node])
+            {
+                return;
+            }
+
+            var component = new List<AudioNode>();
+            AudioNode member;
+            do
+            {
+                member = stack.Pop();
+                onStack.Remove(member);
+                component.Add(member);
+            }
+            while (member != node);
+
+            if (component.Count == 1 && !Next(node).Contains(node))
+            {
+                return;
+            }
+
+            var delays = component.Where(n => n.Kind == AudioNodeKind.Delay).ToList();
+            foreach (var n in delays.Count == 0 ? component : delays)
+            {
+                n.Cycle = delays.Count == 0 ? NodeCycle.Muted : NodeCycle.Delay;
+            }
+
+            _cycleDelays.AddRange(delays);
+        }
+
+        foreach (var node in all.Where(n => !index.ContainsKey(n)))
+        {
+            Visit(node);
+        }
+    }
+
     private AudioBus RenderQuantum()
     {
         DropReleased();
+        if (TopologyChanged)
+        {
+            FindCycles();
+        }
+
         Epoch++;
         var bus = _destination.Pull(0);
         foreach (var node in _nodes)
@@ -239,6 +326,11 @@ internal sealed class AudioGraph : IAudioGraph
         foreach (var param in _listener.Values)
         {
             param.Compute(Frame, Epoch);
+        }
+
+        foreach (var delay in _cycleDelays)
+        {
+            delay.FinishCycleQuantum();
         }
 
         Frame += IAudioGraph.Quantum;

@@ -429,7 +429,8 @@ internal sealed class BufferSourceNode : ScheduledSourceNode
                     next = (int)startFrame;
                 }
 
-                var b = next < length ? samples[next] : 0;
+                // Past the last frame (no loop) the line through the last two frames goes on, as Chrome extrapolates.
+                var b = next < length ? samples[next] : length > 1 ? 2 * a - samples[length - 2] : a;
                 output[c][i] = fraction == 0 ? a : a + (b - a) * fraction;
             }
 

@@ -235,11 +235,19 @@ public static class WebAudioScript
               native.wave(self(this).handle, w.real, w.imag, w.disableNormalization);
             }
           }
-          const bufferOf = (node, value, what) => {
+          // "Acquire the content" (Web Audio 1.4): the node keeps the samples it took, the page's Float32Arrays of the buffer are
+          // detached, and getChannelData hands out copies of what was acquired.
+          const acquire = (b) => {
+            const fresh = b.data.map((channel) => channel.slice());
+            for (const channel of b.data) { try { structuredClone(channel.buffer, { transfer: [channel.buffer] }); } catch (e) { } }
+            b.data = fresh;
+          };
+          const bufferOf = (node, value, what, acquireNow) => {
             if (value !== null && !(value instanceof AudioBuffer)) throw new TypeError(`Failed to set the 'buffer' property on '${what}': The provided value is not of type 'AudioBuffer'.`);
             const b = value === null ? null : self(value);
             native.buffer(self(node).handle, b === null ? null : b.data, b === null ? 0 : b.rate);
             self(node).buffer = value;
+            if (b !== null && acquireNow) acquire(b);
           };
           class AudioBufferSourceNode extends AudioScheduledSourceNode {
             constructor(context, options) {
@@ -250,10 +258,13 @@ public static class WebAudioScript
               apply(this, options, ['playbackRate', 'detune', 'loop', 'loopStart', 'loopEnd']);
             }
             get buffer() { return self(this).buffer; }
-            set buffer(v) { bufferOf(this, v, 'AudioBufferSourceNode'); }
+            set buffer(v) { bufferOf(this, v, 'AudioBufferSourceNode', self(this).started); }
             start(when = 0, offset = 0, duration) {
               if (duration !== undefined && !(Number(duration) >= 0)) throw new RangeError(`Failed to execute 'start' on 'AudioBufferSourceNode': The duration provided (${duration}) is less than the minimum bound (0).`);
               native.start(self(this).handle, when, offset, duration);
+              const h = self(this);
+              h.started = true;
+              if (h.buffer) acquire(self(h.buffer));
               playing(this);
             }
           }
@@ -312,7 +323,7 @@ public static class WebAudioScript
               apply(this, options, []);
             }
             get buffer() { return self(this).buffer; }
-            set buffer(v) { bufferOf(this, v, 'ConvolverNode'); }
+            set buffer(v) { bufferOf(this, v, 'ConvolverNode', true); }
             get normalize() { return native.getN(self(this).handle, 'normalize') !== 0; }
             set normalize(v) { native.setN(self(this).handle, 'normalize', v ? 1 : 0); }
           }

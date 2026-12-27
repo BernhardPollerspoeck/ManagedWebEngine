@@ -131,6 +131,7 @@ internal abstract class AudioNode : IAudioNode
             {
                 NodeTargets.Add((output, node, input));
                 node._inputs[input].Add((this, output));
+                Graph.TopologyChanged = true;
             }
         }
     }
@@ -149,11 +150,18 @@ internal abstract class AudioNode : IAudioNode
             {
                 ParamTargets.Add((output, param));
                 param.Inputs.Add((this, output));
+                Graph.TopologyChanged = true;
             }
         }
     }
 
     internal bool OwnsParam(AudioParam param) => _params.ContainsValue(param);
+
+    internal IEnumerable<AudioParam> AllParams => _params.Values;
+
+    /// <summary>The node's part in a cycle of the graph (Web Audio 2.4): none, muted (a cycle without a DelayNode), or a
+    /// DelayNode that breaks a cycle.</summary>
+    internal NodeCycle Cycle { get; set; }
 
     public void Release() => Graph.Release(this);
 
@@ -204,6 +212,7 @@ internal abstract class AudioNode : IAudioNode
                 }
             }
 
+            Graph.TopologyChanged |= removed;
             return removed || destination is null && output < 0;
         }
     }
@@ -216,13 +225,52 @@ internal abstract class AudioNode : IAudioNode
     {
         if (_epoch != Graph.Epoch)
         {
-            // Set before processing: a cycle (only legal through a DelayNode) gets the previous quantum's output.
             _epoch = Graph.Epoch;
-            ProcessQuantum();
+            switch (Cycle)
+            {
+                case NodeCycle.Muted:
+                    foreach (var bus in Outputs)
+                    {
+                        bus.Zero();
+                        bus.Silent = true;
+                    }
+
+                    break;
+                case NodeCycle.Delay:
+                    // The output comes from the delay line alone; the input is taken at the end of the quantum
+                    // (FinishCycleQuantum), once the rest of the cycle has rendered.
+                    foreach (var param in _params.Values)
+                    {
+                        param.Compute(Graph.Frame, Graph.Epoch);
+                    }
+
+                    ProcessCycleOutput(Outputs);
+                    break;
+                default:
+                    ProcessQuantum();
+                    break;
+            }
         }
 
         return Outputs[output];
     }
+
+    /// <summary>The second half of a cycle's DelayNode: mixes its input of this quantum into its delay line.</summary>
+    internal void FinishCycleQuantum()
+    {
+        for (var i = 0; i < _inputs.Length; i++)
+        {
+            MixInput(i);
+        }
+
+        ConsumeCycleInput(_inputBuses);
+    }
+
+    /// <summary>A cycle's DelayNode: its output of this quantum from what it took before.</summary>
+    protected virtual void ProcessCycleOutput(AudioBus[] outputs) => throw new NotSupportedException();
+
+    /// <summary>A cycle's DelayNode: takes this quantum's input.</summary>
+    protected virtual void ConsumeCycleInput(AudioBus[] inputs) => throw new NotSupportedException();
 
     private void ProcessQuantum()
     {
@@ -313,3 +361,6 @@ internal abstract class AudioNode : IAudioNode
 
     public virtual void GetByteTimeDomainData(Span<byte> data) => throw new NotSupportedException();
 }
+
+/// <summary>A node's part in a cycle of the graph.</summary>
+internal enum NodeCycle : byte { None, Muted, Delay }

@@ -69,7 +69,7 @@ internal static class Mixing
     /// <summary>Adds <paramref name="source"/> mixed to one channel into <paramref name="mono"/>.</summary>
     public static void MixToMono(AudioBus source, int sourceChannels, ChannelInterpretation interpretation, float[] mono)
     {
-        if (interpretation == ChannelInterpretation.Speakers && IsLayout(sourceChannels))
+        if (interpretation == ChannelInterpretation.Speakers && IsLayout(sourceChannels) && sourceChannels != 1)
         {
             Speakers(source, sourceChannels, 1, _ => mono);
             return;

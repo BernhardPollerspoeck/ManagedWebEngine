@@ -52,6 +52,7 @@ internal sealed class DelayNode : AudioNode
     private readonly int _size;
     private int _write;
     private int _tail;
+    private int _lineChannels = 1;
 
     public DelayNode(AudioGraph graph, double maxDelayTime) : base(graph, AudioNodeKind.Delay, 1, 1, 2, ChannelCountMode.Max)
     {
@@ -112,6 +113,68 @@ internal sealed class DelayNode : AudioNode
 
         _write = (_write + IAudioGraph.Quantum) % _size;
         output.Silent = false;
+    }
+
+    // In a cycle (Web Audio 1.21): the delay is at least one quantum, so the output reads only what earlier quanta wrote.
+    protected override void ProcessCycleOutput(AudioBus[] outputs)
+    {
+        var output = outputs[0];
+        output.SetChannels(_lineChannels);
+        if (_tail <= 0)
+        {
+            output.Zero();
+            output.Silent = true;
+            return;
+        }
+
+        var rate = Graph.SampleRate;
+        for (var c = 0; c < _lineChannels; c++)
+        {
+            var line = _lines[c] ??= new float[_size];
+            var target = output[c];
+            for (var i = 0; i < IAudioGraph.Quantum; i++)
+            {
+                var read = (_write + i) % _size - Math.Max(_delay.Values[i] * rate, IAudioGraph.Quantum);
+                if (read < 0)
+                {
+                    read += _size;
+                }
+
+                var index = (int)read;
+                var fraction = (float)(read - index);
+                var a = line[index % _size];
+                var b = line[(index + 1) % _size];
+                target[i] = a + (b - a) * fraction;
+            }
+        }
+
+        output.Silent = false;
+    }
+
+    protected override void ConsumeCycleInput(AudioBus[] inputs)
+    {
+        var input = inputs[0];
+        if (input.Silent)
+        {
+            _tail -= IAudioGraph.Quantum;
+        }
+        else
+        {
+            _tail = _size;
+            _lineChannels = input.Channels;
+        }
+
+        for (var c = 0; c < _lineChannels; c++)
+        {
+            var line = _lines[c] ??= new float[_size];
+            var source = input.Silent || c >= input.Channels ? null : input[c];
+            for (var i = 0; i < IAudioGraph.Quantum; i++)
+            {
+                line[(_write + i) % _size] = source?[i] ?? 0;
+            }
+        }
+
+        _write = (_write + IAudioGraph.Quantum) % _size;
     }
 }
 
