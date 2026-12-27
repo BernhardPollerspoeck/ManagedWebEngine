@@ -1,9 +1,15 @@
-namespace ManagedWebEngine.Script.Jint.Bindings;
+namespace ManagedWebEngine.Script.Bindings;
 
-/// <summary>The JavaScript half of the WebGL bindings (#1220, WebGL 2: #1221): the interfaces, their constants and the argument conversions.</summary>
-internal sealed partial class WebGlBindings
+/// <summary>
+/// WebGL 1 and 2 in JavaScript, shared by both script engines (contracts.md 9.102, #1220, #1221, #1495): the interfaces, their constants and the argument conversions, and HTMLCanvasElement's getContext('webgl', 'experimental-webgl', 'webgl2'). Typed array arguments cross as bytes and a kind; the engine calls the canvas's WebGL context with its native operations.
+/// </summary>
+public static class WebGlScript
 {
-    private const string Source = """
+    /// <summary>The script URL of this JavaScript; never a page position.</summary>
+    public const string SourceUrl = "managedwebengine:webgl-bindings";
+
+    /// <summary>The JavaScript: a function expression the engine calls with its native operations.</summary>
+    public const string Source = """
         (function (native) {
           'use strict';
           const g = globalThis;

@@ -5,5 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Core\ManagedWebEngine.Dom\ManagedWebEngine.Dom.csproj" />
+    <!-- The canvas operations (#1495): paths, image bitmaps and fonts of the 2D canvas contract. -->
+    <ProjectReference Include="..\..\Rendering\ManagedWebEngine.Paint.Abstractions\ManagedWebEngine.Paint.Abstractions.csproj" />
   </ItemGroup>
 </Project>

@@ -1,9 +1,15 @@
-namespace ManagedWebEngine.Script.Jint.Bindings;
+namespace ManagedWebEngine.Script.Bindings;
 
-/// <summary>The JavaScript half of the canvas bindings (#1200): the interfaces, the context's state and its save stack.</summary>
-internal sealed partial class CanvasBindings
+/// <summary>
+/// The 2D canvas API in JavaScript, shared by both script engines (contracts.md 9.102, #1200, #1495): HTMLCanvasElement's getContext('2d'), toDataURL and toBlob, CanvasRenderingContext2D with its state and save stack, Path2D, ImageData, CanvasGradient, CanvasPattern, TextMetrics, ImageBitmap and createImageBitmap. The engine calls it with its native operations (drawing on the canvas's surface, image sources, colour and font parsing); paths cross as flat number arrays (<see cref="CanvasOperations"/>), the state as a plain object per call.
+/// </summary>
+public static class CanvasScript
 {
-    private const string Source = """
+    /// <summary>The script URL of this JavaScript; never a page position.</summary>
+    public const string SourceUrl = "managedwebengine:canvas-bindings";
+
+    /// <summary>The JavaScript: a function expression the engine calls with its native operations.</summary>
+    public const string Source = """
         (function (native) {
           'use strict';
           const g = globalThis;
