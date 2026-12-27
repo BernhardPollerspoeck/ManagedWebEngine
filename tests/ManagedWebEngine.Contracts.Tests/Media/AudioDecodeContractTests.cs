@@ -85,7 +85,8 @@ public sealed class GStreamerAudioDecodeContractTests
     [Fact]
     public void Wav_file_is_decoded_and_resampled_and_garbage_is_null()
     {
-        Assert.SkipWhen(OperatingSystem.IsWindows() || GStreamerMediaBackend.TryCreate() is not { } backend, "GStreamer is not installed.");
+        var backend = OperatingSystem.IsWindows() ? null : GStreamerMediaBackend.TryCreate();
+        Assert.SkipWhen(backend is null, "GStreamer is not installed.");
         foreach (var element in new[] { "appsrc", "decodebin", "wavparse", "audioconvert", "audioresample", "appsink" })
         {
             var factory = Native.gst_element_factory_find(element);
