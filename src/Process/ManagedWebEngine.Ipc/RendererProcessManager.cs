@@ -490,23 +490,30 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
     // other running renderers of the engine whose page or frame page shows the origin's site, pages and frame pages alike: they
     // share the network process and so the partition and the storage; each delivers it to its channels or documents of the
     // origin. A renderer is not trusted (#1392, #1426): a message naming an origin of another site than the one its page shows
-    // is dropped, and no renderer of another site gets one.
+    // is dropped, and no renderer of another site gets one. Every file: document keys its storage and channels as "file://"
+    // (they share that area in the network process), so that origin goes between renderers that show a file: page.
     private void PassOn(Renderer from, string origin, HostMessage delivered)
     {
         lock (_lock)
         {
             // The frame pages are in _pages too.
-            if (!_pages.Values.Any(p => p.Current == from && !p.Crashed && SameSite(SiteUrlOf(p), origin)))
+            if (!_pages.Values.Any(p => p.Current == from && !p.Crashed && ShowsOrigin(SiteUrlOf(p), origin)))
             {
                 return;
             }
 
-            foreach (var page in _pages.Values.Where(p => !p.Crashed && p.Current != from && SameSite(SiteUrlOf(p), origin)))
+            foreach (var page in _pages.Values.Where(p => !p.Crashed && p.Current != from && ShowsOrigin(SiteUrlOf(p), origin)))
             {
                 page.Current.Outgoing.Writer.TryWrite(delivered);
             }
         }
     }
+
+    // Whether a renderer that shows url may post or get a message of origin (the origin that keys storage): of the same site,
+    // or "file://" for a file: page.
+    internal static bool ShowsOrigin(string? url, string origin) => origin == "file://"
+        ? url?.StartsWith("file:", StringComparison.OrdinalIgnoreCase) == true
+        : SameSite(url, origin);
 
     // The URL whose site a page's renderer shows: a frame page's is the one the manager sent it to.
     private static string? SiteUrlOf(PageState page) => page.Owner is null ? page.Url : page.FrameUrl;

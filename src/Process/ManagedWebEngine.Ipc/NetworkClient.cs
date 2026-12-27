@@ -147,8 +147,10 @@ public sealed partial class NetworkClient : IAsyncDisposable
         }
     }
 
-    /// <summary>A cookie or cache call: one message, one reply (blocking, as the contracts are synchronous).</summary>
-    /// <paramref name="on"/>: only on that connection (an IndexedDB transaction's, #1565), which fails once it is lost.
+    /// <summary>A cookie, cache or storage call: one message, one reply (blocking, as the contracts are synchronous).</summary>
+    /// <param name="kind">The call.</param>
+    /// <param name="payload">Writes its arguments.</param>
+    /// <param name="on">Only on that connection (an IndexedDB transaction's, #1565), which fails once it is lost; null: the current one.</param>
     private BinaryReader Call(NetworkMessageKind kind, Action<BinaryWriter> payload, Connection? on = null) =>
         CallAsync(kind, payload, on).GetAwaiter().GetResult();
 

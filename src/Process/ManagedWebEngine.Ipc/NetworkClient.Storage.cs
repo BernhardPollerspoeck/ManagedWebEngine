@@ -24,15 +24,7 @@ public sealed partial class NetworkClient
     /// <summary>A storage call: its reply after the status byte, or the backend's exception.</summary>
     private BinaryReader StorageCall(NetworkMessageKind kind, Action<BinaryWriter> payload, Connection? on = null)
     {
-        BinaryReader reader;
-        try
-        {
-            reader = Call(kind, payload, on);
-        }
-        catch (NetException exception)
-        {
-            throw new IOException($"The network process keeps the storage: {exception.Message}", exception);
-        }
+        var reader = StorageFailure(() => Call(kind, payload, on));
 
         var status = (StorageStatus)reader.ReadByte();
         if (status == StorageStatus.Ok)
@@ -49,6 +41,19 @@ public sealed partial class NetworkClient
             StorageStatus.Argument => new ArgumentException(message),
             _ => new InvalidOperationException(message),
         };
+    }
+
+    /// <summary>A call to the network process, whose failure is the storage's: an <see cref="IOException"/>, as the contracts say.</summary>
+    private static T StorageFailure<T>(Func<T> call)
+    {
+        try
+        {
+            return call();
+        }
+        catch (NetException exception)
+        {
+            throw new IOException($"The network process keeps the storage: {exception.Message}", exception);
+        }
     }
 
     private sealed class StorageProxy(NetworkClient client) : IStorageBackend
@@ -197,15 +202,7 @@ public sealed partial class NetworkClient
 
         public IIndexedDbTransaction Begin(bool versionChange)
         {
-            Connection connection;
-            try
-            {
-                connection = client.ConnectionAsync(CancellationToken.None).GetAwaiter().GetResult();
-            }
-            catch (NetException exception)
-            {
-                throw new IOException($"The network process keeps the storage: {exception.Message}", exception);
-            }
+            var connection = StorageFailure(() => client.ConnectionAsync(CancellationToken.None).GetAwaiter().GetResult());
 
             using var reader = client.StorageCall(NetworkMessageKind.IndexedDbBegin, w =>
             {
