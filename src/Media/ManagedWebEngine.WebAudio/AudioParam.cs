@@ -297,6 +297,12 @@ internal sealed class AudioParam : IAudioParam
             {
                 (t0, v0) = (_events[k].End, _events[k].Curve[^1]);
             }
+            else if (_events[k].Kind == EventKind.SetTarget && _events[k].Time < ramp.StartTime)
+            {
+                // Web Audio 1.6.3: a ramp after a SetTarget that had started when the ramp was scheduled starts from the time
+                // it was scheduled and the SetTarget's value then.
+                (t0, v0) = (ramp.StartTime, Hold(k, ramp.StartTime));
+            }
             else
             {
                 (t0, v0) = (_events[k].Time, _at[k]);

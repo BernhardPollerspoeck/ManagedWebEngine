@@ -10,6 +10,28 @@ public sealed class AudioGraphTests
         graph.CreateNode(kind, options ?? new AudioNodeOptions());
 
     [Fact]
+    public void A_ramp_after_a_running_set_target_starts_from_its_value_when_scheduled()
+    {
+        using var graph = Engine.CreateGraph(Rate, 1);
+        var source = Node(graph, AudioNodeKind.ConstantSource);
+        var offset = source.Param("offset")!;
+        offset.SetValueAtTime(0, 0);
+        offset.SetTargetAtTime(1, 0, 256 / (double)Rate);
+        source.Connect(graph.Destination, 0, 0);
+        source.Start(0, 0, double.PositiveInfinity);
+        var first = graph.RenderOffline(256, TestContext.Current.CancellationToken)[0];
+
+        // Scheduled at frame 256, where the SetTarget is at 1 - 1/e: the ramp goes on from there, without a jump.
+        offset.LinearRampToValueAtTime(0, 512 / (double)Rate);
+        var second = graph.RenderOffline(256, TestContext.Current.CancellationToken)[0];
+
+        var reached = 1 - Math.Exp(-1);
+        Assert.Equal(reached, first[255], 2);
+        Assert.Equal(reached, second[0], 2);
+        Assert.Equal(reached / 2, second[128], 2);
+    }
+
+    [Fact]
     public void Released_nodes_leave_the_rendering_once_nothing_plays_into_them()
     {
         using var graph = new AudioGraph(Rate, 1);
