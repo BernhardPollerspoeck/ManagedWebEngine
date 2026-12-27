@@ -285,28 +285,28 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   `the-audiocontext-interface/suspend-with-navigation.html` (it needs the back-forward cache's helpers) and
   `webaudio/idlharness.https.window.js` (it needs the IDL files). Its testharness.js pages run in the nightly run of every
   page (`--wpt-testharness-all`) and in a ticket run that changes them, not in the default one.
-  What still fails (3585 of 3970 subtests pass, measured 2026-12-27 on the webaudio pages alone):
+  What still fails (3696 of 3970 subtests pass, measured 2026-12-27 on the webaudio pages alone):
   - Rendering compared with expected buffers: the sub-sample start and stitching of buffer sources
     (`sub-sample-buffer-stitching`, `sub-sample-scheduling`), negative and k-rate playback rates
     (`audiobuffersource-playbackrate-negative`, `audiobuffersource-duration-loop-playbackrate`,
     `k-rate-audiobuffersource-connections`), the output channel count over time (`audiobuffersource-output-channel-count`,
-    `delaynode-channel-count-1`), the moment a `.value` setter or a newly inserted event takes effect (`no-dezippering` of
-    gain, delay, biquad and stereo panner, `adding-events`), per-sample biquad coefficients (`biquad-automation`), the
-    convolver's precision and a buffer set late (`convolution-mono-mono`, `convolver-response-4-chan`), the panner's automation,
-    cone and distance and its rounding (`panner-automation-*`, `panner-equalpower*`, `automation-changes`,
-    `panner-orientation-cone-gain-changes`, `test-pannernode-automation`, `k-rate-panner`, `stereopannernode-panning`), HRTF
-    (`offline-hrtf-active-immediately`, `panner-hrtf-negative-elevation`: rendered as equal-power), an oscillator above
-    Nyquist (`detune-limiting`) and disconnecting from a parameter (`audionode-disconnect-audioparam`).
-  - Interfaces the engine does not have: `OfflineAudioContext.suspend`/`resume` and incremental rendering, `renderSizeHint`
-    and `renderQuantumSize`, `playbackStats`, `setSinkId` (not in #1510), `ScriptProcessorNode`, the `latencyHint` checks,
+    `delaynode-channel-count-1`), the stereo panner's `.value` setter (`the-stereopanner-interface/no-dezippering`),
+    per-sample biquad coefficients (`biquad-automation`), the convolver's precision (`convolution-mono-mono`), the panner's
+    automation and distance and its rounding (`panner-automation-*`, `panner-equalpower*`, `automation-changes`,
+    `test-pannernode-automation`, `k-rate-panner`, `stereopannernode-panning`), HRTF (`offline-hrtf-active-immediately`,
+    `panner-hrtf-negative-elevation`: rendered as equal-power), an oscillator above Nyquist (`detune-limiting`) and the
+    ended event of a source started without a buffer (`audiobuffersource-start-null-buffer`).
+  - Interfaces the engine does not have: `OfflineAudioContext.close` and incremental rendering, `renderSizeHint` and
+    `renderQuantumSize`, `playbackStats`, `setSinkId` (not in #1510), `ScriptProcessorNode`, the `latencyHint` checks,
     SharedArrayBuffer views, the destination's `channelCount` and `numberOfOutputs`, the `setPosition` and
-    `createPeriodicWave` checks of non-finite values.
+    `createPeriodicWave` checks of non-finite values, and some setValueCurve overlap rules (`event-insertion`,
+    `audioparam-setValueCurve-exceptions`, `audioparam-cancel-and-hold`, `cancel-scheduled-values`).
   - The runner and documents: contexts of removed or navigated frames and other realms
     (`audiocontext-not-fully-active`, `*-detached-execution-context`, `*-after-discard`, `audionode-iframe`,
     `getoutputtimestamp-cross-realm`), real-time pages that wait for a running context the runner never activates
     (`test-analyser-minimum`, `test-analyser-resume-after-suspended`, `constructor-allowed-to-start`,
-    `audiocontext-state-change-after-close`, `audiocontext-suspend-resume`), and two pages that hit the script time limit
-    (`k-rate-dynamics-compressor-connections`, `audiochannelmerger-disconnect`).
+    `audiocontext-state-change-after-close`, `audiocontext-suspend-resume`), and pages that hit the script time limit
+    (`k-rate-dynamics-compressor-connections`, `audiochannelmerger-disconnect`, `retrospective-setValueAtTime`).
 - Left out: the `.worker.js` tests and the worker variants of the `.any.js` tests (an `.any.js` test whose globals have
   no window is left out whole); with the tentative, `.sub.` and crashtest script tests of the directories above they are
   listed in `needs-javascript.txt` and counted in the report; `-print`, `-manual` and `-crash` tests and paged-media
