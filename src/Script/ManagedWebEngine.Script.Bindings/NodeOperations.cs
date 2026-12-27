@@ -274,16 +274,16 @@ public static class NodeOperations
     }
 
     /// <summary>Text.wholeText: the data of the contiguous Text nodes around this one, in order.</summary>
-    public static string WholeText(Dom.Text text)
+    public static string WholeText(Text text)
     {
         Node first = text;
-        while (first.PreviousSibling is Dom.Text previous)
+        while (first.PreviousSibling is Text previous)
         {
             first = previous;
         }
 
         var whole = new System.Text.StringBuilder();
-        for (Node? node = first; node is Dom.Text t; node = node.NextSibling)
+        for (Node? node = first; node is Text t; node = node.NextSibling)
         {
             whole.Append(t.Data);
         }

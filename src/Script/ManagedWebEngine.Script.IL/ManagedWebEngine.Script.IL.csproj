@@ -7,6 +7,10 @@
     <InternalsVisibleTo Include="ManagedWebEngine.Script.IL.Tests" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The canvas operations on the canvas contract's types (paths, image bitmaps, the font attribute), shared as source with Jint (#1495). -->
+    <Compile Include="..\ManagedWebEngine.Script.Jint\Bindings\CanvasOperations.cs" Link="Bindings\CanvasOperations.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.Script.Abstractions\ManagedWebEngine.Script.Abstractions.csproj" />
     <ProjectReference Include="..\ManagedWebEngine.Script.Parser\ManagedWebEngine.Script.Parser.csproj" />
     <!-- The engine-neutral part of the DOM and web API bindings, shared with Jint (contracts.md 9.102, #1473). -->

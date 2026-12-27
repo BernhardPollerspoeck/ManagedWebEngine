@@ -4,6 +4,7 @@ using ManagedWebEngine.Images;
 using ManagedWebEngine.Paint;
 using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Script.Bindings;
+using ManagedWebEngine.Script.Jint.Bindings;
 using ManagedWebEngine.Text;
 
 namespace ManagedWebEngine.Script.IL.Bindings;

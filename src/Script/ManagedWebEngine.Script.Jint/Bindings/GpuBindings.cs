@@ -6,8 +6,8 @@ using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Interop;
 using ManagedWebEngine.Dom;
-using ManagedWebEngine.Script.Bindings;
 using ManagedWebEngine.Gpu;
+using ManagedWebEngine.Script.Bindings;
 
 namespace ManagedWebEngine.Script.Jint.Bindings;
 

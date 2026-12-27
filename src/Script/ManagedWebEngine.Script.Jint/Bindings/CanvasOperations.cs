@@ -5,14 +5,15 @@ using ManagedWebEngine.Paint;
 using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Text;
 
-namespace ManagedWebEngine.Script.Bindings;
+namespace ManagedWebEngine.Script.Jint.Bindings;
 
 /// <summary>
 /// The engine-neutral native operations of the 2D canvas bindings (contracts.md 9.102, #1495), which both script engines call
-/// for <see cref="CanvasScript"/>: a path from its flat number array, ImageData to an image bitmap, the crop of an image
-/// bitmap and the context's font attribute.
+/// for <see cref="ManagedWebEngine.Script.Bindings.CanvasScript"/>: a path from its flat number array, ImageData to an image
+/// bitmap, the crop of an image bitmap and the context's font attribute. They work on the canvas contract's types, which
+/// Script.Bindings may not reference, so Script.IL shares this file as source.
 /// </summary>
-public static partial class CanvasOperations
+internal static partial class CanvasOperations
 {
     // Path commands of the flat arrays.
     private const int MoveTo = 0, LineTo = 1, Quad = 2, Bezier = 3, ArcTo = 4, Ellipse = 5, Rect = 6, RoundRect = 7, Close = 8,
@@ -23,7 +24,7 @@ public static partial class CanvasOperations
     /// each point is transformed when it is added, HTML §4.12.5.1.14); segments whose transform differs from the drawing's
     /// are mapped into the drawing's coordinates.
     /// </summary>
-    public static CanvasPath Path(float[] numbers, Matrix2D drawTransform)
+    internal static CanvasPath Path(float[] numbers, Matrix2D drawTransform)
     {
         var index = 0;
         var segments = new List<(Matrix2D Transform, List<CanvasPathCommand> Commands)> { (drawTransform, []) };
@@ -109,7 +110,7 @@ public static partial class CanvasOperations
     }
 
     // ImageData (RGBA straight alpha) to a bitmap (BGRA premultiplied), for createImageBitmap.
-    public static Bitmap FromImageData(byte[] rgba, int width, int height)
+    internal static Bitmap FromImageData(byte[] rgba, int width, int height)
     {
         var pixels = new byte[width * height * 4];
         for (var i = 0; i + 3 < pixels.Length && i + 3 < rgba.Length; i += 4)
@@ -125,7 +126,7 @@ public static partial class CanvasOperations
     }
 
     // A part of a bitmap; pixels outside it are transparent black.
-    public static Bitmap Crop(Bitmap bitmap, int x, int y, int width, int height)
+    internal static Bitmap Crop(Bitmap bitmap, int x, int y, int width, int height)
     {
         var pixels = new byte[width * height * 4];
         var source = bitmap.Pixels.Span;
@@ -153,7 +154,7 @@ public static partial class CanvasOperations
     /// stretch keywords, a size (relative sizes against the default 10px), an optional line height (ignored) and a family
     /// list. Null if it does not parse (the attribute then keeps its value). Serialized with the size in px.
     /// </summary>
-    public static (CanvasFont Font, string Serialized)? ParseFont(string text)
+    internal static (CanvasFont Font, string Serialized)? ParseFont(string text)
     {
         var match = FontPattern().Match(text.Trim());
         if (!match.Success)
