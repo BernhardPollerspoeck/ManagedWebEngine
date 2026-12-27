@@ -4193,3 +4193,16 @@ from 0 to exactly 2 880 000 frames (60.000 s) in 6000 steps of 10 ms and never b
 52.7 ms (the sink's 2048 frames plus its 10 ms); through the media process's ring the clock never went back and never ran
 ahead of the written frames, and the latency stayed within the ring's 100 ms plus 10 ms. Real devices (PipeWire, PulseAudio)
 were not measured in this container: it has no GStreamer and no audio device.
+
+### 9.140 Web Audio: the graph contract and the managed renderer (#1510)
+
+`ManagedWebEngine.WebAudio.Abstractions` (no reference) is the contract: `IWebAudioEngine` makes an `IAudioGraph` per
+`AudioContext` or `OfflineAudioContext` and decodes files for `decodeAudioData` (null for an unknown format). A graph is
+thread-safe: the script thread creates nodes, connects them and schedules `IAudioParam` automation while the audio thread
+calls `Render` (interleaved, whole 128-frame quanta) or a worker thread `RenderOffline` (planar). Invalid calls throw
+`WebAudioException` with the error name the page sees (a DOMException name, RangeError or TypeError). Source ends come as
+`Ended` on the rendering thread; Core posts them to the engine thread. Script.Abstractions references the contract:
+`IScriptHost.CreateAudioContext` (an `IScriptAudioContext` with state, latencies, resume, suspend and close),
+`CreateOfflineAudioGraph`, `RenderOfflineAudio` and `DecodeAudioData`. `ManagedWebEngine.WebAudio` is the implementation,
+set as `EngineServices.WebAudio` by the headless host, the renderer program and the demos. Out of process the renderer
+renders the graph itself and plays it through the media process's audio output (9.139).

@@ -268,6 +268,12 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   `html/canvas/`, of the dialog, popover and inert directories, of `shadow-dom/`, `intersection-observer/`,
   `resize-observer/` and `svg/`; its testharness run takes every testharness.js page that is no reftest and the generated window
   pages of the `.any.js` and `.window.js` tests.
+- Web Audio (#1510), at the same commit: `webaudio/the-audio-api/` (recursively) with `webaudio/resources/`, `webaudio/js/`,
+  `webaudio/historical.html`, its `README.md` and `META.yml`. Left out, as the ticket says: the folders of AudioWorklet
+  (`the-audioworklet-interface`) and of the MediaElement and MediaStream nodes (`the-mediaelementaudiosourcenode-interface`,
+  `the-mediastream*`), every other file that uses AudioWorklet, MediaStream or a media element source (`the-audio-api/the-convolvernode-interface/active-processing.https.html`, `the-audio-api/the-audiobuffersourcenode-interface/active-processing.https.html`, `the-audio-api/the-audiocontext-interface/processing-after-resume.https.html`, `the-audio-api/the-audiocontext-interface/audiocontext-suspend-resume-close.html`, `the-audio-api/the-audionode-interface/audionode-connect-method-chaining.html`, `the-audio-api/the-audioparam-interface/k-rate-audioworklet-connections.https.html`, `the-audio-api/the-audioparam-interface/k-rate-audioworklet.https.html`, `the-audio-api/the-audioparam-interface/audioparam-nominal-range.html`, `the-audio-api/the-channelmergernode-interface/active-processing.https.html`), `the-audiocontext-interface/suspend-with-navigation.html` (it needs the back-forward cache's helpers) and
+  `webaudio/idlharness.https.window.js` (it needs the IDL files). Its testharness.js pages run in the nightly run of every
+  page (`--wpt-testharness-all`) and in a ticket run that changes them, not in the default one.
 - Left out: the `.worker.js` tests and the worker variants of the `.any.js` tests (an `.any.js` test whose globals have
   no window is left out whole); with the tentative, `.sub.` and crashtest script tests of the directories above they are
   listed in `needs-javascript.txt` and counted in the report; `-print`, `-manual` and `-crash` tests and paged-media
