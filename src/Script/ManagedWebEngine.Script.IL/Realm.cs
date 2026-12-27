@@ -68,6 +68,10 @@ internal sealed partial class Realm : IScriptRealm
         {
             // The network and data APIs (#1492): the streams' and the network's shared JavaScript, each a job of its own.
             _ = new NetworkBindings(this, options.DocumentUrl);
+            // Web storage, cookies, IndexedDB and structuredClone (#1493): the shared JavaScript of Script.Bindings.
+            _ = new StorageBindings(this);
+            _ = new IndexedDbBindings(this, Bindings);
+            DefineStructuredClone();
         }
     }
 

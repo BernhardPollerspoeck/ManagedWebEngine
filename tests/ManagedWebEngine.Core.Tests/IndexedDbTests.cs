@@ -2,6 +2,8 @@ using ManagedWebEngine.Contracts.Tests.Net;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Html.AngleSharp;
 using ManagedWebEngine.Net.HttpClient;
+using ManagedWebEngine.Script;
+using ManagedWebEngine.Script.IL;
 using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.WebApi.Storage;
 
@@ -207,21 +209,70 @@ public sealed class IndexedDbTests
         }
     }
 
+    [Fact]
+    public async Task Values_one_engine_stored_the_other_engine_reads()
+    {
+        // The same bytes of the structured clone codec in Jint and in the own engine (#1493): each writes, the other reads.
+        const string write = """
+            const open = indexedDB.open('shared', 1);
+            open.onupgradeneeded = () => open.result.createObjectStore('values');
+            const db = await req(open);
+            const tx = db.transaction('values', 'readwrite');
+            const store = tx.objectStore('values');
+            const shared = { n: 1 };
+            store.put({ text: 'héllo', number: -0.5, big: 12345678901234567890n, nested: { a: [1, , 3], b: shared, c: shared },
+              date: new Date(86400000), re: /a+b/gi, map: new Map([['k', 1]]), set: new Set([2, 'x']), bytes: new Uint8Array([1, 2, 255]),
+              nothing: null, undef: undefined, yes: true }, 'record');
+            store.put('plain', [1, 'two']);
+            log('written', await done(tx));
+            """;
+        const string read = """
+            const db = await req(indexedDB.open('shared', 1));
+            const store = db.transaction('values').objectStore('values');
+            const v = await req(store.get('record'));
+            log(v.text, Object.is(v.number, -0.5), typeof v.big, String(v.big), v.nested.a.length, 1 in v.nested.a, v.nested.b === v.nested.c);
+            log(v.date.toISOString(), v.re.source, v.re.flags, v.map.get('k'), [...v.set].join(), v.bytes.constructor.name, [...v.bytes].join());
+            log(String(v.nothing), 'undef' in v, String(v.undef), v.yes, JSON.stringify(await req(store.getAllKeys())), await req(store.get([1, 'two'])));
+            """;
+        string[] expected =
+        [
+            "héllo true bigint 12345678901234567890 3 false true",
+            "1970-01-02T00:00:00.000Z a+b gi 1 2,x Uint8Array 1,2,255",
+            "null true undefined true [\"record\",[1,\"two\"]] plain",
+        ];
+        foreach (var (writer, reader) in new (IScriptEngine, IScriptEngine)[] { (new JintScriptEngine(), new ILScriptEngine()), (new ILScriptEngine(), new JintScriptEngine()) })
+        {
+            var backend = new MemoryIndexedDbBackend();
+            await using var server = LocalHttpServer.Respond(request => LocalHttpServer.Response("HTTP/1.1 200 OK",
+                Page(request.Target.StartsWith("/write", StringComparison.Ordinal) ? write : read), ("Content-Type", "text/html; charset=utf-8")));
+            Assert.Equal(["written complete"], await Load(server.Url("/write"), writer, backend));
+            Assert.Equal(expected, await Load(server.Url("/read"), reader, backend));
+        }
+    }
+
+    private static string Page(string script) =>
+        "<!DOCTYPE html><script>" + Helpers + "(async () => { try {\n" + script + "\n} catch (e) { log('failed', e && e.name, e && e.message); } log('end'); })();</script>";
+
     private static async Task<List<string>> Run(string script, WebApi.IIndexedDbBackend? backend = null, Action<string>? prepare = null)
     {
-        var page = "<!DOCTYPE html><script>" + Helpers + "(async () => { try {\n" + script + "\n} catch (e) { log('failed', e && e.name, e && e.message); } log('end'); })();</script>";
+        var page = Page(script);
         await using var server = LocalHttpServer.Respond(_ => LocalHttpServer.Response("HTTP/1.1 200 OK", page, ("Content-Type", "text/html; charset=utf-8")));
+        prepare?.Invoke(server.Url("/").TrimEnd('/'));
+        return await Load(server.Url("/"), new JintScriptEngine(), backend ?? new MemoryIndexedDbBackend());
+    }
+
+    private static async Task<List<string>> Load(string url, IScriptEngine engine, WebApi.IIndexedDbBackend backend)
+    {
         await using var connection = InProcessEngine.Start(Fakes.Services() with
         {
             Http = new HttpClientTransport(),
             Html = new AngleSharpHtmlParser(),
-            Script = new JintScriptEngine(),
-            IndexedDb = backend ?? new MemoryIndexedDbBackend(),
+            Script = engine,
+            IndexedDb = backend,
         });
         var token = TestContext.Current.CancellationToken;
-        prepare?.Invoke(server.Url("/").TrimEnd('/'));
         await connection.SendAsync(new CreatePage(new PageId(1), 400, 300, 1), token);
-        await connection.SendAsync(new Navigate(new PageId(1), new NavigationId(1), server.Url("/")), token);
+        await connection.SendAsync(new Navigate(new PageId(1), new NavigationId(1), url), token);
         var log = new List<string>();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));

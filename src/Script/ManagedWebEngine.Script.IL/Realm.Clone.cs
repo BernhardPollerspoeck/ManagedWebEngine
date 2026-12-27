@@ -27,37 +27,78 @@ internal sealed partial class Realm
         CurrentRealm = this;
         try
         {
-            var root = CloneArgument(value);
-            var buffers = new List<JsArrayBuffer>();
-            foreach (var entry in transfer ?? [])
-            {
-                if (CloneArgument(entry) is not JsArrayBuffer { Shared: null, Detached: false } buffer || buffers.Contains(buffer))
-                {
-                    throw CloneError("Only distinct ArrayBuffers that are not detached can be transferred by the own engine.");
-                }
-
-                buffers.Add(buffer);
-            }
-
-            var memo = new Dictionary<object, object>(ReferenceEqualityComparer.Instance);
-            foreach (var buffer in buffers)
-            {
-                memo[buffer] = new ClonedArrayBuffer(buffer.Data.AsSpan(0, buffer.ByteLength).ToArray());
-            }
-
-            var data = new StructuredData(SerializeValue(root, memo), []);
-            foreach (var buffer in buffers)
-            {
-                buffer.Detach();
-            }
-
-            return data;
+            return SerializeWithTransfer(CloneArgument(value), [.. (transfer ?? []).Select(CloneArgument)]);
         }
         finally
         {
             CurrentRealm = previous;
         }
     }
+
+    /// <summary>
+    /// StructuredSerializeWithTransfer of a value of this realm: the ArrayBuffers of <paramref name="transfer"/> move into
+    /// the clone and are detached here.
+    /// </summary>
+    public StructuredData SerializeWithTransfer(object value, IReadOnlyList<object> transfer)
+    {
+        var buffers = new List<JsArrayBuffer>();
+        foreach (var entry in transfer)
+        {
+            if (entry is not JsArrayBuffer { Shared: null, Detached: false } buffer || buffers.Contains(buffer))
+            {
+                throw CloneError("Only distinct ArrayBuffers that are not detached can be transferred by the own engine.");
+            }
+
+            buffers.Add(buffer);
+        }
+
+        var memo = new Dictionary<object, object>(ReferenceEqualityComparer.Instance);
+        foreach (var buffer in buffers)
+        {
+            memo[buffer] = new ClonedArrayBuffer(buffer.Data.AsSpan(0, buffer.ByteLength).ToArray());
+        }
+
+        var data = new StructuredData(SerializeValue(value, memo), []);
+        foreach (var buffer in buffers)
+        {
+            buffer.Detach();
+        }
+
+        return data;
+    }
+
+    /// <summary>
+    /// structuredClone(value, { transfer }) of a realm with a document (HTML 8.9.1, #1493): StructuredSerializeWithTransfer,
+    /// then StructuredDeserializeWithTransfer in the same realm.
+    /// </summary>
+    private object StructuredClone(object[] args)
+    {
+        var options = args.Length > 1 ? args[1] : Undefined.Value;
+        var transfer = new List<object>();
+        if (options is not (Undefined or null))
+        {
+            if (options is not JsObject)
+            {
+                throw TypeError("Failed to execute 'structuredClone' on 'Window': The provided value is not of type 'StructuredSerializeOptions'.");
+            }
+
+            if (Get(options, "transfer") is not Undefined and var list)
+            {
+                var iterator = Iteration.GetIterator(list);
+                while (Iteration.Step(iterator))
+                {
+                    transfer.Add(iterator.Value);
+                }
+            }
+        }
+
+        return DeserializeValue(SerializeWithTransfer(args.Length > 0 ? args[0] : Undefined.Value, transfer));
+    }
+
+    /// <summary>The global structuredClone of a realm with a document.</summary>
+    public void DefineStructuredClone() =>
+        GlobalObject.DefineOwn("structuredClone", new PropertySlot(new NativeFunction(this, "structuredClone", 1, (_, args) =>
+            Bindings!.Guard(() => StructuredClone(args))), PropertyFlags.Writable | PropertyFlags.Configurable));
 
     public ScriptValue Deserialize(StructuredData data, ScriptValueOptions options)
     {
@@ -74,8 +115,15 @@ internal sealed partial class Realm
         }
     }
 
+    /// <summary>
+    /// The structured clone of a value of this realm with no transfer list (structuredClone, IndexedDB's values, #1493): the
+    /// same graph <see cref="Serialize"/> makes, so <see cref="Jint.StructuredDataCodec"/> stores it in the bytes Jint stores.
+    /// </summary>
+    public StructuredData SerializeValue(object value) =>
+        new(SerializeValue(value, new Dictionary<object, object>(ReferenceEqualityComparer.Instance)), []);
+
     /// <summary>The value of <paramref name="data"/> in this realm; a message port is a DataCloneError (no ports yet).</summary>
-    private object DeserializeValue(StructuredData data) =>
+    public object DeserializeValue(StructuredData data) =>
         data.Ports.Count > 0
             ? throw CloneError("The own engine cannot receive message ports yet.")
             : Deserialize(data.Value, new Dictionary<object, object>(ReferenceEqualityComparer.Instance));
