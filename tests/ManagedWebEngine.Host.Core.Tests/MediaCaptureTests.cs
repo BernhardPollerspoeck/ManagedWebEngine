@@ -60,6 +60,6 @@ public sealed class MediaCaptureTests
         ]));
         var answer = Assert.IsType<PermissionAnswered>(harness.Engine.Sent[^1]);
         Assert.True(answer.Allowed);
-        Assert.Equal(["cam-2"], answer.Devices);
+        Assert.Equal(["cam-2"], answer.Devices!);
     }
 }

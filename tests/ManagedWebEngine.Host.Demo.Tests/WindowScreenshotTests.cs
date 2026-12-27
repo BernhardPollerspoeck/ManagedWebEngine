@@ -1234,21 +1234,43 @@ public sealed class WindowScreenshotTests
 
                 // The request the engine sends when the page wants camera and microphone.
                 var origin = server.Url(string.Empty).TrimEnd('/');
-                _ = view.Core.HandleAsync(new PermissionRequested(view.Page, 1, origin, [PermissionKind.Camera, PermissionKind.Microphone]));
+                // getUserMedia's request lists the devices (#1506): a list per kind, the engine's pick first.
+                _ = view.Core.HandleAsync(new PermissionRequested(view.Page, 1, origin, [PermissionKind.Camera, PermissionKind.Microphone], Devices:
+                [
+                    new CaptureDeviceChoice(PermissionKind.Camera, "cam-1", "Integrierte Kamera"),
+                    new CaptureDeviceChoice(PermissionKind.Camera, "cam-2", "USB-Webcam"),
+                    new CaptureDeviceChoice(PermissionKind.Microphone, "mic-1", "Mikrofon (USB-Webcam)"),
+                ]));
                 RunUntil(window, () => window.PermissionDialog.Open is not null);
                 var question = window.PermissionDialog.Question;
+                var lists = (window.PermissionDialog.CameraList.IsVisible, window.PermissionDialog.MicrophoneList.IsVisible);
                 var file = Save(window, "site-permission.png");
                 window.PermissionDialog.Close(allow: true, remember: true);
                 var open = window.PermissionDialog.Open;
                 var stored = store.List();
+
+                // The page records (#1506): the toolbar shows it with the menu "Beenden" while a track runs, and hides it after the last.
+                _ = view.Core.HandleAsync(new MediaCaptureStateChanged(view.Page, origin, Camera: true, Microphone: true));
+                RunUntil(window, () => window.CaptureIndicator.IsVisible);
+                var indicator = window.CaptureIndicator.Content as string;
+                window.CaptureIndicator.Flyout!.ShowAt(window.CaptureIndicator);
+                RunUntil(window, () => window.CaptureIndicator.Flyout.IsOpen);
+                var indicatorFile = Save(window, "capture-indicator.png");
+                window.CaptureIndicator.Flyout.Hide();
+                _ = view.Core.HandleAsync(new MediaCaptureStateChanged(view.Page, string.Empty, Camera: false, Microphone: false));
+                RunUntil(window, () => !window.CaptureIndicator.IsVisible);
                 window.Close();
-                return (File: file, Question: question, Origin: origin, Open: open, Stored: stored, Connection: connection);
+                return (File: file, Question: question, Origin: origin, Open: open, Stored: stored, Connection: connection, Lists: lists,
+                    Indicator: indicator, IndicatorFile: indicatorFile);
             }, TestContext.Current.CancellationToken);
 
             await result.Connection.DisposeAsync();
 
             Assert.True(new FileInfo(result.File).Length > 0);
             Assert.Equal($"{result.Origin} möchte Kamera und Mikrofon verwenden", result.Question);
+            Assert.Equal((true, true), result.Lists);
+            Assert.Equal("Kamera und Mikrofon aktiv", result.Indicator);
+            Assert.True(new FileInfo(result.IndicatorFile).Length > 0);
             Assert.Null(result.Open);
             Assert.Equal(
                 [new SitePermission(result.Origin, PermissionKind.Camera, PermissionState.Granted),
