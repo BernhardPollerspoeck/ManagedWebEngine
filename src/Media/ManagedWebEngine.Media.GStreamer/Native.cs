@@ -64,6 +64,16 @@ internal static unsafe partial class Native
     [LibraryImport(Gst, StringMarshalling = StringMarshalling.Utf8)]
     public static partial nint gst_bin_get_by_name(nint bin, string name);
 
+    [LibraryImport(Gst, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial nint gst_element_get_static_pad(nint element, string name);
+
+    /// <summary>A probe on a pad (#1514, the screen's frame rate limit): returns its id, 0 when it failed.</summary>
+    [LibraryImport(Gst)]
+    public static partial ulong gst_pad_add_probe(nint pad, int mask, nint callback, nint userData, nint destroy);
+
+    /// <summary>GST_PAD_PROBE_TYPE_BUFFER; GST_PAD_PROBE_DROP and _OK; the data of GstPadProbeInfo (after type and id).</summary>
+    public const int PadProbeTypeBuffer = 1 << 4, PadProbeDrop = 0, PadProbeOk = 1, PadProbeInfoDataOffset = 16;
+
     [LibraryImport(Gst)]
     public static partial nint gst_query_new_latency();
 

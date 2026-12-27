@@ -49,9 +49,8 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
     }
 
     public ICaptureStream OpenVideo(string deviceId, VideoCaptureSettings settings, IVideoFrameSink frames) =>
-        OpenCapture(MediaMessageKind.OpenVideo, deviceId, frames, null, (w, id) =>
+        OpenCapture(MediaMessageKind.OpenVideo, deviceId, frames, null, w =>
         {
-            w.Write(id);
             w.Write(deviceId);
             w.Write(settings.Width);
             w.Write(settings.Height);
@@ -59,9 +58,8 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
         });
 
     public ICaptureStream OpenAudio(string deviceId, AudioCaptureSettings settings, IAudioSampleSink samples) =>
-        OpenCapture(MediaMessageKind.OpenAudio, deviceId, null, samples, (w, id) =>
+        OpenCapture(MediaMessageKind.OpenAudio, deviceId, null, samples, w =>
         {
-            w.Write(id);
             w.Write(deviceId);
             w.Write(settings.SampleRate);
             w.Write(settings.Channels);
@@ -80,24 +78,21 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
             throw new ArgumentException("A PipeWire screen source needs the portal's descriptor.", nameof(source));
         }
 
-        return OpenCapture(MediaMessageKind.OpenScreen, source.Id, frames, null, (w, id) =>
+        return OpenCapture(MediaMessageKind.OpenScreen, source.Id, frames, null, w =>
         {
             switch (source)
             {
                 case PipeWireScreenSource pipeWire:
                     w.Write((byte)ScreenSourceKind.PipeWire);
-                    w.Write(id);
                     w.Write(pipeWire.NodeId);
                     break;
                 case X11ScreenSource x11:
                     w.Write((byte)ScreenSourceKind.X11);
-                    w.Write(id);
                     w.WriteNullableString(x11.Display);
                     w.Write(x11.WindowId);
                     break;
                 case TestScreenSource test:
                     w.Write((byte)ScreenSourceKind.Test);
-                    w.Write(id);
                     w.Write(test.Width);
                     w.Write(test.Height);
                     w.Write(test.FrameRate);
@@ -126,7 +121,7 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
     // A stream in the media process under a new id: its frames come to a player of that id, its PCM to the samples' sink.
     // A descriptor of 0 or more follows the message on the socket (a PipeWire screen, #1514).
     private RemoteCaptureStream OpenCapture(MediaMessageKind kind, string deviceId, IVideoFrameSink? frames, IAudioSampleSink? samples,
-        Action<BinaryWriter, int> payload, int descriptor = -1)
+        Action<BinaryWriter> payload, int descriptor = -1)
     {
         var channel = Connect() ?? throw new IOException("The media process cannot be reached.");
         var stream = new RemoteCaptureStream(deviceId, frames, samples);
@@ -136,7 +131,11 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
         BinaryReader? reply;
         try
         {
-            reply = channel.Call(kind, w => payload(w, transport.Id), descriptor);
+            reply = channel.Call(kind, w =>
+            {
+                w.Write(transport.Id);
+                payload(w);
+            }, descriptor);
         }
         catch
         {
@@ -306,57 +305,24 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
             _samples.TryRemove(id, out _);
         }
 
-        /// <summary>Sends a request and waits for its answer; null when the connection broke.</summary>
-        public BinaryReader? Call(MediaMessageKind kind, Action<BinaryWriter> payload) =>
-            CallAsync(kind, payload, CancellationToken.None).AsTask().GetAwaiter().GetResult();
-
         /// <summary>
-        /// Sends a request with <paramref name="descriptor"/> right after it on the socket (none below 0) and waits for its
+        /// Sends a request, with <paramref name="descriptor"/> right after it on the socket (none below 0), and waits for its
         /// answer; null when the connection broke.
         /// </summary>
-        public BinaryReader? Call(MediaMessageKind kind, Action<BinaryWriter> payload, int descriptor)
-        {
-            if (descriptor < 0)
-            {
-                return Call(kind, payload);
-            }
+        public BinaryReader? Call(MediaMessageKind kind, Action<BinaryWriter> payload, int descriptor = -1) =>
+            CallAsync(kind, payload, CancellationToken.None, descriptor).AsTask().GetAwaiter().GetResult();
 
-            if (_stream is not NetworkStream { Socket.AddressFamily: AddressFamily.Unix } network || !OperatingSystem.IsLinux())
+        public async ValueTask<BinaryReader?> CallAsync(MediaMessageKind kind, Action<BinaryWriter> payload, CancellationToken cancellationToken,
+            int descriptor = -1)
+        {
+            if (descriptor >= 0 && (_stream is not NetworkStream { Socket.AddressFamily: AddressFamily.Unix } || !OperatingSystem.IsLinux()))
             {
                 throw new ArgumentException("A descriptor goes to the media process only over a Unix domain socket (Linux).");
             }
 
             var id = NewId();
-            var reply = new TaskCompletionSource<BinaryReader?>(TaskCreationOptions.RunContinuationsAsynchronously);
-            _replies[id] = reply;
-            // The message is built first, so a payload that throws sends nothing.
+            // Built first, so a payload that throws leaves no answer awaited.
             var message = MediaWire.Message(kind, id, payload);
-            try
-            {
-                lock (_write)
-                {
-                    if (IsBroken)
-                    {
-                        _replies.TryRemove(id, out _);
-                        return null;
-                    }
-
-                    _stream.Write(message);
-                    _stream.Flush();
-                    DescriptorPassing.Send(network.Socket, descriptor);
-                }
-            }
-            catch (Exception exception) when (exception is IOException or SocketException or ObjectDisposedException)
-            {
-                MarkBroken();
-            }
-
-            return reply.Task.GetAwaiter().GetResult();
-        }
-
-        public async ValueTask<BinaryReader?> CallAsync(MediaMessageKind kind, Action<BinaryWriter> payload, CancellationToken cancellationToken)
-        {
-            var id = NewId();
             var reply = new TaskCompletionSource<BinaryReader?>(TaskCreationOptions.RunContinuationsAsynchronously);
             _replies[id] = reply;
             if (IsBroken)
@@ -365,12 +331,13 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
                 return null;
             }
 
-            Send(MediaWire.Message(kind, id, payload));
+            Send(message, descriptor);
             await using var registration = cancellationToken.Register(() => Send(MediaWire.Message(MediaMessageKind.Cancel, id)));
             return await reply.Task.ConfigureAwait(false);
         }
 
-        public void Send(byte[] message)
+        /// <summary>Sends <paramref name="message"/>, and <paramref name="descriptor"/> right after it on the socket (none below 0).</summary>
+        public void Send(byte[] message, int descriptor = -1)
         {
             if (IsBroken)
             {
@@ -383,6 +350,10 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
                 {
                     _stream.Write(message);
                     _stream.Flush();
+                    if (descriptor >= 0)
+                    {
+                        DescriptorPassing.Send(((NetworkStream)_stream).Socket, descriptor);
+                    }
                 }
             }
             catch (Exception exception) when (exception is IOException or SocketException or ObjectDisposedException)

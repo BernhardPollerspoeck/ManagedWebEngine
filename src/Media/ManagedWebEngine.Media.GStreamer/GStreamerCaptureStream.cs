@@ -174,6 +174,38 @@ internal sealed unsafe class GStreamerCaptureStream(string deviceId, GStreamerCa
         }
     }
 
+    /// <summary>
+    /// Limits the frames that leave <paramref name="source"/> (an element with a src pad) to <paramref name="maxFrameRate"/>
+    /// by their presentation times (#1514): a probe on the pad drops the others before anything converts them. A buffer
+    /// without a time passes, so a source without timestamps is not frozen at its first frame.
+    /// </summary>
+    public static void LimitFrameRate(nint source, double maxFrameRate)
+    {
+        var pad = Native.gst_element_get_static_pad(source, "src");
+        if (pad == 0)
+        {
+            throw new IOException("The screen source has no src pad.");
+        }
+
+        var limit = GCHandle.ToIntPtr(GCHandle.Alloc(new ScreenFrameLimit(maxFrameRate)));
+        Native.gst_pad_add_probe(pad, Native.PadProbeTypeBuffer, (nint)(delegate* unmanaged<nint, nint, nint, int>)&OnSourceBuffer, limit,
+            (nint)(delegate* unmanaged<nint, void>)&FreeLimit);
+        Native.gst_object_unref(pad);
+    }
+
+    // The streaming thread of the source, one buffer after the other: GstPadProbeInfo's data is the buffer.
+    [UnmanagedCallersOnly]
+    private static int OnSourceBuffer(nint pad, nint info, nint limit)
+    {
+        var buffer = Marshal.ReadIntPtr(info, Native.PadProbeInfoDataOffset);
+        var pts = buffer == 0 ? -1 : Marshal.ReadInt64(buffer, Native.BufferPtsOffset);
+        return pts < 0 || ((ScreenFrameLimit)GCHandle.FromIntPtr(limit).Target!).Pass(pts / NanosecondsPerSecond)
+            ? Native.PadProbeOk : Native.PadProbeDrop;
+    }
+
+    [UnmanagedCallersOnly]
+    private static void FreeLimit(nint limit) => GCHandle.FromIntPtr(limit).Free();
+
     /// <summary>A sample of the video pipeline (BGRA, the caps' size) to <paramref name="frames"/>.</summary>
     public static void PresentFrame(nint sample, IVideoFrameSink frames)
     {
@@ -223,8 +255,7 @@ internal sealed unsafe class GStreamerCaptureStream(string deviceId, GStreamerCa
         }
     }
 
-    /// <summary>The presentation time of the sample's buffer in seconds (0 without one).</summary>
-    public static double Time(nint sample)
+    private static double Time(nint sample)
     {
         var pts = Marshal.ReadInt64(Native.gst_sample_get_buffer(sample), Native.BufferPtsOffset);
         return pts < 0 ? 0 : pts / NanosecondsPerSecond;

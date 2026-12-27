@@ -141,18 +141,25 @@ public sealed class GStreamerCaptureBackend : ICaptureBackend, IDisposable
 
     /// <summary>
     /// A screen (#1514): with the test device on only the test source (videotestsrc), else only a real one, a PipeWire stream
-    /// of the portal (pipewiresrc) or an X11 screen or window (ximagesrc); then videoconvert and videoscale to BGRA within
-    /// the largest size, the frame rate limited by the frames' times.
+    /// of the portal (pipewiresrc) or an X11 screen or window (ximagesrc); its frames limited to the frame rate right at the
+    /// source by their times (a probe on its pad, so a dropped frame is never converted), then videoconvert and videoscale to
+    /// BGRA within the largest size.
     /// </summary>
     public ICaptureStream OpenScreen(ScreenSource source, ScreenCaptureSettings settings, IVideoFrameSink frames)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(frames);
-        if (settings.MaxWidth is <= 0 or > MaxFrameSize || settings.MaxHeight is <= 0 or > MaxFrameSize || !(settings.MaxFrameRate is > 0 and <= MaxFrameRate))
+        if (!FitsFrame(settings.MaxWidth, settings.MaxHeight, settings.MaxFrameRate))
         {
             throw new ArgumentException(
                 $"A screen opens with a largest size of 1 to {MaxFrameSize} pixels each way and a frame rate above 0 and at most {MaxFrameRate}.", nameof(settings));
+        }
+
+        if (source is TestScreenSource test
+            && (!FitsFrame(test.Width, test.Height, test.FrameRate) || test.ResizeAfterFrames > 0 && !FitsFrame(test.ResizedWidth, test.ResizedHeight, test.FrameRate)))
+        {
+            throw new ArgumentException("The test screen source's sizes and frame rate are out of range.", nameof(source));
         }
 
         if (_screensUnavailable is { } reason)
@@ -174,16 +181,9 @@ public sealed class GStreamerCaptureBackend : ICaptureBackend, IDisposable
         {
             PipeWireScreenSource pipeWire => ($"pipewiresrc name=source fd={pipeWire.Descriptor} path={pipeWire.NodeId} always-copy=true", "pipewiresrc"),
             X11ScreenSource x11 => ($"ximagesrc name=source xid={x11.WindowId} show-pointer={(settings.ShowCursor ? "true" : "false")} ! video/x-raw,framerate={rate}/1", "ximagesrc"),
-            TestScreenSource test => (TestSourceDescription(test), "videotestsrc"),
+            TestScreenSource testSource => (TestSourceDescription(testSource), "videotestsrc"),
             _ => throw new ArgumentException($"{source.GetType().Name} is no screen source of this backend.", nameof(source)),
         };
-        if (source is TestScreenSource { Width: <= 0 or > MaxFrameSize } or TestScreenSource { Height: <= 0 or > MaxFrameSize }
-            or TestScreenSource { FrameRate: not (> 0 and <= MaxFrameRate) }
-            or TestScreenSource { ResizeAfterFrames: > 0, ResizedWidth: <= 0 or > MaxFrameSize } or TestScreenSource { ResizeAfterFrames: > 0, ResizedHeight: <= 0 or > MaxFrameSize })
-        {
-            throw new ArgumentException("The test screen source's sizes and frame rate are out of range.", nameof(source));
-        }
-
         if (!HasElement(element))
         {
             throw new IOException(element == "pipewiresrc"
@@ -205,6 +205,8 @@ public sealed class GStreamerCaptureBackend : ICaptureBackend, IDisposable
             Native.gst_object_unref(x11);
         }
 
+        GStreamerCaptureStream.LimitFrameRate(bin, settings.MaxFrameRate);
+
         // The test source's size filter: the bin keeps it as long as the stream's thread delivers, which resizes it.
         nint size = 0;
         if (source is TestScreenSource { ResizeAfterFrames: > 0 })
@@ -213,27 +215,17 @@ public sealed class GStreamerCaptureBackend : ICaptureBackend, IDisposable
             Native.gst_object_unref(size);
         }
 
-        var limit = new ScreenFrameLimit(settings.MaxFrameRate);
         var pulled = 0;
         var tail = "videoconvert ! videoscale ! video/x-raw,format=BGRA,pixel-aspect-ratio=1/1,"
             + $"width=[1,{settings.MaxWidth}],height=[1,{settings.MaxHeight}] ! appsink name=sink sync=false max-buffers=2 drop=true";
-        var stream = new GStreamerCaptureStream(source.Id, sample =>
+        var stream = NewStream(source.Id, sample =>
         {
-            if (source is TestScreenSource test && ++pulled == test.ResizeAfterFrames)
+            if (source is TestScreenSource resized && ++pulled == resized.ResizeAfterFrames)
             {
-                Native.gst_util_set_object_arg(size, "caps", TestCaps(test.ResizedWidth, test.ResizedHeight, test.FrameRate));
+                Native.gst_util_set_object_arg(size, "caps", TestCaps(resized.ResizedWidth, resized.ResizedHeight, resized.FrameRate));
             }
 
-            if (limit.Pass(GStreamerCaptureStream.Time(sample)))
-            {
-                GStreamerCaptureStream.PresentFrame(sample, frames);
-            }
-        }, closed =>
-        {
-            lock (_lock)
-            {
-                _streams.Remove(closed);
-            }
+            GStreamerCaptureStream.PresentFrame(sample, frames);
         });
         lock (_lock)
         {
@@ -243,6 +235,9 @@ public sealed class GStreamerCaptureBackend : ICaptureBackend, IDisposable
         stream.Start(bin, tail);
         return stream;
     }
+
+    private static bool FitsFrame(int width, int height, double frameRate) =>
+        width is > 0 and <= MaxFrameSize && height is > 0 and <= MaxFrameSize && frameRate is > 0 and <= MaxFrameRate;
 
     private static string TestSourceDescription(TestScreenSource test) =>
         $"videotestsrc is-live=true pattern=ball{(test.EndAfterFrames > 0 ? $" num-buffers={test.EndAfterFrames}" : "")} ! capsfilter name=size caps=\"{TestCaps(test.Width, test.Height, test.FrameRate)}\"";
@@ -270,13 +265,7 @@ public sealed class GStreamerCaptureBackend : ICaptureBackend, IDisposable
 
     private GStreamerCaptureStream Open(string deviceId, CaptureDeviceKind kind, string tail, GStreamerCaptureStream.Deliver deliver)
     {
-        var stream = new GStreamerCaptureStream(deviceId, deliver, closed =>
-        {
-            lock (_lock)
-            {
-                _streams.Remove(closed);
-            }
-        });
+        var stream = NewStream(deviceId, deliver);
         nint source;
         // Under the lock: the monitor frees a removed device only after Removed, which waits here, so the source is never made
         // from a freed device; and a stream registered here gets the Fail of a removal that comes after.
@@ -291,6 +280,16 @@ public sealed class GStreamerCaptureBackend : ICaptureBackend, IDisposable
         stream.Start(source, tail);
         return stream;
     }
+
+    // A stream that leaves the open streams when it closed; the caller adds it.
+    private GStreamerCaptureStream NewStream(string id, GStreamerCaptureStream.Deliver deliver) =>
+        new(id, deliver, closed =>
+        {
+            lock (_lock)
+            {
+                _streams.Remove(closed);
+            }
+        });
 
     // The device monitor's thread: a device came.
     private void Added(MonitoredDevice device)

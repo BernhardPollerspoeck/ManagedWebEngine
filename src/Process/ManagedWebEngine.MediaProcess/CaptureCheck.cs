@@ -69,7 +69,18 @@ internal static class CaptureCheck
 
         using var backend = GStreamerCaptureBackend.Create(fakeDevices);
         var frames = new Counter();
-        using var screen = backend.OpenScreen(source, new ScreenCaptureSettings(1920, 1080, 30, ShowCursor: true), frames);
+        ICaptureStream opened;
+        try
+        {
+            opened = backend.OpenScreen(source, new ScreenCaptureSettings(1920, 1080, 30, ShowCursor: true), frames);
+        }
+        catch (Exception exception) when (exception is ArgumentException or IOException)
+        {
+            Console.Error.WriteLine($"The screen does not open: {exception.Message}");
+            return 1;
+        }
+
+        using var screen = opened;
         using var ended = new ManualResetEventSlim();
         screen.Ended += (_, e) =>
         {

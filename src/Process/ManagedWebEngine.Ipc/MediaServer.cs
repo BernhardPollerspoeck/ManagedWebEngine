@@ -211,6 +211,7 @@ public static class MediaServer
                 // A PipeWire screen's descriptor (#1514) follows its message on the socket: taken off here, kept by the request's
                 // id for the worker, which opens the screen and closes it after.
                 case MediaMessageKind.OpenScreen:
+                    reader.ReadInt32();
                     if ((ScreenSourceKind)reader.ReadByte() == ScreenSourceKind.PipeWire)
                     {
                         if (OperatingSystem.IsWindows())
@@ -474,8 +475,8 @@ public static class MediaServer
         // closed once the backend opened it (its pipeline keeps a duplicate) or failed.
         private void OpenScreen(int request, BinaryReader reader)
         {
-            var kind = (ScreenSourceKind)reader.ReadByte();
             var screenStream = reader.ReadInt32();
+            var kind = (ScreenSourceKind)reader.ReadByte();
             var descriptor = -1;
             if (kind == ScreenSourceKind.PipeWire && !_descriptors.TryRemove(request, out descriptor))
             {
