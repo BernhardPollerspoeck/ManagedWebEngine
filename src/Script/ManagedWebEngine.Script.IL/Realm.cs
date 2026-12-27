@@ -67,11 +67,22 @@ internal sealed partial class Realm : IScriptRealm
         if (Bindings is not null)
         {
             // The network and data APIs (#1492): the streams' and the network's shared JavaScript, each a job of its own.
-            _ = new NetworkBindings(this, options.DocumentUrl);
+            Bindings.DataTransfers = new NetworkBindings(this, options.DocumentUrl);
+            // Web Crypto, WebAuthn and the async Clipboard API (#1494) on the JavaScript shared with Jint; crypto.subtle,
+            // navigator.credentials and navigator.clipboard only in a secure context ([SecureContext]).
+            Crypto = new CryptoBindings(this, options.SecureContext);
+            if (options.SecureContext)
+            {
+                _ = new CredentialBindings(this);
+                _ = new ClipboardBindings(this);
+            }
         }
     }
 
     public JsObject ObjectPrototype { get; }
+
+    /// <summary>Web Crypto of a realm with a document, for the structured clone of a CryptoKey; null without one.</summary>
+    private CryptoBindings? Crypto { get; }
 
     /// <summary>The DOM bindings of a realm with a document; null without one.</summary>
     public DomBindings? Bindings { get; }

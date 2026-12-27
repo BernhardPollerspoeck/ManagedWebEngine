@@ -114,6 +114,7 @@ internal sealed partial class DomBindings
         HashChangeEvent => "HashChangeEvent",
         BeforeUnloadEvent => "BeforeUnloadEvent",
         ToggleEvent => "ToggleEvent",
+        ClipboardEvent => "ClipboardEvent",
         ErrorEventData => "ErrorEvent",
         MediaQueryListEventData => "MediaQueryListEvent",
         _ => "Event",
@@ -430,6 +431,19 @@ internal sealed partial class DomBindings
             new AttributeMember("lineno", self => (double)This<ErrorEventData>(self).Lineno),
             new AttributeMember("colno", self => (double)This<ErrorEventData>(self).Colno),
             new AttributeMember("error", self => This<ErrorEventData>(self).Error),
+        ]);
+        // ClipboardEvent (#1494): clipboardData is the network bindings' DataTransfer over the event's data, as in Jint.
+        yield return new InterfaceDefinition("ClipboardEvent", "Event", 1, args =>
+        {
+            var (type, init, bubbles, cancelable, composed) = EventInit(args, "ClipboardEvent", "ClipboardEventInit");
+            return new ClipboardEvent(type)
+            {
+                Bubbles = bubbles, Cancelable = cancelable, Composed = composed,
+                ClipboardData = WebIdl.Member(init, "clipboardData") is { } data and not Undefined and not null ? DataTransfers?.UnwrapDataTransfer(data) : null,
+            };
+        },
+        [
+            new AttributeMember("clipboardData", self => DataTransfers?.WrapDataTransfer(This<ClipboardEvent>(self).ClipboardData) ?? null!),
         ]);
         yield return new InterfaceDefinition("ToggleEvent", "Event", 1, args =>
         {

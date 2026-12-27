@@ -248,6 +248,19 @@ internal sealed class NetworkBindings
         public object Target { get; } = target;
     }
 
+    private object? _transferOf;
+    private object? _handleOfTransfer;
+
+    /// <summary>The script DataTransfer of <paramref name="transfer"/>: the same object for the same data transfer.</summary>
+    public object WrapDataTransfer(DataTransfer? transfer) =>
+        transfer is null || _transferOf is null ? null! : Operations.Call(_transferOf, Undefined.Value, [HandleOf(transfer)], "transferOf");
+
+    /// <summary>The engine's data transfer of a script DataTransfer; null for any other value.</summary>
+    public DataTransfer? UnwrapDataTransfer(object value) =>
+        _handleOfTransfer is not null && Operations.Call(_handleOfTransfer, Undefined.Value, [value], "handleOfTransfer") is Handle { Target: DataTransfer transfer }
+            ? transfer
+            : null;
+
     private Handle HandleOf(object target) => _handles.GetValue(target, t => new Handle(_realm.ObjectPrototype, t));
 
     private static T Target<T>(object[] args, int index)
@@ -256,8 +269,13 @@ internal sealed class NetworkBindings
 
     private void DefineDataTransferNatives(JsObject native)
     {
-        // The engine's data transfers of drag events come with the event bindings of the own engine; scripts make their own.
-        Set(native, "dtRegister", 2, _ => Undefined.Value);
+        // The script's DataTransfer of an engine data transfer and back, for ClipboardEvent.clipboardData (#1494).
+        Set(native, "dtRegister", 2, args =>
+        {
+            _transferOf = WebIdl.Arg(args, 0);
+            _handleOfTransfer = WebIdl.Arg(args, 1);
+            return Undefined.Value;
+        });
         Set(native, "dtNew", 0, _ => HandleOf(new DataTransfer()));
         Set(native, "dtGetData", 2, args => Target<DataTransfer>(args, 0).GetData(Str(args, 1)));
         Set(native, "dtSetData", 3, args =>

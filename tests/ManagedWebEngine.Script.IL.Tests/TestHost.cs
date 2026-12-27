@@ -181,6 +181,43 @@ internal sealed class TestHost : IScriptHost
     public ScriptNavigator Navigator { get; } = new("test", "5.0", "Linux", null, ["en"]);
 
     /// <summary>The answer of fetch's requests, kept with them; without it a request is not supported.</summary>
+    /// <summary>When set, the answer of WebAuthn's operations (#1494); the completion runs as the next task.</summary>
+    public Func<ScriptCredentialRequest, ScriptCredential>? WebAuthnAnswer { get; set; }
+
+    public List<ScriptCredentialRequest> CredentialRequests { get; } = [];
+
+    public Task<ScriptCredential>? WebAuthn(ScriptCredentialRequest request, ScriptCallback completion, CancellationToken abort)
+    {
+        if (WebAuthnAnswer is not { } answer)
+        {
+            return null;
+        }
+
+        CredentialRequests.Add(request);
+        Timers.Enqueue(completion);
+        try
+        {
+            return Task.FromResult(answer(request));
+        }
+        catch (ScriptCredentialException failure)
+        {
+            return Task.FromException<ScriptCredential>(failure);
+        }
+    }
+
+    /// <summary>The clipboard of the async Clipboard API (#1494): always allowed, read answers with its text.</summary>
+    public (string Text, string Html) Clipboard { get; set; } = (string.Empty, string.Empty);
+
+    public string? ClipboardDenied(bool read) => null;
+
+    public void ClipboardWrite(string text, string html) => Clipboard = (text, html);
+
+    public Task<ScriptClipboardData>? ClipboardRead(ScriptCallback completion)
+    {
+        Timers.Enqueue(completion);
+        return Task.FromResult(new ScriptClipboardData(true, Clipboard.Text, Clipboard.Html, []));
+    }
+
     public Func<ScriptRequest, ScriptResponse>? FetchResponse { get; set; }
 
     public List<ScriptRequest> Requests { get; } = [];
