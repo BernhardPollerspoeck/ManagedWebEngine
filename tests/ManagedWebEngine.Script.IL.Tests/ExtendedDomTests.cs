@@ -3,16 +3,19 @@ using ManagedWebEngine.Primitives;
 
 namespace ManagedWebEngine.Script.IL.Tests;
 
-/// <summary>The extended DOM of the own engine (#1496): Range, StaticRange, Selection, TreeWalker, NodeIterator and shadow DOM.</summary>
+/// <summary>
+/// The extended DOM of the own engine (#1496): Range, StaticRange, Selection, TreeWalker, NodeIterator, shadow DOM and the media
+/// elements.
+/// </summary>
 public sealed class ExtendedDomTests
 {
-    private static string Run(string script)
+    private static string Run(string script, TestHost? testHost = null)
     {
         var document = new Document(Url.TryParse("https://example.test/page.html", null, out var url) ? url! : throw new InvalidOperationException());
         var html = document.AppendChild(document.CreateElement("html"));
         html.AppendChild(document.CreateElement("head"));
         html.AppendChild(document.CreateElement("body"));
-        var host = new TestHost();
+        var host = testHost ?? new TestHost();
         var realm = new ILScriptEngine().CreateRealm(new ScriptRealmOptions("https://example.test/page.html", host) { Document = document });
         var result = realm.Evaluate(new ScriptSource(script, "extended-dom.js"));
         Assert.True(result.Error is null, result.Error?.Message);
@@ -122,5 +125,41 @@ public sealed class ExtendedDomTests
             try { root.adoptedStyleSheets = [{}]; } catch (e) { console.log(e.name); }
             sheet.replace('b { color: blue }').then(s => console.log(s === sheet ? 'resolved' : 'other'));
             """));
+    }
+
+    [Fact]
+    public void Media_elements_read_the_host_state_and_send_their_commands()
+    {
+        var host = new TestHost
+        {
+            MediaState = new ScriptMediaState(1, 4, true, false, false, "https://example.test/clip.mp4", 1.5, 10, 1, 1, 0.5, false, 0,
+                string.Empty, 320, 240, [0, 4]),
+        };
+        Assert.Equal("true|4|true|10|320|1|4|https://example.test/clip.mp4|maybe|true|true|4|3|true|false|true|true|NotSupportedError", Run("""
+            const video = document.createElement('video');
+            document.body.append(video);
+            console.log(video instanceof HTMLMediaElement && video instanceof HTMLVideoElement);
+            console.log(video.readyState);
+            console.log(video.paused);
+            console.log(video.duration);
+            console.log(video.videoWidth);
+            console.log(video.buffered.length);
+            console.log(video.buffered.end(0));
+            console.log(video.currentSrc);
+            console.log(video.canPlayType('video/mp4'));
+            console.log(video.canPlayType('video/ogg') === '');
+            video.currentTime = 2;
+            console.log(video.play() instanceof Promise);
+            video.pause();
+            video.volume = 0.25;
+            console.log(HTMLMediaElement.HAVE_ENOUGH_DATA);
+            console.log(MediaError.MEDIA_ERR_DECODE);
+            console.log(MediaSource.isTypeSupported('video/mp4; codecs="avc1.42E01E"'));
+            console.log(MediaSource.isTypeSupported('video/webm'));
+            console.log(new Audio() instanceof HTMLAudioElement);
+            console.log(typeof navigator.requestMediaKeySystemAccess === 'function');
+            navigator.requestMediaKeySystemAccess('org.w3.clearkey', [{}]).catch(e => console.log(e.name));
+            """, host));
+        Assert.Equal(["Seek 2", "Play 0", "Pause 0", "Volume 0.25"], host.MediaCommands);
     }
 }

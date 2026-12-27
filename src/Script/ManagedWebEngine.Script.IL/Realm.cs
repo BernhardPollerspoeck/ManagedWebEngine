@@ -73,6 +73,8 @@ internal sealed partial class Realm : IScriptRealm
             RunBindingScript(TraversalScript.Source, TraversalScript.SourceUrl, []);
             // Web Animations (#1429, #1496): the JavaScript Jint runs, over the host's animation engine.
             _ = new AnimationBindings(this, Bindings);
+            // The media APIs (#1202, #1205, #1206, #1496): the JavaScript Jint runs, over the host's media, media sources and key systems.
+            _ = new MediaBindings(this, Bindings);
         }
     }
 
