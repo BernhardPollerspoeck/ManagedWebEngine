@@ -71,6 +71,8 @@ internal sealed partial class Realm : IScriptRealm
             _ = new NetworkBindings(this, options.DocumentUrl);
             // DOM traversal (#1496): NodeFilter, TreeWalker and NodeIterator, the JavaScript Jint runs.
             RunBindingScript(TraversalScript.Source, TraversalScript.SourceUrl, []);
+            // Web Animations (#1429, #1496): the JavaScript Jint runs, over the host's animation engine.
+            _ = new AnimationBindings(this, Bindings);
         }
     }
 
