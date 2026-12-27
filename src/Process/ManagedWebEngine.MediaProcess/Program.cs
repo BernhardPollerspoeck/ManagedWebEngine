@@ -55,21 +55,23 @@ if (endpoint is null)
 
 using var stop = new CancellationTokenSource();
 IMediaBackend? backend = OperatingSystem.IsWindows() ? new MediaFoundationBackend() : GStreamerMediaBackend.TryCreate();
-// The renderers get only the test devices for now: a real camera or microphone needs the host's permission (getUserMedia and
-// its prompt come later), and a renderer, sandboxed or compromised, must not switch one on unasked. The capture check above
-// opens the real devices in this process, for people.
-using var capture = OperatingSystem.IsLinux() && fakeCaptureDevices ? GStreamerCaptureBackend.Create(testDevice: true) : null;
+// Cameras and microphones (#1506, Linux): the test device with --fake-capture-devices, open to every renderer; otherwise the
+// system's devices, which a renderer opens only after the host granted its capture token the device's kind (standard input).
+using var capture = !OperatingSystem.IsLinux() ? null : GStreamerCaptureBackend.Create(testDevice: fakeCaptureDevices);
+var grants = fakeCaptureDevices ? null : new CaptureGrants();
 var serve = MediaServer.ServeAsync(backend, endpoint, () =>
 {
     Console.Out.WriteLine("listening");
     Console.Out.Flush();
-}, stop.Token, allowed, capture);
+}, stop.Token, allowed, capture, grants);
 
 // The host's end of standard input closes when it disposes the media process or ends in any way.
+// It also carries the host's capture grants, one line each.
 var hostGone = Task.Run(async () =>
 {
-    while (await Console.In.ReadLineAsync() is not null)
+    while (await Console.In.ReadLineAsync() is { } line)
     {
+        grants?.Apply(line);
     }
 });
 await Task.WhenAny(serve, hostGone);

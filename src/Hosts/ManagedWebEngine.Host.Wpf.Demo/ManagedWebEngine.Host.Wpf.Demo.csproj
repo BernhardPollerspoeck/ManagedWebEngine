@@ -19,6 +19,7 @@
   <ItemGroup>
     <!-- The Avalonia demo's composition root, its log and its address normalisation, shared as source (as the web host does). -->
     <Compile Include="..\ManagedWebEngine.Host.Demo\DemoEngine.cs" Link="DemoEngine.cs" />
+    <Compile Include="..\ManagedWebEngine.Host.Demo\LazyCaptureBackend.cs" Link="LazyCaptureBackend.cs" />
     <Compile Include="..\ManagedWebEngine.Host.Demo\DemoLog.cs" Link="DemoLog.cs" />
     <Compile Include="..\ManagedWebEngine.Host.Demo\AddressNormalizer.cs" Link="AddressNormalizer.cs" />
     <!-- The demo's start page and the samples it links to. -->

@@ -13,7 +13,7 @@ public sealed class TestCaptureBackend : ICaptureBackend
     public const string FirstCamera = "test-camera-1", SecondCamera = "test-camera-2", Microphone = "test-microphone";
 
     private readonly Lock _lock = new();
-    private readonly List<Stream> _open = [];
+    private readonly List<TestCaptureStream> _open = [];
 
     public IReadOnlyList<CaptureDevice> Devices { get; } =
     [
@@ -48,7 +48,7 @@ public sealed class TestCaptureBackend : ICaptureBackend
             throw new ArgumentException($"No camera {deviceId}.", nameof(deviceId));
         }
 
-        var stream = new Stream(this, deviceId, settings, frames, null);
+        var stream = new TestCaptureStream(this, deviceId, settings, frames, null);
         lock (_lock)
         {
             _open.Add(stream);
@@ -65,7 +65,7 @@ public sealed class TestCaptureBackend : ICaptureBackend
             throw new ArgumentException($"No microphone {deviceId}.", nameof(deviceId));
         }
 
-        var stream = new Stream(this, deviceId, settings, null, samples);
+        var stream = new TestCaptureStream(this, deviceId, settings, null, samples);
         lock (_lock)
         {
             _open.Add(stream);
@@ -77,7 +77,7 @@ public sealed class TestCaptureBackend : ICaptureBackend
     /// <summary>Every open camera presents another frame.</summary>
     public void PushFrames()
     {
-        Stream[] open;
+        TestCaptureStream[] open;
         lock (_lock)
         {
             open = [.. _open];
@@ -92,7 +92,7 @@ public sealed class TestCaptureBackend : ICaptureBackend
     /// <summary>Raises <see cref="DevicesChanged"/>, as a plugged in device would.</summary>
     public void RaiseDevicesChanged() => DevicesChanged?.Invoke(this, EventArgs.Empty);
 
-    private sealed class Stream(TestCaptureBackend owner, string deviceId, object settings, IVideoFrameSink? frames, IAudioSampleSink? samples)
+    private sealed class TestCaptureStream(TestCaptureBackend owner, string deviceId, object settings, IVideoFrameSink? frames, IAudioSampleSink? samples)
         : ICaptureStream
     {
         public string DeviceId { get; } = deviceId;

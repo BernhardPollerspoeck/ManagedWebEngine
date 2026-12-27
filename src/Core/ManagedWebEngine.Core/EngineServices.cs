@@ -109,6 +109,14 @@ public sealed record EngineServices
     public ManagedWebEngine.Media.ICaptureBackend? Capture { get; init; }
 
     /// <summary>
+    /// The secret the device ids of <c>enumerateDevices</c> and the tracks are hashed with, besides the origin (#1506): without
+    /// it a page could compute the id of a guessed device itself. Random per engine by default (the ids change with every
+    /// start); a host that keeps them across starts passes its own, stored with the site data, and a new one when the person
+    /// clears it. Every renderer of an out-of-process engine gets the host's (<c>RendererProcessOptions.CaptureIdSalt</c>).
+    /// </summary>
+    public string CaptureIdSalt { get; init; } = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+
+    /// <summary>
     /// The key systems of Encrypted Media Extensions (#1206, e.g. Clear Key): <c>requestMediaKeySystemAccess</c> finds
     /// them by name, and the SourceBuffers of a media element with MediaKeys decrypt with their sessions. Empty: no EME.
     /// </summary>

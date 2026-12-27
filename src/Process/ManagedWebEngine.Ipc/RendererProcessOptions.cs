@@ -91,6 +91,14 @@ public sealed record RendererProcessOptions
     public bool FakeCaptureDevices { get; init; }
 
     /// <summary>
+    /// The secret every renderer hashes the device ids of getUserMedia with (#1506, <c>EngineServices.CaptureIdSalt</c>), so the
+    /// pages of one origin see the same ids in every renderer and no page can compute them itself. Random per options by
+    /// default; a host that keeps the ids across starts passes its own, stored with the site data. Passed as
+    /// <c>--capture-id-salt</c>.
+    /// </summary>
+    public string CaptureIdSalt { get; init; } = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+
+    /// <summary>
     /// How the engine names itself (#1274): the renderer gets it as its engine's identity (<c>--user-agent</c>), and the network
     /// process the connection starts as its transports' fallback.
     /// </summary>

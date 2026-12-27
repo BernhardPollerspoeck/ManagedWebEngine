@@ -17,8 +17,14 @@ namespace ManagedWebEngine.Core;
 internal sealed partial class ScriptRunner
 {
     private readonly Dictionary<string, CaptureTrack> _captureTracks = new(StringComparer.Ordinal);
+    // The settings of the tracks that ended, for getSettings after stop (the last ones, as Chrome keeps them).
+    private readonly Dictionary<string, string> _endedTracks = new(StringComparer.Ordinal);
     private ScriptCallback? _captureListener;
+    // Whether the document may see device information (names, ids, devicechange, the failed constraint): after a grant.
     private bool _devicesExposed;
+
+    // What the document's device ids are hashed with: the engine's secret salt and the document's origin.
+    private string CaptureIdScope => (_context?.Page.Services.CaptureIdSalt ?? string.Empty) + "\n" + _document.Origin.Serialize();
 
     Task<string>? IScriptHost.GetUserMedia(string constraintsJson, ScriptCallback completion)
     {
@@ -35,7 +41,7 @@ internal sealed partial class ScriptRunner
     string IScriptHost.EnumerateMediaDevices()
     {
         var devices = _worker is null && !_disposed ? _context?.Page.Services.Capture?.Devices ?? [] : [];
-        var origin = _document.Origin.Serialize();
+        var scope = CaptureIdScope;
         var list = new JsonArray();
         foreach (var kind in new[] { CaptureDeviceKind.AudioInput, CaptureDeviceKind.VideoInput })
         {
@@ -46,8 +52,8 @@ internal sealed partial class ScriptRunner
                 list.Add(_devicesExposed
                     ? new JsonObject
                     {
-                        ["deviceId"] = MediaConstraints.IdFor(origin, device.Id), ["kind"] = name, ["label"] = device.Name,
-                        ["groupId"] = MediaConstraints.IdFor(origin, device.GroupId),
+                        ["deviceId"] = MediaConstraints.IdFor(scope, device.Id), ["kind"] = name, ["label"] = device.Name,
+                        ["groupId"] = MediaConstraints.IdFor(scope, device.GroupId),
                     }
                     : new JsonObject { ["deviceId"] = "", ["kind"] = name, ["label"] = "", ["groupId"] = "" });
                 if (!_devicesExposed)
@@ -76,7 +82,7 @@ internal sealed partial class ScriptRunner
                 track.Enabled = command == "enable";
                 return "{}";
             case "clone":
-                var clone = new CaptureTrack(Guid.NewGuid().ToString(), this, track.Origin, track.Source, track.Constraints?.DeepClone() as JsonObject)
+                var clone = new CaptureTrack(Guid.NewGuid().ToString(), this, track.Origin, track.IdScope, track.Source, track.Constraints?.DeepClone() as JsonObject)
                 {
                     Enabled = track.Enabled,
                 };
@@ -104,9 +110,6 @@ internal sealed partial class ScriptRunner
             : [.. trackIds.Select(id => _captureTracks.GetValueOrDefault(id)).OfType<CaptureTrack>().Where(t => !t.Ended)]);
     }
 
-    // The settings of the tracks that ended, for getSettings after stop (the last ones, as Chrome keeps them).
-    private readonly Dictionary<string, string> _endedTracks = new(StringComparer.Ordinal);
-
     /// <summary>
     /// Ends <paramref name="track"/> (stop(), the host's stop, the device gone, the document's end) and frees its device with
     /// the source's last track; with <paramref name="fire"/> the realm hears "ended".
@@ -128,10 +131,13 @@ internal sealed partial class ScriptRunner
         }
     }
 
-    /// <summary>The capture backend's devices changed: the realm fires devicechange.</summary>
+    /// <summary>
+    /// The capture backend's devices changed: the realm fires devicechange, where the document may see device information
+    /// (Media Capture and Streams §9.2: after a grant), so another document of the page learns nothing of the devices.
+    /// </summary>
     internal void CaptureDevicesChanged()
     {
-        if (!_disposed && _worker is null)
+        if (!_disposed && _worker is null && _devicesExposed)
         {
             _ = QueueCaptureEvent("devicechange", string.Empty);
         }
@@ -189,17 +195,20 @@ internal sealed partial class ScriptRunner
         }
 
         var origin = _document.Origin.Serialize();
+        var scope = CaptureIdScope;
         var capture = context.Page.Services.Capture;
         var devices = capture is null ? [] : await Task.Run(() => capture.Devices);
         var candidates = new List<List<MediaConstraints.Selection>>();
         foreach (var (kind, _, constraints) in wanted)
         {
-            var fitting = MediaConstraints.Select(devices, kind, constraints, origin, out var failed);
+            var fitting = MediaConstraints.Select(devices, kind, constraints, scope, out var failed);
             if (fitting.Count == 0)
             {
+                // The failed constraint only where device information may be seen (Media Capture and Streams, "constraint
+                // failure"): before, it would tell the devices' capabilities without a grant.
                 return failed is null
                     ? Error("NotFoundError", "Requested device not found")
-                    : Error("OverconstrainedError", string.Empty, failed);
+                    : Error("OverconstrainedError", string.Empty, _devicesExposed ? failed : string.Empty);
             }
 
             candidates.Add(fitting);
@@ -222,6 +231,7 @@ internal sealed partial class ScriptRunner
 
         var selections = candidates.Select(fitting => fitting.FirstOrDefault(s => chosen?.Any(c => c.Id == s.Device.Id) == true) ?? fitting[0]).ToList();
         var sources = new List<CaptureSource>();
+        string? failure = null;
         try
         {
             foreach (var selection in selections)
@@ -231,32 +241,28 @@ internal sealed partial class ScriptRunner
         }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException or IOException)
         {
-            foreach (var source in sources)
-            {
-                source.Close();
-            }
-
-            return Error("NotReadableError", selections[sources.Count].Video is not null ? "Could not start video source" : "Could not start audio source");
+            failure = selections[sources.Count].Video is not null ? "Could not start video source" : "Could not start audio source";
         }
 
-        if (_disposed)
+        if (failure is not null || _disposed)
         {
             foreach (var source in sources)
             {
                 source.Close();
             }
 
-            return Error("AbortError", "The document is gone");
+            return failure is not null ? Error("NotReadableError", failure) : Error("AbortError", "The document is gone");
         }
 
         _devicesExposed = true;
         var tracks = new JsonArray();
         for (var i = 0; i < sources.Count; i++)
         {
-            var track = new CaptureTrack(Guid.NewGuid().ToString(), this, origin, sources[i], wanted[i].Constraints?.DeepClone() as JsonObject);
+            var track = new CaptureTrack(Guid.NewGuid().ToString(), this, origin, scope, sources[i], wanted[i].Constraints?.DeepClone() as JsonObject);
             sources[i].Add(track);
-            Watch(sources[i]);
             Started(track);
+            // After the track: a device that failed while it opened ends it at once.
+            Watch(sources[i]);
             tracks.Add(track.Describe());
         }
 
@@ -270,7 +276,7 @@ internal sealed partial class ScriptRunner
         var current = track.Source.Selection;
         var devices = (_context?.Page.Services.Capture?.Devices ?? []).Where(d => d.Kind == current.Device.Kind)
             .OrderBy(d => d.Id == current.Device.Id ? 0 : 1);
-        var fitting = MediaConstraints.Select(devices, current.Device.Kind, constraints, track.Origin, out var failed);
+        var fitting = MediaConstraints.Select(devices, current.Device.Kind, constraints, track.IdScope, out var failed);
         if (fitting.Count == 0)
         {
             return new JsonObject { ["error"] = "OverconstrainedError", ["constraint"] = failed ?? "deviceId" }.ToJsonString();
@@ -283,6 +289,14 @@ internal sealed partial class ScriptRunner
             return track.Describe().ToJsonString();
         }
 
+        // Other settings of the same camera: it is closed before it opens again where no clone shares it, since a camera
+        // without PipeWire opens only once.
+        var reopen = best.Device.Id == current.Device.Id && track.Source.IsOnly(track);
+        if (reopen)
+        {
+            track.Source.Close();
+        }
+
         CaptureSource source;
         try
         {
@@ -290,11 +304,17 @@ internal sealed partial class ScriptRunner
         }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException or IOException)
         {
+            if (reopen)
+            {
+                // Its device is closed already: the track ends.
+                EndCaptureTrack(track, fire: true);
+            }
+
             return new JsonObject { ["error"] = "NotReadableError", ["message"] = e.Message }.ToJsonString();
         }
 
-        Watch(source);
         track.Replace(source, constraints);
+        Watch(source);
         return track.Describe().ToJsonString();
     }
 
@@ -308,25 +328,13 @@ internal sealed partial class ScriptRunner
     private void Watch(CaptureSource source)
     {
         var sync = SynchronizationContext.Current;
-        source.Ended += _ =>
+        source.WhenEnded(_ => Page.PostTo(sync, () =>
         {
-            void End()
+            foreach (var track in _captureTracks.Values.Where(t => t.Source == source).ToArray())
             {
-                foreach (var track in _captureTracks.Values.Where(t => t.Source == source).ToArray())
-                {
-                    EndCaptureTrack(track, fire: true);
-                }
+                EndCaptureTrack(track, fire: true);
             }
-
-            if (sync is null)
-            {
-                End();
-            }
-            else
-            {
-                sync.Post(static state => ((Action)state!)(), (Action)End);
-            }
-        };
+        }));
     }
 
     private static string Error(string name, string message, string? constraint = null) =>

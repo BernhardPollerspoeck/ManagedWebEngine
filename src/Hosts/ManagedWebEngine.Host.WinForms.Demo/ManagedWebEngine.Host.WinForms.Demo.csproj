@@ -22,6 +22,7 @@
   <ItemGroup>
     <!-- The engine composition of the Avalonia demo (DemoEngine.cs, its log and address normalisation), shared as source. -->
     <Compile Include="..\ManagedWebEngine.Host.Demo\DemoEngine.cs" Link="DemoEngine.cs" />
+    <Compile Include="..\ManagedWebEngine.Host.Demo\LazyCaptureBackend.cs" Link="LazyCaptureBackend.cs" />
     <Compile Include="..\ManagedWebEngine.Host.Demo\DemoLog.cs" Link="DemoLog.cs" />
     <Compile Include="..\ManagedWebEngine.Host.Demo\AddressNormalizer.cs" Link="AddressNormalizer.cs" />
     <!-- The demo's start page and the samples it links. -->

@@ -20,16 +20,17 @@ public sealed class MediaCaptureTests
     {
         var capture = new TestCaptureBackend();
         await using var session = await MediaTests.Session.OpenAsync(
-            "<video id='v' autoplay muted style='display:block;width:320px;height:240px'></video>"
+            "<video id='v' muted style='display:block;width:320px;height:240px'></video>"
             + "<script>window.v = document.getElementById('v'); window.out = []; navigator.mediaDevices.ondevicechange = () => out.push('devicechange');</script>", capture: capture);
 
         // Before a device was given: one entry per kind, without ids and names.
         await session.EvaluateAsync("navigator.mediaDevices.enumerateDevices().then(d => window.before = d.map(x => x.kind + '|' + x.label + '|' + x.deviceId).join(','))");
         Assert.Equal("audioinput||,videoinput||", await session.WaitForAsync("window.before ?? ''", "audioinput||,videoinput||"));
 
-        // A required constraint no camera meets: OverconstrainedError, without asking.
+        // A required constraint no camera meets: OverconstrainedError, without asking, and without the constraint's name before a
+        // grant (it would tell the devices' capabilities).
         await session.EvaluateAsync("navigator.mediaDevices.getUserMedia({video:{width:{exact:5000}}}).catch(e => window.over = e.name + '|' + e.constraint + '|' + (e instanceof DOMException))");
-        Assert.Equal("OverconstrainedError|width|true", await session.WaitForAsync("window.over ?? ''", "OverconstrainedError|width|true"));
+        Assert.Equal("OverconstrainedError||true", await session.WaitForAsync("window.over ?? ''", "OverconstrainedError||true"));
         Assert.Empty(session.Seen.OfType<PermissionRequested>());
 
         // The prompt offers the fitting devices, the engine's pick first; the person chooses the second camera.
@@ -42,7 +43,7 @@ public sealed class MediaCaptureTests
             [asked.Devices!.Single(d => d.Id == TestCaptureBackend.SecondCamera)]));
         Assert.Equal("audio|Test microphone|live,video|Test camera 2|live",
             await session.WaitForAsync("window.got ?? ''", "audio|Test microphone|live,video|Test camera 2|live"));
-        await session.EvaluateAsync("v.srcObject = stream; stream.getAudioTracks()[0].onended = () => out.push('audio ended')");
+        await session.EvaluateAsync("v.srcObject = stream; v.play(); stream.getAudioTracks()[0].onended = () => out.push('audio ended')");
         // The state follows each track: the microphone's first, then the camera's.
         var microphoneOn = await session.NextMessageAsync<MediaCaptureStateChanged>();
         Assert.Equal((false, true), (microphoneOn.Camera, microphoneOn.Microphone));
@@ -54,7 +55,7 @@ public sealed class MediaCaptureTests
             "[...(s => [s.width, s.height, s.frameRate, s.resizeMode])(stream.getVideoTracks()[0].getSettings()), stream.getAudioTracks()[0].getSettings().echoCancellation].join(',')"));
         Assert.Equal("""{"width":{"ideal":320},"height":{"ideal":240}}""", JsonSerializer.Deserialize<string>(await session.EvaluateAsync("JSON.stringify(stream.getVideoTracks()[0].getConstraints())")));
 
-        // The preview: the second camera's (blue) frames in the video, which autoplays.
+        // The preview: the second camera's (blue) frames in the video, which plays.
         Assert.Equal("4|320|240|false", await session.WaitForAsync("v.readyState + '|' + v.videoWidth + '|' + v.videoHeight + '|' + v.paused", "4|320|240|false"));
         Assert.Equal("true", await session.EvaluateAsync("v.srcObject === stream"));
         var (pixels, stride) = await session.ScreenshotAsync("capture-preview.png");
@@ -68,7 +69,8 @@ public sealed class MediaCaptureTests
         Assert.Equal("true|640|Test microphone;Test camera 1;Test camera 2",
             await session.WaitForAsync("window.switched ?? ''", "true|640|Test microphone;Test camera 1;Test camera 2"));
         Assert.Equal([TestCaptureBackend.Microphone, TestCaptureBackend.FirstCamera], capture.Open.Select(o => o.DeviceId));
-        Assert.Equal("640", await session.WaitForAsync("String(v.videoWidth)", "640"));
+        // The element keeps playing the moved track: no new load, no pause (a page without autoplay would freeze otherwise).
+        Assert.Equal("640|false", await session.WaitForAsync("v.videoWidth + '|' + v.paused", "640|false"));
         await session.EvaluateAsync("stream.getVideoTracks()[0].applyConstraints({ width: { min: 9999 } }).catch(e => window.over2 = e.name + '|' + e.constraint)");
         Assert.Equal("OverconstrainedError|width", await session.WaitForAsync("window.over2 ?? ''", "OverconstrainedError|width"));
 

@@ -368,28 +368,3 @@ internal static class DemoEngine
         FakeCaptureDevices = FakeCaptureDevices,
     };
 }
-
-/// <summary>A capture backend made on its first use (#1506), so a window that never records starts no device monitor.</summary>
-internal sealed class LazyCaptureBackend : ManagedWebEngine.Media.ICaptureBackend
-{
-    private readonly Lazy<ManagedWebEngine.Media.ICaptureBackend> _backend;
-
-    public LazyCaptureBackend(Func<ManagedWebEngine.Media.ICaptureBackend> create) => _backend = new(() =>
-    {
-        var backend = create();
-        backend.DevicesChanged += (_, e) => DevicesChanged?.Invoke(this, e);
-        return backend;
-    });
-
-    public IReadOnlyList<ManagedWebEngine.Media.CaptureDevice> Devices => _backend.Value.Devices;
-
-    public string? UnavailableReason => _backend.Value.UnavailableReason;
-
-    public event EventHandler? DevicesChanged;
-
-    public ManagedWebEngine.Media.ICaptureStream OpenVideo(string deviceId, ManagedWebEngine.Media.VideoCaptureSettings settings,
-        ManagedWebEngine.Media.IVideoFrameSink frames) => _backend.Value.OpenVideo(deviceId, settings, frames);
-
-    public ManagedWebEngine.Media.ICaptureStream OpenAudio(string deviceId, ManagedWebEngine.Media.AudioCaptureSettings settings,
-        ManagedWebEngine.Media.IAudioSampleSink samples) => _backend.Value.OpenAudio(deviceId, settings, samples);
-}

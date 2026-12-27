@@ -145,7 +145,7 @@ internal sealed class MediaCaptureBindings
                 if (answer.error === 'OverconstrainedError') reject(new OverconstrainedError(answer.constraint, 'Cannot satisfy constraints'));
                 else if (answer.error) reject(new DOMException(answer.message ?? '', answer.error));
                 else if (answer.ended) resolve();
-                else { this.#info = answer; changed(this); resolve(); }
+                else { this.#info = answer; resolve(); }
               });
             }
             clone() {
@@ -178,9 +178,6 @@ internal sealed class MediaCaptureBindings
 
           const trackIds = (stream) => stream.getTracks().filter((t) => t.readyState === 'live').map((t) => t.id).join(',');
           const show = (stream) => { for (const element of viewers.get(stream) ?? []) native.setSource(element, trackIds(stream)); };
-          const streams = new Set();      // the MediaStreams that are the srcObject of an element
-          // A track that moved to another device shows its new frames in the elements of its streams: they load again.
-          function changed(track) { for (const stream of streams) if (stream.getTracks().includes(track)) show(stream); }
 
           class MediaStream extends EventTarget {
             #id = uuid(); #tracks = [];
@@ -290,13 +287,9 @@ internal sealed class MediaCaptureBindings
                 throw new TypeError("Failed to set the 'srcObject' property on 'HTMLMediaElement': The provided value is not of type 'MediaStream'.");
               }
               const old = sources.get(this);
-              if (old) {
-                viewers.get(old)?.delete(this);
-                if (!viewers.get(old)?.size) streams.delete(old);
-              }
+              if (old) viewers.get(old)?.delete(this);
               if (value) {
                 sources.set(this, value);
-                streams.add(value);
                 let set = viewers.get(value);
                 if (!set) viewers.set(value, set = new Set());
                 set.add(this);

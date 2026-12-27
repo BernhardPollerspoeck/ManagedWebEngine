@@ -12,7 +12,7 @@ namespace ManagedWebEngine.Core;
 /// min, max, exact and ideal; required ones (min, max, exact) a device cannot meet rule it out, the ideal ones rank the rest by
 /// fitness distance (the first device wins a tie). width, height, frameRate and aspectRatio pick the camera's settings within its
 /// capabilities (1 up to its largest format; the backend scales), sampleRate and channelCount the microphone's; deviceId and
-/// groupId match the ids as the origin sees them (<see cref="IdFor"/>). echoCancellation, noiseSuppression and autoGainControl
+/// groupId match the ids as the page sees them (<see cref="IdFor"/>). echoCancellation, noiseSuppression and autoGainControl
 /// are taken and never applied, and the settings say false. The advanced sets are not evaluated. Engine-neutral: the realm's
 /// bindings pass the JSON through.
 /// </summary>
@@ -34,14 +34,14 @@ internal static class MediaConstraints
     /// for none), best first, with their settings; empty with the name of a constraint none of them meets in
     /// <paramref name="failed"/> (null when there is no device of the kind at all).
     /// </summary>
-    public static List<Selection> Select(IEnumerable<CaptureDevice> devices, CaptureDeviceKind kind, JsonObject? constraints, string origin,
+    public static List<Selection> Select(IEnumerable<CaptureDevice> devices, CaptureDeviceKind kind, JsonObject? constraints, string scope,
         out string? failed)
     {
         failed = null;
         var fitting = new List<Selection>();
         foreach (var device in devices.Where(d => d.Kind == kind))
         {
-            var selection = Fit(device, constraints, origin, out var constraint);
+            var selection = Fit(device, constraints, scope, out var constraint);
             if (selection is null)
             {
                 failed ??= constraint;
@@ -62,11 +62,11 @@ internal static class MediaConstraints
     }
 
     /// <summary><paramref name="device"/> with the settings that meet <paramref name="constraints"/> best; null with the failed constraint.</summary>
-    public static Selection? Fit(CaptureDevice device, JsonObject? constraints, string origin, out string? failed)
+    public static Selection? Fit(CaptureDevice device, JsonObject? constraints, string scope, out string? failed)
     {
         failed = null;
         var distance = 0.0;
-        foreach (var (name, ids) in new[] { ("deviceId", IdFor(origin, device.Id)), ("groupId", IdFor(origin, device.GroupId)) })
+        foreach (var (name, ids) in new[] { ("deviceId", IdFor(scope, device.Id)), ("groupId", IdFor(scope, device.GroupId)) })
         {
             if (Strings(constraints, name) is { } wanted)
             {
@@ -94,9 +94,7 @@ internal static class MediaConstraints
 
         if (device.Kind == CaptureDeviceKind.VideoInput)
         {
-            var (maxWidth, maxHeight, maxRate) = device.Formats.Count == 0
-                ? (1920, 1080, 30.0)
-                : (device.Formats.Max(f => f.Width), device.Formats.Max(f => f.Height), device.Formats.Max(f => f.FrameRate));
+            var (maxWidth, maxHeight, maxRate) = VideoLimits(device);
             if (!Pick(constraints, "width", 1, maxWidth, DefaultWidth, ref distance, out var width)
                 || !Pick(constraints, "height", 1, maxHeight, DefaultHeight, ref distance, out var height)
                 || !Pick(constraints, "frameRate", 1, Math.Max(1, maxRate), DefaultFrameRate, ref distance, out var rate))
@@ -125,9 +123,7 @@ internal static class MediaConstraints
             return new Selection(device, new VideoCaptureSettings((int)Math.Round(width), (int)Math.Round(height), rate), null, distance);
         }
 
-        var (minRate, maxSampleRate, maxChannels) = device.Formats.Count == 0
-            ? (DefaultSampleRate, DefaultSampleRate, 2)
-            : (device.Formats.Min(f => f.SampleRate), device.Formats.Max(f => f.SampleRate), device.Formats.Max(f => f.Channels));
+        var (minRate, maxSampleRate, maxChannels) = AudioLimits(device);
         if (!Pick(constraints, "sampleRate", minRate, maxSampleRate, DefaultSampleRate, ref distance, out var sampleRate)
             || !Pick(constraints, "channelCount", 1, Math.Max(1, maxChannels), DefaultChannels, ref distance, out var channels))
         {
@@ -139,19 +135,20 @@ internal static class MediaConstraints
     }
 
     /// <summary>
-    /// The id of a device as <paramref name="origin"/> sees it: a hash of the origin and the backend's id, 64 hex digits as
-    /// Chrome's, so two sites cannot match their visitors by device ids.
+    /// The id of a device as a page sees it: a hash of <paramref name="scope"/> (the engine's secret salt and the document's
+    /// origin, <see cref="EngineServices.CaptureIdSalt"/>) and the backend's id, 64 hex digits as Chrome's. Without the salt a
+    /// page could compute the id of a guessed device (/dev/video0) itself, and sites could match their visitors by it.
     /// </summary>
-    public static string IdFor(string origin, string id) =>
-        id.Length == 0 ? string.Empty : Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(origin + "\n" + id)));
+    public static string IdFor(string scope, string id) =>
+        id.Length == 0 ? string.Empty : Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(scope + "\n" + id)));
 
     /// <summary>The settings of a track on <paramref name="selection"/>'s device (MediaTrackSettings), as JSON.</summary>
-    public static JsonObject Settings(Selection selection, string origin)
+    public static JsonObject Settings(Selection selection, string scope)
     {
         var settings = new JsonObject
         {
-            ["deviceId"] = IdFor(origin, selection.Device.Id),
-            ["groupId"] = IdFor(origin, selection.Device.GroupId),
+            ["deviceId"] = IdFor(scope, selection.Device.Id),
+            ["groupId"] = IdFor(scope, selection.Device.GroupId),
         };
         if (selection.Video is { } video)
         {
@@ -178,18 +175,16 @@ internal static class MediaConstraints
     }
 
     /// <summary>The capabilities of <paramref name="device"/> (MediaTrackCapabilities), as JSON.</summary>
-    public static JsonObject Capabilities(CaptureDevice device, string origin)
+    public static JsonObject Capabilities(CaptureDevice device, string scope)
     {
         var capabilities = new JsonObject
         {
-            ["deviceId"] = IdFor(origin, device.Id),
-            ["groupId"] = IdFor(origin, device.GroupId),
+            ["deviceId"] = IdFor(scope, device.Id),
+            ["groupId"] = IdFor(scope, device.GroupId),
         };
         if (device.Kind == CaptureDeviceKind.VideoInput)
         {
-            var (maxWidth, maxHeight, maxRate) = device.Formats.Count == 0
-                ? (1920, 1080, 30.0)
-                : (device.Formats.Max(f => f.Width), device.Formats.Max(f => f.Height), device.Formats.Max(f => f.FrameRate));
+            var (maxWidth, maxHeight, maxRate) = VideoLimits(device);
             capabilities["width"] = new JsonObject { ["min"] = 1, ["max"] = maxWidth };
             capabilities["height"] = new JsonObject { ["min"] = 1, ["max"] = maxHeight };
             capabilities["frameRate"] = new JsonObject { ["min"] = 1.0, ["max"] = Math.Max(1, maxRate) };
@@ -198,9 +193,7 @@ internal static class MediaConstraints
         }
         else
         {
-            var (minRate, maxRate, maxChannels) = device.Formats.Count == 0
-                ? (DefaultSampleRate, DefaultSampleRate, 2)
-                : (device.Formats.Min(f => f.SampleRate), device.Formats.Max(f => f.SampleRate), device.Formats.Max(f => f.Channels));
+            var (minRate, maxRate, maxChannels) = AudioLimits(device);
             capabilities["sampleRate"] = new JsonObject { ["min"] = minRate, ["max"] = maxRate };
             capabilities["channelCount"] = new JsonObject { ["min"] = 1, ["max"] = Math.Max(1, maxChannels) };
             capabilities["sampleSize"] = new JsonObject { ["min"] = 16, ["max"] = 16 };
@@ -229,6 +222,17 @@ internal static class MediaConstraints
             return null;
         }
     }
+
+    // A camera's largest size and frame rate (1920×1080 at 30 fps for one that lists no format), the range the constraints
+    // pick from and the capabilities report; the backend scales below.
+    private static (int Width, int Height, double FrameRate) VideoLimits(CaptureDevice device) => device.Formats.Count == 0
+        ? (1920, 1080, 30.0)
+        : (device.Formats.Max(f => f.Width), device.Formats.Max(f => f.Height), device.Formats.Max(f => f.FrameRate));
+
+    // A microphone's sample rates and most channels (48 kHz stereo for one that lists no format).
+    private static (int MinRate, int MaxRate, int Channels) AudioLimits(CaptureDevice device) => device.Formats.Count == 0
+        ? (DefaultSampleRate, DefaultSampleRate, 2)
+        : (device.Formats.Min(f => f.SampleRate), device.Formats.Max(f => f.SampleRate), device.Formats.Max(f => f.Channels));
 
     private readonly record struct NumberConstraint(double? Min, double? Max, double? Exact, double? Ideal);
 

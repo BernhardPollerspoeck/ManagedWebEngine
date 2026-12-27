@@ -15,6 +15,7 @@ internal sealed partial class Page
     private readonly List<CaptureTrack> _captureTracks = [];
     private MediaCaptureStateChanged? _captureState;
     private EventHandler? _devicesChanged;
+    private bool _disposedCapture;
 
     /// <summary>A track started (getUserMedia, clone).</summary>
     internal void CaptureTrackStarted(CaptureTrack track)
@@ -22,17 +23,7 @@ internal sealed partial class Page
         if (_devicesChanged is null && Services.Capture is { } capture)
         {
             var sync = SynchronizationContext.Current;
-            _devicesChanged = (_, _) =>
-            {
-                if (sync is null)
-                {
-                    DevicesChanged();
-                }
-                else
-                {
-                    sync.Post(static state => ((Page)state!).DevicesChanged(), this);
-                }
-            };
+            _devicesChanged = (_, _) => PostTo(sync, DevicesChanged);
             capture.DevicesChanged += _devicesChanged;
         }
 
@@ -71,8 +62,6 @@ internal sealed partial class Page
         }
     }
 
-    private bool _disposedCapture;
-
     // The page ends: its tracks stop and free their devices (without events, the documents are gone).
     private void EndMediaCapture()
     {
@@ -86,6 +75,19 @@ internal sealed partial class Page
         foreach (var track in _captureTracks.ToArray())
         {
             track.Owner.EndCaptureTrack(track, fire: false);
+        }
+    }
+
+    /// <summary>Runs <paramref name="action"/> on <paramref name="sync"/> (the engine thread), or at once without one.</summary>
+    internal static void PostTo(SynchronizationContext? sync, Action action)
+    {
+        if (sync is null)
+        {
+            action();
+        }
+        else
+        {
+            sync.Post(static state => ((Action)state!)(), action);
         }
     }
 

@@ -50,6 +50,10 @@ internal enum MediaMessageKind : byte
     StopAudio = 29,
     DisposeAudio = 30,
 
+    // getUserMedia out of process (#1506): the host's first message on a renderer's connection, the renderer's capture token
+    // (the host writes it before it hands the connection over; any later Identify is refused).
+    Identify = 31,
+
     // Media process to renderer.
     Reply = 40,
     Event = 41,

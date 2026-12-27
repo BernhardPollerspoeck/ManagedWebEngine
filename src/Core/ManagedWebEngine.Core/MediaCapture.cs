@@ -17,6 +17,8 @@ internal sealed class CaptureSource : IVideoFrameSink, IAudioSampleSink
     private bool _closed;
     private VideoFrame? _last;
     private VideoFrame? _black;
+    private string? _endedReason;
+    private Action<string>? _ended;
 
     private CaptureSource(MediaConstraints.Selection selection) => Selection = selection;
 
@@ -24,8 +26,36 @@ internal sealed class CaptureSource : IVideoFrameSink, IAudioSampleSink
 
     public CaptureDevice Device => Selection.Device;
 
-    /// <summary>The device went away or failed: every track of the source ends (on the backend's thread).</summary>
-    public event Action<string>? Ended;
+    /// <summary>
+    /// <paramref name="ended"/> runs once when the device went away or failed (on the backend's thread), at once when that
+    /// happened already, so an end while the device opened is not lost.
+    /// </summary>
+    public void WhenEnded(Action<string> ended)
+    {
+        string? reason;
+        lock (_lock)
+        {
+            reason = _endedReason;
+            if (reason is null)
+            {
+                _ended = ended;
+            }
+        }
+
+        if (reason is not null)
+        {
+            ended(reason);
+        }
+    }
+
+    /// <summary>Whether <paramref name="track"/> is the only track of the source (no clone shares the device).</summary>
+    public bool IsOnly(CaptureTrack track)
+    {
+        lock (_lock)
+        {
+            return _tracks.Count == 1 && _tracks[0] == track;
+        }
+    }
 
     /// <summary>Opens <paramref name="selection"/>'s device; the backend's exception (a busy or missing device) passes through.</summary>
     public static CaptureSource Open(ICaptureBackend backend, MediaConstraints.Selection selection)
@@ -34,13 +64,29 @@ internal sealed class CaptureSource : IVideoFrameSink, IAudioSampleSink
         var stream = selection.Video is { } video
             ? backend.OpenVideo(selection.Device.Id, video, source)
             : backend.OpenAudio(selection.Device.Id, selection.Audio!, source);
-        stream.Ended += (_, e) => source.Ended?.Invoke(e.Message);
+        stream.Ended += (_, e) => source.End(e.Message);
         lock (source._lock)
         {
             source._stream = stream;
         }
 
         return source;
+    }
+
+    private void End(string reason)
+    {
+        Action<string>? ended;
+        lock (_lock)
+        {
+            if (_endedReason is not null)
+            {
+                return;
+            }
+
+            (_endedReason, ended, _ended) = (reason, _ended, null);
+        }
+
+        ended?.Invoke(reason);
     }
 
     public void Add(CaptureTrack track)
@@ -151,7 +197,7 @@ internal sealed class CaptureSource : IVideoFrameSink, IAudioSampleSink
 /// enabled flag, the document that holds it, and the media elements that show it (srcObject). Engine thread, except
 /// <see cref="Deliver(VideoFrame)"/> and <see cref="Deliver(AudioSamples)"/>, which the source calls on the backend's thread.
 /// </summary>
-internal sealed class CaptureTrack(string id, ScriptRunner owner, string origin, CaptureSource source, JsonObject? constraints)
+internal sealed class CaptureTrack(string id, ScriptRunner owner, string origin, string idScope, CaptureSource source, JsonObject? constraints)
 {
     private readonly Lock _lock = new();
     private readonly List<MediaElement> _elements = [];
@@ -161,6 +207,9 @@ internal sealed class CaptureTrack(string id, ScriptRunner owner, string origin,
     public ScriptRunner Owner { get; } = owner;
 
     public string Origin { get; } = origin;
+
+    /// <summary>What the device ids of the track are hashed with: the engine's salt and the origin (<see cref="MediaConstraints.IdFor"/>).</summary>
+    public string IdScope { get; } = idScope;
 
     public CaptureSource Source { get; private set; } = source;
 
@@ -178,8 +227,8 @@ internal sealed class CaptureTrack(string id, ScriptRunner owner, string origin,
         ["id"] = Id,
         ["kind"] = IsVideo ? "video" : "audio",
         ["label"] = Source.Device.Name,
-        ["settings"] = MediaConstraints.Settings(Source.Selection, Origin),
-        ["capabilities"] = MediaConstraints.Capabilities(Source.Device, Origin),
+        ["settings"] = MediaConstraints.Settings(Source.Selection, IdScope),
+        ["capabilities"] = MediaConstraints.Capabilities(Source.Device, IdScope),
         ["constraints"] = Constraints?.DeepClone() ?? new JsonObject(),
     };
 

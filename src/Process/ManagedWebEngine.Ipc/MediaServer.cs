@@ -18,14 +18,22 @@ namespace ManagedWebEngine.Ipc;
 public static class MediaServer
 {
     /// <summary>Why a connection gets no devices when the media process serves none to the renderers.</summary>
-    public const string NoCapture = "The media process serves no cameras or microphones to renderers: a real device needs the host's permission "
-        + "(not there yet), the test devices need the fake capture devices option (Linux).";
+    public const string NoCapture = "The media process serves no cameras or microphones here (capture runs on Linux).";
 
-    /// <summary>Listens on <paramref name="endpoint"/> and serves every connection until <paramref name="cancellationToken"/> is cancelled.</summary>
+    /// <summary>Why a renderer may not open a real device: the host did not allow its kind for the renderer (#1506).</summary>
+    public const string NotGranted = "The host has not allowed this kind of device for the renderer.";
+
+    /// <summary>
+    /// Listens on <paramref name="endpoint"/> and serves every connection until <paramref name="cancellationToken"/> is cancelled.
+    /// With <paramref name="grants"/> (the system's devices, #1506) a connection opens a device only when the host allowed its
+    /// kind for the connection's capture token (<see cref="MediaMessageKind.Identify"/>); without, every connection may open
+    /// every device of <paramref name="capture"/> (the test device).
+    /// </summary>
     public static Task ServeAsync(IMediaBackend? backend, string endpoint, Action listening, CancellationToken cancellationToken,
-        string? allowedIdentity = null, ICaptureBackend? capture = null)
+        string? allowedIdentity = null, ICaptureBackend? capture = null, CaptureGrants? grants = null)
     {
-        return IpcTransport.AcceptManyAsync(endpoint, listening, stream => _ = Task.Run(() => ServeConnectionAsync(backend, stream, cancellationToken, capture)),
+        return IpcTransport.AcceptManyAsync(endpoint, listening,
+            stream => _ = Task.Run(() => ServeConnectionAsync(backend, stream, cancellationToken, capture, grants)),
             cancellationToken, allowedIdentity).ContinueWith(_ => { }, TaskScheduler.Default);
     }
 
@@ -36,9 +44,9 @@ public static class MediaServer
     /// bytes in the call) never waits for the read loop it blocks.
     /// </summary>
     public static async Task ServeConnectionAsync(IMediaBackend? backend, Stream stream, CancellationToken cancellationToken,
-        ICaptureBackend? capture = null)
+        ICaptureBackend? capture = null, CaptureGrants? grants = null)
     {
-        var connection = new Connection(backend, stream, capture);
+        var connection = new Connection(backend, stream, capture, grants);
         var calls = Channel.CreateUnbounded<(MediaMessageKind Kind, int Id, BinaryReader Payload)>(
             new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
         var worker = Task.Run(async () =>
@@ -159,14 +167,19 @@ public static class MediaServer
         private readonly ConcurrentDictionary<int, TaskCompletionSource<(long? Length, byte[]? Bytes, string? Error)>> _reads = new();
         private readonly ConcurrentDictionary<int, CancellationTokenSource> _operations = new();
         private readonly ConcurrentDictionary<int, ServedAudioOutput> _outputs = new();
+        private readonly CaptureGrants? _grants;
         private int _nextRead;
         private volatile bool _closed;
+        // The connection's capture token (#1506), from the host's first message; whether any message came before.
+        private string? _token;
+        private bool _started;
 
-        public Connection(IMediaBackend? backend, Stream stream, ICaptureBackend? capture)
+        public Connection(IMediaBackend? backend, Stream stream, ICaptureBackend? capture, CaptureGrants? grants)
         {
             _backend = backend;
             _stream = stream;
             _capture = capture;
+            _grants = grants;
             if (capture is not null)
             {
                 capture.DevicesChanged += OnDevicesChanged;
@@ -181,8 +194,15 @@ public static class MediaServer
         /// </summary>
         public bool HandleAtOnce(MediaMessageKind kind, int id, BinaryReader reader)
         {
+            var first = !_started;
+            _started = true;
             switch (kind)
             {
+                case MediaMessageKind.Identify:
+                    // Only the host's first message names the token; the renderer cannot name one afterwards.
+                    var token = reader.ReadString();
+                    _token = first ? token : _token;
+                    return true;
                 case MediaMessageKind.ReadReply:
                     var known = reader.ReadInt64();
                     var answer = reader.ReadBoolean() ? (known < 0 ? (long?)null : known, reader.ReadBytes(reader.ReadInt32()), (string?)null)
@@ -426,12 +446,12 @@ public static class MediaServer
                     var video = new VideoCaptureSettings(reader.ReadInt32(), reader.ReadInt32(), reader.ReadDouble());
                     var frames = new ServedPlayer(this, videoStream);
                     _players[videoStream] = frames;
-                    OpenCapture(id, videoStream, capture => capture.OpenVideo(camera, video, frames));
+                    OpenCapture(id, videoStream, camera, capture => capture.OpenVideo(camera, video, frames));
                     break;
                 case MediaMessageKind.OpenAudio:
                     var (audioStream, microphone) = (reader.ReadInt32(), reader.ReadString());
                     var audio = new AudioCaptureSettings(reader.ReadInt32(), reader.ReadInt32());
-                    OpenCapture(id, audioStream, capture => capture.OpenAudio(microphone, audio, new ServedSamples(this, audioStream)));
+                    OpenCapture(id, audioStream, microphone, capture => capture.OpenAudio(microphone, audio, new ServedSamples(this, audioStream)));
                     break;
                 default:
                     throw new InvalidDataException($"Unknown media message {kind}.");
@@ -439,12 +459,19 @@ public static class MediaServer
         }
 
         // A camera or microphone opened under the renderer's stream id, answered with whether it opened and else why.
-        private void OpenCapture(int request, int streamId, Func<ICaptureBackend, ICaptureStream> open)
+        private void OpenCapture(int request, int streamId, string deviceId, Func<ICaptureBackend, ICaptureStream> open)
         {
             string? error = null;
             var unknownDevice = false;
             try
             {
+                // The system's devices only by the host's grant of their kind (#1506); an unknown id fails as before.
+                if (_grants is not null && _capture?.Devices.FirstOrDefault(d => d.Id == deviceId) is { } device
+                    && (_token is null || !_grants.IsGranted(_token, device.Kind)))
+                {
+                    throw new IOException(NotGranted);
+                }
+
                 var opened = open(_capture ?? throw new IOException(NoCapture));
                 _captures[streamId] = opened;
                 opened.Ended += (sender, e) =>

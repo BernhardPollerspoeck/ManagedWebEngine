@@ -48,12 +48,12 @@ public sealed class MediaProcessTests : IDisposable
         <body></body>
         """;
 
-    // A renderer's connection gets no real camera or microphone without the host's permission (#1505), only the test devices
-    // with the option; without GStreamer (the agent container) the option's backend names the missing GStreamer instead.
+    // The test devices with the option (#1505), otherwise the system's (#1506), which a renderer's connection opens only by the
+    // host's grant; without GStreamer (the agent container) either backend names the missing GStreamer instead.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task The_media_process_serves_renderers_only_the_test_devices_of_the_option(bool fakeCaptureDevices)
+    public async Task The_media_process_serves_the_test_devices_of_the_option_and_the_systems_only_by_grant(bool fakeCaptureDevices)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(90));
@@ -65,15 +65,20 @@ public sealed class MediaProcessTests : IDisposable
         var devices = client.Devices;
         var reason = client.UnavailableReason;
 
+        Assert.NotEqual(MediaServer.NoCapture, reason);
         if (!fakeCaptureDevices)
         {
-            Assert.Empty(devices);
-            Assert.Equal(MediaServer.NoCapture, reason);
-            Assert.Throws<IOException>(() => client.OpenVideo("video:0", new Media.VideoCaptureSettings(640, 480, 30), new NoFrames()));
+            // No token, no grant: no camera of the system opens for this connection.
+            if (devices.FirstOrDefault(d => d.Kind == Media.CaptureDeviceKind.VideoInput) is { } camera)
+            {
+                Assert.Equal(MediaServer.NotGranted, Assert.Throws<IOException>(
+                    () => client.OpenVideo(camera.Id, new Media.VideoCaptureSettings(640, 480, 30), new NoFrames())).Message);
+            }
+
+            Assert.True(reason is null || reason.Contains("GStreamer", StringComparison.Ordinal), reason);
             return;
         }
 
-        Assert.NotEqual(MediaServer.NoCapture, reason);
         if (reason is null)
         {
             Assert.Equal(["test-camera", "test-microphone"], devices.Select(device => device.Id));
