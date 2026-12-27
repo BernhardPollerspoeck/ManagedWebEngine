@@ -66,9 +66,29 @@ internal sealed partial class ScriptRunner
             return null;
         }
 
-        var task = Task.Run(() => webAudio.Decode(data, sampleRate));
+        // The renderer's own WAV decoder first, then the media backend (in this process or in the media process), which knows
+        // the codecs of the system: MP3, Ogg, AAC, FLAC.
+        var media = _context.Page.Services.Media;
+        var task = Task.Run(() => webAudio.Decode(data, sampleRate)
+            ?? (media?.DecodeAudio(data, (int)MathF.Round(sampleRate)) is { Frames: > 0 } decoded ? Planar(decoded) : null));
         _ = CompleteFetchAsync(task, completion);
         return task;
+    }
+
+    // The media backend's interleaved samples as an AudioBuffer's channels.
+    private static AudioBufferData Planar(DecodedAudio decoded)
+    {
+        var channels = new float[decoded.Channels][];
+        for (var c = 0; c < channels.Length; c++)
+        {
+            var channel = channels[c] = new float[decoded.Frames];
+            for (var f = 0; f < channel.Length; f++)
+            {
+                channel[f] = decoded.Samples[f * decoded.Channels + c];
+            }
+        }
+
+        return new AudioBufferData(decoded.SampleRate, channels);
     }
 
     // Chrome's autoplay rule: the document may use "autoplay" (Permissions Policy) and the person has activated it.

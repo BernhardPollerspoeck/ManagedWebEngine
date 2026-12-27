@@ -4206,3 +4206,12 @@ calls `Render` (interleaved, whole 128-frame quanta) or a worker thread `RenderO
 `CreateOfflineAudioGraph`, `RenderOfflineAudio` and `DecodeAudioData`. `ManagedWebEngine.WebAudio` is the implementation,
 set as `EngineServices.WebAudio` by the headless host, the renderer program and the demos. Out of process the renderer
 renders the graph itself and plays it through the media process's audio output (9.139).
+
+`decodeAudioData` takes WAV in the renderer's own decoder; every other file goes to the media backend:
+`IMediaBackend.DecodeAudio(byte[] file, int sampleRate)` returns a `DecodedAudio(SampleRate, Channels, Samples)` of
+interleaved 32-bit floats at the context's rate, or null (unknown format, broken data, a missing codec). GStreamer decodes
+with `appsrc ! decodebin ! audioconvert ! audioresample ! appsink` (F32LE at the wanted rate, sync=false, the first audio
+track), so whatever codecs the system's plugins have; Media Foundation returns null for now, like its audio output. Out of
+process `MediaClient.DecodeAudio` sends `DecodeAudio` (the rate and the file) to the media process, which decodes off its
+worker and answers with the samples, or with "not decoded" when they would not fit into one message (256 MiB). Core calls it
+on a worker thread and turns the samples planar.

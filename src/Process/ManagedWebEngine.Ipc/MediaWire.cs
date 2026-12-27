@@ -50,6 +50,10 @@ internal enum MediaMessageKind : byte
     StopAudio = 29,
     DisposeAudio = 30,
 
+    // decodeAudioData's files (#1510): the wanted rate and the file, answered with Reply: decoded (rate, channels, the
+    // interleaved float samples) or not.
+    DecodeAudio = 31,
+
     // Media process to renderer.
     Reply = 40,
     Event = 41,

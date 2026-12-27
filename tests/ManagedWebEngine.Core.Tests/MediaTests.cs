@@ -372,6 +372,37 @@ public sealed partial class MediaTests
         return LocalHttpServer.Response("HTTP/1.1 200 OK", Clip, ("Content-Type", TestMediaBackend.VideoType));
     }
 
+    [Fact]
+    public async Task DecodeAudioData_hands_a_file_its_own_decoder_does_not_know_to_the_media_backend()
+    {
+        await using var session = await Session.OpenAsync("<p>web audio</p>");
+        (int Length, int Rate)? asked = null;
+        session.Backend.Decoder = (file, rate) =>
+        {
+            asked = (file.Length, rate);
+            // "ID3" opens an MP3; anything else is no format of this backend.
+            return file[0] == 0x49 ? new Media.DecodedAudio(rate, 2, [.. Enumerable.Range(0, 200).Select(i => i / 1000f)]) : null;
+        };
+
+        await session.EvaluateAsync("""
+            window.decoded = 'pending';
+            new OfflineAudioContext(1, 128, 22050).decodeAudioData(new Uint8Array([0x49, 0x44, 0x33, 4, 0, 0]).buffer).then(
+              b => decoded = [b.numberOfChannels, b.length, b.sampleRate, Math.round(b.getChannelData(1)[3] * 1000)].join(),
+              e => decoded = e.name);
+            0
+            """);
+        Assert.Equal("2,100,22050,7", await session.WaitForAsync("String(decoded)", "2,", contains: true));
+        Assert.Equal((6, 22050), asked);
+
+        await session.EvaluateAsync("""
+            decoded = 'pending';
+            new OfflineAudioContext(1, 128, 22050).decodeAudioData(new Uint8Array([1, 2, 3]).buffer).then(
+              () => decoded = 'decoded', e => decoded = e.name);
+            0
+            """);
+        Assert.Equal("EncodingError", await session.WaitForAsync("String(decoded)", "EncodingError"));
+    }
+
     internal sealed class Session : IAsyncDisposable
     {
         private readonly IEngineConnection _connection;
@@ -536,6 +567,7 @@ public sealed partial class MediaTests
             Compositor = new LayerCompositor(paint),
             Script = new JintScriptEngine(),
             Media = backend,
+            WebAudio = new ManagedWebEngine.WebAudio.ManagedWebAudioEngine(),
             KeySystems = [new ManagedWebEngine.Drm.ClearKey.ClearKeySystem()],
         };
     }

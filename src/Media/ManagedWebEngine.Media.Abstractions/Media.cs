@@ -39,6 +39,20 @@ public interface IMediaBackend
     /// yet; null where the backend has none (Media Foundation for now). In the media process (#1486) it plays there.
     /// </summary>
     IAudioOutput? CreateAudioOutput();
+
+    /// <summary>
+    /// Decodes a whole audio file (any container and codec the backend plays: MP3, Ogg Vorbis and Opus, AAC, FLAC, WAV) into
+    /// interleaved 32-bit float samples at <paramref name="sampleRate"/>, for Web Audio's <c>decodeAudioData</c> (#1510); the
+    /// first audio track only. Null when the backend cannot decode it (an unknown format, broken data, a missing codec, or a
+    /// backend without decoding: Media Foundation for now). Blocks until done; call it off the engine thread.
+    /// </summary>
+    DecodedAudio? DecodeAudio(byte[] file, int sampleRate);
+}
+
+/// <summary>A decoded audio file (#1510): interleaved 32-bit float samples, <see cref="Channels"/> per frame.</summary>
+public sealed record DecodedAudio(int SampleRate, int Channels, float[] Samples)
+{
+    public int Frames => Channels == 0 ? 0 : Samples.Length / Channels;
 }
 
 /// <summary>

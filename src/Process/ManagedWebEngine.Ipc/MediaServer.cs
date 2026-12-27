@@ -416,6 +416,10 @@ public static class MediaServer
                 case MediaMessageKind.SetTimestampOffset:
                     _tracks[id].Track.TimestampOffset = reader.ReadDouble();
                     break;
+                case MediaMessageKind.DecodeAudio:
+                    var decodeRate = reader.ReadInt32();
+                    DecodeAudio(id, decodeRate, reader.ReadBytes(reader.ReadInt32()));
+                    break;
                 case MediaMessageKind.ListDevices:
                     Send(MediaMessageKind.Reply, id, w => w.WriteDevices(
                         _capture is null ? NoCapture : _capture.UnavailableReason,
@@ -499,6 +503,38 @@ public static class MediaServer
 
             Send(MediaMessageKind.Reply, request, w => w.Write(added));
         }
+
+        // A file of decodeAudioData (#1510), decoded off the worker (it takes as long as the file is), answered with its samples;
+        // a result too large for one message is answered as not decoded.
+        private void DecodeAudio(int request, int sampleRate, byte[] file) => _ = Task.Run(() =>
+        {
+            DecodedAudio? decoded = null;
+            try
+            {
+                decoded = _backend?.DecodeAudio(file, sampleRate);
+            }
+            catch (Exception)
+            {
+                // A failing backend is a file it cannot decode.
+            }
+
+            if (decoded is not null && (long)decoded.Samples.Length * sizeof(float) > MessageFraming.MaxMessageLength - 64)
+            {
+                decoded = null;
+            }
+
+            Send(MediaMessageKind.Reply, request, w =>
+            {
+                w.Write(decoded is not null);
+                if (decoded is not null)
+                {
+                    w.Write(decoded.SampleRate);
+                    w.Write(decoded.Channels);
+                    w.Write(decoded.Samples.Length);
+                    w.Write(MemoryMarshal.AsBytes(decoded.Samples.AsSpan()));
+                }
+            });
+        });
 
         // An append or a remove, answered with its outcome, the track's buffered ranges and the player's properties once it finished.
         private void Run(int request, IMediaTrackBuffer track, ServedPlayer owner, Func<CancellationToken, Task> operation)
