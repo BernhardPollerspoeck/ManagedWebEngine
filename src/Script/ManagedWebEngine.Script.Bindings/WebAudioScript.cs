@@ -505,7 +505,7 @@ public static class WebAudioScript
               if (graphHandle === null) throw new DOMException("Failed to construct 'OfflineAudioContext': Web Audio is not available.", 'NotSupportedError');
               super(KEY, graphHandle, n);
               target = this;
-              Object.assign(self(this), { length: frames, state: 'suspended', started: false });
+              Object.assign(self(this), { length: frames, state: 'suspended', started: false, suspends: new Map(), pending: null });
             }
             get length() { return self(this).length; }
             startRendering() {
@@ -514,20 +514,71 @@ public static class WebAudioScript
               h.started = true;
               h.state = 'running';
               this.dispatchEvent(new Event('statechange'));
+              const channels = self(this).channels;
+              h.result = Array.from({ length: channels }, () => new Float32Array(h.length));
+              h.done = 0;
               return new Promise((resolve, reject) => {
-                const started = native.render(h.graph, h.length, (channels) => {
-                  if (channels === null) { reject(new DOMException('Rendering failed.', 'InvalidStateError')); return; }
-                  const buffer = AudioBuffer.wrap(this.sampleRate, channels);
-                  h.state = 'closed';
-                  this.dispatchEvent(new Event('statechange'));
-                  this.dispatchEvent(new OfflineAudioCompletionEvent('complete', { renderedBuffer: buffer }));
-                  resolve(buffer);
-                });
-                if (!started) reject(new DOMException('Rendering failed.', 'InvalidStateError'));
+                // Renders up to the next scheduled suspend (Web Audio 1.3.3), or to the end; a suspend waits for resume().
+                const next = () => {
+                  const frames = [...h.suspends.keys()].filter((f) => f >= h.done);
+                  const target = frames.length ? Math.min(...frames) : h.length;
+                  const reached = () => {
+                    if (target < h.length) {
+                      const suspended = h.suspends.get(target);
+                      h.suspends.delete(target);
+                      h.state = 'suspended';
+                      h.pending = next;
+                      this.dispatchEvent(new Event('statechange'));
+                      suspended();
+                      return;
+                    }
+                    const buffer = AudioBuffer.wrap(this.sampleRate, h.result);
+                    h.state = 'closed';
+                    this.dispatchEvent(new Event('statechange'));
+                    this.dispatchEvent(new OfflineAudioCompletionEvent('complete', { renderedBuffer: buffer }));
+                    resolve(buffer);
+                  };
+                  h.target = target;
+                  if (target === h.done) { reached(); return; }
+                  const started = native.render(h.graph, target - h.done, (rendered) => {
+                    if (rendered === null) { reject(new DOMException('Rendering failed.', 'InvalidStateError')); return; }
+                    rendered.forEach((channel, c) => h.result[c].set(channel.subarray(0, target - h.done), h.done));
+                    h.done = target;
+                    reached();
+                  });
+                  if (!started) reject(new DOMException('Rendering failed.', 'InvalidStateError'));
+                };
+                next();
               });
             }
-            resume() { return Promise.reject(new DOMException("Failed to execute 'resume' on 'OfflineAudioContext': cannot resume an offline context that has not started.", 'InvalidStateError')); }
-            suspend() { return Promise.reject(new DOMException("Failed to execute 'suspend' on 'OfflineAudioContext': suspending an offline context is not supported.", 'NotSupportedError')); }
+            resume() {
+              const h = self(this);
+              if (h.state === 'closed') return Promise.reject(new DOMException("Failed to execute 'resume' on 'OfflineAudioContext': cannot resume a closed offline context.", 'InvalidStateError'));
+              if (!h.started) return Promise.reject(new DOMException("Failed to execute 'resume' on 'OfflineAudioContext': cannot resume an offline context that has not started.", 'InvalidStateError'));
+              if (h.state === 'suspended' && h.pending) {
+                const pending = h.pending;
+                h.pending = null;
+                h.state = 'running';
+                this.dispatchEvent(new Event('statechange'));
+                pending();
+              }
+              return Promise.resolve();
+            }
+            suspend(suspendTime) {
+              const h = self(this);
+              const time = Number(suspendTime);
+              if (arguments.length === 0) return Promise.reject(new TypeError("Failed to execute 'suspend' on 'OfflineAudioContext': 1 argument required, but only 0 present."));
+              if (h.state === 'closed') return Promise.reject(new DOMException("Failed to execute 'suspend' on 'OfflineAudioContext': cannot suspend a closed offline context.", 'InvalidStateError'));
+              if (!(time >= 0)) return Promise.reject(new DOMException(`Failed to execute 'suspend' on 'OfflineAudioContext': negative suspend time (${suspendTime}) is not allowed.`, 'InvalidStateError'));
+              // The frame is quantized up to a render quantum, as Chrome does.
+              const frame = Math.ceil(Math.round(time * this.sampleRate * 1e6) / 1e6 / 128) * 128;
+              if (frame >= h.length) return Promise.reject(new DOMException(`Failed to execute 'suspend' on 'OfflineAudioContext': cannot schedule a suspend at frame ${frame} (${time} seconds) because it is greater than or equal to the total render duration of ${h.length} frames.`, 'InvalidStateError'));
+              // While a stretch renders, its end is the earliest frame a new suspend can stop at.
+              const current = !h.started ? 0 : h.state === 'running' ? h.target : h.done;
+              if (frame < current) return Promise.reject(new DOMException(`Failed to execute 'suspend' on 'OfflineAudioContext': cannot schedule a suspend at frame ${frame} (${time} seconds) because it is earlier than the current frame of ${current}.`, 'InvalidStateError'));
+              if (h.suspends.has(frame)) return Promise.reject(new DOMException(`Failed to execute 'suspend' on 'OfflineAudioContext': cannot schedule more than one suspend at frame ${frame} (${time} seconds).`, 'InvalidStateError'));
+              return new Promise((resolve) => h.suspends.set(frame, resolve));
+            }
           }
           handler(OfflineAudioContext.prototype, 'complete');
 

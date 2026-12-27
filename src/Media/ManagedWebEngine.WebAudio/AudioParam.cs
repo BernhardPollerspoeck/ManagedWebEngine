@@ -223,6 +223,12 @@ internal sealed class AudioParam : IAudioParam
     // Inserts after the events of the same time (Web Audio 1.6.3), refusing overlaps with a value curve (NotSupportedError).
     private void Insert(Event added)
     {
+        // An event in the past starts now (Web Audio 1.6.3: a start or end time before currentTime is clamped to it).
+        if (added.Time < _graph.CurrentTime)
+        {
+            added = added with { Time = _graph.CurrentTime };
+        }
+
         foreach (var e in _events)
         {
             var overlaps = e.Kind == EventKind.SetValueCurve && added.Time >= e.Time && added.Time < e.End
