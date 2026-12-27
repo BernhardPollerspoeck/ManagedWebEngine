@@ -69,6 +69,8 @@
     <ProjectReference Include="..\..\Gpu\ManagedWebEngine.Gpu.WebGl\ManagedWebEngine.Gpu.WebGl.csproj" />
     <ProjectReference Include="..\..\WebApi\ManagedWebEngine.WebApi.Storage\ManagedWebEngine.WebApi.Storage.csproj" />
     <ProjectReference Include="..\..\Media\ManagedWebEngine.Media.GStreamer\ManagedWebEngine.Media.GStreamer.csproj" />
+    <!-- The managed Web Audio renderer (#1510). -->
+    <ProjectReference Include="..\..\Media\ManagedWebEngine.WebAudio\ManagedWebEngine.WebAudio.csproj" />
     <!-- The media backend on Windows (#1204). -->
     <ProjectReference Include="..\..\Media\ManagedWebEngine.Media.MediaFoundation\ManagedWebEngine.Media.MediaFoundation.csproj" />
     <!-- Clear Key, the key system of Encrypted Media Extensions (#1206): DemoEngine.cs uses it. -->

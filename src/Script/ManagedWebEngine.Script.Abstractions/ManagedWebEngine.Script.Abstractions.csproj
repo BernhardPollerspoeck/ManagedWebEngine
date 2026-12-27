@@ -13,5 +13,7 @@
     <ProjectReference Include="..\..\Gpu\ManagedWebEngine.Gpu.Abstractions\ManagedWebEngine.Gpu.Abstractions.csproj" />
     <!-- The WebAssembly contract (#1253): the WebAssembly global compiles and instantiates through the engine the host keeps. -->
     <ProjectReference Include="..\..\Wasm\ManagedWebEngine.Wasm.Abstractions\ManagedWebEngine.Wasm.Abstractions.csproj" />
+    <!-- The Web Audio contract (#1510): the Web Audio bindings drive the graph of the context the host keeps. -->
+    <ProjectReference Include="..\..\Media\ManagedWebEngine.WebAudio.Abstractions\ManagedWebEngine.WebAudio.Abstractions.csproj" />
   </ItemGroup>
 </Project>

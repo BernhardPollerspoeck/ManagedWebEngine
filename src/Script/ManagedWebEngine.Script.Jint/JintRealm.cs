@@ -138,6 +138,8 @@ internal sealed partial class JintRealm : IScriptRealm
             _ = new IndexedDbBindings(_engine, _host, this);
             _ = new MediaBindings(_engine, _host);
             _ = new FullscreenBindings(_engine, _host, _bindings);
+            // Web Audio (#1510): AudioContext, OfflineAudioContext and the standard nodes on the host's graph.
+            _ = new WebAudioBindings(_engine, _host);
             _ = new AnimationBindings(_engine, _host, _bindings);
             // The Permissions API (#1504): navigator.permissions.query for camera, microphone and display-capture.
             _ = new PermissionsBindings(_engine, _host);
@@ -614,7 +616,7 @@ internal sealed partial class JintRealm : IScriptRealm
             var match = FramePosition().Match(frame.Trim());
             if (match.Success && match.Groups["url"].Value is not (DomBindings.SourceUrl or NetworkBindings.SourceUrl or MessagingBindings.SourceUrl
                 or CanvasBindings.SourceUrl or GpuBindings.SourceUrl or WebGlBindings.SourceUrl or StorageBindings.SourceUrl
-                or MediaBindings.SourceUrl or AnimationBindings.SourceUrl or StreamsBindings.SourceUrl or CryptoBindings.SourceUrl or WasmBindings.SourceUrl or PerformanceBindings.SourceUrl))
+                or MediaBindings.SourceUrl or WebAudioBindings.SourceUrl or AnimationBindings.SourceUrl or StreamsBindings.SourceUrl or CryptoBindings.SourceUrl or WasmBindings.SourceUrl or PerformanceBindings.SourceUrl))
             {
                 return (DisplayUrl(match.Groups["url"].Value), int.Parse(match.Groups["line"].Value, CultureInfo.InvariantCulture),
                     int.Parse(match.Groups["column"].Value, CultureInfo.InvariantCulture));

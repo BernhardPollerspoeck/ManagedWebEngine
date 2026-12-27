@@ -109,6 +109,8 @@ public static class HeadlessEngine
             VectorImages = new SvgImageDecoder(),
             // GStreamer on Linux where it is installed (#1203); otherwise none, and the media elements say "Media not available".
             Media = GStreamerMediaBackend.TryCreate(),
+            // Web Audio (#1510): the managed renderer; a real-time context plays through the media backend's audio output.
+            WebAudio = new ManagedWebEngine.WebAudio.ManagedWebAudioEngine(),
             KeySystems = [new ManagedWebEngine.Drm.ClearKey.ClearKeySystem()],
             Script = ownScriptEngine ? new ILScriptEngine() : new JintScriptEngine(),
             Timings = timings,

@@ -146,6 +146,7 @@
     <Project Path="tests/ManagedWebEngine.Paint.Skia.Tests/ManagedWebEngine.Paint.Skia.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Layout.Tests/ManagedWebEngine.Layout.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Media.GStreamer.Tests/ManagedWebEngine.Media.GStreamer.Tests.csproj" />
+    <Project Path="tests/ManagedWebEngine.WebAudio.Tests/ManagedWebEngine.WebAudio.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Drm.ClearKey.Tests/ManagedWebEngine.Drm.ClearKey.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Host.Headless.Tests/ManagedWebEngine.Host.Headless.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Host.Core.Tests/ManagedWebEngine.Host.Core.Tests.csproj" />

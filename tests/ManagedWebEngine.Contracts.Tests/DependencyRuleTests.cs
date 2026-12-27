@@ -24,6 +24,7 @@ public sealed class DependencyRuleTests
         ["ManagedWebEngine.Script.Abstractions"] =
         [
             "ManagedWebEngine.Dom", "ManagedWebEngine.Paint.Abstractions", "ManagedWebEngine.WebApi.Abstractions", "ManagedWebEngine.Gpu.Abstractions",
+            "ManagedWebEngine.WebAudio.Abstractions",
             // #1253: the WebAssembly global passes through to the host's WebAssembly engine.
             "ManagedWebEngine.Wasm.Abstractions",
         ],
@@ -40,6 +41,8 @@ public sealed class DependencyRuleTests
         ["ManagedWebEngine.Wasm.Abstractions"] = [],
         // #1386: the WebAuthn authenticator contract with its CBOR, own types only.
         ["ManagedWebEngine.Auth.Abstractions"] = [],
+        // #1510: the Web Audio contract (graph, nodes, parameters, buffers), own types only.
+        ["ManagedWebEngine.WebAudio.Abstractions"] = [],
     };
 
     // Section 6: the accessibility tree is a library of the engine (no contract of its own), used by Core.

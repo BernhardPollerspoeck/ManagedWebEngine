@@ -160,6 +160,8 @@ internal static class DemoEngine
             // The video and audio elements play through Media Foundation on Windows (#1204) and through GStreamer on Linux where
             // it is installed (#1203); otherwise none, and the media elements say "Media not available".
             Media = OperatingSystem.IsWindows() ? new MediaFoundationBackend() : GStreamerMediaBackend.TryCreate(),
+            // Web Audio (#1510): the managed renderer; a real-time context plays through the media backend's audio output.
+            WebAudio = new ManagedWebEngine.WebAudio.ManagedWebAudioEngine(),
             KeySystems = [new ManagedWebEngine.Drm.ClearKey.ClearKeySystem()],
             // Jint, or with --script-engine il the own engine (#1473).
             Script = OwnScriptEngine ? new ILScriptEngine() : new JintScriptEngine(),
