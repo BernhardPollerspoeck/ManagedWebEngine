@@ -4207,6 +4207,17 @@ calls `Render` (interleaved, whole 128-frame quanta) or a worker thread `RenderO
 set as `EngineServices.WebAudio` by the headless host, the renderer program and the demos. Out of process the renderer
 renders the graph itself and plays it through the media process's audio output (9.139).
 
+After the review: the JavaScript of the bindings is engine-neutral, `WebAudioScript` in Script.Bindings (9.102, as
+`NetworkScript`); Jint's `WebAudioBindings` only adds the native functions, whose graph objects are opaque script objects
+held by the wrappers (no handle table), so a dropped node is collected. A started source is held by its context until its
+`ended` event. `IAudioNode.Release()` (the wrapper was collected, through a `FinalizationRegistry`) lets the graph drop a
+node once nothing plays into it and it does not play itself, disconnecting its outputs, so a node per sound does not add to
+every quantum. `AudioBufferData.MaxSamples` (64 Mi floats) bounds the WAV decoder and `RenderOffline`, which also takes a
+cancellation token that Core cancels when the document closes; the WAV decoder takes only the rates 3000 to 768000.
+`DecodedAudio.MaxSamples` bounds the media backend's decoding while it decodes, and the media process decodes at most two
+files of a renderer at a time. A context whose document may not use `autoplay` never starts, also after a click; closing a
+context rejects its waiting `resume()` promises; an audio output that fails hands over to the clock thread.
+
 `decodeAudioData` takes WAV in the renderer's own decoder; every other file goes to the media backend:
 `IMediaBackend.DecodeAudio(byte[] file, int sampleRate)` returns a `DecodedAudio(SampleRate, Channels, Samples)` of
 interleaved 32-bit floats at the context's rate, or null (unknown format, broken data, a missing codec). GStreamer decodes
