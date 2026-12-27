@@ -116,7 +116,7 @@ describe() {
     # The oldest commit of HEAD's first-parent line that contains it: the merge that brought it in (none when it lies on
     # that line itself).
     merge=$(git rev-list --first-parent --ancestry-path="$sha" "$sha..$head_commit" 2>/dev/null | tail -n 1)
-    if [ -n "$merge" ] && ! git rev-list --first-parent "$head_commit" | grep -qx "$(git rev-parse "$sha")"; then
+    if [ -n "$merge" ] && ! git rev-list --first-parent "$head_commit" | grep -x "$(git rev-parse "$sha")" > /dev/null; then
       pr="not known; merged with \`$(git rev-parse --short "$merge")\` $(git log -1 --format=%s "$merge")"
     else
       pr="not known (no merge on the way to HEAD)"
@@ -327,7 +327,7 @@ else
       fi
       [ -s "$results/bisect/$suite/caused-$round.txt" ] || cp "$only" "$results/bisect/$suite/caused-$round.txt"
       {
-        echo "**Caused by** $(describe "$bad"), $(grep -c . "$results/bisect/$suite/caused-$round.txt") tests:"
+        echo "**Caused by** $(describe "$bad"). Its tests ($(grep -c . "$results/bisect/$suite/caused-$round.txt")):"
         echo
         tests_of "$results/bisect/$suite/caused-$round.txt"
         [ "$round" -eq 1 ] && [ "$good_result" -eq 125 ] && { echo; echo "(The last green commit could not be checked: it did not build or its runner failed; the bisect took it as good.)"; }

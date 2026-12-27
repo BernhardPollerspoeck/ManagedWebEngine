@@ -635,7 +635,7 @@ gate_report_section() {
     if [ "$newly_skipped_count" -gt 0 ]; then echo; head -n 20 "$results/gate/newly-skipped.txt" | sed 's/\t/ › /; s/^/- newly skipped: `/; s/$/`/'; fi
     if [ "$new_classes_count" -gt 0 ] || [ "$no_longer_skipped_count" -gt 0 ]; then
       echo
-      echo "Not on the lists yet: $new_classes_count test classes that ran (\`gate/new-classes.txt\`) and $no_longer_skipped_count listed skipped tests that ran (\`gate/no-longer-skipped.txt\`); take them over into the lists, so the gate guards them too."
+      echo "Not on the lists yet: $new_classes_count test classes that ran (\`gate/new-classes.txt\`) and $no_longer_skipped_count listed skipped tests that are not skipped now (\`gate/no-longer-skipped.txt\`); take them over into the lists, so the gate guards them too."
     fi
   else
     echo "Not compared: \`tests/gate-test-classes.txt\` and \`tests/gate-skipped-tests.txt\` are not checked in yet. This run wrote them as \`gate/test-classes.txt\` and \`gate/skipped-tests.txt\`; check them in under those names."
