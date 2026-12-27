@@ -75,8 +75,7 @@ internal sealed class IndexedDbBindings
                 return new KeyValuePair<IndexedDbKey, IReadOnlyList<IndexedDbKey>>(Key(entry[0]), Keys(entry[1]));
             }).ToArray();
             var index = new IndexedDbIndexSchema(Text(a, 2), KeyPath(Arg(a, 3))!, Operations.ToBoolean(Arg(a, 4)), Operations.ToBoolean(Arg(a, 5)));
-            Tx(a).CreateIndex(Text(a, 1), index, entries);
-            return Undefined.Value;
+            return Tx(a).CreateIndex(Text(a, 1), index, entries);
         });
         Set(native, "deleteIndex", a => Void(() => Tx(a).DeleteIndex(Text(a, 1), Text(a, 2))));
         Set(native, "renameIndex", a => Void(() => Tx(a).RenameIndex(Text(a, 1), Text(a, 2), Text(a, 3))));

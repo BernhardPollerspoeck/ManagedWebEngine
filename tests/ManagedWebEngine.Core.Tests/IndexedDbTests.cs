@@ -215,7 +215,7 @@ public sealed class IndexedDbTests
         // The same bytes of the structured clone codec in Jint and in the own engine (#1493): each writes, the other reads.
         const string write = """
             const open = indexedDB.open('shared', 1);
-            open.onupgradeneeded = () => open.result.createObjectStore('values');
+            open.onupgradeneeded = () => open.result.createObjectStore('values').createIndex('byText', 'text');
             const db = await req(open);
             const tx = db.transaction('values', 'readwrite');
             const store = tx.objectStore('values');
@@ -233,12 +233,14 @@ public sealed class IndexedDbTests
             log(v.text, Object.is(v.number, -0.5), typeof v.big, String(v.big), v.nested.a.length, 1 in v.nested.a, v.nested.b === v.nested.c);
             log(v.date.toISOString(), v.re.source, v.re.flags, v.map.get('k'), [...v.set].join(), v.bytes.constructor.name, [...v.bytes].join());
             log(String(v.nothing), 'undef' in v, String(v.undef), v.yes, JSON.stringify(await req(store.getAllKeys())), await req(store.get([1, 'two'])));
+            log('index', await req(store.index('byText').getKey('héllo')));
             """;
         string[] expected =
         [
             "héllo true bigint 12345678901234567890 3 false true",
             "1970-01-02T00:00:00.000Z a+b gi 1 2,x Uint8Array 1,2,255",
             "null true undefined true [\"record\",[1,\"two\"]] plain",
+            "index record",
         ];
         foreach (var (writer, reader) in new (IScriptEngine, IScriptEngine)[] { (new JintScriptEngine(), new ILScriptEngine()), (new ILScriptEngine(), new JintScriptEngine()) })
         {
