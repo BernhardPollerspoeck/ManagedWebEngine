@@ -147,6 +147,7 @@ internal sealed partial class ScriptRunner
         }
 
         _audioContexts.Clear();
+        CloseAudioWorklets();
         _audioWork.Cancel();
         _audioWork.Dispose();
     }

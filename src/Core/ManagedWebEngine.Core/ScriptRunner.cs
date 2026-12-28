@@ -85,7 +85,8 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
         Func<string, IReadOnlyList<string>, CancellationToken, Task<IWebSocketConnection>>? connectWebSocket = null,
         IScriptDebugHost? debugger = null, bool ownerIsSecure = true,
         Func<ScriptRequest, Func<int, string?, Stream, CancellationToken, Task>, CancellationToken, Task>? fetchStream = null,
-        IWasmEngine? wasm = null, bool crossOriginIsolated = false, ScriptNavigator? workerNavigator = null)
+        IWasmEngine? wasm = null, bool crossOriginIsolated = false, ScriptNavigator? workerNavigator = null,
+        ScriptAudioWorkletScope? audioWorklet = null)
     {
         _workerNavigator = workerNavigator;
         _fetchStream = fetchStream;
@@ -109,7 +110,8 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
         _realm = engine.CreateRealm(new ScriptRealmOptions(document.Url.Href, this)
         {
             Limits = limits,
-            Document = worker is null ? document : null,
+            Document = worker is null && audioWorklet is null ? document : null,
+            AudioWorklet = audioWorklet,
             Worker = worker is null ? null : new ScriptWorkerScope(worker.WorkerPort, worker.Name),
             Cancellation = worker?.Cancellation ?? default,
             Debugger = debugger,

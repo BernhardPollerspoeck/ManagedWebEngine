@@ -54,21 +54,19 @@ internal sealed class AudioGraph : IAudioGraph
     public int Channels { get; }
 
     /// <summary>The first frame of the quantum being rendered.</summary>
-    internal long Frame { get; private set; }
+    internal long Frame
+    {
+        get => _frame;
+        private set => Volatile.Write(ref _frame, value);
+    }
+
+    private long _frame;
 
     /// <summary>The number of the quantum being rendered: a node is processed once per epoch.</summary>
     internal long Epoch { get; private set; }
 
-    public long RenderedFrames
-    {
-        get
-        {
-            lock (Sync)
-            {
-                return Frame;
-            }
-        }
-    }
+    // Read without the lock: a worklet's currentFrame is read on its message threads while the rendering thread holds it (#1511).
+    public long RenderedFrames => Volatile.Read(ref _frame);
 
     public double CurrentTime => RenderedFrames / (double)SampleRate;
 
