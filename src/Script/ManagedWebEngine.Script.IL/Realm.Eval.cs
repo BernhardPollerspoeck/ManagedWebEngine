@@ -42,8 +42,10 @@ internal sealed partial class Realm
     /// Compiles and runs eval code in a frame of its own (Error.prototype.stack names it &lt;anonymous&gt;, as V8 does). With a
     /// <paramref name="debugger"/> the code is a script of its own (no URL, as Chrome's VM scripts) with sequence points, made
     /// once per text and strictness in the realm (<see cref="DebugEval"/>); otherwise it comes from the engine's eval cache.
+    /// <paramref name="origin"/> names the frame of an engine's own script (RunBindingScript), so the console leaves it out.
     /// </summary>
-    private object CompileAndRunEval(string text, bool strict, Env? env, bool inParameters, ILDebugger? debugger)
+    private object CompileAndRunEval(string text, bool strict, Env? env, bool inParameters, ILDebugger? debugger,
+        ScriptOrigin? origin = null)
     {
         EvalCode code;
         try
@@ -69,7 +71,7 @@ internal sealed partial class Realm
             throw new JsThrow(MakeError("SyntaxError", "This control flow is not supported yet (" + compileError.Message + ")"));
         }
 
-        EnterCall(null, AnonymousOrigin);
+        EnterCall(null, origin ?? AnonymousOrigin);
         try
         {
             return code(env);

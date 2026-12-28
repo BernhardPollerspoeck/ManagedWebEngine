@@ -284,8 +284,8 @@ public sealed class WorkerTests
     [Fact]
     public async Task Errors_and_reportError_in_a_worker_of_the_own_engine_reach_its_global_the_worker_and_the_console()
     {
-        // The own engine (#1493): the error events and reports of the two tests above, without the script positions, which
-        // Script.IL does not give its errors yet.
+        // The own engine (#1493): the error events and reports of the two tests above; the console shows the frames (#1497),
+        // where the error was made, without those of the engine's own messaging script.
         var lines = await RunOnAsync("il", """
             const w = new Worker('/throw.js');
             let errors = 0;
@@ -310,15 +310,15 @@ public sealed class WorkerTests
             throw new Error('boom');
             """));
 
-        Assert.Contains("Uncaught Error: boom [/throw.js]", lines);
+        Assert.Contains("Uncaught Error: boom\n    at /throw.js:9:7 [/throw.js]", lines);
         Assert.Contains("error event true Uncaught Error: boom /throw.js true", lines);
-        Assert.Contains("Uncaught TypeError: in handler [/throw.js]", lines);
+        Assert.Contains("Uncaught TypeError: in handler\n    at onmessage (/throw.js:2:33) [/throw.js]", lines);
         Assert.Contains("error event true Uncaught TypeError: in handler /throw.js true", lines);
         Assert.Contains("global true true Uncaught Error: x [/throw.js]", lines);
-        Assert.Contains("Uncaught Error: x [/throw.js]", lines);
+        Assert.Contains("Uncaught Error: x\n    at onmessage (/throw.js:5:15) [/throw.js]", lines);
         Assert.Contains("global true true Uncaught Error: canceled [/throw.js]", lines);
         Assert.Contains("error event true Uncaught Error: x /throw.js true", lines);
-        Assert.DoesNotContain("Uncaught Error: canceled [/throw.js]", lines);
+        Assert.DoesNotContain(lines, line => line.StartsWith("Uncaught Error: canceled", StringComparison.Ordinal));
         Assert.Equal(3, lines.Count(line => line.StartsWith("error event", StringComparison.Ordinal)));
     }
 

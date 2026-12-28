@@ -675,7 +675,9 @@ internal sealed partial class Realm : IScriptRealm
         object? value;
         try
         {
-            error = Execute(url, () => Operations.Call(ToolEval(text), Undefined.Value, arguments, url), out value, out _);
+            // Its frames carry the script's managedwebengine: URL, which the console's stacks leave out (ScriptRunner), as for Jint.
+            error = Execute(url, () => Operations.Call(CompileAndRunEval(text, false, null, false, null, new ScriptOrigin(url, 0)), Undefined.Value,
+                arguments, url), out value, out _);
         }
         finally
         {
