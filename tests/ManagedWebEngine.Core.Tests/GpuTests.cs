@@ -9,6 +9,7 @@ using ManagedWebEngine.Layout.Block;
 using ManagedWebEngine.Layout.Inline;
 using ManagedWebEngine.Layout.Paint;
 using ManagedWebEngine.Paint.Skia;
+using ManagedWebEngine.Script.IL;
 using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.Text.HarfBuzz;
 using ManagedWebEngine.Text.Unicode;
@@ -36,21 +37,25 @@ public sealed class GpuTests
         </script>
         """;
 
-    [Fact]
-    public async Task Without_an_adapter_requestAdapter_resolves_to_null_and_the_page_goes_on()
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task Without_an_adapter_requestAdapter_resolves_to_null_and_the_page_goes_on(string engine)
     {
-        await using var session = await Session.OpenAsync(new FakeGpu(hasAdapter: false));
+        await using var session = await Session.OpenAsync(new FakeGpu(hasAdapter: false), engine);
 
         var answer = await session.EvaluateAsync("window.adapterResult.then((r) => r + ' ' + document.getElementById('after').textContent)");
 
         Assert.Equal("\"null went on\"", answer);
     }
 
-    [Fact]
-    public async Task Device_calls_pass_through_with_their_descriptors_data_and_error_scopes()
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task Device_calls_pass_through_with_their_descriptors_data_and_error_scopes(string engine)
     {
         var gpu = new FakeGpu(hasAdapter: true);
-        await using var session = await Session.OpenAsync(gpu);
+        await using var session = await Session.OpenAsync(gpu, engine);
 
         var answer = await session.EvaluateAsync("""
             (async () => {
@@ -78,11 +83,13 @@ public sealed class GpuTests
         Assert.True(gpu.Device.Disposed);
     }
 
-    [Fact]
-    public async Task A_canvas_with_a_webgpu_context_shows_its_presented_frame_follows_its_size_and_has_no_2d_context()
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task A_canvas_with_a_webgpu_context_shows_its_presented_frame_follows_its_size_and_has_no_2d_context(string engine)
     {
         var gpu = new FakeGpu(hasAdapter: true);
-        await using var session = await Session.OpenAsync(gpu);
+        await using var session = await Session.OpenAsync(gpu, engine);
 
         var answer = await session.EvaluateAsync("""
             (async () => {
@@ -129,9 +136,15 @@ public sealed class GpuTests
             _messages = connection.ReadMessagesAsync(_timeout.Token).GetAsyncEnumerator(_timeout.Token);
         }
 
-        public static async Task<Session> OpenAsync(IGpu gpu)
+        public static async Task<Session> OpenAsync(IGpu gpu, string engine)
         {
-            var session = new Session(InProcessEngine.Start(Services(gpu)));
+            var services = Services(gpu);
+            if (engine == "il")
+            {
+                services = services with { Script = new ILScriptEngine() };
+            }
+
+            var session = new Session(InProcessEngine.Start(services));
             await session.SendAsync(new CreatePage(Page, Width, Height, 1));
             await session.SendAsync(new Navigate(Page, new NavigationId(1), "data:text/html," + Uri.EscapeDataString(Html)));
             var complete = false;

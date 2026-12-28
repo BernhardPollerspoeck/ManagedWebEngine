@@ -7,6 +7,7 @@ using Jint.Runtime;
 using Jint.Runtime.Interop;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Gpu;
+using ManagedWebEngine.Script.Bindings;
 
 namespace ManagedWebEngine.Script.Jint.Bindings;
 
@@ -19,7 +20,9 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 internal sealed partial class GpuBindings : IDisposable
 {
     /// <summary>The script URL of the WebGPU interfaces' JavaScript; never a page position.</summary>
-    public const string SourceUrl = "managedwebengine:gpu-bindings";
+    public const string SourceUrl = GpuScript.SourceUrl;
+
+    private const string Source = GpuScript.Source;
 
     private readonly Engine _engine;
     private readonly IScriptHost _host;
