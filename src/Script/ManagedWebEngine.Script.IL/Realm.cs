@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Script.IL.Bindings;
 using ManagedWebEngine.Script.Parser;
 
@@ -58,6 +59,13 @@ internal sealed partial class Realm : IScriptRealm
                 // and AbortSignal (#1492).
                 Bindings = new DomBindings(this, options.Document);
             }
+            else if (options.Worker is not null)
+            {
+                // A dedicated worker's global scope (#1493), as in Jint: the event interfaces over a document no script can
+                // reach, no DOM.
+                var scope = Url.TryParse(options.DocumentUrl, null, out var url) || Url.TryParse("about:blank", null, out url) ? url! : null!;
+                Bindings = new DomBindings(this, new Document(scope), worker: true);
+            }
         }
         finally
         {
@@ -68,6 +76,15 @@ internal sealed partial class Realm : IScriptRealm
         {
             // The network and data APIs (#1492): the streams' and the network's shared JavaScript, each a job of its own.
             _ = new NetworkBindings(this, options.DocumentUrl);
+            // Web storage, cookies, IndexedDB, messaging and structuredClone (#1493): the shared JavaScript of Script.Bindings.
+            // A worker has neither (as in Jint): web storage and IndexedDB stay with the window.
+            if (options.Worker is null)
+            {
+                _ = new StorageBindings(this);
+                _indexedDb = new IndexedDbBindings(this, Bindings);
+            }
+
+            InstallMessaging();
         }
     }
 
@@ -315,6 +332,44 @@ internal sealed partial class Realm : IScriptRealm
         });
     }
 
+    /// <summary>
+    /// <c>importScripts</c> in a worker (#1493): the classic script runs in the global scope at once; its syntax error or
+    /// exception is thrown to the caller, as in Jint.
+    /// </summary>
+    public void RunImportedScript(ScriptSource source)
+    {
+        var parsed = _engine.Parse(source.Text);
+        if (parsed.Error is { } syntax)
+        {
+            throw new JsThrow(MakeError("SyntaxError", syntax.Message));
+        }
+
+        FunctionCode code;
+        try
+        {
+            code = _engine.Compile(parsed.Program!, source.Text);
+        }
+        catch (NotSupportedSyntaxException notSupported)
+        {
+            throw new JsThrow(MakeError("SyntaxError", notSupported.Message));
+        }
+        catch (InvalidOperationException compileError)
+        {
+            throw new JsThrow(MakeError("SyntaxError", "This control flow is not supported yet (" + compileError.Message + ")"));
+        }
+
+        var previousUrl = _scriptUrl;
+        _scriptUrl = source.Url;
+        try
+        {
+            code(null, GlobalObject, [], Undefined.Value);
+        }
+        finally
+        {
+            _scriptUrl = previousUrl;
+        }
+    }
+
     public ScriptResult Invoke(ScriptCallback callback, IReadOnlyList<object?>? arguments = null)
     {
         if (callback is HostCallback hostCallback)
@@ -347,9 +402,13 @@ internal sealed partial class Realm : IScriptRealm
         }
     }
 
+    // The IndexedDB bindings of a realm with a document: their open transactions end with the realm (#1565).
+    private readonly IndexedDbBindings? _indexedDb;
+
     public void Dispose()
     {
         _disposed = true;
+        _indexedDb?.AbortOpenTransactions();
         GlobalLexicals.Clear();
         _handles.Clear();
         FailPendingPromises();
@@ -617,9 +676,10 @@ internal sealed partial class Realm : IScriptRealm
     /// <summary>The URL of the realm's document, for the bindings' reports.</summary>
     public string DocumentUrl => _options.DocumentUrl;
 
+    // A host value in this realm; null is JavaScript's null, as in Jint (the service worker scripts test a result for null, #1493).
     private object FromHost(object? value) => value switch
     {
-        null => Undefined.Value,
+        null => null!,
         bool b => b,
         int i => (double)i,
         double d => d,

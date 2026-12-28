@@ -218,49 +218,63 @@ internal sealed partial class DomBindings
             yield return new InterfaceDefinition(definition.Name, definition.Parent, 0, null, members);
         }
 
+        // One interface for element.style and getComputedStyle (CSSOM 6.7): a declaration block, or a computed style, which is
+        // read-only (#1493: two interfaces of the same name left the computed style with the block's prototype).
         yield return new InterfaceDefinition("CSSStyleDeclaration", null, 0, null,
         [
-            new AttributeMember("cssText", self => This<StyleData>(self).Block.CssText,
-                (self, value) => This<StyleData>(self).Block.SetCssText(NullToEmpty(value))),
-            new AttributeMember("length", self => (double)This<StyleData>(self).Block.Count),
-            new AttributeMember("parentRule", self =>
+            new AttributeMember("cssText",
+                self => StyleMember(self, style => style.Block.CssText, computed => string.Join(" ", computed.Select(pair => $"{pair.Key}: {pair.Value};"))),
+                (self, value) => StyleMember(self, style =>
+                {
+                    style.Block.SetCssText(NullToEmpty(value));
+                    return Undefined.Value;
+                }, _ => throw ComputedStyleReadOnly("set the 'cssText' property on"))),
+            new AttributeMember("length", self => StyleMember(self, style => (double)style.Block.Count, computed => (double)computed.Count)),
+            new AttributeMember("parentRule", self => StyleMember(self, _ => null!, _ => null!)),
+            new AttributeMember("cssFloat",
+                self => StyleMember(self, style => style.Block.GetPropertyValue("float"), computed => computed.GetValueOrDefault("float", string.Empty)),
+                (self, value) => StyleMember(self, style =>
+                {
+                    style.Block.SetProperty("float", NullToEmpty(value), string.Empty);
+                    return Undefined.Value;
+                }, _ => throw ComputedStyleReadOnly("set the 'cssFloat' property on"))),
+            new OperationMember("item", 1, (self, args) => StyleMember(self, style =>
             {
-                This<StyleData>(self);
-                return null!;
-            }),
-            new AttributeMember("cssFloat", self => This<StyleData>(self).Block.GetPropertyValue("float"),
-                (self, value) => This<StyleData>(self).Block.SetProperty("float", NullToEmpty(value), string.Empty)),
-            new OperationMember("item", 1, (self, args) =>
-            {
-                var block = This<StyleData>(self).Block;
                 WebIdl.Require(args, 1, "CSSStyleDeclaration", "item");
-                return block.Item(UnsignedLong(args[0])) ?? string.Empty;
-            }),
-            new OperationMember("getPropertyValue", 1, (self, args) =>
+                return style.Block.Item(UnsignedLong(args[0])) ?? string.Empty;
+            }, computed =>
             {
-                var block = This<StyleData>(self).Block;
+                var index = args.Length > 0 ? Operations.ToUint32(Operations.ToNumber(args[0])) : 0;
+                return index < computed.Count ? computed.Keys.ElementAt((int)index) : string.Empty;
+            })),
+            new OperationMember("getPropertyValue", 1, (self, args) => StyleMember(self, style =>
+            {
                 WebIdl.Require(args, 1, "CSSStyleDeclaration", "getPropertyValue");
-                return block.GetPropertyValue(WebIdl.DomString(args[0]));
-            }),
-            new OperationMember("getPropertyPriority", 1, (self, args) =>
+                return style.Block.GetPropertyValue(WebIdl.DomString(args[0]));
+            }, computed =>
             {
-                var block = This<StyleData>(self).Block;
+                WebIdl.Require(args, 1, "CSSStyleDeclaration", "getPropertyValue");
+                var name = WebIdl.DomString(args[0]);
+                return computed.TryGetValue(name.StartsWith("--", StringComparison.Ordinal) ? name : name.ToLowerInvariant(), out var value)
+                    ? value
+                    : string.Empty;
+            })),
+            new OperationMember("getPropertyPriority", 1, (self, args) => StyleMember(self, style =>
+            {
                 WebIdl.Require(args, 1, "CSSStyleDeclaration", "getPropertyPriority");
-                return block.GetPropertyPriority(WebIdl.DomString(args[0]));
-            }),
-            new OperationMember("setProperty", 2, (self, args) =>
+                return style.Block.GetPropertyPriority(WebIdl.DomString(args[0]));
+            }, _ => string.Empty)),
+            new OperationMember("setProperty", 2, (self, args) => StyleMember(self, style =>
             {
-                var block = This<StyleData>(self).Block;
                 WebIdl.Require(args, 2, "CSSStyleDeclaration", "setProperty");
-                block.SetProperty(WebIdl.DomString(args[0]), NullToEmpty(args[1]), WebIdl.Arg(args, 2) is Undefined ? string.Empty : NullToEmpty(args[2]));
+                style.Block.SetProperty(WebIdl.DomString(args[0]), NullToEmpty(args[1]), WebIdl.Arg(args, 2) is Undefined ? string.Empty : NullToEmpty(args[2]));
                 return Undefined.Value;
-            }),
-            new OperationMember("removeProperty", 1, (self, args) =>
+            }, _ => throw ComputedStyleReadOnly("execute 'setProperty' on"))),
+            new OperationMember("removeProperty", 1, (self, args) => StyleMember(self, style =>
             {
-                var block = This<StyleData>(self).Block;
                 WebIdl.Require(args, 1, "CSSStyleDeclaration", "removeProperty");
-                return block.RemoveProperty(WebIdl.DomString(args[0]));
-            }),
+                return style.Block.RemoveProperty(WebIdl.DomString(args[0]));
+            }, _ => throw ComputedStyleReadOnly("execute 'removeProperty' on"))),
             .. ArrayIteration(withForEach: false),
         ]);
         yield return new InterfaceDefinition("DOMStringMap", null, 0, null, []);
