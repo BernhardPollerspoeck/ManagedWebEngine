@@ -103,6 +103,9 @@ internal sealed class AudioGraph : IAudioGraph
             AudioNodeKind.Analyser => new AnalyserNode(this),
             AudioNodeKind.ChannelSplitter => new ChannelSplitterNode(this, options.Channels),
             AudioNodeKind.ChannelMerger => new ChannelMergerNode(this, options.Channels),
+            AudioNodeKind.AudioWorklet => new WorkletNode(this, options),
+            AudioNodeKind.MediaInput => new MediaInputNode(this, options.Input ?? throw new WebAudioException("TypeError", "A media input node needs its input.")),
+            AudioNodeKind.MediaOutput => new MediaOutputNode(this, options.Sink ?? throw new WebAudioException("TypeError", "A media output node needs its sink.")),
             _ => throw new WebAudioException("NotSupportedError", $"No node of kind {kind}."),
         };
         lock (Sync)
@@ -317,7 +320,7 @@ internal sealed class AudioGraph : IAudioGraph
         var bus = _destination.Pull(0);
         foreach (var node in _nodes)
         {
-            if (node.NumberOfOutputs > 0)
+            if (node.Renders)
             {
                 node.Pull(0);
             }
