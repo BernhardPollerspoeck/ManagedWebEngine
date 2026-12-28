@@ -324,29 +324,32 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   `the-audiocontext-interface/suspend-with-navigation.html` (it needs the back-forward cache's helpers) and
   `webaudio/idlharness.https.window.js` (it needs the IDL files). Its testharness.js pages run in the nightly run of every
   page (`--wpt-testharness-all`) and in a ticket run that changes them, not in the default one.
-  What still fails (3713 of 3966 subtests pass, measured 2026-12-28 in #1573 on the webaudio pages alone; #1510 measured 3696
+  What still fails (3741 of 3970 subtests pass, measured 2026-12-28 in #1573 on the webaudio pages alone; #1510 measured 3696
   of 3970):
   - Rendering compared with expected buffers: the sub-sample start and stitching of buffer sources
     (`sub-sample-buffer-stitching`, `sub-sample-scheduling`), negative and k-rate playback rates
     (`audiobuffersource-playbackrate-negative`, `audiobuffersource-duration-loop-playbackrate`,
-    `k-rate-audiobuffersource-connections`), the output channel count over time (`audiobuffersource-output-channel-count`,
-    `delaynode-channel-count-1`), the stereo panner's `.value` setter (`the-stereopanner-interface/no-dezippering`),
+    `k-rate-audiobuffersource-connections`), the delay's output channel count over time (`delaynode-channel-count-1`),
     per-sample biquad coefficients (`biquad-automation`), the convolver's precision (`convolution-mono-mono`), the panner's
-    automation and distance and its rounding (`panner-automation-*`, `panner-equalpower*`, `automation-changes`,
-    `test-pannernode-automation`, `k-rate-panner`, `stereopannernode-panning`), HRTF (`offline-hrtf-active-immediately`,
-    `panner-hrtf-negative-elevation`: rendered as equal-power; HRTF needs a set of measured head-related impulse responses).
+    automation and distance (`panner-automation-*`, `panner-equalpower-stereo`, `test-pannernode-automation`,
+    `k-rate-panner`), HRTF (`offline-hrtf-active-immediately`, `panner-hrtf-negative-elevation`: rendered as
+    equal-power; HRTF needs a set of measured head-related impulse responses).
   - Interfaces the engine does not have, deferred in #1573 with their reasons: `renderSizeHint` and `renderQuantumSize`
     (the renderer's quantum is the fixed 128 frames of the graph contract; another size changes the contract and every
     node's processing), `OfflineAudioContext.close` and incremental rendering (`startRendering(frames)` and `length:
     null` build on `renderSizeHint`), `playbackStats` (it needs the underrun and latency figures of a real audio output,
     which the runner has none of), `ScriptProcessorNode` (deprecated; it needs script callbacks between quanta of the
-    render thread), SharedArrayBuffer views (the script engines have no SharedArrayBuffer), `setSinkId` (not in #1510),
+    render thread), `setSinkId` (not in #1510),
     and some setValueCurve overlap rules (`event-insertion`, `audioparam-setValueCurve-exceptions`,
     `audioparam-cancel-and-hold`, `cancel-scheduled-values`).
   - Fixed in #1573: an oscillator at or above Nyquist is silent (`detune-limiting`), a buffer source started without a
     buffer ends at once (`audiobuffersource-start-null-buffer`), the `latencyHint` checks, the destination's
-    `channelCount` (1 to `maxChannelCount` for an AudioContext) and `numberOfOutputs` (0), and the float checks of
-    `setPosition`, `setOrientation` and `createPeriodicWave`.
+    `channelCount` (1 to `maxChannelCount` for an AudioContext) and `numberOfOutputs` (0), a buffer source outputs one
+    channel when it does not play (`audiobuffersource-output-channel-count`), the equal-power gains of the stereo panner
+    and the panner in double precision (`the-stereopanner-interface/no-dezippering`, `stereopannernode-panning`,
+    `panner-equalpower`, `automation-changes`), the float checks of
+    `setPosition`, `setOrientation` and `createPeriodicWave`, and SharedArrayBuffer views refused by `copyFromChannel`
+    and `copyToChannel`.
   - The runner and documents: contexts of removed or navigated frames and other realms
     (`audiocontext-not-fully-active`, `*-detached-execution-context`, `*-after-discard`, `audionode-iframe`,
     `getoutputtimestamp-cross-realm`), real-time pages that wait for a running context the runner never activates

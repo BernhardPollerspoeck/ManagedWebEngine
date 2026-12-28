@@ -77,9 +77,10 @@ internal abstract class ScheduledSourceNode(AudioGraph graph, AudioNodeKind kind
             Finish();
         }
 
+        // A source that is not playing (not started, or ended) outputs one silent channel, whatever its buffer (Chrome).
         if (_ended || !Started)
         {
-            output.SetChannels(OutputChannels);
+            output.SetChannels(1);
             output.Zero();
             return;
         }

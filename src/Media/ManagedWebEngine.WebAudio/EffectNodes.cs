@@ -573,14 +573,17 @@ internal static class StereoLimits
         }
     }
 
-    /// <summary>Pans frame <paramref name="i"/>; <paramref name="position"/> is the pan in [-1, 1] (or the azimuth over 90).</summary>
+    /// <summary>
+    /// Pans frame <paramref name="i"/>; <paramref name="position"/> is the pan in [-1, 1] (or the azimuth over 90). The gains are
+    /// computed in double precision, as Chrome does, so a hard pan leaves cos(pi/2) = 6.1e-17 and not the float's -4.4e-8.
+    /// </summary>
     public static void Pan(AudioBus input, int i, float position, AudioBus output)
     {
         if (input.Channels == 1)
         {
-            var x = (position + 1) / 2;
-            output[0][i] = input[0][i] * MathF.Cos(x * MathF.PI / 2);
-            output[1][i] = input[0][i] * MathF.Sin(x * MathF.PI / 2);
+            var x = (position + 1) / 2.0;
+            output[0][i] = (float)(input[0][i] * Math.Cos(x * Math.PI / 2));
+            output[1][i] = (float)(input[0][i] * Math.Sin(x * Math.PI / 2));
             return;
         }
 
@@ -588,15 +591,15 @@ internal static class StereoLimits
         var r = input[1][i];
         if (position <= 0)
         {
-            var x = position + 1;
-            output[0][i] = l + r * MathF.Cos(x * MathF.PI / 2);
-            output[1][i] = r * MathF.Sin(x * MathF.PI / 2);
+            var x = position + 1.0;
+            output[0][i] = (float)(l + r * Math.Cos(x * Math.PI / 2));
+            output[1][i] = (float)(r * Math.Sin(x * Math.PI / 2));
         }
         else
         {
-            var x = position;
-            output[0][i] = l * MathF.Cos(x * MathF.PI / 2);
-            output[1][i] = r + l * MathF.Sin(x * MathF.PI / 2);
+            var x = (double)position;
+            output[0][i] = (float)(l * Math.Cos(x * Math.PI / 2));
+            output[1][i] = (float)(r + l * Math.Sin(x * Math.PI / 2));
         }
     }
 }

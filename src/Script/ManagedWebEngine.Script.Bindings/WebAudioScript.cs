@@ -35,6 +35,9 @@ public static class WebAudioScript
           const finite = (v, what) => { const n = Number(v); if (!Number.isFinite(n)) throw new TypeError(`Failed to set the '${what}' property: The provided float value is non-finite.`); return n; };
           // WebIDL float: a value that is non-finite as a float (also one beyond the float range) is a TypeError.
           const floats = (what, values) => values.map((v) => { const n = Math.fround(Number(v)); if (!Number.isFinite(n)) throw new TypeError(`Failed to execute '${what}': The provided float value is non-finite.`); return n; });
+          // A view on a SharedArrayBuffer (also a shared WebAssembly memory's in a realm without the global), which a WebIDL
+          // argument without [AllowShared] refuses.
+          const shared = (view) => Object.prototype.toString.call(view.buffer) === '[object SharedArrayBuffer]';
           const self = (o) => { const h = H.get(o); if (h === undefined) throw new TypeError('Illegal invocation'); return h; };
 
           class AudioBuffer {
@@ -68,6 +71,7 @@ public static class WebAudioScript
             copyFromChannel(destination, channel, start = 0) {
               const h = self(this);
               if (!(destination instanceof Float32Array)) throw new TypeError("Failed to execute 'copyFromChannel' on 'AudioBuffer': parameter 1 is not of type 'Float32Array'.");
+              if (shared(destination)) throw new TypeError("Failed to execute 'copyFromChannel' on 'AudioBuffer': The provided ArrayBufferView value must not be shared.");
               channel = Number(channel) >>> 0; start = Number(start) >>> 0;
               if (channel >= h.data.length) throw new DOMException(`Failed to execute 'copyFromChannel' on 'AudioBuffer': The channelNumber provided (${channel}) is outside the range [0, ${h.data.length - 1}].`, 'IndexSizeError');
               if (start < h.length) destination.set(h.data[channel].subarray(start, start + destination.length));
@@ -75,6 +79,7 @@ public static class WebAudioScript
             copyToChannel(source, channel, start = 0) {
               const h = self(this);
               if (!(source instanceof Float32Array)) throw new TypeError("Failed to execute 'copyToChannel' on 'AudioBuffer': parameter 1 is not of type 'Float32Array'.");
+              if (shared(source)) throw new TypeError("Failed to execute 'copyToChannel' on 'AudioBuffer': The provided ArrayBufferView value must not be shared.");
               channel = Number(channel) >>> 0; start = Number(start) >>> 0;
               if (channel >= h.data.length) throw new DOMException(`Failed to execute 'copyToChannel' on 'AudioBuffer': The channelNumber provided (${channel}) is outside the range [0, ${h.data.length - 1}].`, 'IndexSizeError');
               if (start < h.length) h.data[channel].set(source.subarray(0, h.length - start), start);
