@@ -1,11 +1,9 @@
 # Sourced by tests/run-autotest.sh from the repository root. Decides which part of the suite runs.
 # - Without HUAIBRIDGE_TEST_SCOPE=ticket (review packages, CI, nightly, a local run) every test project, html5lib,
 #   Acid2 and the render step with its comparison of every reference page run; the WPT runs (reftests and testharness.js
-#   pages) only for the WPT directories the changed paths touch (#1282, as on a ticket branch below; the changed paths
-#   come from HUAIBRIDGE_CHANGED_FILES when given, otherwise from git diff origin/main...HEAD). Every WPT test runs with
-#   tests/run-autotest.sh --wpt-all (the nightly workflow, and a ticket that moves a WPT pass count). Without --wpt-all
-#   both WPT steps share a time budget (tests/run-autotest.sh, #1433: 240 s in a full run, 60 s in a ticket run); report.md
-#   names the pages they did not reach.
+#   pages) only with tests/run-autotest.sh --wpt-all (#1564; the nightly workflow, and a ticket that moves a WPT pass
+#   count), which runs every WPT test. On a ticket branch the WPT steps take the WPT directories the changed paths touch
+#   and share a time budget (tests/run-autotest.sh, #1433: 60 s); report.md names the pages they did not reach.
 # - With HUAIBRIDGE_TEST_SCOPE=ticket and HUAIBRIDGE_CHANGED_FILES (a file with one changed path per line) only the parts
 #   the changed paths reach directly run (#1433): a test project runs when a changed path lies in its own folder, in the
 #   folder of a project it references itself (not through other projects: those run in the review package's full run,
@@ -24,14 +22,15 @@
 #   projects (built here, run in the Windows CI job) build only when their own folders change (#1282, also narrow).
 # - With HUAIBRIDGE_TEST_NARROW=1 as well (the rerun after a ticket run timed out) the same test projects run, the
 #   render step only for changed reference pages, html5lib only when its own runner or data change, no
-#   WPT run and no Acid2 (#1433: numbers that never fail the run; the review package's full run takes them for the
-#   changed WPT directories); build-wide files map to nothing.
+#   WPT run and no Acid2 (#1433: numbers that never fail the run; the review package's full run takes Acid2, the WPT
+#   runs run nightly and with --wpt-all); build-wide files map to nothing.
 # Sets: scope_mode (full, ticket or narrow), scope_reason, changed_source, selected_tests (the test projects' .csproj
 # paths), run_html5lib, run_wpt (WPT reftests and testharness.js pages), run_acid2, run_render (0 or 1), wpt_prefixes
 # (the WPT directories the WPT runs take, e.g. css/css-masking/; empty with run_wpt=1 only after --wpt-all: every
 # reftest and the default testharness pages), render_features (empty: every feature folder) and build_headless (0 or 1:
-# whether the headless host is built and the WebGPU probe runs, at the end of this file) and wpt_narrow_left_out (the WPT
-# directories and Acid2 a narrow run leaves out).
+# whether the headless host is built and the WebGPU probe runs, at the end of this file), wpt_narrow_left_out (the WPT
+# directories and Acid2 a narrow run leaves out), full_run_without_wpt (1 in a full run that is no ticket run, which
+# takes no WPT step without --wpt-all, #1564) and wpt_full_left_out (the WPT directories such a run leaves out).
 
 scope_mode=full
 scope_reason="full run"
@@ -49,8 +48,9 @@ for csproj in tests/*/*.csproj; do
 done
 
 # The changed paths: HUAIBRIDGE_CHANGED_FILES when given (ticket branches; also used by a full run that gets it),
-# otherwise, for the WPT runs of a full run only, the paths changed since the branch left origin/main (empty on main
-# itself or without origin/main). changed_source names where they came from, for report.md.
+# otherwise the paths changed since the branch left origin/main (empty on main itself or without origin/main): a full
+# run only names the WPT directories among them that it leaves out (#1564). changed_source names where they came from,
+# for report.md.
 changed_files=()
 changed_source="none"
 if [ -n "${HUAIBRIDGE_CHANGED_FILES:-}" ] && [ -r "$HUAIBRIDGE_CHANGED_FILES" ]; then
@@ -222,8 +222,8 @@ else
 fi
 
 # The WPT runs are numbers that never fail the run, all WPT reftests alone take longer than a ticket run may (and
-# about half of a review package's full run), and the WPT runner reaches almost all of src: in full and ticket runs
-# (#1282) they run only for the WPT directories that hold a changed path (cut before a support, reference or resources folder, as the runner never
+# about half of a review package's full run), and the WPT runner reaches almost all of src: in ticket runs (#1282;
+# a full run takes none without --wpt-all, #1564, below) they run only for the WPT directories that hold a changed path (cut before a support, reference or resources folder, as the runner never
 # runs those), and for the default subset dom/events/ when the runner's code or a shared WPT folder (resources,
 # common, fonts, images, media) changes. A changed baseline file or a file directly in tests/data/wpt (README,
 # needs-javascript.txt) runs nothing. On a ticket branch Acid2 runs when the runner's code or the Acid data
@@ -267,8 +267,8 @@ wpt_prefixes=("${kept[@]}")
 if [ ${#wpt_prefixes[@]} -gt 0 ]; then run_wpt=1; else run_wpt=0; fi
 # The narrow rerun (HUAIBRIDGE_TEST_NARROW=1, after a ticket run timed out) leaves the WPT runs and Acid2 out (#1433): they
 # are numbers that never fail the run, and a changed WPT directory with pages that stall in the runner, or a change to the
-# runner's code (which adds the dom/events/ pages), alone takes longer than the rerun may (#1421). The review package's
-# full run runs them for the changed WPT directories, and tests/run-autotest.sh --wpt-all runs every one.
+# runner's code (which adds the dom/events/ pages), alone takes longer than the rerun may (#1421). The nightly run and
+# tests/run-autotest.sh --wpt-all run every one.
 # wpt_narrow_left_out names the WPT directories and Acid2 left out that way, for report.md.
 wpt_narrow_left_out=()
 if [ "$scope_mode" = "narrow" ]; then
@@ -276,6 +276,20 @@ if [ "$scope_mode" = "narrow" ]; then
   [ "$run_acid2" -eq 1 ] && wpt_narrow_left_out+=(Acid2)
   run_wpt=0
   run_acid2=0
+  wpt_prefixes=()
+fi
+# A full run (review packages, CI, a local run) takes no WPT step either (#1564): its build, tests and render step take
+# about 19 of a review package's 20 minutes on two cores, and the WPT runs are conformance numbers that never fail the
+# run, not checks of a coding regression. The WPT directories the changed paths touch run in the ticket runs (within
+# their budget), and every WPT test runs nightly and with tests/run-autotest.sh --wpt-all. A ticket run that became a
+# full run (a build-wide file changed) keeps its WPT steps by WPT folder. wpt_full_left_out names the directories, for
+# report.md.
+full_run_without_wpt=0
+wpt_full_left_out=()
+if [ "$scope_mode" = "full" ] && [ "${HUAIBRIDGE_TEST_SCOPE:-}" != "ticket" ]; then
+  full_run_without_wpt=1
+  wpt_full_left_out=("${wpt_prefixes[@]}")
+  run_wpt=0
   wpt_prefixes=()
 fi
 

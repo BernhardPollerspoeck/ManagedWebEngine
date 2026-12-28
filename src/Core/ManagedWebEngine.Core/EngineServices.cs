@@ -117,6 +117,12 @@ public sealed record EngineServices
     public string CaptureIdSalt { get; init; } = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
 
     /// <summary>
+    /// The Web Audio renderer (#1510): the graphs of AudioContext and OfflineAudioContext; a real-time context plays through
+    /// <see cref="Media"/>'s audio output. Without it the page has no Web Audio.
+    /// </summary>
+    public ManagedWebEngine.WebAudio.IWebAudioEngine? WebAudio { get; init; }
+
+    /// <summary>
     /// The key systems of Encrypted Media Extensions (#1206, e.g. Clear Key): <c>requestMediaKeySystemAccess</c> finds
     /// them by name, and the SourceBuffers of a media element with MediaKeys decrypt with their sessions. Empty: no EME.
     /// </summary>

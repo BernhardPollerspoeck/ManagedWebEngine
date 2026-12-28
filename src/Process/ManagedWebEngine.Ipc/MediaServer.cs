@@ -165,6 +165,7 @@ public static class MediaServer
         private readonly ConcurrentDictionary<int, int> _descriptors = new();
         private readonly Lock _write = new();
         private readonly ConcurrentDictionary<int, ServedPlayer> _players = new();
+        private readonly SemaphoreSlim _decodings = new(2);
         private readonly ConcurrentDictionary<int, (IMediaTrackBuffer Track, ServedPlayer Owner)> _tracks = new();
         private readonly ConcurrentDictionary<int, ServedCodec> _codecs = new();
         private readonly ConcurrentDictionary<int, TaskCompletionSource<(long? Length, byte[]? Bytes, string? Error)>> _reads = new();
@@ -513,6 +514,10 @@ public static class MediaServer
                 case MediaMessageKind.SetTimestampOffset:
                     _tracks[id].Track.TimestampOffset = reader.ReadDouble();
                     break;
+                case MediaMessageKind.DecodeAudio:
+                    var decodeRate = reader.ReadInt32();
+                    DecodeAudio(id, decodeRate, reader.ReadBytes(reader.ReadInt32()));
+                    break;
                 case MediaMessageKind.CodecSupported:
                     var asked = reader.ReadConfig();
                     var supported = _backend?.Codecs?.IsSupported(asked) ?? false;
@@ -705,6 +710,44 @@ public static class MediaServer
 
             Send(MediaMessageKind.Reply, request, w => w.Write(added));
         }
+
+        // A file of decodeAudioData (#1510), decoded off the worker (it takes as long as the file is), answered with its samples;
+        // a result too large for one message is answered as not decoded.
+        // At most two decodings of one renderer at a time, so one renderer cannot fill the shared media process with them.
+        private void DecodeAudio(int request, int sampleRate, byte[] file) => _ = Task.Run(async () =>
+        {
+            DecodedAudio? decoded = null;
+            await _decodings.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                decoded = _closed ? null : _backend?.DecodeAudio(file, sampleRate);
+            }
+            catch (Exception)
+            {
+                // A failing backend is a file it cannot decode.
+            }
+            finally
+            {
+                _decodings.Release();
+            }
+
+            if (decoded is not null && (long)decoded.Samples.Length * sizeof(float) > MessageFraming.MaxMessageLength - 64)
+            {
+                decoded = null;
+            }
+
+            Send(MediaMessageKind.Reply, request, w =>
+            {
+                w.Write(decoded is not null);
+                if (decoded is not null)
+                {
+                    w.Write(decoded.SampleRate);
+                    w.Write(decoded.Channels);
+                    w.Write(decoded.Samples.Length);
+                    w.Write(MemoryMarshal.AsBytes(decoded.Samples.AsSpan()));
+                }
+            });
+        });
 
         // A codec of the renderer's (#1512); one that cannot be made reports an error to it.
         private void CreateCodec(int id, MediaCodecConfig config)

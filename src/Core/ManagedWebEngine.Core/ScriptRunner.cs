@@ -582,6 +582,7 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
         _microtasks.Clear();
         CloseWebSockets();
         CloseBroadcastChannels();
+        CloseAudioContexts();
         _realm.Dispose();
     }
 

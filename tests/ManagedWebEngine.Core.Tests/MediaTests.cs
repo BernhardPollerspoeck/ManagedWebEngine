@@ -372,6 +372,103 @@ public sealed partial class MediaTests
         return LocalHttpServer.Response("HTTP/1.1 200 OK", Clip, ("Content-Type", TestMediaBackend.VideoType));
     }
 
+    [Fact]
+    public async Task DecodeAudioData_hands_a_file_its_own_decoder_does_not_know_to_the_media_backend()
+    {
+        await using var session = await Session.OpenAsync("<p>web audio</p>");
+        (int Length, int Rate)? asked = null;
+        session.Backend.Decoder = (file, rate) =>
+        {
+            asked = (file.Length, rate);
+            // "ID3" opens an MP3; anything else is no format of this backend.
+            return file[0] == 0x49 ? new Media.DecodedAudio(rate, 2, [.. Enumerable.Range(0, 200).Select(i => i / 1000f)]) : null;
+        };
+
+        await session.EvaluateAsync("""
+            window.decoded = 'pending';
+            new OfflineAudioContext(1, 128, 22050).decodeAudioData(new Uint8Array([0x49, 0x44, 0x33, 4, 0, 0]).buffer).then(
+              b => decoded = [b.numberOfChannels, b.length, b.sampleRate, Math.round(b.getChannelData(1)[3] * 1000)].join(),
+              e => decoded = e.name);
+            0
+            """);
+        Assert.Equal("2,100,22050,7", await session.WaitForAsync("String(decoded)", "2,", contains: true));
+        Assert.Equal((6, 22050), asked);
+
+        await session.EvaluateAsync("""
+            decoded = 'pending';
+            new OfflineAudioContext(1, 128, 22050).decodeAudioData(new Uint8Array([1, 2, 3]).buffer).then(
+              () => decoded = 'decoded', e => decoded = e.name);
+            0
+            """);
+        Assert.Equal("EncodingError", await session.WaitForAsync("String(decoded)", "EncodingError"));
+    }
+
+    [Fact]
+    public async Task An_audio_context_waits_for_activation_then_renders_into_the_audio_output_with_its_events()
+    {
+        await using var session = await Session.OpenAsync("<p style='height:200px'>web audio</p>");
+        await session.EvaluateAsync("""
+            window.events = [];
+            window.ctx = new AudioContext();
+            ctx.onstatechange = () => events.push('state:' + ctx.state);
+            events.push('created:' + ctx.state);
+            ctx.resume().then(() => events.push('resumed:' + ctx.state));
+            const osc = new OscillatorNode(ctx, { frequency: 1000 });
+            osc.connect(ctx.destination);
+            osc.onended = () => events.push('ended');
+            osc.start();
+            osc.stop(0.02);
+            0
+            """);
+
+        // Without the person's activation it stays suspended and resume() waits: nothing reaches the output.
+        Assert.Equal("created:suspended", await session.WaitForAsync("events.join()", "created:suspended"));
+        Assert.Empty(session.Backend.AudioOutputs);
+
+        await session.ClickAsync(new Primitives.Point(50, 50));
+        Assert.Equal("true", await session.WaitForAsync("String(events.includes('ended'))", "true"));
+        var events = await session.WaitForAsync("events.join()", "ended", contains: true);
+        Assert.StartsWith("created:suspended,", events, StringComparison.Ordinal);
+        Assert.Contains("state:running", events, StringComparison.Ordinal);
+        Assert.Contains("resumed:running", events, StringComparison.Ordinal);
+
+        // The tone went to the backend's output at the context's format; the clock thread did not take over.
+        var output = session.Backend.AudioOutputs.Single();
+        Assert.Equal(new Media.AudioOutputFormat(48000, 2), output.Format);
+        Assert.True(output.ReceivedFrames >= 960, $"{output.ReceivedFrames} frames reached the output.");
+        Assert.True(output.Received.Take(960 * 2).Max() > 0.9f, "The output got no tone.");
+
+        await session.EvaluateAsync("events.length = 0; ctx.suspend().then(() => events.push('suspended:' + ctx.state)); 0");
+        Assert.Contains("suspended:suspended", await session.WaitForAsync("events.join()", "suspended:", contains: true), StringComparison.Ordinal);
+        await session.EvaluateAsync("events.length = 0; ctx.close().then(() => events.push('closed:' + ctx.state)); 0");
+        Assert.Contains("closed:closed", await session.WaitForAsync("events.join()", "closed:", contains: true), StringComparison.Ordinal);
+        Assert.True(SpinWait.SpinUntil(() => output.IsDisposed, TimeSpan.FromSeconds(30)), "The closed context kept its output.");
+    }
+
+    [Fact]
+    public async Task An_audio_context_of_a_document_without_autoplay_stays_suspended_after_a_click_and_close_rejects_its_resume()
+    {
+        await using var session = await Session.OpenAsync("<p style='height:200px'>web audio</p>",
+            headers: [("Permissions-Policy", "autoplay=()")]);
+        await session.EvaluateAsync("""
+            window.events = [];
+            window.ctx = new AudioContext();
+            ctx.resume().then(() => events.push('resumed'), e => events.push('rejected:' + e.name));
+            document.addEventListener('click', () => events.push('click'));
+            0
+            """);
+        await session.ClickAsync(new Primitives.Point(50, 50));
+
+        // The click is the document's activation, but the policy blocks autoplay: still suspended, resume() still waits.
+        Assert.Equal("click", await session.WaitForAsync("events.join()", "click"));
+        Assert.Equal("""["suspended","click"]""", await session.EvaluateAsync("[ctx.state, events.join()]"));
+        Assert.Empty(session.Backend.AudioOutputs);
+
+        await session.EvaluateAsync("ctx.close(); 0");
+        Assert.Equal("click,rejected:InvalidStateError", await session.WaitForAsync("events.join()", "rejected:", contains: true));
+        Assert.Equal("\"closed\"", await session.EvaluateAsync("ctx.state"));
+    }
+
     internal sealed class Session : IAsyncDisposable
     {
         private readonly IEngineConnection _connection;
@@ -541,6 +638,7 @@ public sealed partial class MediaTests
             Media = codecs is null ? backend : new CodecBackend(backend, codecs),
             // WebCodecs (#1512): the decoded frames are drawn on a 2D canvas.
             Canvas = new SkiaCanvas2DBackend(),
+            WebAudio = new ManagedWebEngine.WebAudio.ManagedWebAudioEngine(),
             KeySystems = [new ManagedWebEngine.Drm.ClearKey.ClearKeySystem()],
         };
     }

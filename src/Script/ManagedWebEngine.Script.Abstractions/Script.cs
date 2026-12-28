@@ -969,6 +969,32 @@ public interface IScriptHost
     Task<string?>? ExitFullscreen(ScriptCallback completion) => null;
 
     /// <summary>
+    /// <c>new AudioContext()</c> (#1510): a real-time context of the realm's document at <paramref name="sampleRate"/> (null: the
+    /// engine's rate), rendered on an audio thread to the audio output. It starts "running" only where the autoplay rule
+    /// allows it, else "suspended". The host invokes <paramref name="onStateChange"/> with the new state as a task of its own
+    /// whenever the state changes, and <paramref name="onEnded"/> with a source node's id once it ended. Null: no Web Audio here.
+    /// </summary>
+    IScriptAudioContext? CreateAudioContext(float? sampleRate, ScriptCallback onStateChange, ScriptCallback onEnded) => null;
+
+    /// <summary>
+    /// <c>new OfflineAudioContext()</c> (#1510): a graph of <paramref name="channels"/> channels; <paramref name="onEnded"/> as
+    /// with <see cref="CreateAudioContext"/>. Null: no Web Audio here.
+    /// </summary>
+    ManagedWebEngine.WebAudio.IAudioGraph? CreateOfflineAudioGraph(int channels, float sampleRate, ScriptCallback onEnded) => null;
+
+    /// <summary>
+    /// <c>startRendering()</c> (#1510): renders <paramref name="length"/> frames of <paramref name="graph"/> off the realm's
+    /// thread; the task holds the planar channels, and the host runs <paramref name="completion"/> on the engine thread once it is complete.
+    /// </summary>
+    Task<float[][]>? RenderOfflineAudio(ManagedWebEngine.WebAudio.IAudioGraph graph, int length, ScriptCallback completion) => null;
+
+    /// <summary>
+    /// <c>decodeAudioData()</c> (#1510): decodes a whole audio file at <paramref name="sampleRate"/> off the realm's thread; the
+    /// task holds the samples, or null when the format is not supported; <paramref name="completion"/> as with <see cref="Fetch"/>.
+    /// </summary>
+    Task<ManagedWebEngine.WebAudio.AudioBufferData?>? DecodeAudioData(byte[] data, float sampleRate, ScriptCallback completion) => null;
+
+    /// <summary>
     /// Permissions Policy (#1425): the policy-controlled features the host knows (<c>document.featurePolicy.features()</c>),
     /// null where the realm's document has no policy (a worker; then <c>document.featurePolicy</c> is missing).
     /// </summary>
@@ -1583,4 +1609,29 @@ public enum EditingQuery
     Enabled,
     State,
     Value,
+}
+
+/// <summary>
+/// A real-time <c>AudioContext</c> the host keeps (#1510): its graph, its state ("suspended", "running", "closed"), its
+/// latencies, and the state changes, each completing on the engine thread with the completion the bindings pass in.
+/// </summary>
+public interface IScriptAudioContext
+{
+    ManagedWebEngine.WebAudio.IAudioGraph Graph { get; }
+
+    string State { get; }
+
+    /// <summary>The seconds rendered so far (<c>currentTime</c>).</summary>
+    double CurrentTime { get; }
+
+    double BaseLatency { get; }
+
+    double OutputLatency { get; }
+
+    /// <summary><c>resume()</c>: completes once running; waits for the person's activation where the autoplay rule asks for it.</summary>
+    Task Resume(ScriptCallback completion);
+
+    Task Suspend(ScriptCallback completion);
+
+    Task Close(ScriptCallback completion);
 }

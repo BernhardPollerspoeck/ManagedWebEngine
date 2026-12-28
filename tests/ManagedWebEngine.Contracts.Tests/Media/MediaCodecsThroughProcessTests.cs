@@ -209,6 +209,8 @@ public sealed class MediaCodecsThroughProcessTests : IDisposable
         public IMediaCodecs? Codecs => codecs;
 
         public IAudioOutput? CreateAudioOutput() => inner.CreateAudioOutput();
+
+        public DecodedAudio? DecodeAudio(byte[] file, int sampleRate) => inner.DecodeAudio(file, sampleRate);
     }
 
     /// <summary>

@@ -7,6 +7,10 @@
     <InternalsVisibleTo Include="ManagedWebEngine.Script.IL.Tests" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The structured clone as bytes, shared as source with Jint: IndexedDB values are the same bytes in both engines (#1493). -->
+    <Compile Include="..\ManagedWebEngine.Script.Jint\StructuredDataCodec.cs" Link="StructuredDataCodec.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.Script.Abstractions\ManagedWebEngine.Script.Abstractions.csproj" />
     <ProjectReference Include="..\ManagedWebEngine.Script.Parser\ManagedWebEngine.Script.Parser.csproj" />
     <!-- The engine-neutral part of the DOM and web API bindings, shared with Jint (contracts.md 9.102, #1473). -->

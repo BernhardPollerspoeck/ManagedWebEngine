@@ -25,6 +25,7 @@ internal static class ContractAssemblies
         typeof(ManagedWebEngine.Wasm.IWasmEngine).Assembly,
         typeof(ManagedWebEngine.Drm.IKeySystem).Assembly,
         typeof(ManagedWebEngine.Auth.IAuthenticator).Assembly,
+        typeof(ManagedWebEngine.WebAudio.IWebAudioEngine).Assembly,
     ];
 
     /// <summary>The implementations: their public surface follows the same rule (no third-party type).</summary>
@@ -38,6 +39,7 @@ internal static class ContractAssemblies
         typeof(ManagedWebEngine.Ipc.IpcEngineConnection).Assembly,
         typeof(ManagedWebEngine.Gpu.WebGpu.WgpuGpu).Assembly,
         typeof(ManagedWebEngine.Gpu.WebGl.WebGlBackend).Assembly,
+        typeof(ManagedWebEngine.WebAudio.ManagedWebAudioEngine).Assembly,
         typeof(ManagedWebEngine.WebApi.Storage.MemoryStorageBackend).Assembly,
         typeof(ManagedWebEngine.Wasm.Compiler.WasmCompilerEngine).Assembly,
         typeof(ManagedWebEngine.Drm.ClearKey.ClearKeySystem).Assembly,

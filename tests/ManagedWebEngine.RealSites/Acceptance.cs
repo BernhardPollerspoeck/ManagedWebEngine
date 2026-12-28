@@ -29,7 +29,18 @@ internal sealed record AcceptanceBrowser(PageStatus Status, string? Reason, stri
 internal sealed record AcceptanceResult(AcceptanceSite Site, AcceptanceBrowser Engine, AcceptanceBrowser Chromium,
     IReadOnlyList<double?> Similarities, IReadOnlyList<string> Reasons)
 {
-    public bool Passed => Reasons.Count == 0;
+    /// <summary>Why the site could not be measured (<see cref="Acceptance.NotMeasurable"/>), or null when it could.</summary>
+    public string? NotMeasurableReason => Acceptance.NotMeasurable(Engine, Chromium);
+
+    /// <summary>The site could not be measured: a network failure in both browsers, no verdict either way.</summary>
+    public bool NotMeasurable => NotMeasurableReason is not null;
+
+    public bool Passed => !NotMeasurable && Reasons.Count == 0;
+
+    public bool Failed => !NotMeasurable && Reasons.Count > 0;
+
+    /// <summary>The verdict as the report writes it: "passed", "failed" or "not measurable".</summary>
+    public string Verdict => NotMeasurable ? "not measurable" : Passed ? "passed" : "failed";
 }
 
 /// <summary>
@@ -106,7 +117,23 @@ internal static class Acceptance
     public static string Label(AcceptanceSite site, int index) => index == 0 ? "load" : site.Steps[index - 1].ToString();
 
     /// <summary>
-    /// The verdict's rules, in this order; the site passes when none applies (the reasons it fails otherwise):
+    /// Why a site is "not measurable" (#1502), or null: the engine neither crashed nor hung, and neither browser reached the load
+    /// event because of the network (no load event within the timeout, or no connection) - the same site in both browsers
+    /// failing to load is the network's doing, not the engine's, so it is no failure and no pass. Where only the engine times out
+    /// or cannot connect, or the engine crashes or hangs, the verdict stands.
+    /// </summary>
+    public static string? NotMeasurable(AcceptanceBrowser engine, AcceptanceBrowser chromium) =>
+        engine.Crash is null && engine.Hang is null && IsNetworkFailure(engine.Status) && IsNetworkFailure(chromium.Status)
+            ? $"the site did not load because of the network, in the engine ({Summary.Status(Outcome(engine))}) and in Chromium ({Summary.Status(Outcome(chromium))})"
+            : null;
+
+    private static bool IsNetworkFailure(PageStatus status) => status is PageStatus.TimedOut or PageStatus.NotReachable;
+
+    private static BrowserResult Outcome(AcceptanceBrowser browser) => new(browser.Status, null, null, null, [], [], [], [], null, null);
+
+    /// <summary>
+    /// The verdict's rules, in this order; the site passes when none applies (the reasons it fails otherwise); a site whose load
+    /// fails in both browsers for the network's sake is not judged at all (<see cref="NotMeasurable"/>):
     /// 1. the engine did not crash (page, renderer or engine process) and did not hang (no answer in time, stopped);
     /// 2. Chromium ran (without it there is nothing to compare with);
     /// 3. the engine reached the load event within the timeout, unless Chromium did not either;
@@ -200,7 +227,7 @@ internal static class Acceptance
                     .ToList();
                 var result = new AcceptanceResult(site, engine, other, similarities, Judge(site, engine, other, similarities));
                 results.Add(result);
-                Console.WriteLine($"{site.Name}: {(result.Passed ? "passed" : "failed: " + string.Join("; ", result.Reasons))}");
+                Console.WriteLine($"{site.Name}: {Describe(result)}");
             }
         }
         finally
@@ -212,6 +239,7 @@ internal static class Acceptance
         }
 
         var date = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        await File.WriteAllTextAsync(Path.Combine(resultsFolder, "verdict.txt"), Verdict(results));
         var json = new
         {
             Date = date,
@@ -222,7 +250,8 @@ internal static class Acceptance
             DurationSeconds = Math.Round(total.Elapsed.TotalSeconds, 1),
             Chromium = new { Version = chromiumVersion, NotAvailable = chromiumError },
             Passed = results.Count(result => result.Passed),
-            Failed = results.Count(result => !result.Passed),
+            Failed = results.Count(result => result.Failed),
+            NotMeasurable = results.Count(result => result.NotMeasurable),
             Sites = results.Select(result => new
             {
                 result.Site.Name,
@@ -230,6 +259,8 @@ internal static class Acceptance
                 result.Site.MinSimilarity,
                 Steps = result.Site.Steps.Select(step => step.ToString()),
                 result.Passed,
+                result.Verdict,
+                result.NotMeasurableReason,
                 result.Reasons,
                 result.Similarities,
                 ManagedWebEngine = result.Engine,
@@ -244,6 +275,27 @@ internal static class Acceptance
         return results;
     }
 
+    private static string Describe(AcceptanceResult result) =>
+        result.NotMeasurable ? $"not measurable: {result.NotMeasurableReason}" : result.Passed ? "passed" : "failed: " + string.Join("; ", result.Reasons);
+
+    /// <summary>
+    /// The check's verdict for the nightly report (#1502), <c>verdict.txt</c>: the status ("passed", "failed" or "not measurable"),
+    /// a tab and the reason in one line. Failed when a site failed; not measurable when every site was (or there is none); else
+    /// passed, with the sites that could not be measured named.
+    /// </summary>
+    public static string Verdict(IReadOnlyList<AcceptanceResult> results)
+    {
+        var failed = results.Where(result => result.Failed).Select(result => result.Site.Name).ToList();
+        var unmeasured = results.Where(result => result.NotMeasurable).Select(result => result.Site.Name).ToList();
+        var passed = results.Count(result => result.Passed);
+        var unmeasuredText = unmeasured.Count == 0 ? "" : $", {unmeasured.Count} not measurable because of the network ({string.Join(", ", unmeasured)})";
+        var (status, reason) =
+            failed.Count > 0 ? ("failed", $"{failed.Count} of {results.Count} sites failed ({string.Join(", ", failed)}), {passed} passed{unmeasuredText}")
+            : passed == 0 ? ("not measurable", results.Count == 0 ? "no site in the list" : $"no site could be measured because of the network ({string.Join(", ", unmeasured)})")
+            : ("passed", $"{passed} of {results.Count} sites passed{unmeasuredText}");
+        return $"{status}\t{reason}\n";
+    }
+
     /// <summary>
     /// The report: a table of every site with its verdict and reasons, the rules, then per site a table of its states with
     /// both screenshots, the similarity, the step's problem, the errors and long tasks of both browsers.
@@ -253,7 +305,10 @@ internal static class Acceptance
     {
         var text = new StringBuilder("# Acceptance check of real sites\n\n");
         var passed = results.Count(result => result.Passed);
-        text.Append(CultureInfo.InvariantCulture, $"{results.Count} sites: **{passed} passed**, **{results.Count - passed} failed**. ")
+        var unmeasured = results.Count(result => result.NotMeasurable);
+        text.Append(CultureInfo.InvariantCulture, $"{results.Count} sites: **{passed} passed**, **{results.Count(result => result.Failed)} failed**")
+            .Append(unmeasured == 0 ? "" : string.Create(CultureInfo.InvariantCulture, $", **{unmeasured} not measurable**"))
+            .Append(". ")
             .Append(chromiumError is null ? $"Chromium {chromiumVersion}. " : $"Chromium: not run ({chromiumError}). ")
             .Append(CultureInfo.InvariantCulture, $"Took {duration.TotalMinutes:0.0} min ({date}).\n\n")
             .Append("| Site | Verdict | Steps | Lowest similarity (min) | Errors (engine / Chromium) | Long tasks (engine / Chromium) | Reasons |\n")
@@ -261,10 +316,10 @@ internal static class Acceptance
         foreach (var result in results)
         {
             var lowest = result.Similarities.Count == 0 || result.Similarities.Any(s => s is null) ? null : result.Similarities.Min();
-            text.Append(CultureInfo.InvariantCulture, $"| [{result.Site.Name}](#{result.Site.Name}) | {(result.Passed ? "passed" : "**failed**")} | {result.Site.Steps.Count} | ")
+            text.Append(CultureInfo.InvariantCulture, $"| [{result.Site.Name}](#{result.Site.Name}) | {Bold(result)} | {result.Site.Steps.Count} | ")
                 .Append(CultureInfo.InvariantCulture, $"{Summary.Percent(lowest)} ({Summary.Percent(result.Site.MinSimilarity).TrimStart('~')}) | ")
                 .Append(CultureInfo.InvariantCulture, $"{Errors(result.Engine)} / {Errors(result.Chromium)} | {LongTasks(result.Engine)} / {LongTasks(result.Chromium)} | ")
-                .Append(Summary.Cell(string.Join("; ", result.Reasons))).Append(" |\n");
+                .Append(Summary.Cell(result.NotMeasurableReason ?? string.Join("; ", result.Reasons))).Append(" |\n");
         }
 
         text.Append('\n')
@@ -273,12 +328,13 @@ internal static class Acceptance
             .Append("The steps go through real input: in the engine its input messages (mouse, wheel, keys, text), in Chromium Playwright's mouse and keyboard; a click target is found by script (the first visible match of its selector), scrolled to with the wheel when it is outside the viewport, and must not be covered at its middle. ")
             .Append(CultureInfo.InvariantCulture, $"Similarity: the share of {Similarity.BlockSize}×{Similarity.BlockSize} px blocks of both first screens whose mean colours differ by at most {Similarity.Tolerance} of 255.\n\n")
             .Append("A site **passes** when: the engine neither crashed nor hung; Chromium ran; the engine reached the load event (unless Chromium did not either); every step was done in the engine (its target present, visible and not covered); and after the load and after every step both screenshots exist with a similarity of at least the site's minimum. ")
-            .Append("Console errors and long tasks are reported, not judged. The run's exit code is 1 when a site fails. All numbers: `results.json`.\n");
+            .Append("A site whose load fails because of the network in both browsers (no load event within the timeout, or no connection, in the engine and in Chromium) is **not measurable**: neither passed nor failed, and named as such. ")
+            .Append("Console errors and long tasks are reported, not judged. The run's exit code is 1 when a site fails. All numbers: `results.json`; the verdict of the whole check: `verdict.txt`.\n");
 
         foreach (var result in results)
         {
-            text.Append(CultureInfo.InvariantCulture, $"\n## {result.Site.Name}\n\n{result.Site.Url} — {(result.Passed ? "passed" : "**failed**")}")
-                .Append(result.Passed ? "" : ": " + Summary.Cell(string.Join("; ", result.Reasons)))
+            text.Append(CultureInfo.InvariantCulture, $"\n## {result.Site.Name}\n\n{result.Site.Url} — {Bold(result)}")
+                .Append(result.Passed ? "" : ": " + Summary.Cell(result.NotMeasurableReason ?? string.Join("; ", result.Reasons)))
                 .Append("\n\n")
                 .Append(CultureInfo.InvariantCulture, $"ManagedWebEngine: {Load(result.Engine)}. Chromium: {Load(result.Chromium)}.\n\n")
                 .Append("| # | Step | ManagedWebEngine | Chromium | Similarity | Problem (engine / Chromium) | Errors | Long tasks |\n")
@@ -305,6 +361,8 @@ internal static class Acceptance
 
         return text.ToString();
     }
+
+    private static string Bold(AcceptanceResult result) => result.Passed ? "passed" : $"**{result.Verdict}**";
 
     private static string Load(AcceptanceBrowser browser) =>
         Summary.Status(new BrowserResult(browser.Status, null, null, null, [], [], [], [], null, null))
