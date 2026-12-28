@@ -43,6 +43,8 @@ internal sealed partial class DomBindings
         SetUpWindow();
         SetUpGeometry();
         SetUpEventHandlers();
+        SetUpRanges();
+        SetUpShadowDom();
     }
 
     public Realm Realm { get; }
@@ -57,10 +59,11 @@ internal sealed partial class DomBindings
     private IEnumerable<InterfaceDefinition> Interfaces() =>
     [
         DomExceptionInterface(), EventTargetInterface(), EventInterface(), AbortSignalInterface(), AbortControllerInterface(), .. EventInterfaces(), WindowInterface(), LocationInterface(),
-        HistoryInterface(), NavigatorInterface(), ScreenInterface(), MediaQueryListInterface(), MediaQueryListEventInterface(), .. GeometryInterfaces(),
+        HistoryInterface(), NavigatorInterface(), ScreenInterface(), MediaQueryListInterface(), MediaQueryListEventInterface(),
+        PictureInPictureWindowInterface(), PictureInPictureEventInterface(), .. GeometryInterfaces(),
         .. PerformanceInterfaces(), .. ObserverInterfaces(), NodeInterface(), DocumentInterface(), DocumentFragmentInterface(),
         DocumentTypeInterface(), CharacterDataInterface(), TextInterface(), CommentInterface(), ElementInterface(),
-        .. CollectionInterfaces(), .. HtmlInterfaceDefinitions(),
+        .. CollectionInterfaces(), .. HtmlInterfaceDefinitions(), .. RangeInterfaces(), .. ShadowDomInterfaces(),
     ];
 
     /// <summary>The interface tables of a dedicated worker's global scope, each after the interface it inherits from.</summary>
@@ -202,6 +205,7 @@ internal sealed partial class DomBindings
         DomExceptionData => "DOMException",
         Event @event => EventInterfaceNameOf(@event),
         Dom.Document => "Document",
+        ShadowRoot => "ShadowRoot",
         DocumentFragment => "DocumentFragment",
         DocumentType => "DocumentType",
         Comment => "Comment",
@@ -216,6 +220,7 @@ internal sealed partial class DomBindings
         WorkerNavigatorData => "WorkerNavigator",
         ScreenData => "Screen",
         MediaQueryListData => "MediaQueryList",
+        PictureInPictureWindow => "PictureInPictureWindow",
         RectData data => data.ReadOnly ? "DOMRectReadOnly" : "DOMRect",
         RectListData => "DOMRectList",
         ComputedStyleData => "CSSStyleDeclaration",
@@ -240,6 +245,12 @@ internal sealed partial class DomBindings
         StyleData => "CSSStyleDeclaration",
         DatasetData => "DOMStringMap",
         AbortControllerData => "AbortController",
+        StaticRange => "StaticRange",
+        Dom.Range => "Range",
+        Selection => "Selection",
+        CssStyleSheet => "CSSStyleSheet",
+        DomImplementationData => "DOMImplementation",
+        DomParserData => "DOMParser",
         _ => throw new InvalidOperationException($"No interface binds {target.GetType().Name}."),
     };
 
