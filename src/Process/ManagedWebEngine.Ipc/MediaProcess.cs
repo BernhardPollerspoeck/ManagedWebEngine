@@ -39,6 +39,24 @@ public sealed class MediaProcess(string programPath, string? allowedIdentity = n
     }
 
     /// <summary>
+    /// The renderer of <paramref name="token"/> may open the real screen or window <paramref name="sourceId"/> from now on
+    /// (#1515: the person chose it for a page of it); kept for a restarted media process, taken back with the token's grants.
+    /// </summary>
+    public void GrantScreen(string token, string sourceId)
+    {
+        var line = $"grant {token} screen {sourceId}";
+        lock (_lock)
+        {
+            if (!_grants.Add(line))
+            {
+                return;
+            }
+        }
+
+        WriteInput(line);
+    }
+
+    /// <summary>
     /// Takes every grant of <paramref name="token"/> back (#1506): the renderer's page went to another document, or the host
     /// stopped its capture; the next allowed request grants again. Open devices stay open until their tracks stop.
     /// </summary>

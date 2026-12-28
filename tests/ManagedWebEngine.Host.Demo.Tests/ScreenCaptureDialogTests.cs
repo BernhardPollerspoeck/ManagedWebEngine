@@ -131,6 +131,59 @@ public sealed class ScreenCaptureDialogTests
     }
 
     [Fact]
+    public async Task A_page_s_getDisplayMedia_opens_the_choice_every_time_and_gets_the_chosen_source()
+    {
+        await using var connection = new ScriptedEngineConnection();
+        var folder = Directory.CreateTempSubdirectory("mwe-display-");
+        try
+        {
+            await WindowScreenshotTests.Session.Dispatch(async () =>
+            {
+                var window = new MainWindow(connection, null) { Width = 800, Height = 600 };
+                window.Show();
+                var cursors = new List<bool>();
+                var next = ScreenCaptureSelection.Cancelled;
+                window.DisplayCaptureChooser = showCursor =>
+                {
+                    cursors.Add(showCursor);
+                    return Task.FromResult(next);
+                };
+
+                // Cancelled: the page gets no source.
+                var answers = new List<(DisplayCaptureSource? Source, IAsyncDisposable? KeepAlive)>();
+                await window.ChooseDisplayCaptureAsync(new WebViewDisplayCaptureEventArgs("https://meet.example", "never", (s, k) => answers.Add((s, k))));
+
+                // Asked again: the portal's window with its remote, kept open by the web view while it is shared.
+                var portal = PipeWire(folder, 43);
+                next = new ScreenCaptureSelection(ScreenCaptureStatus.Selected, portal);
+                await window.ChooseDisplayCaptureAsync(new WebViewDisplayCaptureEventArgs("https://meet.example", "always", (s, k) => answers.Add((s, k))));
+                window.Close();
+
+                Assert.Equal([false, true], cursors);
+                Assert.Equal((null, null), answers[0]);
+                Assert.Equal(new DisplayCaptureSource(DisplayCaptureSourceKind.PipeWire, DisplaySurface.Window, "Fenster", portal.RemoteDescriptor, 43,
+                    Width: 1280, Height: 720), answers[1].Source);
+                Assert.Same(portal, answers[1].KeepAlive);
+                await portal.DisposeAsync();
+                return true;
+            }, TestContext.Current.CancellationToken);
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    [Fact]
+    public void The_demo_hands_an_X11_window_or_the_whole_screen_to_the_page()
+    {
+        Assert.Equal(new DisplayCaptureSource(DisplayCaptureSourceKind.X11, DisplaySurface.Window, "Terminal", Window: Candidates[3].Window, Width: 800, Height: 600),
+            MainWindow.ToDisplayCaptureSource(Candidates[3].ToSource()));
+        Assert.Equal(new DisplayCaptureSource(DisplayCaptureSourceKind.X11, DisplaySurface.Monitor, "DP-1", Window: 0, Width: 1920, Height: 1080),
+            MainWindow.ToDisplayCaptureSource(Candidates[0].ToSource()));
+    }
+
+    [Fact]
     public void The_demo_names_the_chosen_source_in_its_notice()
     {
         Assert.Equal("Freigabe gewählt: Fenster „Terminal“, 800 × 600 (X11)",

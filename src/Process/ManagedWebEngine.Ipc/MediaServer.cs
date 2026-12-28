@@ -565,7 +565,11 @@ public static class MediaServer
                 var settings = new ScreenCaptureSettings(reader.ReadInt32(), reader.ReadInt32(), reader.ReadDouble(), reader.ReadBoolean());
                 var frames = new ServedPlayer(this, screenStream);
                 _players[screenStream] = frames;
-                OpenCapture(request, screenStream, source.Id, capture => capture.OpenScreen(source, settings, frames));
+                // A real screen only by the host's grant of that source to the renderer (#1515); the test source for every one.
+                OpenCapture(request, screenStream, source.Id, capture =>
+                    _grants is not null && source is not TestScreenSource && (_token is null || !_grants.IsScreenGranted(_token, source.Id))
+                        ? throw new IOException(NotGranted)
+                        : capture.OpenScreen(source, settings, frames));
             }
             finally
             {

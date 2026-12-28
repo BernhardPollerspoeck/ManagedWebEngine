@@ -420,6 +420,21 @@ public sealed class IpcEngineConnection : IEngineConnection
             _media?.RevokeCapture(_captureToken);
         }
 
+        // The screen the person chose (#1515): an X11 screen or window is granted at the media process before the renderer
+        // hears of it. A PipeWire remote is a descriptor of this process, which the renderer cannot open: it goes without one,
+        // so the renderer's media client refuses it (NotReadableError) instead of passing a descriptor number of its own.
+        if (message is DisplayCaptureAnswered { Source: { } screen } display)
+        {
+            if (screen.Kind == DisplayCaptureSourceKind.X11)
+            {
+                _media?.GrantScreen(_captureToken, new Media.X11ScreenSource(screen.Display, screen.Window).Id);
+            }
+            else if (screen.Kind == DisplayCaptureSourceKind.PipeWire)
+            {
+                message = display with { Source = screen with { Descriptor = -1 } };
+            }
+        }
+
         if (message is PermissionAnswered answer && _captureRequests.TryRemove((answer.Page, answer.RequestId), out var kinds) && answer.Allowed
             && _media is not null)
         {

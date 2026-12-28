@@ -1349,15 +1349,16 @@ public sealed class WindowScreenshotTests
                 var stored = store.List();
 
                 // The page records (#1506): the toolbar shows it with the menu "Beenden" while a track runs, and hides it after the last.
-                _ = view.Core.HandleAsync(new MediaCaptureStateChanged(view.Page, origin, Camera: true, Microphone: true));
-                RunUntil(window, () => window.CaptureIndicator.IsVisible);
-                var indicator = window.CaptureIndicator.Content as string;
+                // It shares the screen too (#1515): "Bildschirm wird geteilt" beside it, with its own menu "Beenden".
+                _ = view.Core.HandleAsync(new MediaCaptureStateChanged(view.Page, origin, Camera: true, Microphone: true, Screen: true));
+                RunUntil(window, () => window.CaptureIndicator.IsVisible && window.ScreenShareIndicator.IsVisible);
+                var indicator = window.CaptureIndicator.Content as string + "|" + window.ScreenShareIndicator.Content;
                 window.CaptureIndicator.Flyout!.ShowAt(window.CaptureIndicator);
                 RunUntil(window, () => window.CaptureIndicator.Flyout.IsOpen);
                 var indicatorFile = Save(window, "capture-indicator.png");
                 window.CaptureIndicator.Flyout.Hide();
                 _ = view.Core.HandleAsync(new MediaCaptureStateChanged(view.Page, string.Empty, Camera: false, Microphone: false));
-                RunUntil(window, () => !window.CaptureIndicator.IsVisible);
+                RunUntil(window, () => !window.CaptureIndicator.IsVisible && !window.ScreenShareIndicator.IsVisible);
                 window.Close();
                 return (File: file, Question: question, Origin: origin, Open: open, Stored: stored, Connection: connection, Lists: lists,
                     Indicator: indicator, IndicatorFile: indicatorFile);
@@ -1368,7 +1369,7 @@ public sealed class WindowScreenshotTests
             Assert.True(new FileInfo(result.File).Length > 0);
             Assert.Equal($"{result.Origin} möchte Kamera und Mikrofon verwenden", result.Question);
             Assert.Equal((true, true), result.Lists);
-            Assert.Equal("Kamera und Mikrofon aktiv", result.Indicator);
+            Assert.Equal("Kamera und Mikrofon aktiv|Bildschirm wird geteilt", result.Indicator);
             Assert.True(new FileInfo(result.IndicatorFile).Length > 0);
             Assert.Null(result.Open);
             Assert.Equal(

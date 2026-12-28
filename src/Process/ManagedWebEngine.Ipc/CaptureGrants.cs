@@ -12,6 +12,25 @@ public sealed class CaptureGrants
 {
     private readonly Lock _lock = new();
     private readonly HashSet<(string Token, CaptureDeviceKind Kind)> _granted = [];
+    private readonly HashSet<(string Token, string Source)> _screens = [];
+
+    /// <summary>The renderer of <paramref name="token"/> may open the real screen <paramref name="sourceId"/> (#1515).</summary>
+    public void GrantScreen(string token, string sourceId)
+    {
+        lock (_lock)
+        {
+            _screens.Add((token, sourceId));
+        }
+    }
+
+    /// <summary>Whether the renderer of <paramref name="token"/> may open the real screen <paramref name="sourceId"/>.</summary>
+    public bool IsScreenGranted(string token, string sourceId)
+    {
+        lock (_lock)
+        {
+            return _screens.Contains((token, sourceId));
+        }
+    }
 
     public void Grant(string token, CaptureDeviceKind kind)
     {
@@ -27,6 +46,7 @@ public sealed class CaptureGrants
         lock (_lock)
         {
             _granted.RemoveWhere(grant => grant.Token == token);
+            _screens.RemoveWhere(grant => grant.Token == token);
         }
     }
 
@@ -48,6 +68,12 @@ public sealed class CaptureGrants
         if (parts is ["revoke", { Length: > 0 } revoked])
         {
             Revoke(revoked);
+            return true;
+        }
+
+        if (parts is ["grant", { Length: > 0 } screenToken, "screen", { Length: > 0 } source])
+        {
+            GrantScreen(screenToken, source);
             return true;
         }
 
