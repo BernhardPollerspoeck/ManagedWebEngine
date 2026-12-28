@@ -34,6 +34,9 @@ public interface IMediaBackend
     /// </summary>
     IMediaSegmentPlayer CreateSegmentPlayer(IVideoFrameSink frames);
 
+    /// <summary>The decoders and encoders of WebCodecs (#1512); null where the backend has none.</summary>
+    IMediaCodecs? Codecs => null;
+
     /// <summary>
     /// An output of the engine's own sound (#1509, the base of Web Audio) to the system's default audio device, not opened
     /// yet; null where the backend has none (Media Foundation for now). In the media process (#1486) it plays there.

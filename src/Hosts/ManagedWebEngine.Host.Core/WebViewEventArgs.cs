@@ -393,12 +393,21 @@ public sealed class WebViewClipboardReadEventArgs(string origin, Action<bool> an
 /// A site wants the camera, the microphone or the screen (#1504) and nothing is stored for it: ask the person and set
 /// <see cref="Allow"/> (allow or block) and <see cref="Remember"/> (true: stored for the origin, so it is not asked again;
 /// false: only this time), in the handler or later through <see cref="GetDeferral"/> and <see cref="Complete"/>. Not
-/// allowed, the page is refused.
+/// allowed, the page is refused. For getUserMedia (#1506) <see cref="Devices"/> lists the cameras and microphones that fit the
+/// page's constraints, the engine's pick of each kind first; the handler may let the person choose one per kind and name it
+/// in <see cref="ChosenDevices"/>.
 /// </summary>
-public sealed class WebViewPermissionEventArgs(string origin, IReadOnlyList<PermissionKind> kinds, Action<bool, bool> answer) : EventArgs
+public sealed class WebViewPermissionEventArgs(string origin, IReadOnlyList<PermissionKind> kinds, Action<bool, bool> answer,
+    IReadOnlyList<CaptureDeviceChoice>? devices = null) : EventArgs
 {
     private int _answered;
     private bool _deferred;
+
+    /// <summary>The devices the person may choose from (getUserMedia), the engine's pick of each kind first; empty otherwise.</summary>
+    public IReadOnlyList<CaptureDeviceChoice> Devices { get; } = devices ?? [];
+
+    /// <summary>The ids of the chosen devices of <see cref="Devices"/>, at most one per kind; a kind without one: the engine's pick.</summary>
+    public IList<string> ChosenDevices { get; } = [];
 
     /// <summary>The serialized origin of the site that asks (e.g. https://meet.example), a frame's own, to name it in the question.</summary>
     public string Origin { get; } = origin;

@@ -13,7 +13,7 @@ namespace ManagedWebEngine.Script.IL.Bindings;
 /// Encrypted Media Extensions), over the host's media state (<see cref="IScriptHost.GetMediaState"/>,
 /// <see cref="IScriptHost.MediaCommand"/>), media sources (<see cref="IScriptHost.CreateMediaSource"/>) and key systems
 /// (<see cref="IScriptHost.RequestMediaKeySystemAccess"/>, <see cref="IScriptHost.CreateMediaKeys"/>). This class gives the
-/// script its native operations; media sources, source buffers, media keys and key sessions cross as handles (plain objects
+/// script its native operations, also those of Picture-in-Picture (#1508); media sources, source buffers, media keys and key sessions cross as handles (plain objects
 /// of functions), bytes as binary strings (one character per byte), key system configurations as JSON. The events come from
 /// the host as tasks. Engine thread only.
 /// </summary>
@@ -125,6 +125,31 @@ internal sealed class MediaBindings
             host.RevokeObjectUrl(Str(args, 0));
             return Undefined.Value;
         });
+        // Picture-in-Picture (#1508): the checks of PictureInPictureSteps, then the host's window, as Jint's.
+        Set(native, "requestPictureInPicture", args =>
+        {
+            if (ElementOf(WebIdl.Arg(args, 0)) is not { } element)
+            {
+                return null!;
+            }
+
+            var state = host.GetMediaState(element);
+            if (PictureInPictureSteps.Check(host.PictureInPictureSupported, host.PictureInPictureAllowed(element.NodeDocument), state?.ReadyState ?? 0,
+                state is { VideoWidth: > 0, VideoHeight: > 0 }, element.HasAttribute("disablepictureinpicture")) is { } error)
+            {
+                return Runtime.CreateArray([error.Name, error.Message]);
+            }
+
+            return host.RequestPictureInPicture(element) is { } window
+                ? dom.Wrap(window)
+                : Runtime.CreateArray(["NotAllowedError", "Must be handling a user gesture if there isn't already an element in Picture-in-Picture."]);
+        });
+        Set(native, "pictureInPictureEnabled", args =>
+            DocumentOf(WebIdl.Arg(args, 0)) is { } document && host.PictureInPictureSupported && host.PictureInPictureAllowed(document));
+        Set(native, "pictureInPictureElement", args =>
+            DocumentOf(WebIdl.Arg(args, 0)) is { } document ? dom.Wrap(host.PictureInPictureElement(document)) : null!);
+        Set(native, "exitPictureInPicture", args =>
+            DocumentOf(WebIdl.Arg(args, 0)) is { } document && host.ExitPictureInPicture(document));
         realm.RunBindingScript(MediaScript.Source, MediaScript.SourceUrl, [native]);
     }
 
@@ -277,6 +302,10 @@ internal sealed class MediaBindings
     // The element behind an element wrapper of this realm; null for anything else.
     private Element? ElementOf(object value) =>
         value is HostObject { Target: Element element } wrapper && wrapper.Bindings == _dom ? element : null;
+
+    // The document behind a document wrapper of this realm; null for anything else.
+    private Document? DocumentOf(object value) =>
+        value is HostObject { Target: Document document } wrapper && wrapper.Bindings == _dom ? document : null;
 
     private ScriptCallback CallbackOf(object[] args, int index) =>
         _realm.CallbackOf(WebIdl.Arg(args, index) as JsFunction ?? throw Operations.TypeError("Illegal invocation"));

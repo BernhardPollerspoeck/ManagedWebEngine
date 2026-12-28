@@ -26,9 +26,33 @@ internal sealed class MediaBindings
     // Parsed once per process: every realm with a document evaluates the same script.
     private static readonly Prepared<Acornima.Ast.Script> Prepared = Engine.PrepareScript(MediaScript.Source, SourceUrl);
 
-    public MediaBindings(Engine engine, IScriptHost host)
+    public MediaBindings(Engine engine, IScriptHost host, DomBindings bindings)
     {
         var native = new JsObject(engine);
+        native.Set("requestPictureInPicture", new ClrFunction(engine, "requestPictureInPicture", (_, args) =>
+        {
+            if (args[0] is not NodeWrapper { Node: Element element })
+            {
+                return JsValue.Null;
+            }
+
+            var state = host.GetMediaState(element);
+            if (PictureInPictureSteps.Check(host.PictureInPictureSupported, host.PictureInPictureAllowed(element.NodeDocument), state?.ReadyState ?? 0,
+                state is { VideoWidth: > 0, VideoHeight: > 0 }, element.HasAttribute("disablepictureinpicture")) is { } error)
+            {
+                return new JsArray(engine, [error.Name, error.Message]);
+            }
+
+            return host.RequestPictureInPicture(element) is { } window
+                ? bindings.WrapTarget(window)
+                : new JsArray(engine, ["NotAllowedError", "Must be handling a user gesture if there isn't already an element in Picture-in-Picture."]);
+        }));
+        native.Set("pictureInPictureEnabled", new ClrFunction(engine, "pictureInPictureEnabled", (_, args) =>
+            args[0] is NodeWrapper { Node: Document document } && host.PictureInPictureSupported && host.PictureInPictureAllowed(document)));
+        native.Set("pictureInPictureElement", new ClrFunction(engine, "pictureInPictureElement", (_, args) =>
+            args[0] is NodeWrapper { Node: Document document } ? bindings.Wrap(host.PictureInPictureElement(document)) : JsValue.Null));
+        native.Set("exitPictureInPicture", new ClrFunction(engine, "exitPictureInPicture", (_, args) =>
+            args[0] is NodeWrapper { Node: Document document } && host.ExitPictureInPicture(document)));
         native.Set("state", new ClrFunction(engine, "state", (_, args) =>
         {
             if (args[0] is not NodeWrapper { Node: Element element } || host.GetMediaState(element) is not { } s)

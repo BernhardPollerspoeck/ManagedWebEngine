@@ -136,7 +136,7 @@ public sealed class ExtendedDomTests
             MediaState = new ScriptMediaState(1, 4, true, false, false, "https://example.test/clip.mp4", 1.5, 10, 1, 1, 0.5, false, 0,
                 string.Empty, 320, 240, [0, 4]),
         };
-        Assert.Equal("true|4|true|10|320|1|4|https://example.test/clip.mp4|maybe|true|true|4|3|true|false|true|true|NotSupportedError", Run("""
+        Assert.Equal("true|4|true|10|320|1|4|https://example.test/clip.mp4|maybe|true|true|4|3|true|false|true|true|false|Failed to execute 'requestPictureInPicture' on 'HTMLVideoElement': Picture-in-Picture is not available.|NotSupportedError", Run("""
             const video = document.createElement('video');
             document.body.append(video);
             console.log(video instanceof HTMLMediaElement && video instanceof HTMLVideoElement);
@@ -159,7 +159,9 @@ public sealed class ExtendedDomTests
             console.log(MediaSource.isTypeSupported('video/webm'));
             console.log(new Audio() instanceof HTMLAudioElement);
             console.log(typeof navigator.requestMediaKeySystemAccess === 'function');
+            console.log(document.pictureInPictureEnabled);
             navigator.requestMediaKeySystemAccess('org.w3.clearkey', [{}]).catch(e => console.log(e.name));
+            video.requestPictureInPicture().catch(e => console.log(e.message));
             """, host));
         Assert.Equal(["Seek 2", "Play 0", "Pause 0", "Volume 0.25"], host.MediaCommands);
     }

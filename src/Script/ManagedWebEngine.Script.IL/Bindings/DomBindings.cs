@@ -46,7 +46,8 @@ internal sealed partial class DomBindings
     private IEnumerable<InterfaceDefinition> Interfaces() =>
     [
         DomExceptionInterface(), EventTargetInterface(), EventInterface(), AbortSignalInterface(), AbortControllerInterface(), .. EventInterfaces(), WindowInterface(), LocationInterface(),
-        HistoryInterface(), NavigatorInterface(), ScreenInterface(), MediaQueryListInterface(), MediaQueryListEventInterface(), .. GeometryInterfaces(),
+        HistoryInterface(), NavigatorInterface(), ScreenInterface(), MediaQueryListInterface(), MediaQueryListEventInterface(),
+        PictureInPictureWindowInterface(), PictureInPictureEventInterface(), .. GeometryInterfaces(),
         ComputedStyleInterface(), .. PerformanceInterfaces(), .. ObserverInterfaces(), NodeInterface(), DocumentInterface(), DocumentFragmentInterface(),
         DocumentTypeInterface(), CharacterDataInterface(), TextInterface(), CommentInterface(), ElementInterface(),
         .. CollectionInterfaces(), .. HtmlInterfaceDefinitions(), .. RangeInterfaces(), .. ShadowDomInterfaces(),
@@ -198,6 +199,7 @@ internal sealed partial class DomBindings
         NavigatorData => "Navigator",
         ScreenData => "Screen",
         MediaQueryListData => "MediaQueryList",
+        PictureInPictureWindow => "PictureInPictureWindow",
         RectData data => data.ReadOnly ? "DOMRectReadOnly" : "DOMRect",
         RectListData => "DOMRectList",
         ComputedStyleData => "CSSStyleDeclaration",

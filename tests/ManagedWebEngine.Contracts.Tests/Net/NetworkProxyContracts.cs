@@ -3,6 +3,8 @@ using ManagedWebEngine.Net;
 using ManagedWebEngine.Net.Cache;
 using ManagedWebEngine.Net.Cookies;
 using ManagedWebEngine.Net.HttpClient;
+using ManagedWebEngine.WebApi;
+using ManagedWebEngine.WebApi.Storage;
 
 namespace ManagedWebEngine.Contracts.Tests.Net;
 
@@ -21,7 +23,8 @@ internal sealed class NetworkProxyFixture : IAsyncDisposable
     private readonly string _secret = Guid.NewGuid().ToString("N");
     private readonly List<NetworkControl> _controls = [];
 
-    public NetworkProxyFixture(ICookieStore? cookies = null, IHttpCache? cache = null)
+    public NetworkProxyFixture(ICookieStore? cookies = null, IHttpCache? cache = null, IStorageBackend? storage = null,
+        IIndexedDbBackend? indexedDb = null)
     {
         var exceptions = new CertificateExceptionList();
         _http = new HttpClientTransport { CertificateExceptions = exceptions };
@@ -29,7 +32,9 @@ internal sealed class NetworkProxyFixture : IAsyncDisposable
         var listening = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _server = NetworkServer.ServeAsync(_http, cookies ?? new InMemoryCookieStore(), cache ?? new MemoryHttpCache(), _endpoint,
             listening.SetResult, _stop.Token, controlSecret: _secret,
-            webSockets: new ClientWebSocketTransport { CertificateExceptions = exceptions }, certificateExceptions: exceptions);
+            webSockets: new ClientWebSocketTransport { CertificateExceptions = exceptions }, certificateExceptions: exceptions,
+            storage: storage ?? new MemoryStorageBackend(),
+            indexedDb: indexedDb ?? new MemoryIndexedDbBackend());
         listening.Task.Wait(TimeSpan.FromSeconds(10));
         Client = new NetworkClient(_endpoint);
         HostCertificateExceptions = new ControlExceptions(Control());

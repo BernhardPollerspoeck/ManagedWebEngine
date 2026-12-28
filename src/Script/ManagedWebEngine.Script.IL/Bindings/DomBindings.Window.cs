@@ -552,6 +552,33 @@ internal sealed partial class DomBindings
         new AttributeMember("matches", self => This<MediaQueryListEventData>(self).Matches),
     ]);
 
+    // ----- Picture-in-Picture (#1508) -----
+
+    // The window of a video in Picture-in-Picture: its size and resize, as Jint's.
+    private InterfaceDefinition PictureInPictureWindowInterface() => new("PictureInPictureWindow", "EventTarget", 0, null,
+    [
+        new AttributeMember("width", self => (double)This<PictureInPictureWindow>(self).Width),
+        new AttributeMember("height", self => (double)This<PictureInPictureWindow>(self).Height),
+        new AttributeMember("onresize", self => GetHandler(This<PictureInPictureWindow>(self), "resize"),
+            (self, value) => SetHandler(This<PictureInPictureWindow>(self), "resize", value)),
+    ]);
+
+    private InterfaceDefinition PictureInPictureEventInterface() => new("PictureInPictureEvent", "Event", 2, args =>
+    {
+        var (type, init, bubbles, cancelable, composed) = EventInit(args, "PictureInPictureEvent", "PictureInPictureEventInit");
+        return new PictureInPictureEvent(type)
+        {
+            Bubbles = bubbles, Cancelable = cancelable, Composed = composed,
+            PictureInPictureWindow = WebIdl.Member(init, "pictureInPictureWindow") is HostObject { Target: PictureInPictureWindow window } wrapper
+                && wrapper.Bindings == this
+                ? window
+                : throw Operations.TypeError("Failed to construct 'PictureInPictureEvent': member pictureInPictureWindow is not of type 'PictureInPictureWindow'."),
+        };
+    },
+    [
+        new AttributeMember("pictureInPictureWindow", self => Wrap(This<PictureInPictureEvent>(self).PictureInPictureWindow)),
+    ]);
+
     /// <summary>
     /// After a resize of the window, every live MediaQueryList whose outcome changed fires change (CSSOM View 4.2,
     /// "evaluate media queries and report changes"), in the order the lists were made, as in Jint.

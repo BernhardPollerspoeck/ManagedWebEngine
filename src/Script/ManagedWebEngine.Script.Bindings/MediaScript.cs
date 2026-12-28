@@ -9,8 +9,9 @@ namespace ManagedWebEngine.Script.Bindings;
 /// engine passes the native operations over the host's media state, media sources and key systems (the <c>native</c>
 /// argument): state(element), command(element, command, value), canPlayType(type), isTypeSupported(type),
 /// requestKeySystemAccess(keySystem, configurationsJson), createMediaKeys(keySystem), setMediaKeys(element, keys),
-/// createMediaSource(onEvent), createObjectURL(source) and revokeObjectURL(url); bytes cross as binary strings (one character
-/// per byte), key system configurations as JSON.
+/// createMediaSource(onEvent), createObjectURL(source), revokeObjectURL(url), and for Picture-in-Picture (#1508)
+/// requestPictureInPicture(video), pictureInPictureEnabled(document), pictureInPictureElement(document) and
+/// exitPictureInPicture(document); bytes cross as binary strings (one character per byte), key system configurations as JSON.
 /// </summary>
 public static class MediaScript
 {
@@ -155,6 +156,39 @@ public static class MediaScript
             get() { const v = this.getAttribute('poster'); if (v === null) return ''; try { return new URL(v, document.baseURI).href; } catch { return v; } },
             set(v) { this.setAttribute('poster', String(v)); },
             enumerable: true, configurable: true,
+          });
+
+          // Picture-in-Picture (#1508): the video in the host's always-on-top window. native.requestPictureInPicture answers
+          // with the PictureInPictureWindow or [name, message] of the DOMException; enterpictureinpicture has fired by then.
+          Object.defineProperty(video, 'disablePictureInPicture', {
+            get() { return media(this).hasAttribute('disablepictureinpicture'); },
+            set(v) { if (v) this.setAttribute('disablepictureinpicture', ''); else this.removeAttribute('disablepictureinpicture'); },
+            enumerable: true, configurable: true,
+          });
+          Object.defineProperty(video, 'requestPictureInPicture', {
+            value: function requestPictureInPicture() {
+              if (!(this instanceof HTMLVideoElement)) return Promise.reject(new TypeError('Illegal invocation'));
+              const answer = native.requestPictureInPicture(this);
+              return Array.isArray(answer)
+                ? Promise.reject(new DOMException(`Failed to execute 'requestPictureInPicture' on 'HTMLVideoElement': ${answer[1]}`, answer[0]))
+                : Promise.resolve(answer);
+            },
+            writable: true, enumerable: true, configurable: true,
+          });
+          const documentProto = Document.prototype;
+          Object.defineProperty(documentProto, 'pictureInPictureEnabled', {
+            get() { return native.pictureInPictureEnabled(this); }, enumerable: true, configurable: true,
+          });
+          Object.defineProperty(documentProto, 'pictureInPictureElement', {
+            get() { return native.pictureInPictureElement(this); }, enumerable: true, configurable: true,
+          });
+          Object.defineProperty(documentProto, 'exitPictureInPicture', {
+            value: function exitPictureInPicture() {
+              return native.exitPictureInPicture(this)
+                ? Promise.resolve()
+                : Promise.reject(new DOMException("Failed to execute 'exitPictureInPicture' on 'Document': There is no Picture-in-Picture element in this document.", 'InvalidStateError'));
+            },
+            writable: true, enumerable: true, configurable: true,
           });
 
           // new Audio(src): an audio element with preload auto and the src, as the named constructor makes it.
@@ -622,6 +656,7 @@ public static class MediaScript
             writable: true, enumerable: true, configurable: true,
           });
           handlers(HTMLMediaElement, ['encrypted', 'waitingforkey']);
+          handlers(HTMLVideoElement, ['enterpictureinpicture', 'leavepictureinpicture']);
         })
         """;
 }

@@ -23,6 +23,25 @@ public sealed class OutOfProcessTests : IDisposable
         return new Uri(path).AbsoluteUri;
     }
 
+    // #1508: the Picture-in-Picture stream shares the ring of slots with the page's frames under its own numbers, so its
+    // acknowledgement frees only its own slot, even where both frames have the same id; the reader maps both.
+    [Fact]
+    public void A_picture_in_picture_frame_has_its_own_slot_and_acknowledgement_in_shared_memory()
+    {
+        var page = new PageId(1);
+        using var writer = new SharedFrameWriter(_folder);
+        using var reader = new SharedFrameReader(_folder);
+        var pageFrame = writer.Write(page, 1, [1, 2, 3, 4], 4);
+        var pictureFrame = writer.Write(page, 1, [5, 6, 7, 8], 4, pictureInPicture: true);
+        Assert.NotEqual(pageFrame.BufferIndex, pictureFrame.BufferIndex);
+        Assert.Equal([5, 6, 7, 8], reader.GetPixels(pictureFrame).ToArray());
+
+        writer.Release(page, 1, pictureInPicture: true);
+        var next = writer.Write(page, 2, [9, 9, 9, 9], 4, pictureInPicture: true);
+        Assert.Equal(SharedFrames.DecodeIndex(pictureFrame.BufferIndex).Slot, SharedFrames.DecodeIndex(next.BufferIndex).Slot);
+        Assert.Equal([1, 2, 3, 4], reader.GetPixels(pageFrame).ToArray());
+    }
+
     [Fact]
     public async Task Frames_arrive_through_shared_memory_also_after_the_page_grows()
     {
