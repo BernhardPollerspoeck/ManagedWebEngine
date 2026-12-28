@@ -72,6 +72,11 @@ internal abstract class ScheduledSourceNode(AudioGraph graph, AudioNodeKind kind
     protected sealed override void Process(AudioBus[] inputs, AudioBus[] outputs)
     {
         var output = outputs[0];
+        if (Started && EndsAtOnce)
+        {
+            Finish();
+        }
+
         if (_ended || !Started)
         {
             output.SetChannels(OutputChannels);
@@ -100,6 +105,9 @@ internal abstract class ScheduledSourceNode(AudioGraph graph, AudioNodeKind kind
     }
 
     protected virtual int OutputChannels => 1;
+
+    /// <summary>Whether the started source ends in its next quantum, before its start time (a buffer source without a buffer).</summary>
+    protected virtual bool EndsAtOnce => false;
 
     /// <summary>Writes the frames [from, to) of the quantum into the zeroed bus.</summary>
     protected abstract void Generate(AudioBus output, int from, int to);
@@ -251,9 +259,11 @@ internal sealed class OscillatorNode : ScheduledSourceNode
         for (var i = from; i < to; i++)
         {
             var f = frequency[i] * Math.Pow(2, detune[i] / 1200.0);
-            if (!double.IsFinite(f) || Math.Abs(f) > nyquist)
+            // At or above Nyquist no partial is left: the oscillator is silent and its phase stands (Chrome).
+            if (!double.IsFinite(f) || Math.Abs(f) >= nyquist)
             {
-                f = 0;
+                data[i] = 0;
+                continue;
             }
 
             if (_type == "sine")
@@ -282,6 +292,7 @@ internal sealed class BufferSourceNode : ScheduledSourceNode
     private readonly AudioParam _detune;
     private AudioBufferData? _buffer;
     private bool _bufferSet;
+    private bool _startedWithoutBuffer;
     private bool _loop;
     private double _loopStart;
     private double _loopEnd;
@@ -297,6 +308,9 @@ internal sealed class BufferSourceNode : ScheduledSourceNode
     }
 
     protected override int OutputChannels => _buffer?.Channels.Length ?? 1;
+
+    // Started with a null buffer, the source plays nothing and ends at once; a buffer set later is ignored (Chrome).
+    protected override bool EndsAtOnce => _startedWithoutBuffer;
 
     public override void SetBuffer(AudioBufferData? buffer)
     {
@@ -350,6 +364,7 @@ internal sealed class BufferSourceNode : ScheduledSourceNode
         }
 
         (_offset, _duration) = (offset, duration);
+        _startedWithoutBuffer = _buffer is null;
     }
 
     protected override void Generate(AudioBus output, int from, int to)

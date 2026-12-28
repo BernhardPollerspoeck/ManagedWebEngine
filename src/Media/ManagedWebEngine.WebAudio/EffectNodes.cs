@@ -8,13 +8,29 @@ internal sealed class DestinationNode(AudioGraph graph, int channels)
 {
     protected override void CheckChannelCount(int value)
     {
-        if (value != Graph.Channels)
+        if (value > Graph.Channels)
         {
             throw new WebAudioException("IndexSizeError", $"The channel count provided ({value}) is outside the range [1, {Graph.Channels}].");
         }
     }
 
-    protected override void Process(AudioBus[] inputs, AudioBus[] outputs) => Copy(inputs[0], outputs[0]);
+    // A realtime destination with fewer channels than the device (channelCount below maxChannelCount) is mixed up to the
+    // device's channels by the speaker rules.
+    protected override void Process(AudioBus[] inputs, AudioBus[] outputs)
+    {
+        var input = inputs[0];
+        if (input.Silent || input.Channels == Graph.Channels)
+        {
+            Copy(input, outputs[0]);
+            return;
+        }
+
+        var output = outputs[0];
+        output.SetChannels(Graph.Channels);
+        output.Zero();
+        Mixing.Mix(input, input.Channels, ChannelInterpretation, output, Graph.Channels);
+        output.Silent = false;
+    }
 }
 
 internal sealed class GainNode : AudioNode
