@@ -124,7 +124,7 @@ public sealed class WebApiBindingsTests
               console.log(await navigator.clipboard.readText() + '|' + items[0].types.join());
             })();
             """));
-        Assert.Equal("copied", _host.ClipboardText);
+        Assert.Equal("copied", _host.Clipboard.Text);
     }
 
     [Fact]
@@ -147,7 +147,7 @@ public sealed class WebApiBindingsTests
     [Fact]
     public void CredentialsCreateResolvesToAPublicKeyCredential()
     {
-        _host.Credential = new ScriptCredential([1, 2, 3], "{}"u8.ToArray(), [0xA0], [9, 9], null, null, ["internal"], "platform", [4], -7, true);
+        _host.WebAuthnAnswer = _ => new ScriptCredential([1, 2, 3], "{}"u8.ToArray(), [0xA0], [9, 9], null, null, ["internal"], "platform", [4], -7, true);
         Assert.Equal("public-key|AQID|3|true|internal", Run("""
             (async () => {
               const options = { publicKey: {

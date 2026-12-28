@@ -313,12 +313,7 @@ public sealed class CanvasTests
         /// <summary>The page loaded, its frame after load state Complete received and acknowledged: from here on the page is idle.</summary>
         public static async Task<Session> OpenAsync(CountingLayout layout, IWebGlBackend? webGl = null, string engine = "jint")
         {
-            var services = Services(layout) with { WebGl = webGl };
-            if (engine == "il")
-            {
-                services = services with { Script = new ILScriptEngine() };
-            }
-
+            var services = Services(layout, engine) with { WebGl = webGl };
             var session = new Session(InProcessEngine.Start(services), layout);
             await session.SendAsync(new CreatePage(Page, Width, Height, 1));
             await session.SendAsync(new Navigate(Page, new NavigationId(1), "data:text/html," + Uri.EscapeDataString(Html)));

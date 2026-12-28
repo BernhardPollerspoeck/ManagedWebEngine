@@ -139,12 +139,7 @@ public sealed class GpuTests
 
         public static async Task<Session> OpenAsync(IGpu gpu, string engine)
         {
-            var services = Services(gpu);
-            if (engine == "il")
-            {
-                services = services with { Script = new ILScriptEngine() };
-            }
-
+            var services = Services(gpu, engine);
             var session = new Session(InProcessEngine.Start(services));
             await session.SendAsync(new CreatePage(Page, Width, Height, 1));
             await session.SendAsync(new Navigate(Page, new NavigationId(1), "data:text/html," + Uri.EscapeDataString(Html)));

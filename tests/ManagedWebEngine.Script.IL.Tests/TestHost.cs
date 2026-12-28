@@ -90,25 +90,13 @@ internal sealed class TestHost : IScriptHost
         }
     }
 
-    // ----- Permissions, clipboard, fullscreen and WebAuthn (#1575): answered at once, the completion runs as a task (a timer). -----
+    // ----- Permissions and fullscreen (#1575): answered at once, the completion runs as a task (a timer). -----
 
     public Task<string>? PermissionQuery(string name, ScriptCallback completion)
     {
         Timers.Enqueue(completion);
         Calls.Add($"permission {name}");
         return Task.FromResult(name == "camera" ? "granted" : "prompt");
-    }
-
-    public string ClipboardText { get; set; } = string.Empty;
-
-    public string? ClipboardDenied(bool read) => null;
-
-    public void ClipboardWrite(string text, string html) => ClipboardText = text;
-
-    public Task<ScriptClipboardData>? ClipboardRead(ScriptCallback completion)
-    {
-        Timers.Enqueue(completion);
-        return Task.FromResult(new ScriptClipboardData(true, ClipboardText, string.Empty, []));
     }
 
     public bool FullscreenEnabled => true;
@@ -125,20 +113,6 @@ internal sealed class TestHost : IScriptHost
         Timers.Enqueue(completion);
         Calls.Add("exit fullscreen");
         return Task.FromResult<string?>(null);
-    }
-
-    /// <summary>The credential the WebAuthn operations answer with; null: they fail with NotAllowedError.</summary>
-    public ScriptCredential? Credential { get; set; }
-
-    public List<ScriptCredentialRequest> CredentialRequests { get; } = [];
-
-    public Task<ScriptCredential>? WebAuthn(ScriptCredentialRequest request, ScriptCallback completion, CancellationToken abort)
-    {
-        Timers.Enqueue(completion);
-        CredentialRequests.Add(request);
-        return Credential is { } credential
-            ? Task.FromResult(credential)
-            : Task.FromException<ScriptCredential>(new ScriptCredentialException("NotAllowedError", "No authenticator."));
     }
 
     /// <summary>The bitmap of every canvas element's 2D context (#1577); null: getContext('2d') answers null.</summary>
