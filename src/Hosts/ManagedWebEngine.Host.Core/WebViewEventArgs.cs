@@ -390,6 +390,63 @@ public sealed class WebViewClipboardReadEventArgs(string origin, Action<bool> an
 }
 
 /// <summary>
+/// A site wants the camera, the microphone or the screen (#1504) and nothing is stored for it: ask the person and set
+/// <see cref="Allow"/> (allow or block) and <see cref="Remember"/> (true: stored for the origin, so it is not asked again;
+/// false: only this time), in the handler or later through <see cref="GetDeferral"/> and <see cref="Complete"/>. Not
+/// allowed, the page is refused. For getUserMedia (#1506) <see cref="Devices"/> lists the cameras and microphones that fit the
+/// page's constraints, the engine's pick of each kind first; the handler may let the person choose one per kind and name it
+/// in <see cref="ChosenDevices"/>.
+/// </summary>
+public sealed class WebViewPermissionEventArgs(string origin, IReadOnlyList<PermissionKind> kinds, Action<bool, bool> answer,
+    IReadOnlyList<CaptureDeviceChoice>? devices = null) : EventArgs
+{
+    private int _answered;
+    private bool _deferred;
+
+    /// <summary>The devices the person may choose from (getUserMedia), the engine's pick of each kind first; empty otherwise.</summary>
+    public IReadOnlyList<CaptureDeviceChoice> Devices { get; } = devices ?? [];
+
+    /// <summary>The ids of the chosen devices of <see cref="Devices"/>, at most one per kind; a kind without one: the engine's pick.</summary>
+    public IList<string> ChosenDevices { get; } = [];
+
+    /// <summary>The serialized origin of the site that asks (e.g. https://meet.example), a frame's own, to name it in the question.</summary>
+    public string Origin { get; } = origin;
+
+    /// <summary>What the site wants: one or more of camera, microphone and display capture.</summary>
+    public IReadOnlyList<PermissionKind> Kinds { get; } = kinds;
+
+    /// <summary>True: the person allowed it.</summary>
+    public bool Allow { get; set; }
+
+    /// <summary>True: the decision is stored for <see cref="Origin"/> (<see cref="WebViewCore.PermissionStore"/>); false: only this time.</summary>
+    public bool Remember { get; set; }
+
+    /// <summary>True once the request was answered.</summary>
+    public bool IsAnswered => _answered != 0;
+
+    /// <summary>The handler answers later (e.g. when the person closed the host's question) by calling <see cref="Complete"/>.</summary>
+    public void GetDeferral() => _deferred = true;
+
+    /// <summary>Answers with <see cref="Allow"/> and <see cref="Remember"/>.</summary>
+    public void Complete()
+    {
+        if (Interlocked.Exchange(ref _answered, 1) == 0)
+        {
+            answer(Allow, Remember);
+        }
+    }
+
+    /// <summary>After the event: answers at once unless the handler deferred.</summary>
+    internal void CompleteUnlessDeferred()
+    {
+        if (!_deferred)
+        {
+            Complete();
+        }
+    }
+}
+
+/// <summary>
 /// The person asked for a context menu (#1296): a right click, Shift+F10 or the context menu key, and the page did not cancel
 /// its <c>contextmenu</c> event. The host shows its own menu at <see cref="X"/>, <see cref="Y"/> (view coordinates; for the
 /// keyboard the focused element's top-left corner) with what is under it. A handler that showed a menu sets
@@ -647,4 +704,17 @@ public sealed class WebViewLoginSubmittedEventArgs(LoginSubmitted login) : Event
     public LoginSubmissionKind Kind { get; } = login.Kind;
 
     public bool IsSecure { get; } = login.IsSecure;
+}
+
+/// <summary>
+/// The page's fullscreen (#1507): <see cref="Fullscreen"/> true when an element of the page asks for fullscreen; the handler
+/// shows its window in fullscreen (and hides its own bars), or sets <see cref="Cancel"/> to refuse it. False when the page
+/// left fullscreen (<c>exitFullscreen()</c>, Esc, the element is gone): the handler restores its window.
+/// </summary>
+public sealed class WebViewFullscreenEventArgs(bool fullscreen) : EventArgs
+{
+    public bool Fullscreen { get; } = fullscreen;
+
+    /// <summary>Refuses the page's request (only when <see cref="Fullscreen"/> is true): the page gets fullscreenerror.</summary>
+    public bool Cancel { get; set; }
 }

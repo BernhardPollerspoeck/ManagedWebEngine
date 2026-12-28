@@ -8,6 +8,7 @@ using Jint.Runtime.Descriptors;
 using Jint.Runtime.Descriptors.Specialized;
 using Jint.Runtime.Interop;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Script.Bindings;
 
 namespace ManagedWebEngine.Script.Jint.Bindings;
 
@@ -19,24 +20,6 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 /// </summary>
 internal sealed partial class DomBindings
 {
-    /// <summary>The event handlers of the engine's events and the common ones of GlobalEventHandlers.</summary>
-    private static readonly string[] HandlerEvents =
-    [
-        "abort", "auxclick", "beforeinput", "beforetoggle", "beforeunload", "blur", "cancel", "change", "click", "close", "contextmenu", "copy", "cut", "dblclick", "drag", "dragend", "dragenter", "dragleave", "dragover", "dragstart", "drop",
-        "error", "focus", "input", "invalid",
-        "keydown", "keypress", "keyup", "load", "mousedown", "mouseenter", "mouseleave", "mousemove", "mouseout", "mouseover",
-        "mouseup", "paste", "pointercancel", "pointerdown", "pointerenter", "pointerleave", "pointermove", "pointerout", "pointerover",
-        "pointerup", "reset", "resize", "scroll", "scrollend", "selectionchange", "selectstart", "submit", "wheel",
-    ];
-
-    /// <summary>The handlers of body (and frameset) that are the window's (HTML "window-reflecting body element event handler set").</summary>
-    private static readonly HashSet<string> WindowReflecting = new(StringComparer.Ordinal) { "beforeunload", "blur", "error", "focus", "load", "resize", "scroll" };
-
-    /// <summary>The handlers only the window (and body) has (HTML WindowEventHandlers), not every element and the document.</summary>
-    private static readonly HashSet<string> WindowOnly = new(StringComparer.Ordinal) { "beforeunload" };
-
-    private static readonly HashSet<string> HandlerEventSet = new(HandlerEvents, StringComparer.Ordinal);
-
     private readonly ConditionalWeakTable<ObjectInstance, ScriptListener> _listeners = new();
     private readonly ConditionalWeakTable<EventTarget, Dictionary<string, EventHandler>> _handlers = new();
     private JsValue? _arrayBufferOf;
@@ -53,7 +36,12 @@ internal sealed partial class DomBindings
         _ when target.ScriptWrapper is TargetWrapper existing && existing.Bindings == this => existing,
         _ when Realm is { } realm && JintRealm.RealmOfWindow(target) is { } owner => realm.WindowOf(owner),
         _ => Wrapper(target, target.ScriptWrapper, wrapper => target.ScriptWrapper = wrapper,
-            () => new TargetWrapper(this, target, _prototypes[target is AbortSignal ? "AbortSignal" : "EventTarget"])),
+            () => new TargetWrapper(this, target, _prototypes[target switch
+            {
+                AbortSignal => "AbortSignal",
+                PictureInPictureWindow when _prototypes.ContainsKey("PictureInPictureWindow") => "PictureInPictureWindow",
+                _ => "EventTarget",
+            }])),
     };
 
     /// <summary>The script object of an event: the same object for the same event.</summary>
@@ -82,6 +70,7 @@ internal sealed partial class DomBindings
             ToggleEvent => "ToggleEvent",
             ClipboardEvent => "ClipboardEvent",
             MediaEncryptedEvent => "MediaEncryptedEvent",
+            PictureInPictureEvent when _prototypes.ContainsKey("PictureInPictureEvent") => "PictureInPictureEvent",
             _ => "Event",
         };
         return Wrapper(@event, @event.ScriptWrapper, wrapper => @event.ScriptWrapper = wrapper, () => new EventWrapper(this, @event, _prototypes[name]));
@@ -249,6 +238,23 @@ internal sealed partial class DomBindings
         // beforeunload (#1271), windows only: fired by the engine; a non-empty returnValue asks the person whether to leave.
         if (globalInterface == "Window")
         {
+            // Picture-in-Picture (#1508), windows only: the video's window (its size, resize) and the events that name it.
+            var pictureWindow = Interface("PictureInPictureWindow", "EventTarget");
+            Accessor(pictureWindow, "width", t => ThisPictureInPictureWindow(t).Width);
+            Accessor(pictureWindow, "height", t => ThisPictureInPictureWindow(t).Height);
+            Accessor(pictureWindow, "onresize", t => GetHandler(ThisPictureInPictureWindow(t), "resize"),
+                (t, value) => SetHandler(ThisPictureInPictureWindow(t), "resize", value));
+            var pictureEvent = Interface("PictureInPictureEvent", "Event", (prototype, args) => NewEvent(prototype,
+                new PictureInPictureEvent(Text(args, 0, "PictureInPictureEvent"))
+                {
+                    Bubbles = Flag(args, "bubbles"), Cancelable = Flag(args, "cancelable"), Composed = Flag(args, "composed"),
+                    PictureInPictureWindow = Member(args, "pictureInPictureWindow") is TargetWrapper { Target: PictureInPictureWindow window } wrapper
+                        && wrapper.Bindings == this
+                        ? window
+                        : throw TypeError("Failed to construct 'PictureInPictureEvent': member pictureInPictureWindow is not of type 'PictureInPictureWindow'."),
+                }));
+            Accessor(pictureEvent, "pictureInPictureWindow", t => WrapTarget(ThisEvent<PictureInPictureEvent>(t).PictureInPictureWindow));
+
             var beforeUnload = Interface("BeforeUnloadEvent", "Event");
             Accessor(beforeUnload, "returnValue", t => ThisEvent<BeforeUnloadEvent>(t).ReturnValue,
                 (t, value) => ThisEvent<BeforeUnloadEvent>(t).ReturnValue = TypeConverter.ToString(value));
@@ -329,8 +335,8 @@ internal sealed partial class DomBindings
         Accessor(keyboard, "location", t => ThisEvent<KeyboardEvent>(t).Location);
         Accessor(keyboard, "repeat", t => ThisEvent<KeyboardEvent>(t).Repeat);
         Accessor(keyboard, "isComposing", t => ThisEvent<KeyboardEvent>(t).IsComposing);
-        Accessor(keyboard, "keyCode", t => LegacyKeyCode(ThisEvent<KeyboardEvent>(t).Key));
-        Accessor(keyboard, "which", t => LegacyKeyCode(ThisEvent<KeyboardEvent>(t).Key));
+        Accessor(keyboard, "keyCode", t => LegacyKeys.KeyCode(ThisEvent<KeyboardEvent>(t).Key));
+        Accessor(keyboard, "which", t => LegacyKeys.KeyCode(ThisEvent<KeyboardEvent>(t).Key));
         DefineModifierMembers(keyboard, t => ThisEvent<KeyboardEvent>(t).Modifiers);
 
         var focus = Interface("FocusEvent", "UIEvent", (prototype, args) => NewEvent(prototype, new FocusEvent(Text(args, 0, "FocusEvent"))
@@ -533,35 +539,15 @@ internal sealed partial class DomBindings
 
     private EventTarget? ViewOf(JsValue[] args) => TargetMember(args, "view");
 
-    /// <summary>The legacy keyCode of the common keys (letters and digits as their upper-case character code).</summary>
-    private static int LegacyKeyCode(string key) => key switch
-    {
-        { Length: 1 } when char.IsAsciiLetterOrDigit(key[0]) => char.ToUpperInvariant(key[0]),
-        " " => 32,
-        "Enter" => 13,
-        "Tab" => 9,
-        "Backspace" => 8,
-        "Escape" => 27,
-        "Shift" => 16,
-        "Control" => 17,
-        "Alt" => 18,
-        "PageUp" => 33,
-        "PageDown" => 34,
-        "End" => 35,
-        "Home" => 36,
-        "ArrowLeft" => 37,
-        "ArrowUp" => 38,
-        "ArrowRight" => 39,
-        "ArrowDown" => 40,
-        "Delete" => 46,
-        "Process" => 229,
-        _ => 0,
-    };
-
     private T ThisEvent<T>(JsValue thisObject)
         where T : Event =>
         thisObject is EventWrapper wrapper && wrapper.Bindings == this && wrapper.Event is T @event
             ? @event
+            : throw TypeError("Illegal invocation");
+
+    private PictureInPictureWindow ThisPictureInPictureWindow(JsValue thisObject) =>
+        thisObject is TargetWrapper { Target: PictureInPictureWindow window } wrapper && wrapper.Bindings == this
+            ? window
             : throw TypeError("Illegal invocation");
 
     private AbortSignal ThisSignal(JsValue thisObject) =>
@@ -615,10 +601,10 @@ internal sealed partial class DomBindings
     /// </summary>
     private void DefineEventHandlers()
     {
-        foreach (var type in HandlerEvents)
+        foreach (var type in EventHandlerNames.Events)
         {
             var property = "on" + type;
-            foreach (var prototype in WindowOnly.Contains(type) ? [] : new[] { _prototypes["HTMLElement"], _prototypes["Document"] })
+            foreach (var prototype in EventHandlerNames.WindowOnly.Contains(type) ? [] : new[] { _prototypes["HTMLElement"], _prototypes["Document"] })
             {
                 Accessor(prototype, property, t => GetHandler(HandlerTarget(This<Node>(t), type), type),
                     (t, value) => SetHandler(HandlerTarget(This<Node>(t), type), type, value));
@@ -667,16 +653,15 @@ internal sealed partial class DomBindings
 
     /// <summary>Where a handler of <paramref name="node"/> lives: body's window-reflecting handlers are the window's.</summary>
     private EventTarget HandlerTarget(Node node, string type) =>
-        node is Element { IsHtml: true, LocalName: "body" or "frameset" } && WindowReflecting.Contains(type) ? Window : node;
+        node is Element { IsHtml: true, LocalName: "body" or "frameset" } && EventHandlerNames.WindowReflecting.Contains(type) ? Window : node;
 
     private void HandlerAttributeChanged(Element element, string name, string? value)
     {
-        if (!name.StartsWith("on", StringComparison.Ordinal) || !HandlerEventSet.Contains(name[2..]))
+        if (EventHandlerNames.EventOfAttribute(name) is not { } type)
         {
             return;
         }
 
-        var type = name[2..];
         var target = HandlerTarget(element, type);
         if (value is null)
         {

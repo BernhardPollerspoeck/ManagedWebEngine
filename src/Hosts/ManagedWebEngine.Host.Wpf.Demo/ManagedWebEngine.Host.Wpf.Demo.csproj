@@ -19,6 +19,7 @@
   <ItemGroup>
     <!-- The Avalonia demo's composition root, its log and its address normalisation, shared as source (as the web host does). -->
     <Compile Include="..\ManagedWebEngine.Host.Demo\DemoEngine.cs" Link="DemoEngine.cs" />
+    <Compile Include="..\ManagedWebEngine.Host.Demo\LazyCaptureBackend.cs" Link="LazyCaptureBackend.cs" />
     <Compile Include="..\ManagedWebEngine.Host.Demo\DemoLog.cs" Link="DemoLog.cs" />
     <Compile Include="..\ManagedWebEngine.Host.Demo\AddressNormalizer.cs" Link="AddressNormalizer.cs" />
     <!-- The demo's start page and the samples it links to. -->
@@ -30,6 +31,9 @@
     <None Include="..\ManagedWebEngine.Host.Demo\LinuxCheck.html" Link="LinuxCheck.html" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\ManagedWebEngine.Host.Demo\ImageCacheSample.html" Link="ImageCacheSample.html" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\ManagedWebEngine.Host.Demo\IncrementalLayoutSample.html" Link="IncrementalLayoutSample.html" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\ManagedWebEngine.Host.Demo\FullscreenSample.html" Link="FullscreenSample.html" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\ManagedWebEngine.Host.Demo\PictureInPictureSample.html" Link="PictureInPictureSample.html" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\ManagedWebEngine.Host.Demo\WebCodecsSample.html" Link="WebCodecsSample.html" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />

@@ -78,14 +78,18 @@ public sealed class MessageSerializabilityTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void Media_fullscreen_request_travels_with_its_direction_over_the_wire(bool fullscreen)
+    public void Fullscreen_request_answer_and_exit_travel_over_the_wire(bool fullscreen)
     {
-        var request = new MediaFullscreenRequested(new PageId(4), fullscreen);
+        var request = new FullscreenRequested(new PageId(4), fullscreen);
 
         var json = IpcSerializer.Serialize(request);
 
-        Assert.Contains("\"$type\":\"MediaFullscreenRequested\"", System.Text.Encoding.UTF8.GetString(json), StringComparison.Ordinal);
+        Assert.Contains("\"$type\":\"FullscreenRequested\"", System.Text.Encoding.UTF8.GetString(json), StringComparison.Ordinal);
         Assert.Equal(request, IpcSerializer.DeserializeEngineMessage(json));
+        HostMessage answer = new FullscreenAnswered(new PageId(4), fullscreen);
+        Assert.Equal(answer, IpcSerializer.DeserializeHostMessage(IpcSerializer.Serialize(answer)));
+        HostMessage exit = new ExitFullscreen(new PageId(4));
+        Assert.Equal(exit, IpcSerializer.DeserializeHostMessage(IpcSerializer.Serialize(exit)));
     }
 
     [Fact]

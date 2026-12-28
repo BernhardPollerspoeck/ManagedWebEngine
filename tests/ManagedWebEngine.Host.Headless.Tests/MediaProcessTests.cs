@@ -48,6 +48,48 @@ public sealed class MediaProcessTests : IDisposable
         <body></body>
         """;
 
+    // The test devices with the option (#1505), otherwise the system's (#1506), which a renderer's connection opens only by the
+    // host's grant; without GStreamer (the agent container) either backend names the missing GStreamer instead.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_media_process_serves_the_test_devices_of_the_option_and_the_systems_only_by_grant(bool fakeCaptureDevices)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(90));
+        await using var media = new MediaProcess(Path.Combine(AppContext.BaseDirectory, "ManagedWebEngine.MediaProcess.dll"),
+            fakeCaptureDevices: fakeCaptureDevices);
+        var endpoint = await media.EnsureStartedAsync(timeout.Token);
+        using var client = new MediaClient(() => IpcTransport.ConnectAsync(endpoint, timeout.Token).GetAwaiter().GetResult(), _folder);
+
+        var devices = client.Devices;
+        var reason = client.UnavailableReason;
+
+        Assert.NotEqual(MediaServer.NoCapture, reason);
+        if (!fakeCaptureDevices)
+        {
+            // No token, no grant: no camera of the system opens for this connection.
+            if (devices.FirstOrDefault(d => d.Kind == Media.CaptureDeviceKind.VideoInput) is { } camera)
+            {
+                Assert.Equal(MediaServer.NotGranted, Assert.Throws<IOException>(
+                    () => client.OpenVideo(camera.Id, new Media.VideoCaptureSettings(640, 480, 30), new NoFrames())).Message);
+            }
+
+            Assert.True(reason is null || reason.Contains("GStreamer", StringComparison.Ordinal), reason);
+            return;
+        }
+
+        if (reason is null)
+        {
+            Assert.Equal(["test-camera", "test-microphone"], devices.Select(device => device.Id));
+        }
+        else
+        {
+            Assert.Empty(devices);
+            Assert.Contains("GStreamer", reason);
+        }
+    }
+
     [Fact]
     public async Task Killing_the_media_process_fails_the_playing_video_and_a_new_playback_starts_it_again()
     {
@@ -160,5 +202,16 @@ public sealed class MediaProcessTests : IDisposable
         }
 
         public ValueTask DisposeAsync() => _messages.DisposeAsync();
+    }
+
+    private sealed class NoFrames : Media.IVideoFrameSink
+    {
+        public void Present(Media.VideoFrame frame)
+        {
+        }
+
+        public void PresentSurface(Media.MediaSurfaceHandle surface)
+        {
+        }
     }
 }

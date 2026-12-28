@@ -1900,6 +1900,19 @@ internal sealed partial class BrowsingContext : IDisposable
         _scripts?.RunMicrotasks();
     }
 
+    /// <summary>
+    /// A Picture-in-Picture event (#1508) at the video or its window; then the microtasks, unless it fires inside a script's
+    /// own call (exitPictureInPicture, a new request), where the script's checkpoint runs them.
+    /// </summary>
+    internal void FirePictureInPictureEvent(EventTarget target, Event @event, bool runMicrotasks)
+    {
+        target.DispatchEvent(@event);
+        if (runMicrotasks)
+        {
+            _scripts?.RunMicrotasks();
+        }
+    }
+
     /// <summary>A media element task (EME, #1206): fires "encrypted" with "cenc" initialization data at the element.</summary>
     internal void FireEncryptedEvent(Element element, byte[] initData)
     {

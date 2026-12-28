@@ -47,6 +47,22 @@ internal enum NetworkMessageKind : byte
     // path; the host answers with the opened file as a descriptor (SCM_RIGHTS), or none when it is not granted.
     OpenFile = 29,
 
+    // localStorage and IndexedDB of every renderer (#1565), kept here and answered with Reply, whose first byte is a
+    // StorageStatus: IStorageArea's calls by origin, IIndexedDbOrigin's and IIndexedDbDatabase's by origin and name, and a
+    // transaction's operations by the id IndexedDbBegin answered (an IndexedDbOperation). The storage events go through the
+    // process manager, which knows the renderers' sites (StorageChangePosted).
+    StorageKeys = 30,
+    StorageGet = 31,
+    StorageSet = 32,
+    StorageRemove = 33,
+    StorageClear = 34,
+    StorageUsage = 35,
+    IndexedDbDatabases = 36,
+    IndexedDbDelete = 37,
+    IndexedDbInfo = 38,
+    IndexedDbBegin = 39,
+    IndexedDbOperation = 40,
+
     // Network process to renderer.
     ResponseHead = 20,
     BodyChunk = 21,

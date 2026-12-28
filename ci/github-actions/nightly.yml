@@ -3,6 +3,10 @@
 # sites of tests/real-sites.txt in both, side by side)
 # and their curve over time (conformance history, from the git history of the baseline files), kept as a downloadable
 # artifact. No secrets, nothing is published.
+# A gate (#1501): every suite against its per-test baseline (--gate) and the test classes and skipped tests against their
+# lists (tests/gate-test-classes.txt, tests/gate-skipped-tests.txt); a regression makes the run red, and
+# tests/bisect-regression.sh names the commit between the last green nightly run and HEAD in report.md (section
+# "Rückschritte: Bisect"). Nothing is reverted, no issue or pull request is opened.
 name: Nightly conformance
 
 on:
@@ -10,8 +14,12 @@ on:
     - cron: '0 3 * * *'
   workflow_dispatch:
 
+# Read only: the last green nightly run comes from the Actions API (actions), the pull request of the commit that caused
+# a regression from the commits API (pull-requests).
 permissions:
   contents: read
+  actions: read
+  pull-requests: read
 
 env:
   DOTNET_NOLOGO: true
@@ -41,8 +49,32 @@ jobs:
         run: |
           dotnet build tests/ManagedWebEngine.Benchmarks.Speedometer -c Release
           pwsh tests/ManagedWebEngine.Benchmarks.Speedometer/bin/Release/net11.0/playwright.ps1 install --with-deps chromium
-      - name: Run tests/run-autotest.sh with test262, every WPT reftest and testharness.js page, Speedometer and the real sites
-        run: tests/run-autotest.sh --test262 --wpt-all --wpt-testharness-all --speedometer --real-sites artifacts/autotest
+      # The last successful run of this workflow whose commit is an ancestor of this one: the good end of the bisect. Every
+      # successful run is looked at, newest first (all pages of the Actions API).
+      - name: Find the last green nightly run
+        id: last-green
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for run in $(gh api --paginate "repos/${{ github.repository }}/actions/workflows/nightly.yml/runs?status=success&per_page=100" \
+              --jq '.workflow_runs[] | "\(.id):\(.head_sha)"'); do
+            if git merge-base --is-ancestor "${run#*:}" HEAD 2> /dev/null; then
+              echo "Last green nightly run: ${run%%:*} on ${run#*:}"
+              echo "sha=${run#*:}" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Run tests/run-autotest.sh with test262, every WPT reftest and testharness.js page, Speedometer, the real sites and the gate
+        id: autotest
+        run: |
+          set +e
+          tests/run-autotest.sh --test262 --wpt-all --wpt-testharness-all --speedometer --real-sites --gate artifacts/autotest
+          echo "status=$?" >> "$GITHUB_OUTPUT"
+      - name: Find the commit that caused the regressions
+        if: steps.autotest.outputs.status != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tests/bisect-regression.sh --budget-minutes 90 "${{ steps.last-green.outputs.sha }}" artifacts/autotest
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v7
@@ -50,3 +82,8 @@ jobs:
           name: nightly-${{ github.run_number }}
           path: artifacts/autotest/
           if-no-files-found: warn
+      - name: Fail on a failed test or a regression
+        if: steps.autotest.outputs.status != '0'
+        run: |
+          echo "tests/run-autotest.sh exited with ${{ steps.autotest.outputs.status }} (3: a regression): see report.md in the artifact nightly-${{ github.run_number }}, section Rückschritte."
+          exit 1

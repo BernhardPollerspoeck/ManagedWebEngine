@@ -32,6 +32,13 @@ internal sealed partial class Realm
     private object ToolEval(string text) => CompileAndRunEval(text, false, null, false, null);
 
     /// <summary>
+    /// The factory of an event handler content attribute (#1475): global code without the string compilation check, since
+    /// inline handlers are checked by the host's own CSP check of the attribute (IScriptHost.AllowsEventHandlerAttribute). With
+    /// a debugger it is a script of its own and pauses, as the page's eval code.
+    /// </summary>
+    public object HandlerEval(string text) => CompileAndRunEval(text, false, null, false, DebugState);
+
+    /// <summary>
     /// Compiles and runs eval code in a frame of its own (Error.prototype.stack names it &lt;anonymous&gt;, as V8 does). With a
     /// <paramref name="debugger"/> the code is a script of its own (no URL, as Chrome's VM scripts) with sequence points, made
     /// once per text and strictness in the realm (<see cref="DebugEval"/>); otherwise it comes from the engine's eval cache.

@@ -54,10 +54,12 @@ public static class HeadlessEngine
     /// and disposes (#1431).
     /// <paramref name="ownScriptEngine"/> runs the pages on the own JavaScript engine (Script.IL) instead of Jint, the default
     /// (#1473; its DOM bindings are still being built).
+    /// <paramref name="fakeCaptureDevices"/> gives getUserMedia the test camera and microphone (#1506, GStreamer's test device on
+    /// Linux); without it the engine has no capture devices.
     /// </summary>
     public static IEngineConnection Start(bool useSystemFonts = false, Action<PageId, RenderTimings>? timings = null,
         TimeSpan? animationTime = null, Script.ScriptLimits? scriptLimits = null, UserAgentOptions? userAgent = null,
-        IHttpCache? httpCache = null, bool ownScriptEngine = false)
+        IHttpCache? httpCache = null, bool ownScriptEngine = false, bool fakeCaptureDevices = false)
     {
         userAgent ??= UserAgent;
         var fonts = new HarfBuzzFontSystem(useSystemFonts);
@@ -109,6 +111,7 @@ public static class HeadlessEngine
             VectorImages = new SvgImageDecoder(),
             // GStreamer on Linux where it is installed (#1203); otherwise none, and the media elements say "Media not available".
             Media = GStreamerMediaBackend.TryCreate(),
+            Capture = fakeCaptureDevices ? GStreamerCaptureBackend.Create(testDevice: true) : null,
             KeySystems = [new ManagedWebEngine.Drm.ClearKey.ClearKeySystem()],
             Script = ownScriptEngine ? new ILScriptEngine() : new JintScriptEngine(),
             Timings = timings,
@@ -126,9 +129,10 @@ public static class HeadlessEngine
     /// <see cref="Start"/>, the caret of a focused field stays on and <paramref name="animationTime"/> fixes the animation time.
     /// With <paramref name="cacheFolder"/> the network process keeps the HTTP cache on disk in that folder (#1431).
     /// <paramref name="ownScriptEngine"/> runs the renderer's pages on the own JavaScript engine (#1473).
+    /// <paramref name="fakeCaptureDevices"/> gives the media process the test camera and microphone instead of the system's (#1505).
     /// </summary>
     public static IEngineConnection StartOutOfProcess(bool useSystemFonts = false, TimeSpan? animationTime = null, UserAgentOptions? userAgent = null,
-        string? cacheFolder = null, bool timings = false, bool ownScriptEngine = false)
+        string? cacheFolder = null, bool timings = false, bool ownScriptEngine = false, bool fakeCaptureDevices = false)
     {
         List<string> arguments = ["--no-caret-blink"];
         if (timings)
@@ -149,6 +153,7 @@ public static class HeadlessEngine
         return IpcEngineConnection.Start(RendererPath, arguments, options: new RendererProcessOptions
         {
             UserAgent = userAgent ?? UserAgent, CacheFolder = cacheFolder, OwnScriptEngine = ownScriptEngine,
+            FakeCaptureDevices = fakeCaptureDevices,
         });
     }
 
