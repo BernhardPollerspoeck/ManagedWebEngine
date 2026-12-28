@@ -160,6 +160,8 @@ internal static class DemoEngine
             // The video and audio elements play through Media Foundation on Windows (#1204) and through GStreamer on Linux where
             // it is installed (#1203); otherwise none, and the media elements say "Media not available".
             Media = OperatingSystem.IsWindows() ? new MediaFoundationBackend() : GStreamerMediaBackend.TryCreate(),
+            // Web Audio (#1510): the managed renderer; a real-time context plays through the media backend's audio output.
+            WebAudio = new ManagedWebEngine.WebAudio.ManagedWebAudioEngine(),
             // getUserMedia (#1506) in process: the system's cameras and microphones on Linux (the test device with
             // --fake-capture-devices), after the person's permission in the prompt; none on Windows yet.
             // The system's device monitor starts with the page's first use, not with every window.

@@ -9,6 +9,8 @@
   <ItemGroup>
     <!-- The canvas operations on the canvas contract's types (paths, image bitmaps, the font attribute), shared as source with Jint (#1495). -->
     <Compile Include="..\ManagedWebEngine.Script.Jint\Bindings\CanvasOperations.cs" Link="Bindings\CanvasOperations.cs" />
+    <!-- The structured clone as bytes, shared as source with Jint: IndexedDB values are the same bytes in both engines (#1493). -->
+    <Compile Include="..\ManagedWebEngine.Script.Jint\StructuredDataCodec.cs" Link="StructuredDataCodec.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.Script.Abstractions\ManagedWebEngine.Script.Abstractions.csproj" />

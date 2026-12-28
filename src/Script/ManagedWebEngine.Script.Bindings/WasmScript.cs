@@ -1,12 +1,20 @@
-namespace ManagedWebEngine.Script.Jint.Bindings;
+namespace ManagedWebEngine.Script.Bindings;
 
 /// <summary>
-/// The JavaScript half of the WebAssembly bindings: the <c>WebAssembly</c> namespace, its interfaces, the import object's
-/// reading and the promises, over the native operations of <see cref="WasmBindings"/>.
+/// The JavaScript API of WebAssembly in JavaScript, shared by both script engines (#1253, #1496): the <c>WebAssembly</c>
+/// namespace, its interfaces (Module, Instance, Memory, Table, Global, Tag, Exception, CompileError, LinkError, RuntimeError),
+/// the import object's reading and the promises of compile, instantiate and their streaming forms. The engine passes the
+/// native operations over the host's WebAssembly engine (the <c>native</c> argument): it compiles, instantiates and converts
+/// values (JS API, ToWebAssemblyValue and ToJSValue); contract objects cross as opaque handle objects. The script returns
+/// { Module, Exception, Memory }, each wrapping a handle, for the structured clone and thrown exceptions.
 /// </summary>
-internal sealed partial class WasmBindings
+public static class WasmScript
 {
-    private const string Source = """
+    /// <summary>The script URL of this JavaScript; never a page position.</summary>
+    public const string SourceUrl = "managedwebengine:wasm-bindings";
+
+    /// <summary>The JavaScript: a function expression the engine calls with its native operations.</summary>
+    public const string Source = """
         (function (native) {
           'use strict';
           const H = new WeakMap();        // wrapper -> native handle
