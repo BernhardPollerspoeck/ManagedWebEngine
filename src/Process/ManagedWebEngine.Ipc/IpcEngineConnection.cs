@@ -427,7 +427,7 @@ public sealed class IpcEngineConnection : IEngineConnection
         {
             if (screen.Kind == DisplayCaptureSourceKind.X11)
             {
-                _media?.GrantScreen(_captureToken, new Media.X11ScreenSource(screen.Display, screen.Window).Id);
+                _media?.GrantScreen(_captureToken, new Media.X11ScreenSource(screen.Display, (ulong)screen.Window).Id);
             }
             else if (screen.Kind == DisplayCaptureSourceKind.PipeWire)
             {
@@ -435,7 +435,7 @@ public sealed class IpcEngineConnection : IEngineConnection
                 {
                     try
                     {
-                        await _media.GrantScreenRemoteAsync(_captureToken, screen.NodeId, screen.Descriptor, cancellationToken).ConfigureAwait(false);
+                        await _media.GrantScreenRemoteAsync(_captureToken, (uint)screen.NodeId, screen.Descriptor, cancellationToken).ConfigureAwait(false);
                     }
                     catch (Exception exception) when (exception is IOException or System.Net.Sockets.SocketException or OperationCanceledException)
                     {

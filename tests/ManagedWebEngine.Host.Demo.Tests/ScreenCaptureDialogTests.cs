@@ -177,7 +177,7 @@ public sealed class ScreenCaptureDialogTests
     [Fact]
     public void The_demo_hands_an_X11_window_or_the_whole_screen_to_the_page()
     {
-        Assert.Equal(new DisplayCaptureSource(DisplayCaptureSourceKind.X11, DisplaySurface.Window, "Terminal", Window: Candidates[3].Window, Width: 800, Height: 600),
+        Assert.Equal(new DisplayCaptureSource(DisplayCaptureSourceKind.X11, DisplaySurface.Window, "Terminal", Window: (long)Candidates[3].Window, Width: 800, Height: 600),
             MainWindow.ToDisplayCaptureSource(Candidates[3].ToSource()));
         Assert.Equal(new DisplayCaptureSource(DisplayCaptureSourceKind.X11, DisplaySurface.Monitor, "DP-1", Window: 0, Width: 1920, Height: 1080),
             MainWindow.ToDisplayCaptureSource(Candidates[0].ToSource()));

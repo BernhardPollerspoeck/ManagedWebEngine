@@ -333,18 +333,18 @@ internal sealed partial class ScriptRunner
             return Error("AbortError", "The document is gone");
         }
 
-        if (chosen is null)
+        if (chosen is not { } picked)
         {
             return Error("NotAllowedError", "Permission denied by user");
         }
 
-        ScreenSource screen = chosen.Kind switch
+        ScreenSource screen = picked.Kind switch
         {
-            DisplayCaptureSourceKind.PipeWire => new PipeWireScreenSource(chosen.Descriptor, chosen.NodeId),
-            DisplayCaptureSourceKind.X11 => new X11ScreenSource(chosen.Display, chosen.Window),
-            _ => new TestScreenSource(Math.Max(1, chosen.Width), Math.Max(1, chosen.Height), settings.MaxFrameRate),
+            DisplayCaptureSourceKind.PipeWire => new PipeWireScreenSource(picked.Descriptor, (uint)picked.NodeId),
+            DisplayCaptureSourceKind.X11 => new X11ScreenSource(picked.Display, (ulong)picked.Window),
+            _ => new TestScreenSource(Math.Max(1, picked.Width), Math.Max(1, picked.Height), settings.MaxFrameRate),
         };
-        var share = new ScreenShare(chosen.Label, chosen.Surface == DisplaySurface.Window ? "window" : "monitor", cursor, settings);
+        var share = new ScreenShare(picked.Label, picked.Surface == DisplaySurface.Window ? "window" : "monitor", cursor, settings);
         CaptureSource source;
         try
         {

@@ -619,7 +619,7 @@ internal sealed class MainWindow : Window
                 Descriptor: pipeWire.RemoteDescriptor, NodeId: pipeWire.NodeId, Width: source.Width, Height: source.Height),
             // A monitor of X11 is shared as the whole screen (window 0).
             X11CaptureSource x11 => new DisplayCaptureSource(DisplayCaptureSourceKind.X11, surface, label,
-                Window: surface == DisplaySurface.Window ? x11.Window : 0, Width: source.Width, Height: source.Height),
+                Window: surface == DisplaySurface.Window ? (long)x11.Window : 0, Width: source.Width, Height: source.Height),
             _ => throw new ArgumentException($"Unknown source {source.GetType().Name}.", nameof(source)),
         };
     }

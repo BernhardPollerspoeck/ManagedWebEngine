@@ -1194,8 +1194,8 @@ public sealed record DisplayCaptureAnswered(PageId Page, long RequestId, Display
 /// Display (null: the default) and Window (0: the whole screen); <see cref="DisplayCaptureSourceKind.Test"/>: the capture
 /// backend's moving test picture of Width × Height. Surface is what the page sees as displaySurface, Label the track's label.
 /// </summary>
-public sealed record DisplayCaptureSource(DisplayCaptureSourceKind Kind, DisplaySurface Surface, string Label, int Descriptor = -1,
-    uint NodeId = 0, string? Display = null, ulong Window = 0, int Width = 0, int Height = 0);
+public readonly record struct DisplayCaptureSource(DisplayCaptureSourceKind Kind, DisplaySurface Surface, string Label, int Descriptor = -1,
+    long NodeId = 0, string? Display = null, long Window = 0, int Width = 0, int Height = 0);
 
 /// <summary>Which capture source a <see cref="DisplayCaptureSource"/> names (#1515).</summary>
 public enum DisplayCaptureSourceKind
