@@ -130,7 +130,7 @@ internal sealed partial class JintRealm : IScriptRealm
             _bindings.WindowObject = _messaging.WindowObject;
             _bindings.Realm = this;
             RegisterDocument(document);
-            _ = new CanvasBindings(_engine, _host);
+            var canvas = new CanvasBindings(_engine, _host);
             _ = new TraversalBindings(_engine);
             _gpu = new GpuBindings(_engine, _host);
             _ = new WebGlBindings(_engine, _host);
@@ -146,6 +146,8 @@ internal sealed partial class JintRealm : IScriptRealm
             // WebAuthn (#1386): [SecureContext], so an http page has no navigator.credentials and no PublicKeyCredential.
             if (options.SecureContext)
             {
+                // WebCodecs (#1512): [SecureContext] too, as in Chrome; an http page reaches no codec of the media process.
+                _ = new WebCodecsBindings(_engine, _host, canvas);
                 _ = new CredentialBindings(_engine, _host);
                 // The async Clipboard API (#1423): [SecureContext] as well.
                 _ = new ClipboardBindings(_engine, _host);
@@ -616,7 +618,7 @@ internal sealed partial class JintRealm : IScriptRealm
             var match = FramePosition().Match(frame.Trim());
             if (match.Success && match.Groups["url"].Value is not (DomBindings.SourceUrl or NetworkBindings.SourceUrl or MessagingBindings.SourceUrl
                 or CanvasBindings.SourceUrl or GpuBindings.SourceUrl or WebGlBindings.SourceUrl or StorageBindings.SourceUrl
-                or MediaBindings.SourceUrl or MediaCaptureBindings.SourceUrl or AnimationBindings.SourceUrl or StreamsBindings.SourceUrl or CryptoBindings.SourceUrl or WasmBindings.SourceUrl or PerformanceBindings.SourceUrl))
+                or MediaBindings.SourceUrl or MediaCaptureBindings.SourceUrl or WebCodecsBindings.SourceUrl or AnimationBindings.SourceUrl or StreamsBindings.SourceUrl or CryptoBindings.SourceUrl or WasmBindings.SourceUrl or PerformanceBindings.SourceUrl))
             {
                 return (DisplayUrl(match.Groups["url"].Value), int.Parse(match.Groups["line"].Value, CultureInfo.InvariantCulture),
                     int.Parse(match.Groups["column"].Value, CultureInfo.InvariantCulture));

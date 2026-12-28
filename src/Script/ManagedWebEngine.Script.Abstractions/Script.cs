@@ -545,7 +545,8 @@ public interface IScriptHost
 
     /// <summary>
     /// The pixels of an image source for <c>drawImage</c>, <c>createPattern</c> and <c>createImageBitmap</c>: a decoded
-    /// &lt;img&gt;, or a &lt;canvas&gt; (its current bitmap). Null while the image is loading or broken, or for other elements.
+    /// &lt;img&gt;, a &lt;canvas&gt; (its current bitmap), or a &lt;video&gt; (its current frame, #1512). Null while the image is
+    /// loading or broken, the video has no frame, or for other elements.
     /// </summary>
     Bitmap? GetCanvasImageSource(Element element) => null;
 
@@ -590,6 +591,19 @@ public interface IScriptHost
 
     /// <summary><c>canPlayType</c>: "probably", "maybe" or "" as the media backend answers; "" without one.</summary>
     string CanPlayMediaType(string type) => string.Empty;
+
+    /// <summary>
+    /// WebCodecs' <c>isConfigSupported</c> (#1512): true if the media backend's codecs decode or encode <paramref name="config"/>
+    /// on this system; false without codecs.
+    /// </summary>
+    bool IsCodecSupported(ManagedWebEngine.Media.MediaCodecConfig config) => false;
+
+    /// <summary>
+    /// A decoder or encoder of WebCodecs (#1512) for a supported <paramref name="config"/>: its outputs are queued, and
+    /// <paramref name="onOutput"/> runs as a task (with no arguments) when there are new ones, which the realm takes with
+    /// <see cref="IScriptCodec.TakeOutput"/>. Null where the host has no codecs or the configuration is not supported.
+    /// </summary>
+    IScriptCodec? CreateCodec(ManagedWebEngine.Media.MediaCodecConfig config, ScriptCallback onOutput) => null;
 
     /// <summary><c>MediaSource.isTypeSupported</c> (#1205): true if the media backend takes segments of the MIME type.</summary>
     bool IsMediaSourceTypeSupported(string type) => false;
@@ -1395,6 +1409,51 @@ public interface IScriptMediaSource
 
     /// <summary><c>endOfStream(error)</c>: <paramref name="error"/> is null, "network" or "decode".</summary>
     void EndOfStream(string? error);
+}
+
+/// <summary>
+/// A WebCodecs decoder or encoder of <see cref="IScriptHost.CreateCodec"/> (#1512), used on the realm's thread. Its inputs go
+/// to the media backend's codec in order; outputs, flush completions and an error come back in that order through
+/// <see cref="TakeOutput"/>.
+/// </summary>
+public interface IScriptCodec
+{
+    void Decode(ManagedWebEngine.Media.EncodedMediaChunk chunk);
+
+    void Encode(ManagedWebEngine.Media.CodecVideoFrame frame, bool keyFrame);
+
+    void Encode(ManagedWebEngine.Media.CodecAudioData data);
+
+    /// <summary><c>flush()</c>: an output with <see cref="ScriptCodecOutput.Flushed"/> <paramref name="id"/> follows the last output of the inputs before it.</summary>
+    void Flush(int id);
+
+    /// <summary><c>reset()</c>: drops the queued inputs, the outputs not taken yet and the pending flushes.</summary>
+    void Reset();
+
+    /// <summary><c>close()</c>: frees the codec; nothing is delivered after it.</summary>
+    void Close();
+
+    /// <summary>The next output, or null when there is none.</summary>
+    ScriptCodecOutput? TakeOutput();
+}
+
+/// <summary>
+/// An output of an <see cref="IScriptCodec"/>: a decoded frame or audio, an encoded chunk with the stream's decoder description
+/// (empty without one), the id of a completed flush, or an error message (the codec is unusable then). One of them is set.
+/// </summary>
+public sealed record ScriptCodecOutput
+{
+    public ManagedWebEngine.Media.CodecVideoFrame? Frame { get; init; }
+
+    public ManagedWebEngine.Media.CodecAudioData? Audio { get; init; }
+
+    public ManagedWebEngine.Media.EncodedMediaChunk? Chunk { get; init; }
+
+    public ReadOnlyMemory<byte> Description { get; init; }
+
+    public int? Flushed { get; init; }
+
+    public string? Error { get; init; }
 }
 
 /// <summary>A SourceBuffer of <see cref="IScriptMediaSource.AddSourceBuffer"/> (#1205), used on the engine thread.</summary>

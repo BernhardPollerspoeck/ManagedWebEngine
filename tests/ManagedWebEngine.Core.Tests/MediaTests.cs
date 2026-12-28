@@ -400,12 +400,12 @@ public sealed partial class MediaTests
         public IReadOnlyList<EngineMessage> Seen => _seen;
 
         public static async Task<Session> OpenAsync(string body, Media.MediaMissingPlugin? missingPlugin = null,
-            (string Name, string Value)[]? headers = null, Media.ICaptureBackend? capture = null)
+            (string Name, string Value)[]? headers = null, Media.ICaptureBackend? capture = null, Media.IMediaCodecs? codecs = null)
         {
             var html = "<!DOCTYPE html><style>body{margin:0}</style>" + body + Logger;
             var server = LocalHttpServer.Respond(request => Serve(request, html, headers));
             var backend = new TestMediaBackend { MissingPlugin = missingPlugin };
-            var session = new Session(InProcessEngine.Start(Services(backend) with { Capture = capture }), server, backend);
+            var session = new Session(InProcessEngine.Start(Services(backend, codecs) with { Capture = capture }), server, backend);
             await session.SendAsync(new CreatePage(Page, Width, Height, 1));
             await session.SendAsync(new Navigate(Page, new NavigationId(1), server.Url("/")));
             await session.NextMessageAsync<LoadStateChanged>(m => m.State == LoadState.Complete);
@@ -517,7 +517,7 @@ public sealed partial class MediaTests
         }
     }
 
-    private static EngineServices Services(TestMediaBackend backend)
+    private static EngineServices Services(TestMediaBackend backend, Media.IMediaCodecs? codecs = null)
     {
         var paint = new SkiaPaintBackend();
         return Fakes.Services() with
@@ -537,7 +537,9 @@ public sealed partial class MediaTests
             Paint = paint,
             Compositor = new LayerCompositor(paint),
             Script = new JintScriptEngine(),
-            Media = backend,
+            Media = codecs is null ? backend : new CodecBackend(backend, codecs),
+            // WebCodecs (#1512): the decoded frames are drawn on a 2D canvas.
+            Canvas = new SkiaCanvas2DBackend(),
             KeySystems = [new ManagedWebEngine.Drm.ClearKey.ClearKeySystem()],
         };
     }

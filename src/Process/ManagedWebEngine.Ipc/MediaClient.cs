@@ -14,11 +14,13 @@ namespace ManagedWebEngine.Ipc;
 /// Chrome's media elements do when their media process is gone (MEDIA_ERR_DECODE); the next player connects again, which
 /// starts the media process again. It is also the renderer's capture backend (#1505): the media process's cameras and
 /// microphones, a camera's frames through shared memory as a player's, a microphone's PCM inline; a stream of a broken
-/// connection ends with an error.
+/// connection ends with an error. The codecs of WebCodecs (#1512) are proxies over the same connection: a decoder's video
+/// frames come back through a shared memory segment of their own, chunks, audio and the frames an encoder takes travel inline.
 /// </summary>
 public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) : IMediaBackend, ICaptureBackend, IDisposable
 {
     private readonly Lock _lock = new();
+    private RemoteCodecs? _codecProxy;
     private Channel? _channel;
     private bool _disposed;
     private EventHandler? _devicesChanged;
@@ -166,6 +168,9 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
         handlers?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>The media process's codecs (#1512); none is supported while it cannot be reached.</summary>
+    public IMediaCodecs? Codecs => _codecProxy ??= new RemoteCodecs(this);
+
     public MediaSupport CanPlayType(string mimeType) => Ask(MediaMessageKind.CanPlayType, mimeType);
 
     public MediaSupport CanPlaySegments(string mimeType) => Ask(MediaMessageKind.CanPlaySegments, mimeType);
@@ -254,6 +259,7 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
         private readonly string _segmentDirectory;
         private readonly Lock _write = new();
         private readonly ConcurrentDictionary<int, RemotePlayer> _players = new();
+        private readonly ConcurrentDictionary<int, RemoteCodec> _codecs = new();
         private readonly ConcurrentDictionary<int, RemoteAudioOutput> _outputs = new();
         private readonly ConcurrentDictionary<int, TaskCompletionSource<BinaryReader?>> _replies = new();
         private readonly ConcurrentDictionary<int, IAudioSampleSink> _samples = new();
@@ -288,6 +294,19 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
         }
 
         public void Remove(int id) => _players.TryRemove(id, out _);
+
+        public void Add(RemoteCodec codec, byte[] create)
+        {
+            _codecs[codec.Id] = codec;
+            Send(create);
+            if (IsBroken)
+            {
+                _codecs.TryRemove(codec.Id, out _);
+                codec.Lost();
+            }
+        }
+
+        public void RemoveCodec(int id) => _codecs.TryRemove(id, out _);
 
         /// <summary>A capture stream's player (its frames and end) and the sink of its PCM, before the stream is opened.</summary>
         public void Register(RemotePlayer transport, IAudioSampleSink? samples)
@@ -427,6 +446,10 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
                     {
                         growing.NewSegment(this, reader.ReadInt64());
                     }
+                    else if (_codecs.TryGetValue(id, out var decoding))
+                    {
+                        decoding.NewSegment(this, reader.ReadInt64());
+                    }
 
                     break;
                 case MediaMessageKind.Event:
@@ -446,6 +469,15 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
                     break;
                 case MediaMessageKind.Surface:
                     _players.GetValueOrDefault(id)?.OnSurface(reader);
+                    break;
+                case MediaMessageKind.CodecFrame:
+                    _codecs.GetValueOrDefault(id)?.OnFrame(reader);
+
+                    // Copied out (or the codec is gone): the segment is free for the next frame.
+                    Send(MediaWire.Message(MediaMessageKind.FrameDone, id));
+                    break;
+                case MediaMessageKind.CodecAudio or MediaMessageKind.CodecChunk or MediaMessageKind.CodecError or MediaMessageKind.CodecFlushed:
+                    _codecs.GetValueOrDefault(id)?.OnOutput(kind, reader);
                     break;
                 // Off the read loop: a handler that reads the devices again waits for an answer only this loop reads.
                 case MediaMessageKind.DevicesChanged:
@@ -596,6 +628,12 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
             }
 
             _outputs.Clear();
+            foreach (var codec in _codecs.Values)
+            {
+                codec.Lost();
+            }
+
+            _codecs.Clear();
         }
 
         /// <summary>
@@ -640,6 +678,215 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
         }
 
         public void RemoveOutput(int id) => _outputs.TryRemove(id, out _);
+    }
+
+    /// <summary>The codecs of the media process (#1512), over the client's connection.</summary>
+    private sealed class RemoteCodecs(MediaClient client) : IMediaCodecs
+    {
+        public bool IsSupported(MediaCodecConfig config)
+        {
+            if (client.Connect() is not { } channel)
+            {
+                return false;
+            }
+
+            using var reply = channel.Call(MediaMessageKind.CodecSupported, w => w.WriteConfig(config));
+            return reply is not null && reply.ReadBoolean();
+        }
+
+        public IMediaDecoder CreateDecoder(MediaCodecConfig config, IMediaDecoderOutput output) => Create(config, output, null);
+
+        public IMediaEncoder CreateEncoder(MediaCodecConfig config, IMediaEncoderOutput output) => Create(config, null, output);
+
+        // A codec the media process creates; if it cannot, the codec's output hears an error.
+        private RemoteCodec Create(MediaCodecConfig config, IMediaDecoderOutput? decoded, IMediaEncoderOutput? encoded)
+        {
+            var channel = client.Connect() ?? throw new NotSupportedException("The media process cannot be reached.");
+            var codec = new RemoteCodec(channel, channel.NewId(), decoded, encoded);
+            channel.Add(codec, MediaWire.Message(MediaMessageKind.CreateCodec, codec.Id, w => w.WriteConfig(config)));
+            return codec;
+        }
+    }
+
+    /// <summary>
+    /// A decoder or encoder in the media process, by its id. A reset starts a new generation: the outputs the media process
+    /// sent before it handled the reset are dropped here.
+    /// </summary>
+    internal sealed class RemoteCodec(Channel channel, int id, IMediaDecoderOutput? decoded, IMediaEncoderOutput? encoded)
+        : IMediaDecoder, IMediaEncoder
+    {
+        private readonly Lock _lock = new();
+        // Taken by Reset and around every output: once Reset returned, no output of before reaches the codec's output.
+        private readonly Lock _delivering = new();
+        private MappedSegment? _segment;
+        private int _generation;
+        private int _lost;
+        private bool _disposed;
+
+        public int Id => id;
+
+        public void Decode(EncodedMediaChunk chunk) => Send(MediaMessageKind.Decode, w => w.WriteChunk(chunk));
+
+        public void Encode(CodecVideoFrame frame, bool keyFrame) => Send(MediaMessageKind.EncodeFrame, w =>
+        {
+            w.Write(frame.Width);
+            w.Write(frame.Height);
+            w.Write(frame.Stride);
+            w.Write(frame.Timestamp);
+            w.WriteDuration(frame.Duration);
+            w.Write(keyFrame);
+            w.WriteBytes(frame.Pixels.Span[..(frame.Stride * frame.Height)]);
+        });
+
+        public void Encode(CodecAudioData data) => Send(MediaMessageKind.EncodeAudio, w => w.WriteAudio(data));
+
+        public async Task FlushAsync(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            using var reply = await channel.CallAsync(MediaMessageKind.FlushCodec, w => w.Write(id), cancellationToken).ConfigureAwait(false)
+                ?? throw new IOException("The media process ended.");
+            var status = (CodecFlushStatus)reply.ReadByte();
+            var message = reply.ReadString();
+            switch (status)
+            {
+                case CodecFlushStatus.Cancelled:
+                    throw new OperationCanceledException(cancellationToken);
+                case CodecFlushStatus.Failed:
+                    throw new IOException(message);
+            }
+        }
+
+        public void Reset()
+        {
+            lock (_delivering)
+            {
+                _generation++;
+            }
+
+            Send(MediaMessageKind.ResetCodec);
+        }
+
+        public void Dispose()
+        {
+            lock (_lock)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                _disposed = true;
+                _segment?.Dispose();
+                _segment = null;
+            }
+
+            channel.RemoveCodec(id);
+            Send(MediaMessageKind.DisposeCodec);
+        }
+
+        private void Send(MediaMessageKind kind, Action<BinaryWriter>? payload = null) => channel.Send(MediaWire.Message(kind, id, payload));
+
+        // Under _delivering.
+        private bool Current(int generation) => generation == _generation;
+
+        // A decoded frame in the codec's segment: copied out, since the segment takes the next frame after FrameDone.
+        internal void OnFrame(BinaryReader reader)
+        {
+            var generation = reader.ReadInt32();
+            var (width, height, stride, timestamp, duration) =
+                (reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt64(), reader.ReadDuration());
+            var size = (long)stride * height;
+            byte[] pixels;
+            lock (_lock)
+            {
+                if (_disposed || _segment is not { } segment || size > segment.Capacity || size < 0)
+                {
+                    return;
+                }
+
+                pixels = segment.Bytes(size).ToArray();
+            }
+
+            lock (_delivering)
+            {
+                if (Current(generation))
+                {
+                    decoded?.Frame(new CodecVideoFrame(width, height, stride, pixels, timestamp, duration));
+                }
+            }
+        }
+
+        internal void OnOutput(MediaMessageKind kind, BinaryReader reader)
+        {
+            lock (_delivering)
+            {
+                if (Current(reader.ReadInt32()))
+                {
+                    Deliver(kind, reader);
+                }
+            }
+        }
+
+        private void Deliver(MediaMessageKind kind, BinaryReader reader)
+        {
+            switch (kind)
+            {
+                case MediaMessageKind.CodecAudio:
+                    decoded?.Audio(reader.ReadAudio());
+                    break;
+                case MediaMessageKind.CodecChunk:
+                    var chunk = reader.ReadChunk();
+                    encoded?.Chunk(chunk, reader.ReadBytes(reader.ReadInt32()));
+                    break;
+                case MediaMessageKind.CodecError:
+                    Error(reader.ReadString());
+                    break;
+                case MediaMessageKind.CodecFlushed:
+                    decoded?.Flushed();
+                    encoded?.Flushed();
+                    break;
+            }
+        }
+
+        internal void NewSegment(Channel owner, long capacity)
+        {
+            lock (_lock)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                var segment = owner.CreateSegment(id, capacity);
+                if (segment is null)
+                {
+                    // No segment, so no frame can come: the codec fails instead of waiting (making it broke the connection,
+                    // which also ends the media process's wait).
+                    Fail("The decoder's frames cannot come back from the media process.");
+                    return;
+                }
+
+                _segment?.Dispose();
+                _segment = segment;
+            }
+        }
+
+        /// <summary>The media process ended: the codec fails (an EncodingError for the page).</summary>
+        internal void Lost() => Fail("The media process ended.");
+
+        private void Fail(string message)
+        {
+            if (Interlocked.Exchange(ref _lost, 1) == 0)
+            {
+                Error(message);
+            }
+        }
+
+        private void Error(string message)
+        {
+            decoded?.Error(message);
+            encoded?.Error(message);
+        }
     }
 
     /// <summary>

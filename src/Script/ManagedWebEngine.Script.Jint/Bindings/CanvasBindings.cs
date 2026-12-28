@@ -36,6 +36,12 @@ internal sealed partial class CanvasBindings
     // Image bitmaps (of img and canvas elements, ImageBitmap) behind opaque handle objects of the script.
     private readonly ConditionalWeakTable<ObjectInstance, Bitmap> _bitmaps = new();
 
+    /// <summary>
+    /// The WebCodecs bindings' function that gives a VideoFrame's pixels (#1512): RGBA with width and height, null for a closed
+    /// frame, undefined for anything that is no VideoFrame. Set by <see cref="WebCodecsBindings"/>; undefined without it.
+    /// </summary>
+    public JsValue VideoFrameRgba { get; set; } = JsValue.Undefined;
+
     public CanvasBindings(Engine engine, IScriptHost host)
     {
         _engine = engine;
@@ -117,6 +123,8 @@ internal sealed partial class CanvasBindings
         }));
         native.Set("bitmapOf", Function("bitmapOf", (_, args) =>
             args[0] is NodeWrapper { Node: Element element } && _host.GetCanvasImageSource(element) is { } bitmap ? Handle(bitmap) : JsValue.Null));
+        native.Set("videoFrameRgba", Function("videoFrameRgba", (_, args) =>
+            VideoFrameRgba.IsUndefined() ? JsValue.Undefined : _engine.Call(VideoFrameRgba, args[0])));
         native.Set("bitmapFromData", Function("bitmapFromData", (_, args) => Handle(FromImageData(args[0].AsUint8ClampedArray(), I(args[1]), I(args[2])))));
         native.Set("bitmapSize", Function("bitmapSize", (_, args) =>
             _bitmaps.TryGetValue((ObjectInstance)args[0], out var bitmap)

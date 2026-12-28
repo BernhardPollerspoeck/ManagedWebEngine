@@ -166,6 +166,7 @@ public static class MediaServer
         private readonly Lock _write = new();
         private readonly ConcurrentDictionary<int, ServedPlayer> _players = new();
         private readonly ConcurrentDictionary<int, (IMediaTrackBuffer Track, ServedPlayer Owner)> _tracks = new();
+        private readonly ConcurrentDictionary<int, ServedCodec> _codecs = new();
         private readonly ConcurrentDictionary<int, TaskCompletionSource<(long? Length, byte[]? Bytes, string? Error)>> _reads = new();
         private readonly ConcurrentDictionary<int, CancellationTokenSource> _operations = new();
         private readonly ConcurrentDictionary<int, ServedAudioOutput> _outputs = new();
@@ -221,6 +222,10 @@ public static class MediaServer
                     {
                         framed.NewSegment(segment);
                     }
+                    else if (_codecs.TryGetValue(id, out var decoding))
+                    {
+                        decoding.NewSegment(segment);
+                    }
                     else
                     {
                         // A player disposed meanwhile.
@@ -273,11 +278,15 @@ public static class MediaServer
                     {
                         shown.FrameDone();
                     }
+                    else if (_codecs.TryGetValue(id, out var decoded))
+                    {
+                        decoded.FrameDone();
+                    }
 
                     return true;
                 // An append or a remove gets its cancellation here, so a Cancel that comes while it still waits behind other
                 // calls on the worker is not lost.
-                case MediaMessageKind.Append or MediaMessageKind.Remove:
+                case MediaMessageKind.Append or MediaMessageKind.Remove or MediaMessageKind.FlushCodec:
                     _operations[id] = new CancellationTokenSource();
                     return false;
                 case MediaMessageKind.Cancel:
@@ -466,6 +475,41 @@ public static class MediaServer
                 case MediaMessageKind.SetTimestampOffset:
                     _tracks[id].Track.TimestampOffset = reader.ReadDouble();
                     break;
+                case MediaMessageKind.CodecSupported:
+                    var asked = reader.ReadConfig();
+                    var supported = _backend?.Codecs?.IsSupported(asked) ?? false;
+                    Send(MediaMessageKind.Reply, id, w => w.Write(supported));
+                    break;
+                case MediaMessageKind.CreateCodec:
+                    CreateCodec(id, reader.ReadConfig());
+                    break;
+                case MediaMessageKind.Decode:
+                    var chunk = reader.ReadChunk();
+                    _codecs.GetValueOrDefault(id)?.Call(codec => codec.Decoder?.Decode(chunk));
+                    break;
+                case MediaMessageKind.EncodeFrame:
+                    var (width, height, stride, timestamp, frameDuration, keyFrame) =
+                        (reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt64(), reader.ReadDuration(), reader.ReadBoolean());
+                    var frame = new CodecVideoFrame(width, height, stride, reader.ReadBytes(reader.ReadInt32()), timestamp, frameDuration);
+                    _codecs.GetValueOrDefault(id)?.Call(codec => codec.Encoder?.Encode(frame, keyFrame));
+                    break;
+                case MediaMessageKind.EncodeAudio:
+                    var samples = reader.ReadAudio();
+                    _codecs.GetValueOrDefault(id)?.Call(codec => codec.Encoder?.Encode(samples));
+                    break;
+                case MediaMessageKind.FlushCodec:
+                    Flush(id, _codecs.GetValueOrDefault(reader.ReadInt32()));
+                    break;
+                case MediaMessageKind.ResetCodec:
+                    _codecs.GetValueOrDefault(id)?.Reset();
+                    break;
+                case MediaMessageKind.DisposeCodec:
+                    if (_codecs.TryRemove(id, out var gone))
+                    {
+                        gone.Dispose();
+                    }
+
+                    break;
                 case MediaMessageKind.ListDevices:
                     Send(MediaMessageKind.Reply, id, w => w.WriteDevices(
                         _capture is null ? NoCapture : _capture.UnavailableReason,
@@ -601,6 +645,65 @@ public static class MediaServer
             Send(MediaMessageKind.Reply, request, w => w.Write(added));
         }
 
+        // A codec of the renderer's (#1512); one that cannot be made reports an error to it.
+        private void CreateCodec(int id, MediaCodecConfig config)
+        {
+            var served = new ServedCodec(this, id);
+            if (!_codecs.TryAdd(id, served))
+            {
+                // An id in use (a broken renderer): refused, so the codec behind it is not lost without being freed.
+                throw new InvalidDataException($"The codec id {id} is in use.");
+            }
+
+            if (_backend?.Codecs is not { } codecs)
+            {
+                served.Error("The media process has no codecs on this system.");
+                return;
+            }
+
+            served.Call(codec =>
+            {
+                if (config.Kind is MediaCodecKind.VideoDecoder or MediaCodecKind.AudioDecoder)
+                {
+                    codec.Decoder = codecs.CreateDecoder(config, codec);
+                }
+                else
+                {
+                    codec.Encoder = codecs.CreateEncoder(config, codec);
+                }
+            });
+        }
+
+        // A codec's flush, answered with its outcome once every output before it went out.
+        private void Flush(int request, ServedCodec? codec)
+        {
+            var cancellation = _operations.GetOrAdd(request, _ => new CancellationTokenSource());
+            Task flushing;
+            try
+            {
+                flushing = codec?.Decoder?.FlushAsync(cancellation.Token) ?? codec?.Encoder?.FlushAsync(cancellation.Token)
+                    ?? Task.FromException(new InvalidOperationException("The codec is not configured."));
+            }
+            catch (Exception exception)
+            {
+                flushing = Task.FromException(exception);
+            }
+
+            _ = flushing.ContinueWith(task =>
+            {
+                _operations.TryRemove(request, out _);
+                cancellation.Dispose();
+                var (status, message) = task.IsCanceled ? (CodecFlushStatus.Cancelled, "")
+                    : task.IsFaulted ? (CodecFlushStatus.Failed, task.Exception!.InnerException?.Message ?? "The codec failed.")
+                    : (CodecFlushStatus.Done, "");
+                Send(MediaMessageKind.Reply, request, w =>
+                {
+                    w.Write((byte)status);
+                    w.Write(message);
+                });
+            }, TaskScheduler.Default);
+        }
+
         // An append or a remove, answered with its outcome, the track's buffered ranges and the player's properties once it finished.
         private void Run(int request, IMediaTrackBuffer track, ServedPlayer owner, Func<CancellationToken, Task> operation)
         {
@@ -721,6 +824,12 @@ public static class MediaServer
                 {
                 }
             }
+
+            // A decoder's thread that waits for a free segment gives up.
+            foreach (var codec in _codecs.Values)
+            {
+                codec.Abandon();
+            }
         }
 
         /// <summary>After <see cref="Close"/> and the worker's end: the players go.</summary>
@@ -757,6 +866,187 @@ public static class MediaServer
 
             _players.Clear();
             _tracks.Clear();
+            foreach (var codec in _codecs.Values)
+            {
+                codec.Dispose();
+            }
+
+            _codecs.Clear();
+        }
+    }
+
+    /// <summary>
+    /// A codec of the renderer's (#1512) and the output of its decoder or encoder. A decoder's video frames go through the
+    /// codec's shared memory segment, one at a time: its thread waits until the renderer copied the last one out (FrameDone)
+    /// or gave a segment large enough, so no frame is lost and the decoder is held back while the renderer lags. Audio,
+    /// chunks and errors go inline. Every output carries the generation (the count of resets); a reset drops what waits.
+    /// </summary>
+    private sealed class ServedCodec(Connection connection, int id) : IMediaDecoderOutput, IMediaEncoderOutput, IDisposable
+    {
+        private readonly object _gate = new();
+        private MappedSegment? _segment;
+        private long _asked;
+        private bool _busy;
+        private bool _resetting;
+        private bool _disposed;
+        private int _generation;
+
+        public IMediaDecoder? Decoder { get; set; }
+
+        public IMediaEncoder? Encoder { get; set; }
+
+        /// <summary>A call into the codec; one that fails reports an error to the renderer instead of ending the connection.</summary>
+        public void Call(Action<ServedCodec> call)
+        {
+            try
+            {
+                call(this);
+            }
+            catch (Exception exception)
+            {
+                Error(exception.Message);
+            }
+        }
+
+        public void Reset()
+        {
+            lock (_gate)
+            {
+                // A frame that waits for the segment is dropped, so a decoder that stops its thread in Reset is not held up.
+                _resetting = true;
+                Monitor.PulseAll(_gate);
+            }
+
+            try
+            {
+                Call(codec =>
+                {
+                    codec.Decoder?.Reset();
+                    codec.Encoder?.Reset();
+                });
+            }
+            finally
+            {
+                lock (_gate)
+                {
+                    _generation++;
+                    _resetting = false;
+                }
+            }
+        }
+
+        public void Frame(CodecVideoFrame frame)
+        {
+            var size = (long)frame.Stride * frame.Height;
+            lock (_gate)
+            {
+                var generation = _generation;
+                while (!_disposed && !_resetting && generation == _generation)
+                {
+                    if (!_busy && _segment is { } segment && segment.Capacity >= size)
+                    {
+                        frame.Pixels.Span[..(int)size].CopyTo(segment.Bytes(size));
+                        _busy = true;
+                        connection.Send(MediaMessageKind.CodecFrame, id, w =>
+                        {
+                            w.Write(generation);
+                            w.Write(frame.Width);
+                            w.Write(frame.Height);
+                            w.Write(frame.Stride);
+                            w.Write(frame.Timestamp);
+                            w.WriteDuration(frame.Duration);
+                        });
+                        return;
+                    }
+
+                    if ((_segment?.Capacity ?? 0) < size && _asked < size)
+                    {
+                        _asked = size;
+                        connection.Send(MediaMessageKind.NeedSegment, id, w => w.Write(SharedFrames.CapacityFor(size)));
+                    }
+
+                    Monitor.Wait(_gate);
+                }
+            }
+        }
+
+        public void Audio(CodecAudioData data) => SendOutput(MediaMessageKind.CodecAudio, w => w.WriteAudio(data));
+
+        public void Chunk(EncodedMediaChunk chunk, ReadOnlyMemory<byte> description) => SendOutput(MediaMessageKind.CodecChunk, w =>
+        {
+            w.WriteChunk(chunk);
+            w.WriteBytes(description.Span);
+        });
+
+        public void Error(string message) => SendOutput(MediaMessageKind.CodecError, w => w.Write(message));
+
+        public void Flushed() => SendOutput(MediaMessageKind.CodecFlushed, _ => { });
+
+        private void SendOutput(MediaMessageKind kind, Action<BinaryWriter> payload)
+        {
+            lock (_gate)
+            {
+                if (_disposed || _resetting)
+                {
+                    return;
+                }
+
+                var generation = _generation;
+                connection.Send(kind, id, w =>
+                {
+                    w.Write(generation);
+                    payload(w);
+                });
+            }
+        }
+
+        public void FrameDone()
+        {
+            lock (_gate)
+            {
+                _busy = false;
+                Monitor.PulseAll(_gate);
+            }
+        }
+
+        public void NewSegment(MappedSegment segment)
+        {
+            lock (_gate)
+            {
+                if (_disposed)
+                {
+                    segment.Dispose();
+                    return;
+                }
+
+                // The renderer copied the last frame of the old segment out before it made this one (see ServedPlayer).
+                _segment?.Dispose();
+                _segment = segment;
+                _busy = false;
+                Monitor.PulseAll(_gate);
+            }
+        }
+
+        /// <summary>The connection ended: nothing waits for the renderer any more.</summary>
+        public void Abandon()
+        {
+            lock (_gate)
+            {
+                _disposed = true;
+                Monitor.PulseAll(_gate);
+            }
+        }
+
+        public void Dispose()
+        {
+            Abandon();
+            Decoder?.Dispose();
+            Encoder?.Dispose();
+            lock (_gate)
+            {
+                _segment?.Dispose();
+                _segment = null;
+            }
         }
     }
 
