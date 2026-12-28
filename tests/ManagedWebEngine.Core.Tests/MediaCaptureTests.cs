@@ -149,6 +149,8 @@ public sealed class MediaCaptureTests
         Assert.Equal("ended", await session.WaitForAsync("out.join(',')", "ended"));
         Assert.Null(capture.OpenScreenSettings);
         Assert.False((await session.NextMessageAsync<MediaCaptureStateChanged>()).Screen);
+        // The host lets go of that choice (its portal session) now; the cancelled one had none.
+        Assert.Equal(new DisplayCaptureEnded(Page, asked.RequestId), await session.NextMessageAsync<DisplayCaptureEnded>());
 
         // A window, ended by stop(): no event, the screen is freed, the state goes off.
         await session.ClickAsync(origin);
@@ -161,6 +163,7 @@ public sealed class MediaCaptureTests
         await session.EvaluateAsync("stream.getVideoTracks()[0].stop()");
         Assert.Null(capture.OpenScreenSettings);
         Assert.False((await session.NextMessageAsync<MediaCaptureStateChanged>()).Screen);
+        Assert.Equal(new DisplayCaptureEnded(Page, window.RequestId), await session.NextMessageAsync<DisplayCaptureEnded>());
         Assert.Equal("\"ended|ended\"", await session.EvaluateAsync("out.join(',') + '|' + stream.getVideoTracks()[0].readyState"));
 
         // The shared window closes: ended.
@@ -173,6 +176,7 @@ public sealed class MediaCaptureTests
         capture.EndScreens();
         Assert.Equal("ended,ended", await session.WaitForAsync("out.join(',')", "ended,ended"));
         Assert.False((await session.NextMessageAsync<MediaCaptureStateChanged>(m => !m.Screen)).Screen);
+        Assert.Equal(new DisplayCaptureEnded(Page, closing.RequestId), await session.NextMessageAsync<DisplayCaptureEnded>());
     }
 
     [Fact]
@@ -186,9 +190,12 @@ public sealed class MediaCaptureTests
             Assert.Equal("NotAllowedError", await session.WaitForAsync("window.result ?? ''", "NotAllowedError"));
             Assert.Empty(session.Seen.OfType<PermissionRequested>());
 
-            // getDisplayMedia after a user gesture (#1515): the policy refuses it without asking the host.
+            // getDisplayMedia (#1515): the policy refuses it without asking the host, before the user gesture is looked at (Screen
+            // Capture §5.1), and with one.
+            await session.EvaluateAsync("navigator.mediaDevices.getDisplayMedia({ video: false }).then(() => window.screen = 'granted', e => window.screen = e.name)");
+            Assert.Equal("NotAllowedError", await session.WaitForAsync("window.screen ?? ''", "NotAllowedError"));
             await session.ClickAsync(new Primitives.Point(5, 5));
-            await session.EvaluateAsync("navigator.mediaDevices.getDisplayMedia().then(() => window.screen = 'granted', e => window.screen = e.name)");
+            await session.EvaluateAsync("window.screen = ''; navigator.mediaDevices.getDisplayMedia().then(() => window.screen = 'granted', e => window.screen = e.name)");
             Assert.Equal("NotAllowedError", await session.WaitForAsync("window.screen ?? ''", "NotAllowedError"));
             Assert.Empty(session.Seen.OfType<DisplayCaptureRequested>());
         }
