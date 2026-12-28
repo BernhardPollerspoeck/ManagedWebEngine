@@ -80,6 +80,23 @@ public sealed class AudioGraphTests
     }
 
     [Fact]
+    public void A_ramp_shorter_than_the_smallest_float_starts_from_its_first_value_without_NaN()
+    {
+        // As WPT's audioparam-close: 1 / 1.4e-45 overflows a float, and 0 * infinity would be NaN.
+        using var graph = Engine.CreateGraph(65536, 1);
+        var source = Node(graph, AudioNodeKind.ConstantSource);
+        source.Param("offset")!.SetValueAtTime(10, 0);
+        source.Param("offset")!.LinearRampToValueAtTime(float.MaxValue, 1.401298464324817e-45);
+        source.Connect(graph.Destination, 0, 0);
+        source.Start(0, 0, double.PositiveInfinity);
+
+        var output = graph.RenderOffline(128, TestContext.Current.CancellationToken)[0];
+
+        Assert.Equal(10, output[0]);
+        Assert.All(output[1..], v => Assert.Equal(float.MaxValue, v));
+    }
+
+    [Fact]
     public void Released_nodes_leave_the_rendering_once_nothing_plays_into_them()
     {
         using var graph = new AudioGraph(Rate, 1);

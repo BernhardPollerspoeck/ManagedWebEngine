@@ -330,7 +330,8 @@ internal sealed class AudioParam : IAudioParam
                     return ramp.Value;
                 }
 
-                var x = (float)((time - t0) * (float)(1 / span));
+                // A span at or below FLT_MIN would overflow 1 / span in float (and 0 * infinity is NaN): Chrome takes 0 there.
+                var x = (float)((time - t0) * (span <= 1.17549435E-38 ? 0f : (float)(1 / span)));
                 return (float)v0 + x * ((float)ramp.Value - (float)v0);
             }
 
