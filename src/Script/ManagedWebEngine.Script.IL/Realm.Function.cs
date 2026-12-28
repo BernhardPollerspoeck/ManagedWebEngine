@@ -8,10 +8,10 @@ namespace ManagedWebEngine.Script.IL;
 /// </summary>
 internal sealed partial class Realm
 {
-    /// <summary>The Function constructor: <c>new Function('a', 'b', 'return a + b')</c>; new.target gives the prototype.</summary>
     // The Function constructor's templates with a debugger, by text (see CreateDynamicFunction).
     private readonly Dictionary<string, FunctionTemplate> _debugFunctions = new(StringComparer.Ordinal);
 
+    /// <summary>The Function constructor: <c>new Function('a', 'b', 'return a + b')</c>; new.target gives the prototype.</summary>
     private object CreateDynamicFunction(object[] arguments, JsFunction? newTarget)
     {
         var parameters = arguments.Length > 1 ? string.Join(",", arguments[..^1].Select(a => Operations.ToString(a))) : string.Empty;

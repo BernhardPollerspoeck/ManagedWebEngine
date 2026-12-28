@@ -67,12 +67,15 @@ internal sealed partial class Realm
 
     /// <summary>
     /// The frames as V8 writes them ("\n    at name (url:line:column)", at most ten, V8's default stack trace limit), innermost
-    /// first, and where the innermost one is; null while no script code runs.
+    /// first, and the place of the error: the innermost frame of a script of the page or another site, not of the engine's own
+    /// binding scripts nor of eval or Function code (they belong to the script that runs them). The place decides the error's
+    /// URL, and so whether the error of a script of another origin is muted (DomBindings.ReportUncaught). Null while no script
+    /// code runs.
     /// </summary>
-    public (string Frames, string Url, int Line, int Column)? CaptureStack()
+    public (string Frames, string? Url, int Line, int Column)? CaptureStack()
     {
         var text = new StringBuilder();
-        (string Url, int Line, int Column)? top = null;
+        (string Url, int Line, int Column)? place = null;
         var count = 0;
         for (var depth = Math.Min(_depth, _frames.Length - 1); depth >= 0 && count < 10; depth--)
         {
@@ -89,10 +92,14 @@ internal sealed partial class Realm
             var location = $"{origin.Url}:{line}:{column}";
             var name = function?.Template.Name ?? string.Empty;
             text.Append("\n    at ").Append(name.Length > 0 ? $"{name} ({location})" : location);
-            top ??= (origin.Url, line, column);
+            if (place is null && !ReferenceEquals(origin, AnonymousOrigin) && !origin.Url.StartsWith("managedwebengine:", StringComparison.Ordinal))
+            {
+                place = (origin.Url, line, column);
+            }
+
             count++;
         }
 
-        return top is { } where ? (text.ToString(), where.Url, where.Line, where.Column) : null;
+        return count == 0 ? null : (text.ToString(), place?.Url, place?.Line ?? 0, place?.Column ?? 0);
     }
 }

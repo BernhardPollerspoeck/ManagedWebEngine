@@ -891,14 +891,14 @@ internal sealed class JsError : JsObject
         Internal = "Error";
         var stack = Operations.CurrentRealm?.CaptureStack();
         Frames = stack?.Frames ?? Realm.AnonymousFrame;
-        Location = stack is { } s ? (s.Url, s.Line, s.Column) : null;
+        Location = stack is { Url: { } url } s ? (url, s.Line, s.Column) : null;
         DefineOwn("stack", new PropertySlot(Pending, PropertyFlags.Writable | PropertyFlags.Configurable));
     }
 
     /// <summary>The frames of its stack as V8 writes them, each line "\n    at ...".</summary>
     public string Frames { get; }
 
-    /// <summary>Where the innermost frame was when the error was made; null when no script code ran.</summary>
+    /// <summary>Where the error was made (<see cref="Realm.CaptureStack"/>): the innermost frame of a script; null without one.</summary>
     public (string Url, int Line, int Column)? Location { get; }
 
     public override PropertySlot? GetOwn(string key)

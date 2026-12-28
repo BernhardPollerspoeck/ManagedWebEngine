@@ -337,11 +337,20 @@ public sealed class WindowBindingTests
             """);
         var foreign = realm.Evaluate(new ScriptSource("throw new Error('secret token 1234');", "https://other.test/lib.js"));
         Assert.False(foreign.Succeeded);
+        // An error made in eval or Function code of another origin's script is that script's error: muted too (#1497).
+        Assert.False(realm.Evaluate(new ScriptSource("eval(\"throw new Error('secret 2')\");", "https://other.test/eval.js")).Succeeded);
+        Assert.False(realm.Evaluate(new ScriptSource("new Function(\"throw new Error('secret 3')\")();", "https://other.test/function.js")).Succeeded);
+        // An error the engine's own binding scripts make is the page script's that called them, at its call.
+        Assert.False(realm.Evaluate(new ScriptSource("\n  new Request('/x', { method: 'GET', body: 'a' });", "page.js")).Succeeded);
         Assert.Equal(
         [
             // Line and column are where the error was made (#1497: the frames of Error.prototype.stack and uncaught errors).
             "onerror Uncaught RangeError: listener \"test.js\" 2 40 RangeError: listener", "Uncaught RangeError: listener",
             "onerror Script error. \"\" 0 0 null",
+            "onerror Script error. \"\" 0 0 null",
+            "onerror Script error. \"\" 0 0 null",
+            "onerror Uncaught TypeError: Failed to construct 'Request': Request with GET/HEAD method cannot have body. \"page.js\" 2 3 "
+                + "TypeError: Failed to construct 'Request': Request with GET/HEAD method cannot have body.",
         ], _host.Lines);
     }
 

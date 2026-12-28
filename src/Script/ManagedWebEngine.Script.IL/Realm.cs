@@ -613,11 +613,13 @@ internal sealed partial class Realm : IScriptRealm
         {
             var name = SafeString(Operations.Get(error, "name"));
             var message = SafeString(Operations.Get(error, "message"));
-            // The console shows the frames below the message (#1449, as Jint's): those the error was made with, and where.
-            if (error is JsError { Location: { } location } made)
+            // The console shows the frames below the message (#1449, as Jint's): those the error was made with, and its place, whose
+            // URL also decides whether an error of another origin's script is muted.
+            if (error is JsError made)
             {
+                var (placeUrl, line, column) = made.Location ?? (url, 0, 0);
                 return new ScriptError(ScriptErrorKind.Runtime, message.Length > 0 ? $"{name}: {message}" : name,
-                    made.Frames.TrimStart('\n'), location.Url, location.Line, location.Column) { Name = name };
+                    made.Frames == AnonymousFrame ? null : made.Frames.TrimStart('\n'), placeUrl, line, column) { Name = name };
             }
 
             return new ScriptError(ScriptErrorKind.Runtime, message.Length > 0 ? $"{name}: {message}" : name, null, url, 0, 0) { Name = name };
