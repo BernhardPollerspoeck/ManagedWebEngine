@@ -105,7 +105,7 @@ public sealed class DependencyRuleTests
     }
 
     [Fact]
-    public void Ipc_references_only_the_host_net_sandbox_and_url_check_contracts_the_linux_sandbox_and_no_package_and_the_renderer_is_a_composition_root()
+    public void Ipc_references_only_the_host_net_sandbox_url_check_and_web_api_contracts_the_linux_sandbox_and_no_package_and_the_renderer_is_a_composition_root()
     {
         var ipc = Projects["ManagedWebEngine.Ipc"];
         var renderer = Projects["ManagedWebEngine.Renderer"];
@@ -113,7 +113,9 @@ public sealed class DependencyRuleTests
         Assert.Equal(
             ["ManagedWebEngine.Gpu.Abstractions", "ManagedWebEngine.Host.Abstractions", "ManagedWebEngine.Images.Abstractions",
                 "ManagedWebEngine.Media.Abstractions", "ManagedWebEngine.Net.Abstractions", "ManagedWebEngine.Sandbox.Abstractions",
-                "ManagedWebEngine.Sandbox.Linux", "ManagedWebEngine.UrlCheck.Abstractions"],
+                "ManagedWebEngine.Sandbox.Linux", "ManagedWebEngine.UrlCheck.Abstractions",
+                // The renderers' localStorage and IndexedDB through the network process (#1565).
+                "ManagedWebEngine.WebApi.Abstractions"],
             ipc.ProjectReferences.Order());
         Assert.Empty(ipc.PackageReferences);
         Assert.False(ipc.IsHost);
@@ -123,7 +125,7 @@ public sealed class DependencyRuleTests
     }
 
     [Fact]
-    public void The_renderer_has_no_network_implementation_and_the_network_program_is_a_composition_root_of_the_net_implementations()
+    public void The_renderer_has_no_network_implementation_and_the_network_program_is_a_composition_root_of_the_net_and_storage_implementations()
     {
         var renderer = Projects["ManagedWebEngine.Renderer"];
         var network = Projects["ManagedWebEngine.Network"];
@@ -134,7 +136,9 @@ public sealed class DependencyRuleTests
         Assert.Empty(network.PackageReferences);
         Assert.Equal(
             ["ManagedWebEngine.Ipc", "ManagedWebEngine.Net.Abstractions", "ManagedWebEngine.Net.Cache", "ManagedWebEngine.Net.Cookies",
-                "ManagedWebEngine.Net.HttpClient"],
+                "ManagedWebEngine.Net.HttpClient",
+                // The renderers' localStorage and IndexedDB, kept by the network process (#1565).
+                "ManagedWebEngine.WebApi.Storage"],
             network.ProjectReferences.Order());
     }
 

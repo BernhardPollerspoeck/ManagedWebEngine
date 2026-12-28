@@ -170,6 +170,12 @@ public static class IpcEngineServer
                     continue;
                 }
 
+                if (message is StorageChangeDelivered change)
+                {
+                    bridge?.Deliver(change);
+                    continue;
+                }
+
                 if (message is FrameAck ack)
                 {
                     frames.Release(ack.Page, ack.FrameId);

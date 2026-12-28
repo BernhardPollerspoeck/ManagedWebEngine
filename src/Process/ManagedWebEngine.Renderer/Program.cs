@@ -184,9 +184,17 @@ await using (processBrokerStream)
         bridge.BroadcastReceived += broadcasts.Deliver;
     }
 
+    // The storage events of the manager's other renderers (#1565): their localStorage is this one's, in the network process.
+    var storageEvents = siteIsolation ? new StorageRelay(bridge.PostStorageChange) : null;
+    if (storageEvents is not null)
+    {
+        bridge.StorageChanged += storageEvents.Deliver;
+    }
+
     await using var engine = RendererEngine.Start(networkClient, systemFonts, caretBlinks, animationTime, filesThroughNetwork: sandbox is not null,
         siteIsolation: siteIsolation, gpu: gpuClient, userAgent: userAgent, media: mediaClient, urlCheck: urlCheck ? bridge : null,
-        broadcasts: broadcasts, timings: timings ? bridge.ReportTimings : null, ownScriptEngine: ownScriptEngine, captureIdSalt: captureIdSalt);
+        broadcasts: broadcasts, timings: timings ? bridge.ReportTimings : null, ownScriptEngine: ownScriptEngine, captureIdSalt: captureIdSalt,
+        storageEvents: storageEvents);
     if (sandbox is not null)
     {
         // From here on: no new socket, no program, no ptrace, no mount (and in the full sandbox no network, no other files).

@@ -103,6 +103,12 @@ public sealed class IpcEngineConnection : IEngineConnection
     /// </summary>
     internal Action<BroadcastPosted>? Broadcast { get; set; }
 
+    /// <summary>
+    /// What the renderer posts of its localStorage changes for the other renderers' storage events (#1565); set by the process
+    /// manager, like <see cref="Broadcast"/>.
+    /// </summary>
+    internal Action<StorageChangePosted>? StorageChange { get; set; }
+
     /// <summary>Why the renderer is gone (the message of the faults it caused), or null while it runs.</summary>
     public string? LostReason
     {
@@ -160,7 +166,7 @@ public sealed class IpcEngineConnection : IEngineConnection
         var ownedNetwork = network is null
             ? NetworkProcess.Start(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.Network.dll"), connectTimeout,
                 processSandbox?.ChannelIdentity, options?.CookieFolder, options?.UserAgent, options?.CacheFolder, options?.CacheMaxBytes,
-                options?.LinuxSandbox)
+                options?.LinuxSandbox, options?.StorageFolder, options?.IndexedDbFolder)
             : null;
         var sessionDirectory = CreateSessionDirectory();
         var endpoint = IpcTransport.NewEndpoint(sessionDirectory);
@@ -624,6 +630,13 @@ public sealed class IpcEngineConnection : IEngineConnection
                 {
                     // Only the process manager passes BroadcastChannel messages on to its other renderers (#1487).
                     Broadcast?.Invoke(broadcast);
+                    continue;
+                }
+
+                if (message is StorageChangePosted change)
+                {
+                    // And so does it pass the localStorage changes on for the other renderers' storage events (#1565).
+                    StorageChange?.Invoke(change);
                     continue;
                 }
 

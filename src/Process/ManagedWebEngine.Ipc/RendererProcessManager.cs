@@ -76,7 +76,8 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         _options = options ?? new RendererProcessOptions { HeartbeatInterval = TimeSpan.FromSeconds(1) };
         _network = NetworkProcess.Start(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.Network.dll"),
             allowedIdentity: _options.Sandbox?.ChannelIdentity, cookieFolder: _options.CookieFolder, userAgent: _options.UserAgent,
-            cacheFolder: _options.CacheFolder, cacheMaxBytes: _options.CacheMaxBytes, linuxSandbox: _options.LinuxSandbox);
+            cacheFolder: _options.CacheFolder, cacheMaxBytes: _options.CacheMaxBytes, linuxSandbox: _options.LinuxSandbox,
+            storageFolder: _options.StorageFolder, indexedDbFolder: _options.IndexedDbFolder);
         _gpu = _options.GpuInProcess
             ? null
             : new GpuProcess(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.GpuProcess.dll"),
@@ -517,7 +518,9 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         lock (_lock)
         {
             renderer.Connection = connection;
-            connection.Broadcast = posted => Broadcast(renderer, posted);
+            connection.Broadcast = posted => PassOn(renderer, posted.Origin, new BroadcastDelivered(posted.Origin, posted.Name, posted.Data));
+            connection.StorageChange = posted => PassOn(renderer, posted.Origin,
+                new StorageChangeDelivered(posted.Origin, posted.Key, posted.OldValue, posted.NewValue, posted.Url));
         }
 
         var reading = Task.Run(() => ReadAsync(renderer, connection));
@@ -538,27 +541,34 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         await reading.ConfigureAwait(false);
     }
 
-    // A BroadcastChannel message of one renderer (#1487) goes to the other running renderers of the engine whose page or frame
-    // page shows the origin's site, pages and frame pages alike: they share the network process and so the partition; each
-    // delivers it to its channels of the origin and name. A renderer is not trusted (#1392, #1426): a message naming an
-    // origin of another site than the one its page shows is dropped, and no renderer of another site gets one.
-    private void Broadcast(Renderer from, BroadcastPosted posted)
+    // A BroadcastChannel message (#1487) or a localStorage change for the storage events (#1565) of one renderer goes to the
+    // other running renderers of the engine whose page or frame page shows the origin's site, pages and frame pages alike: they
+    // share the network process and so the partition and the storage; each delivers it to its channels or documents of the
+    // origin. A renderer is not trusted (#1392, #1426): a message naming an origin of another site than the one its page shows
+    // is dropped, and no renderer of another site gets one. Every file: document keys its storage and channels as "file://"
+    // (they share that area in the network process), so that origin goes between renderers that show a file: page.
+    private void PassOn(Renderer from, string origin, HostMessage delivered)
     {
-        var delivered = new BroadcastDelivered(posted.Origin, posted.Name, posted.Data);
         lock (_lock)
         {
             // The frame pages are in _pages too.
-            if (!_pages.Values.Any(p => p.Current == from && !p.Crashed && SameSite(SiteUrlOf(p), posted.Origin)))
+            if (!_pages.Values.Any(p => p.Current == from && !p.Crashed && ShowsOrigin(SiteUrlOf(p), origin)))
             {
                 return;
             }
 
-            foreach (var page in _pages.Values.Where(p => !p.Crashed && p.Current != from && SameSite(SiteUrlOf(p), posted.Origin)))
+            foreach (var page in _pages.Values.Where(p => !p.Crashed && p.Current != from && ShowsOrigin(SiteUrlOf(p), origin)))
             {
                 page.Current.Outgoing.Writer.TryWrite(delivered);
             }
         }
     }
+
+    // Whether a renderer that shows url may post or get a message of origin (the origin that keys storage): of the same site,
+    // or "file://" for a file: page.
+    internal static bool ShowsOrigin(string? url, string origin) => origin == "file://"
+        ? url?.StartsWith("file:", StringComparison.OrdinalIgnoreCase) == true
+        : SameSite(url, origin);
 
     // The URL whose site a page's renderer shows: a frame page's is the one the manager sent it to.
     private static string? SiteUrlOf(PageState page) => page.Owner is null ? page.Url : page.FrameUrl;

@@ -25,4 +25,7 @@ internal sealed class LazyCaptureBackend : ICaptureBackend
 
     public ICaptureStream OpenAudio(string deviceId, AudioCaptureSettings settings,
         IAudioSampleSink samples) => _backend.Value.OpenAudio(deviceId, settings, samples);
+
+    public ICaptureStream OpenScreen(ScreenSource source, ScreenCaptureSettings settings,
+        IVideoFrameSink frames) => _backend.Value.OpenScreen(source, settings, frames);
 }

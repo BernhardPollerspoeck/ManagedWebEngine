@@ -52,6 +52,7 @@ internal sealed partial class JintRealm : IScriptRealm
     private readonly GpuBindings? _gpu;
     private readonly CryptoBindings? _crypto;
     private readonly WasmBindings? _wasm;
+    private readonly IndexedDbBindings? _indexedDb;
 
     // The realm's time limit: a script's own time, without the time WebAssembly code runs inside it (#1258).
     private readonly ScriptTimeLimit _timeLimit;
@@ -135,7 +136,7 @@ internal sealed partial class JintRealm : IScriptRealm
             _gpu = new GpuBindings(_engine, _host);
             _ = new WebGlBindings(_engine, _host);
             _ = new StorageBindings(_engine, _host);
-            _ = new IndexedDbBindings(_engine, _host, this);
+            _indexedDb = new IndexedDbBindings(_engine, _host, this);
             _ = new MediaBindings(_engine, _host, _bindings);
             _ = new FullscreenBindings(_engine, _host, _bindings);
             _ = new AnimationBindings(_engine, _host, _bindings);
@@ -406,6 +407,8 @@ internal sealed partial class JintRealm : IScriptRealm
         _disposed = true;
         _gpu?.Dispose();
         _wasm?.Dispose();
+        // Its open IndexedDB transactions end with it (#1565): a backend shared by several processes holds a turn for them.
+        _indexedDb?.AbortOpenTransactions();
         FailPendingPromises();
         _handles.Clear();
         _engine.Dispose();

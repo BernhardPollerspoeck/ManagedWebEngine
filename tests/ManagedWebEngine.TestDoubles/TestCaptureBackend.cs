@@ -74,6 +74,10 @@ public sealed class TestCaptureBackend : ICaptureBackend
         return stream;
     }
 
+    /// <summary>No screens: the getUserMedia tests open cameras and microphones only.</summary>
+    public ICaptureStream OpenScreen(ScreenSource source, ScreenCaptureSettings settings, IVideoFrameSink frames) =>
+        throw new ArgumentException($"No screen {source.Id}.", nameof(source));
+
     /// <summary>Every open camera presents another frame.</summary>
     public void PushFrames()
     {

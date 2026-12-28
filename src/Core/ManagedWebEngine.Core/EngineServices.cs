@@ -148,6 +148,13 @@ public sealed record EngineServices
     public BroadcastRelay? BroadcastRelay { get; init; }
 
     /// <summary>
+    /// Optional: the storage events of localStorage across processes (#1565). Renderers whose <see cref="Storage"/> is shared
+    /// with the engine's other renderers set it, so a change also fires the storage events of the documents there. Null: only
+    /// this engine's documents get them.
+    /// </summary>
+    public StorageRelay? StorageRelay { get; init; }
+
+    /// <summary>
     /// The certificate exceptions of the engine's transports (#1300): when a document's server certificate is invalid, the
     /// engine shows its certificate warning page, and once the host agrees to "Continue" it adds the certificate here (host
     /// and SHA-256 fingerprint) and loads the page. In process the same <see cref="CertificateExceptionList"/> the transports

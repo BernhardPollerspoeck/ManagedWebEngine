@@ -565,7 +565,7 @@ public static class MediaServer
                 var settings = new ScreenCaptureSettings(reader.ReadInt32(), reader.ReadInt32(), reader.ReadDouble(), reader.ReadBoolean());
                 var frames = new ServedPlayer(this, screenStream);
                 _players[screenStream] = frames;
-                OpenCapture(request, screenStream, capture => capture.OpenScreen(source, settings, frames));
+                OpenCapture(request, screenStream, source.Id, capture => capture.OpenScreen(source, settings, frames));
             }
             finally
             {
