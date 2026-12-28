@@ -141,6 +141,24 @@ public sealed class AudioGraphTests
     }
 
     [Fact]
+    public void Cancel_and_hold_at_the_start_of_a_value_curve_holds_the_value_before_it()
+    {
+        // As WPT's audioparam-cancel-and-hold, "cancel setValueCurve now".
+        using var graph = Engine.CreateGraph(Rate, 1);
+        var source = Node(graph, AudioNodeKind.ConstantSource);
+        var offset = source.Param("offset")!;
+        offset.SetValueAtTime(0.5f, 0);
+        offset.SetValueCurveAtTime([-1, 1], 128 / (double)Rate, 128 / (double)Rate);
+        offset.CancelAndHoldAtTime(128 / (double)Rate);
+        source.Connect(graph.Destination, 0, 0);
+        source.Start(0, 0, double.PositiveInfinity);
+
+        var output = graph.RenderOffline(384, TestContext.Current.CancellationToken)[0];
+
+        Assert.All(output, v => Assert.Equal(0.5f, v));
+    }
+
+    [Fact]
     public void Released_nodes_leave_the_rendering_once_nothing_plays_into_them()
     {
         using var graph = new AudioGraph(Rate, 1);

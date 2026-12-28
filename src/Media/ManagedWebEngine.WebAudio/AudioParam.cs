@@ -194,6 +194,15 @@ internal sealed class AudioParam : IAudioParam
         CheckTime(time);
         lock (_graph.Sync)
         {
+            // A value curve that starts at the cancel time goes with everything after it and the value before it is held, as in
+            // Chrome's AudioParamTimeline::CancelAndHoldAtTime.
+            var curveNow = _events.FindIndex(e => e.Kind == EventKind.SetValueCurve && e.Time == time);
+            if (curveNow >= 0)
+            {
+                _events.RemoveRange(curveNow, _events.Count - curveNow);
+                _dirty = true;
+            }
+
             Prepare();
             var held = (float)ValueAt(time, Segment(time));
             var next = _events.FindIndex(e => e.Time > time);
