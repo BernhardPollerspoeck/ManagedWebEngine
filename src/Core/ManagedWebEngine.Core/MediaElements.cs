@@ -684,7 +684,18 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
             if (!Paused && !Muted)
             {
                 var volume = (float)Volume;
-                sink.Write(volume == 1 ? samples : samples with { Samples = samples.Samples.ToArray().Select(s => s * volume).ToArray() });
+                if (volume != 1)
+                {
+                    var scaled = samples.Samples.ToArray();
+                    foreach (ref var sample in scaled.AsSpan())
+                    {
+                        sample *= volume;
+                    }
+
+                    samples = samples with { Samples = scaled };
+                }
+
+                sink.Write(samples);
             }
 
             return;

@@ -6,8 +6,9 @@ namespace ManagedWebEngine.Media.GStreamer;
 /// <summary>
 /// One playbin (#1203): its source is an appsrc ("appsrc://") that reads the engine's <see cref="IMediaByteSource"/> on
 /// GStreamer's streaming thread, its video sink an appsink that hands BGRA frames to the <see cref="IVideoFrameSink"/>, audio
-/// goes to playbin's default sink, or as PCM to the engine (an audio filter's probe, <see cref="SetAudioSink"/>). A thread of its own reads the bus and maps the messages (<see cref="BusMessages"/>) to
-/// events; a timer reports the position while playing.
+/// goes to playbin's default sink, or as PCM to the engine (an audio filter's probe, <see cref="SetAudioSink"/>). A thread of
+/// its own reads the bus and maps the messages (<see cref="BusMessages"/>) to events; a timer reports the position while
+/// playing.
 /// </summary>
 internal sealed unsafe class GStreamerPlayer : IMediaPlayer
 {
