@@ -22,6 +22,38 @@ internal static class Report
         File.WriteAllText(Path.Combine(folder, "events.csv"), EventsCsv(result.Events));
         File.WriteAllText(Path.Combine(folder, "memory.svg"), Chart(result.Samples));
         File.WriteAllText(Path.Combine(folder, "report.md"), Markdown(options, result, growth));
+        File.WriteAllText(Path.Combine(folder, "verdict.txt"), Verdict(result, growth));
+    }
+
+    /// <summary>
+    /// The verdict of the run for the nightly report (#1502), <c>verdict.txt</c>: "passed" or "failed", a tab and the reason in
+    /// one line. Failed with a leak suspect, a failed crash check or a run that stopped early (an exception: the figures stop
+    /// where it did); a cancelled run is no verdict either way and counts as failed too, as it did not run to its end.
+    /// </summary>
+    public static string Verdict(SoakResult result, IReadOnlyList<Growth> growth)
+    {
+        var reasons = new List<string>();
+        var suspects = growth.Where(g => g.Suspect).ToList();
+        if (suspects.Count > 0)
+        {
+            reasons.Add($"{suspects.Count} leak suspect(s): {string.Join(", ", suspects.Select(g => $"{g.Process} {g.MbPerHour.ToString("0.0", Invariant)} MB/h"))}");
+        }
+
+        if (result.Kill.Done && !result.Kill.Passed)
+        {
+            reasons.Add($"crash check failed: {result.Kill.Detail}");
+        }
+
+        foreach (var stopped in result.Events.Where(e => e.Kind == "stopped"))
+        {
+            reasons.Add($"stopped after {stopped.Elapsed.TotalMinutes.ToString("0.0", Invariant)} min: {stopped.Detail}");
+        }
+
+        var crashes = result.Events.Count(e => e.Kind == "crash");
+        var hangs = result.Events.Count(e => e.Kind == "hang");
+        var ran = $"{result.Elapsed.TotalMinutes.ToString("0", Invariant)} min, {crashes} crashes, {hangs} hangs, {growth.Count} processes rated";
+        var text = reasons.Count == 0 ? $"no leak suspect, crash check {(result.Kill.Done ? "passed" : "not done")} ({ran})" : $"{string.Join("; ", reasons)} ({ran})";
+        return $"{(reasons.Count == 0 ? "passed" : "failed")}\t{text.Replace('\t', ' ').Replace('\n', ' ')}\n";
     }
 
     public static string SamplesCsv(IEnumerable<Sample> samples)

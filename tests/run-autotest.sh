@@ -4,7 +4,8 @@
 # On a ticket branch (HUAIBRIDGE_TEST_SCOPE=ticket with HUAIBRIDGE_CHANGED_FILES, optionally HUAIBRIDGE_TEST_NARROW=1) it
 # runs only the part of the suite the changed paths reach (tests/test-scope.sh) and names the test classes that ran in
 # <results>/partial-run.txt.
-# Usage: tests/run-autotest.sh [--test262] [--wpt-all] [--wpt-testharness-all] [--speedometer] [--real-sites] [--gate] [results-folder]
+# Usage: tests/run-autotest.sh [--test262] [--wpt-all] [--wpt-testharness-all] [--speedometer] [--real-sites] [--acceptance]
+#        [--soak-minutes <n>] [--checks-fail-run] [--checks-history <file>] [--gate] [results-folder]
 #        (default results folder: artifacts/autotest)
 #   --test262              also runs the test262 suite against the script engine (long; the nightly workflow uses it), against
 #                          the own engine Script.IL (test262 (own engine), #1391) and its test/intl402 (test262 intl402 (own
@@ -22,6 +23,19 @@
 #   --speedometer          also runs Speedometer 3 in the engine and in Playwright's Chromium (long; nightly).
 #   --real-sites           also renders the sites of tests/real-sites.txt in the engine and in Playwright's Chromium, side
 #                          by side (needs network; nightly).
+#   --acceptance           also runs the acceptance check of real sites (#1490, criterion C of release 1: tests/acceptance-sites.txt,
+#                          the steps of every site in the engine and in Chromium; needs network and Chromium; nightly). Its
+#                          verdict (passed, failed, or not measurable when a site did not load in both browsers because of the
+#                          network) stands at the top of report.md in the section "Nightly checks" and in <results>/acceptance/.
+#   --soak-minutes <n>     also runs a short soak run of n minutes (#1465, criterion B of release 1; the nightly workflow uses 45):
+#                          4 pages out of process through tests/real-sites.txt and the local test pages, the memory of every
+#                          process sampled; verdict (passed or failed, with the reason) in "Nightly checks", the memory curve
+#                          in <results>/soak/memory.svg.
+#   --checks-fail-run      a failed --acceptance or --soak-minutes check makes the run exit with 4 (otherwise they have a status
+#                          of their own in report.md and never change the exit code; exit code 3 stays the gate's, for the
+#                          conformance regressions). A check that did not run counts as failed.
+#   --checks-history <f>   the file nightly-checks.tsv of the previous nightly run: this run's verdicts are appended to it and
+#                          the last nights go into the section "Nightly checks" (the nightly workflow downloads it).
 #   --gate                 passes --gate to every conformance runner (#1499): each compares its run per test with the
 #                          list of the tests that passed in its baseline (<baseline>-passed.txt), writes regressions.txt
 #                          into its results folder and the gate into its report section, and exits with 3 on a test
@@ -49,6 +63,10 @@ wpt_all=0
 testharness_all=0
 run_speedometer=0
 run_real_sites=0
+run_acceptance=0
+soak_minutes=0
+checks_fail_run=0
+checks_history_in=""
 gate_args=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -57,6 +75,16 @@ while [ $# -gt 0 ]; do
     --wpt-testharness-all) testharness_all=1; wpt_all=1; shift ;;
     --speedometer) run_speedometer=1; shift ;;
     --real-sites) run_real_sites=1; shift ;;
+    --acceptance) run_acceptance=1; shift ;;
+    --soak-minutes)
+      if [ $# -lt 2 ] || ! [[ "$2" =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! awk -v m="$2" 'BEGIN { exit !(m > 0) }'; then
+        echo "--soak-minutes needs a number of minutes above 0" >&2; exit 2
+      fi
+      soak_minutes=$2; shift 2 ;;
+    --checks-fail-run) checks_fail_run=1; shift ;;
+    --checks-history)
+      if [ $# -lt 2 ]; then echo "--checks-history needs a file" >&2; exit 2; fi
+      checks_history_in=$2; shift 2 ;;
     --gate) gate_args=(--gate); shift ;;
     *) break ;;
   esac
@@ -407,6 +435,33 @@ if [ "$run_real_sites" -eq 1 ]; then
   phase_end
 fi
 
+# The acceptance check of real sites (tests/acceptance-sites.txt, #1502), only with --acceptance: every site in a fresh engine
+# and in Playwright's Chromium, over the network, with its steps; verdict.txt (passed, failed or not measurable, with the
+# reason) goes to the section "Nightly checks" of report.md, never the exit code without --checks-fail-run.
+acceptance_status=skipped
+if [ "$run_acceptance" -eq 1 ]; then
+  phase_begin "Acceptance of real sites"
+  dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- \
+    tests/acceptance-sites.txt "$results/acceptance" --acceptance \
+    2>&1 | tee "$results/acceptance.log"
+  acceptance_status=${PIPESTATUS[0]}
+  phase_end
+fi
+
+# The short soak run (#1465, #1502), only with --soak-minutes: 4 pages out of process for that many minutes through the
+# real sites and the local test pages, the crash check at half time; verdict.txt (passed or failed, with the reason) and the
+# memory curve (memory.svg), never the exit code without --checks-fail-run. The warm-up is a third of the run, at most 10 min.
+soak_status=skipped
+if [ "$soak_minutes" != 0 ]; then
+  phase_begin "Soak run ($soak_minutes min)"
+  soak_warmup=$(awk -v m="$soak_minutes" 'BEGIN { w = m / 3; if (w > 10) w = 10; print w }')
+  dotnet run --project tests/ManagedWebEngine.Soak -c Release -- \
+    tests/real-sites.txt "$results/soak" --tabs 4 --minutes "$soak_minutes" --warmup-minutes "$soak_warmup" \
+    2>&1 | tee "$results/soak.log"
+  soak_status=${PIPESTATUS[0]}
+  phase_end
+fi
+
 # Acid2: test.html#top and reference.html of tests/data/acid/acid2 from the WPT runner's local server, compared pixel by
 # pixel; both PNGs go to <results>/screenshots/acid/, the line "Acid2: passed" or "failed (N differing pixels)" into
 # report.md, never the exit code without --gate.
@@ -523,6 +578,38 @@ if [ ${#gate_args[@]} -gt 0 ]; then
     if [ "$runner_status" = 3 ]; then gate_status=3; fi
   done
   if [ "$status" -eq 0 ] && [ "$gate_status" -ne 0 ]; then status=$gate_status; fi
+fi
+# The verdicts of the acceptance check and the soak run (#1502): <check folder>/verdict.txt, "<status><TAB><reason>" (the
+# programs write it; without it the check did not run). They have a status of their own: the exit code stays as it is,
+# except with --checks-fail-run, where a failed check or one that did not run makes it 4 (3 stays the gate's).
+checks=()
+checks_failed=0
+nightly_date=$(date -u +%Y-%m-%d)
+nightly_commit=$(git rev-parse --short HEAD 2> /dev/null || echo unknown)
+add_check() {
+  local label=$1 folder=$2 check_status=$3 verdict_status verdict_reason
+  [ "$check_status" = skipped ] && return
+  if [ -f "$results/$folder/verdict.txt" ]; then
+    IFS=$'\t' read -r verdict_status verdict_reason < "$results/$folder/verdict.txt"
+  else
+    verdict_status="did not run"
+    verdict_reason="exit code $check_status, no verdict: see \`$folder.log\`"
+  fi
+  case "$verdict_status" in passed | "not measurable") ;; *) checks_failed=1 ;; esac
+  checks+=("$label|$verdict_status|$verdict_reason")
+}
+add_check "Acceptance of real sites (C)" acceptance "$acceptance_status"
+add_check "Soak run (B)" soak "$soak_status"
+if [ "$checks_fail_run" -eq 1 ] && [ "$checks_failed" -eq 1 ] && [ "$status" -eq 0 ]; then status=4; fi
+# The history: the previous nights' verdicts from --checks-history, this run's appended; the last 200 rows are kept.
+if [ ${#checks[@]} -gt 0 ]; then
+  {
+    if [ -n "$checks_history_in" ] && [ -f "$checks_history_in" ]; then cat "$checks_history_in"; fi
+    for row in "${checks[@]}"; do
+      IFS='|' read -r check_label check_status check_reason <<< "$row"
+      printf '%s\t%s\t%s\t%s\t%s\n' "$nightly_date" "$nightly_commit" "${check_label% (*}" "$check_status" "${check_reason//$'\t'/ }"
+    done
+  } | tail -n 200 > "$results/nightly-checks.tsv"
 fi
 run_seconds=$(($(date +%s) - run_started))
 
@@ -651,11 +738,55 @@ gate_report_section() {
     echo "No regression."
   fi
 }
+# The section "Nightly checks" of report.md (#1502): the verdict of each check with its reason, whether a failure makes the run
+# fail, the history of the last nights, then the details of each check (the acceptance table without the per-site screenshots,
+# which are in acceptance/report.md; the soak report with its memory curve).
+nightly_checks_section() {
+  local row label check_status reason mark
+  echo "## Nightly checks"
+  echo
+  echo "Acceptance criteria of release 1 that run every night, each with a status of its own: **C** the acceptance check of real sites (#1490), **B** the short soak run (#1465). A site that did not load in both browsers because of the network is **not measurable**, no failure. $(if [ "$checks_fail_run" -eq 1 ]; then echo "A failed check makes this run fail (exit code 4, \`--checks-fail-run\`)."; else echo "A failed check does not change the result above or the exit code (exit code 3 stays the gate's); \`--checks-fail-run\` makes it exit with 4."; fi)"
+  echo
+  echo "| Check | Status | Reason |"
+  echo "|---|---|---|"
+  for row in "${checks[@]}"; do
+    IFS='|' read -r label check_status reason <<< "$row"
+    mark=$check_status
+    case "$check_status" in passed | "not measurable") ;; *) mark="**$check_status**" ;; esac
+    echo "| $label | $mark | ${reason//|/\\|} |"
+  done
+  echo
+  if [ -s "$results/nightly-checks.tsv" ]; then
+    echo "### History"
+    echo
+    echo "The last nights, newest first (\`nightly-checks.tsv\`)."
+    echo
+    echo "| Date | Commit | Check | Status | Reason |"
+    echo "|---|---|---|---|---|"
+    tac "$results/nightly-checks.tsv" | head -n 28 | awk -F '\t' '{ gsub(/\|/, "\\|", $5); printf "| %s | %s | %s | %s | %s |\n", $1, $2, $3, $4, $5 }'
+    echo
+  fi
+  if [ "$acceptance_status" != skipped ] && [ -f "$results/acceptance/report.md" ]; then
+    echo "### Acceptance of real sites"
+    echo
+    echo "Its screenshots of every state in both browsers: \`acceptance/report.md\` and \`acceptance/<site>/\`; every number: \`acceptance/results.json\`."
+    echo
+    awk '/^## / { exit } !/^# / { print }' "$results/acceptance/report.md" | sed 's#](\#\([^)]*\))#](acceptance/report.md\#\1)#g'
+    echo
+  fi
+  if [ "$soak_status" != skipped ] && [ -f "$results/soak/report.md" ]; then
+    echo "### Soak run"
+    echo
+    sed -e '/^# /d' -e 's/^## /#### /' -e 's#(memory.svg)#(soak/memory.svg)#' -e 's#`samples.csv`#`soak/samples.csv`#' -e 's#`events.csv`#`soak/events.csv`#' "$results/soak/report.md"
+    echo
+  fi
+}
 report="$results/report.md"
 {
   echo "# Automated tests"
   echo
   if [ "$status" -eq 0 ]; then echo "Result: **passed**"; else echo "Result: **failed** (exit code $status)"; fi
+  if [ "$status" -eq 4 ]; then echo; echo "A nightly check failed (exit code 4, \`--checks-fail-run\`): see \"Nightly checks\"."; fi
   if [ "$compare_status" -eq 1 ]; then
     echo
     echo "The render comparison found changed pages (see \"Render comparison\")."
@@ -663,6 +794,7 @@ report="$results/report.md"
     echo
     echo "The render comparison did not run (exit code $compare_status). See \`render-compare.log\`."
   fi
+  if [ ${#checks[@]} -gt 0 ]; then echo; nightly_checks_section; fi
   if [ ${#gate_args[@]} -gt 0 ]; then echo; gate_report_section; fi
   echo
   echo "| Suite | Passed | Failed | Skipped |"
