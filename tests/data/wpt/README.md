@@ -324,13 +324,11 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   `the-audiocontext-interface/suspend-with-navigation.html` (it needs the back-forward cache's helpers) and
   `webaudio/idlharness.https.window.js` (it needs the IDL files). Its testharness.js pages run in the nightly run of every
   page (`--wpt-testharness-all`) and in a ticket run that changes them, not in the default one.
-  What still fails (3741 of 3970 subtests pass, measured 2026-12-28 in #1573 on the webaudio pages alone; #1510 measured 3696
-  of 3970):
-  - Rendering compared with expected buffers: the sub-sample start and stitching of buffer sources
-    (`sub-sample-buffer-stitching`, `sub-sample-scheduling`), negative and k-rate playback rates
-    (`audiobuffersource-playbackrate-negative`, `audiobuffersource-duration-loop-playbackrate`,
-    `k-rate-audiobuffersource-connections`), the delay's output channel count over time (`delaynode-channel-count-1`),
-    per-sample biquad coefficients (`biquad-automation`), the convolver's precision (`convolution-mono-mono`), the panner's
+  What still fails (3748 of 3956 subtests pass, measured 2026-12-28 in #1573 on the webaudio pages alone; the total is
+  lower than #1510's 3970 because a page at the script time limit counts one subtest; #1510 measured 3696 of 3970):
+  - Rendering compared with expected buffers: the k-rate playback rate through an input
+    (`k-rate-audiobuffersource-connections`: the sum of the parameter's value and its input differs in the last float bit
+    from Chrome's), per-sample biquad coefficients (`biquad-automation`), the convolver's precision (`convolution-mono-mono`), the panner's
     automation and distance (`panner-automation-*`, `panner-equalpower-stereo`, `test-pannernode-automation`,
     `k-rate-panner`), HRTF (`offline-hrtf-active-immediately`, `panner-hrtf-negative-elevation`: rendered as
     equal-power; HRTF needs a set of measured head-related impulse responses).
@@ -348,14 +346,19 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
     channel when it does not play (`audiobuffersource-output-channel-count`), the equal-power gains of the stereo panner
     and the panner in double precision (`the-stereopanner-interface/no-dezippering`, `stereopannernode-panning`,
     `panner-equalpower`, `automation-changes`), the float checks of
-    `setPosition`, `setOrientation` and `createPeriodicWave`, and SharedArrayBuffer views refused by `copyFromChannel`
-    and `copyToChannel`.
+    `setPosition`, `setOrientation` and `createPeriodicWave`, SharedArrayBuffer views refused by `copyFromChannel`
+    and `copyToChannel`, negative playback rates with their loop and offset rules (`audiobuffersource-playbackrate-negative`),
+    the delay's output channel count following the delayed input (`delaynode-channel-count-1`), and the sub-sample start
+    of a buffer source at a quantum boundary and its grain duration counted from the start time (`sub-sample-scheduling`;
+    `sub-sample-buffer-stitching` no longer fails at its first boundary but now checks its 88200 samples one by one into
+    the script time limit).
   - The runner and documents: contexts of removed or navigated frames and other realms
     (`audiocontext-not-fully-active`, `*-detached-execution-context`, `*-after-discard`, `audionode-iframe`,
     `getoutputtimestamp-cross-realm`), real-time pages that wait for a running context the runner never activates
     (`test-analyser-minimum`, `test-analyser-resume-after-suspended`, `constructor-allowed-to-start`,
     `audiocontext-state-change-after-close`, `audiocontext-suspend-resume`), and pages that hit the script time limit
-    (`k-rate-dynamics-compressor-connections`, `audiochannelmerger-disconnect`, `retrospective-setValueAtTime`).
+    (`k-rate-dynamics-compressor-connections`, `audiochannelmerger-disconnect`, `retrospective-setValueAtTime`,
+    `audiobuffersource-duration-loop-playbackrate` with its 36000 single assertions, `sub-sample-buffer-stitching`).
 - Left out: the `.worker.js` tests and the worker variants of the `.any.js` tests (an `.any.js` test whose globals have
   no window is left out whole); with the tentative, `.sub.` and crashtest script tests of the directories above they are
   listed in `needs-javascript.txt` and counted in the report; `-print`, `-manual` and `-crash` tests and paged-media
