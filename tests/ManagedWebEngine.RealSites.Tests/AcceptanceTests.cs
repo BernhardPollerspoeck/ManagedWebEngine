@@ -138,6 +138,41 @@ public sealed class AcceptanceTests
     }
 
     [Fact]
+    public void A_site_that_did_not_load_in_both_browsers_because_of_the_network_is_not_measurable_not_failed()
+    {
+        var timedOut = new AcceptanceBrowser(PageStatus.TimedOut, "no load event within 30 s", null, null, [State("load")]);
+        var unreachable = new AcceptanceBrowser(PageStatus.NotReachable, "no connection", null, null, [State("load")]);
+        var site = Site with { Steps = [] };
+
+        // Both timed out, even though their half-loaded screenshots differ: no verdict, and not a failure.
+        var both = new AcceptanceResult(site, timedOut, timedOut, [0.1], ["load: similarity ~10 % below 60 %"]);
+        Assert.True(both.NotMeasurable);
+        Assert.False(both.Passed);
+        Assert.False(both.Failed);
+        Assert.Equal("not measurable", both.Verdict);
+        Assert.Contains("in the engine (timed out", both.NotMeasurableReason, StringComparison.Ordinal);
+        Assert.True(new AcceptanceResult(site, unreachable, timedOut, [], []).NotMeasurable);
+
+        // Only the engine timing out is the engine's failure; a crash or hang is never put down to the network.
+        var engineOnly = new AcceptanceResult(site, timedOut, Browser(State("load")), [0.9], Acceptance.Judge(site, timedOut, Browser(State("load")), [0.9]));
+        Assert.True(engineOnly.Failed);
+        var crashed = timedOut with { Crash = "page crashed" };
+        Assert.False(new AcceptanceResult(site, crashed, timedOut, [], ["crash: page crashed"]).NotMeasurable);
+
+        var failed = new AcceptanceResult(Site, Browser(State("load")), Browser(State("load")), [0.1], ["load: similarity ~10 % below 60 %"]);
+        var passed = new AcceptanceResult(Site with { Name = "ok" }, Browser(State("load")), Browser(State("load")), [1.0], []);
+        Assert.Equal("passed\t1 of 2 sites passed, 1 not measurable because of the network (example)\n",
+            Acceptance.Verdict([passed, new AcceptanceResult(Site, timedOut, timedOut, [], [])]));
+        Assert.Equal("failed\t1 of 3 sites failed (example), 1 passed, 1 not measurable because of the network (ok)\n",
+            Acceptance.Verdict([failed, new AcceptanceResult(Site with { Name = "ok" }, timedOut, timedOut, [], []), passed]));
+        Assert.StartsWith("not measurable\tno site could be measured", Acceptance.Verdict([both]), StringComparison.Ordinal);
+
+        var report = Acceptance.Report([both, passed], "140.0", null, RunOptions.Default, "2026-12-28", TimeSpan.FromMinutes(1));
+        Assert.Contains("2 sites: **1 passed**, **0 failed**, **1 not measurable**", report, StringComparison.Ordinal);
+        Assert.Contains("| [example](#example) | **not measurable** |", report, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Report_has_the_table_the_rules_and_both_screenshots_of_every_state()
     {
         var engine = Browser(State("example/step-00-engine"), State("example/step-01-engine"), State("example/step-02-engine", "covered"));

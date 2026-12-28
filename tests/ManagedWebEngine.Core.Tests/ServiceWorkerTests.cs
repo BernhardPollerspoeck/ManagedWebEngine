@@ -9,6 +9,8 @@ using ManagedWebEngine.Net;
 using ManagedWebEngine.Net.Cache;
 using ManagedWebEngine.Net.HttpClient;
 using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Script;
+using ManagedWebEngine.Script.IL;
 using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.WebApi.Storage;
 using ManagedWebEngine.UrlCheck;
@@ -19,7 +21,8 @@ namespace ManagedWebEngine.Core.Tests;
 /// <summary>
 /// Service workers and the Cache API (#1199) on real pages with Jint and the real HTTP transport against a local server on
 /// localhost (a secure context): the files of the server can change between navigations, and the server can be stopped.
-/// Each navigation's console lines are collected until the page logs "done".
+/// Each navigation's console lines are collected until the page logs "done". The theories also run on the own engine
+/// (Script.IL, #1493): its page and worker realms get the same service worker hooks.
 /// </summary>
 public sealed class ServiceWorkerTests
 {
@@ -52,8 +55,10 @@ public sealed class ServiceWorkerTests
         });
         """;
 
-    [Fact]
-    public async Task A_worker_registers_activates_claims_the_page_and_serves_it_offline()
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task A_worker_registers_activates_claims_the_page_and_serves_it_offline(string engine)
     {
         await using var site = new Site();
         site.Files["/sw.js"] = OfflineWorker;
@@ -92,7 +97,7 @@ public sealed class ServiceWorkerTests
               log('live', await text('/live'));
             };
             """;
-        await using var session = await Session.StartAsync(site);
+        await using var session = await Session.StartAsync(site, script: engine == "il" ? new ILScriptEngine() : null);
 
         var first = await session.NavigateAsync(site.Url("/page"));
 
@@ -502,9 +507,11 @@ public sealed class ServiceWorkerTests
 
         private Session(IEngineConnection connection) => _connection = connection;
 
-        public static async Task<Session> StartAsync(Site site, IUrlCheck? urlCheck = null)
+        /// <summary>A page of an engine on <paramref name="script"/> (Jint without one).</summary>
+        public static async Task<Session> StartAsync(Site site, IUrlCheck? urlCheck = null, IScriptEngine? script = null)
         {
-            var connection = InProcessEngine.Start(Services(new HttpClientTransport()) with { UrlCheck = urlCheck });
+            var services = Services(new HttpClientTransport());
+            var connection = InProcessEngine.Start(services with { UrlCheck = urlCheck, Script = script ?? services.Script });
             await connection.SendAsync(new CreatePage(Page, 400, 300, 1), TestContext.Current.CancellationToken);
             return new Session(connection);
         }
