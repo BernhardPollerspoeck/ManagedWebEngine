@@ -45,4 +45,9 @@
     <ProjectReference Include="..\..\src\Media\ManagedWebEngine.Drm.ClearKey\ManagedWebEngine.Drm.ClearKey.csproj" />
     <Compile Include="..\ManagedWebEngine.Contracts.Tests\Media\CencEncryptor.cs" Link="CencEncryptor.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The demo's AudioWorklet sample (#1511), served as a test page by AudioWorkletTests. -->
+    <None Include="..\..\src\Hosts\ManagedWebEngine.Host.Demo\AudioWorkletSample.html" Link="Samples\AudioWorkletSample.html" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\Hosts\ManagedWebEngine.Host.Demo\AudioWorkletSample.js" Link="Samples\AudioWorkletSample.js" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

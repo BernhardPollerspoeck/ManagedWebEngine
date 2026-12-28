@@ -4293,3 +4293,33 @@ track), so whatever codecs the system's plugins have; Media Foundation returns n
 process `MediaClient.DecodeAudio` sends `DecodeAudio` (the rate and the file) to the media process, which decodes off its
 worker and answers with the samples, or with "not decoded" when they would not fit into one message (256 MiB). Core calls it
 on a worker thread and turns the samples planar.
+
+### 9.146 AudioWorklet and the MediaStream and media element nodes of Web Audio (#1511)
+
+The graph contract (9.145) has three more node kinds. `AudioNodeKind.AudioWorklet` computes each quantum with the
+`IAudioWorkletProcessor` of its options (`NumberOfInputs`, `NumberOfOutputs`, `OutputChannelCount`, `Parameters` as
+`AudioParamDescriptor`s); a processor that throws leaves the node silent for good, an active one keeps it rendering without
+input. `MediaInput` plays an `IAudioInput` (live sound read a quantum at a time; 0 channels is silence), `MediaOutput` hands
+its input to an `IAudioSink` and has no output. Core's `LiveAudioInput` is the input of the microphone tracks and of the media
+elements: their blocks of PCM, resampled linearly, at most 0.2 s waiting.
+
+The AudioWorkletGlobalScope is a realm of the script contract: `ScriptRealmOptions.AudioWorklet` (a `ScriptAudioWorkletScope`
+with the rate, the clock and the `registerProcessor` report) makes a realm without document and without network, with the
+events and MessagePort; it cannot block (`Atomics.wait` throws, `SharedArrayBuffer` only when isolated) and the document's CSP
+decides its eval and WebAssembly compilation. The realm sets `ScriptAudioWorkletScope.CreateProcessor`, which constructs a
+processor (an `IScriptAudioProcessor`, whose `Process` runs process() under the realm's limits). `IScriptHost` has
+`AddAudioWorkletModule` (the module is a script request of the document: CSP script-src, a cors request), `AudioWorkletProcessor`
+(the parameters of a registered name), `CreateAudioWorkletNode` (the node's options are checked before the constructor runs),
+`CreateAudioTrackSource`, `CreateMediaElementSource` and `CreateAudioStreamDestination`. Core keeps one scope per graph, used
+under one lock by the rendering thread (process()), one pool item at a time for the module and the port messages, and the
+engine thread (constructors), and drops it when the context closes or an offline rendering ends. process() runs inside the
+graph's quantum: while one runs up to the time limit, the page's own calls on that graph wait; other contexts and pages render
+on their own threads. Jint only.
+
+The media contract (9.50) has `IMediaPlayer.SetAudioSink(IAudioSampleSink?)`: the player's decoded sound goes as blocks of
+PCM to the sink, with the volume and mute applied, instead of to the device; null gives it back. GStreamer puts an audio filter
+into every playbin (`audioconvert ! F32LE ! volume`), whose probe hands the blocks over and whose volume element mutes the
+device meanwhile; segment players forward it; Media Foundation keeps the default (nothing, the sound stays on the device). Out
+of process the renderer sends `SetAudioSink` (on or off) by the player's id and the blocks come back as `Samples` of that id.
+Core routes the sound of a media element with a MediaElementAudioSourceNode (one per element) into the graph, silent while
+its resource is not CORS-same-origin (`MediaByteSource.Opaque`, an opaque answer).

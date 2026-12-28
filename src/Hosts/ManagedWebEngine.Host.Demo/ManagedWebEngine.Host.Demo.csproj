@@ -85,5 +85,7 @@
     <None Include="FullscreenSample.html" CopyToOutputDirectory="PreserveNewest" />
     <!-- The WebCodecs sample (#1512), linked from the start page. -->
     <None Include="WebCodecsSample.html" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The AudioWorklet sample (#1511), its level meter and its tone, linked from the start page. -->
+    <None Include="AudioWorkletSample.html;AudioWorkletSample.js;AudioWorkletSample.wav" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

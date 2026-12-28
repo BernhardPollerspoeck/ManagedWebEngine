@@ -203,7 +203,12 @@ public sealed class TestMediaPlayer : IMediaPlayer
 
     public bool Disposed { get; private set; }
 
+    /// <summary>Where the engine wants the player's sound instead of the device (<see cref="SetAudioSink"/>, #1511); the test writes it.</summary>
+    public IAudioSampleSink? AudioSink { get; private set; }
+
     public event EventHandler<MediaPlayerEvent>? EventRaised;
+
+    public void SetAudioSink(IAudioSampleSink? samples) => AudioSink = samples;
 
     public void Load() => Opened = Task.Run(OpenAsync);
 

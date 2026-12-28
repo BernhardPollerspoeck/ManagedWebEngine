@@ -1237,6 +1237,32 @@ public abstract class ScriptEngineContract : ScriptToolValueContract
         Assert.Equal([expected], host.Console.Select(line => line[4..line.IndexOf(" @", StringComparison.Ordinal)]));
     }
 
+    // An AudioWorkletGlobalScope (#1511) may not block: Atomics.wait throws, and only an isolated one has SharedArrayBuffer.
+    [Theory]
+    [InlineData(true, "\"true function TypeError\"")]
+    [InlineData(false, "\"false undefined -\"")]
+    public void An_audio_worklet_realm_never_waits_and_has_shared_array_buffers_only_when_isolated(bool isolated, string expected)
+    {
+        using var realm = CreateEngine().CreateRealm(new ScriptRealmOptions(Url, new RecordingHost())
+        {
+            AudioWorklet = new ScriptAudioWorkletScope(48000, () => 0, (_, _) => { }),
+            SecureContext = true,
+            CrossOriginIsolated = isolated,
+        });
+
+        var value = realm.EvaluateValue("""
+            (() => {
+              let wait = '-';
+              if (typeof SharedArrayBuffer === 'function') {
+                try { wait = Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0); } catch (e) { wait = e.name; }
+              }
+              return [crossOriginIsolated, typeof SharedArrayBuffer, wait].join(' ');
+            })()
+            """, new ScriptValueOptions(true)).Settled().Value!;
+
+        Assert.Equal(expected, value.Json);
+    }
+
     [Fact]
     public void A_shared_array_buffer_is_cloned_as_its_memory_and_only_into_an_isolated_realm()
     {

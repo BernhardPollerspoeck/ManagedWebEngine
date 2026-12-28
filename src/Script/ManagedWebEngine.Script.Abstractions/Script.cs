@@ -246,6 +246,13 @@ public sealed record ScriptRealmOptions(string DocumentUrl, IScriptHost Host)
     public Document? Document { get; init; }
 
     /// <summary>
+    /// Set: the realm is an AudioWorkletGlobalScope (#1511, without <see cref="Document"/> and <see cref="Worker"/>):
+    /// <c>registerProcessor</c>, <c>AudioWorkletProcessor</c>, <c>sampleRate</c>, <c>currentFrame</c>, <c>currentTime</c>,
+    /// the event interfaces and MessagePort; no network interfaces.
+    /// </summary>
+    public ScriptAudioWorkletScope? AudioWorklet { get; init; }
+
+    /// <summary>
     /// Set: the realm is a dedicated worker's global scope (without <see cref="Document"/>): <c>self</c> (no <c>window</c>),
     /// <c>name</c>, <c>postMessage</c>, <c>onmessage</c>, <c>close</c> and <c>importScripts</c>, the event interfaces and
     /// the network interfaces; messages to the scope arrive on <see cref="ScriptWorkerScope.Port"/>.
@@ -987,6 +994,48 @@ public interface IScriptHost
     Task<ManagedWebEngine.WebAudio.AudioBufferData?>? DecodeAudioData(byte[] data, float sampleRate, ScriptCallback completion) => null;
 
     /// <summary>
+    /// <c>audioWorklet.addModule(url)</c> (#1511): loads the module and evaluates it in the AudioWorkletGlobalScope of
+    /// <paramref name="graph"/>'s context, a realm without document on its rendering thread; the task holds null once done,
+    /// else the error message; <paramref name="completion"/> as with <see cref="Fetch"/>. Null: no AudioWorklet here.
+    /// </summary>
+    Task<string?>? AddAudioWorkletModule(ManagedWebEngine.WebAudio.IAudioGraph graph, string url, ScriptCallback completion) => null;
+
+    /// <summary>The parameters of the processor registered as <paramref name="name"/> in <paramref name="graph"/>'s worklet scope; null when none is.</summary>
+    IReadOnlyList<ManagedWebEngine.WebAudio.AudioParamDescriptor>? AudioWorkletProcessor(ManagedWebEngine.WebAudio.IAudioGraph graph, string name) => null;
+
+    /// <summary>
+    /// <c>new AudioWorkletNode()</c> (#1511): the node with a new processor <paramref name="name"/> of the worklet scope, which
+    /// gets <paramref name="data"/> (its options and its end of the node's port); <paramref name="onProcessorError"/> once its
+    /// constructor or process() throws or hits a limit, after which the node is silent. Null: no AudioWorklet here.
+    /// </summary>
+    ManagedWebEngine.WebAudio.IAudioNode? CreateAudioWorkletNode(ManagedWebEngine.WebAudio.IAudioGraph graph, string name,
+        ManagedWebEngine.WebAudio.AudioNodeOptions options, StructuredData data, ScriptCallback onProcessorError) => null;
+
+    /// <summary>
+    /// A MediaStreamAudioSourceNode or MediaStreamTrackAudioSourceNode (#1511) of the document's live audio track
+    /// <paramref name="trackId"/> (getUserMedia) in <paramref name="graph"/>. Null: the document has no such track.
+    /// </summary>
+    ManagedWebEngine.WebAudio.IAudioNode? CreateAudioTrackSource(ManagedWebEngine.WebAudio.IAudioGraph graph, string trackId) => null;
+
+    /// <summary>
+    /// A MediaElementAudioSourceNode (#1511) of the document's media element <paramref name="element"/> in <paramref name="graph"/>:
+    /// from then on the element's sound goes into the graph instead of the device. Null: the element has one already (or is no
+    /// media element of this document).
+    /// </summary>
+    ManagedWebEngine.WebAudio.IAudioNode? CreateMediaElementSource(ManagedWebEngine.WebAudio.IAudioGraph graph, Element element) => null;
+
+    /// <summary>
+    /// A MediaStreamAudioDestinationNode (#1511) in <paramref name="graph"/> with <paramref name="channels"/> channels: the node,
+    /// and in <paramref name="trackJson"/> its new live audio track of the document as the capture API describes a track
+    /// (<see cref="MediaTrackCommand"/> works on it); the track carries what the node's input renders. Null: not here.
+    /// </summary>
+    ManagedWebEngine.WebAudio.IAudioNode? CreateAudioStreamDestination(ManagedWebEngine.WebAudio.IAudioGraph graph, int channels, out string? trackJson)
+    {
+        trackJson = null;
+        return null;
+    }
+
+    /// <summary>
     /// Permissions Policy (#1425): the policy-controlled features the host knows (<c>document.featurePolicy.features()</c>),
     /// null where the realm's document has no policy (a worker; then <c>document.featurePolicy</c> is missing).
     /// </summary>
@@ -1626,4 +1675,36 @@ public interface IScriptAudioContext
     Task Suspend(ScriptCallback completion);
 
     Task Close(ScriptCallback completion);
+}
+
+/// <summary>
+/// The AudioWorkletGlobalScope of a realm (#1511, <see cref="ScriptRealmOptions.AudioWorklet"/>): the context's rate and clock,
+/// where the realm reports <c>registerProcessor</c>, and how the host makes processors in it.
+/// </summary>
+public sealed class ScriptAudioWorkletScope(float sampleRate, Func<long> currentFrame,
+    Action<string, IReadOnlyList<ManagedWebEngine.WebAudio.AudioParamDescriptor>> registered)
+{
+    public float SampleRate { get; } = sampleRate;
+
+    /// <summary>The first frame of the quantum being rendered (<c>currentFrame</c>).</summary>
+    public long CurrentFrame => currentFrame();
+
+    /// <summary>The realm's <c>registerProcessor(name, ...)</c> succeeded with these parameters.</summary>
+    public void Registered(string name, IReadOnlyList<ManagedWebEngine.WebAudio.AudioParamDescriptor> parameters) => registered(name, parameters);
+
+    /// <summary>
+    /// Set by the realm: constructs the processor registered as the name, with the node's options and port in the structured
+    /// data, under the realm's limits; the processor, or the error of its constructor.
+    /// </summary>
+    public Func<string, StructuredData, (IScriptAudioProcessor? Processor, ScriptResult Result)>? CreateProcessor { get; set; }
+}
+
+/// <summary>An AudioWorkletProcessor of a worklet realm (#1511): its process() under the realm's limits.</summary>
+public interface IScriptAudioProcessor
+{
+    /// <summary>
+    /// Calls process(inputs, outputs, parameters) with copies of the samples and copies the outputs back; <paramref name="keepAlive"/>
+    /// is its return value. A failed result: it threw or hit a limit.
+    /// </summary>
+    ScriptResult Process(float[][][] inputs, float[][][] outputs, IReadOnlyDictionary<string, float[]> parameters, out bool keepAlive);
 }

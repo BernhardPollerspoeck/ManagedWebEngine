@@ -22,7 +22,7 @@ internal sealed class MediaCaptureBindings
 
     private readonly Engine _engine;
 
-    public MediaCaptureBindings(Engine engine, IScriptHost host)
+    public MediaCaptureBindings(Engine engine, IScriptHost host, JintRealm realm)
     {
         _engine = engine;
         var native = new JsObject(engine);
@@ -58,7 +58,7 @@ internal sealed class MediaCaptureBindings
 
             return JsValue.Undefined;
         }));
-        engine.Call(engine.Evaluate(Prepared), native);
+        realm.MediaStreamOf = engine.Call(engine.Evaluate(Prepared), native);
     }
 
     // Parsed once per process: every window's realm evaluates the same script.
@@ -309,6 +309,8 @@ internal sealed class MediaCaptureBindings
           define('InputDeviceInfo', InputDeviceInfo);
           define('OverconstrainedError', OverconstrainedError);
           Object.defineProperty(Navigator.prototype, 'mediaDevices', { get() { return mediaDevices; }, enumerable: true, configurable: true });
+          // A MediaStreamAudioDestinationNode's stream (#1511): its one live track, which the host made (JSON as getUserMedia's).
+          return (json) => new MediaStream([new MediaStreamTrack(KEY, JSON.parse(json), false)]);
         })
         """;
 }

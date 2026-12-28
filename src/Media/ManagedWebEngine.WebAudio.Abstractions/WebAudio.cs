@@ -38,6 +38,15 @@ public enum AudioNodeKind : byte
 {
     Destination, Gain, Oscillator, AudioBufferSource, ConstantSource, BiquadFilter, IIRFilter, Delay, DynamicsCompressor,
     Convolver, WaveShaper, StereoPanner, Panner, Analyser, ChannelSplitter, ChannelMerger,
+
+    /// <summary>An AudioWorkletNode (#1511): its <see cref="AudioNodeOptions.Processor"/> computes each quantum.</summary>
+    AudioWorklet,
+
+    /// <summary>A MediaStreamAudioSourceNode, MediaStreamTrackAudioSourceNode or MediaElementAudioSourceNode (#1511): plays <see cref="AudioNodeOptions.Input"/>.</summary>
+    MediaInput,
+
+    /// <summary>A MediaStreamAudioDestinationNode (#1511): hands its input to <see cref="AudioNodeOptions.Sink"/>; no output.</summary>
+    MediaOutput,
 }
 
 /// <summary>How a node's input channel count is computed (Web Audio 1.5.4).</summary>
@@ -59,6 +68,61 @@ public sealed record AudioNodeOptions
     public double[] Feedforward { get; init; } = [];
 
     public double[] Feedback { get; init; } = [];
+
+    /// <summary>The AudioWorkletNode's inputs and outputs (#1511).</summary>
+    public int NumberOfInputs { get; init; } = 1;
+
+    public int NumberOfOutputs { get; init; } = 1;
+
+    /// <summary>The AudioWorkletNode's channels per output; empty: each output follows its input's channels (one with no input).</summary>
+    public int[] OutputChannelCount { get; init; } = [];
+
+    /// <summary>The AudioWorkletNode's parameters, from the processor's <c>parameterDescriptors</c>.</summary>
+    public IReadOnlyList<AudioParamDescriptor> Parameters { get; init; } = [];
+
+    /// <summary>The AudioWorkletNode's processor.</summary>
+    public IAudioWorkletProcessor? Processor { get; init; }
+
+    /// <summary>The sound a MediaInput node plays.</summary>
+    public IAudioInput? Input { get; init; }
+
+    /// <summary>Where a MediaOutput node's sound goes, and its channels.</summary>
+    public IAudioSink? Sink { get; init; }
+}
+
+/// <summary>An AudioWorkletProcessor's parameter (Web Audio 1.32.2): its name, default, range and automation rate.</summary>
+public sealed record AudioParamDescriptor(string Name, float DefaultValue, float MinValue, float MaxValue, bool IsARate);
+
+/// <summary>
+/// The processor of an AudioWorkletNode (#1511), called on the rendering thread once per quantum while the node is active.
+/// </summary>
+public interface IAudioWorkletProcessor
+{
+    /// <summary>
+    /// Computes one quantum: <paramref name="inputs"/>[input][channel] are 128 samples each (an input with nothing connected has
+    /// no channels), <paramref name="outputs"/>[output][channel] are zeroed arrays to fill, <paramref name="parameters"/> hold
+    /// 128 values per parameter, or one where the value is constant over the quantum. Returns whether the processor stays
+    /// active without input (process()'s return value). Any exception stops the processor: the node is silent from then on.
+    /// </summary>
+    bool Process(float[][][] inputs, float[][][] outputs, IReadOnlyDictionary<string, float[]> parameters);
+}
+
+/// <summary>The sound of a MediaInput node (#1511): a microphone's track or a media element, at the graph's rate.</summary>
+public interface IAudioInput
+{
+    /// <summary>
+    /// Fills each array of <paramref name="channels"/> (<see cref="IAudioGraph.Quantum"/> frames) with the next samples and
+    /// returns the channels it has (at most <paramref name="channels"/>.Length); 0 while it has nothing (silence). Called on the
+    /// rendering thread.
+    /// </summary>
+    int Read(float[][] channels);
+}
+
+/// <summary>Where a MediaOutput node's sound goes (#1511): the track of a MediaStreamAudioDestinationNode.</summary>
+public interface IAudioSink
+{
+    /// <summary>One quantum: <paramref name="channelCount"/> arrays of <see cref="IAudioGraph.Quantum"/> frames; called on the rendering thread.</summary>
+    void Write(float[][] channels, int channelCount, float sampleRate);
 }
 
 /// <summary>

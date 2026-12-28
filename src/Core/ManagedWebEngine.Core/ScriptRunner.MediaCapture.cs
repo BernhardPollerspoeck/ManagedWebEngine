@@ -89,6 +89,10 @@ internal sealed partial class ScriptRunner
                 track.Source.Add(clone);
                 Started(clone);
                 return clone.Describe().ToJsonString();
+            case "apply" when track.Source.FromGraph:
+                // A destination node's track has no device to change to: the constraints are kept, nothing else changes.
+                track.Constrain(MediaConstraints.Parse(argumentJson));
+                return track.Describe().ToJsonString();
             case "apply":
                 return Apply(track, MediaConstraints.Parse(argumentJson));
             default:
@@ -321,7 +325,10 @@ internal sealed partial class ScriptRunner
     private void Started(CaptureTrack track)
     {
         _captureTracks[track.Id] = track;
-        _context?.Page.CaptureTrackStarted(track);
+        if (!track.Source.FromGraph)
+        {
+            _context?.Page.CaptureTrackStarted(track);
+        }
     }
 
     // The device of a source goes away or fails: its tracks end and fire ended (on the engine thread).

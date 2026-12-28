@@ -74,6 +74,9 @@ internal static unsafe partial class Native
     [LibraryImport(Gst, StringMarshalling = StringMarshalling.Utf8)]
     public static partial nint gst_element_get_static_pad(nint element, string name);
 
+    [LibraryImport(Gst)]
+    public static partial nint gst_pad_get_current_caps(nint pad);
+
     /// <summary>A probe on a pad (#1514, the screen's frame rate limit): returns its id, 0 when it failed.</summary>
     [LibraryImport(Gst)]
     public static partial ulong gst_pad_add_probe(nint pad, int mask, nint callback, nint userData, nint destroy);
