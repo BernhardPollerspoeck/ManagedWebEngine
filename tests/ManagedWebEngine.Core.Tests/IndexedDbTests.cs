@@ -207,6 +207,38 @@ public sealed class IndexedDbTests
         }
     }
 
+    [Fact]
+    public async Task A_begin_or_an_abort_the_backend_fails_ends_the_transaction_and_later_ones_still_run()
+    {
+        // #1565: the network process's backend can fail a begin (no turn in time) and, once its connection is lost, an abort.
+        // The upgrade to version 2 fails; a later open without an upgrade and its transactions must still run.
+        var log = await Run("""
+            const open = (version) => {
+              const r = indexedDB.open('flaky', version);
+              r.onupgradeneeded = (e) => { if (e.oldVersion === 0) r.result.createObjectStore('s'); };
+              return req(r);
+            };
+            const first = await open(1);
+            log('open', first.version);
+            first.close();
+            try { await open(2); log('upgrade ok'); } catch (e) { log('upgrade failed', e.name); }
+            const db = await open(1);
+            log('open again', db.version);
+            let tx = db.transaction('s', 'readwrite');
+            tx.objectStore('s').put('a', 1);
+            log('put', await done(tx));
+            tx = db.transaction('s', 'readwrite');
+            tx.objectStore('s').put('break', 2);
+            log('broken', await done(tx));
+            tx = db.transaction('s', 'readwrite');
+            tx.objectStore('s').put('b', 3);
+            log('after', await done(tx));
+            """, new FlakyIndexedDb());
+
+        Assert.Equal(["open 1", "upgrade failed UnknownError", "open again 1", "put complete", "broken abort UnknownError", "after complete"],
+            log.Where(l => !l.StartsWith("Uncaught", StringComparison.Ordinal)));
+    }
+
     private static async Task<List<string>> Run(string script, WebApi.IIndexedDbBackend? backend = null, Action<string>? prepare = null)
     {
         var page = "<!DOCTYPE html><script>" + Helpers + "(async () => { try {\n" + script + "\n} catch (e) { log('failed', e && e.name, e && e.message); } log('end'); })();</script>";
@@ -251,5 +283,110 @@ public sealed class IndexedDbTests
         }
 
         throw new TimeoutException("The page did not finish: " + string.Join(" | ", log));
+    }
+
+    /// <summary>
+    /// A memory backend that fails the first upgrade of an existing database, and whose transaction fails a put of the value
+    /// "break" and then its abort,
+    /// as the network process's backend does when it gives no turn in time or its connection is lost (#1565).
+    /// </summary>
+    private sealed class FlakyIndexedDb : WebApi.IIndexedDbBackend
+    {
+        private readonly MemoryIndexedDbBackend _inner = new();
+        private bool _failedUpgrade;
+
+        public WebApi.IIndexedDbOrigin Open(string origin) => new Origin(this, _inner.Open(origin));
+
+        private sealed class Origin(FlakyIndexedDb backend, WebApi.IIndexedDbOrigin inner) : WebApi.IIndexedDbOrigin
+        {
+            string WebApi.IIndexedDbOrigin.Origin => inner.Origin;
+
+            public IReadOnlyList<WebApi.IndexedDbDatabaseInfo> Databases => inner.Databases;
+
+            public WebApi.IIndexedDbDatabase Open(string name) => new Database(backend, inner.Open(name));
+
+            public bool Delete(string name) => inner.Delete(name);
+        }
+
+        private sealed class Database(FlakyIndexedDb backend, WebApi.IIndexedDbDatabase inner) : WebApi.IIndexedDbDatabase
+        {
+            public string Name => inner.Name;
+
+            public long Version => inner.Version;
+
+            public IReadOnlyList<WebApi.IndexedDbStoreSchema> Stores => inner.Stores;
+
+            public WebApi.IIndexedDbTransaction Begin(bool versionChange)
+            {
+                if (versionChange && inner.Version > 0 && !backend._failedUpgrade)
+                {
+                    backend._failedUpgrade = true;
+                    throw new IOException("No turn in time.");
+                }
+
+                return new Transaction(inner.Begin(versionChange));
+            }
+        }
+
+        private sealed class Transaction(WebApi.IIndexedDbTransaction inner) : WebApi.IIndexedDbTransaction
+        {
+            private bool _broken;
+
+            public IReadOnlyList<WebApi.IndexedDbStoreSchema> Stores => inner.Stores;
+
+            public void SetVersion(long version) => inner.SetVersion(version);
+
+            public void CreateStore(string name, WebApi.IndexedDbKeyPath? keyPath, bool autoIncrement) => inner.CreateStore(name, keyPath, autoIncrement);
+
+            public void DeleteStore(string name) => inner.DeleteStore(name);
+
+            public void RenameStore(string name, string newName) => inner.RenameStore(name, newName);
+
+            public bool CreateIndex(string store, WebApi.IndexedDbIndexSchema index,
+                IReadOnlyList<KeyValuePair<WebApi.IndexedDbKey, IReadOnlyList<WebApi.IndexedDbKey>>> entries) => inner.CreateIndex(store, index, entries);
+
+            public void DeleteIndex(string store, string name) => inner.DeleteIndex(store, name);
+
+            public void RenameIndex(string store, string name, string newName) => inner.RenameIndex(store, name, newName);
+
+            public WebApi.IndexedDbKey? GenerateKey(string store) => inner.GenerateKey(store);
+
+            public WebApi.IndexedDbPutResult Put(string store, WebApi.IndexedDbKey key, byte[] value,
+                IReadOnlyDictionary<string, IReadOnlyList<WebApi.IndexedDbKey>> indexKeys, bool noOverwrite)
+            {
+                if (System.Text.Encoding.UTF8.GetString(value).Contains("break", StringComparison.Ordinal))
+                {
+                    _broken = true;
+                    throw new IOException("The connection to the network process broke.");
+                }
+
+                return inner.Put(store, key, value, indexKeys, noOverwrite);
+            }
+
+            public int Delete(string store, WebApi.IndexedDbKeyRange range) => inner.Delete(store, range);
+
+            public void Clear(string store) => inner.Clear(store);
+
+            public IReadOnlyList<WebApi.IndexedDbRecord> GetAll(string store, string? index, WebApi.IndexedDbKeyRange? range,
+                WebApi.IndexedDbDirection direction, int count) => inner.GetAll(store, index, range, direction, count);
+
+            public int Count(string store, string? index, WebApi.IndexedDbKeyRange? range) => inner.Count(store, index, range);
+
+            public WebApi.IndexedDbRecord? Next(string store, string? index, WebApi.IndexedDbKeyRange? range, WebApi.IndexedDbDirection direction,
+                WebApi.IndexedDbKey? key, WebApi.IndexedDbKey? primaryKey, WebApi.IndexedDbKey? target, WebApi.IndexedDbKey? targetPrimaryKey) =>
+                inner.Next(store, index, range, direction, key, primaryKey, target, targetPrimaryKey);
+
+            public void Commit() => inner.Commit();
+
+            public void Abort()
+            {
+                // Undone in the backend either way; once broken, the call itself fails, as over a lost connection.
+                inner.Abort();
+                if (_broken)
+                {
+                    throw new IOException("The connection to the network process broke.");
+                }
+            }
+        }
     }
 }

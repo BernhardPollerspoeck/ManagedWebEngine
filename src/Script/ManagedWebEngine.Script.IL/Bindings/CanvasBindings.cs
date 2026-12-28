@@ -110,6 +110,8 @@ internal sealed class CanvasBindings
         });
         Set(native, "bitmapOf", args =>
             Arg(args, 0) is HostObject { Target: Element element } && _host.GetCanvasImageSource(element) is { } bitmap ? Handle(bitmap) : null!);
+        // A VideoFrame's pixels come from the WebCodecs bindings (#1512), which Script.IL does not have yet: no value is a VideoFrame.
+        Set(native, "videoFrameRgba", _ => Undefined.Value);
         Set(native, "bitmapFromData", args => Handle(CanvasOperations.FromImageData(Bytes(Arg(args, 0)), I(args, 1), I(args, 2))));
         Set(native, "bitmapSize", args =>
             Arg(args, 0) is JsObject handle && _bitmaps.TryGetValue(handle, out var bitmap)

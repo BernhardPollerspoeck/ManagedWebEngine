@@ -160,6 +160,10 @@ internal static class DemoEngine
             // The video and audio elements play through Media Foundation on Windows (#1204) and through GStreamer on Linux where
             // it is installed (#1203); otherwise none, and the media elements say "Media not available".
             Media = OperatingSystem.IsWindows() ? new MediaFoundationBackend() : GStreamerMediaBackend.TryCreate(),
+            // getUserMedia (#1506) in process: the system's cameras and microphones on Linux (the test device with
+            // --fake-capture-devices), after the person's permission in the prompt; none on Windows yet.
+            // The system's device monitor starts with the page's first use, not with every window.
+            Capture = OperatingSystem.IsLinux() ? new LazyCaptureBackend(() => GStreamerCaptureBackend.Create(testDevice: FakeCaptureDevices)) : null,
             KeySystems = [new ManagedWebEngine.Drm.ClearKey.ClearKeySystem()],
             // Jint, or with --script-engine il the own engine (#1473).
             Script = OwnScriptEngine ? new ILScriptEngine() : new JintScriptEngine(),
@@ -348,8 +352,8 @@ internal static class DemoEngine
     /// <summary>
     /// The renderer process options of <see cref="StartOutOfProcess"/>: both sandboxes on or both off, and the recommended memory
     /// limit per renderer (<see cref="RendererProcessOptions.RecommendedMemoryLimitBytes"/>), so a page that takes too much
-    /// memory crashes alone and shows the crash page. The renderers keep localStorage and IndexedDB in memory, per process: only
-    /// <see cref="Start"/> (--in-process) keeps them in <see cref="StorageFolder"/> and <see cref="IndexedDbFolder"/> (#1488, a known gap).
+    /// memory crashes alone and shows the crash page. The network process keeps localStorage and IndexedDB of every renderer in
+    /// <see cref="StorageFolder"/> and <see cref="IndexedDbFolder"/>, as <see cref="Start"/> (--in-process) does (#1565).
     /// </summary>
     internal static RendererProcessOptions OutOfProcessOptions(bool sandbox) => new()
     {
@@ -360,6 +364,9 @@ internal static class DemoEngine
         LinuxSandbox = new SandboxOptions { Enabled = sandbox },
         CookieFolder = CookieFolder,
         CacheFolder = CacheFolder,
+        // localStorage and IndexedDB in the folders of the in-process engine, kept by the network process (#1565).
+        StorageFolder = StorageFolder,
+        IndexedDbFolder = IndexedDbFolder,
         OwnScriptEngine = OwnScriptEngine,
         FakeCaptureDevices = FakeCaptureDevices,
     };

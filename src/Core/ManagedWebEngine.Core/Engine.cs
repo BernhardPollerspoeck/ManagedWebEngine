@@ -40,12 +40,18 @@ internal sealed class Engine : IAsyncDisposable
     {
         Services = services;
         _connection = connection;
-        _storage = new WebStorage(services.Storage);
+        _storage = new WebStorage(services.Storage, services.StorageRelay);
         _broadcasts = new BroadcastChannels(services.BroadcastRelay);
         _httpAuth = services.HttpCredentials ?? new MemoryHttpCredentialStore();
         _windows = new Windows(!services.PopupsWithoutOpener);
         _serviceWorkers = services.Script is null ? null : new ServiceWorkers(services);
         _thread = new EngineThread("ManagedWebEngine engine thread", afterTask: RenderPages, onError: ReportFault);
+        if (services.StorageRelay is { } storageRelay)
+        {
+            // Another renderer's change of the shared localStorage (#1565): its storage events, on the engine thread.
+            storageRelay.Received += (origin, key, oldValue, newValue, url) =>
+                _thread.Post(() => _storage.ChangedElsewhere(origin, key, oldValue, newValue, url));
+        }
     }
 
     public EngineServices Services { get; }
@@ -226,6 +232,10 @@ internal sealed class Engine : IAsyncDisposable
 
             case PermissionAnswered answer when _pages.TryGetValue(answer.Page, out var page):
                 page.AnswerPermission(answer);
+                break;
+
+            case StopMediaCapture stop when _pages.TryGetValue(stop.Page, out var page):
+                page.StopMediaCapture();
                 break;
 
             case FullscreenAnswered answer when _pages.TryGetValue(answer.Page, out var page):
@@ -484,6 +494,21 @@ internal sealed class Engine : IAsyncDisposable
             case FrameAck:
                 break;
 
+            case PictureInPictureFrameAck ack when _pages.TryGetValue(ack.Page, out var page):
+                page.AcknowledgePictureInPicture(ack.FrameId);
+                break;
+
+            case PictureInPictureControl control when _pages.TryGetValue(control.Page, out var page):
+                page.ControlPictureInPicture(control.Action);
+                break;
+
+            case PictureInPictureResized resized when _pages.TryGetValue(resized.Page, out var page):
+                page.ResizePictureInPicture(resized.Width, resized.Height);
+                break;
+
+            case PictureInPictureFrameAck or PictureInPictureControl or PictureInPictureResized:
+                break;
+
             case FramePresented presented when _pages.TryGetValue(presented.Page, out var page):
                 page.Performance.Presented(presented.InputSequence, presented.HostMs);
                 break;
@@ -563,6 +588,7 @@ internal sealed class Engine : IAsyncDisposable
             try
             {
                 page.RenderIfNeeded();
+                page.UpdatePictureInPicture();
             }
             catch (Exception exception)
             {

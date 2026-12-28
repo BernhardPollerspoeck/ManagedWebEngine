@@ -44,6 +44,17 @@ public sealed class GStreamerCaptureBackendContractTests : CaptureBackendContrac
         Assert.All(backend.Devices, device => Assert.Equal(GStreamerCaptureBackend.TestGroupId, device.GroupId));
     }
 
+    // A renderer of the media process gets the test device only: no real screen, whatever it asks for (#1514).
+    [Fact]
+    public void The_test_device_opens_no_real_screen()
+    {
+        var (backend, _) = CreateBackend();
+        var settings = new ScreenCaptureSettings(1920, 1080, 30, ShowCursor: true);
+
+        Assert.Throws<ArgumentException>(() => backend.OpenScreen(new X11ScreenSource(null, 0), settings, new Frames()));
+        Assert.Throws<ArgumentException>(() => backend.OpenScreen(new PipeWireScreenSource(0, 42), settings, new Frames()));
+    }
+
     public void Dispose()
     {
         foreach (var backend in _backends)

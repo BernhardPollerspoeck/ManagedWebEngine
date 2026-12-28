@@ -325,6 +325,32 @@ public class EndToEndTests : IDisposable
         Assert.True(File.Exists(output));
     }
 
+    // Picture-in-Picture (#1508), in process and in the renderer process: the bindings and the engine's checks answer the same.
+    // A video without metadata is refused before the gesture check (the standard's order), a page without a gesture is refused,
+    // and exitPictureInPicture without a video in it is refused.
+    [Fact]
+    public async Task Picture_in_picture_is_enabled_and_refuses_what_the_standard_refuses()
+    {
+        var page = Path.Combine(_folder, "pip.html");
+        await File.WriteAllTextAsync(page, """
+            <video id="v"></video>
+            <script>
+              const v = document.getElementById('v');
+              console.log('enabled', document.pictureInPictureEnabled, document.pictureInPictureElement, typeof PictureInPictureWindow);
+              v.requestPictureInPicture().catch(e => console.log('request', e.name));
+              document.exitPictureInPicture().catch(e => console.log('exit', e.name));
+            </script>
+            """, TestContext.Current.CancellationToken);
+        var output = Path.Combine(_folder, "out", "pip.png");
+        var lines = new List<string>();
+
+        var result = await Render(new Uri(page).AbsoluteUri, 160, 120, 1, fullPage: false, output,
+            TestContext.Current.CancellationToken, message => lines.Add(message.Text));
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.Equal(["enabled true null function", "request InvalidStateError", "exit InvalidStateError"], lines);
+    }
+
     // #1473: the script engine option runs the page on the own engine (Script.IL), in process and in the renderer process
     // (RendererProcessOptions.OwnScriptEngine, the renderer's --script-engine il): DOMException, EventTarget, since #1474 the
     // DOM core with document and, since #1475, the window with its location.

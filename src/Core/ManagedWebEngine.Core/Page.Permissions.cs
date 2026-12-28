@@ -31,22 +31,30 @@ internal sealed partial class Page
     /// of them (by its stored decision or the person's answer); false without asking when the document may not ask
     /// (<see cref="MayAskForPermission"/>).
     /// </summary>
-    internal async Task<bool> RequestPermissionAsync(BrowsingContext context, Document document, IReadOnlyList<PermissionKind> kinds)
+    internal async Task<bool> RequestPermissionAsync(BrowsingContext context, Document document, IReadOnlyList<PermissionKind> kinds) =>
+        (await RequestPermissionAsync(context, document, kinds, null)).Allowed;
+
+    /// <summary>
+    /// As <see cref="RequestPermissionAsync(BrowsingContext, Document, IReadOnlyList{PermissionKind})"/>, with the devices the
+    /// person may choose from (getUserMedia, #1506): the answer names the chosen ones (null: the engine's pick).
+    /// </summary>
+    internal async Task<(bool Allowed, CaptureDeviceChoice[]? Devices)> RequestPermissionAsync(BrowsingContext context, Document document,
+        IReadOnlyList<PermissionKind> kinds, CaptureDeviceChoice[]? devices)
     {
         if (kinds.Count == 0 || !MayAskForPermission(context, document, kinds))
         {
-            return false;
+            return (false, null);
         }
 
         var origin = document.Origin.Serialize();
         PermissionKind[] asked = [.. kinds.Distinct()];
-        var answer = await AskPermissionAsync(origin, asked, query: false);
+        var answer = await AskPermissionAsync(origin, asked, query: false, devices);
         for (var i = 0; i < asked.Length; i++)
         {
             PermissionStateKnown(origin, asked[i], answer.StateAt(i));
         }
 
-        return answer.Allowed;
+        return (answer.Allowed, answer.Devices);
     }
 
     /// <summary><c>navigator.permissions.query</c> of a document of <paramref name="origin"/> that may ask: the host's state.</summary>
@@ -56,7 +64,7 @@ internal sealed partial class Page
         return answer.StateAt(0);
     }
 
-    private Task<PermissionAnswered> AskPermissionAsync(string origin, PermissionKind[] kinds, bool query)
+    private Task<PermissionAnswered> AskPermissionAsync(string origin, PermissionKind[] kinds, bool query, CaptureDeviceChoice[]? devices = null)
     {
         var answer = new TaskCompletionSource<PermissionAnswered>(TaskCreationOptions.RunContinuationsAsynchronously);
         long id;
@@ -66,7 +74,7 @@ internal sealed partial class Page
             _permissionAnswers[id] = answer;
         }
 
-        Publish(new PermissionRequested(_id, id, origin, kinds, query));
+        Publish(new PermissionRequested(_id, id, origin, kinds, query, devices));
         return answer.Task;
     }
 

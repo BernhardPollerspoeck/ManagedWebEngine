@@ -54,10 +54,12 @@ public static class HeadlessEngine
     /// and disposes (#1431).
     /// <paramref name="ownScriptEngine"/> runs the pages on the own JavaScript engine (Script.IL) instead of Jint, the default
     /// (#1473; its DOM bindings are still being built).
+    /// <paramref name="fakeCaptureDevices"/> gives getUserMedia the test camera and microphone (#1506, GStreamer's test device on
+    /// Linux); without it the engine has no capture devices.
     /// </summary>
     public static IEngineConnection Start(bool useSystemFonts = false, Action<PageId, RenderTimings>? timings = null,
         TimeSpan? animationTime = null, Script.ScriptLimits? scriptLimits = null, UserAgentOptions? userAgent = null,
-        IHttpCache? httpCache = null, bool ownScriptEngine = false)
+        IHttpCache? httpCache = null, bool ownScriptEngine = false, bool fakeCaptureDevices = false)
     {
         userAgent ??= UserAgent;
         var fonts = new HarfBuzzFontSystem(useSystemFonts);
@@ -109,6 +111,7 @@ public static class HeadlessEngine
             VectorImages = new SvgImageDecoder(),
             // GStreamer on Linux where it is installed (#1203); otherwise none, and the media elements say "Media not available".
             Media = GStreamerMediaBackend.TryCreate(),
+            Capture = fakeCaptureDevices ? GStreamerCaptureBackend.Create(testDevice: true) : null,
             KeySystems = [new ManagedWebEngine.Drm.ClearKey.ClearKeySystem()],
             Script = ownScriptEngine ? new ILScriptEngine() : new JintScriptEngine(),
             Timings = timings,
