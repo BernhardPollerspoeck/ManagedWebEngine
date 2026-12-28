@@ -4,6 +4,7 @@ using Jint.Native;
 using Jint.Native.Object;
 using Jint.Runtime;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Script.Bindings;
 
 namespace ManagedWebEngine.Script.Jint.Bindings;
 
@@ -61,34 +62,6 @@ internal sealed class ValidityWrapper : ObjectInstance
 /// </summary>
 internal sealed partial class DomBindings
 {
-    // The ARIAMixin string attributes (ARIA 1.2, 10.1) and their content attributes.
-    private static readonly string[] AriaProperties =
-    [
-        "ariaAtomic", "ariaAutoComplete", "ariaBrailleLabel", "ariaBrailleRoleDescription", "ariaBusy", "ariaChecked",
-        "ariaColCount", "ariaColIndex", "ariaColIndexText", "ariaColSpan", "ariaCurrent", "ariaDescription", "ariaDisabled",
-        "ariaExpanded", "ariaHasPopup", "ariaHidden", "ariaInvalid", "ariaKeyShortcuts", "ariaLabel", "ariaLevel", "ariaLive",
-        "ariaModal", "ariaMultiLine", "ariaMultiSelectable", "ariaOrientation", "ariaPlaceholder", "ariaPosInSet",
-        "ariaPressed", "ariaReadOnly", "ariaRelevant", "ariaRequired", "ariaRoleDescription", "ariaRowCount", "ariaRowIndex",
-        "ariaRowIndexText", "ariaRowSpan", "ariaSelected", "ariaSetSize", "ariaSort", "ariaValueMax", "ariaValueMin",
-        "ariaValueNow", "ariaValueText",
-    ];
-
-    // The ARIAMixin element reference attributes: kept as set, not read by the accessibility tree.
-    private static readonly string[] AriaElementProperties =
-    [
-        "ariaActiveDescendantElement", "ariaControlsElements", "ariaDescribedByElements", "ariaDetailsElements",
-        "ariaErrorMessageElements", "ariaFlowToElements", "ariaLabelledByElements", "ariaOwnsElements",
-    ];
-
-    // The setValidity flags in ValidityStateFlags' member order.
-    private static readonly (string Name, ValidityFlags Flag)[] ValidityMembers =
-    [
-        ("valueMissing", ValidityFlags.ValueMissing), ("typeMismatch", ValidityFlags.TypeMismatch),
-        ("patternMismatch", ValidityFlags.PatternMismatch), ("tooLong", ValidityFlags.TooLong), ("tooShort", ValidityFlags.TooShort),
-        ("rangeUnderflow", ValidityFlags.RangeUnderflow), ("rangeOverflow", ValidityFlags.RangeOverflow),
-        ("stepMismatch", ValidityFlags.StepMismatch), ("badInput", ValidityFlags.BadInput), ("customError", ValidityFlags.CustomError),
-    ];
-
     // The form-associated custom elements of this realm, weakly: their form owner and disabled state are compared after mutations.
     private readonly List<WeakReference<Element>> _formAssociated = [];
     private readonly ConditionalWeakTable<Element, InternalsWrapper> _internalsWrappers = [];
@@ -105,9 +78,9 @@ internal sealed partial class DomBindings
         Accessor(internals, "labels", t =>
         {
             var target = FormAssociatedTarget(t, "labels");
-            return new NodeListWrapper(this, _prototypes["NodeList"], [.. Labels(target)]);
+            return new NodeListWrapper(this, _prototypes["NodeList"], CustomElementRules.Labels(target));
         });
-        Accessor(internals, "willValidate", t => IsValidationCandidate(FormAssociatedTarget(t, "willValidate")));
+        Accessor(internals, "willValidate", t => CustomElementRules.IsValidationCandidate(FormAssociatedTarget(t, "willValidate")));
         Accessor(internals, "validity", t =>
         {
             var target = FormAssociatedTarget(t, "validity");
@@ -116,11 +89,11 @@ internal sealed partial class DomBindings
         Accessor(internals, "validationMessage", t =>
         {
             var target = FormAssociatedTarget(t, "validationMessage");
-            return IsValidationCandidate(target) ? target.Internals!.ValidationMessage : string.Empty;
+            return CustomElementRules.IsValidationCandidate(target) ? target.Internals!.ValidationMessage : string.Empty;
         });
         Method(internals, "setValidity", 0, (t, args) => SetValidity(FormAssociatedTarget(t, "setValidity"), args));
-        Method(internals, "checkValidity", 0, (t, _) => CheckInternalsValidity(FormAssociatedTarget(t, "checkValidity"), report: false));
-        Method(internals, "reportValidity", 0, (t, _) => CheckInternalsValidity(FormAssociatedTarget(t, "reportValidity"), report: true));
+        Method(internals, "checkValidity", 0, (t, _) => CustomElementRules.CheckValidity(FormAssociatedTarget(t, "checkValidity"), report: false));
+        Method(internals, "reportValidity", 0, (t, _) => CustomElementRules.CheckValidity(FormAssociatedTarget(t, "reportValidity"), report: true));
         Accessor(internals, "states", t =>
         {
             var wrapper = ThisInternals(t);
@@ -133,14 +106,14 @@ internal sealed partial class DomBindings
         });
         Accessor(internals, "role", t => Str(ThisInternals(t).Target.Internals!.Aria("role")),
             (t, value) => ThisInternals(t).Target.Internals!.SetAria("role", value.IsNull() ? null : TypeConverter.ToString(value)));
-        foreach (var property in AriaProperties)
+        foreach (var property in CustomElementRules.AriaProperties)
         {
-            var attribute = "aria-" + property[4..].ToLowerInvariant();
+            var attribute = CustomElementRules.AriaAttribute(property);
             Accessor(internals, property, t => Str(ThisInternals(t).Target.Internals!.Aria(attribute)),
                 (t, value) => ThisInternals(t).Target.Internals!.SetAria(attribute, value.IsNull() ? null : TypeConverter.ToString(value)));
         }
 
-        foreach (var property in AriaElementProperties)
+        foreach (var property in CustomElementRules.AriaElementProperties)
         {
             Accessor(internals, property, t => ThisInternals(t).AriaElements.GetValueOrDefault(property, JsValue.Null),
                 (t, value) => ThisInternals(t).AriaElements[property] = value.IsUndefined() ? JsValue.Null : value);
@@ -252,7 +225,7 @@ internal sealed partial class DomBindings
                 throw TypeError("Failed to execute 'setValidity': parameter 1 is not of type 'ValidityStateFlags'.");
             }
 
-            foreach (var (name, flag) in ValidityMembers)
+            foreach (var (name, flag) in CustomElementRules.ValidityMembers)
             {
                 if (TypeConverter.ToBoolean(dictionary.Get(name)))
                 {
@@ -274,83 +247,16 @@ internal sealed partial class DomBindings
             anchor = args[2] is NodeWrapper { Node: Element element } && element.IsHtml
                 ? element
                 : throw TypeError("Failed to execute 'setValidity': parameter 3 is not of type 'HTMLElement'.");
-            if (!IsShadowIncludingInclusiveDescendant(anchor, target))
+            if (!CustomElementRules.IsShadowIncludingInclusiveDescendant(anchor, target))
             {
                 throw DomError("NotFoundError", "Failed to execute 'setValidity': the anchor element is not a shadow-including inclusive descendant of the element.");
             }
         }
 
         // HTML: the message's newlines are normalized (CRLF and CR become LF).
-        target.Internals!.SetValidity(flags, message.Replace("\r\n", "\n").Replace('\r', '\n'), anchor);
+        target.Internals!.SetValidity(flags, CustomElementRules.ValidationMessage(message), anchor);
         return JsValue.Undefined;
     }
-
-    private static bool IsShadowIncludingInclusiveDescendant(Node node, Element ancestor)
-    {
-        for (Node? current = node; current is not null; current = current is ShadowRoot shadow ? shadow.Host : current.ParentNode)
-        {
-            if (current == ancestor)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /// <summary>
-    /// checkValidity() and reportValidity() (HTML 4.10.20.3): an invalid candidate fires a cancelable invalid event; an
-    /// uncanceled one of reportValidity focuses the validation anchor (or the element).
-    /// </summary>
-    private JsValue CheckInternalsValidity(Element target, bool report)
-    {
-        if (!IsValidationCandidate(target) || target.Internals!.Validity == ValidityFlags.None)
-        {
-            return true;
-        }
-
-        var notCanceled = target.DispatchEvent(new Event("invalid") { Cancelable = true });
-        if (report && notCanceled && target.IsConnected)
-        {
-            // The anchor (or the element) gets the focus; a shadow host with delegatesFocus hands it to its first focusable element.
-            var focus = target.Internals.ValidationAnchor ?? target;
-            var document = focus.NodeDocument;
-            if (document.IsFocusable?.Invoke(focus) != true && focus.ShadowRoot is { DelegatesFocus: true } shadow)
-            {
-                focus = FormValidation.Descendants(shadow).FirstOrDefault(e => document.IsFocusable?.Invoke(e) == true) ?? focus;
-            }
-
-            if (document.IsFocusable?.Invoke(focus) == true)
-            {
-                document.FocusRequested?.Invoke(focus);
-            }
-        }
-
-        return false;
-    }
-
-    /// <summary>A candidate for constraint validation: not disabled, no readonly attribute, no datalist ancestor.</summary>
-    private static bool IsValidationCandidate(Element element)
-    {
-        if (FormValidation.IsDisabled(element) || element.HasAttribute("readonly"))
-        {
-            return false;
-        }
-
-        for (var ancestor = element.ParentElement; ancestor is not null; ancestor = ancestor.ParentElement)
-        {
-            if (ancestor.IsHtml && ancestor.LocalName == "datalist")
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    /// <summary>The label elements of the document whose labeled control is <paramref name="element"/>, in tree order.</summary>
-    private static IEnumerable<Element> Labels(Element element) =>
-        FormValidation.Descendants(element.GetRootNode(false)).Where(e => e.IsHtml && e.LocalName == "label" && FormValidation.LabeledControl(e) == element);
 
     // HTML 4.10.2: the listed elements; a form-associated custom element once its constructor ran.
     internal static bool IsListedElement(Element element) =>
@@ -409,7 +315,7 @@ internal sealed partial class DomBindings
 
         // The node's own subtree first, in tree order (its elements' callbacks follow their connected or disconnected
         // callback), then every other form-associated element (an id or a form attribute elsewhere changed its form owner).
-        foreach (var element in InclusiveDescendantElements(node))
+        foreach (var element in CustomElementRules.InclusiveDescendantElements(node))
         {
             SyncFormAssociated(element);
         }

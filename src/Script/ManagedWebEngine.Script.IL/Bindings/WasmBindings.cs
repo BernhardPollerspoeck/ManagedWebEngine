@@ -40,9 +40,8 @@ internal sealed class WasmBindings : IDisposable
     // The script's WebAssembly objects and the contract object each wraps, for thrown exceptions and the structured clone.
     private readonly ConditionalWeakTable<JsObject, object> _wrappers = new();
 
-    // A shared memory's first block (its lock and waiters, which every SharedArrayBuffer over it shares) and the length each
-    // SharedArrayBuffer was made for.
-    private readonly ConditionalWeakTable<IWasmMemory, SharedBlock> _sharedBlocks = new();
+    // The length each SharedArrayBuffer of a shared memory was made for; the memory's first block (its lock and waiters, which
+    // every SharedArrayBuffer over it shares, in every realm) is the process-wide one of Realm.SharedBlockOf.
     private readonly ConditionalWeakTable<JsArrayBuffer, StrongBox<long>> _sharedLengths = new();
 
     // The realm's interrupt, requested by the timer when a wasm call runs past its time limit; the WebAssembly time of the
@@ -58,6 +57,8 @@ internal sealed class WasmBindings : IDisposable
     private readonly IWasmTag _jsTag;
 
     private readonly object _wrapException;
+    private readonly object _wrapModule;
+    private readonly object _wrapMemory;
     private object _compileError = Undefined.Value;
     private object _linkError = Undefined.Value;
     private object _runtimeError = Undefined.Value;
@@ -250,7 +251,27 @@ internal sealed class WasmBindings : IDisposable
 
         var api = (JsObject)realm.RunBindingScript(WasmScript.Source, WasmScript.SourceUrl, [native]);
         _wrapException = Operations.Get(api, "Exception");
+        _wrapModule = Operations.Get(api, "Module");
+        _wrapMemory = Operations.Get(api, "Memory");
     }
+
+    /// <summary>
+    /// For the structured clone (#1572, as Jint's): the compiled module behind a <c>WebAssembly.Module</c> or the shared memory
+    /// behind a shared <c>WebAssembly.Memory</c>, shared, not copied; null for any value that is not a WebAssembly object. A
+    /// DataCloneError for the other WebAssembly objects (an unshared Memory, a Table, a Global, ...).
+    /// </summary>
+    public object? CloneOf(JsObject value) => !_wrappers.TryGetValue(value, out var target) ? null : target switch
+    {
+        IWasmModule module => module,
+        IWasmMemory { Type.Shared: true } memory => memory,
+        _ => throw new Dom.DomException("DataCloneError", "This WebAssembly object could not be cloned."),
+    };
+
+    /// <summary>A <c>WebAssembly.Module</c> of this realm over a module compiled elsewhere (posted from another realm).</summary>
+    public object WrapModule(IWasmModule module) => Operations.Call(_wrapModule, Undefined.Value, [Handle(module)], "WebAssembly.Module");
+
+    /// <summary>A <c>WebAssembly.Memory</c> of this realm over a shared memory of another realm (posted to this one).</summary>
+    public object WrapMemory(IWasmMemory memory) => Operations.Call(_wrapMemory, Undefined.Value, [Handle(memory)], "WebAssembly.Memory");
 
     public void Dispose() => _timer.Dispose();
 
@@ -581,8 +602,12 @@ internal sealed class WasmBindings : IDisposable
         return handle;
     }
 
-    private SharedBlock SharedBlockOf(IWasmMemory memory) =>
-        _sharedBlocks.GetValue(memory, m => new SharedBlock(m.Bytes, (int)m.Length, null));
+    /// <summary>
+    /// A shared memory's first block, one per process for its bytes (#1572): a realm that receives the memory through the
+    /// structured clone, and a SharedArrayBuffer over it posted on its own, share its lock and waiters with the sender.
+    /// </summary>
+    private static SharedBlock SharedBlockOf(IWasmMemory memory) =>
+        Realm.SharedBlockOf(memory.Bytes, bytes => new SharedBlock(bytes, (int)memory.Length, null));
 
     private T Get<T>(object handle) where T : class =>
         handle is JsObject instance && _objects.TryGetValue(instance, out var value) && value is T typed

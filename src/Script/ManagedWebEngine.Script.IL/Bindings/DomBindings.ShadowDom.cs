@@ -79,7 +79,7 @@ internal sealed partial class DomBindings
                 slot.Assign(nodes);
                 return Undefined.Value;
             }),
-        ]);
+        ], HtmlConstructor: true);
 
         yield return new InterfaceDefinition("DOMImplementation", null, 0, null,
         [
@@ -198,6 +198,12 @@ internal sealed partial class DomBindings
                     "manual" => SlotAssignmentMode.Manual,
                     _ => throw Operations.TypeError("Failed to execute 'attachShadow' on 'Element': the slotAssignment must be 'named' or 'manual'."),
                 };
+            // A custom element whose class lists "shadow" in disabledFeatures has no shadow root (HTML 4.13.4, #1572).
+            if (host.CustomElementDefinition is CustomElementDefinition { DisableShadow: true })
+            {
+                throw DomError("NotSupportedError", "Failed to execute 'attachShadow' on 'Element': the custom element disabled its shadow root");
+            }
+
             // A declarative root that attachShadow hands back keeps the flag the parser gave it (DOM "attach a shadow root").
             var declarative = host.ShadowRoot is not null;
             var attached = host.AttachShadow(mode, WebIdl.Boolean(WebIdl.Member(init, "delegatesFocus")), slotAssignment,

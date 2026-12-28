@@ -80,7 +80,11 @@ internal sealed partial class DomBindings
             return Wrap(parent.ReplaceChild(NodeArg(args, 0, "Node", "replaceChild"), NodeArg(args, 1, "Node", "replaceChild")));
         })),
         new OperationMember("cloneNode", 0, (self, args) => Guard(() =>
-            Wrap(This<Node>(self).CloneNode(WebIdl.Boolean(WebIdl.Arg(args, 0)))))),
+        {
+            var clone = This<Node>(self).CloneNode(WebIdl.Boolean(WebIdl.Arg(args, 0)));
+            EnqueueUpgrades(clone);
+            return Wrap(clone);
+        })),
         new OperationMember("normalize", 0, (self, _) =>
         {
             This<Node>(self).Normalize();
@@ -135,13 +139,13 @@ internal sealed partial class DomBindings
         {
             var document = This<Document>(self);
             WebIdl.Require(args, 1, "Document", "createElement");
-            return Wrap(document.CreateElement(WebIdl.DomString(args[0])));
+            return CreateElement(document.CreateElement(WebIdl.DomString(args[0])), IsOption(args, 1));
         })),
         new OperationMember("createElementNS", 2, (self, args) => Guard(() =>
         {
             var document = This<Document>(self);
             WebIdl.Require(args, 2, "Document", "createElementNS");
-            return Wrap(document.CreateElementNS(NullableString(args[0]), WebIdl.DomString(args[1])));
+            return CreateElement(document.CreateElementNS(NullableString(args[0]), WebIdl.DomString(args[1])), IsOption(args, 2));
         })),
         new OperationMember("createTextNode", 1, (self, args) =>
         {

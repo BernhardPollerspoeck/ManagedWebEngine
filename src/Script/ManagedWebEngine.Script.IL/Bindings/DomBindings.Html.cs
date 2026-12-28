@@ -194,7 +194,7 @@ internal sealed partial class DomBindings
                     new StyleDeclarationBlock(() => key.GetAttribute("style") ?? string.Empty, text => key.SetAttribute("style", text), ParseCss, CssNames)))),
                 (self, value) => This<Element>(self).SetAttribute("style", WebIdl.DomString(value))),
             new AttributeMember("dataset", self => Wrap(_datasets.GetValue(This<Element>(self), key => new DatasetData(key)))),
-        ]);
+        ], HtmlConstructor: true);
         yield return new InterfaceDefinition("HTMLUnknownElement", "HTMLElement", 0, null, []);
         foreach (var definition in HtmlInterfaces.All)
         {
@@ -215,7 +215,7 @@ internal sealed partial class DomBindings
                     (self, value) => This<Element>(self).SetAttribute("type", WebIdl.DomString(value))));
             }
 
-            yield return new InterfaceDefinition(definition.Name, definition.Parent, 0, null, members);
+            yield return new InterfaceDefinition(definition.Name, definition.Parent, 0, null, members, HtmlConstructor: true);
         }
 
         // One interface for element.style and getComputedStyle (CSSOM 6.7): a declaration block, or a computed style, which is

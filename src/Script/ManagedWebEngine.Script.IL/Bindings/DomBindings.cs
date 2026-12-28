@@ -48,6 +48,8 @@ internal sealed partial class DomBindings
         SetUpEventHandlers();
         SetUpRanges();
         SetUpShadowDom();
+        SetUpElementInternals();
+        SetUpCustomElements();
     }
 
     public Realm Realm { get; }
@@ -67,6 +69,7 @@ internal sealed partial class DomBindings
         .. PerformanceInterfaces(), .. ObserverInterfaces(), NodeInterface(), DocumentInterface(), DocumentFragmentInterface(),
         DocumentTypeInterface(), CharacterDataInterface(), TextInterface(), CommentInterface(), ElementInterface(),
         .. CollectionInterfaces(), .. HtmlInterfaceDefinitions(), .. RangeInterfaces(), .. ShadowDomInterfaces(),
+        CustomElementRegistryInterface(), .. ElementInternalsInterfaces(),
     ];
 
     /// <summary>The interface tables of a dedicated worker's global scope, each after the interface it inherits from.</summary>
@@ -84,11 +87,22 @@ internal sealed partial class DomBindings
             : Realm.ObjectPrototype;
         var prototype = new JsObject(parentPrototype);
         var name = definition.Name;
+        // The local names an [HTMLConstructor] interface constructs (the interface's own, as the element wrappers choose it);
+        // none for HTMLElement, whose constructor makes autonomous custom elements.
+        string[]? htmlLocalNames = definition.HtmlConstructor && name != "HTMLElement"
+            ? [.. _htmlInterfaceByLocalName.Where(pair => pair.Value == name).Select(pair => pair.Key)]
+            : null;
         var interfaceObject = new NativeFunction(Realm, name, definition.ConstructorLength,
             (_, _) => throw Operations.TypeError(
                 $"Failed to construct '{name}': Please use the 'new' operator, this DOM object constructor cannot be called as a function."),
             (args, newTarget) =>
             {
+                if (definition.HtmlConstructor)
+                {
+                    // [HTMLConstructor] (HTML 3.2.3): only a defined custom element's class reaches it, through super().
+                    return Guard(() => ConstructHtmlElement(newTarget, htmlLocalNames));
+                }
+
                 if (definition.Construct is not { } construct)
                 {
                     throw Operations.TypeError("Illegal constructor");
@@ -248,6 +262,10 @@ internal sealed partial class DomBindings
         StyleData => "CSSStyleDeclaration",
         DatasetData => "DOMStringMap",
         AbortControllerData => "AbortController",
+        CustomElementRegistryData => "CustomElementRegistry",
+        ElementInternalsData => "ElementInternals",
+        CustomStateSetData => "CustomStateSet",
+        InternalsValidityData => "ValidityState",
         StaticRange => "StaticRange",
         Dom.Range => "Range",
         Selection => "Selection",
@@ -304,11 +322,14 @@ internal sealed partial class DomBindings
     }
 
     /// <summary>
-    /// Runs a binding body; a <see cref="DomException"/> of the DOM becomes a JavaScript DOMException with the same name and
+    /// Runs a binding body as a [CEReactions] member once a custom element is defined (the reactions it enqueues run when it
+    /// returns); a <see cref="DomException"/> of the DOM becomes a JavaScript DOMException with the same name and
     /// message (contracts.md 9.102 "exceptions"); a <see cref="Script.Bindings.BindingError"/> of the engine-neutral rules becomes
     /// the TypeError or RangeError it names.
     /// </summary>
-    public object Guard(Func<object> body)
+    public object Guard(Func<object> body) => _definitionsByName.Count == 0 ? GuardCore(body) : WithReactions(() => GuardCore(body));
+
+    private object GuardCore(Func<object> body)
     {
         try
         {

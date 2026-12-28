@@ -8,8 +8,10 @@ namespace ManagedWebEngine.Script.IL.Bindings;
 /// <param name="Parent">The inherited interface; null for the root (its prototype inherits from Object.prototype, or from
 /// Error.prototype with <paramref name="ErrorPrototype"/>).</param>
 /// <param name="Construct">Creates the host object of <c>new</c> from the arguments (WebIDL-converted by the row itself).</param>
+/// <param name="HtmlConstructor">An HTML element interface with [HTMLConstructor]: <c>new</c> (a custom element's
+/// <c>super()</c>) constructs or upgrades a custom element of its <c>new.target</c> (#1572).</param>
 internal sealed record InterfaceDefinition(string Name, string? Parent, int ConstructorLength, Func<object[], object>? Construct,
-    IReadOnlyList<InterfaceMember> Members, bool ErrorPrototype = false);
+    IReadOnlyList<InterfaceMember> Members, bool ErrorPrototype = false, bool HtmlConstructor = false);
 
 /// <summary>A member of an interface: an operation, an attribute or a constant.</summary>
 internal abstract record InterfaceMember(string Name);

@@ -458,9 +458,27 @@ internal sealed partial class Realm : IScriptRealm
             return new ScriptResult(new ScriptError(ScriptErrorKind.Runtime, "TypeError: The callback is not a function of this realm", null, _options.DocumentUrl, 0, 0) { Name = "TypeError" });
         }
 
-        var args = arguments?.Select(FromHost).ToArray() ?? [];
+        // The arguments become values of this realm inside its job: a WebAssembly.Module or Memory of a message is made by the
+        // realm's WebAssembly script (#1572), which runs under the job's limits like any script. A value that cannot be
+        // received (a DataCloneError) still goes to the caller, as before.
         _enteringMicrotask = scriptCallback.Microtask;
-        return RunReported(_options.DocumentUrl, () => function.Call(Undefined.Value, args));
+        DomException? cloneError = null;
+        var result = RunReported(_options.DocumentUrl, () =>
+        {
+            object[] args;
+            try
+            {
+                args = arguments?.Select(FromHost).ToArray() ?? [];
+            }
+            catch (DomException error)
+            {
+                cloneError = error;
+                return Undefined.Value;
+            }
+
+            return function.Call(Undefined.Value, args);
+        });
+        return cloneError is null ? result : throw cloneError;
     }
 
     public void DefineGlobal(string name, object? value)
