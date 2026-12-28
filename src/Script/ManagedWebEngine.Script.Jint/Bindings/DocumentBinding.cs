@@ -23,29 +23,6 @@ internal sealed class FeaturePolicyWrapper : ObjectInstance
 /// <summary>Document, HTMLDocument, DocumentType and DocumentFragment, and FeaturePolicy.</summary>
 internal sealed partial class DomBindings
 {
-    /// <summary>
-    /// document.activeElement (HTML 6.6.5): the engine's focused element retargeted against the document (a focused element in
-    /// a shadow tree shows as its host), otherwise the body, or the document element without one.
-    /// </summary>
-    private static Element? ActiveElement(Document document)
-    {
-        if (document.FocusedElement?.Invoke() is { } focused)
-        {
-            Node node = focused;
-            while (node.GetRootNode() is ShadowRoot shadow)
-            {
-                node = shadow.Host;
-            }
-
-            if (node.GetRootNode() == document)
-            {
-                return (Element)node;
-            }
-        }
-
-        return document.Body ?? document.DocumentElement;
-    }
-
     private void DefineDocument()
     {
         var document = Interface("Document", "Node");
@@ -77,7 +54,7 @@ internal sealed partial class DomBindings
                 static element => element.IsHtml && element.LocalName == "script");
         });
         Accessor(document, "currentScript", t => Wrap(This<Document>(t).CurrentScript));
-        Accessor(document, "activeElement", t => Wrap(ActiveElement(This<Document>(t))));
+        Accessor(document, "activeElement", t => Wrap(FocusOperations.ActiveElement(This<Document>(t))));
         // document.hasFocus() (HTML 6.6.4): the engine has no window that loses the system focus, so the document of a browsing
         // context (this realm's) has it; a document without one (createHTMLDocument, DOMParser) does not. Playwright's press needs it.
         Method(document, "hasFocus", 0, (t, _) => This<Document>(t) == Document ? JsBoolean.True : JsBoolean.False);

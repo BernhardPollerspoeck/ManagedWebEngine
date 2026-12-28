@@ -6,12 +6,13 @@ namespace ManagedWebEngine.Script.IL.Tests;
 /// <summary>The DOM core bindings of the own engine (#1474) over a document built in the test: tree, attributes, lists, reflection, dataset.</summary>
 public sealed class DomCoreTests
 {
-    private static string Run(string script)
+    private static string Run(string script, Action<Document>? setUp = null)
     {
         var document = new Document(Url.TryParse("https://example.test/page.html", null, out var url) ? url! : throw new InvalidOperationException());
         var html = document.AppendChild(document.CreateElement("html"));
         html.AppendChild(document.CreateElement("head"));
         html.AppendChild(document.CreateElement("body"));
+        setUp?.Invoke(document);
         var host = new TestHost();
         var realm = new ILScriptEngine().CreateRealm(new ScriptRealmOptions("https://example.test/page.html", host) { Document = document });
         var result = realm.Evaluate(new ScriptSource(script, "dom.js"));
@@ -42,6 +43,36 @@ public sealed class DomCoreTests
             console.log(document.createComment('c').nodeType);
             console.log(Node.TEXT_NODE);
             """));
+    }
+
+    [Fact]
+    public void Focus_and_blur_go_through_the_engine_s_focus_hooks_and_activeElement_follows_them()
+    {
+        // The engine's focus hooks as the page sets them (#1571): buttons, inputs and elements with a tabindex take the focus.
+        Assert.Equal("BODY|0|-1|5|BUTTON|true|BUTTON|BODY", Run("""
+            const button = document.createElement('button');
+            const div = document.createElement('div');
+            document.body.append(button, div);
+            console.log(document.activeElement.tagName);
+            console.log(button.tabIndex);
+            console.log(div.tabIndex);
+            div.tabIndex = 5;
+            console.log(div.getAttribute('tabindex'));
+            button.focus();
+            console.log(document.activeElement.tagName);
+            document.createElement('input').focus();
+            console.log(document.activeElement === button);
+            div.blur();
+            console.log(document.activeElement.tagName);
+            button.blur();
+            console.log(document.activeElement.tagName);
+            """, document =>
+            {
+                Element? focused = null;
+                document.FocusedElement = () => focused;
+                document.IsFocusable = element => element.LocalName is "button" or "input" || element.HasAttribute("tabindex");
+                document.FocusRequested = element => focused = element;
+            }));
     }
 
     [Fact]
