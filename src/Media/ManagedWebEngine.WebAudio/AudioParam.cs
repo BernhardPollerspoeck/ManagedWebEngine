@@ -177,7 +177,14 @@ internal sealed class AudioParam : IAudioParam
         CheckTime(time);
         lock (_graph.Sync)
         {
-            _events.RemoveAll(e => e.Time >= time);
+            // Web Audio 1.6.2: also a value curve still running at the cancel time goes, with everything after it, as in Chrome's
+            // AudioParamTimeline::CancelScheduledValues.
+            var first = _events.FindIndex(e => e.Time >= time || e.Kind == EventKind.SetValueCurve && e.End > time);
+            if (first >= 0)
+            {
+                _events.RemoveRange(first, _events.Count - first);
+            }
+
             _dirty = true;
         }
     }

@@ -117,6 +117,30 @@ public sealed class AudioGraphTests
     }
 
     [Fact]
+    public void Cancelling_scheduled_values_inside_a_running_value_curve_removes_the_curve()
+    {
+        // As WPT's cancel-scheduled-values: the curve from frame 128 is cancelled at frame 160, the value set with it stays.
+        using var graph = Engine.CreateGraph(Rate, 1);
+        var source = Node(graph, AudioNodeKind.ConstantSource);
+        var offset = source.Param("offset")!;
+        offset.SetValueAtTime(0.5f, 0);
+        offset.SetValueAtTime(1.5f, 128 / (double)Rate);
+        offset.SetValueCurveAtTime([1, -1], 128 / (double)Rate, 128 / (double)Rate);
+        offset.SetValueAtTime(99, 256 / (double)Rate);
+        offset.CancelScheduledValues(160 / (double)Rate);
+        offset.SetValueAtTime(3, 192 / (double)Rate);
+        source.Connect(graph.Destination, 0, 0);
+        source.Start(0, 0, double.PositiveInfinity);
+
+        var output = graph.RenderOffline(384, TestContext.Current.CancellationToken)[0];
+
+        Assert.Equal(0.5f, output[127]);
+        Assert.Equal(1.5f, output[128]);
+        Assert.Equal(1.5f, output[191]);
+        Assert.Equal(3, output[383]);
+    }
+
+    [Fact]
     public void Released_nodes_leave_the_rendering_once_nothing_plays_into_them()
     {
         using var graph = new AudioGraph(Rate, 1);
