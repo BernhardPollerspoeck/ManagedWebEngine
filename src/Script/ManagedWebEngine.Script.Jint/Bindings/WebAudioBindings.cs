@@ -3,6 +3,7 @@ using Jint.Native;
 using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Interop;
+using ManagedWebEngine.Dom;
 using ManagedWebEngine.Script.Bindings;
 using ManagedWebEngine.WebAudio;
 
@@ -21,11 +22,13 @@ internal sealed class WebAudioBindings
 
     private readonly Engine _engine;
     private readonly IScriptHost _host;
+    private readonly JintRealm _realm;
 
-    public WebAudioBindings(Engine engine, IScriptHost host)
+    public WebAudioBindings(Engine engine, IScriptHost host, JintRealm realm)
     {
         _engine = engine;
         _host = host;
+        _realm = realm;
         var native = new JsObject(engine);
         void Fn(string name, Func<JsValue[], JsValue> body) =>
             native.Set(name, new ClrFunction(engine, name, (_, args) => Guard(() => body(Padded(args)))));
@@ -82,6 +85,51 @@ internal sealed class WebAudioBindings
             task = _host.DecodeAudioData(a[0].AsUint8Array(), F(a[1]), completion);
             return task is not null;
         });
+        // AudioWorklet (#1511): the module goes into the context's worklet scope; a node makes its processor there.
+        Fn("addModule", a =>
+        {
+            Task<string?>? task = null;
+            var done = a[2];
+            var completion = new JintRealm.JintCallback(new ClrFunction(_engine, "complete", (_, _) =>
+            {
+                var error = task!.IsCompletedSuccessfully ? task.Result : "The module could not be loaded.";
+                _engine.Call(done, error is null ? JsValue.Null : error);
+                JintRealm.RunPromiseJobs(_engine);
+                return JsValue.Undefined;
+            }), [], null);
+            task = _host.AddAudioWorkletModule(Get<IAudioGraph>(a[0]), TypeConverter.ToString(a[1]), completion);
+            return task is not null;
+        });
+        Fn("workletProcessor", a => _host.AudioWorkletProcessor(Get<IAudioGraph>(a[0]), TypeConverter.ToString(a[1])) is { } parameters
+            ? _engine.Intrinsics.Array.Construct([.. parameters.Select(p => (JsValue)_engine.Intrinsics.Array.Construct([p.Name]))])
+            : JsValue.Null);
+        Fn("workletNode", a =>
+        {
+            var transfer = a[6] is JsArray list ? list.ToArray() : [];
+            StructuredData data;
+            try
+            {
+                data = _realm.SerializeValue(a[5], transfer);
+            }
+            catch (DomException exception)
+            {
+                throw new JavaScriptException(_engine.Construct(_engine.Global.Get("DOMException"), exception.Message, exception.Name));
+            }
+
+            var graph = Get<IAudioGraph>(a[0]);
+            var name = TypeConverter.ToString(a[1]);
+            var options = new AudioNodeOptions
+            {
+                NumberOfInputs = I(a[2]),
+                NumberOfOutputs = I(a[3]),
+                OutputChannelCount = [.. a[4].AsArray().Select(I)],
+                Parameters = _host.AudioWorkletProcessor(graph, name) ?? [],
+            };
+            var onError = a[7];
+            var node = _host.CreateAudioWorkletNode(graph, name, options, data, new JintRealm.JintCallback(onError, [], null));
+            return node is null ? JsValue.Null : Handle(node);
+        });
+        Fn("trackSource", a => _host.CreateAudioTrackSource(Get<IAudioGraph>(a[0]), TypeConverter.ToString(a[1])) is { } source ? Handle(source) : JsValue.Null);
         Fn("destination", a => Handle(Get<IAudioGraph>(a[0]).Destination));
         Fn("listener", a => Handle(Get<IAudioGraph>(a[0]).ListenerParam(TypeConverter.ToString(a[1]))));
         Fn("node", a =>
@@ -291,12 +339,12 @@ internal sealed class WebAudioBindings
     // The native functions read their arguments by position; the shim leaves trailing ones out.
     private static JsValue[] Padded(JsValue[] args)
     {
-        if (args.Length >= 6)
+        if (args.Length >= 8)
         {
             return args;
         }
 
-        var padded = new JsValue[6];
+        var padded = new JsValue[8];
         args.CopyTo(padded, 0);
         for (var i = args.Length; i < padded.Length; i++)
         {
