@@ -64,7 +64,7 @@ internal sealed partial class Realm
         }
 
         // Its frames are <anonymous> in Error.prototype.stack, as V8's, with the lines of its text (the body on line 3).
-        var function = new ScriptFunctionObject(this, template, null) { Origin = AnonymousOrigin };
+        var function = new ScriptFunctionObject(this, template, null) { Origin = AnonymousOrigin() };
         if (newTarget is not null)
         {
             function.Prototype = PrototypeFrom(newTarget, FunctionPrototype);

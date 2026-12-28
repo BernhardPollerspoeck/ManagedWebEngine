@@ -346,6 +346,19 @@ public sealed class WorkerTests
     }
 
     [Fact]
+    public async Task Functions_of_an_imported_script_of_the_own_engine_have_its_frames()
+    {
+        // The own engine (#1497): code importScripts loads is a script of its own in Error.prototype.stack, not the binding script.
+        var lines = await RunOnAsync("il", """
+            new Worker('/imports.js').onmessage = (e) => { log(e.data); log('done'); };
+            """,
+            ("/imports.js", "importScripts('/lib.js');\npostMessage(made().stack.split('\\n').slice(1, 3).map(l => l.trim().replace(location.origin, '')).join(' | '));"),
+            ("/lib.js", "function made() {\n  return new Error('x');\n}"));
+
+        Assert.Equal(["at made (/lib.js:2:10) | at /imports.js:2:13"], lines);
+    }
+
+    [Fact]
     public async Task Two_workers_fetch_while_the_page_renders()
     {
         var lines = await RunAsync("""

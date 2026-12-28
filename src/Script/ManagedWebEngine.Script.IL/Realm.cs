@@ -393,7 +393,10 @@ internal sealed partial class Realm : IScriptRealm
         FunctionCode code;
         try
         {
-            code = _engine.Compile(parsed.Program!, source.Text);
+            // As a classic script: with a debugger it has sequence points and is a script of the Sources tab.
+            code = DebugState is { } debugger
+                ? Compiler.CompileProgram(parsed.Program!, source.Text, debugger.Parsed(source.Url, source.Text, source.LineOffset, parsed.Program!))
+                : _engine.Compile(parsed.Program!, source.Text);
         }
         catch (NotSupportedSyntaxException notSupported)
         {
@@ -406,12 +409,17 @@ internal sealed partial class Realm : IScriptRealm
 
         var previousUrl = _scriptUrl;
         _scriptUrl = source.Url;
+        // A frame of its own (Realm.Frames.cs): its functions know the imported script as their origin, not importScripts' binding script.
+        EnterCall(null, new ScriptOrigin(source.Url, source.LineOffset));
+        DebugState?.Enter(null, GlobalObject);
         try
         {
             code(null, GlobalObject, [], Undefined.Value);
         }
         finally
         {
+            DebugState?.Exit();
+            ExitCall();
             _scriptUrl = previousUrl;
         }
     }

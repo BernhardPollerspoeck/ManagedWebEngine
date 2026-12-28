@@ -71,7 +71,7 @@ internal sealed partial class Realm
             throw new JsThrow(MakeError("SyntaxError", "This control flow is not supported yet (" + compileError.Message + ")"));
         }
 
-        EnterCall(null, origin ?? AnonymousOrigin);
+        EnterCall(null, origin ?? AnonymousOrigin());
         try
         {
             return code(env);
@@ -81,9 +81,6 @@ internal sealed partial class Realm
             ExitCall();
         }
     }
-
-    /// <summary>The origin of eval code and of the Function constructor's code in the frames of Error.prototype.stack.</summary>
-    private static readonly ScriptOrigin AnonymousOrigin = new("<anonymous>", 0);
 
     // The page's eval code with a debugger, by strictness and text: so a page that evaluates the same text again and again adds
     // one script to the Sources tab, not one per call.

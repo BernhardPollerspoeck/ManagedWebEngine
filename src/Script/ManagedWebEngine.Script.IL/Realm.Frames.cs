@@ -3,8 +3,12 @@ using System.Text;
 
 namespace ManagedWebEngine.Script.IL;
 
-/// <summary>The URL and line offset of the code a frame runs (a script, a module, a function written in one).</summary>
-internal sealed record ScriptOrigin(string Url, int LineOffset);
+/// <summary>
+/// The URL and line offset of the code a frame runs (a script, a module, a function written in one). Code of eval, the Function
+/// constructor and event handler content attributes is &lt;anonymous&gt; with the URL of the script that made it as its
+/// <paramref name="Owner"/>: its errors are that script's (muted when it is of another origin, as V8's eval inherits it).
+/// </summary>
+internal sealed record ScriptOrigin(string Url, int LineOffset, string? Owner = null);
 
 /// <summary>
 /// A position in a script's text as one number: the line (1-based, without the script's line offset) in the upper 32 bits, the
@@ -24,6 +28,9 @@ internal static class CallSite
 /// </summary>
 internal sealed partial class Realm
 {
+    /// <summary>The origin of eval, Function and event handler code made now: &lt;anonymous&gt;, owned by the code that makes it.</summary>
+    public ScriptOrigin AnonymousOrigin() => new("<anonymous>", 0, Place()?.Url ?? _scriptUrl ?? _options.DocumentUrl);
+
     // One entry per call depth, so a call writes one array element (a single bounds check).
     private Frame[] _frames = new Frame[64];
 
@@ -67,39 +74,69 @@ internal sealed partial class Realm
 
     /// <summary>
     /// The frames as V8 writes them ("\n    at name (url:line:column)", at most ten, V8's default stack trace limit), innermost
-    /// first, and the place of the error: the innermost frame of a script of the page or another site, not of the engine's own
-    /// binding scripts nor of eval or Function code (they belong to the script that runs them). The place decides the error's
-    /// URL, and so whether the error of a script of another origin is muted (DomBindings.ReportUncaught). Null while no script
-    /// code runs.
+    /// first, and the place of the error (<see cref="Place"/>), which decides the error's URL and so whether the error of a
+    /// script of another origin is muted (DomBindings.ReportUncaught). Null while no script code runs.
     /// </summary>
     public (string Frames, string? Url, int Line, int Column)? CaptureStack()
     {
         var text = new StringBuilder();
-        (string Url, int Line, int Column)? place = null;
         var count = 0;
         for (var depth = Math.Min(_depth, _frames.Length - 1); depth >= 0 && count < 10; depth--)
         {
-            var function = _frames[depth].Function;
             if (OriginAt(depth) is not { } origin)
             {
                 continue;
             }
 
-            // A frame that has made no call yet is where its function starts.
-            var (line, column) = _frames[depth].Site != 0 ? CallSite.Split(_frames[depth].Site)
-                : function?.Template.Node is Parser.Node node ? (node.Start.Line, node.Start.Column + 1) : (1, 1);
-            line += origin.LineOffset;
+            var (line, column) = PositionAt(depth, origin);
             var location = $"{origin.Url}:{line}:{column}";
-            var name = function?.Template.Name ?? string.Empty;
+            var name = _frames[depth].Function?.Template.Name ?? string.Empty;
             text.Append("\n    at ").Append(name.Length > 0 ? $"{name} ({location})" : location);
-            if (place is null && !ReferenceEquals(origin, AnonymousOrigin) && !origin.Url.StartsWith("managedwebengine:", StringComparison.Ordinal))
-            {
-                place = (origin.Url, line, column);
-            }
-
             count++;
         }
 
-        return count == 0 ? null : (text.ToString(), place?.Url, place?.Line ?? 0, place?.Column ?? 0);
+        if (count == 0)
+        {
+            return null;
+        }
+
+        var place = Place();
+        return (text.ToString(), place?.Url, place?.Line ?? 0, place?.Column ?? 0);
+    }
+
+    /// <summary>
+    /// Where the running code is, for an error: the innermost frame of a script of the page or another site, at any depth, not
+    /// of the engine's own binding scripts nor of eval, Function or handler code; without one, the script that made the
+    /// innermost such code (its origin's owner, at no position). Null when neither runs.
+    /// </summary>
+    private (string Url, int Line, int Column)? Place()
+    {
+        string? owner = null;
+        for (var depth = Math.Min(_depth, _frames.Length - 1); depth >= 0; depth--)
+        {
+            if (OriginAt(depth) is not { } origin || origin.Url.StartsWith("managedwebengine:", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (origin.Owner is not null)
+            {
+                owner ??= origin.Owner;
+                continue;
+            }
+
+            var (line, column) = PositionAt(depth, origin);
+            return (origin.Url, line, column);
+        }
+
+        return owner is null ? null : (owner, 0, 0);
+    }
+
+    /// <summary>A frame's position in its resource: its last call site, or where its function starts if it made no call yet.</summary>
+    private (int Line, int Column) PositionAt(int depth, ScriptOrigin origin)
+    {
+        var (line, column) = _frames[depth].Site != 0 ? CallSite.Split(_frames[depth].Site)
+            : _frames[depth].Function?.Template.Node is Parser.Node node ? (node.Start.Line, node.Start.Column + 1) : (1, 1);
+        return (line + origin.LineOffset, column);
     }
 }
