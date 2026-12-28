@@ -6,7 +6,7 @@ namespace ManagedWebEngine.Core.Tests;
 /// <summary>
 /// AudioWorklet and the MediaStream sources of Web Audio through the real stack (#1511): a worklet level meter on the test
 /// microphone (getUserMedia, MediaStreamAudioSourceNode, the processor's port both ways), and a processor with an endless loop
-/// that the script limits stop while another context renders on. The test audio outputs take frames only when the test plays
+/// that the script limits stop while another context renders on, the MediaStream destination and the media element source. The test audio outputs take frames only when the test plays
 /// them, so every rendering step is the test's.
 /// </summary>
 public sealed class AudioWorkletTests
@@ -186,5 +186,36 @@ public sealed class AudioWorkletTests
 
         Assert.Equal("\"NotSupportedError\"", await session.EvaluateAsync(
             "(() => { try { sending.createMediaStreamDestination({ channelCount: 0 }); return 'none'; } catch (e) { return e.name; } })()"));
+    }
+
+    [Fact]
+    public async Task A_media_element_source_takes_the_elements_sound_into_its_graph_instead_of_the_device()
+    {
+        await using var session = await MediaTests.Session.OpenAsync("<video id='v' src='/clip.test' width='160' height='90'></video><p style='height:200px'>element</p>");
+        await session.ClickAsync(new Primitives.Point(50, 150));
+        Assert.Equal("\"true|true|0|1|InvalidStateError|TypeError\"", await session.EvaluateAsync("""
+            window.ctx = new AudioContext();
+            const video = document.getElementById('v');
+            const source = ctx.createMediaElementSource(video);
+            source.connect(ctx.destination);
+            const name = (f) => { try { f(); return 'none'; } catch (e) { return e.name; } };
+            [source instanceof MediaElementAudioSourceNode, source.mediaElement === video, source.numberOfInputs, source.numberOfOutputs,
+             name(() => ctx.createMediaElementSource(video)), name(() => new MediaElementAudioSourceNode(ctx, { mediaElement: document.body }))].join('|')
+            """));
+
+        // The element's player hands its sound to the engine instead of the device; the context plays it.
+        var player = session.Backend.Players.Single();
+        Assert.True(SpinWait.SpinUntil(() => player.AudioSink is not null, TimeSpan.FromSeconds(30)), "The player's sound did not go to the graph.");
+        var output = session.Backend.AudioOutputs.Single();
+        var block = new float[4800];
+        Array.Fill(block, 0.5f);
+        do
+        {
+            player.AudioSink!.Write(new Media.AudioSamples(48000, 1, block, 0));
+            var rendered = output.ReceivedFrames;
+            output.Play(4096);
+            Assert.True(SpinWait.SpinUntil(() => output.ReceivedFrames > rendered, TimeSpan.FromSeconds(30)), "The context did not render.");
+        }
+        while (output.Received is not [.., 0.5f]);
     }
 }

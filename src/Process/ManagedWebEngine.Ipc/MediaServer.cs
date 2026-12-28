@@ -424,6 +424,10 @@ public static class MediaServer
                     var muted = reader.ReadBoolean();
                     _players.GetValueOrDefault(id)?.Player?.Muted = muted;
                     break;
+                case MediaMessageKind.SetAudioSink:
+                    var handOver = reader.ReadBoolean();
+                    _players.GetValueOrDefault(id)?.Player?.SetAudioSink(handOver ? new ServedSamples(this, id) : null);
+                    break;
                 case MediaMessageKind.DisposePlayer:
                     // A capture stream stops first, so no frame comes after; then its frames' segment goes with the player.
                     if (_captures.TryRemove(id, out var stopped))
@@ -1093,7 +1097,7 @@ public static class MediaServer
         }
     }
 
-    /// <summary>A microphone's PCM to the renderer, inline: a block of 10 to 100 ms is a few kilobytes.</summary>
+    /// <summary>A microphone's (or a player's, #1511) PCM to the renderer, inline: a block of 10 to 100 ms is a few kilobytes.</summary>
     private sealed class ServedSamples(Connection connection, int id) : IAudioSampleSink
     {
         public void Write(AudioSamples samples) =>

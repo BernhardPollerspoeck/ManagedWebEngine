@@ -1018,6 +1018,13 @@ public interface IScriptHost
     ManagedWebEngine.WebAudio.IAudioNode? CreateAudioTrackSource(ManagedWebEngine.WebAudio.IAudioGraph graph, string trackId) => null;
 
     /// <summary>
+    /// A MediaElementAudioSourceNode (#1511) of the document's media element <paramref name="element"/> in <paramref name="graph"/>:
+    /// from then on the element's sound goes into the graph instead of the device. Null: the element has one already (or is no
+    /// media element of this document).
+    /// </summary>
+    ManagedWebEngine.WebAudio.IAudioNode? CreateMediaElementSource(ManagedWebEngine.WebAudio.IAudioGraph graph, Element element) => null;
+
+    /// <summary>
     /// A MediaStreamAudioDestinationNode (#1511) in <paramref name="graph"/> with <paramref name="channels"/> channels: the node,
     /// and in <paramref name="trackJson"/> its new live audio track of the document as the capture API describes a track
     /// (<see cref="MediaTrackCommand"/> works on it); the track carries what the node's input renders. Null: not here.

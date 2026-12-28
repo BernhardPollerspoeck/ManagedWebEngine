@@ -547,6 +547,20 @@ public static class WebAudioScript
             }
           }
 
+          // MediaElementAudioSourceNode (#1511): the element's sound goes into the graph instead of the device; one per element.
+          class MediaElementAudioSourceNode extends AudioNode {
+            constructor(context, options) {
+              if (!(context instanceof AudioContext)) throw new TypeError("Failed to construct 'MediaElementAudioSourceNode': parameter 1 is not of type 'AudioContext'.");
+              const element = options?.mediaElement;
+              if (typeof HTMLMediaElement !== 'function' || !(element instanceof HTMLMediaElement)) throw new TypeError("Failed to construct 'MediaElementAudioSourceNode': Failed to read the 'mediaElement' property from 'MediaElementAudioSourceOptions': Required member is undefined.");
+              const handle = native.elementSource(self(context).graph, element);
+              if (handle === null) throw new DOMException("Failed to construct 'MediaElementAudioSourceNode': HTMLMediaElement already connected previously to a different MediaElementSourceNode.", 'InvalidStateError');
+              super(KEY, context, handle);
+              self(this).element = element;
+            }
+            get mediaElement() { return self(this).element; }
+          }
+
           // MediaStreamAudioDestinationNode (#1511): what its input renders is the sound of a new live audio track of its stream.
           class MediaStreamAudioDestinationNode extends AudioNode {
             constructor(context, options) {
@@ -592,7 +606,7 @@ public static class WebAudioScript
             resume() { return self(this).closing ? Promise.reject(new DOMException("Failed to execute 'resume' on 'AudioContext': Cannot resume a context that is being closed or has already been closed.", 'InvalidStateError')) : this.change('resume'); }
             suspend() { return this.change('suspend'); }
             close() { return this.change('close'); }
-            createMediaElementSource() { throw new DOMException('Media element sources are not supported.', 'NotSupportedError'); }
+            createMediaElementSource(mediaElement) { return new MediaElementAudioSourceNode(this, { mediaElement }); }
             createMediaStreamSource(mediaStream) { return new MediaStreamAudioSourceNode(this, { mediaStream }); }
             createMediaStreamTrackSource(mediaStreamTrack) { return new MediaStreamTrackAudioSourceNode(this, { mediaStreamTrack }); }
             createMediaStreamDestination(options) { return new MediaStreamAudioDestinationNode(this, options); }
@@ -705,7 +719,7 @@ public static class WebAudioScript
             AudioNode, AudioDestinationNode, AudioScheduledSourceNode, GainNode, OscillatorNode, AudioBufferSourceNode, ConstantSourceNode,
             BiquadFilterNode, IIRFilterNode, DelayNode, DynamicsCompressorNode, ConvolverNode, WaveShaperNode, StereoPannerNode, PannerNode,
             AnalyserNode, ChannelSplitterNode, ChannelMergerNode, AudioWorklet, AudioWorkletNode, AudioParamMap,
-            MediaStreamAudioSourceNode, MediaStreamTrackAudioSourceNode, MediaStreamAudioDestinationNode,
+            MediaElementAudioSourceNode, MediaStreamAudioSourceNode, MediaStreamTrackAudioSourceNode, MediaStreamAudioDestinationNode,
           })) define(name, value);
         })
         """;

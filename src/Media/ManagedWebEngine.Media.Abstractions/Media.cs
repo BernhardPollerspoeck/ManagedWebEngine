@@ -251,6 +251,16 @@ public interface IMediaPlayer : IDisposable
 
     /// <summary>Raised on any thread; the engine marshals the events onto its own thread.</summary>
     event EventHandler<MediaPlayerEvent>? EventRaised;
+
+    /// <summary>
+    /// The decoded sound goes to <paramref name="samples"/> as blocks of PCM at the pace of playback, with the volume and mute
+    /// applied, instead of to the system's device (a MediaElementAudioSourceNode of Web Audio, #1511); null gives it to the
+    /// device again. Blocks come on the backend's threads. A backend that cannot hand its sound over (Media Foundation for now)
+    /// keeps it on the device: the default does nothing.
+    /// </summary>
+    void SetAudioSink(IAudioSampleSink? samples)
+    {
+    }
 }
 
 /// <summary>The states of a player.</summary>

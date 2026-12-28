@@ -10,7 +10,7 @@ namespace ManagedWebEngine.Core;
 /// <summary>
 /// AudioWorklet and the MediaStream sources of Web Audio (#1511): each context's AudioWorkletGlobalScope, a realm without
 /// document with the limits of the page's workers, whose processors run on the context's rendering thread; and the sound of the
-/// document's microphone tracks as the input of a graph.
+/// document's microphone tracks and media elements as the input of a graph.
 /// </summary>
 internal sealed partial class ScriptRunner
 {
@@ -68,6 +68,17 @@ internal sealed partial class ScriptRunner
         var input = new TrackAudioInput(graph.SampleRate);
         track.AddAudioListener(input.Write);
         return graph.CreateNode(AudioNodeKind.MediaInput, new AudioNodeOptions { Input = input });
+    }
+
+    IAudioNode? IScriptHost.CreateMediaElementSource(IAudioGraph graph, Element element)
+    {
+        if (_disposed || _worker is not null || Media(element) is not { } media)
+        {
+            return null;
+        }
+
+        var input = new TrackAudioInput(graph.SampleRate);
+        return media.RouteSound(input) ? graph.CreateNode(AudioNodeKind.MediaInput, new AudioNodeOptions { Input = input }) : null;
     }
 
     IAudioNode? IScriptHost.CreateAudioStreamDestination(IAudioGraph graph, int channels, out string? trackJson)
@@ -280,7 +291,7 @@ internal sealed partial class ScriptRunner
         }
     }
 
-    internal sealed class TrackAudioInput(float sampleRate) : IAudioInput
+    internal sealed class TrackAudioInput(float sampleRate) : IAudioInput, IAudioSampleSink
     {
         private readonly Lock _lock = new();
         private float[] _pending = [];

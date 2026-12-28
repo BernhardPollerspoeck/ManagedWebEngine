@@ -200,6 +200,9 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
     private readonly Queue<float> _captureSamples = new();
     private AudioOutputFormat _captureFormat;
 
+    // A MediaElementAudioSourceNode's input (#1511): set once, from then on the element's sound goes there, not to the device.
+    private IAudioSampleSink? _soundSink;
+
     // Cancels the reads of the current load's byte source (a new load, removal of its document, the page's end).
     private CancellationTokenSource _reads = new();
 
@@ -671,6 +674,18 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
     /// </summary>
     public void PlayCapture(AudioSamples samples)
     {
+        if (_soundSink is { } sink)
+        {
+            // Into the graph of the element's MediaElementAudioSourceNode (#1511), while it plays and is not muted, at its volume.
+            if (!Paused && !Muted)
+            {
+                var volume = (float)Volume;
+                sink.Write(volume == 1 ? samples : samples with { Samples = samples.Samples.ToArray().Select(s => s * volume).ToArray() });
+            }
+
+            return;
+        }
+
         lock (_captureSamples)
         {
             if (_captureSound is null || samples.SampleRate != _captureFormat.SampleRate || samples.Channels != _captureFormat.Channels)
@@ -692,6 +707,23 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
         }
     }
 
+    /// <summary>
+    /// A MediaElementAudioSourceNode (#1511): from now on the element's sound, its player's or its srcObject's, goes to
+    /// <paramref name="sink"/> instead of the device; false when the element has one already (Web Audio 1.21.1: at most one).
+    /// </summary>
+    public bool RouteSound(IAudioSampleSink sink)
+    {
+        if (_soundSink is not null)
+        {
+            return false;
+        }
+
+        _soundSink = sink;
+        _player?.SetAudioSink(sink);
+        UpdateCaptureSound();
+        return true;
+    }
+
     /// <summary>The microphone of a srcObject track changed (applyConstraints): its sound plays again in the new format.</summary>
     public void RestartCaptureSound() => Post(() =>
     {
@@ -702,7 +734,7 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
     private void UpdateCaptureSound()
     {
         var track = _captureTracks?.FirstOrDefault(t => !t.IsVideo && !t.Ended);
-        if (track is null || Paused || Muted || ReadyState < HaveMetadata || _owner.Backend is not { } backend
+        if (track is null || Paused || Muted || ReadyState < HaveMetadata || _soundSink is not null || _owner.Backend is not { } backend
             || track.Source.Selection.Audio is not { } audio)
         {
             StopCaptureSound();
@@ -908,6 +940,11 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
         player.Volume = Volume;
         player.Muted = Muted;
         player.Rate = PlaybackRate;
+        if (_soundSink is { } sound)
+        {
+            player.SetAudioSink(sound);
+        }
+
         player.EventRaised += (_, @event) => Post(() =>
         {
             if (generation == _generation)

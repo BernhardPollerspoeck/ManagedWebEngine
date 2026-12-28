@@ -131,6 +131,8 @@ internal sealed class WebAudioBindings
             return node is null ? JsValue.Null : Handle(node);
         });
         Fn("trackSource", a => _host.CreateAudioTrackSource(Get<IAudioGraph>(a[0]), TypeConverter.ToString(a[1])) is { } source ? Handle(source) : JsValue.Null);
+        Fn("elementSource", a => a[1] is NodeWrapper { Node: Element element } && _host.CreateMediaElementSource(Get<IAudioGraph>(a[0]), element) is { } source
+            ? Handle(source) : JsValue.Null);
         Fn("streamDestination", a =>
         {
             if (_realm.MediaStreamOf is not { } stream
