@@ -11,7 +11,8 @@ namespace ManagedWebEngine.Host.Demo;
 /// Mikrofon verwenden" with Erlauben (stored for the site), Nur dieses Mal (not stored) and Blockieren (stored); Escape
 /// blocks this time only. Built like <see cref="ClipboardDialog"/>: a modal box over a dimmed layer; the page waits until
 /// the person answers. Requests that arrive while one is open wait in turn. Stored decisions answer without it
-/// (<see cref="DemoEngine.Permissions"/>).
+/// (<see cref="DemoEngine.Permissions"/>). For getUserMedia (#1506) a list per kind lets the person choose the camera and the
+/// microphone, the engine's pick first.
 /// </summary>
 internal sealed class PermissionDialog : Grid
 {
@@ -25,6 +26,8 @@ internal sealed class PermissionDialog : Grid
     {
         Content = "Blockieren", MinWidth = 90, HorizontalContentAlignment = HorizontalAlignment.Center, Margin = new Thickness(8, 0, 0, 0),
     };
+    private readonly ComboBox _camera = new() { MinWidth = 300, Margin = new Thickness(0, 8, 0, 0), IsVisible = false };
+    private readonly ComboBox _microphone = new() { MinWidth = 300, Margin = new Thickness(0, 8, 0, 0), IsVisible = false };
     private readonly Queue<WebViewPermissionEventArgs> _waiting = new();
     private WebViewPermissionEventArgs? _open;
 
@@ -40,6 +43,8 @@ internal sealed class PermissionDialog : Grid
         var body = new StackPanel();
         body.Children.AddRange([
             _question,
+            _camera,
+            _microphone,
             new TextBlock
             {
                 Text = "Erlauben und Blockieren gelten für diese Website auch beim nächsten Besuch.", TextWrapping = TextWrapping.Wrap,
@@ -77,6 +82,11 @@ internal sealed class PermissionDialog : Grid
     /// <summary>The request that waits for the person; null when none is open.</summary>
     public WebViewPermissionEventArgs? Open => _open;
 
+    /// <summary>The camera and microphone lists (#1506).</summary>
+    internal ComboBox CameraList => _camera;
+
+    internal ComboBox MicrophoneList => _microphone;
+
     /// <summary>The question as shown.</summary>
     internal string Question => _question.Text ?? string.Empty;
 
@@ -104,6 +114,15 @@ internal sealed class PermissionDialog : Grid
         }).ToList();
         var what = names.Count > 1 ? string.Join(", ", names[..^1]) + " und " + names[^1] : names.FirstOrDefault() ?? "";
         _question.Text = $"{request.Origin} möchte {what} verwenden";
+        foreach (var (list, kind) in new[] { (_camera, PermissionKind.Camera), (_microphone, PermissionKind.Microphone) })
+        {
+            var devices = request.Devices.Where(d => d.Kind == kind).ToList();
+            list.ItemsSource = devices.Select(d => d.Name).ToList();
+            list.Tag = devices;
+            list.SelectedIndex = devices.Count > 0 ? 0 : -1;
+            list.IsVisible = devices.Count > 0;
+        }
+
         IsVisible = true;
         _block.Focus();
     }
@@ -120,6 +139,14 @@ internal sealed class PermissionDialog : Grid
         IsVisible = false;
         request.Allow = allow;
         request.Remember = remember;
+        foreach (var list in new[] { _camera, _microphone })
+        {
+            if (list.Tag is List<CaptureDeviceChoice> devices && list.SelectedIndex >= 0 && list.SelectedIndex < devices.Count)
+            {
+                request.ChosenDevices.Add(devices[list.SelectedIndex].Id);
+            }
+        }
+
         request.Complete();
         if (_waiting.TryDequeue(out var next))
         {

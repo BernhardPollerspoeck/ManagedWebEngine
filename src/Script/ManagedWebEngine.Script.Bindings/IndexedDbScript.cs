@@ -346,7 +346,17 @@ public static class IndexedDbScript
               const transaction = new IDBTransaction(secret, connection, null, 'versionchange');
               const t = S(transaction);
               t.upgrade = { request, oldVersion: current, oldStores: c.stores };
-              start(t);
+              try { start(t); } catch (err) {
+                // The backend could not begin the upgrade (#1565): the open request fails with its error, and the transaction
+                // leaves the schedule, so later ones start.
+                finish(t);
+                e.connections.delete(connection);
+                s.done = true;
+                s.error = err;
+                fire([request], 'error', true, true);
+                finishQueued(e);
+                return;
+              }
               native.setVersion(t.handle, version);
               c.version = version;
               s.transaction = transaction;
@@ -502,7 +512,8 @@ public static class IndexedDbScript
             if (t.finished || t.active) return;
             if (t.handle === null) {
               if (!canStart(t)) return;
-              start(t);
+              // A backend that cannot begin it (one shared by several processes, whose turn did not come, #1565) aborts it with that error.
+              try { start(t); } catch (err) { abortTransaction(t, err); return; }
             }
             if (t.requests.length > 0) {
               const item = t.requests.shift();
@@ -544,7 +555,8 @@ public static class IndexedDbScript
             }
           }
           function abortTransaction(t, reason) {
-            if (t.handle !== null) native.abort(t.handle);
+            // A backend whose storage is gone (the network process, #1565) cannot abort; the transaction ends here anyway.
+            if (t.handle !== null) { try { native.abort(t.handle); } catch (err) { } }
             t.error = reason;
             const pending = t.requests.splice(0);
             finish(t);

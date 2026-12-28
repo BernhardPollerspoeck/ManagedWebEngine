@@ -138,8 +138,15 @@ internal sealed class IndexedDbBindings
         })));
         native.Set("abort", Function("abort", (_, a) => Void(() =>
         {
-            Tx(a).Abort();
-            _transactions.Remove(Handle(a, 0));
+            try
+            {
+                Tx(a).Abort();
+            }
+            finally
+            {
+                // An abort that fails (its storage is gone, #1565) ends the transaction too.
+                _transactions.Remove(Handle(a, 0));
+            }
         })));
         native.Set("key", Function("key", (_, a) => ToKey(a.Length > 0 ? a[0] : JsValue.Undefined, []) is { } key ? FromKey(key) : JsValue.Undefined));
         native.Set("cmp", Function("cmp", (_, a) => IndexedDbKey.Compare(Key(a[0]), Key(a[1]))));
@@ -185,6 +192,28 @@ internal sealed class IndexedDbBindings
     {
         body();
         return JsValue.Undefined;
+    }
+
+    /// <summary>
+    /// Aborts the transactions the realm leaves open when it ends (a navigation, a reload, a removed frame), as a document's
+    /// transactions end with it. A backend shared by several processes holds a turn for them (#1565), which would otherwise
+    /// stay taken.
+    /// </summary>
+    public void AbortOpenTransactions()
+    {
+        foreach (var transaction in _transactions.Values)
+        {
+            try
+            {
+                transaction.Abort();
+            }
+            catch (Exception exception) when (exception is InvalidOperationException or IOException)
+            {
+                // Finished meanwhile, or its storage is gone: nothing left to undo.
+            }
+        }
+
+        _transactions.Clear();
     }
 
     private IIndexedDbTransaction Tx(JsValue[] args) =>

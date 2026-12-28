@@ -1,3 +1,4 @@
+using ManagedWebEngine.Contracts.Tests.Net;
 using ManagedWebEngine.WebApi;
 using ManagedWebEngine.WebApi.Storage;
 
@@ -427,6 +428,33 @@ public sealed class FileIndexedDbBackendContract : IndexedDbBackendContract, IDi
         if (Directory.Exists(_folder))
         {
             Directory.Delete(_folder, recursive: true);
+        }
+    }
+}
+
+/// <summary>
+/// IndexedDB of the renderer processes (#1565): the network process's server in this process keeps a memory backend, and a
+/// renderer's <see cref="ManagedWebEngine.Ipc.NetworkClient.IndexedDb"/> runs the contract through the wire format, the
+/// exceptions of the backend included.
+/// </summary>
+public sealed class ProxiedIndexedDbBackendContract : IndexedDbBackendContract, IAsyncDisposable
+{
+    private readonly List<NetworkProxyFixture> _fixtures = [];
+
+    protected override IIndexedDbBackend CreateBackend()
+    {
+        var fixture = new NetworkProxyFixture(indexedDb: new MemoryIndexedDbBackend());
+        _fixtures.Add(fixture);
+        return fixture.Client.IndexedDb;
+    }
+
+    protected override IIndexedDbBackend Reopen(IIndexedDbBackend backend) => backend;
+
+    public async ValueTask DisposeAsync()
+    {
+        foreach (var fixture in _fixtures)
+        {
+            await fixture.DisposeAsync();
         }
     }
 }

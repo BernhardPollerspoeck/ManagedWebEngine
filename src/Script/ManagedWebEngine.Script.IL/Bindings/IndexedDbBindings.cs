@@ -121,8 +121,15 @@ internal sealed class IndexedDbBindings
         }));
         Set(native, "abort", a => Void(() =>
         {
-            Tx(a).Abort();
-            _transactions.Remove(Handle(a, 0));
+            try
+            {
+                Tx(a).Abort();
+            }
+            finally
+            {
+                // An abort that fails (its storage is gone, #1565) ends the transaction too, as in Jint.
+                _transactions.Remove(Handle(a, 0));
+            }
         }));
         Set(native, "key", a => ToKey(Arg(a, 0), []) is { } key ? FromKey(key) : Undefined.Value);
         Set(native, "cmp", a => (double)IndexedDbKey.Compare(Key(Arg(a, 0)), Key(Arg(a, 1))));
@@ -163,6 +170,27 @@ internal sealed class IndexedDbBindings
     }
 
     private static object Arg(object[] args, int index) => WebIdl.Arg(args, index);
+
+    /// <summary>
+    /// Aborts the transactions the realm leaves open when it ends, as Jint does (#1565): a backend shared by several processes
+    /// holds a turn for them, which would otherwise stay taken.
+    /// </summary>
+    public void AbortOpenTransactions()
+    {
+        foreach (var transaction in _transactions.Values)
+        {
+            try
+            {
+                transaction.Abort();
+            }
+            catch (Exception exception) when (exception is InvalidOperationException or IOException)
+            {
+                // Finished meanwhile, or its storage is gone: nothing left to undo.
+            }
+        }
+
+        _transactions.Clear();
+    }
 
     private IIndexedDbTransaction Tx(object[] args) =>
         _transactions.TryGetValue(Handle(args, 0), out var transaction) ? transaction : throw new InvalidOperationException("The transaction has finished.");

@@ -174,6 +174,38 @@ internal sealed unsafe class GStreamerCaptureStream(string deviceId, GStreamerCa
         }
     }
 
+    /// <summary>
+    /// Limits the frames that leave <paramref name="source"/> (an element with a src pad) to <paramref name="maxFrameRate"/>
+    /// by their presentation times (#1514): a probe on the pad drops the others before anything converts them. A buffer
+    /// without a time passes, so a source without timestamps is not frozen at its first frame.
+    /// </summary>
+    public static void LimitFrameRate(nint source, double maxFrameRate)
+    {
+        var pad = Native.gst_element_get_static_pad(source, "src");
+        if (pad == 0)
+        {
+            throw new IOException("The screen source has no src pad.");
+        }
+
+        var limit = GCHandle.ToIntPtr(GCHandle.Alloc(new ScreenFrameLimit(maxFrameRate)));
+        Native.gst_pad_add_probe(pad, Native.PadProbeTypeBuffer, (nint)(delegate* unmanaged<nint, nint, nint, int>)&OnSourceBuffer, limit,
+            (nint)(delegate* unmanaged<nint, void>)&FreeLimit);
+        Native.gst_object_unref(pad);
+    }
+
+    // The streaming thread of the source, one buffer after the other: GstPadProbeInfo's data is the buffer.
+    [UnmanagedCallersOnly]
+    private static int OnSourceBuffer(nint pad, nint info, nint limit)
+    {
+        var buffer = Marshal.ReadIntPtr(info, Native.PadProbeInfoDataOffset);
+        var pts = buffer == 0 ? -1 : Marshal.ReadInt64(buffer, Native.BufferPtsOffset);
+        return pts < 0 || ((ScreenFrameLimit)GCHandle.FromIntPtr(limit).Target!).Pass(pts / NanosecondsPerSecond)
+            ? Native.PadProbeOk : Native.PadProbeDrop;
+    }
+
+    [UnmanagedCallersOnly]
+    private static void FreeLimit(nint limit) => GCHandle.FromIntPtr(limit).Free();
+
     /// <summary>A sample of the video pipeline (BGRA, the caps' size) to <paramref name="frames"/>.</summary>
     public static void PresentFrame(nint sample, IVideoFrameSink frames)
     {
@@ -227,5 +259,50 @@ internal sealed unsafe class GStreamerCaptureStream(string deviceId, GStreamerCa
     {
         var pts = Marshal.ReadInt64(Native.gst_sample_get_buffer(sample), Native.BufferPtsOffset);
         return pts < 0 ? 0 : pts / NanosecondsPerSecond;
+    }
+}
+
+/// <summary>
+/// The frame rate limit of a screen stream (#1514): a frame passes when its presentation time reaches the next slot of the
+/// highest rate, else it is dropped (none is repeated). By the frames' own times, so a source of a variable rate (a PipeWire
+/// stream sends a frame only when the screen changed) is limited the same; a frame up to a tenth of an interval early still
+/// takes its slot, so a source at exactly the limit loses none to jitter. A dropped frame may be the screen's last state
+/// before it rests: the source then sends it again (pipewiresrc's keepalive), and that repeat passes, whether it comes with
+/// a new time (at its slot) or with the old one (as a repeat of the dropped frame), so the stream never stays behind the
+/// screen.
+/// </summary>
+internal sealed class ScreenFrameLimit(double maxFrameRate)
+{
+    private readonly double _interval = 1 / maxFrameRate;
+    private double? _next;
+    private double? _dropped;
+    private double? _passed;
+
+    /// <summary>Whether the frame of <paramref name="time"/> (seconds) passes.</summary>
+    public bool Pass(double time)
+    {
+        // A repeat of a frame that passed (its time or an older one) shows nothing new.
+        if (time <= _passed)
+        {
+            return false;
+        }
+
+        // The repeat of the last frame dropped (its time or an older one): the latest state, which nobody has seen yet.
+        if (_dropped is { } dropped && time <= dropped)
+        {
+            (_dropped, _passed) = (null, dropped);
+            return true;
+        }
+
+        if (_next is { } next && time < next - _interval / 10)
+        {
+            _dropped = time;
+            return false;
+        }
+
+        // After a pause of the source the slots start again at this frame, so the frames after it do not come in a burst.
+        _next = _next is { } slot && time - slot < _interval ? slot + _interval : time + _interval;
+        (_dropped, _passed) = (null, time);
+        return true;
     }
 }

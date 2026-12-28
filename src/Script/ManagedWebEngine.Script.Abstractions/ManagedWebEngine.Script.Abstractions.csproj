@@ -13,5 +13,7 @@
     <ProjectReference Include="..\..\Gpu\ManagedWebEngine.Gpu.Abstractions\ManagedWebEngine.Gpu.Abstractions.csproj" />
     <!-- The WebAssembly contract (#1253): the WebAssembly global compiles and instantiates through the engine the host keeps. -->
     <ProjectReference Include="..\..\Wasm\ManagedWebEngine.Wasm.Abstractions\ManagedWebEngine.Wasm.Abstractions.csproj" />
+    <!-- WebCodecs (#1512): the codec configurations, chunks, frames and audio data of the media contract's codecs. -->
+    <ProjectReference Include="..\..\Media\ManagedWebEngine.Media.Abstractions\ManagedWebEngine.Media.Abstractions.csproj" />
   </ItemGroup>
 </Project>

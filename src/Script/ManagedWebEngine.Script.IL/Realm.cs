@@ -81,7 +81,7 @@ internal sealed partial class Realm : IScriptRealm
             if (options.Worker is null)
             {
                 _ = new StorageBindings(this);
-                _ = new IndexedDbBindings(this, Bindings);
+                _indexedDb = new IndexedDbBindings(this, Bindings);
             }
 
             InstallMessaging();
@@ -402,9 +402,13 @@ internal sealed partial class Realm : IScriptRealm
         }
     }
 
+    // The IndexedDB bindings of a realm with a document: their open transactions end with the realm (#1565).
+    private readonly IndexedDbBindings? _indexedDb;
+
     public void Dispose()
     {
         _disposed = true;
+        _indexedDb?.AbortOpenTransactions();
         GlobalLexicals.Clear();
         _handles.Clear();
         FailPendingPromises();
