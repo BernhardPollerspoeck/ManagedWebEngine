@@ -33,6 +33,7 @@
     <None Include="..\ManagedWebEngine.Host.Demo\LinuxCheck.html" Link="LinuxCheck.html" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\ManagedWebEngine.Host.Demo\ImageCacheSample.html" Link="ImageCacheSample.html" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\ManagedWebEngine.Host.Demo\IncrementalLayoutSample.html" Link="IncrementalLayoutSample.html" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\ManagedWebEngine.Host.Demo\FullscreenSample.html" Link="FullscreenSample.html" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\ManagedWebEngine.Host.Demo\PictureInPictureSample.html" Link="PictureInPictureSample.html" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>

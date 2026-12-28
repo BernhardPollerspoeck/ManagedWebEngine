@@ -312,6 +312,8 @@ That is enough for the demo. The time window becomes relevant once the engine in
 
 As the last module. Start with libdatachannel (data channels and media transport, capture and codecs to be wired up ourselves). Alternative: libwebrtc (BSD-3, complete, laborious build).
 
+A ready-made libwebrtc build with a C API (way 1) was evaluated in #1489: none qualifies, see `docs/investigations/webrtc-libwebrtc.md`.
+
 ## Tests and benchmarks
 
 | Area | Suite |

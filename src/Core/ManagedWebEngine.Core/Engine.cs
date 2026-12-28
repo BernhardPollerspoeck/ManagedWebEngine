@@ -224,6 +224,18 @@ internal sealed class Engine : IAsyncDisposable
                 page.AnswerClipboardRead(answer);
                 break;
 
+            case PermissionAnswered answer when _pages.TryGetValue(answer.Page, out var page):
+                page.AnswerPermission(answer);
+                break;
+
+            case FullscreenAnswered answer when _pages.TryGetValue(answer.Page, out var page):
+                page.AnswerFullscreen(answer);
+                break;
+
+            case ExitFullscreen exit when _pages.TryGetValue(exit.Page, out var page):
+                page.HostExitedFullscreen();
+                break;
+
             case JavaScriptDialogClosed:
                 // An answer to a dialog that is no longer open.
                 break;
@@ -516,6 +528,31 @@ internal sealed class Engine : IAsyncDisposable
             }
         });
         return done.Task;
+    }
+
+    /// <summary>
+    /// See <see cref="Page.RequestPermissionAsync"/> for the document of <paramref name="origin"/> in the page (its top-level
+    /// document or a frame's), run on the engine thread; for the tests of #1504 until a web API asks.
+    /// </summary>
+    internal Task<bool> RequestPermissionAsync(PageId page, string origin, IReadOnlyList<Host.PermissionKind> kinds)
+    {
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _thread.Post(() => _ = Run());
+        return done.Task;
+
+        async Task Run()
+        {
+            try
+            {
+                var found = _pages[page];
+                var context = found.Top.Descendants().First(c => c.Document?.Origin.Serialize() == origin);
+                done.SetResult(await found.RequestPermissionAsync(context, context.Document!, kinds));
+            }
+            catch (Exception exception)
+            {
+                done.SetException(exception);
+            }
+        }
     }
 
     /// <summary>See <see cref="Page.AnimatesAfterLastFrame"/>; for tests.</summary>

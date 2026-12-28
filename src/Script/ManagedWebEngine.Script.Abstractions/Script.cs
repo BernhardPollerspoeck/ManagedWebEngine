@@ -333,6 +333,8 @@ public interface IScriptHost
     /// <c>queueMicrotask</c>: the callback runs at the next microtask checkpoint of the event loop. An engine with shared
     /// memory (Script.IL, #1469) also calls it from another thread: an <c>Atomics.notify</c> in another agent settles this
     /// realm's <c>Atomics.waitAsync</c> promise through it. A host whose realms share memory accepts that call from any thread.
+    /// The host runs a realm's microtasks in the order they were queued and drops them only all at once (Core after a time
+    /// limit); the engines rely on that to tell a dropped mutation observer notification (#1475).
     /// </summary>
     void QueueMicrotask(ScriptCallback callback);
 
@@ -871,6 +873,38 @@ public interface IScriptHost
     /// complete. Null: no clipboard here.
     /// </summary>
     Task<ScriptClipboardData>? ClipboardRead(ScriptCallback completion) => null;
+
+    /// <summary>
+    /// <c>navigator.permissions.query</c> of a window (#1504) for <paramref name="name"/> ("camera", "microphone" or
+    /// "display-capture"): returns at once; the task holds the state ("granted", "denied" or "prompt") and
+    /// <paramref name="completion"/> runs as a task of its own once it is known. Null: no permissions (a worker).
+    /// </summary>
+    Task<string>? PermissionQuery(string name, ScriptCallback completion) => null;
+
+    /// <summary>
+    /// The realm's handler of permission changes (#1504): the host invokes <paramref name="onChange"/> as a task of its own
+    /// with (name, state) when a new decision changed the state of a permission of the document's origin.
+    /// </summary>
+    void SetPermissionListener(ScriptCallback onChange)
+    {
+    }
+
+    /// <summary>
+    /// <c>document.fullscreenEnabled</c> (#1507): whether the realm's document may use fullscreen (the Permissions Policy's
+    /// "fullscreen"; an iframe needs <c>allowfullscreen</c>).
+    /// </summary>
+    bool FullscreenEnabled => false;
+
+    /// <summary>
+    /// <c>element.requestFullscreen()</c> (#1507) for an element of the realm's document; returns at once. The task holds null
+    /// once the element is fullscreen, else the TypeError's message (the host fired fullscreenerror before); as with
+    /// <see cref="Fetch"/> the host runs <paramref name="completion"/> on the engine thread once it is complete. Null: no
+    /// fullscreen here.
+    /// </summary>
+    Task<string?>? RequestFullscreen(Element element, ScriptCallback completion) => null;
+
+    /// <summary><c>document.exitFullscreen()</c> (#1507): as <see cref="RequestFullscreen"/>, for leaving fullscreen.</summary>
+    Task<string?>? ExitFullscreen(ScriptCallback completion) => null;
 
     /// <summary>
     /// Permissions Policy (#1425): the policy-controlled features the host knows (<c>document.featurePolicy.features()</c>),

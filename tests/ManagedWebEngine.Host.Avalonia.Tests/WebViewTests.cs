@@ -531,6 +531,229 @@ public sealed class WebViewTests
 
     private static Navigate LastNavigate(ScriptedEngineConnection engine) => engine.Sent.OfType<Navigate>().Last();
 
+    [Fact]
+    public Task The_print_preview_asks_only_for_the_pages_in_view_and_greys_out_the_printer_without_a_dialog() => Run((view, engine) =>
+    {
+        PrintPreviewDialog? opened = null;
+        view.PrintPreviewOpening = dialog =>
+        {
+            opened = dialog;
+            dialog.SystemPrintAvailable = () => Task.FromResult(false);
+        };
+        var closed = view.ShowPrintPreviewAsync();
+
+        // The layout asks for the first page only: it tells the page count (100) and the page size.
+        var layout = NextPreview(engine, 0);
+        Assert.Equal(("1", string.Empty, 0.6f), (layout.PreviewPages, layout.PageRanges, layout.RasterScale));
+        AnswerPreview(engine, layout, 100, 1);
+        var preview = opened!;
+        Pump(() => !preview.IsBusy && preview.PrinterHint is not null);
+        Assert.Equal(100, preview.PageNumbers.Count);
+        Assert.Equal([1], preview.RenderedPages);
+        Assert.Equal("Seite 1 von 100", preview.PageLabel);
+        // Without a system print dialog "Drucker" is greyed out with a hint; the PDF is chosen.
+        Assert.False(preview.IsPrinterAvailable);
+        Assert.True(preview.IsPdf);
+        Assert.Single(engine.Sent.OfType<PrintToPdf>());
+
+        // Going to page 50 asks for the pages in view there, not for the others.
+        preview.GoToPage(49);
+        var visible = NextPreview(engine, 1);
+        Assert.StartsWith("50", visible.PreviewPages, StringComparison.Ordinal);
+        AnswerPreview(engine, visible, 100, 50);
+        Pump(() => !preview.IsBusy);
+        Assert.Equal([1, 50], preview.RenderedPages);
+        Assert.Equal("Seite 50 von 100", preview.PageLabel);
+
+        // An option lays the preview out anew with it; closing ends the preview session.
+        preview.PagesBox.Text = "3-4";
+        var ranged = NextPreview(engine, 2);
+        Assert.Equal(("3", "3-4"), (ranged.PreviewPages, ranged.PageRanges));
+        AnswerPreview(engine, ranged, 100, 3);
+        Pump(() => !preview.IsBusy && preview.PageNumbers.Count == 2);
+        Assert.Equal([3, 4], preview.PageNumbers);
+        preview.Close();
+        Pump(() => closed.IsCompleted);
+        Assert.IsType<EndPrintPreview>(engine.Sent[^1]);
+    });
+
+    [Fact]
+    public Task The_print_preview_navigation_reaches_the_last_page_also_when_it_cannot_scroll_to_the_top_of_the_view() => Run((view, engine) =>
+    {
+        PrintPreviewDialog? opened = null;
+        view.PrintPreviewOpening = dialog =>
+        {
+            opened = dialog;
+            dialog.SystemPrintAvailable = () => Task.FromResult(false);
+        };
+        var closed = view.ShowPrintPreviewAsync();
+
+        // Two A5 landscape pages: both fit into the view almost, so the second never reaches its top.
+        AnswerPreview(engine, NextPreview(engine, 0), 2, 1, 793.7f, 559.4f);
+        var preview = opened!;
+        Pump(() => engine.Sent.OfType<PrintToPdf>().Count() > 1);
+        Assert.Equal(("2", 2), (engine.Sent.OfType<PrintToPdf>().Last().PreviewPages, preview.PageNumbers.Count));
+        AnswerPreview(engine, engine.Sent.OfType<PrintToPdf>().Last(), 2, 2, 793.7f, 559.4f);
+        Pump(() => !preview.IsBusy);
+        Assert.Equal("Seite 1 von 2", preview.PageLabel);
+
+        preview.GoToPage(preview.CurrentPageIndex + 1);
+        Pump(() => !preview.IsBusy);
+        Assert.Equal(("Seite 2 von 2", 1), (preview.PageLabel, preview.CurrentPageIndex));
+        // Back to the first page, and again to the last.
+        preview.GoToPage(preview.CurrentPageIndex - 1);
+        Pump(() => !preview.IsBusy);
+        Assert.Equal("Seite 1 von 2", preview.PageLabel);
+        preview.GoToPage(1);
+        Pump(() => !preview.IsBusy);
+        Assert.Equal("Seite 2 von 2", preview.PageLabel);
+        preview.Close();
+        Pump(() => closed.IsCompleted);
+    });
+
+    [Fact]
+    public Task A_page_of_another_size_gets_a_sheet_of_its_size_and_the_pages_below_it_move() => Run((view, engine) =>
+    {
+        PrintPreviewDialog? opened = null;
+        view.PrintPreviewOpening = dialog =>
+        {
+            opened = dialog;
+            dialog.SystemPrintAvailable = () => Task.FromResult(false);
+        };
+        var closed = view.ShowPrintPreviewAsync();
+
+        // Three pages: A4 portrait, then a landscape one (its own @page), then portrait again.
+        AnswerPreview(engine, NextPreview(engine, 0), 3, 1);
+        var preview = opened!;
+        Pump(() => !preview.IsBusy && preview.PageNumbers.Count == 3);
+        preview.GoToPage(1);
+        var request = NextPreview(engine, 1);
+        Assert.StartsWith("2", request.PreviewPages, StringComparison.Ordinal);
+        AnswerPreview(engine, request, 3, 2, 1122.5f, 793.7f);
+        Pump(() => preview.PageImage(2) is not null);
+        var (first, second, third) = (preview.Sheet(1)!.Value, preview.Sheet(2)!.Value, preview.Sheet(3)!.Value);
+        Assert.Equal((673.5, 476.2), (Math.Round(second.Width, 1), Math.Round(second.Height, 1)));
+        Assert.Equal((476.2, 673.5), (Math.Round(first.Width, 1), Math.Round(first.Height, 1)));
+        // The landscape sheet is lower than the others: the third page starts right below it.
+        Assert.Equal(second.Top + second.Height + 36, third.Top, 3);
+        preview.Close();
+        Pump(() => closed.IsCompleted);
+    });
+
+    [Fact]
+    public Task Every_option_of_the_print_preview_reaches_the_preview_the_system_print_dialog_and_the_pdf() => Run((view, engine) =>
+    {
+        var folder = Directory.CreateTempSubdirectory("mwe-preview-options-").FullName;
+        try
+        {
+            PrintPreviewDialog? opened = null;
+            SystemPrintOptions? printed = null;
+            view.PrintPreviewOpening = dialog =>
+            {
+                opened = dialog;
+                dialog.SystemPrintAvailable = () => Task.FromResult(true);
+                dialog.Printer = options =>
+                {
+                    printed = options;
+                    return Task.FromResult(SystemPrintResult.Cancelled);
+                };
+                dialog.ChoosePdfPath = name => Task.FromResult<string?>(Path.Combine(folder, name));
+            };
+            var closed = view.ShowPrintPreviewAsync();
+            AnswerPreview(engine, NextPreview(engine, 0), 5, 1);
+            var preview = opened!;
+            Pump(() => !preview.IsBusy && preview.IsPrinterAvailable);
+            Assert.False(preview.IsPdf);
+
+            // An invalid page range shows no pages and asks the engine for nothing until it is valid again.
+            preview.PagesBox.Text = "4-2";
+            Pump(() => !preview.IsBusy);
+            Assert.Empty(preview.PageNumbers);
+            Assert.False(preview.PrintButton.IsEnabled);
+            Assert.Single(engine.Sent.OfType<PrintToPdf>());
+
+            // Letter, landscape, minimal margins (5 mm), 50 %, backgrounds, headers and footers and pages 2-3.
+            preview.PaperBox.SelectedIndex = 3;
+            preview.OrientationBox.SelectedIndex = 1;
+            preview.MarginsBox.SelectedIndex = 2;
+            preview.ScaleBox.Value = 50;
+            preview.BackgroundsBox.IsChecked = true;
+            preview.HeadersBox.IsChecked = true;
+            var answered = engine.Sent.OfType<PrintToPdf>().Count();
+            preview.PagesBox.Text = "2-3";
+            AnswerUntilIdle(engine, preview, 5, answered);
+            Assert.Equal([2, 3], preview.PageNumbers);
+            var shown = engine.Sent.OfType<PrintToPdf>().Last();
+            Assert.Equal((816f, 1056f, true), (MathF.Round(shown.PaperWidth), MathF.Round(shown.PaperHeight), shown.Landscape));
+            Assert.Equal([18.9f, 18.9f, 18.9f, 18.9f], new[] { shown.MarginTop, shown.MarginRight, shown.MarginBottom, shown.MarginLeft }
+                .Select(margin => MathF.Round(margin!.Value, 1)));
+            Assert.Equal((0.5f, true, true, "2-3"), (shown.Scale, shown.Backgrounds, shown.HeadersAndFooters, shown.PageRanges));
+
+            // "Drucken": the system print dialog gets the same options.
+            preview.PrintButton.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Pump(() => printed is not null && !preview.IsBusy);
+            Assert.Equal(new SystemPrintOptions
+            {
+                OwnerWindow = printed!.OwnerWindow, Title = view.Title, PaperSize = PdfPaperSize.Letter, Orientation = PdfOrientation.Landscape,
+                Margins = new PdfMargins(5, 5, 5, 5), Scale = 0.5, PrintBackground = true, PageRanges = "2-3", HeadersAndFooters = true,
+            }, printed);
+            // Cancelled there: the preview stays open.
+            Assert.True(preview.IsVisible);
+
+            // "Speichern": the PDF is printed with the same options (no preview pages) into the chosen file.
+            preview.IsPdf = true;
+            var before = engine.Sent.OfType<PrintToPdf>().Count();
+            preview.PrintButton.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Pump(() => engine.Sent.OfType<PrintToPdf>().Count() > before);
+            var saved = engine.Sent.OfType<PrintToPdf>().Last();
+            Assert.Equal(shown with { RequestId = saved.RequestId, RasterScale = 0, PreviewPages = null }, saved);
+            engine.Deliver(new PrintData(Page, saved.RequestId, "%PDF-"u8.ToArray()));
+            engine.Deliver(new PrintFinished(Page, saved.RequestId, 2, null) { TotalPages = 5 });
+            Pump(() => closed.IsCompleted);
+            Assert.Equal((Path.Combine(folder, preview.SavedPath is { } path ? Path.GetFileName(path) : "-"), 2), (preview.SavedPath, preview.SavedPageCount));
+            Assert.Equal("%PDF-"u8.ToArray(), File.ReadAllBytes(preview.SavedPath!));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    });
+
+    // Answers every preview request (its first page) until the preview is idle.
+    private static void AnswerUntilIdle(ScriptedEngineConnection engine, PrintPreviewDialog preview, int total, int answered)
+    {
+        while (true)
+        {
+            Pump(() => engine.Sent.OfType<PrintToPdf>().Count() > answered || !preview.IsBusy);
+            var requests = engine.Sent.OfType<PrintToPdf>().ToList();
+            if (requests.Count == answered)
+            {
+                return;
+            }
+
+            var request = requests[answered++];
+            AnswerPreview(engine, request, total, int.Parse(request.PreviewPages!.Split('-')[0], System.Globalization.CultureInfo.InvariantCulture));
+        }
+    }
+
+    private static PrintToPdf NextPreview(ScriptedEngineConnection engine, int index)
+    {
+        Pump(() => engine.Sent.OfType<PrintToPdf>().Count() > index);
+        return engine.Sent.OfType<PrintToPdf>().ElementAt(index);
+    }
+
+    // A page (A4 portrait unless given, in CSS px) at the request's scale, one band, and the document's page count.
+    private static void AnswerPreview(ScriptedEngineConnection engine, PrintToPdf request, int total, int number, float pageWidth = 793.7f,
+        float pageHeight = 1122.5f)
+    {
+        var (width, height) = ((int)Math.Ceiling(pageWidth * request.RasterScale), (int)Math.Ceiling(pageHeight * request.RasterScale));
+        engine.Deliver(new PrintBand(Page, request.RequestId, 0, width, height, 0, new byte[width * height * 4])
+        {
+            PageNumber = number, PageWidth = pageWidth, PageHeight = pageHeight,
+        });
+        engine.Deliver(new PrintFinished(Page, request.RequestId, 1, null) { TotalPages = total });
+    }
+
     /// <summary>Shows a web view (navigated to https://start.test/ before it is shown) in a 400x300 window and runs the test.</summary>
     private static async Task Run(Action<WebView, ScriptedEngineConnection> test, string? startUrl = "https://start.test/")
     {

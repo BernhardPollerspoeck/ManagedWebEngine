@@ -303,6 +303,19 @@ public readonly record struct ClipboardFile(string Name, string Type, byte[] Dat
 }
 
 /// <summary>
+/// The host's answer to <see cref="FullscreenRequested"/> with Fullscreen true (#1507): Granted true when the window is
+/// (being) shown in fullscreen, so the element becomes the fullscreen element (fullscreenchange); false refuses it
+/// (fullscreenerror, the promise rejects). An answer without a request is ignored.
+/// </summary>
+public sealed record FullscreenAnswered(PageId Page, bool Granted) : HostMessage(Page);
+
+/// <summary>
+/// The host left fullscreen by itself (#1507: the person pressed Esc in the host, or restored the window): the page fully
+/// exits fullscreen (fullscreenchange) without asking the host again.
+/// </summary>
+public sealed record ExitFullscreen(PageId Page) : HostMessage(Page);
+
+/// <summary>
 /// The host's answer to <see cref="ClipboardReadRequested"/> with the same RequestId (#1423): Allowed false when the person
 /// refused (the page's promise rejects NotAllowedError); otherwise the clipboard's Text, Html (the fragment only) and Files.
 /// An unknown RequestId is ignored.
@@ -731,11 +744,14 @@ public sealed record ScrollPositionChanged(PageId Page, float X, float Y) : Engi
 public sealed record CursorChanged(PageId Page, CursorKind Cursor) : EngineMessage(Page);
 
 /// <summary>
-/// The fullscreen button of a media element's engine-drawn controls was pressed (#1202): Fullscreen true asks the host to
-/// show the page (and the video) in fullscreen, false to leave it. The engine does not change its viewport by itself; the
-/// host resizes the page with <see cref="Resize"/> as it shows it.
+/// The page's fullscreen (Fullscreen API, #1507; it replaces the media button's message of #1202). Fullscreen true: an
+/// element asks for fullscreen (<c>requestFullscreen()</c> with user activation and the Permissions Policy's "fullscreen",
+/// or the fullscreen button of a media element's controls); the host shows its window in fullscreen and answers with
+/// <see cref="FullscreenAnswered"/>, and resizes the page with <see cref="Resize"/> as it shows it. Until the answer the
+/// page's promise waits. False: the page left fullscreen (<c>exitFullscreen()</c>, Esc, the element was removed or the
+/// document replaced); the host restores its window, no answer. A frame page's request reaches the host as the top-level page's.
 /// </summary>
-public sealed record MediaFullscreenRequested(PageId Page, bool Fullscreen) : EngineMessage(Page);
+public sealed record FullscreenRequested(PageId Page, bool Fullscreen) : EngineMessage(Page);
 
 /// <summary>
 /// A video of the page entered or left Picture-in-Picture (#1508), or its paused state changed while it is in it. Active true
@@ -1088,6 +1104,102 @@ public sealed record CopyToClipboard(PageId Page, string Text, string Html = "")
 /// goes to the network, so it is no external content.
 /// </summary>
 public sealed record InlineResourceRequested(PageId Page, long RequestId, string Url) : EngineMessage(Page);
+
+/// <summary>
+/// A document of Origin (its serialized origin; a frame's own, also out of process) wants to use Kinds (#1504), or with Query
+/// only asks for their state (<c>navigator.permissions.query</c>, never shown to the person). The engine asks only for a
+/// secure context whose Permissions Policy enables every kind (features camera, microphone and display-capture); otherwise
+/// it refuses without asking. The host answers with <see cref="PermissionAnswered"/> and the same RequestId: from its stored
+/// decision for the origin without asking, else after asking the person (allow, only this time, block); a host that does
+/// not ask answers Allowed false. The page waits for the answer.
+/// </summary>
+public sealed record PermissionRequested(PageId Page, long RequestId, string Origin, PermissionKind[] Kinds, bool Query = false)
+    : EngineMessage(Page)
+{
+    public bool Equals(PermissionRequested? other) =>
+        other is not null && base.Equals(other) && RequestId == other.RequestId && Origin == other.Origin && Query == other.Query
+        && Kinds.AsSpan().SequenceEqual(other.Kinds);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Origin, Query, Kinds.Length);
+}
+
+/// <summary>
+/// The host's answer to <see cref="PermissionRequested"/> with the same RequestId (#1504): Allowed true when the site may use
+/// every kind it asked for (for a query: when the stored state is granted). States holds, per kind of the request and in its
+/// order, what a query of that kind says from now on: <see cref="PermissionState.Granted"/> or
+/// <see cref="PermissionState.Denied"/> for a stored decision, <see cref="PermissionState.Prompt"/> when nothing is stored
+/// (also after "only this time"); null: every kind is prompt. An unknown RequestId is ignored.
+/// </summary>
+public sealed record PermissionAnswered(PageId Page, long RequestId, bool Allowed, PermissionState[]? States = null) : HostMessage(Page)
+{
+    public bool Equals(PermissionAnswered? other) =>
+        other is not null && base.Equals(other) && RequestId == other.RequestId && Allowed == other.Allowed
+        && (States ?? []).AsSpan().SequenceEqual(other.States ?? []);
+
+    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), RequestId, Allowed, States?.Length);
+
+    /// <summary>The state of the request's kind at <paramref name="index"/>: prompt where States says nothing.</summary>
+    public PermissionState StateAt(int index) => States is { } states && index < states.Length ? states[index] : PermissionState.Prompt;
+}
+
+/// <summary>What a site may ask for per origin (#1504), as the Permissions API names them: camera, microphone, display-capture.</summary>
+public enum PermissionKind
+{
+    Camera,
+    Microphone,
+    DisplayCapture,
+}
+
+/// <summary>The state of a permission of an origin (#1504), as <c>PermissionStatus.state</c>: prompt, granted or denied.</summary>
+public enum PermissionState
+{
+    Prompt,
+    Granted,
+    Denied,
+}
+
+/// <summary>
+/// The Permissions API's names of <see cref="PermissionKind"/> (camera, microphone, display-capture, also the Permissions
+/// Policy features) and of <see cref="PermissionState"/> (prompt, granted, denied), for the engine, the script bindings'
+/// host and the host's store (#1504).
+/// </summary>
+public static class PermissionNames
+{
+    /// <summary>The name of <paramref name="kind"/>; null for a value outside the enum.</summary>
+    public static string? Of(PermissionKind kind) => kind switch
+    {
+        PermissionKind.Camera => "camera",
+        PermissionKind.Microphone => "microphone",
+        PermissionKind.DisplayCapture => "display-capture",
+        _ => null,
+    };
+
+    /// <summary>The name of <paramref name="state"/>.</summary>
+    public static string Of(PermissionState state) => state switch
+    {
+        PermissionState.Granted => "granted",
+        PermissionState.Denied => "denied",
+        _ => "prompt",
+    };
+
+    /// <summary>The kind of <paramref name="name"/>; null for any other name.</summary>
+    public static PermissionKind? KindOf(string? name) => name switch
+    {
+        "camera" => PermissionKind.Camera,
+        "microphone" => PermissionKind.Microphone,
+        "display-capture" => PermissionKind.DisplayCapture,
+        _ => null,
+    };
+
+    /// <summary>The state of <paramref name="name"/>; null for any other name.</summary>
+    public static PermissionState? StateOf(string? name) => name switch
+    {
+        "prompt" => PermissionState.Prompt,
+        "granted" => PermissionState.Granted,
+        "denied" => PermissionState.Denied,
+        _ => null,
+    };
+}
 
 /// <summary>
 /// A page called <c>navigator.clipboard.readText()</c> or <c>read()</c> with user activation (#1423): the host asks the person

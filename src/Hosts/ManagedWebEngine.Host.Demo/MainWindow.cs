@@ -8,6 +8,7 @@ using Avalonia.Controls.Primitives.PopupPositioning;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using ManagedWebEngine.Host.Avalonia;
 using ManagedWebEngine.Host.Avalonia.DevTools;
 
@@ -32,6 +33,14 @@ internal sealed class MainWindow : Window
     internal static readonly double[] ZoomSteps = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
 
     private readonly Button _back = new() { Content = "←", Width = 36 };
+    // The hint while the page is in fullscreen (#1507), for a few seconds at the top of the window.
+    private readonly Border _fullscreenHint = new()
+    {
+        IsVisible = false, IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
+        Margin = new Thickness(0, 24, 0, 0), Padding = new Thickness(16, 8), CornerRadius = new CornerRadius(6),
+        Background = new SolidColorBrush(Color.FromArgb(0xd0, 0x20, 0x20, 0x20)),
+        Child = new TextBlock { Text = "Esc zum Beenden", Foreground = Brushes.White, FontSize = 16 },
+    };
     private readonly Button _forward = new() { Content = "→", Width = 36 };
     private readonly Button _reload = new() { Content = "⟳", Width = 36 };
     private readonly TextBox _address = new() { VerticalContentAlignment = VerticalAlignment.Center };
@@ -53,7 +62,7 @@ internal sealed class MainWindow : Window
     };
     private readonly Button _masked = new() { Content = "Maskiert als Firefox", Margin = new Thickness(4, 0, 0, 0), IsVisible = false };
     private bool _headersAndFooters;
-    /// <summary>The menu entry "Drucken…" of the window's menu "⋮": the system print dialog, also Ctrl+P (#1304).</summary>
+    /// <summary>The menu entry "Drucken…" of the window's menu "⋮": the print preview (#1485), also Ctrl+P.</summary>
     internal MenuItem PrintMenuItem { get; } = new() { Header = "Drucken…", InputGesture = new KeyGesture(Key.P, KeyModifiers.Control) };
 
     /// <summary>The menu entry "Als PDF drucken…" of the window's menu "⋮" (#1301).</summary>
@@ -86,6 +95,7 @@ internal sealed class MainWindow : Window
     private readonly ScriptDialog _scriptDialog = new();
     private readonly AuthDialog _authDialog = new();
     private readonly ClipboardDialog _clipboardDialog = new();
+    private readonly PermissionDialog _permissionDialog = new();
     private readonly SecurityKeyDialog _securityKeyDialog = new();
     private readonly PasskeyList _passkeys;
 
@@ -117,7 +127,6 @@ internal sealed class MainWindow : Window
         Title = WindowTitleFor(string.Empty);
         ChooseDownloadPath = AskForDownloadPathAsync;
         ChoosePdfPath = AskForPdfPathAsync;
-        Printer = _view.PrintAsync;
         Width = 1100;
         Height = 800;
         var connection = pages.Engine;
@@ -145,7 +154,7 @@ internal sealed class MainWindow : Window
             }
         };
         _masked.Flyout = new MenuFlyout { Items = { endMask } };
-        // The window's menu: the system print dialog (#1304; also Ctrl+P and the page's window.print()) and printing to PDF (#1301).
+        // The window's menu: the print preview (#1485; also Ctrl+P and the page's window.print()) and printing to PDF directly (#1301).
         PrintMenuItem.Click += (_, _) => _ = PrintAsync();
         PrintToPdfMenuItem.Click += (_, _) => _ = PrintToPdfAsync();
         // The window keeps the state itself, whether or not the menu toggles the check on its own.
@@ -256,8 +265,62 @@ internal sealed class MainWindow : Window
         var layers = new Grid();
         // The passkey list (#1427) lies under the field of the page, over the page but below the dialogs.
         _passkeys = new PasskeyList(_view);
-        layers.Children.AddRange([content, _passkeys, _scriptDialog, _authDialog, _clipboardDialog, _securityKeyDialog]);
+        layers.Children.AddRange([content, _passkeys, _scriptDialog, _authDialog, _clipboardDialog, _permissionDialog, _securityKeyDialog, _fullscreenHint]);
         Content = layers;
+
+        // The page's fullscreen (#1507): the window goes fullscreen without its toolbar, and a short hint names Esc. Esc, or the
+        // window leaving fullscreen by other means, gives the page and the window their old state back.
+        var restoreState = WindowState.Normal;
+        void LeaveFullscreen()
+        {
+            _fullscreenHint.IsVisible = false;
+            toolbar.IsVisible = true;
+
+            if (WindowState == WindowState.FullScreen)
+            {
+                WindowState = restoreState;
+            }
+        }
+
+        var hintTimer = new DispatcherTimer();
+        hintTimer.Tick += (_, _) =>
+        {
+            hintTimer.Stop();
+            _fullscreenHint.IsVisible = false;
+        };
+        _view.Core.FullscreenRequested += (_, e) =>
+        {
+            if (!e.Fullscreen)
+            {
+                LeaveFullscreen();
+                return;
+            }
+
+            restoreState = WindowState == WindowState.FullScreen ? WindowState.Normal : WindowState;
+            toolbar.IsVisible = false;
+            WindowState = WindowState.FullScreen;
+            _fullscreenHint.IsVisible = true;
+            hintTimer.Stop();
+            hintTimer.Interval = FullscreenHintDuration;
+            hintTimer.Start();
+        };
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Key.Escape && _view.Core.IsFullscreen)
+            {
+                e.Handled = true;
+                _view.Core.ExitFullscreen();
+                LeaveFullscreen();
+            }
+        }, RoutingStrategies.Tunnel);
+        PropertyChanged += (_, e) =>
+        {
+            if (e.Property == WindowStateProperty && WindowState != WindowState.FullScreen && _view.Core.IsFullscreen)
+            {
+                _view.Core.ExitFullscreen();
+                LeaveFullscreen();
+            }
+        };
 
         // The tab and the split view's test side are pages of one engine, so they share its cookies.
         _pages = pages;
@@ -286,6 +349,9 @@ internal sealed class MainWindow : Window
         _view.AuthenticationRequested += (_, e) => _authDialog.Show(e);
         // navigator.clipboard.read (#1423): the person is asked every time.
         _view.Core.ClipboardReadRequested += (_, e) => _clipboardDialog.Show(e);
+        // Camera, microphone and screen (#1504): the stored decisions answer without asking, the rest asks the person.
+        _view.Core.PermissionStore = DemoEngine.Permissions;
+        _view.Core.PermissionRequested += (_, e) => _permissionDialog.Show(e);
         _view.AuthenticatorPromptRequested += (_, e) => _securityKeyDialog.Show(e);
         // The check page learns the desktop session from its address (#1461).
         _view.LinkClicked += (_, e) =>
@@ -318,6 +384,12 @@ internal sealed class MainWindow : Window
 
     /// <summary>The window's render scaling for the check page's address; null while the window is not shown yet and does not know it.</summary>
     private double? SessionScaling => IsVisible ? RenderScaling : null;
+
+    /// <summary>The hint "Esc zum Beenden" while the page is in fullscreen (#1507).</summary>
+    internal Border FullscreenHint => _fullscreenHint;
+
+    /// <summary>How long the fullscreen hint shows; a test sets it longer than it runs, so its screenshot shows the hint.</summary>
+    internal TimeSpan FullscreenHintDuration { get; set; } = TimeSpan.FromSeconds(3);
 
     /// <summary>The window of the page's last popup; null before the first.</summary>
     internal MainWindow? LastPopup { get; private set; }
@@ -393,34 +465,15 @@ internal sealed class MainWindow : Window
     /// <summary>The window's menu "⋮" (#1301, #1304).</summary>
     internal Button MenuButton => _menu;
 
-    /// <summary>Prints the page through the system print dialog (#1304): the web view's PrintAsync. Tests replace it.</summary>
-    internal Func<SystemPrintOptions?, Task<SystemPrintResult>> Printer { get; set; }
-
     /// <summary>
-    /// Ctrl+P, the menu entry "Drucken…" and window.print() (#1304): the system print dialog with the page's title as the job's
-    /// name. Without one (Linux without xdg-desktop-portal, Windows without a printer) it prints to PDF instead.
+    /// Ctrl+P, the menu entry "Drucken…" and window.print() (#1485): the web view's print preview, with the system print dialog
+    /// ("Drucker") and "Als PDF speichern" as destinations. One at a time: a window.print() while it is open does nothing.
     /// </summary>
-    internal async Task PrintAsync()
-    {
-        SystemPrintResult result;
-        try
-        {
-            result = await Printer(new SystemPrintOptions { Title = _view.Title, HeadersAndFooters = _headersAndFooters });
-        }
-        catch (InvalidOperationException exception)
-        {
-            DemoLog.Error($"Printing failed: {exception.Message}", exception);
-            ShowNotice($"Drucken fehlgeschlagen: {exception.Message}");
-            return;
-        }
+    internal Task PrintAsync() =>
+        // An open preview is one of the window's owned windows until it closes (Closed removes it at once).
+        OwnedWindows.OfType<PrintPreviewDialog>().Any() ? Task.CompletedTask : _view.ShowPrintPreviewAsync();
 
-        if (result == SystemPrintResult.NotAvailable)
-        {
-            await PrintToPdfAsync();
-        }
-    }
-
-    /// <summary>The menu entry "Als PDF drucken…", and Ctrl+P without a system print dialog (#1301): asks for a file and prints the page into it as PDF (A4).</summary>
+    /// <summary>The menu entry "Als PDF drucken…" (#1301): asks for a file and prints the page into it as PDF (A4), without the preview.</summary>
     internal async Task PrintToPdfAsync()
     {
         var title = string.Concat(_view.Title.Split(Path.GetInvalidFileNameChars())).Trim();
@@ -684,6 +737,8 @@ internal sealed class MainWindow : Window
     internal AuthDialog AuthDialog => _authDialog;
 
     internal ClipboardDialog ClipboardDialog => _clipboardDialog;
+
+    internal PermissionDialog PermissionDialog => _permissionDialog;
 
     internal SecurityKeyDialog SecurityKeyDialog => _securityKeyDialog;
 

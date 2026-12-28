@@ -7,7 +7,8 @@ namespace ManagedWebEngine.Media.GStreamer;
 internal readonly record struct BusMessage(int Type)
 {
     // GstMessageType
-    public const int Eos = 1 << 0, Error = 1 << 1, Buffering = 1 << 5, Element = 1 << 15, DurationChanged = 1 << 18, AsyncDone = 1 << 21;
+    public const int Eos = 1 << 0, Error = 1 << 1, Buffering = 1 << 5, Element = 1 << 15, DurationChanged = 1 << 18, Latency = 1 << 19,
+        AsyncDone = 1 << 21;
 
     public string? ErrorDomain { get; init; }
 

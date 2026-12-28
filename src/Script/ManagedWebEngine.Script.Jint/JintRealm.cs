@@ -137,7 +137,10 @@ internal sealed partial class JintRealm : IScriptRealm
             _ = new StorageBindings(_engine, _host);
             _ = new IndexedDbBindings(_engine, _host, this);
             _ = new MediaBindings(_engine, _host, _bindings);
+            _ = new FullscreenBindings(_engine, _host, _bindings);
             _ = new AnimationBindings(_engine, _host, _bindings);
+            // The Permissions API (#1504): navigator.permissions.query for camera, microphone and display-capture.
+            _ = new PermissionsBindings(_engine, _host);
             // WebAuthn (#1386): [SecureContext], so an http page has no navigator.credentials and no PublicKeyCredential.
             if (options.SecureContext)
             {
@@ -753,6 +756,12 @@ internal sealed partial class JintRealm : IScriptRealm
         {
             case ScriptPreparationException { InnerException: { } inner }:
                 return ToError(inner, url);
+
+            case ScriptPreparationException preparation:
+                // Jint refuses to prepare code that parsed, e.g. nested deeper than its hoisting allows (256 levels since Jint
+                // 4.7; reCAPTCHA's recaptcha__en.js, #1453). Unmapped, it ended the script element's task with no console line
+                // and no load event. The script did not run; the error is reported as V8 reports nesting too deep: a RangeError.
+                return new ScriptError(ScriptErrorKind.Runtime, $"RangeError: {preparation.Message}", null, url, 0, 0) { Name = "RangeError" };
 
             case ParseErrorException parse:
                 return new ScriptError(ScriptErrorKind.Syntax, $"SyntaxError: {parse.Description}", null, url, parse.LineNumber,

@@ -487,7 +487,8 @@ public class ToggleEvent(string type) : Event(type)
 /// <summary>An event with a script value (<c>detail</c>), opaque to the DOM.</summary>
 public class CustomEvent(string type) : Event(type)
 {
-    public object? Detail { get; init; }
+    /// <summary>The script value; settable for initCustomEvent (DOM 2.4), which sets it on an event not being dispatched.</summary>
+    public object? Detail { get; set; }
 }
 
 /// <summary>
