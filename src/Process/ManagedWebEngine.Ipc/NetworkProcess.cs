@@ -21,6 +21,8 @@ public sealed class NetworkProcess : IAsyncDisposable
     private readonly string? _cookieFolder;
     private readonly string? _cacheFolder;
     private readonly long? _cacheMaxBytes;
+    private readonly string? _storageFolder;
+    private readonly string? _indexedDbFolder;
     private readonly UserAgentOptions _userAgent;
     private readonly SandboxOptions _linuxSandbox;
     private readonly Lock _lock = new();
@@ -40,8 +42,11 @@ public sealed class NetworkProcess : IAsyncDisposable
 
     private NetworkProcess(string programPath, string sessionDirectory, string endpoint, TimeSpan startTimeout, string? allowedIdentity,
         string? cookieFolder, string? cacheFolder, long? cacheMaxBytes, UserAgentOptions userAgent, SandboxOptions linuxSandbox,
-        CancellationTokenSource stop, string? filesEndpoint, FileGrants files, Task filesServer, Process process, string secret)
+        CancellationTokenSource stop, string? filesEndpoint, FileGrants files, Task filesServer, Process process, string secret,
+        string? storageFolder, string? indexedDbFolder)
     {
+        _storageFolder = storageFolder;
+        _indexedDbFolder = indexedDbFolder;
         _linuxSandbox = linuxSandbox;
         _stop = stop;
         _filesEndpoint = filesEndpoint;
@@ -97,11 +102,13 @@ public sealed class NetworkProcess : IAsyncDisposable
     /// default on with the fallback <see cref="SandboxFallback.Warn"/>): its own seccomp list, and through the sandbox launcher
     /// its namespaces (the host's network) and Landlock, writing only its session, cookie and cache folders; it reads local
     /// files only as the host hands them over. With <see cref="SandboxFallback.Refuse"/> and no namespaces it throws
-    /// <see cref="IOException"/>.
+    /// <see cref="IOException"/>. With <paramref name="storageFolder"/> and <paramref name="indexedDbFolder"/> (#1565) it keeps
+    /// the renderers' localStorage and IndexedDB databases in those folders (the renderers write no file themselves), without
+    /// them in its memory; either way every renderer of the engine sees the same data.
     /// </summary>
     public static NetworkProcess Start(string programPath, TimeSpan? startTimeout = null, string? allowedIdentity = null,
         string? cookieFolder = null, UserAgentOptions? userAgent = null, string? cacheFolder = null, long? cacheMaxBytes = null,
-        SandboxOptions? linuxSandbox = null)
+        SandboxOptions? linuxSandbox = null, string? storageFolder = null, string? indexedDbFolder = null)
     {
         userAgent ??= new UserAgentOptions();
         linuxSandbox ??= new SandboxOptions();
@@ -125,9 +132,9 @@ public sealed class NetworkProcess : IAsyncDisposable
             }
 
             var process = StartProgram(programPath, sessionDirectory, endpoint, filesEndpoint, timeout, allowedIdentity, cookieFolder, cacheFolder,
-                cacheMaxBytes, userAgent, linuxSandbox, secret);
+                cacheMaxBytes, userAgent, linuxSandbox, secret, storageFolder, indexedDbFolder);
             return new NetworkProcess(programPath, sessionDirectory, endpoint, timeout, allowedIdentity, cookieFolder, cacheFolder, cacheMaxBytes,
-                userAgent, linuxSandbox, stop, filesEndpoint, files, filesServer, process, secret);
+                userAgent, linuxSandbox, stop, filesEndpoint, files, filesServer, process, secret, storageFolder, indexedDbFolder);
         }
         catch
         {
@@ -224,7 +231,7 @@ public sealed class NetworkProcess : IAsyncDisposable
             try
             {
                 var next = StartProgram(_programPath, _sessionDirectory, Endpoint, _filesEndpoint, _startTimeout, _allowedIdentity, _cookieFolder,
-                    _cacheFolder, _cacheMaxBytes, _userAgent, _linuxSandbox, _secret);
+                    _cacheFolder, _cacheMaxBytes, _userAgent, _linuxSandbox, _secret, _storageFolder, _indexedDbFolder);
                 lock (_lock)
                 {
                     if (_disposed)
@@ -317,7 +324,7 @@ public sealed class NetworkProcess : IAsyncDisposable
 
     private static Process StartProgram(string programPath, string sessionDirectory, string endpoint, string? filesEndpoint, TimeSpan timeout,
         string? allowedIdentity, string? cookieFolder, string? cacheFolder, long? cacheMaxBytes, UserAgentOptions userAgent,
-        SandboxOptions linuxSandbox, string secret)
+        SandboxOptions linuxSandbox, string secret, string? storageFolder, string? indexedDbFolder)
     {
         var start = IpcEngineConnection.RendererStartInfo(programPath);
         start.ArgumentList.Add("--endpoint");
@@ -347,16 +354,28 @@ public sealed class NetworkProcess : IAsyncDisposable
             }
         }
 
+        if (storageFolder is not null)
+        {
+            start.ArgumentList.Add("--storage");
+            start.ArgumentList.Add(Path.GetFullPath(storageFolder));
+        }
+
+        if (indexedDbFolder is not null)
+        {
+            start.ArgumentList.Add("--indexeddb");
+            start.ArgumentList.Add(Path.GetFullPath(indexedDbFolder));
+        }
+
         if (filesEndpoint is not null)
         {
             start.ArgumentList.Add("--files");
             start.ArgumentList.Add(filesEndpoint);
         }
 
-        // Its sandbox (#1464): it writes its session folder (its endpoint), the cookie and the cache folder, which must exist
-        // to be part of its mount view and its Landlock rules.
+        // Its sandbox (#1464): it writes its session folder (its endpoint), the cookie, cache, storage and IndexedDB folders
+        // (#1565), which must exist to be part of its mount view and its Landlock rules.
         List<string> writable = [sessionDirectory];
-        foreach (var folder in (string?[])[cookieFolder, cacheFolder])
+        foreach (var folder in (string?[])[cookieFolder, cacheFolder, storageFolder, indexedDbFolder])
         {
             if (folder is not null)
             {

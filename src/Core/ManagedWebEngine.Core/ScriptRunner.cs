@@ -565,6 +565,8 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
 
         _disposed = true;
         EndWebAuthn();
+        // The document's camera and microphone tracks end with it (#1506).
+        EndCaptureTracks();
         // The document's or worker's blob URLs end with it (#1272).
         _blobUrls?.RevokeAll(this);
         foreach (var started in _workers)

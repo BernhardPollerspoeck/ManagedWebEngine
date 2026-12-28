@@ -15,5 +15,7 @@
     <ProjectReference Include="..\..\Wasm\ManagedWebEngine.Wasm.Abstractions\ManagedWebEngine.Wasm.Abstractions.csproj" />
     <!-- The Web Audio contract (#1510): the Web Audio bindings drive the graph of the context the host keeps. -->
     <ProjectReference Include="..\..\Media\ManagedWebEngine.WebAudio.Abstractions\ManagedWebEngine.WebAudio.Abstractions.csproj" />
+    <!-- WebCodecs (#1512): the codec configurations, chunks, frames and audio data of the media contract's codecs. -->
+    <ProjectReference Include="..\..\Media\ManagedWebEngine.Media.Abstractions\ManagedWebEngine.Media.Abstractions.csproj" />
   </ItemGroup>
 </Project>

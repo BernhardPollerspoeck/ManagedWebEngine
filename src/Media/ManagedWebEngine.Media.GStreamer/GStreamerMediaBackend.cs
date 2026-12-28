@@ -57,6 +57,9 @@ public sealed class GStreamerMediaBackend : IMediaBackend
 
     public IMediaSegmentPlayer CreateSegmentPlayer(IVideoFrameSink frames) => new Segments.SegmentedPlayer(CreatePlayer, CanPlaySegments, frames);
 
+    /// <summary>The WebCodecs decoders and encoders (#1512) on the elements of this system (GStreamerCodecs).</summary>
+    public IMediaCodecs? Codecs { get; } = new GStreamerCodecs();
+
     /// <summary>
     /// The engine's own sound (#1509): <c>appsrc ! audioconvert ! audioresample ! autoaudiosink</c>, so PipeWire, PulseAudio or
     /// ALSA, as the system ranks them.

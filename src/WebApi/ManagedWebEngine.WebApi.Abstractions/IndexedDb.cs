@@ -52,7 +52,10 @@ public interface IIndexedDbDatabase
 
     /// <summary>
     /// Starts a transaction. <paramref name="versionChange"/>: it may change the version and the schema (and sees every object
-    /// store). The transaction's changes are visible to itself at once, to others once it commits.
+    /// store). The transaction's changes are visible to itself at once, to others once it commits. A backend shared by several
+    /// engines (the network process's, #1565) may make Begin wait while another engine has a transaction open on the database,
+    /// and throw <see cref="IOException"/> when that does not end in time: the engine then fails the transaction. An engine
+    /// aborts the transactions a realm leaves open when it ends.
     /// </summary>
     IIndexedDbTransaction Begin(bool versionChange);
 }

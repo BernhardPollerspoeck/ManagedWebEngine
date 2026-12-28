@@ -103,6 +103,20 @@ public sealed record EngineServices
     public ManagedWebEngine.Media.IMediaBackend? Media { get; init; }
 
     /// <summary>
+    /// The cameras and microphones of <c>getUserMedia</c> (#1506): the capture backend (#1505), in process or through the media
+    /// process. Null: <c>enumerateDevices</c> lists nothing and <c>getUserMedia</c> rejects with NotFoundError.
+    /// </summary>
+    public ManagedWebEngine.Media.ICaptureBackend? Capture { get; init; }
+
+    /// <summary>
+    /// The secret the device ids of <c>enumerateDevices</c> and the tracks are hashed with, besides the origin (#1506): without
+    /// it a page could compute the id of a guessed device itself. Random per engine by default (the ids change with every
+    /// start); a host that keeps them across starts passes its own, stored with the site data, and a new one when the person
+    /// clears it. Every renderer of an out-of-process engine gets the host's (<c>RendererProcessOptions.CaptureIdSalt</c>).
+    /// </summary>
+    public string CaptureIdSalt { get; init; } = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+
+    /// <summary>
     /// The Web Audio renderer (#1510): the graphs of AudioContext and OfflineAudioContext; a real-time context plays through
     /// <see cref="Media"/>'s audio output. Without it the page has no Web Audio.
     /// </summary>
@@ -138,6 +152,13 @@ public sealed record EngineServices
     /// also reaches the channels of the same origin and name in the engine's other renderers. Null: only this engine's channels.
     /// </summary>
     public BroadcastRelay? BroadcastRelay { get; init; }
+
+    /// <summary>
+    /// Optional: the storage events of localStorage across processes (#1565). Renderers whose <see cref="Storage"/> is shared
+    /// with the engine's other renderers set it, so a change also fires the storage events of the documents there. Null: only
+    /// this engine's documents get them.
+    /// </summary>
+    public StorageRelay? StorageRelay { get; init; }
 
     /// <summary>
     /// The certificate exceptions of the engine's transports (#1300): when a document's server certificate is invalid, the

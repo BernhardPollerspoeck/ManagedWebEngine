@@ -39,6 +39,7 @@ var testHooks = false;
 var ownScriptEngine = false;
 var urlCheck = false;
 var timings = false;
+string? captureIdSalt = null;
 ManagedWebEngine.Host.UserAgentOptions? userAgent = null;
 for (var i = 0; i < args.Length; i++)
 {
@@ -102,6 +103,10 @@ for (var i = 0; i < args.Length; i++)
         case "--user-agent" when hasValue:
             // The host's identity options (#1274, RendererProcessOptions.UserAgent).
             userAgent = IpcSerializer.DeserializeUserAgent(args[++i]);
+            break;
+        case "--capture-id-salt" when hasValue:
+            // The host's secret of the device ids (#1506, RendererProcessOptions.CaptureIdSalt), the same in every renderer.
+            captureIdSalt = args[++i];
             break;
         case "--timings":
             // The host wants the pages' phase timings (#1487): they go to it before each frame (NavigationTimingsReported).
@@ -179,9 +184,17 @@ await using (processBrokerStream)
         bridge.BroadcastReceived += broadcasts.Deliver;
     }
 
+    // The storage events of the manager's other renderers (#1565): their localStorage is this one's, in the network process.
+    var storageEvents = siteIsolation ? new StorageRelay(bridge.PostStorageChange) : null;
+    if (storageEvents is not null)
+    {
+        bridge.StorageChanged += storageEvents.Deliver;
+    }
+
     await using var engine = RendererEngine.Start(networkClient, systemFonts, caretBlinks, animationTime, filesThroughNetwork: sandbox is not null,
         siteIsolation: siteIsolation, gpu: gpuClient, userAgent: userAgent, media: mediaClient, urlCheck: urlCheck ? bridge : null,
-        broadcasts: broadcasts, timings: timings ? bridge.ReportTimings : null, ownScriptEngine: ownScriptEngine);
+        broadcasts: broadcasts, timings: timings ? bridge.ReportTimings : null, ownScriptEngine: ownScriptEngine, captureIdSalt: captureIdSalt,
+        storageEvents: storageEvents);
     if (sandbox is not null)
     {
         // From here on: no new socket, no program, no ptrace, no mount (and in the full sandbox no network, no other files).
