@@ -547,6 +547,20 @@ public static class WebAudioScript
             }
           }
 
+          // MediaStreamAudioDestinationNode (#1511): what its input renders is the sound of a new live audio track of its stream.
+          class MediaStreamAudioDestinationNode extends AudioNode {
+            constructor(context, options) {
+              if (!(context instanceof AudioContext)) throw new TypeError("Failed to construct 'MediaStreamAudioDestinationNode': parameter 1 is not of type 'AudioContext'.");
+              const channels = options?.channelCount === undefined ? 2 : Number(options.channelCount);
+              if (!(channels >= 1 && channels <= 32)) throw new DOMException(`Failed to construct 'MediaStreamAudioDestinationNode': The number of channels provided (${options.channelCount}) is outside the range [1, 32].`, 'NotSupportedError');
+              const made = native.streamDestination(self(context).graph, channels >>> 0);
+              if (made === null) throw new DOMException("Failed to construct 'MediaStreamAudioDestinationNode': Media stream destinations are not available.", 'NotSupportedError');
+              super(KEY, context, made[0]);
+              self(this).stream = made[1];
+            }
+            get stream() { return self(this).stream; }
+          }
+
           class AudioContext extends BaseAudioContext {
             constructor(options = {}) {
               const rate = options?.sampleRate;
@@ -581,7 +595,7 @@ public static class WebAudioScript
             createMediaElementSource() { throw new DOMException('Media element sources are not supported.', 'NotSupportedError'); }
             createMediaStreamSource(mediaStream) { return new MediaStreamAudioSourceNode(this, { mediaStream }); }
             createMediaStreamTrackSource(mediaStreamTrack) { return new MediaStreamTrackAudioSourceNode(this, { mediaStreamTrack }); }
-            createMediaStreamDestination() { throw new DOMException('Media stream destinations are not supported.', 'NotSupportedError'); }
+            createMediaStreamDestination(options) { return new MediaStreamAudioDestinationNode(this, options); }
           }
 
           class OfflineAudioCompletionEvent extends Event {
@@ -691,7 +705,7 @@ public static class WebAudioScript
             AudioNode, AudioDestinationNode, AudioScheduledSourceNode, GainNode, OscillatorNode, AudioBufferSourceNode, ConstantSourceNode,
             BiquadFilterNode, IIRFilterNode, DelayNode, DynamicsCompressorNode, ConvolverNode, WaveShaperNode, StereoPannerNode, PannerNode,
             AnalyserNode, ChannelSplitterNode, ChannelMergerNode, AudioWorklet, AudioWorkletNode, AudioParamMap,
-            MediaStreamAudioSourceNode, MediaStreamTrackAudioSourceNode,
+            MediaStreamAudioSourceNode, MediaStreamTrackAudioSourceNode, MediaStreamAudioDestinationNode,
           })) define(name, value);
         })
         """;

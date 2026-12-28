@@ -154,4 +154,37 @@ public sealed class AudioWorkletTests
             $"The context stopped after the limit at {stopped} frames.");
         Assert.All(hanging.Received, sample => Assert.Equal(0f, sample));
     }
+
+    [Fact]
+    public async Task A_stream_destination_carries_what_its_context_renders_into_a_stream_source_of_another_context()
+    {
+        await using var session = await MediaTests.Session.OpenAsync("<p style='height:200px'>destination</p>");
+        await session.ClickAsync(new Primitives.Point(50, 50));
+        Assert.Equal("\"audio|live|1|0|true\"", await session.EvaluateAsync("""
+            window.sending = new AudioContext();
+            const tone = new ConstantSourceNode(sending, { offset: 0.25 });
+            const destination = sending.createMediaStreamDestination({ channelCount: 1 });
+            tone.connect(destination);
+            tone.start();
+            window.receiving = new AudioContext();
+            receiving.createMediaStreamSource(destination.stream).connect(receiving.destination);
+            const track = destination.stream.getAudioTracks()[0];
+            [track.kind, track.readyState, destination.numberOfInputs, destination.numberOfOutputs, destination instanceof MediaStreamAudioDestinationNode].join('|')
+            """));
+        var outputs = session.Backend.AudioOutputs;
+        var (sending, receiving) = (outputs[0], outputs[1]);
+
+        // The sending context renders the tone into the track, the receiving one plays the track's sound.
+        do
+        {
+            var rendered = sending.ReceivedFrames;
+            sending.Play(4096);
+            Assert.True(SpinWait.SpinUntil(() => sending.ReceivedFrames > rendered, TimeSpan.FromSeconds(30)), "The sending context did not render.");
+            receiving.Play(4096);
+        }
+        while (receiving.Received is not [.., 0.25f]);
+
+        Assert.Equal("\"NotSupportedError\"", await session.EvaluateAsync(
+            "(() => { try { sending.createMediaStreamDestination({ channelCount: 0 }); return 'none'; } catch (e) { return e.name; } })()"));
+    }
 }

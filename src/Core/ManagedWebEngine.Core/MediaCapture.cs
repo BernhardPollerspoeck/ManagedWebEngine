@@ -24,6 +24,20 @@ internal sealed class CaptureSource : IVideoFrameSink, IAudioSampleSink
 
     public MediaConstraints.Selection Selection { get; }
 
+    /// <summary>The sound of a MediaStreamAudioDestinationNode (#1511), not a device: no capture indicator, no other device.</summary>
+    public bool FromGraph { get; private init; }
+
+    /// <summary>
+    /// The source of a MediaStreamAudioDestinationNode's track (#1511): the graph writes its sound (<see cref="Write"/>), at
+    /// <paramref name="sampleRate"/> in <paramref name="channels"/> channels; no device is opened.
+    /// </summary>
+    public static CaptureSource ForGraph(int sampleRate, int channels)
+    {
+        var device = new CaptureDevice(CaptureDeviceKind.AudioInput, string.Empty, "MediaStreamAudioDestinationNode", string.Empty,
+            [new CaptureFormat(0, 0, 0, sampleRate, channels)]);
+        return new CaptureSource(new MediaConstraints.Selection(device, null, new AudioCaptureSettings(sampleRate, channels), 0)) { FromGraph = true };
+    }
+
     public CaptureDevice Device => Selection.Device;
 
     /// <summary>

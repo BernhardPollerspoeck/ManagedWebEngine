@@ -146,7 +146,7 @@ internal sealed partial class JintRealm : IScriptRealm
             // The Permissions API (#1504): navigator.permissions.query for camera, microphone and display-capture.
             _ = new PermissionsBindings(_engine, _host);
             // Media Capture and Streams (#1506): navigator.mediaDevices, MediaStream, MediaStreamTrack and srcObject.
-            _ = new MediaCaptureBindings(_engine, _host);
+            _ = new MediaCaptureBindings(_engine, _host, this);
             // WebAuthn (#1386): [SecureContext], so an http page has no navigator.credentials and no PublicKeyCredential.
             if (options.SecureContext)
             {
@@ -625,6 +625,9 @@ internal sealed partial class JintRealm : IScriptRealm
     /// The script position of the running host call with its column: the innermost script frame of a page script; the
     /// document's URL and line 0 when no page script is on the stack.
     /// </summary>
+    /// <summary>The capture API's maker of a MediaStream around a host track's JSON (a MediaStreamAudioDestinationNode's stream, #1511).</summary>
+    internal JsValue? MediaStreamOf { get; set; }
+
     internal (string Url, int Line, int Column) CallerLocation()
     {
         // Jint's stack text has one frame per line, innermost first: "   at name (url:line:column)".

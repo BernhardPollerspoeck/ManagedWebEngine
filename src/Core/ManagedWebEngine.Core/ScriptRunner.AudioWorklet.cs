@@ -70,6 +70,24 @@ internal sealed partial class ScriptRunner
         return graph.CreateNode(AudioNodeKind.MediaInput, new AudioNodeOptions { Input = input });
     }
 
+    IAudioNode? IScriptHost.CreateAudioStreamDestination(IAudioGraph graph, int channels, out string? trackJson)
+    {
+        trackJson = null;
+        if (_disposed || _worker is not null || _context is null)
+        {
+            return null;
+        }
+
+        var source = CaptureSource.ForGraph((int)graph.SampleRate, channels);
+        var node = graph.CreateNode(AudioNodeKind.MediaOutput, new AudioNodeOptions { Sink = new GraphAudioSink(source) });
+        node.ChannelCount = channels;
+        var track = new CaptureTrack(Guid.NewGuid().ToString(), this, _document.Origin.Serialize(), CaptureIdScope, source, null);
+        source.Add(track);
+        Started(track);
+        trackJson = track.Describe().ToJsonString();
+        return node;
+    }
+
     private AudioWorkletScope AudioWorkletOf(IAudioGraph graph)
     {
         if (!_audioWorklets.TryGetValue(graph, out var scope))
@@ -236,6 +254,32 @@ internal sealed partial class ScriptRunner
     /// The sound of a microphone track as a graph's input (#1511): the track's blocks of PCM, resampled linearly to the graph's
     /// rate, read a quantum at a time; at most a fifth of a second waits, so the input stays live when the graph renders late.
     /// </summary>
+    /// <summary>
+    /// What a MediaStreamAudioDestinationNode renders, as blocks of interleaved PCM to its track's source (#1511), so media
+    /// elements and Web Audio sources of the track get it as they get a microphone's sound. Rendering thread.
+    /// </summary>
+    private sealed class GraphAudioSink(CaptureSource source) : IAudioSink
+    {
+        private long _frames;
+
+        public void Write(float[][] channels, int channelCount, float sampleRate)
+        {
+            var frames = IAudioGraph.Quantum;
+            var samples = new float[frames * channelCount];
+            for (var c = 0; c < channelCount; c++)
+            {
+                var channel = channels[c];
+                for (var i = 0; i < frames; i++)
+                {
+                    samples[i * channelCount + c] = channel[i];
+                }
+            }
+
+            source.Write(new AudioSamples((int)sampleRate, channelCount, samples, _frames / (double)sampleRate));
+            _frames += frames;
+        }
+    }
+
     internal sealed class TrackAudioInput(float sampleRate) : IAudioInput
     {
         private readonly Lock _lock = new();

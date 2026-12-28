@@ -1018,6 +1018,17 @@ public interface IScriptHost
     ManagedWebEngine.WebAudio.IAudioNode? CreateAudioTrackSource(ManagedWebEngine.WebAudio.IAudioGraph graph, string trackId) => null;
 
     /// <summary>
+    /// A MediaStreamAudioDestinationNode (#1511) in <paramref name="graph"/> with <paramref name="channels"/> channels: the node,
+    /// and in <paramref name="trackJson"/> its new live audio track of the document as the capture API describes a track
+    /// (<see cref="MediaTrackCommand"/> works on it); the track carries what the node's input renders. Null: not here.
+    /// </summary>
+    ManagedWebEngine.WebAudio.IAudioNode? CreateAudioStreamDestination(ManagedWebEngine.WebAudio.IAudioGraph graph, int channels, out string? trackJson)
+    {
+        trackJson = null;
+        return null;
+    }
+
+    /// <summary>
     /// Permissions Policy (#1425): the policy-controlled features the host knows (<c>document.featurePolicy.features()</c>),
     /// null where the realm's document has no policy (a worker; then <c>document.featurePolicy</c> is missing).
     /// </summary>
