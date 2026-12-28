@@ -4,6 +4,7 @@ using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Interop;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Script.Bindings;
 
 namespace ManagedWebEngine.Script.Jint.Bindings;
 
@@ -157,6 +158,39 @@ internal sealed class MediaBindings
             get() { const v = this.getAttribute('poster'); if (v === null) return ''; try { return new URL(v, document.baseURI).href; } catch { return v; } },
             set(v) { this.setAttribute('poster', String(v)); },
             enumerable: true, configurable: true,
+          });
+
+          // Picture-in-Picture (#1508): the video in the host's always-on-top window. native.requestPictureInPicture answers
+          // with the PictureInPictureWindow or [name, message] of the DOMException; enterpictureinpicture has fired by then.
+          Object.defineProperty(video, 'disablePictureInPicture', {
+            get() { return media(this).hasAttribute('disablepictureinpicture'); },
+            set(v) { if (v) this.setAttribute('disablepictureinpicture', ''); else this.removeAttribute('disablepictureinpicture'); },
+            enumerable: true, configurable: true,
+          });
+          Object.defineProperty(video, 'requestPictureInPicture', {
+            value: function requestPictureInPicture() {
+              if (!(this instanceof HTMLVideoElement)) return Promise.reject(new TypeError('Illegal invocation'));
+              const answer = native.requestPictureInPicture(this);
+              return Array.isArray(answer)
+                ? Promise.reject(new DOMException(`Failed to execute 'requestPictureInPicture' on 'HTMLVideoElement': ${answer[1]}`, answer[0]))
+                : Promise.resolve(answer);
+            },
+            writable: true, enumerable: true, configurable: true,
+          });
+          const documentProto = Document.prototype;
+          Object.defineProperty(documentProto, 'pictureInPictureEnabled', {
+            get() { return native.pictureInPictureEnabled(this); }, enumerable: true, configurable: true,
+          });
+          Object.defineProperty(documentProto, 'pictureInPictureElement', {
+            get() { return native.pictureInPictureElement(this); }, enumerable: true, configurable: true,
+          });
+          Object.defineProperty(documentProto, 'exitPictureInPicture', {
+            value: function exitPictureInPicture() {
+              return native.exitPictureInPicture(this)
+                ? Promise.resolve()
+                : Promise.reject(new DOMException("Failed to execute 'exitPictureInPicture' on 'Document': There is no Picture-in-Picture element in this document.", 'InvalidStateError'));
+            },
+            writable: true, enumerable: true, configurable: true,
           });
 
           // new Audio(src): an audio element with preload auto and the src, as the named constructor makes it.
@@ -624,15 +658,40 @@ internal sealed class MediaBindings
             writable: true, enumerable: true, configurable: true,
           });
           handlers(HTMLMediaElement, ['encrypted', 'waitingforkey']);
+          handlers(HTMLVideoElement, ['enterpictureinpicture', 'leavepictureinpicture']);
         })
         """;
 
     // Parsed once per process: every realm with a document evaluates the same script.
     private static readonly Prepared<Acornima.Ast.Script> Prepared = Engine.PrepareScript(Source, SourceUrl);
 
-    public MediaBindings(Engine engine, IScriptHost host)
+    public MediaBindings(Engine engine, IScriptHost host, DomBindings bindings)
     {
         var native = new JsObject(engine);
+        native.Set("requestPictureInPicture", new ClrFunction(engine, "requestPictureInPicture", (_, args) =>
+        {
+            if (args[0] is not NodeWrapper { Node: Element element })
+            {
+                return JsValue.Null;
+            }
+
+            var state = host.GetMediaState(element);
+            if (PictureInPictureSteps.Check(host.PictureInPictureSupported, host.PictureInPictureAllowed(element.NodeDocument), state?.ReadyState ?? 0,
+                state is { VideoWidth: > 0, VideoHeight: > 0 }, element.HasAttribute("disablepictureinpicture")) is { } error)
+            {
+                return new JsArray(engine, [error.Name, error.Message]);
+            }
+
+            return host.RequestPictureInPicture(element) is { } window
+                ? bindings.WrapTarget(window)
+                : new JsArray(engine, ["NotAllowedError", "Must be handling a user gesture if there isn't already an element in Picture-in-Picture."]);
+        }));
+        native.Set("pictureInPictureEnabled", new ClrFunction(engine, "pictureInPictureEnabled", (_, args) =>
+            args[0] is NodeWrapper { Node: Document document } && host.PictureInPictureSupported && host.PictureInPictureAllowed(document)));
+        native.Set("pictureInPictureElement", new ClrFunction(engine, "pictureInPictureElement", (_, args) =>
+            args[0] is NodeWrapper { Node: Document document } ? bindings.Wrap(host.PictureInPictureElement(document)) : JsValue.Null));
+        native.Set("exitPictureInPicture", new ClrFunction(engine, "exitPictureInPicture", (_, args) =>
+            args[0] is NodeWrapper { Node: Document document } && host.ExitPictureInPicture(document)));
         native.Set("state", new ClrFunction(engine, "state", (_, args) =>
         {
             if (args[0] is not NodeWrapper { Node: Element element } || host.GetMediaState(element) is not { } s)

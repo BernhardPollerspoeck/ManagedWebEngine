@@ -19,7 +19,13 @@ public static class ProcessBroker
     internal const byte MediaRequest = 2;
 
     /// <summary>The host's side: answers each request of the renderer until the broker connection closes.</summary>
-    internal static async Task ServeAsync(Stream broker, GpuProcess? gpu, MediaProcess? media, CancellationToken cancellationToken)
+    /// <remarks>
+    /// On Linux a media connection starts with the host's <see cref="MediaMessageKind.Identify"/> with the renderer's
+    /// <paramref name="captureToken"/> (#1506), written before the renderer gets the connection, so the media process knows
+    /// which grants of the host apply to it.
+    /// </remarks>
+    internal static async Task ServeAsync(Stream broker, GpuProcess? gpu, MediaProcess? media, CancellationToken cancellationToken,
+        string? captureToken = null)
     {
         var request = new byte[1];
         try
@@ -60,6 +66,11 @@ public static class ProcessBroker
                 try
                 {
                     connection.Connect(new UnixDomainSocketEndPoint(endpoint));
+                    if (request[0] == MediaRequest && captureToken is not null)
+                    {
+                        connection.Send(MediaWire.Message(MediaMessageKind.Identify, 0, w => w.Write(captureToken)));
+                    }
+
                     var descriptor = (int)connection.SafeHandle.DangerousGetHandle();
                     DescriptorPassing.Send(socket, descriptor);
                     connection.SafeHandle.SetHandleAsInvalid();

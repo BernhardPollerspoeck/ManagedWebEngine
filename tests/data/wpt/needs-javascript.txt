@@ -274,6 +274,8 @@ intersection-observer/idlharness.window.js
 mediacapture-streams/MediaDevices-enumerateDevices-per-origin-ids.sub.https.html
 mediacapture-streams/MediaStreamTrack-end-manual.https.html
 mediacapture-streams/crashtests/enumerateDevices-after-discard-1.https.html
+picture-in-picture/idlharness.window.js
+picture-in-picture/permissions-policy.https.sub.html
 resize-observer/idlharness.window.js
 streams/readable-byte-streams/crashtests/tee-locked-stream.any.js
 streams/readable-streams/crashtests/garbage-collection.any.js

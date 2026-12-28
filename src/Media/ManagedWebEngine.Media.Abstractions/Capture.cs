@@ -34,7 +34,70 @@ public interface ICaptureBackend
     /// <see cref="ArgumentException"/> for an id that is no microphone of <see cref="Devices"/>.
     /// </summary>
     ICaptureStream OpenAudio(string deviceId, AudioCaptureSettings settings, IAudioSampleSink samples);
+
+    /// <summary>
+    /// Opens a screen, a window or the test source (#1514), chosen by the host, and starts it: its frames go to
+    /// <paramref name="frames"/> (BGRA, the source's size scaled down to fit into the settings' largest size with the aspect
+    /// ratio kept, never scaled up; at most the settings' frame rate, frames above it are dropped, none repeated). A size
+    /// change of the source (a window resized) shows in the size of the frames that follow. When the source goes away (the
+    /// window closed, the portal's session ended) the stream ends with <see cref="ICaptureStream.Ended"/>. Its
+    /// <see cref="ICaptureStream.DeviceId"/> is the source's <see cref="ScreenSource.Id"/>. <see cref="ArgumentException"/>
+    /// for settings out of range or a source kind this backend does not open; <see cref="IOException"/> when it cannot open.
+    /// </summary>
+    ICaptureStream OpenScreen(ScreenSource source, ScreenCaptureSettings settings, IVideoFrameSink frames);
 }
+
+/// <summary>A source of screen capture (#1514), as the host chose it.</summary>
+public abstract record ScreenSource
+{
+    /// <summary>An id of the source for the stream's <see cref="ICaptureStream.DeviceId"/>.</summary>
+    public abstract string Id { get; }
+}
+
+/// <summary>
+/// A PipeWire stream of the screen cast portal (Wayland, also X11 desktops with the portal): the descriptor of the PipeWire
+/// remote from <c>OpenPipeWireRemote</c> and the stream's node id from <c>Start</c>. The caller keeps the descriptor and may
+/// close it once <see cref="ICaptureBackend.OpenScreen"/> returned (the backend takes its own duplicate). Whether the pointer
+/// shows is chosen in the portal (its cursor mode), not by <see cref="ScreenCaptureSettings.ShowCursor"/>.
+/// </summary>
+public sealed record PipeWireScreenSource(int Descriptor, uint NodeId) : ScreenSource
+{
+    public override string Id => $"pipewire:{NodeId}";
+}
+
+/// <summary>
+/// An X11 screen (<paramref name="WindowId"/> 0: the whole screen, the root window) or a window (its XID), on the display
+/// <paramref name="Display"/> (null: the DISPLAY of the process).
+/// </summary>
+public sealed record X11ScreenSource(string? Display, ulong WindowId) : ScreenSource
+{
+    public override string Id => $"x11:{Display}:{WindowId}";
+}
+
+/// <summary>
+/// The test source (#1514), for tests without a screen: a moving test picture of <paramref name="Width"/> by
+/// <paramref name="Height"/> at <paramref name="FrameRate"/>; after <see cref="ResizeAfterFrames"/> frames (0: never) it
+/// changes to <see cref="ResizedWidth"/> by <see cref="ResizedHeight"/>, as a resized window; after <see cref="EndAfterFrames"/>
+/// frames (0: never) it ends, as a closed window.
+/// </summary>
+public sealed record TestScreenSource(int Width, int Height, double FrameRate) : ScreenSource
+{
+    public int ResizeAfterFrames { get; init; }
+
+    public int ResizedWidth { get; init; }
+
+    public int ResizedHeight { get; init; }
+
+    public int EndAfterFrames { get; init; }
+
+    public override string Id => "test-screen";
+}
+
+/// <summary>
+/// What a screen is captured with (the constraints of <c>getDisplayMedia</c>): the largest frame size, the highest frame rate,
+/// and whether the mouse pointer is drawn into the frames.
+/// </summary>
+public sealed record ScreenCaptureSettings(int MaxWidth, int MaxHeight, double MaxFrameRate, bool ShowCursor);
 
 /// <summary>The kinds of capture devices, as MediaDeviceInfo.kind ("videoinput", "audioinput").</summary>
 public enum CaptureDeviceKind : byte { VideoInput, AudioInput }
@@ -81,7 +144,7 @@ public sealed record AudioSamples(int SampleRate, int Channels, ReadOnlyMemory<f
 /// </summary>
 public interface ICaptureStream : IDisposable
 {
-    /// <summary>The device's id.</summary>
+    /// <summary>The device's id; for a screen the source's <see cref="ScreenSource.Id"/>.</summary>
     string DeviceId { get; }
 
     /// <summary>Stops the device and frees it; returns once nothing more is delivered. Raises no <see cref="Ended"/>.</summary>

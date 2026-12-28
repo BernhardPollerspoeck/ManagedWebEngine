@@ -65,6 +65,19 @@ public sealed record RendererProcessOptions
     public long? CacheMaxBytes { get; init; }
 
     /// <summary>
+    /// The folder the engine's network process keeps the renderers' localStorage in (its <c>--storage</c>, #1565: one JSON file
+    /// per origin), or null for localStorage in its memory. Either way every renderer of the engine sees the same items and the
+    /// storage events of the others; the renderers themselves write no file. Used where <see cref="CookieFolder"/> is.
+    /// </summary>
+    public string? StorageFolder { get; init; }
+
+    /// <summary>
+    /// The folder the engine's network process keeps the renderers' IndexedDB databases in (its <c>--indexeddb</c>, #1565: one
+    /// log per database), or null for databases in its memory, shared by every renderer like <see cref="StorageFolder"/>.
+    /// </summary>
+    public string? IndexedDbFolder { get; init; }
+
+    /// <summary>
     /// Keeps WebGPU and WebGL in each renderer's own process instead of the engine's GPU process (#1222): for debugging, and
     /// where a GPU process is not wanted. Off by default: the renderers reach the GPU only through the GPU process.
     /// </summary>
@@ -89,6 +102,14 @@ public sealed record RendererProcessOptions
     /// hardware. Passed to the media process as <c>--fake-capture-devices</c>. Off by default.
     /// </summary>
     public bool FakeCaptureDevices { get; init; }
+
+    /// <summary>
+    /// The secret every renderer hashes the device ids of getUserMedia with (#1506, <c>EngineServices.CaptureIdSalt</c>), so the
+    /// pages of one origin see the same ids in every renderer and no page can compute them itself. Random per options by
+    /// default; a host that keeps the ids across starts passes its own, stored with the site data. Passed as
+    /// <c>--capture-id-salt</c>.
+    /// </summary>
+    public string CaptureIdSalt { get; init; } = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
 
     /// <summary>
     /// How the engine names itself (#1274): the renderer gets it as its engine's identity (<c>--user-agent</c>), and the network
