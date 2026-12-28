@@ -77,6 +77,70 @@ internal sealed class TestHost : IScriptHost
     /// <summary>The state every media element reports (#1496); null: the elements have no media.</summary>
     public ScriptMediaState? MediaState { get; set; }
 
+    /// <summary>
+    /// The capture devices (#1578): one test camera; getUserMedia answers at once with its track, the completion runs as a
+    /// task of its own after the microtasks (queued as a timer).
+    /// </summary>
+    public Task<string>? GetUserMedia(string constraintsJson, ScriptCallback completion)
+    {
+        Calls.Add("getUserMedia " + constraintsJson);
+        Timers.Enqueue(completion);
+        return Task.FromResult("""{"tracks":[{"id":"cam-1","kind":"video","label":"Test camera","settings":{"width":640,"height":480},"capabilities":{},"constraints":{}}]}""");
+    }
+
+    public string EnumerateMediaDevices() =>
+        """[{"deviceId":"cam","kind":"videoinput","label":"Test camera","groupId":"g"},{"deviceId":"mic","kind":"audioinput","label":"Test microphone","groupId":"g"}]""";
+
+    public string MediaTrackCommand(string trackId, string command, string argumentJson)
+    {
+        Calls.Add($"track {trackId} {command}");
+        return command == "describe"
+            ? """{"id":"cam-1","kind":"video","label":"Test camera","settings":{"width":640,"height":480},"capabilities":{},"constraints":{}}"""
+            : "{}";
+    }
+
+    /// <summary>The realm's handler of capture events (#1578).</summary>
+    public ScriptCallback? CaptureListener { get; private set; }
+
+    public void SetMediaCaptureListener(ScriptCallback onEvent) => CaptureListener = onEvent;
+
+    public void SetMediaSourceObject(Element media, IReadOnlyList<string>? trackIds) =>
+        Calls.Add($"srcObject {media.LocalName} {(trackIds is null ? "none" : string.Join(",", trackIds))}");
+
+    /// <summary>The codecs (#1578): only "vp8"; its decoder turns a chunk into a 1×1 frame of the chunk's first four bytes.</summary>
+    public bool IsCodecSupported(ManagedWebEngine.Media.MediaCodecConfig config) => config.Codec == "vp8";
+
+    public IScriptCodec? CreateCodec(ManagedWebEngine.Media.MediaCodecConfig config, ScriptCallback onOutput) =>
+        config.Codec == "vp8" ? new TestCodec(this, onOutput) : null;
+
+    /// <summary>A decoder whose outputs are ready at once; the host's output callback runs as a timer.</summary>
+    private sealed class TestCodec(TestHost host, ScriptCallback onOutput) : IScriptCodec
+    {
+        private readonly Queue<ScriptCodecOutput> _outputs = new();
+
+        public void Decode(ManagedWebEngine.Media.EncodedMediaChunk chunk) =>
+            Ready(new ScriptCodecOutput { Frame = new(1, 1, 4, chunk.Data[..4], chunk.Timestamp, chunk.Duration) });
+
+        public void Encode(ManagedWebEngine.Media.CodecVideoFrame frame, bool keyFrame) =>
+            Ready(new ScriptCodecOutput { Chunk = new(keyFrame, frame.Timestamp, frame.Duration, frame.Pixels[..4]) });
+
+        public void Encode(ManagedWebEngine.Media.CodecAudioData data) => throw new NotSupportedException();
+
+        public void Flush(int id) => Ready(new ScriptCodecOutput { Flushed = id });
+
+        public void Reset() => _outputs.Clear();
+
+        public void Close() => _outputs.Clear();
+
+        public ScriptCodecOutput? TakeOutput() => _outputs.TryDequeue(out var output) ? output : null;
+
+        private void Ready(ScriptCodecOutput output)
+        {
+            _outputs.Enqueue(output);
+            host.Timers.Enqueue(onOutput);
+        }
+    }
+
     /// <summary>The media commands of the page, as "command value".</summary>
     public List<string> MediaCommands { get; } = [];
 
