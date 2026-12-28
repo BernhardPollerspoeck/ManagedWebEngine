@@ -1352,7 +1352,7 @@ public sealed class WindowScreenshotTests
                 // It shares the screen too (#1515): "Bildschirm wird geteilt" beside it, with its own menu "Beenden".
                 _ = view.Core.HandleAsync(new MediaCaptureStateChanged(view.Page, origin, Camera: true, Microphone: true, Screen: true));
                 RunUntil(window, () => window.CaptureIndicator.IsVisible && window.ScreenShareIndicator.IsVisible);
-                var indicator = window.CaptureIndicator.Content as string + "|" + window.ScreenShareIndicator.Content;
+                var indicator = (window.CaptureIndicator.Content as string) + "|" + window.ScreenShareIndicator.Content;
                 window.CaptureIndicator.Flyout!.ShowAt(window.CaptureIndicator);
                 RunUntil(window, () => window.CaptureIndicator.Flyout.IsOpen);
                 var indicatorFile = Save(window, "capture-indicator.png");
