@@ -339,7 +339,8 @@ public sealed class WindowBindingTests
         Assert.False(foreign.Succeeded);
         Assert.Equal(
         [
-            "onerror Uncaught RangeError: listener \"test.js\" 0 0 RangeError: listener", "Uncaught RangeError: listener",
+            // Line and column are where the error was made (#1497: the frames of Error.prototype.stack and uncaught errors).
+            "onerror Uncaught RangeError: listener \"test.js\" 2 40 RangeError: listener", "Uncaught RangeError: listener",
             "onerror Script error. \"\" 0 0 null",
         ], _host.Lines);
     }
