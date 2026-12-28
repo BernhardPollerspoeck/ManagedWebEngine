@@ -415,7 +415,20 @@ internal sealed partial class Realm : IScriptRealm
             return new ScriptResult(new ScriptError(ScriptErrorKind.Runtime, "TypeError: The callback is not a function of this realm", null, _options.DocumentUrl, 0, 0) { Name = "TypeError" });
         }
 
-        var args = arguments?.Select(FromHost).ToArray() ?? [];
+        // The arguments become values of this realm with it as the current realm: a WebAssembly.Module or Memory of a message
+        // is made by the realm's WebAssembly script (#1572), as DefineGlobal converts its value.
+        var previous = Operations.CurrentRealm;
+        Operations.CurrentRealm = this;
+        object[] args;
+        try
+        {
+            args = arguments?.Select(FromHost).ToArray() ?? [];
+        }
+        finally
+        {
+            Operations.CurrentRealm = previous;
+        }
+
         _enteringMicrotask = scriptCallback.Microtask;
         return RunReported(_options.DocumentUrl, () => function.Call(Undefined.Value, args));
     }

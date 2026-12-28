@@ -88,6 +88,52 @@ public sealed class WasmBindingsTests
     }
 
     [Fact]
+    public void A_shared_memory_posted_to_another_realm_shares_its_bytes_lock_and_waiters()
+    {
+        // #1572: the receiving realm's buffer is over the sender's block, so its notify wakes the sender's waitAsync.
+        var wasm = new WasmCompilerEngine();
+        (IScriptRealm Realm, TestHost Host) NewRealm()
+        {
+            var document = new Document(Url.TryParse("https://example.test/page.html", null, out var url) ? url! : throw new InvalidOperationException());
+            document.AppendChild(document.CreateElement("html"));
+            var host = new TestHost { Wasm = wasm };
+            return (new ILScriptEngine().CreateRealm(new ScriptRealmOptions("https://example.test/page.html", host)
+            {
+                Document = document,
+                CrossOriginIsolated = true,
+            }), host);
+        }
+
+        var (from, fromHost) = NewRealm();
+        var (to, toHost) = NewRealm();
+        Assert.True(from.Evaluate(new ScriptSource("""
+            var memory = new WebAssembly.Memory({ initial: 1, maximum: 2, shared: true });
+            var view = new Int32Array(memory.buffer);
+            view[1] = 42;
+            Atomics.waitAsync(view, 0, 0).value.then(result => console.log('woken ' + result + ' ' + view[2]));
+            """, "from.js")).Succeeded);
+        var data = from.Serialize(new ScriptArgument(ObjectId: Handle(from, "memory")));
+
+        ScriptCallback? onMessage = null;
+        to.DefineGlobal("listen", new ScriptFunction(arguments =>
+        {
+            onMessage = arguments[0] as ScriptCallback;
+            return null;
+        }));
+        Assert.True(to.Evaluate(new ScriptSource("""
+            listen(m => {
+              const view = new Int32Array(m.buffer);
+              view[2] = 7;
+              console.log(m instanceof WebAssembly.Memory, view[1], Atomics.add(view, 3, 1), Atomics.notify(view, 0));
+            });
+            """, "to.js")).Succeeded);
+        Assert.True(to.Invoke(onMessage!, [data]).Succeeded);
+        Assert.Equal(["true 42 0 1"], toHost.Lines);
+        fromHost.RunEventLoop(from);
+        Assert.Equal(["woken ok 7"], fromHost.Lines);
+    }
+
+    [Fact]
     public void A_call_that_runs_past_its_own_time_limit_is_stopped()
     {
         var (_, result) = Run($$"""
@@ -98,4 +144,8 @@ public sealed class WasmBindingsTests
         Assert.Equal(ScriptErrorKind.Limit, result.Error!.Kind);
         Assert.Equal("The WebAssembly code ran longer than the time limit and was stopped.", result.Error.Message);
     }
+
+    /// <summary>The handle of the object an expression gives.</summary>
+    private static string Handle(IScriptRealm realm, string expression) =>
+        realm.EvaluateValue(expression, new ScriptValueOptions()).Result.Value?.ObjectId ?? throw new InvalidOperationException(expression);
 }

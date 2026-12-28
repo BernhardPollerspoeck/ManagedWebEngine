@@ -8,6 +8,13 @@ public sealed class CustomElementTests
 {
     private static (string Lines, Document Document) Run(string script, Action<Document>? build = null)
     {
+        var (realm, host, document) = Start(script, build);
+        return (string.Join("|", host.Lines), document);
+    }
+
+    /// <summary>A realm over a document with html, head and body: the script ran, and the event loop after it.</summary>
+    private static (IScriptRealm Realm, TestHost Host, Document Document) Start(string script, Action<Document>? build = null)
+    {
         var document = new Document(Url.TryParse("https://example.test/page.html", null, out var url) ? url! : throw new InvalidOperationException());
         var html = document.AppendChild(document.CreateElement("html"));
         html.AppendChild(document.CreateElement("head"));
@@ -18,7 +25,7 @@ public sealed class CustomElementTests
         var result = realm.Evaluate(new ScriptSource(script, "ce.js"));
         Assert.True(result.Error is null, result.Error?.Message);
         host.RunEventLoop(realm);
-        return (string.Join("|", host.Lines), document);
+        return (realm, host, document);
     }
 
     [Fact]
@@ -146,5 +153,54 @@ public sealed class CustomElementTests
         var field = (Element)document.Body!.FirstChild!.FirstChild!;
         Assert.Equal("v1", field.Internals!.SubmissionValue!.Text);
         Assert.True(field.Internals.HasState("open"));
+    }
+
+    [Fact]
+    public void Adoption_form_reset_report_validity_and_a_shadow_root_against_disabled_shadow_reach_the_script()
+    {
+        var (realm, host, document) = Start("""
+            class XMove extends HTMLElement {
+              adoptedCallback(oldDocument, newDocument) {
+                console.log('adopted ' + (oldDocument === document) + ' ' + (newDocument === other.ownerDocument) + ' ' + (this.ownerDocument !== document));
+              }
+            }
+            customElements.define('x-move', XMove);
+            // A template's content lives in its own inert document: appending there adopts the element.
+            const other = document.createElement('template').content;
+            other.appendChild(document.createElement('x-move'));
+            class XField extends HTMLElement {
+              static formAssociated = true;
+              constructor() { super(); this.internals = this.attachInternals(); }
+              formResetCallback() { console.log('reset ' + this.localName); }
+            }
+            customElements.define('x-field', XField);
+            const field = document.createElement('x-field');
+            document.body.appendChild(field);
+            field.addEventListener('invalid', e => console.log('invalid ' + e.cancelable));
+            field.internals.setValidity({ customError: true }, 'No');
+            console.log(field.internals.reportValidity());
+            class XShadowed extends HTMLElement { static disabledFeatures = ['shadow']; }
+            customElements.define('x-shadowed', XShadowed);
+            const shadowed = document.body.firstElementChild;
+            console.log(shadowed.localName, shadowed instanceof XShadowed);
+            """, document =>
+        {
+            // An element that has a shadow root before its class with disabledFeatures "shadow" is defined: its upgrade fails.
+            var shadowed = document.CreateElement("x-shadowed");
+            shadowed.AttachShadow(ShadowRootMode.Open, false, SlotAssignmentMode.Named, false, false);
+            document.Body!.AppendChild(shadowed);
+        });
+        Assert.Equal("adopted true true true|invalid true|false"
+            + "|Uncaught NotSupportedError: Failed to upgrade the custom element: it has a shadow root but disabled shadow roots|x-shadowed false",
+            string.Join("|", host.Lines));
+        var shadowed = (Element)document.Body!.FirstChild!;
+        Assert.Equal(CustomElementState.Failed, shadowed.CustomElementState);
+
+        // The form's reset algorithm (Core's) tells the document's reactions outside script: the backup queue's microtask runs it.
+        host.Lines.Clear();
+        var field = (Element)document.Body.LastChild!;
+        document.CustomElementReactions!.FormReset(field);
+        host.RunEventLoop(realm);
+        Assert.Equal(["reset x-field"], host.Lines);
     }
 }
