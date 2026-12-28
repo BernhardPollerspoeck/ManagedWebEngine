@@ -79,7 +79,7 @@ internal sealed partial class DomBindings
                 slot.Assign(nodes);
                 return Undefined.Value;
             }),
-        ]);
+        ], HtmlConstructor: true);
 
         yield return new InterfaceDefinition("DOMImplementation", null, 0, null,
         [

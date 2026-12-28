@@ -89,6 +89,9 @@ public sealed class CustomElementTests
             customElements.define('fancy-button', FancyButton, { extends: 'button' });
             const button = document.createElement('button', { is: 'fancy-button' });
             console.log(button instanceof FancyButton, button instanceof HTMLButtonElement, button.fancy, button.localName);
+            class FancySlot extends HTMLSlotElement {}
+            customElements.define('fancy-slot', FancySlot, { extends: 'slot' });
+            console.log(new FancySlot().localName);
             const clone = pending.cloneNode(false);
             console.log(clone instanceof XUp, clone.made);
             class Bad extends HTMLElement { constructor() { super(); throw new Error('boom'); } }
@@ -101,7 +104,7 @@ public sealed class CustomElementTests
             element.SetAttribute("a", "1");
             document.Body!.AppendChild(element);
         });
-        Assert.Equal("x-up true undefined|connected true|true hi 1|false|late ctor|true|true true true button|true true|Uncaught Error: boom|true", lines);
+        Assert.Equal("x-up true undefined|connected true|true hi 1|false|late ctor|true|true true true button|slot|true true|Uncaught Error: boom|true", lines);
     }
 
     [Fact]

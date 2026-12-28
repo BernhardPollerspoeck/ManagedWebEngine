@@ -1,5 +1,4 @@
 using ManagedWebEngine.Dom;
-using ManagedWebEngine.Script.Bindings;
 
 namespace ManagedWebEngine.Script.IL.Bindings;
 
@@ -85,7 +84,11 @@ internal sealed partial class DomBindings
             : Realm.ObjectPrototype;
         var prototype = new JsObject(parentPrototype);
         var name = definition.Name;
-        var htmlLocalNames = definition.HtmlConstructor && name != "HTMLElement" ? HtmlInterfaces.All.First(i => i.Name == name).LocalNames : null;
+        // The local names an [HTMLConstructor] interface constructs (the interface's own, as the element wrappers choose it);
+        // none for HTMLElement, whose constructor makes autonomous custom elements.
+        string[]? htmlLocalNames = definition.HtmlConstructor && name != "HTMLElement"
+            ? [.. _htmlInterfaceByLocalName.Where(pair => pair.Value == name).Select(pair => pair.Key)]
+            : null;
         var interfaceObject = new NativeFunction(Realm, name, definition.ConstructorLength,
             (_, _) => throw Operations.TypeError(
                 $"Failed to construct '{name}': Please use the 'new' operator, this DOM object constructor cannot be called as a function."),
