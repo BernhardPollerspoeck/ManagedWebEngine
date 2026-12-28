@@ -71,10 +71,20 @@ internal static partial class Runtime
         }
     }
 
-    public static object MakeFunction(FunctionTemplate template, Env? closure) => new ScriptFunctionObject(R, template, closure);
+    /// <summary>
+    /// A function object of <paramref name="template"/>, made by the code of <paramref name="creator"/> (null: a script's,
+    /// a module's or eval code's top level): it keeps the URL of the script it is in, the referrer of an import() in it
+    /// when it runs later (#1571).
+    /// </summary>
+    public static object MakeFunction(FunctionTemplate template, Env? closure, ScriptFunctionObject? creator) =>
+        new ScriptFunctionObject(R, template, closure) { ScriptUrl = creator is null ? R.RunningScriptUrl : creator.ScriptUrl };
 
-    /// <summary>import(specifier, options) of a module (<paramref name="referrer"/>) or a script (null).</summary>
-    public static object DynamicImport(object specifier, object options, ModuleRecord? referrer) => R.DynamicImport(specifier, options, referrer);
+    /// <summary>
+    /// import(specifier, options) of a module (<paramref name="referrer"/>) or a script (null), in the code of
+    /// <paramref name="callee"/> (null: top-level code).
+    /// </summary>
+    public static object DynamicImport(object specifier, object options, ModuleRecord? referrer, ScriptFunctionObject? callee) =>
+        R.DynamicImport(specifier, options, referrer, callee?.ScriptUrl);
 
     /// <summary>A variable's value as code reads it: a lazily concatenated string (#1419) flattened.</summary>
     public static object Flat(object value) => value is JsRope rope ? rope.ToString() : value;

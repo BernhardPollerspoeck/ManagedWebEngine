@@ -19,6 +19,9 @@ internal sealed partial class Realm
     /// <summary>The URL of the running classic script: the referrer of an import() in it.</summary>
     private string? _scriptUrl;
 
+    /// <summary>The URL of the running classic script (null between scripts): the script of the functions its top level makes.</summary>
+    public string? RunningScriptUrl => _scriptUrl;
+
     public ScriptResult EvaluateModule(ScriptSource source, bool inline = false)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -646,7 +649,7 @@ internal sealed partial class Realm
     /// import(specifier, options) (13.3.10.1): a promise of the module's namespace; loads, links and evaluates the graph in
     /// this job (the host fetches synchronously), so an error anywhere rejects the promise.
     /// </summary>
-    public object DynamicImport(object specifier, object options, ModuleRecord? referrer)
+    public object DynamicImport(object specifier, object options, ModuleRecord? referrer, string? functionScriptUrl = null)
     {
         var promise = new JsPromise(PromisePrototype);
         try
@@ -691,7 +694,8 @@ internal sealed partial class Realm
             }
 
             // The host's loading completes in a later job (HostLoadImportedModule), never inside the evaluation that asked.
-            var referrerUrl = referrer?.Url ?? _scriptUrl ?? _options.DocumentUrl;
+            // A function's own script first: an import() in a callback runs after its script's evaluation ended (#1571).
+            var referrerUrl = referrer?.Url ?? functionScriptUrl ?? _scriptUrl ?? _options.DocumentUrl;
             PerformPromiseThen(PromiseResolveIntrinsic(Undefined.Value), _ =>
             {
                 try

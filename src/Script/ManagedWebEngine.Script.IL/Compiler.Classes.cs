@@ -224,7 +224,7 @@ internal sealed partial class Compiler
             var constructor = constructorNode is not null
                 ? MakeFunction(constructorNode.Value, name, kind)
                 : E.Call(Rt(nameof(Runtime.MakeFunction)), E.Constant(new FunctionTemplate(
-                    derived ? ClassRuntime.DefaultDerivedConstructor : ClassRuntime.DefaultBaseConstructor, kind, name)), CurrentEnv());
+                    derived ? ClassRuntime.DefaultDerivedConstructor : ClassRuntime.DefaultBaseConstructor, kind, name)), CurrentEnv(), CalleeOrNull());
             var source = _source is not null && node.End.Offset <= _source.Length ? _source[node.Start.Offset..node.End.Offset] : null;
             list.Add(E.Call(builder, Cb(nameof(ClassBuilder.SetConstructor)), constructor, E.Constant(name), E.Constant(source, typeof(string))));
 

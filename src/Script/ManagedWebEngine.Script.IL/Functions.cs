@@ -136,6 +136,9 @@ internal sealed class ScriptFunctionObject : JsFunction
 
     public Env? Closure { get; }
 
+    /// <summary>The URL of the classic script the function is in (null: unknown), the referrer of an import() in it (#1571).</summary>
+    public string? ScriptUrl { get; init; }
+
     /// <summary>[[HomeObject]]: the object whose prototype <c>super.x</c> looks in (methods of classes and object literals).</summary>
     public JsObject? HomeObject { get; set; }
 

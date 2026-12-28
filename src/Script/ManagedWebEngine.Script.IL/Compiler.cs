@@ -528,7 +528,7 @@ internal sealed partial class Compiler
     private E MakeFunction(IFunction node, string name, FunctionKind kind, int? sourceStart = null)
     {
         var template = new FunctionTemplate(node, _scope, kind, node.Id?.Name ?? name, _source, sourceStart);
-        return E.Call(Rt(nameof(Runtime.MakeFunction)), E.Constant(template), CurrentEnv());
+        return E.Call(Rt(nameof(Runtime.MakeFunction)), E.Constant(template), CurrentEnv(), CalleeOrNull());
     }
 
     // ----- Statements -----
