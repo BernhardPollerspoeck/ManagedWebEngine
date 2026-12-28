@@ -1,4 +1,5 @@
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.WebAudio;
 
 namespace ManagedWebEngine.Script.IL.Tests;
 
@@ -18,6 +19,9 @@ internal sealed class TestHost : IScriptHost
 
     public Queue<ScriptCallback> Timers { get; } = new();
 
+    /// <summary>The host's tasks with arguments, run in order after the microtasks and before the timers.</summary>
+    public Queue<(ScriptCallback Callback, object?[] Arguments)> Tasks { get; } = new();
+
     public int SetTimer(ScriptCallback callback, double delayMilliseconds, bool repeat)
     {
         Timers.Enqueue(callback);
@@ -36,6 +40,18 @@ internal sealed class TestHost : IScriptHost
                 {
                     Lines.Add("error: " + result.Error!.Message);
                 }
+            }
+
+            // A task of the host with its arguments (an audio context's state change and completions) before the timers.
+            if (Tasks.TryDequeue(out var task))
+            {
+                var taskResult = realm.Invoke(task.Callback, task.Arguments);
+                if (!taskResult.Succeeded)
+                {
+                    Lines.Add("error: " + taskResult.Error!.Message);
+                }
+
+                continue;
             }
 
             if (!Timers.TryDequeue(out var timer))
@@ -465,5 +481,54 @@ internal sealed class TestHost : IScriptHost
         public void Send(bool text, byte[] data) => Sent.Add((text ? "text " : "binary ") + System.Text.Encoding.UTF8.GetString(data));
 
         public void Close(int? code, string reason) => Sent.Add($"close {code} {reason}");
+    }
+
+    /// <summary>The Web Audio engine of the audio contexts (#1579); null: no Web Audio.</summary>
+    public IWebAudioEngine? WebAudio { get; init; }
+
+    /// <summary>A real-time context over a graph of <see cref="WebAudio"/>: suspended until resume, its changes as tasks.</summary>
+    public IScriptAudioContext? CreateAudioContext(float? sampleRate, ScriptCallback onStateChange, ScriptCallback onEnded) =>
+        WebAudio is null ? null : new TestAudioContext(this, WebAudio.CreateGraph(sampleRate ?? 48000, 2), onStateChange);
+
+    public IAudioGraph? CreateOfflineAudioGraph(int channels, float sampleRate, ScriptCallback onEnded) =>
+        WebAudio?.CreateGraph(sampleRate, channels);
+
+    /// <summary>Renders at once; the completion runs as a task of its own after the microtasks (queued as a timer).</summary>
+    public Task<float[][]>? RenderOfflineAudio(IAudioGraph graph, int length, ScriptCallback completion)
+    {
+        Timers.Enqueue(completion);
+        return Task.FromResult(graph.RenderOffline(length));
+    }
+
+    /// <summary>An audio context without an audio device: the state changes at once, the completion follows the state change.</summary>
+    private sealed class TestAudioContext(TestHost host, IAudioGraph graph, ScriptCallback onStateChange) : IScriptAudioContext
+    {
+        public IAudioGraph Graph { get; } = graph;
+
+        public string State { get; private set; } = "suspended";
+
+        public double CurrentTime => 0.25;
+
+        public double BaseLatency => 0.01;
+
+        public double OutputLatency => 0.02;
+
+        public Task Resume(ScriptCallback completion) => Change("running", completion);
+
+        public Task Suspend(ScriptCallback completion) => Change("suspended", completion);
+
+        public Task Close(ScriptCallback completion) => Change("closed", completion);
+
+        private Task Change(string state, ScriptCallback completion)
+        {
+            if (State != state)
+            {
+                State = state;
+                host.Tasks.Enqueue((onStateChange, [state]));
+            }
+
+            host.Tasks.Enqueue((completion, [null]));
+            return Task.CompletedTask;
+        }
     }
 }

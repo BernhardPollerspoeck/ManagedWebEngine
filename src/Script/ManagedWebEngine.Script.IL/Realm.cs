@@ -122,6 +122,8 @@ internal sealed partial class Realm : IScriptRealm
                     _ = new ClipboardBindings(this);
                     _ = new WebCodecsBindings(this, Bindings);
                 }
+                // Web Audio (#1510, #1579): the JavaScript Jint runs, over the audio graphs the host keeps.
+                _ = new WebAudioBindings(this, Bindings);
             }
 
             // WebAssembly (#1253, #1258, #1496): the JavaScript Jint runs; no WebAssembly global without the host's engine.

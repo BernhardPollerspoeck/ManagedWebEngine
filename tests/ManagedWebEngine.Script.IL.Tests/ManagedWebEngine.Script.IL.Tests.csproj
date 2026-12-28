@@ -6,5 +6,7 @@
     <!-- The WebGL validation layer over the fake GL of its own tests, for the WebGL bindings (CanvasBindingsTests.cs, #1577). -->
     <ProjectReference Include="..\..\src\Gpu\ManagedWebEngine.Gpu.WebGl\ManagedWebEngine.Gpu.WebGl.csproj" />
     <Compile Include="..\ManagedWebEngine.Gpu.WebGl.Tests\FakeGles.cs" Link="FakeGles.cs" />
+    <!-- The managed Web Audio renderer behind the offline contexts of the Web Audio tests (WebAudioBindingsTests.cs, #1579). -->
+    <ProjectReference Include="..\..\src\Media\ManagedWebEngine.WebAudio\ManagedWebEngine.WebAudio.csproj" />
   </ItemGroup>
 </Project>
