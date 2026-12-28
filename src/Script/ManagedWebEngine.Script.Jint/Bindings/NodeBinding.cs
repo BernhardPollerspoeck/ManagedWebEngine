@@ -1,10 +1,9 @@
-using System.Runtime.CompilerServices;
 using Jint;
 using Jint.Native;
 using Jint.Native.Object;
 using Jint.Runtime;
 using ManagedWebEngine.Dom;
-using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Script.Bindings;
 
 namespace ManagedWebEngine.Script.Jint.Bindings;
 
@@ -33,7 +32,7 @@ internal sealed partial class DomBindings
         Accessor(node, "nodeName", t => This<Node>(t).NodeName);
         Accessor(node, "ownerDocument", t => Wrap(This<Node>(t).OwnerDocument));
         Accessor(node, "isConnected", t => This<Node>(t).IsConnected);
-        Accessor(node, "baseURI", t => DocumentBaseUrl(This<Node>(t).NodeDocument));
+        Accessor(node, "baseURI", t => NodeOperations.DocumentBaseUrl(This<Node>(t).NodeDocument));
         Accessor(node, "parentNode", t => Wrap(This<Node>(t).ParentNode));
         Accessor(node, "parentElement", t => Wrap(This<Node>(t).ParentElement));
         Accessor(node, "firstChild", t => Wrap(This<Node>(t).FirstChild));
@@ -93,63 +92,8 @@ internal sealed partial class DomBindings
         // compareDocumentPosition (DOM 4.4, #1421: the WPT editing harness orders its boundary points with it); attributes are no
         // nodes of their own here.
         Method(node, "compareDocumentPosition", 1, (t, args) =>
-        {
-            var self = This<Node>(t);
-            var other = ToNode(args, 0, "compareDocumentPosition");
-            if (self == other)
-            {
-                return 0;
-            }
-
-            if (self.GetRootNode() != other.GetRootNode())
-            {
-                // Disconnected: preceding or following, consistently for the pair.
-                return 1 | 32 | (RuntimeHelpers.GetHashCode(other) < RuntimeHelpers.GetHashCode(self) ? 2 : 4);
-            }
-
-            if (other.Contains(self))
-            {
-                return 8 | 2;
-            }
-
-            if (self.Contains(other))
-            {
-                return 16 | 4;
-            }
-
-            return Dom.Range.CompareTreeOrder(other, self) < 0 ? 2 : 4;
-        });
+            NodeOperations.CompareDocumentPosition(This<Node>(t), ToNode(args, 0, "compareDocumentPosition")));
         Method(node, "isSameNode", 1, (t, args) => This<Node>(t) == ToNullableNode(args, 0, "isSameNode"));
-    }
-
-    /// <summary>
-    /// The document base URL (HTML): the href of the first base element with one, in tree order, parsed against the
-    /// document's URL; otherwise the document's URL. Blazor reads it as document.baseURI for its navigation manager.
-    /// </summary>
-    private static string DocumentBaseUrl(Document document)
-    {
-        static Element? FirstBaseWithHref(Element element)
-        {
-            if (element.LocalName == HtmlNames.Base && element.IsHtml && element.HasAttribute("href"))
-            {
-                return element;
-            }
-
-            for (var child = element.FirstElementChild; child is not null; child = child.NextElementSibling)
-            {
-                if (FirstBaseWithHref(child) is { } found)
-                {
-                    return found;
-                }
-            }
-
-            return null;
-        }
-
-        return document.DocumentElement is { } root && FirstBaseWithHref(root) is { } baseElement
-            && Url.TryParse(baseElement.GetAttribute("href")!, document.Url, out var url) && url is not null
-            ? url.Href
-            : document.Url.Href;
     }
 
     /// <summary>ParentNode (Document, DocumentFragment, Element): element children, append/prepend and the selector queries.</summary>
@@ -161,31 +105,19 @@ internal sealed partial class DomBindings
             return wrapper.Children ??= new HtmlCollectionWrapper(this, _prototypes["HTMLCollection"], wrapper.Node, childrenOnly: true,
                 static _ => true);
         });
-        Accessor(prototype, "firstElementChild", t => Wrap(ElementSiblings(This<Node>(t).FirstChild, forward: true)));
-        Accessor(prototype, "lastElementChild", t => Wrap(ElementSiblings(This<Node>(t).LastChild, forward: false)));
-        Accessor(prototype, "childElementCount", t =>
-        {
-            var count = 0;
-            for (var child = This<Node>(t).FirstChild; child is not null; child = child.NextSibling)
-            {
-                if (child is Element)
-                {
-                    count++;
-                }
-            }
-
-            return count;
-        });
+        Accessor(prototype, "firstElementChild", t => Wrap(NodeOperations.ElementSibling(This<Node>(t).FirstChild, forward: true)));
+        Accessor(prototype, "lastElementChild", t => Wrap(NodeOperations.ElementSibling(This<Node>(t).LastChild, forward: false)));
+        Accessor(prototype, "childElementCount", t => NodeOperations.ChildElementCount(This<Node>(t)));
         Method(prototype, "append", 0, (t, args) =>
         {
             var parent = This<Node>(t);
-            parent.AppendChild(ConvertNodesIntoNode(parent.NodeDocument, args));
+            parent.AppendChild(NodeOperations.ConvertNodesIntoNode(parent.NodeDocument, NodesOrStrings(args)));
             return JsValue.Undefined;
         });
         Method(prototype, "prepend", 0, (t, args) =>
         {
             var parent = This<Node>(t);
-            parent.InsertBefore(ConvertNodesIntoNode(parent.NodeDocument, args), parent.FirstChild);
+            parent.InsertBefore(NodeOperations.ConvertNodesIntoNode(parent.NodeDocument, NodesOrStrings(args)), parent.FirstChild);
             return JsValue.Undefined;
         });
         Method(prototype, "querySelector", 1, (t, args) =>
@@ -199,54 +131,17 @@ internal sealed partial class DomBindings
     {
         Method(prototype, "before", 0, (t, args) =>
         {
-            var self = This<Node>(t);
-            if (self.ParentNode is not { } parent)
-            {
-                return JsValue.Undefined;
-            }
-
-            var nodes = NodesOf(args);
-            var viablePrevious = self.PreviousSibling;
-            while (viablePrevious is not null && nodes.Contains(viablePrevious))
-            {
-                viablePrevious = viablePrevious.PreviousSibling;
-            }
-
-            var node = ConvertNodesIntoNode(self.NodeDocument, args);
-            parent.InsertBefore(node, viablePrevious is null ? parent.FirstChild : viablePrevious.NextSibling);
+            NodeOperations.Before(This<Node>(t), NodesOrStrings(args));
             return JsValue.Undefined;
         });
         Method(prototype, "after", 0, (t, args) =>
         {
-            var self = This<Node>(t);
-            if (self.ParentNode is not { } parent)
-            {
-                return JsValue.Undefined;
-            }
-
-            var viableNext = ViableNextSibling(self, NodesOf(args));
-            parent.InsertBefore(ConvertNodesIntoNode(self.NodeDocument, args), viableNext);
+            NodeOperations.After(This<Node>(t), NodesOrStrings(args));
             return JsValue.Undefined;
         });
         Method(prototype, "replaceWith", 0, (t, args) =>
         {
-            var self = This<Node>(t);
-            if (self.ParentNode is not { } parent)
-            {
-                return JsValue.Undefined;
-            }
-
-            var viableNext = ViableNextSibling(self, NodesOf(args));
-            var node = ConvertNodesIntoNode(self.NodeDocument, args);
-            if (self.ParentNode == parent)
-            {
-                parent.ReplaceChild(node, self);
-            }
-            else
-            {
-                parent.InsertBefore(node, viableNext);
-            }
-
+            NodeOperations.ReplaceWith(This<Node>(t), NodesOrStrings(args));
             return JsValue.Undefined;
         });
         Method(prototype, "remove", 0, (t, _) =>
@@ -259,73 +154,19 @@ internal sealed partial class DomBindings
     /// <summary>NonDocumentTypeChildNode (Element, CharacterData): the element siblings.</summary>
     private void DefineNonDocumentTypeChildNode(ObjectInstance prototype)
     {
-        Accessor(prototype, "previousElementSibling", t => Wrap(ElementSiblings(This<Node>(t).PreviousSibling, forward: false)));
-        Accessor(prototype, "nextElementSibling", t => Wrap(ElementSiblings(This<Node>(t).NextSibling, forward: true)));
+        Accessor(prototype, "previousElementSibling", t => Wrap(NodeOperations.ElementSibling(This<Node>(t).PreviousSibling, forward: false)));
+        Accessor(prototype, "nextElementSibling", t => Wrap(NodeOperations.ElementSibling(This<Node>(t).NextSibling, forward: true)));
     }
 
-    private static Element? ElementSiblings(Node? start, bool forward)
+    /// <summary>A (Node or DOMString) argument list for the shared steps: nodes of this realm as they are, everything else as its string.</summary>
+    private List<object> NodesOrStrings(JsValue[] args)
     {
-        for (var node = start; node is not null; node = forward ? node.NextSibling : node.PreviousSibling)
-        {
-            if (node is Element element)
-            {
-                return element;
-            }
-        }
-
-        return null;
-    }
-
-    private static Node? ViableNextSibling(Node self, HashSet<Node> nodes)
-    {
-        var next = self.NextSibling;
-        while (next is not null && nodes.Contains(next))
-        {
-            next = next.NextSibling;
-        }
-
-        return next;
-    }
-
-    private HashSet<Node> NodesOf(JsValue[] args)
-    {
-        var nodes = new HashSet<Node>();
+        var items = new List<object>(args.Length);
         foreach (var arg in args)
         {
-            if (arg is NodeWrapper wrapper && wrapper.Bindings == this)
-            {
-                nodes.Add(wrapper.Node);
-            }
+            items.Add(arg is NodeWrapper wrapper && wrapper.Bindings == this ? wrapper.Node : TypeConverter.ToString(arg));
         }
 
-        return nodes;
-    }
-
-    /// <summary>
-    /// The DOM standard's "convert nodes into a node": strings become Text nodes; one node is returned as it is, several
-    /// are moved into a new DocumentFragment.
-    /// </summary>
-    private Node ConvertNodesIntoNode(Document document, JsValue[] args)
-    {
-        var nodes = new List<Node>(args.Length);
-        foreach (var arg in args)
-        {
-            nodes.Add(arg is NodeWrapper wrapper && wrapper.Bindings == this
-                ? wrapper.Node
-                : document.CreateTextNode(TypeConverter.ToString(arg)));
-        }
-
-        if (nodes.Count == 1)
-        {
-            return nodes[0];
-        }
-
-        var fragment = document.CreateDocumentFragment();
-        foreach (var node in nodes)
-        {
-            fragment.AppendChild(node);
-        }
-
-        return fragment;
+        return items;
     }
 }

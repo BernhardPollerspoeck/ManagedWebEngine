@@ -9,8 +9,7 @@ New features of the core appear on `WebView.Core` even before this wrapper forwa
 
 ## Use
 
-The control contains no engine. The host builds one (for example with `InProcessEngine.Start` of ManagedWebEngine.Core,
-or out of process with ManagedWebEngine.Ipc) and passes its `IEngineConnection` before the control's handle is created:
+The control contains no engine. The host builds one and passes its `IEngineConnection` before the control's handle is created. Recommended (#1488): renderer processes (`RendererProcessManager` of ManagedWebEngine.Ipc) with the sandbox and `RendererProcessOptions.RecommendedMemoryLimitBytes`, so a crash or a page that takes too much memory hits only its own page; `InProcessEngine.Start` of ManagedWebEngine.Core runs the engine in your process (tests, hosts that cannot start a second program). See ManagedWebEngine.Host.Core's README, "Recommended configuration".
 
 ```csharp
 var view = new WebView { Dock = DockStyle.Fill, Connection = connection };

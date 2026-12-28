@@ -100,7 +100,7 @@ internal sealed partial class Realm
 
         Method(GlobalObject, "queueMicrotask", 1, (_, a) =>
         {
-            Host.QueueMicrotask(new Callback(A(a, 0) as JsFunction ?? throw TypeError("The callback provided as parameter 1 is not a function.")));
+            QueueMicrotask(new Callback(A(a, 0) as JsFunction ?? throw TypeError("The callback provided as parameter 1 is not a function.")));
             return Undefined.Value;
         });
         Method(GlobalObject, "setTimeout", 2, (_, a) => (double)Host.SetTimer(new Callback(A(a, 0) as JsFunction ?? throw TypeError("The callback is not a function.")), ToNumber(A(a, 1)) is var d && double.IsNaN(d) ? 0 : d, false));

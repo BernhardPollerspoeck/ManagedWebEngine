@@ -88,7 +88,36 @@ internal sealed class TestHost : IScriptHost
         return Modules.TryGetValue(url, out var text) ? new ScriptSource(text, url) : null;
     }
 
-    public IReadOnlyDictionary<string, string> GetComputedStyle(Element element, string? pseudoElement) => throw new NotSupportedException();
+    /// <summary>The computed style every element gets (#1475).</summary>
+    public Dictionary<string, string> ComputedStyle { get; } = new(StringComparer.Ordinal) { ["color"] = "rgb(0, 0, 0)", ["font-size"] = "16px" };
+
+    public IReadOnlyDictionary<string, string> GetComputedStyle(Element element, string? pseudoElement) => ComputedStyle;
+
+    /// <summary>The observers' and idle callbacks' callbacks by id (#1475), and the targets observed, as "kind id tag".</summary>
+    public List<ScriptCallback> ObserverCallbacks { get; } = [];
+
+    public int CreateIntersectionObserver(ScriptIntersectionOptions options, ScriptCallback callback)
+    {
+        Calls.Add($"intersection {string.Join(",", options.RootMargin.Select(m => m.Value + (m.Percent ? "%" : "px")))} {string.Join(",", options.Thresholds)}");
+        ObserverCallbacks.Add(callback);
+        return ObserverCallbacks.Count;
+    }
+
+    public void ObserveIntersection(int observer, Element target) => Calls.Add($"observe intersection {observer} {target.LocalName}");
+
+    public int CreateResizeObserver(ScriptCallback callback)
+    {
+        ObserverCallbacks.Add(callback);
+        return ObserverCallbacks.Count;
+    }
+
+    public void ObserveResize(int observer, Element target, ScriptResizeBox box) => Calls.Add($"observe resize {observer} {target.LocalName} {box}");
+
+    public int RequestIdleCallback(ScriptCallback callback, double timeoutMilliseconds)
+    {
+        ObserverCallbacks.Add(callback);
+        return ObserverCallbacks.Count;
+    }
 
     public ElementLayout? GetElementLayout(Element element) => throw new NotSupportedException();
 
@@ -96,33 +125,107 @@ internal sealed class TestHost : IScriptHost
 
     public void ScrollIntoView(Element element, bool alignToTop, ScriptScrollBehavior behavior) => throw new NotSupportedException();
 
-    public ScriptViewport GetViewport() => throw new NotSupportedException();
+    public ScriptViewport GetViewport() => new(800, 600, 1, 0, 0);
 
-    public void ScrollViewport(double x, double y, ScriptScrollBehavior behavior, bool relative) => throw new NotSupportedException();
+    public void ScrollViewport(double x, double y, ScriptScrollBehavior behavior, bool relative) => Calls.Add($"scroll {x} {y}");
 
-    public int RequestAnimationFrame(ScriptCallback callback) => throw new NotSupportedException();
+    /// <summary>The animation frame callbacks, in the order they were requested (#1475).</summary>
+    public List<ScriptCallback> Frames { get; } = [];
 
-    public void CancelAnimationFrame(int id) => throw new NotSupportedException();
+    public int RequestAnimationFrame(ScriptCallback callback)
+    {
+        Frames.Add(callback);
+        return Frames.Count;
+    }
 
-    public bool MatchMedia(string query) => false;
+    public void CancelAnimationFrame(int id) => Calls.Add($"cancelAnimationFrame {id}");
 
-    public string DocumentUrl => "about:blank";
+    /// <summary>The host calls of the window's bindings (navigation, history, dialogs, scrolling), in order (#1475).</summary>
+    public List<string> Calls { get; } = [];
 
-    public void Navigate(string url, bool replace) => throw new NotSupportedException();
+    /// <summary>When set, event handler content attributes are refused (as by a CSP without 'unsafe-inline').</summary>
+    public bool RefuseHandlerAttributes { get; set; }
 
-    public void Reload() => throw new NotSupportedException();
+    public bool AllowsEventHandlerAttribute(Element element, string source) => !RefuseHandlerAttributes;
 
-    public void PushHistory(string url, string? state, bool replace) => throw new NotSupportedException();
+    public ScriptDialogAnswer ShowDialog(ScriptDialogKind kind, string message, string? defaultText)
+    {
+        Calls.Add($"{kind} {message}");
+        return new ScriptDialogAnswer(true, kind == ScriptDialogKind.Prompt ? "answer" : null);
+    }
 
-    public void TraverseHistory(int delta) => throw new NotSupportedException();
+    /// <summary>The media queries that match (#1475).</summary>
+    public HashSet<string> MatchingMedia { get; } = new(StringComparer.Ordinal) { "(min-width: 100px)" };
 
-    public int HistoryLength => 1;
+    public bool MatchMedia(string query) => MatchingMedia.Contains(query);
 
-    public string? HistoryState => null;
+    public string DocumentUrl { get; set; } = "about:blank";
+
+    public void Navigate(string url, bool replace) => Calls.Add($"navigate {url} {replace}");
+
+    public void Reload() => Calls.Add("reload");
+
+    public void PushHistory(string url, string? state, bool replace)
+    {
+        Calls.Add($"push {url} {state} {replace}");
+        HistoryState = state;
+        HistoryLength++;
+    }
+
+    public void TraverseHistory(int delta) => Calls.Add($"traverse {delta}");
+
+    public int HistoryLength { get; private set; } = 1;
+
+    public string? HistoryState { get; private set; }
 
     public ScriptNavigator Navigator { get; } = new("test", "5.0", "Linux", null, ["en"]);
 
-    public Task<ScriptResponse> Fetch(ScriptRequest request, ScriptCallback completion, CancellationToken abort) => throw new NotSupportedException();
+    /// <summary>The answer of fetch's requests, kept with them; without it a request is not supported.</summary>
+    public Func<ScriptRequest, ScriptResponse>? FetchResponse { get; set; }
 
-    public IScriptWebSocket OpenWebSocket(string url, IReadOnlyList<string> protocols, ScriptCallback onEvent) => throw new NotSupportedException();
+    public List<ScriptRequest> Requests { get; } = [];
+
+    /// <summary>Answers at once; the completion runs as the next task, as the engine's network task would.</summary>
+    public Task<ScriptResponse> Fetch(ScriptRequest request, ScriptCallback completion, CancellationToken abort)
+    {
+        var respond = FetchResponse ?? throw new NotSupportedException();
+        Requests.Add(request);
+        Timers.Enqueue(completion);
+        return Task.FromResult(respond(request));
+    }
+
+    /// <summary>The streamed requests of the realm (EventSource): the request and the callback the test reports to.</summary>
+    public List<(ScriptRequest Request, ScriptCallback OnEvent)> Streams { get; } = [];
+
+    public int ClosedStreams { get; private set; }
+
+    public IScriptStream FetchStream(ScriptRequest request, ScriptCallback onEvent)
+    {
+        Streams.Add((request, onEvent));
+        return new TestStream(this);
+    }
+
+    private sealed class TestStream(TestHost host) : IScriptStream
+    {
+        public void Close() => host.ClosedStreams++;
+    }
+
+    /// <summary>The WebSockets the realm opened: the URL, the event callback and what the script sent.</summary>
+    public List<(string Url, ScriptCallback OnEvent, List<string> Sent)> Sockets { get; } = [];
+
+    public IScriptWebSocket OpenWebSocket(string url, IReadOnlyList<string> protocols, ScriptCallback onEvent)
+    {
+        var socket = new TestWebSocket();
+        Sockets.Add((url, onEvent, socket.Sent));
+        return socket;
+    }
+
+    private sealed class TestWebSocket : IScriptWebSocket
+    {
+        public List<string> Sent { get; } = [];
+
+        public void Send(bool text, byte[] data) => Sent.Add((text ? "text " : "binary ") + System.Text.Encoding.UTF8.GetString(data));
+
+        public void Close(int? code, string reason) => Sent.Add($"close {code} {reason}");
+    }
 }

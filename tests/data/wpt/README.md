@@ -226,6 +226,20 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   `.headers`, `resources/nested-sandbox.html`). The static server sends no `.headers` files, so the pages that test a
   response header see none. `idlharness.window.js` is left out (`/resources/WebIDLParser.js` is not vendored). Their pages
   run in the nightly run of every page (`--wpt-testharness-all`), not in the default one.
+- Fullscreen API (#1507), at the same commit: all of `fullscreen/` (`api/`, `model/`, `rendering/` with their
+  `resources/`, and `trusted-click.js`, here already); the files they name outside it (`/resources/testdriver.js`,
+  `testdriver-vendor.js`, `testdriver-actions.js`, `/common/top-layer.js`, `/images/red.png`) were here already. Left out
+  as above and listed in `needs-javascript.txt` (19 tests): `.sub.` (9, with the two `.sub.` resources they load),
+  tentative (3) and `crashtests/` (6), and `idlharness.window.js` (`/resources/WebIDLParser.js` is not vendored); also
+  `META.yml` and `WEB_FEATURES.yml`. Almost every test enters fullscreen with a click or `bless()` of testdriver.js, which
+  the runner does not drive: `needs-https-or-devices.txt` names the 73 vendored tests that need it (72 `testdriver`, one
+  of them also `https`), among them the 6 reftests of `rendering/`, which run nowhere (`fullscreen` is no reftest
+  directory of the runner, and a reftest that cannot enter fullscreen only shows the page before it). Measured when they
+  were vendored (2 cores): testharness.js subtests 92 of 183 (50.3 %, 77 pages, 53 timed out): `fullscreen/api` 91 of
+  161, `fullscreen/model` 0 of 12, `fullscreen/rendering` 1 of 10. The 11 pages without testdriver passed 91 of 95
+  subtests (`historical.html` 85 of 85); the 66 testdriver pages 1 of 88. `baseline-testharness-all.txt` went up by them
+  (41196 + 92 of 92732 + 183). Their pages run in the nightly run of every page (`--wpt-testharness-all`), not in the
+  default one.
 - CSSOM, forms, WebRTC and media capture (#1482), at the same commit: all of `css/cssom/`, `html/semantics/forms/`,
   `webrtc/` and `mediacapture-streams/` (their reftests with their references, testharness.js pages, `.window.js` tests
   and support files, `webrtc/third_party/sdp/`, MIT, with its license), with the files they name in `src`, `href`,

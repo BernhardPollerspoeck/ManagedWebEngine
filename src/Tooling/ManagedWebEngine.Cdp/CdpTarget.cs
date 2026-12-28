@@ -650,6 +650,11 @@ internal sealed class CdpTarget
                 Resolve(_properties, properties.RequestId, properties);
                 break;
 
+            case PermissionRequested permission:
+                // No CDP client answers permission questions here (#1504): refused, prompt, so a page's query does not wait forever.
+                await _browser.Engine.SendAsync(new PermissionAnswered(Page, permission.RequestId, Allowed: false)).ConfigureAwait(false);
+                break;
+
             case AuthenticationRequested login:
                 // No CDP client answers HTTP logins here (#1299): cancelled, the server's 401 page is shown, so no tool hangs.
                 await _browser.Engine.SendAsync(new AuthenticationAnswered(Page, login.RequestId, Cancelled: true)).ConfigureAwait(false);

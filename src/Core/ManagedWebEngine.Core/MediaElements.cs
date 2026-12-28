@@ -252,9 +252,6 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
     private bool EligibleForAutoplay =>
         _element.HasAttribute("autoplay") && Muted && BrowsingContext.FeatureEnabled(_element.NodeDocument, "autoplay");
 
-    /// <summary>Whether the fullscreen button last asked the host for fullscreen.</summary>
-    public bool Fullscreen { get; set; }
-
     public double CurrentTime => Seeking ? _seekTarget : _player is { } player && ReadyState >= HaveMetadata ? player.CurrentTime : _startTime;
 
     public IReadOnlyList<MediaTimeRange> Buffered => _player?.Buffered ?? [];

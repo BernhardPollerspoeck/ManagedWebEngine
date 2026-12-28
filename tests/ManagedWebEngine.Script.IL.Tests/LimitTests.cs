@@ -57,7 +57,7 @@ public sealed class LimitTests
 
         // Kept buffers of 1 MB each: the realm stops at about 128 of them. Each script starts on a collected heap: garbage from
         // before a script that is collected while it runs hides as much of its memory (contracts.md 9.102 "limits").
-        GC.Collect();
+        CollectHeap();
         var buffers = realm.Evaluate(new ScriptSource("var kept = []; for (;;) { kept.push(new ArrayBuffer(1 << 20)); }", "buffers.js"));
         Assert.Equal(ScriptErrorKind.Limit, buffers.Error?.Kind);
         Assert.Equal("The script used more memory than allowed and was stopped.", buffers.Error!.Message);
@@ -65,10 +65,10 @@ public sealed class LimitTests
 
         // An endless array of objects and an endless string (two bytes a character) stop too.
         Assert.True(realm.Evaluate(new ScriptSource("kept = null;", "drop.js")).Succeeded);
-        GC.Collect();
+        CollectHeap();
         Assert.Equal(ScriptErrorKind.Limit, realm.Evaluate(new ScriptSource("var list = []; for (;;) { list.push({ n: list.length }); }", "array.js")).Error?.Kind);
         Assert.True(realm.Evaluate(new ScriptSource("list = null;", "drop.js")).Succeeded);
-        GC.Collect();
+        CollectHeap();
         var text = realm.Evaluate(new ScriptSource("var length = 0; (function () { var piece = 'abcdefghijklmnop'.repeat(64), text = ''; while (true) { text += piece; length += piece.length; } })();", "string.js"));
         Assert.Equal("The script used more memory than allowed and was stopped.", text.Error?.Message);
         AssertNearBudget(realm, "length * 2", budget);
@@ -103,6 +103,18 @@ public sealed class LimitTests
     /// 5 s. These tests check the memory limit, so the time limit must not stop them first.
     /// </summary>
     private static readonly TimeSpan MemoryTestTimeout = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// A collected heap: a full collection, the finalizers it queued, and another collection for what they freed. Garbage of
+    /// earlier tests in the process (compiled code, other realms) that a finalizer still holds would otherwise be freed while
+    /// the script runs and hide as much of its memory (#1453).
+    /// </summary>
+    private static void CollectHeap()
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+    }
 
     /// <summary>What the stopped script kept (an expression of the realm) is the budget within 25 %.</summary>
     private void AssertNearBudget(IScriptRealm realm, string keptBytes, long budget)
