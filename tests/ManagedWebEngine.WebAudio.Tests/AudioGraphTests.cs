@@ -32,6 +32,54 @@ public sealed class AudioGraphTests
     }
 
     [Fact]
+    public void A_parameter_with_an_input_reads_its_intrinsic_value()
+    {
+        // Web Audio 1.6.3: value is the intrinsic value; the input only adds to the computed value (biquad-automation reads it).
+        using var graph = Engine.CreateGraph(Rate, 1);
+        var modulation = Node(graph, AudioNodeKind.ConstantSource);
+        modulation.Param("offset")!.Value = 100;
+        var gain = Node(graph, AudioNodeKind.Gain);
+        var source = Node(graph, AudioNodeKind.ConstantSource);
+        source.Connect(gain, 0, 0);
+        gain.Connect(graph.Destination, 0, 0);
+        modulation.Connect(gain.Param("gain")!, 0);
+        source.Start(0, 0, double.PositiveInfinity);
+        modulation.Start(0, 0, double.PositiveInfinity);
+
+        var output = graph.RenderOffline(128, TestContext.Current.CancellationToken);
+
+        Assert.Equal(101, output[0][0]);
+        Assert.Equal(1, gain.Param("gain")!.Value);
+    }
+
+    [Fact]
+    public void A_linear_ramp_on_a_parameter_and_on_its_input_give_the_same_floats()
+    {
+        // As Chrome, the ramp is value1 + x * (value2 - value1) in float, so 1 + ramp(0 -> 1) is ramp(1 -> 2) bit for bit.
+        using var graph = Engine.CreateGraph(8000, 2);
+        var reference = Node(graph, AudioNodeKind.ConstantSource);
+        reference.Param("offset")!.SetValueAtTime(1, 0);
+        reference.Param("offset")!.LinearRampToValueAtTime(2, 0.25);
+        var tested = Node(graph, AudioNodeKind.ConstantSource);
+        var modulation = Node(graph, AudioNodeKind.ConstantSource);
+        modulation.Param("offset")!.SetValueAtTime(0, 0);
+        modulation.Param("offset")!.LinearRampToValueAtTime(1, 0.25);
+        modulation.Connect(tested.Param("offset")!, 0);
+        var merger = Node(graph, AudioNodeKind.ChannelMerger, new AudioNodeOptions { Channels = 2 });
+        reference.Connect(merger, 0, 0);
+        tested.Connect(merger, 0, 1);
+        merger.Connect(graph.Destination, 0, 0);
+        foreach (var node in new[] { reference, tested, modulation })
+        {
+            node.Start(0, 0, double.PositiveInfinity);
+        }
+
+        var output = graph.RenderOffline(2000, TestContext.Current.CancellationToken);
+
+        Assert.Equal(output[0], output[1]);
+    }
+
+    [Fact]
     public void Released_nodes_leave_the_rendering_once_nothing_plays_into_them()
     {
         using var graph = new AudioGraph(Rate, 1);
@@ -205,6 +253,63 @@ public sealed class AudioGraphTests
         var x = (0.5 + 1) / 2;
         Assert.Equal(1 + Math.Cos(x * Math.PI / 2), output[0][10], 5);
         Assert.Equal(1 + Math.Sin(x * Math.PI / 2), output[1][10], 5);
+    }
+
+    [Fact]
+    public void A_panner_follows_a_position_that_changes_within_a_quantum_sample_by_sample()
+    {
+        // As WPT's test-pannernode-automation: the source moves from the left to the right at frame 1111, inside a quantum.
+        const float rate = 44100;
+        using var graph = Engine.CreateGraph(rate, 2);
+        var oscillator = Node(graph, AudioNodeKind.Oscillator);
+        var panner = Node(graph, AudioNodeKind.Panner);
+        panner.Param("positionX")!.Value = -1;
+        panner.Param("positionY")!.Value = -1;
+        panner.Param("positionZ")!.Value = 1;
+        panner.Param("positionX")!.SetValueAtTime(1, 1111 / rate);
+        oscillator.Connect(panner, 0, 0);
+        panner.Connect(graph.Destination, 0, 0);
+        oscillator.Start(0, 0, double.PositiveInfinity);
+
+        var output = graph.RenderOffline(2048, TestContext.Current.CancellationToken);
+
+        for (var i = 1; i < 2048; i++)
+        {
+            var left = Math.Abs(output[0][i]) > Math.Abs(output[1][i]);
+            Assert.True(i < 1111 == left, $"frame {i}");
+        }
+    }
+
+    [Fact]
+    public void The_panner_pans_a_stereo_source_on_the_unit_circle_within_the_error_Chrome_allows()
+    {
+        // As WPT's panner-equalpower-stereo: with the azimuth in float a source near a hard pan was off by 1.19e-6.
+        const float rate = 32768;
+        var maxError = 0.0;
+        for (var k = 0; k < 100; k++)
+        {
+            using var graph = Engine.CreateGraph(rate, 2);
+            var source = Node(graph, AudioNodeKind.AudioBufferSource);
+            source.SetBuffer(new AudioBufferData(rate, [[1], [1]]));
+            var panner = Node(graph, AudioNodeKind.Panner);
+            panner.SetText("distanceModel", "linear");
+            var angle = Math.PI / 99 * k;
+            panner.Param("positionX")!.Value = (float)Math.Cos(angle);
+            panner.Param("positionZ")!.Value = (float)Math.Sin(angle);
+            source.Connect(panner, 0, 0);
+            panner.Connect(graph.Destination, 0, 0);
+            source.Start(0, 0, double.PositiveInfinity);
+
+            var output = graph.RenderOffline(128, TestContext.Current.CancellationToken);
+
+            var azimuth = 90 - angle * 180 / Math.PI;
+            var x = azimuth <= 0 ? (azimuth + 90) / 90 : azimuth / 90;
+            var left = (azimuth <= 0 ? 1 : 0) + Math.Cos(x * Math.PI / 2);
+            var right = (azimuth <= 0 ? 0 : 1) + Math.Sin(x * Math.PI / 2);
+            maxError = Math.Max(maxError, Math.Max(Math.Abs(output[0][0] - left), Math.Abs(output[1][0] - right)));
+        }
+
+        Assert.True(maxError <= 1.1597e-6, $"max error {maxError}");
     }
 
     [Fact]

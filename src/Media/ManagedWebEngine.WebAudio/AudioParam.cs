@@ -323,7 +323,15 @@ internal sealed class AudioParam : IAudioParam
             var fraction = span <= 0 ? 1 : (time - t0) / span;
             if (ramp.Kind == EventKind.LinearRamp)
             {
-                return v0 + (ramp.Value - v0) * fraction;
+                // In float, as Chrome's AudioParamTimeline::ProcessLinearRamp: value1 + x * (value2 - value1). So a ramp on a
+                // parameter and the same ramp on the input that adds to its value give the same float (k-rate-audiobuffersource-connections).
+                if (span <= 0)
+                {
+                    return ramp.Value;
+                }
+
+                var x = (float)((time - t0) * (float)(1 / span));
+                return (float)v0 + x * ((float)ramp.Value - (float)v0);
             }
 
             return v0 == 0 || v0 * ramp.Value < 0 ? v0 : v0 * Math.Pow(ramp.Value / v0, fraction);
@@ -402,6 +410,8 @@ internal sealed class AudioParam : IAudioParam
             }
         }
 
+        // The value attribute is the intrinsic value (Web Audio 1.6.3, [[current value]]): what the inputs add is not part of it.
+        var intrinsic = Values[0];
         if (Inputs.Count > 0)
         {
             Constant = false;
@@ -427,6 +437,6 @@ internal sealed class AudioParam : IAudioParam
             Values[i] = float.IsNaN(v) ? DefaultValue : Math.Clamp(v, MinValue, MaxValue);
         }
 
-        _last = Values[0];
+        _last = Inputs.Count == 0 ? Values[0] : float.IsNaN(intrinsic) ? DefaultValue : Math.Clamp(intrinsic, MinValue, MaxValue);
     }
 }
