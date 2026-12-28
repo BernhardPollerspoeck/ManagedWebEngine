@@ -76,7 +76,10 @@ internal sealed partial class Realm : IScriptRealm
         if (Bindings is not null)
         {
             // The network and data APIs (#1492): the streams' and the network's shared JavaScript, each a job of its own.
-            _ = new NetworkBindings(this, options.DocumentUrl);
+            Bindings.DataTransfers = new NetworkBindings(this, options.DocumentUrl);
+            // Web Crypto (#1494) on the JavaScript shared with Jint, in window and worker realms as there; crypto.subtle only
+            // in a secure context ([SecureContext]).
+            Crypto = new CryptoBindings(this, options.SecureContext);
             // Web storage, cookies, IndexedDB, messaging and structuredClone (#1493): the shared JavaScript of Script.Bindings.
             // A worker has neither (as in Jint): web storage and IndexedDB stay with the window.
             if (options.Worker is null)
@@ -95,6 +98,12 @@ internal sealed partial class Realm : IScriptRealm
                 _ = new AnimationBindings(this, Bindings);
                 // The media APIs (#1202, #1205, #1206, #1496): the JavaScript Jint runs, over the host's media, media sources and key systems.
                 _ = new MediaBindings(this, Bindings);
+                // WebAuthn and the async Clipboard API (#1494), as in Jint only in a window and a secure context ([SecureContext]).
+                if (options.SecureContext)
+                {
+                    _ = new CredentialBindings(this);
+                    _ = new ClipboardBindings(this);
+                }
             }
 
             // WebAssembly (#1253, #1258, #1496): the JavaScript Jint runs; no WebAssembly global without the host's engine.
@@ -109,6 +118,9 @@ internal sealed partial class Realm : IScriptRealm
     private readonly WasmBindings? _wasm;
 
     public JsObject ObjectPrototype { get; }
+
+    /// <summary>Web Crypto of a window or worker realm, for the structured clone of a CryptoKey; null in a bare realm.</summary>
+    private CryptoBindings? Crypto { get; }
 
     /// <summary>The DOM bindings of a realm with a document; null without one.</summary>
     public DomBindings? Bindings { get; }

@@ -15,6 +15,9 @@ internal sealed partial class DomBindings
     private readonly Dictionary<string, JsFunction> _interfaces = new(StringComparer.Ordinal);
     private readonly WrapperCache _wrappers = new();
 
+    /// <summary>The network bindings, whose DataTransfer a ClipboardEvent's clipboardData is (#1494); set once they exist.</summary>
+    public NetworkBindings? DataTransfers { get; set; }
+
     public DomBindings(Realm realm, Document document, bool worker = false)
     {
         Realm = realm;
