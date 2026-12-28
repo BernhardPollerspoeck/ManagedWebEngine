@@ -816,7 +816,9 @@ public sealed class WindowScreenshotTests
                 };
                 window.Show();
 
-                RunUntil(window, () => window.ScriptDialog.Open is not null && !view.IsLoading && view.LastFrame is not null);
+                // Not !view.IsLoading (#1564): the engine reports the load complete with its next frame, which the open dialog
+                // holds back, so the wait ran into RunUntil's 60 s deadline every time; the view is still loading under the dialog.
+                RunUntil(window, () => window.ScriptDialog.Open is not null && view.LastFrame is not null);
                 var dialog = window.ScriptDialog.Open;
                 Assert.NotNull(dialog);
                 Assert.Equal(JavaScriptDialogKind.Confirm, dialog.Kind);
