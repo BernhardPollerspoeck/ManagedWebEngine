@@ -194,6 +194,9 @@ internal sealed partial class Realm
                 memo[value] = clonedArray;
                 AddEnumerableProperties(array, clonedArray.Properties, memo);
                 return clonedArray;
+            // A CryptoKey of this realm's Web Crypto (#1575): its type, extractability, algorithm, usages and key material.
+            case JsObject key when key.GetType() == typeof(JsObject) && Crypto?.Serialize(key, item => SerializeValue(item, memo)) is { } cryptoKey:
+                return memo[value] = cryptoKey;
             case JsObject plain when plain.GetType() == typeof(JsObject) && plain.Internal is null:
                 var clonedObject = new ClonedObject();
                 memo[value] = clonedObject;
@@ -262,6 +265,8 @@ internal sealed partial class Realm
                 var kind = Enum.Parse<ElementKind>(typed.Type[..^"Array".Length]);
                 var arrayBuffer = (JsArrayBuffer)Deserialize(typed.Buffer, memo);
                 return memo[value] = new JsTypedArray(_typedArrays[kind].Prototype, kind, arrayBuffer, (int)typed.ByteOffset, (int)typed.Length);
+            case ClonedCryptoKey cryptoKey:
+                return memo[value] = Crypto?.Deserialize(cryptoKey, item => Deserialize(item, memo)) ?? throw CloneError("A CryptoKey could not be recreated.");
             case ClonedDate date:
                 return memo[value] = new JsDate(DatePrototype, date.Time);
             case ClonedRegExp regExp:

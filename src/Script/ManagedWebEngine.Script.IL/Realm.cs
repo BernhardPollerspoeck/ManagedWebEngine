@@ -77,6 +77,8 @@ internal sealed partial class Realm : IScriptRealm
         {
             // The network and data APIs (#1492): the streams' and the network's shared JavaScript, each a job of its own.
             _ = new NetworkBindings(this, options.DocumentUrl);
+            // Web Crypto (#1575) in windows and workers, crypto.subtle only in a secure context: the JavaScript Jint runs.
+            Crypto = new CryptoBindings(this, options.SecureContext);
             // Web storage, cookies, IndexedDB, messaging and structuredClone (#1493): the shared JavaScript of Script.Bindings.
             // A worker has neither (as in Jint): web storage and IndexedDB stay with the window.
             if (options.Worker is null)
@@ -95,6 +97,15 @@ internal sealed partial class Realm : IScriptRealm
                 _ = new AnimationBindings(this, Bindings);
                 // The media APIs (#1202, #1205, #1206, #1496): the JavaScript Jint runs, over the host's media, media sources and key systems.
                 _ = new MediaBindings(this, Bindings);
+                // The Fullscreen API and the Permissions API (#1575): the JavaScript Jint runs, over the host's answers.
+                _ = new FullscreenBindings(this, Bindings);
+                _ = new PermissionsBindings(this);
+                // WebAuthn and the async Clipboard API (#1575) are [SecureContext], as in Jint.
+                if (options.SecureContext)
+                {
+                    _ = new CredentialBindings(this);
+                    _ = new ClipboardBindings(this);
+                }
             }
 
             // WebAssembly (#1253, #1258, #1496): the JavaScript Jint runs; no WebAssembly global without the host's engine.
@@ -104,6 +115,9 @@ internal sealed partial class Realm : IScriptRealm
             }
         }
     }
+
+    /// <summary>Web Crypto of a realm with bindings (window or worker), for the structured clone of a CryptoKey; null otherwise.</summary>
+    public CryptoBindings? Crypto { get; }
 
     // The WebAssembly API of a realm with a document and the host's WebAssembly engine; null otherwise.
     private readonly WasmBindings? _wasm;

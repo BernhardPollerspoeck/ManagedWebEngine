@@ -74,6 +74,57 @@ internal sealed class TestHost : IScriptHost
         }
     }
 
+    // ----- Permissions, clipboard, fullscreen and WebAuthn (#1575): answered at once, the completion runs as a task (a timer). -----
+
+    public Task<string>? PermissionQuery(string name, ScriptCallback completion)
+    {
+        Timers.Enqueue(completion);
+        Calls.Add($"permission {name}");
+        return Task.FromResult(name == "camera" ? "granted" : "prompt");
+    }
+
+    public string ClipboardText { get; set; } = string.Empty;
+
+    public string? ClipboardDenied(bool read) => null;
+
+    public void ClipboardWrite(string text, string html) => ClipboardText = text;
+
+    public Task<ScriptClipboardData>? ClipboardRead(ScriptCallback completion)
+    {
+        Timers.Enqueue(completion);
+        return Task.FromResult(new ScriptClipboardData(true, ClipboardText, string.Empty, []));
+    }
+
+    public bool FullscreenEnabled => true;
+
+    public Task<string?>? RequestFullscreen(Element element, ScriptCallback completion)
+    {
+        Timers.Enqueue(completion);
+        Calls.Add($"fullscreen {element.LocalName}");
+        return Task.FromResult<string?>(null);
+    }
+
+    public Task<string?>? ExitFullscreen(ScriptCallback completion)
+    {
+        Timers.Enqueue(completion);
+        Calls.Add("exit fullscreen");
+        return Task.FromResult<string?>(null);
+    }
+
+    /// <summary>The credential the WebAuthn operations answer with; null: they fail with NotAllowedError.</summary>
+    public ScriptCredential? Credential { get; set; }
+
+    public List<ScriptCredentialRequest> CredentialRequests { get; } = [];
+
+    public Task<ScriptCredential>? WebAuthn(ScriptCredentialRequest request, ScriptCallback completion, CancellationToken abort)
+    {
+        Timers.Enqueue(completion);
+        CredentialRequests.Add(request);
+        return Credential is { } credential
+            ? Task.FromResult(credential)
+            : Task.FromException<ScriptCredential>(new ScriptCredentialException("NotAllowedError", "No authenticator."));
+    }
+
     /// <summary>The state every media element reports (#1496); null: the elements have no media.</summary>
     public ScriptMediaState? MediaState { get; set; }
 
