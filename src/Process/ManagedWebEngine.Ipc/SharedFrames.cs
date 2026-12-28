@@ -133,7 +133,11 @@ internal sealed class SharedFrameWriter(string directory, Socket? descriptors = 
     private readonly Lock _lock = new();
     private readonly List<Slot> _slots = [];
 
-    public FrameBufferHandle Write(PageId page, long frameId, ReadOnlySpan<byte> pixels, int stride)
+    /// <summary>
+    /// Copies a frame into a free slot. <paramref name="pictureInPicture"/>: a frame of the page's Picture-in-Picture stream
+    /// (#1508), numbered on its own, so it is released by its own acknowledgement.
+    /// </summary>
+    public FrameBufferHandle Write(PageId page, long frameId, ReadOnlySpan<byte> pixels, int stride, bool pictureInPicture = false)
     {
         lock (_lock)
         {
@@ -164,16 +168,16 @@ internal sealed class SharedFrameWriter(string directory, Socket? descriptors = 
             }
 
             pixels.CopyTo(slot.Segment.Bytes(pixels.Length));
-            slot.Frame = (page, frameId);
+            slot.Frame = (page, pictureInPicture, frameId);
             return new FrameBufferHandle(SharedFrames.EncodeIndex(index, slot.Generation), stride, pixels.Length);
         }
     }
 
-    public void Release(PageId page, long frameId)
+    public void Release(PageId page, long frameId, bool pictureInPicture = false)
     {
         lock (_lock)
         {
-            foreach (var slot in _slots.Where(s => s.Frame == (page, frameId)))
+            foreach (var slot in _slots.Where(s => s.Frame == (page, pictureInPicture, frameId)))
             {
                 slot.Frame = null;
             }
@@ -210,7 +214,7 @@ internal sealed class SharedFrameWriter(string directory, Socket? descriptors = 
 
         public int Generation { get; set; }
 
-        public (PageId Page, long FrameId)? Frame { get; set; }
+        public (PageId Page, bool PictureInPicture, long FrameId)? Frame { get; set; }
     }
 }
 

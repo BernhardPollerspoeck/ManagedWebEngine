@@ -68,6 +68,8 @@
     <None Include="MediaSourceSample.html" CopyToOutputDirectory="PreserveNewest" />
     <!-- The Encrypted Media Extensions sample (#1206), linked from the start page. -->
     <None Include="EncryptedMediaSample.html" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The Picture-in-Picture sample (#1508), linked from the start page. -->
+    <None Include="PictureInPictureSample.html" CopyToOutputDirectory="PreserveNewest" />
     <!-- The WebGL 2 sample (#1221), linked from the start page. -->
     <None Include="WebGl2Sample.html" CopyToOutputDirectory="PreserveNewest" />
     <None Include="DragAndDropSample.html" CopyToOutputDirectory="PreserveNewest" />

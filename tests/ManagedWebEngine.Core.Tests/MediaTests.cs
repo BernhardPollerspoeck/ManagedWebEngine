@@ -394,6 +394,8 @@ public sealed partial class MediaTests
 
         public TestMediaBackend Backend { get; }
 
+        public IFrameBuffers Frames => _connection.Frames;
+
         /// <summary>The messages read while waiting for others and not taken yet.</summary>
         public IReadOnlyList<EngineMessage> Seen => _seen;
 
@@ -497,7 +499,7 @@ public sealed partial class MediaTests
                     return typed;
                 }
 
-                if (message is FullscreenRequested or PermissionRequested or MediaCaptureStateChanged)
+                if (message is FullscreenRequested or PermissionRequested or MediaCaptureStateChanged or PictureInPictureChanged or PictureInPictureFrame)
                 {
                     _seen.Add(message);
                 }

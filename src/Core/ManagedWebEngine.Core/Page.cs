@@ -1624,6 +1624,13 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             _unackedFrame = null;
         }
 
+        if (_unackedPictureInPictureFrame is { } pictureBuffer)
+        {
+            _connection.FrameBuffers.Release(pictureBuffer);
+            _unackedPictureInPictureFrame = null;
+        }
+
+        _pictureInPicture = null;
         (_shaper as IDisposable)?.Dispose();
         _fonts.Dispose();
     }

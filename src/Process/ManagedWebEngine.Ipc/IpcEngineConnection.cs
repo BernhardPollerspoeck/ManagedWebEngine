@@ -831,7 +831,7 @@ public sealed class IpcEngineConnection : IEngineConnection
     // Called under _lock: a message after the renderer ended gets an answer instead of silence.
     private void FaultAfterLoss(HostMessage message)
     {
-        if (message is not (FrameAck or ClosePage))
+        if (message is not (FrameAck or PictureInPictureFrameAck or ClosePage))
         {
             _toHost.Writer.TryWrite(new EngineFault(message.Page, _lost!));
         }

@@ -488,6 +488,21 @@ internal sealed class Engine : IAsyncDisposable
             case FrameAck:
                 break;
 
+            case PictureInPictureFrameAck ack when _pages.TryGetValue(ack.Page, out var page):
+                page.AcknowledgePictureInPicture(ack.FrameId);
+                break;
+
+            case PictureInPictureControl control when _pages.TryGetValue(control.Page, out var page):
+                page.ControlPictureInPicture(control.Action);
+                break;
+
+            case PictureInPictureResized resized when _pages.TryGetValue(resized.Page, out var page):
+                page.ResizePictureInPicture(resized.Width, resized.Height);
+                break;
+
+            case PictureInPictureFrameAck or PictureInPictureControl or PictureInPictureResized:
+                break;
+
             case FramePresented presented when _pages.TryGetValue(presented.Page, out var page):
                 page.Performance.Presented(presented.InputSequence, presented.HostMs);
                 break;
@@ -567,6 +582,7 @@ internal sealed class Engine : IAsyncDisposable
             try
             {
                 page.RenderIfNeeded();
+                page.UpdatePictureInPicture();
             }
             catch (Exception exception)
             {

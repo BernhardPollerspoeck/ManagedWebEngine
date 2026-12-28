@@ -136,7 +136,7 @@ internal sealed partial class JintRealm : IScriptRealm
             _ = new WebGlBindings(_engine, _host);
             _ = new StorageBindings(_engine, _host);
             _ = new IndexedDbBindings(_engine, _host, this);
-            _ = new MediaBindings(_engine, _host);
+            _ = new MediaBindings(_engine, _host, _bindings);
             _ = new FullscreenBindings(_engine, _host, _bindings);
             _ = new AnimationBindings(_engine, _host, _bindings);
             // The Permissions API (#1504): navigator.permissions.query for camera, microphone and display-capture.
