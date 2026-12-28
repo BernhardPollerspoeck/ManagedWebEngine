@@ -251,6 +251,12 @@ public sealed class WebViewCore
     /// <summary>A new <see cref="Frame"/> arrived: the wrapper copies it into its bitmap and redraws.</summary>
     public event EventHandler? FrameReceived;
 
+    /// <summary>A video entered or left Picture-in-Picture, or its paused state changed (#1508); see <see cref="IsPictureInPicture"/>.</summary>
+    public event EventHandler? PictureInPictureChanged;
+
+    /// <summary>A new <see cref="PictureInPictureFrame"/> arrived (#1508).</summary>
+    public event EventHandler? PictureInPictureFrameReceived;
+
     /// <summary>The page scrolled (<see cref="ScrollX"/>, <see cref="ScrollY"/>, the scrollbar's value).</summary>
     public event EventHandler? ScrollChanged;
 
@@ -278,6 +284,31 @@ public sealed class WebViewCore
     /// handler, or without a reader, the page is refused.
     /// </summary>
     public event EventHandler<WebViewClipboardReadEventArgs>? ClipboardReadRequested;
+
+    /// <summary>
+    /// The page's camera or microphone use changed (#1506): <see cref="IsCameraActive"/>, <see cref="IsMicrophoneActive"/>
+    /// and <see cref="MediaCaptureOrigin"/> say what runs now. A host shows that the page records while one is true, and
+    /// ends it with <see cref="StopMediaCapture"/>.
+    /// </summary>
+    public event EventHandler? MediaCaptureChanged;
+
+    /// <summary>A camera track of getUserMedia runs in the page (#1506).</summary>
+    public bool IsCameraActive { get; private set; }
+
+    /// <summary>A microphone track of getUserMedia runs in the page (#1506).</summary>
+    public bool IsMicrophoneActive { get; private set; }
+
+    /// <summary>The origin of the document that records (the newest, when several do); null when nothing runs.</summary>
+    public string? MediaCaptureOrigin { get; private set; }
+
+    /// <summary>Ends every camera and microphone track of the page (#1506); its tracks fire ended and the devices are freed.</summary>
+    public void StopMediaCapture()
+    {
+        if (IsCameraActive || IsMicrophoneActive)
+        {
+            Send(new Host.StopMediaCapture(_page));
+        }
+    }
 
     /// <summary>
     /// The page enters or leaves fullscreen (#1507, the Fullscreen API and the fullscreen button of a video's controls): the
@@ -452,6 +483,25 @@ public sealed class WebViewCore
 
     /// <summary>The latest frame (null before the first one).</summary>
     public WebViewFrame? Frame { get; private set; }
+
+    /// <summary>
+    /// Whether a video of the page is in Picture-in-Picture (#1508): the wrapper shows its always-on-top window of
+    /// <see cref="PictureInPictureWidth"/> × <see cref="PictureInPictureHeight"/> view units with
+    /// <see cref="PictureInPictureFrame"/> and closes it when this turns false (<see cref="PictureInPictureChanged"/>).
+    /// </summary>
+    public bool IsPictureInPicture { get; private set; }
+
+    /// <summary>The size the page asked for the Picture-in-Picture window, in view units (CSS px).</summary>
+    public int PictureInPictureWidth { get; private set; }
+
+    /// <summary>The height the page asked for the Picture-in-Picture window, in view units (CSS px).</summary>
+    public int PictureInPictureHeight { get; private set; }
+
+    /// <summary>Whether the video in Picture-in-Picture is paused (the window's play/pause button shows play).</summary>
+    public bool PictureInPicturePaused { get; private set; }
+
+    /// <summary>The latest frame of the video in Picture-in-Picture, already acknowledged; null while none is.</summary>
+    public WebViewFrame? PictureInPictureFrame { get; private set; }
 
     /// <summary>The view's page area in view units (device-independent pixels), as the wrapper reported it.</summary>
     public double ViewportWidth => _view.Width;
@@ -1149,7 +1199,9 @@ public sealed class WebViewCore
             return;
         }
 
-        var args = new WebViewPermissionEventArgs(origin, kinds, (allow, remember) =>
+        var devices = (request.Devices ?? []).Where(d => kinds.Contains(d.Kind)).ToArray();
+        WebViewPermissionEventArgs? args = null;
+        args = new WebViewPermissionEventArgs(origin, kinds, (allow, remember) =>
         {
             var decided = states;
             if (remember && store is not null)
@@ -1170,8 +1222,12 @@ public sealed class WebViewCore
                 }
             }
 
-            Send(new PermissionAnswered(_page, id, allow, decided));
-        });
+            // The chosen devices (#1506): only ids the engine offered, one per kind.
+            CaptureDeviceChoice[]? chosen = allow && devices.Length > 0
+                ? [.. devices.Where(d => args!.ChosenDevices.Contains(d.Id)).GroupBy(d => d.Kind).Select(g => g.First())]
+                : null;
+            Send(new PermissionAnswered(_page, id, allow, decided, chosen is { Length: > 0 } ? chosen : null));
+        }, devices);
         PermissionRequested?.Invoke(this, args);
         args.CompleteUnlessDeferred();
     }
@@ -1193,6 +1249,15 @@ public sealed class WebViewCore
         _findMatchCase = options.MatchCase;
         Send(new Host.Find(_page, text, options.Forward, options.MatchCase, FindNext: false));
     }
+
+    /// <summary>
+    /// A control of the Picture-in-Picture window (#1508): play, pause, back to the tab or close (the window's close button,
+    /// which pauses the video); the last two leave Picture-in-Picture.
+    /// </summary>
+    public void ControlPictureInPicture(PictureInPictureAction action) => Send(new PictureInPictureControl(_page, action));
+
+    /// <summary>The person resized the Picture-in-Picture window to this size in view units (#1508).</summary>
+    public void ResizePictureInPicture(int width, int height) => Send(new PictureInPictureResized(_page, width, height));
 
     /// <summary>Moves to the next match of the last <see cref="Find"/> (or the previous one), wrapping around at the ends.</summary>
     public void FindNext(bool forward = true)
@@ -1420,6 +1485,19 @@ public sealed class WebViewCore
                 await ShowFrameAsync(frame);
                 break;
 
+            case Host.PictureInPictureChanged picture:
+                IsPictureInPicture = picture.Active;
+                PictureInPictureWidth = picture.Width;
+                PictureInPictureHeight = picture.Height;
+                PictureInPicturePaused = picture.Paused;
+                PictureInPictureFrame = picture.Active ? PictureInPictureFrame : null;
+                PictureInPictureChanged?.Invoke(this, EventArgs.Empty);
+                break;
+
+            case Host.PictureInPictureFrame picture:
+                await ShowPictureInPictureFrameAsync(picture);
+                break;
+
             case DropEffectChanged drop:
                 DropEffect = drop.Effect;
                 break;
@@ -1463,6 +1541,16 @@ public sealed class WebViewCore
                 _ = AnswerInlineResourceAsync(inline.RequestId, inline.Url);
                 break;
 
+            case MediaCaptureStateChanged capture:
+                if ((IsCameraActive, IsMicrophoneActive, MediaCaptureOrigin) != (capture.Camera, capture.Microphone,
+                    capture.Camera || capture.Microphone ? capture.Origin : null))
+                {
+                    (IsCameraActive, IsMicrophoneActive) = (capture.Camera, capture.Microphone);
+                    MediaCaptureOrigin = capture.Camera || capture.Microphone ? capture.Origin : null;
+                    MediaCaptureChanged?.Invoke(this, EventArgs.Empty);
+                }
+
+                break;
             case PermissionRequested permission:
                 AnswerPermission(permission);
                 break;
@@ -1750,14 +1838,23 @@ public sealed class WebViewCore
                 break;
 
             case PageCrashed crashed:
-                // A crashed page asks nothing any more: a waiting close may go on, a running print fails.
+                // A crashed page asks nothing any more: a waiting close may go on, a running print fails, and its video is no
+                // longer in Picture-in-Picture (#1508), so the wrapper closes the window.
                 CompleteCloseRequest();
+                EndPictureInPicture();
                 foreach (var (_, (_, _, done)) in _prints)
                 {
                     done.TrySetException(new InvalidOperationException(crashed.Message));
                 }
 
                 _prints.Clear();
+                // Its tracks died with it (#1506).
+                if (IsCameraActive || IsMicrophoneActive)
+                {
+                    (IsCameraActive, IsMicrophoneActive, MediaCaptureOrigin) = (false, false, null);
+                    MediaCaptureChanged?.Invoke(this, EventArgs.Empty);
+                }
+
                 IsLoading = false;
                 IsCrashed = true;
                 CrashReason = crashed.Reason;
@@ -1839,14 +1936,7 @@ public sealed class WebViewCore
         var connection = _connection!;
         try
         {
-            var pixels = connection.Frames.GetPixels(frame.Buffer);
-            var rowBytes = frame.Width * 4;
-            var target = Frame is { } last && last.Pixels.Length == rowBytes * frame.Height ? last.Pixels : new byte[rowBytes * frame.Height];
-            for (var y = 0; y < frame.Height; y++)
-            {
-                pixels.Slice(y * frame.Buffer.Stride, rowBytes).CopyTo(target.AsSpan(y * rowBytes, rowBytes));
-            }
-
+            var target = CopyRows(connection.Frames.GetPixels(frame.Buffer), frame.Buffer.Stride, frame.Width, frame.Height, Frame?.Pixels);
             LastFrame = frame;
             Frame = new WebViewFrame(frame.FrameId, frame.Width, frame.Height, frame.DeviceScale, target);
             FrameReceived?.Invoke(this, EventArgs.Empty);
@@ -1862,6 +1952,50 @@ public sealed class WebViewCore
         {
             _pendingScrollRatio = null;
             Send(new ScrollTo(_page, 0, (float)(ratio * _documentHeight)));
+        }
+    }
+
+    // A frame's BGRA rows out of the engine's buffer into a tight array: reuse when it has the size, else a new one.
+    private static byte[] CopyRows(ReadOnlySpan<byte> pixels, int stride, int width, int height, byte[]? reuse)
+    {
+        var rowBytes = width * 4;
+        var target = reuse is { } last && last.Length == rowBytes * height ? last : new byte[rowBytes * height];
+        for (var y = 0; y < height; y++)
+        {
+            pixels.Slice(y * stride, rowBytes).CopyTo(target.AsSpan(y * rowBytes, rowBytes));
+        }
+
+        return target;
+    }
+
+    // The page's video is no longer in Picture-in-Picture without the page saying so (its renderer crashed).
+    private void EndPictureInPicture()
+    {
+        if (!IsPictureInPicture)
+        {
+            return;
+        }
+
+        IsPictureInPicture = false;
+        PictureInPictureWidth = 0;
+        PictureInPictureHeight = 0;
+        PictureInPictureFrame = null;
+        PictureInPictureChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    // The window's frame stream (#1508): copied out of the engine's buffer and acknowledged, as the page's frames.
+    private async Task ShowPictureInPictureFrameAsync(Host.PictureInPictureFrame frame)
+    {
+        var connection = _connection!;
+        try
+        {
+            var target = CopyRows(connection.Frames.GetPixels(frame.Buffer), frame.Buffer.Stride, frame.Width, frame.Height, null);
+            PictureInPictureFrame = new WebViewFrame(frame.FrameId, frame.Width, frame.Height, 1, target);
+            PictureInPictureFrameReceived?.Invoke(this, EventArgs.Empty);
+        }
+        finally
+        {
+            await connection.SendAsync(new PictureInPictureFrameAck(_page, frame.FrameId));
         }
     }
 

@@ -18,6 +18,8 @@ public abstract class HelperProcess : IAsyncDisposable
     private Process? _process;
     private string? _endpoint;
     private bool _disposed;
+    // Guards the writes to the process's standard input (the media process's capture grants, #1506).
+    private readonly Lock _input = new();
 
     /// <summary>
     /// The <paramref name="name"/> process (its endpoint's prefix and the name in its errors) of the program at
@@ -58,7 +60,13 @@ public abstract class HelperProcess : IAsyncDisposable
             _process = null;
             _sessionDirectory ??= IpcEngineConnection.CreateSessionDirectory();
             var endpoint = IpcTransport.NewEndpoint(_sessionDirectory, $"{_name}-{Starts}.sock");
-            _process = Start(endpoint, _sessionDirectory);
+            var process = Start(endpoint, _sessionDirectory);
+            lock (_input)
+            {
+                _process = process;
+                Started();
+            }
+
             _endpoint = endpoint;
             Starts++;
             return endpoint;
@@ -111,6 +119,36 @@ public abstract class HelperProcess : IAsyncDisposable
             process.Dispose();
             throw;
         }
+    }
+
+    /// <summary>
+    /// A line to the running program's standard input (the media process's capture grants, #1506); nothing when it does not
+    /// run (it gets what it needs again in <see cref="Started"/>).
+    /// </summary>
+    protected void WriteInput(string line)
+    {
+        lock (_input)
+        {
+            if (_process is not { HasExited: false } process)
+            {
+                return;
+            }
+
+            try
+            {
+                process.StandardInput.WriteLine(line);
+                process.StandardInput.Flush();
+            }
+            catch (Exception exception) when (exception is IOException or InvalidOperationException or ObjectDisposedException)
+            {
+                // It ended meanwhile; a new one gets the line in Started.
+            }
+        }
+    }
+
+    /// <summary>The program was (re)started and listens; called with the input guarded, so <see cref="WriteInput"/> may be used.</summary>
+    protected virtual void Started()
+    {
     }
 
     /// <summary>The program's own arguments after the endpoint's.</summary>

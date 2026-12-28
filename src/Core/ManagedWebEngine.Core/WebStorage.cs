@@ -4,9 +4,10 @@ namespace ManagedWebEngine.Core;
 
 /// <summary>
 /// The web storage of an engine (#1195): the localStorage areas of <see cref="EngineServices.Storage"/>, and the pages whose
-/// documents get the storage events of a change. Used on the engine thread only.
+/// documents get the storage events of a change. Used on the engine thread only. With a <see cref="StorageRelay"/> (#1565) a
+/// change of localStorage also goes to the engine's other renderers, and theirs come in here (<see cref="ChangedElsewhere"/>).
 /// </summary>
-internal sealed class WebStorage(IStorageBackend? backend)
+internal sealed class WebStorage(IStorageBackend? backend, StorageRelay? relay = null)
 {
     private readonly List<Page> _pages = [];
 
@@ -25,7 +26,21 @@ internal sealed class WebStorage(IStorageBackend? backend)
     public void Changed(ScriptRunner source, Page page, bool session, string origin, string? key, string? oldValue, string? newValue,
         string url)
     {
-        foreach (var target in session ? [page] : _pages.ToArray())
+        Fire(source, session ? [page] : [.. _pages], session, origin, key, oldValue, newValue, url);
+        if (!session)
+        {
+            relay?.Post(origin, key, oldValue, newValue, url);
+        }
+    }
+
+    /// <summary>A change of localStorage in another renderer (#1565): every document of that origin here gets a storage event.</summary>
+    public void ChangedElsewhere(string origin, string? key, string? oldValue, string? newValue, string url) =>
+        Fire(null, [.. _pages], false, origin, key, oldValue, newValue, url);
+
+    private static void Fire(ScriptRunner? source, Page[] pages, bool session, string origin, string? key, string? oldValue,
+        string? newValue, string url)
+    {
+        foreach (var target in pages)
         {
             foreach (var context in target.Top.Descendants())
             {

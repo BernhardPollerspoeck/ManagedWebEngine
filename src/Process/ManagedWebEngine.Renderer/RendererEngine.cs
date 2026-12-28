@@ -49,13 +49,18 @@ internal static class RendererEngine
     /// </param>
     /// <param name="urlCheck">The host's URL check, asked over the connection (#1487); null checks nothing.</param>
     /// <param name="broadcasts">The BroadcastChannels of the process manager's other renderers (#1487); null for none.</param>
+    /// <param name="storageEvents">
+    /// The storage events of the process manager's other renderers, which share this one's localStorage in the network process
+    /// (#1565); null for none.
+    /// </param>
     /// <param name="timings">Receives the pages' phase timings for the host (#1487); null measures nothing for it.</param>
     /// <param name="ownScriptEngine">The own JavaScript engine (Script.IL) instead of Jint (#1473, <c>--script-engine il</c>).</param>
     /// <param name="filesThroughNetwork">The sandboxed renderer: file: URLs are read by the network process, not here.</param>
     public static IEngineConnection Start(NetworkClient network, bool useSystemFonts, bool caretBlinks = true, TimeSpan? animationTime = null,
         bool filesThroughNetwork = false, bool siteIsolation = false, GpuClient? gpu = null, UserAgentOptions? userAgent = null,
         MediaClient? media = null, ManagedWebEngine.UrlCheck.IUrlCheck? urlCheck = null, BroadcastRelay? broadcasts = null,
-        Action<NavigationTimingsReported>? timings = null, bool ownScriptEngine = false)
+        Action<NavigationTimingsReported>? timings = null, bool ownScriptEngine = false, string? captureIdSalt = null,
+        StorageRelay? storageEvents = null)
     {
         var fonts = new HarfBuzzFontSystem(useSystemFonts);
         var paint = new SkiaPaintBackend();
@@ -69,9 +74,11 @@ internal static class RendererEngine
             Cookies = network.Cookies,
             // The known HTTP credentials (#1299): the network process's, shared by every renderer of the engine.
             HttpCredentials = network.Credentials,
-            // localStorage in memory, per renderer process.
-            Storage = new MemoryStorageBackend(),
-            IndexedDb = new MemoryIndexedDbBackend(),
+            // localStorage and IndexedDB in the network process (#1565), shared by every renderer of the engine and kept in the
+            // host's folders there: the renderer writes no file.
+            Storage = network.Storage,
+            IndexedDb = network.IndexedDb,
+            StorageRelay = storageEvents,
             HttpCache = network.Cache,
             // The Cache API in the renderer's memory: the sandbox gives it no folder to write to.
             CacheStore = new MemoryCacheStore(),
@@ -100,6 +107,8 @@ internal static class RendererEngine
             Media = media is not null ? media
                 : filesThroughNetwork ? null
                 : OperatingSystem.IsWindows() ? new MediaFoundationBackend() : GStreamerMediaBackend.TryCreate(),
+            // getUserMedia (#1506): the media process's capture devices (only its test device for now, contracts.md 9.138).
+            Capture = media,
             Images = new SkiaImageDecoder(),
             VectorImages = new SvgImageDecoder(),
             // Jint, or with --script-engine il the own engine (#1473).
@@ -118,6 +127,11 @@ internal static class RendererEngine
                 (float)phases.Style.TotalMilliseconds, (float)phases.Layout.TotalMilliseconds, (float)phases.Paint.TotalMilliseconds,
                 (float)phases.Raster.TotalMilliseconds, (float)phases.Total.TotalMilliseconds, phases.CompositedFrames)),
         };
+        if (captureIdSalt is not null)
+        {
+            engine = engine with { CaptureIdSalt = captureIdSalt };
+        }
+
         return InProcessEngine.Start(caretBlinks ? engine : engine with { CaretBlinkInterval = null });
     }
 }

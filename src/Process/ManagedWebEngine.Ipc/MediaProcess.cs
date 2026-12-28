@@ -15,5 +15,57 @@ namespace ManagedWebEngine.Ipc;
 public sealed class MediaProcess(string programPath, string? allowedIdentity = null, TimeSpan? startTimeout = null, bool fakeCaptureDevices = false)
     : HelperProcess("media", programPath, allowedIdentity, startTimeout)
 {
+    private readonly Lock _lock = new();
+    private readonly HashSet<string> _grants = [];
+
     protected override IEnumerable<string> Arguments => fakeCaptureDevices ? ["--fake-capture-devices"] : [];
+
+    /// <summary>
+    /// The renderer with capture token <paramref name="token"/> may open the system's devices of <paramref name="kind"/> from
+    /// now on (#1506: a page of it was allowed the camera or the microphone); kept for a restarted media process.
+    /// </summary>
+    public void GrantCapture(string token, Media.CaptureDeviceKind kind)
+    {
+        var line = $"grant {token} {(kind == Media.CaptureDeviceKind.VideoInput ? "video" : "audio")}";
+        lock (_lock)
+        {
+            if (!_grants.Add(line))
+            {
+                return;
+            }
+        }
+
+        WriteInput(line);
+    }
+
+    /// <summary>
+    /// Takes every grant of <paramref name="token"/> back (#1506): the renderer's page went to another document, or the host
+    /// stopped its capture; the next allowed request grants again. Open devices stay open until their tracks stop.
+    /// </summary>
+    public void RevokeCapture(string token)
+    {
+        lock (_lock)
+        {
+            if (_grants.RemoveWhere(line => line.Split(' ')[1] == token) == 0)
+            {
+                return;
+            }
+        }
+
+        WriteInput($"revoke {token}");
+    }
+
+    protected override void Started()
+    {
+        string[] grants;
+        lock (_lock)
+        {
+            grants = [.. _grants];
+        }
+
+        foreach (var line in grants)
+        {
+            WriteInput(line);
+        }
+    }
 }

@@ -95,14 +95,24 @@ internal sealed class PageSurface : Control
     /// <summary>Copies the core's frame into the bitmap and redraws.</summary>
     public void ShowFrame(WebViewFrame frame)
     {
+        _bitmap = CopyFrame(frame, _bitmap);
+        InvalidateVisual();
+    }
+
+    /// <summary>
+    /// The frame's pixels in <paramref name="bitmap"/>, or in a new bitmap (the old one disposed) when the size changed; also the
+    /// Picture-in-Picture window's (#1508).
+    /// </summary>
+    internal static WriteableBitmap CopyFrame(WebViewFrame frame, WriteableBitmap? bitmap)
+    {
         var size = new PixelSize(frame.Width, frame.Height);
-        if (_bitmap is null || _bitmap.PixelSize != size)
+        if (bitmap is null || bitmap.PixelSize != size)
         {
-            _bitmap?.Dispose();
-            _bitmap = new WriteableBitmap(size, new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
+            bitmap?.Dispose();
+            bitmap = new WriteableBitmap(size, new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
         }
 
-        using (var target = _bitmap.Lock())
+        using (var target = bitmap.Lock())
         {
             unsafe
             {
@@ -115,7 +125,7 @@ internal sealed class PageSurface : Control
             }
         }
 
-        InvalidateVisual();
+        return bitmap;
     }
 
     /// <summary>
