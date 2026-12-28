@@ -25,6 +25,13 @@ internal sealed partial class Realm
     /// <summary>The block of shared memory over <paramref name="data"/>, made by <paramref name="create"/> the first time in the process.</summary>
     public static SharedBlock SharedBlockOf(byte[] data, Func<byte[], SharedBlock> create) => SharedBlocks.GetValue(data, key => create(key));
 
+    /// <summary>
+    /// The block each serialized SharedArrayBuffer was sent with, so the receiver gets the sender's own length: the buffer of a
+    /// shared WebAssembly memory that grew is a block of its own (longer than the memory's first one) over the same bytes, lock
+    /// and waiters (#1572).
+    /// </summary>
+    private static readonly ConditionalWeakTable<ClonedArrayBuffer, SharedBlock> SentSharedBlocks = new();
+
     public StructuredData Serialize(ScriptArgument value, IReadOnlyList<ScriptArgument>? transfer = null)
     {
         var previous = CurrentRealm;
@@ -170,7 +177,9 @@ internal sealed partial class Realm
                 }
 
                 SharedBlocks.TryAdd(block.Data, block);
-                return memo[value] = new ClonedArrayBuffer(block.Data, shared: true);
+                var clonedShared = new ClonedArrayBuffer(block.Data, shared: true);
+                SentSharedBlocks.Add(clonedShared, block);
+                return memo[value] = clonedShared;
             case JsArrayBuffer buffer:
                 return buffer.Detached
                     ? throw CloneError("An ArrayBuffer is detached and could not be cloned.")
@@ -274,7 +283,9 @@ internal sealed partial class Realm
                     throw CloneError("A SharedArrayBuffer cannot be received without self.crossOriginIsolated.");
                 }
 
-                var block = SharedBlocks.GetValue(shared.Data, data => new SharedBlock(data, data.Length, null));
+                var block = SentSharedBlocks.TryGetValue(shared, out var sent)
+                    ? sent
+                    : SharedBlocks.GetValue(shared.Data, data => new SharedBlock(data, data.Length, null));
                 return memo[value] = new JsArrayBuffer(SharedArrayBufferPrototype, block);
             case ClonedArrayBuffer copy:
                 var buffer = new JsArrayBuffer(ArrayBufferPrototype, copy.Data.Length, null);

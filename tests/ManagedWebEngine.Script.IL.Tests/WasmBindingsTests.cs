@@ -90,7 +90,8 @@ public sealed class WasmBindingsTests
     [Fact]
     public void A_shared_memory_posted_to_another_realm_shares_its_bytes_lock_and_waiters()
     {
-        // #1572: the receiving realm's buffer is over the sender's block, so its notify wakes the sender's waitAsync.
+        // #1572: the receiving realm's buffer is over the sender's block, so its notify wakes the sender's waitAsync; the
+        // buffer of the grown memory keeps its length when posted.
         var wasm = new WasmCompilerEngine();
         (IScriptRealm Realm, TestHost Host) NewRealm()
         {
@@ -122,6 +123,10 @@ public sealed class WasmBindingsTests
         }));
         Assert.True(to.Evaluate(new ScriptSource("""
             listen(m => {
+              if (m instanceof SharedArrayBuffer) {
+                console.log(m.byteLength, new Int32Array(m)[20000]);
+                return;
+              }
               const view = new Int32Array(m.buffer);
               view[2] = 7;
               console.log(m instanceof WebAssembly.Memory, view[1], Atomics.add(view, 3, 1), Atomics.notify(view, 0));
@@ -131,6 +136,12 @@ public sealed class WasmBindingsTests
         Assert.Equal(["true 42 0 1"], toHost.Lines);
         fromHost.RunEventLoop(from);
         Assert.Equal(["woken ok 7"], fromHost.Lines);
+
+        // The buffer of the memory after it grew is a block of its own: posted on its own, it keeps its length.
+        Assert.True(from.Evaluate(new ScriptSource("memory.grow(1); new Int32Array(memory.buffer)[20000] = 5;", "grow.js")).Succeeded);
+        toHost.Lines.Clear();
+        Assert.True(to.Invoke(onMessage!, [from.Serialize(new ScriptArgument(ObjectId: Handle(from, "memory.buffer")))]).Succeeded);
+        Assert.Equal(["131072 5"], toHost.Lines);
     }
 
     [Fact]

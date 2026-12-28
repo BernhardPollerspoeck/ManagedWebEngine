@@ -8,7 +8,7 @@ public sealed class CustomElementTests
 {
     private static (string Lines, Document Document) Run(string script, Action<Document>? build = null)
     {
-        var (realm, host, document) = Start(script, build);
+        var (_, host, document) = Start(script, build);
         return (string.Join("|", host.Lines), document);
     }
 
