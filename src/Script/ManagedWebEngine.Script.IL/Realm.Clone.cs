@@ -22,6 +22,9 @@ internal sealed partial class Realm
     /// <summary>The shared memory by its bytes, so a SharedArrayBuffer received by another realm has the same block.</summary>
     private static readonly ConditionalWeakTable<byte[], SharedBlock> SharedBlocks = new();
 
+    /// <summary>The block of shared memory over <paramref name="data"/>, made by <paramref name="create"/> the first time in the process.</summary>
+    public static SharedBlock SharedBlockOf(byte[] data, Func<byte[], SharedBlock> create) => SharedBlocks.GetValue(data, key => create(key));
+
     public StructuredData Serialize(ScriptArgument value, IReadOnlyList<ScriptArgument>? transfer = null)
     {
         var previous = CurrentRealm;

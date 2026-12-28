@@ -1,4 +1,5 @@
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Script.Bindings;
 
 namespace ManagedWebEngine.Script.IL.Bindings;
 
@@ -19,26 +20,6 @@ internal sealed partial class DomBindings : ICustomElementReactions
     private readonly List<Element> _backupQueue = [];
     private bool _elementDefinitionRunning;
     private long _backupMicrotask;
-
-    // The HTML elements with an own interface (HTML's element index; an unknown name would be HTMLUnknownElement): what a
-    // customized built-in element may extend.
-    private static readonly HashSet<string> KnownHtmlElements = new(StringComparer.Ordinal)
-    {
-        "a", "abbr", "address", "area", "article", "aside", "audio", "b", "base", "bdi", "bdo", "blockquote", "body", "br",
-        "button", "canvas", "caption", "cite", "code", "col", "colgroup", "data", "datalist", "dd", "del", "details", "dfn",
-        "dialog", "div", "dl", "dt", "em", "embed", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3",
-        "h4", "h5", "h6", "head", "header", "hgroup", "hr", "html", "i", "iframe", "img", "input", "ins", "kbd", "label",
-        "legend", "li", "link", "main", "map", "mark", "menu", "meta", "meter", "nav", "noscript", "object", "ol",
-        "optgroup", "option", "output", "p", "picture", "pre", "progress", "q", "rp", "rt", "ruby", "s", "samp", "script",
-        "search", "section", "select", "slot", "small", "source", "span", "strong", "style", "sub", "summary", "sup",
-        "table", "tbody", "td", "template", "textarea", "tfoot", "th", "thead", "time", "title", "tr", "track", "u", "ul",
-        "var", "video", "wbr", "acronym", "basefont", "big", "center", "dir", "font", "frame", "frameset", "listing",
-        "marquee", "nobr", "noembed", "noframes", "plaintext", "rb", "rtc", "strike", "tt", "xmp", "param",
-    };
-
-    private static readonly string[] LifecycleCallbacks = ["connectedCallback", "disconnectedCallback", "adoptedCallback", "attributeChangedCallback"];
-
-    private static readonly string[] FormCallbacks = ["formAssociatedCallback", "formResetCallback", "formDisabledCallback", "formStateRestoreCallback"];
 
     /// <summary>A custom element definition: its name, the local name it applies to, its constructor and callbacks.</summary>
     internal sealed class CustomElementDefinition(string name, string localName, JsFunction constructor, HashSet<string> observedAttributes,
@@ -129,7 +110,7 @@ internal sealed partial class DomBindings : ICustomElementReactions
         {
             This<CustomElementRegistryData>(self);
             WebIdl.Require(args, 1, "CustomElementRegistry", "upgrade");
-            foreach (var element in InclusiveDescendantElements(NodeArg(args, 0, "CustomElementRegistry", "upgrade")))
+            foreach (var element in CustomElementRules.InclusiveDescendantElements(NodeArg(args, 0, "CustomElementRegistry", "upgrade")))
             {
                 TryUpgrade(element, anyDocument: true);
             }
@@ -175,7 +156,7 @@ internal sealed partial class DomBindings : ICustomElementReactions
         var extends = WebIdl.Member(options, "extends") is var value and not Undefined ? WebIdl.DomString(value) : null;
         if (extends is not null)
         {
-            if (Element.IsValidCustomElementName(extends) || !KnownHtmlElements.Contains(extends))
+            if (!CustomElementRules.IsExtendableElement(extends))
             {
                 throw DomError("NotSupportedError", $"Failed to execute 'define' on 'CustomElementRegistry': \"{extends}\" is not a built-in element name");
             }
@@ -198,7 +179,7 @@ internal sealed partial class DomBindings : ICustomElementReactions
             }
 
             var callbacks = new Dictionary<string, object>(StringComparer.Ordinal);
-            ReadCallbacks(prototype, LifecycleCallbacks, callbacks);
+            ReadCallbacks(prototype, CustomElementRules.LifecycleCallbacks, callbacks);
             var observed = new HashSet<string>(StringComparer.Ordinal);
             if (callbacks["attributeChangedCallback"] is not Undefined)
             {
@@ -210,7 +191,7 @@ internal sealed partial class DomBindings : ICustomElementReactions
             var formAssociated = Operations.ToBoolean(Operations.Get(constructor, "formAssociated"));
             if (formAssociated)
             {
-                ReadCallbacks(prototype, FormCallbacks, callbacks);
+                ReadCallbacks(prototype, CustomElementRules.FormCallbacks, callbacks);
             }
 
             definition = new CustomElementDefinition(name, localName, constructor, observed, callbacks)
@@ -229,7 +210,7 @@ internal sealed partial class DomBindings : ICustomElementReactions
         _definitionsByConstructor[constructor] = definition;
 
         // The connected candidates, in tree order, each get an upgrade reaction (they run when define returns).
-        foreach (var element in InclusiveDescendantElements(Document))
+        foreach (var element in CustomElementRules.InclusiveDescendantElements(Document))
         {
             if (element.IsHtml && element.LocalName == localName && (extends is null || element.IsValue == name))
             {
@@ -246,7 +227,7 @@ internal sealed partial class DomBindings : ICustomElementReactions
     }
 
     /// <summary>The prototype's callbacks of <paramref name="names"/>: each undefined or callable, read once.</summary>
-    private static void ReadCallbacks(JsObject prototype, string[] names, Dictionary<string, object> callbacks)
+    private static void ReadCallbacks(JsObject prototype, IReadOnlyList<string> names, Dictionary<string, object> callbacks)
     {
         foreach (var callbackName in names)
         {
@@ -261,7 +242,7 @@ internal sealed partial class DomBindings : ICustomElementReactions
     }
 
     /// <summary>observedAttributes and disabledFeatures as sequence&lt;DOMString&gt;: undefined is empty, else an iterable.</summary>
-    private HashSet<string> StringSequence(object value, string member)
+    private static HashSet<string> StringSequence(object value, string member)
     {
         if (value is Undefined)
         {
@@ -273,10 +254,8 @@ internal sealed partial class DomBindings : ICustomElementReactions
             throw Operations.TypeError($"Failed to execute 'define' on 'CustomElementRegistry': {member} is not iterable.");
         }
 
-        var list = new HashSet<string>(StringComparer.Ordinal);
-        var array = Operations.CallMember(Realm.GlobalObject.GetOwn("Array")!.Value, "from", [value], "Array.from");
-        list.UnionWith(WebIdl.Sequence(array, WebIdl.DomString, "Failed to execute 'define' on 'CustomElementRegistry'"));
-        return list;
+        // The iterator protocol of the realm's own intrinsics, so a page that replaced Array does not change define.
+        return new HashSet<string>(Iteration.ToList(value).Select(WebIdl.DomString), StringComparer.Ordinal);
     }
 
     /// <summary>
@@ -391,7 +370,7 @@ internal sealed partial class DomBindings : ICustomElementReactions
             return;
         }
 
-        foreach (var element in InclusiveDescendantElements(root))
+        foreach (var element in CustomElementRules.InclusiveDescendantElements(root))
         {
             TryUpgrade(element, anyDocument: false);
         }
@@ -602,7 +581,7 @@ internal sealed partial class DomBindings : ICustomElementReactions
             return;
         }
 
-        foreach (var element in InclusiveDescendantElements(node))
+        foreach (var element in CustomElementRules.InclusiveDescendantElements(node))
         {
             if (element.CustomElementState == CustomElementState.Custom)
             {
@@ -622,7 +601,7 @@ internal sealed partial class DomBindings : ICustomElementReactions
             return;
         }
 
-        foreach (var element in InclusiveDescendantElements(node))
+        foreach (var element in CustomElementRules.InclusiveDescendantElements(node))
         {
             if (element.CustomElementState == CustomElementState.Custom)
             {
@@ -638,7 +617,7 @@ internal sealed partial class DomBindings : ICustomElementReactions
             return;
         }
 
-        foreach (var element in InclusiveDescendantElements(node))
+        foreach (var element in CustomElementRules.InclusiveDescendantElements(node))
         {
             if (element.CustomElementState == CustomElementState.Custom)
             {
@@ -653,34 +632,5 @@ internal sealed partial class DomBindings : ICustomElementReactions
         {
             EnqueueCallback(element, "attributeChangedCallback", localName, oldValue!, newValue!, namespaceUri!);
         }
-    }
-
-    /// <summary>The inclusive descendant elements of <paramref name="root"/> in tree order (a snapshot, so callers may mutate).</summary>
-    private static List<Element> InclusiveDescendantElements(Node root)
-    {
-        var elements = new List<Element>();
-        var node = root;
-        while (node is not null)
-        {
-            if (node is Element element)
-            {
-                elements.Add(element);
-            }
-
-            if (node.FirstChild is { } first)
-            {
-                node = first;
-                continue;
-            }
-
-            while (node is not null && node != root && node.NextSibling is null)
-            {
-                node = node.ParentNode;
-            }
-
-            node = node is null || node == root ? null : node.NextSibling;
-        }
-
-        return elements;
     }
 }

@@ -40,9 +40,8 @@ internal sealed class WasmBindings : IDisposable
     // The script's WebAssembly objects and the contract object each wraps, for thrown exceptions and the structured clone.
     private readonly ConditionalWeakTable<JsObject, object> _wrappers = new();
 
-    // A shared memory's first block (its lock and waiters, which every SharedArrayBuffer over it shares) and the length each
-    // SharedArrayBuffer was made for.
-    private readonly ConditionalWeakTable<IWasmMemory, SharedBlock> _sharedBlocks = new();
+    // The length each SharedArrayBuffer of a shared memory was made for; the memory's first block (its lock and waiters, which
+    // every SharedArrayBuffer over it shares, in every realm) is the process-wide one of Realm.SharedBlockOf.
     private readonly ConditionalWeakTable<JsArrayBuffer, StrongBox<long>> _sharedLengths = new();
 
     // The realm's interrupt, requested by the timer when a wasm call runs past its time limit; the WebAssembly time of the
@@ -603,8 +602,12 @@ internal sealed class WasmBindings : IDisposable
         return handle;
     }
 
-    private SharedBlock SharedBlockOf(IWasmMemory memory) =>
-        _sharedBlocks.GetValue(memory, m => new SharedBlock(m.Bytes, (int)m.Length, null));
+    /// <summary>
+    /// A shared memory's first block, one per process for its bytes (#1572): a realm that receives the memory through the
+    /// structured clone, and a SharedArrayBuffer over it posted on its own, share its lock and waiters with the sender.
+    /// </summary>
+    private static SharedBlock SharedBlockOf(IWasmMemory memory) =>
+        Realm.SharedBlockOf(memory.Bytes, bytes => new SharedBlock(bytes, (int)memory.Length, null));
 
     private T Get<T>(object handle) where T : class =>
         handle is JsObject instance && _objects.TryGetValue(instance, out var value) && value is T typed
