@@ -12,13 +12,17 @@ using ManagedWebEngine.Layout.Inline;
 using ManagedWebEngine.Layout.Paint;
 using ManagedWebEngine.Paint.Skia;
 using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Script.IL;
 using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.Text.HarfBuzz;
 using ManagedWebEngine.Text.Unicode;
 
 namespace ManagedWebEngine.Core.Tests;
 
-/// <summary>The canvas element through the real stack (#1200): its bitmap painted as an image, and frames without layout.</summary>
+/// <summary>
+/// The canvas element through the real stack (#1200): its bitmap painted as an image, and frames without layout; the script
+/// tests on both engines, Jint and the own engine Script.IL (#1577).
+/// </summary>
 public sealed class CanvasTests
 {
     private const int Width = 200;
@@ -36,11 +40,13 @@ public sealed class CanvasTests
         </script>
         """;
 
-    [Fact]
-    public async Task A_canvas_whose_context_comes_after_the_layout_shows_and_its_timer_animation_renders_without_layout()
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task A_canvas_whose_context_comes_after_the_layout_shows_and_its_timer_animation_renders_without_layout(string engine)
     {
         var layout = new CountingLayout();
-        await using var session = await Session.OpenAsync(layout);
+        await using var session = await Session.OpenAsync(layout, engine: engine);
 
         // The first drawing of canvas b, after the last layout, then an animation step from a timer.
         await session.SendAsync(new EvaluateScript(Page, 1, """
@@ -59,10 +65,12 @@ public sealed class CanvasTests
         Assert.Equal(layoutsAtLime, layoutsAtBlue);
     }
 
-    [Fact]
-    public async Task An_image_bitmap_of_a_canvas_draws_its_pixels()
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task An_image_bitmap_of_a_canvas_draws_its_pixels(string engine)
     {
-        await using var session = await Session.OpenAsync(new CountingLayout());
+        await using var session = await Session.OpenAsync(new CountingLayout(), engine: engine);
 
         await session.SendAsync(new EvaluateScript(Page, 1, """
             createImageBitmap(document.getElementById('a'), 10, 10, 4, 4).then((bitmap) => {
@@ -80,11 +88,47 @@ public sealed class CanvasTests
         Assert.Equal("\"4 255,0,0,255 0,0,0,0\"", answer.Result?.Json);
     }
 
-    [Fact]
-    public async Task Without_a_WebGL_backend_getContext_webgl_returns_null_and_the_canvas_keeps_its_2D_context()
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task Gradients_patterns_and_hit_tests_draw_and_answer_on_the_bitmap(string engine)
+    {
+        await using var session = await Session.OpenAsync(new CountingLayout(), engine: engine);
+
+        await session.SendAsync(new EvaluateScript(Page, 1, """
+            createImageBitmap(new ImageData(new Uint8ClampedArray([0, 0, 255, 255]), 1, 1)).then((tile) => {
+              const c = document.createElement('canvas');
+              c.width = 20;
+              c.height = 10;
+              const ctx = c.getContext('2d');
+              const gradient = ctx.createLinearGradient(0, 0, 10, 0);
+              gradient.addColorStop(0, 'red');
+              gradient.addColorStop(1, 'red');
+              ctx.fillStyle = gradient;
+              ctx.fillRect(0, 0, 10, 10);
+              ctx.fillStyle = ctx.createPattern(tile, 'repeat');
+              ctx.fillRect(10, 0, 10, 10);
+              const at = (x, y) => Array.from(ctx.getImageData(x, y, 1, 1).data).join(',');
+              ctx.beginPath();
+              ctx.rect(0, 0, 5, 5);
+              ctx.lineWidth = 2;
+              return [at(5, 5), at(15, 5), ctx.isPointInPath(2, 2), ctx.isPointInPath(8, 8), ctx.isPointInStroke(5, 2),
+                ctx.isPointInStroke(2, 2)].join(' ');
+            })
+            """, true, true, null));
+        var answer = await session.AnswerAsync(1);
+
+        Assert.Null(answer.Exception);
+        Assert.Equal("\"255,0,0,255 0,0,255,255 true false true false\"", answer.Result?.Json);
+    }
+
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task Without_a_WebGL_backend_getContext_webgl_returns_null_and_the_canvas_keeps_its_2D_context(string engine)
     {
         // The services of this session have no WebGL backend, as on a machine without EGL and GLES (#1220).
-        await using var session = await Session.OpenAsync(new CountingLayout());
+        await using var session = await Session.OpenAsync(new CountingLayout(), engine: engine);
 
         await session.SendAsync(new EvaluateScript(Page, 1, """
             const c = document.createElement('canvas');
@@ -96,10 +140,12 @@ public sealed class CanvasTests
         Assert.Equal("\"null null function true\"", answer.Result?.Json);
     }
 
-    [Fact]
-    public async Task WebGL_calls_reach_the_validation_layer_and_its_errors_reach_the_script()
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task WebGL_calls_reach_the_validation_layer_and_its_errors_reach_the_script(string engine)
     {
-        await using var session = await Session.OpenAsync(new CountingLayout(), new FakeWebGlBackend());
+        await using var session = await Session.OpenAsync(new CountingLayout(), new FakeWebGlBackend(), engine);
 
         await session.SendAsync(new EvaluateScript(Page, 1, """
             const c = document.createElement('canvas');
@@ -129,10 +175,12 @@ public sealed class CanvasTests
         Assert.Equal("\"true true true 300 true 4 5126 true false true 0 true true true 24 false [object WEBGL_lose_context]\"", answer.Result?.Json);
     }
 
-    [Fact]
-    public async Task WebGL2_context_has_its_interface_objects_and_validation()
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task WebGL2_context_has_its_interface_objects_and_validation(string engine)
     {
-        await using var session = await Session.OpenAsync(new CountingLayout(), new FakeWebGlBackend());
+        await using var session = await Session.OpenAsync(new CountingLayout(), new FakeWebGlBackend(), engine);
 
         await session.SendAsync(new EvaluateScript(Page, 1, """
             const c = document.createElement('canvas');
@@ -170,10 +218,12 @@ public sealed class CanvasTests
         Assert.Equal("\"true true true true true 35345 4 true true true true true true true true 3 true true null true 0\"", answer.Result?.Json);
     }
 
-    [Fact]
-    public async Task A_page_keeps_at_most_16_WebGL_contexts_and_the_oldest_is_lost()
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task A_page_keeps_at_most_16_WebGL_contexts_and_the_oldest_is_lost(string engine)
     {
-        await using var session = await Session.OpenAsync(new CountingLayout(), new FakeWebGlBackend());
+        await using var session = await Session.OpenAsync(new CountingLayout(), new FakeWebGlBackend(), engine);
 
         // Feature detection on throwaway canvases, as libraries do it.
         await session.SendAsync(new EvaluateScript(Page, 1, """
@@ -215,9 +265,9 @@ public sealed class CanvasTests
         }
 
         /// <summary>The page loaded, its frame after load state Complete received and acknowledged: from here on the page is idle.</summary>
-        public static async Task<Session> OpenAsync(CountingLayout layout, IWebGlBackend? webGl = null)
+        public static async Task<Session> OpenAsync(CountingLayout layout, IWebGlBackend? webGl = null, string engine = "jint")
         {
-            var session = new Session(InProcessEngine.Start(Services(layout) with { WebGl = webGl }), layout);
+            var session = new Session(InProcessEngine.Start(Services(layout, engine) with { WebGl = webGl }), layout);
             await session.SendAsync(new CreatePage(Page, Width, Height, 1));
             await session.SendAsync(new Navigate(Page, new NavigationId(1), "data:text/html," + Uri.EscapeDataString(Html)));
             var complete = false;
@@ -291,7 +341,7 @@ public sealed class CanvasTests
 
     private static byte[] Pixel(byte[] bgra, int x, int y) => bgra.AsSpan((y * Width + x) * 4, 4).ToArray();
 
-    private static EngineServices Services(CountingLayout layout)
+    private static EngineServices Services(CountingLayout layout, string engine)
     {
         var paint = new SkiaPaintBackend();
         return Fakes.Services() with
@@ -310,7 +360,7 @@ public sealed class CanvasTests
             Paint = paint,
             Compositor = new LayerCompositor(paint),
             Canvas = new SkiaCanvas2DBackend(),
-            Script = new JintScriptEngine(),
+            Script = engine == "il" ? new ILScriptEngine() : new JintScriptEngine(),
         };
     }
 

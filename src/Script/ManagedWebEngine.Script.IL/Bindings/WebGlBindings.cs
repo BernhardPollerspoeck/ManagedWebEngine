@@ -14,7 +14,7 @@ namespace ManagedWebEngine.Script.IL.Bindings;
 /// array arguments into bytes and a kind; this class calls the canvas's context (<see cref="IScriptHost.GetWebGl"/>), whose
 /// validation layer checks every call. Engine thread only.
 /// </summary>
-internal sealed class WebGlBindings
+internal sealed partial class WebGlBindings
 {
     private readonly Realm _realm;
     private readonly DomBindings _dom;
@@ -29,8 +29,7 @@ internal sealed class WebGlBindings
         _dom = dom;
         _host = realm.Host;
         var native = new JsObject(realm.ObjectPrototype);
-        void Set(string name, Func<object[], object> body) =>
-            native.DefineOwn(name, new PropertySlot(new NativeFunction(realm, name, 0, (_, args) => Result(body(Pad(args)))), PropertyFlags.All));
+        void Set(string name, Func<object[], object> body) => SetNative(native, name, body);
         void Def(string name, Func<IWebGlContext, object[], object?> body) =>
             Set(name, args => Context(args[0]) is { } context ? body(context, args[1..])! : Undefined.Value);
         void Do(string name, Action<IWebGlContext, object[]> body) => Def(name, (c, a) =>
@@ -41,25 +40,6 @@ internal sealed class WebGlBindings
         void Draw(string name, Action<IWebGlContext, object[]> body) => Set(name, args =>
         {
             if (Context(args[0]) is { } context)
-            {
-                body(context, args[1..]);
-                _host.CanvasDrawn(Canvas(args[0]));
-            }
-
-            return Undefined.Value;
-        });
-
-        // WebGL 2's natives (#1221): only on a WebGL 2 context.
-        void Def2(string name, Func<IWebGl2Context, object[], object?> body) =>
-            Set(name, args => Context(args[0]) is IWebGl2Context context ? body(context, args[1..])! : Undefined.Value);
-        void Do2(string name, Action<IWebGl2Context, object[]> body) => Def2(name, (c, a) =>
-        {
-            body(c, a);
-            return Undefined.Value;
-        });
-        void Draw2(string name, Action<IWebGl2Context, object[]> body) => Set(name, args =>
-        {
-            if (Context(args[0]) is IWebGl2Context context)
             {
                 body(context, args[1..]);
                 _host.CanvasDrawn(Canvas(args[0]));
@@ -233,127 +213,12 @@ internal sealed class WebGlBindings
         Def("getVertexAttrib", (c, a) => Result(c.GetVertexAttrib(I(a[0]), I(a[1]))));
         Def("getVertexAttribOffset", (c, a) => c.GetVertexAttribOffset(I(a[0]), I(a[1])));
 
-
-        Do2("bindBufferBase", (c, a) => c.BindBufferBase(I(a[0]), I(a[1]), Obj(a[2])));
-        Do2("bindBufferRange", (c, a) => c.BindBufferRange(I(a[0]), I(a[1]), Obj(a[2]), L(a[3]), L(a[4])));
-        Do2("copyBufferSubData", (c, a) => c.CopyBufferSubData(I(a[0]), I(a[1]), L(a[2]), L(a[3]), L(a[4])));
-        Def2("getBufferSubData", (c, a) =>
-        {
-            var bytes = new byte[Math.Max(I(a[2]), 0)];
-            c.GetBufferSubData(I(a[0]), L(a[1]), bytes);
-            return _realm.NewTypedArray(ElementKind.Uint8, bytes);
-        });
-        Def2("getIndexedParameter", (c, a) => Result(c.GetIndexedParameter(I(a[0]), I(a[1]))));
-        Def2("createVertexArray", (c, _) => Wrap(c.CreateVertexArray()));
-        Do2("bindVertexArray", (c, a) => c.BindVertexArray(Obj(a[0])));
-        Do2("vertexAttribIPointer", (c, a) => c.VertexAttribIPointer(I(a[0]), I(a[1]), I(a[2]), I(a[3]), L(a[4])));
-        Do2("vertexAttribI4i", (c, a) => c.VertexAttribI4i(I(a[0]), MemoryMarshal.Cast<byte, int>(Bytes(a[1]))));
-        Do2("vertexAttribI4ui", (c, a) => c.VertexAttribI4ui(I(a[0]), MemoryMarshal.Cast<byte, uint>(Bytes(a[1]))));
-        Do2("drawBuffers", (c, a) => c.DrawBuffers(MemoryMarshal.Cast<byte, int>(Bytes(a[0]))));
-        Do2("readBuffer", (c, a) => c.ReadBuffer(I(a[0])));
-        Do2("framebufferTextureLayer", (c, a) => c.FramebufferTextureLayer(I(a[0]), I(a[1]), Obj(a[2]), I(a[3]), I(a[4])));
-        Do2("invalidateFramebuffer", (c, a) => c.InvalidateFramebuffer(I(a[0]), MemoryMarshal.Cast<byte, int>(Bytes(a[1]))));
-        Do2("invalidateSubFramebuffer", (c, a) =>
-            c.InvalidateSubFramebuffer(I(a[0]), MemoryMarshal.Cast<byte, int>(Bytes(a[1])), I(a[2]), I(a[3]), I(a[4]), I(a[5])));
-        Def2("getInternalformatParameter", (c, a) => Result(c.GetInternalformatParameter(I(a[0]), I(a[1]), I(a[2]))));
-        Do2("renderbufferStorageMultisample", (c, a) => c.RenderbufferStorageMultisample(I(a[0]), I(a[1]), I(a[2]), I(a[3]), I(a[4])));
-        Do2("texStorage2D", (c, a) => c.TexStorage2D(I(a[0]), I(a[1]), I(a[2]), I(a[3]), I(a[4])));
-        Do2("texStorage3D", (c, a) => c.TexStorage3D(I(a[0]), I(a[1]), I(a[2]), I(a[3]), I(a[4]), I(a[5])));
-        Do2("texImage3D", (c, a) =>
-        {
-            var hasPixels = a[9] is not null;
-            c.TexImage3D(I(a[0]), I(a[1]), I(a[2]), I(a[3]), I(a[4]), I(a[5]), I(a[6]), I(a[7]), I(a[8]), hasPixels ? Bytes(a[9]) : [],
-                hasPixels, Kind(a[10]));
-        });
-        Do2("texSubImage3D", (c, a) => c.TexSubImage3D(I(a[0]), I(a[1]), I(a[2]), I(a[3]), I(a[4]), I(a[5]), I(a[6]), I(a[7]), I(a[8]),
-            I(a[9]), Bytes(a[10]), Kind(a[11])));
-        Do2("texImage2DOffset", (c, a) => c.TexImage2D(I(a[0]), I(a[1]), I(a[2]), I(a[3]), I(a[4]), I(a[5]), I(a[6]), I(a[7]), L(a[8])));
-        Do2("texSubImage2DOffset", (c, a) => c.TexSubImage2D(I(a[0]), I(a[1]), I(a[2]), I(a[3]), I(a[4]), I(a[5]), I(a[6]), I(a[7]), L(a[8])));
-        Do2("texImage3DOffset", (c, a) =>
-            c.TexImage3D(I(a[0]), I(a[1]), I(a[2]), I(a[3]), I(a[4]), I(a[5]), I(a[6]), I(a[7]), I(a[8]), L(a[9])));
-        Do2("texSubImage3DOffset", (c, a) =>
-            c.TexSubImage3D(I(a[0]), I(a[1]), I(a[2]), I(a[3]), I(a[4]), I(a[5]), I(a[6]), I(a[7]), I(a[8]), I(a[9]), L(a[10])));
-        Do2("texImage2DSource", (c, a) =>
-        {
-            if (DomSource(a[8..]) is { } source)
-            {
-                c.TexImage2D(I(a[0]), I(a[1]), I(a[2]), I(a[3]), I(a[4]), I(a[5]), I(a[6]), I(a[7]), source);
-            }
-        });
-        Do2("texSubImage2DSource", (c, a) =>
-        {
-            if (DomSource(a[8..]) is { } source)
-            {
-                c.TexSubImage2D(I(a[0]), I(a[1]), I(a[2]), I(a[3]), I(a[4]), I(a[5]), I(a[6]), I(a[7]), source);
-            }
-        });
-        Do2("texImage3DSource", (c, a) =>
-        {
-            if (DomSource(a[9..]) is { } source)
-            {
-                c.TexImage3D(I(a[0]), I(a[1]), I(a[2]), I(a[3]), I(a[4]), I(a[5]), I(a[6]), I(a[7]), I(a[8]), source);
-            }
-        });
-        Do2("texSubImage3DSource", (c, a) =>
-        {
-            if (DomSource(a[10..]) is { } source)
-            {
-                c.TexSubImage3D(I(a[0]), I(a[1]), I(a[2]), I(a[3]), I(a[4]), I(a[5]), I(a[6]), I(a[7]), I(a[8]), I(a[9]), source);
-            }
-        });
-        Do2("copyTexSubImage3D", (c, a) => c.CopyTexSubImage3D(I(a[0]), I(a[1]), I(a[2]), I(a[3]), I(a[4]), I(a[5]), I(a[6]), I(a[7]), I(a[8])));
-        Do2("compressedTexImage3D", (c, a) => c.CompressedTexImage3D(I(a[0]), I(a[1]), I(a[2]), I(a[3]), I(a[4]), I(a[5]), I(a[6]), Bytes(a[7])));
-        Do2("compressedTexSubImage3D", (c, a) =>
-            c.CompressedTexSubImage3D(I(a[0]), I(a[1]), I(a[2]), I(a[3]), I(a[4]), I(a[5]), I(a[6]), I(a[7]), I(a[8]), Bytes(a[9])));
-        Def2("getFragDataLocation", (c, a) => c.GetFragDataLocation(Obj(a[0]), S(a[1])));
-        Do2("uniformui", (c, a) => c.Uniformui(Obj(a[0]), I(a[1]), MemoryMarshal.Cast<byte, uint>(Bytes(a[2]))));
-        Do2("uniformMatrix2", (c, a) => c.UniformMatrix(Obj(a[0]), I(a[1]), I(a[2]), B(a[3]), MemoryMarshal.Cast<byte, float>(Bytes(a[4]))));
-        Def2("getUniformIndices", (c, a) => c.GetUniformIndices(Obj(a[0]), Strings(a[1])) is { } indices
-            ? List([.. indices.Select(i => (object)(double)unchecked((uint)i))])
-            : null!);
-        Def2("getActiveUniforms", (c, a) => Result(c.GetActiveUniforms(Obj(a[0]), Ints(a[1]), I(a[2]))));
-        Def2("getUniformBlockIndex", (c, a) => (double)unchecked((uint)c.GetUniformBlockIndex(Obj(a[0]), S(a[1]))));
-        Def2("getActiveUniformBlockParameter", (c, a) => Result(c.GetActiveUniformBlockParameter(Obj(a[0]), I(a[1]), I(a[2]))));
-        Def2("getActiveUniformBlockName", (c, a) => c.GetActiveUniformBlockName(Obj(a[0]), I(a[1])) is { } name ? name : null!);
-        Do2("uniformBlockBinding", (c, a) => c.UniformBlockBinding(Obj(a[0]), I(a[1]), I(a[2])));
-        Def2("createSampler", (c, _) => Wrap(c.CreateSampler()));
-        Do2("bindSampler", (c, a) => c.BindSampler(I(a[0]), Obj(a[1])));
-        Do2("samplerParameteri", (c, a) => c.SamplerParameteri(Obj(a[0]), I(a[1]), I(a[2])));
-        Do2("samplerParameterf", (c, a) => c.SamplerParameterf(Obj(a[0]), I(a[1]), F(a[2])));
-        Def2("getSamplerParameter", (c, a) => Result(c.GetSamplerParameter(Obj(a[0]), I(a[1]))));
-        Def2("createQuery", (c, _) => Wrap(c.CreateQuery()));
-        Do2("beginQuery", (c, a) => c.BeginQuery(I(a[0]), Obj(a[1])));
-        Do2("endQuery", (c, a) => c.EndQuery(I(a[0])));
-        Def2("getQuery", (c, a) => Wrap(c.GetQuery(I(a[0]), I(a[1]))));
-        Def2("getQueryParameter", (c, a) => Result(c.GetQueryParameter(Obj(a[0]), I(a[1]))));
-        Def2("fenceSync", (c, a) => Wrap(c.FenceSync(I(a[0]), I(a[1]))));
-        Def2("clientWaitSync", (c, a) => c.ClientWaitSync(Obj(a[0]), I(a[1]), L(a[2])));
-        Do2("waitSync", (c, a) => c.WaitSync(Obj(a[0]), I(a[1]), L(a[2])));
-        Def2("getSyncParameter", (c, a) => Result(c.GetSyncParameter(Obj(a[0]), I(a[1]))));
-        Def2("createTransformFeedback", (c, _) => Wrap(c.CreateTransformFeedback()));
-        Do2("bindTransformFeedback", (c, a) => c.BindTransformFeedback(I(a[0]), Obj(a[1])));
-        Do2("beginTransformFeedback", (c, a) => c.BeginTransformFeedback(I(a[0])));
-        Do2("endTransformFeedback", (c, _) => c.EndTransformFeedback());
-        Do2("pauseTransformFeedback", (c, _) => c.PauseTransformFeedback());
-        Do2("resumeTransformFeedback", (c, _) => c.ResumeTransformFeedback());
-        Do2("transformFeedbackVaryings", (c, a) => c.TransformFeedbackVaryings(Obj(a[0]), Strings(a[1]), I(a[2])));
-        Def2("getTransformFeedbackVarying", (c, a) => Info(c.GetTransformFeedbackVarying(Obj(a[0]), I(a[1]))));
-
-
-        Draw2("drawRangeElements", (c, a) => c.DrawRangeElements(I(a[0]), I(a[1]), I(a[2]), I(a[3]), I(a[4]), L(a[5])));
-        Draw2("clearBufferfv", (c, a) => c.ClearBufferfv(I(a[0]), I(a[1]), MemoryMarshal.Cast<byte, float>(Bytes(a[2]))));
-        Draw2("clearBufferiv", (c, a) => c.ClearBufferiv(I(a[0]), I(a[1]), MemoryMarshal.Cast<byte, int>(Bytes(a[2]))));
-        Draw2("clearBufferuiv", (c, a) => c.ClearBufferuiv(I(a[0]), I(a[1]), MemoryMarshal.Cast<byte, uint>(Bytes(a[2]))));
-        Draw2("clearBufferfi", (c, a) => c.ClearBufferfi(I(a[0]), I(a[1]), F(a[2]), I(a[3])));
-        Draw2("blitFramebuffer", (c, a) => c.BlitFramebuffer(I(a[0]), I(a[1]), I(a[2]), I(a[3]), I(a[4]), I(a[5]), I(a[6]), I(a[7]), I(a[8]), I(a[9])));
-        Def2("readPixelsOffset", (c, a) =>
-        {
-            c.ReadPixels(I(a[0]), I(a[1]), I(a[2]), I(a[3]), I(a[4]), I(a[5]), L(a[6]));
-            return Undefined.Value;
-        });
-
+        DefineWebGl2(native);
         _wrap = realm.RunBindingScript(WebGlScript.Source, WebGlScript.SourceUrl, [native]);
     }
+
+    private void SetNative(JsObject native, string name, Func<object[], object> body) =>
+        native.DefineOwn(name, new PropertySlot(new NativeFunction(_realm, name, 0, (_, args) => Result(body(Pad(args)))), PropertyFlags.All));
 
     // The natives take at most a dozen arguments; the script passes all of them, but a missing one reads as undefined.
     private static object[] Pad(object[] args)
