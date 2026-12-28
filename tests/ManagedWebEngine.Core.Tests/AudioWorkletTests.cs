@@ -1,3 +1,4 @@
+using ManagedWebEngine.Contracts.Tests.Net;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.TestDoubles;
 
@@ -230,5 +231,35 @@ public sealed class AudioWorkletTests
             Assert.True(SpinWait.SpinUntil(() => output.ReceivedFrames > rendered, TimeSpan.FromSeconds(30)), "The context did not render.");
         }
         while (output.Received is not [.., 0.5f]);
+    }
+
+    [Fact]
+    public async Task A_media_element_source_of_another_origins_resource_without_cors_is_silent()
+    {
+        var clip = TestMediaBackend.CreateResource(64, 36, 2, padding: 10_000);
+        await using var other = LocalHttpServer.Respond(_ => LocalHttpServer.Response("HTTP/1.1 200 OK", clip, ("Content-Type", TestMediaBackend.VideoType)));
+        await using var session = await MediaTests.Session.OpenAsync(
+            $"<video id='v' src='{other.Url("/clip.test")}' width='160' height='90'></video><p style='height:200px'>element</p>");
+        await session.ClickAsync(new Primitives.Point(50, 150));
+
+        // The element read its resource from the other origin without CORS (an opaque answer), then goes into a graph.
+        Assert.Equal("1", await session.WaitForAsync("document.getElementById('v').readyState >= 1 ? 1 : 0", "1"));
+        await session.EvaluateAsync("window.ctx = new AudioContext(); ctx.createMediaElementSource(document.getElementById('v')).connect(ctx.destination); 0");
+        var player = session.Backend.Players.Single();
+        Assert.True(SpinWait.SpinUntil(() => player.AudioSink is not null, TimeSpan.FromSeconds(30)), "The player's sound did not go to the graph.");
+
+        // Its sound arrives as in the same-origin case, but the node outputs silence (Web Audio 1.21).
+        var output = session.Backend.AudioOutputs.Single();
+        var block = new float[4800];
+        Array.Fill(block, 0.5f);
+        for (var i = 0; i < 3; i++)
+        {
+            player.AudioSink!.Write(new Media.AudioSamples(48000, 1, block, 0));
+            var rendered = output.ReceivedFrames;
+            output.Play(4096);
+            Assert.True(SpinWait.SpinUntil(() => output.ReceivedFrames > rendered, TimeSpan.FromSeconds(30)), "The context did not render.");
+        }
+
+        Assert.All(output.Received, sample => Assert.Equal(0f, sample));
     }
 }

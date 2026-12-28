@@ -203,6 +203,9 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
     // A MediaElementAudioSourceNode's input (#1511): set once, from then on the element's sound goes there, not to the device.
     private IAudioSampleSink? _soundSink;
 
+    // The bytes of the current resource (none for a MediaSource or srcObject): whether it is CORS-same-origin.
+    private MediaByteSource? _bytes;
+
     // Cancels the reads of the current load's byte source (a new load, removal of its document, the page's end).
     private CancellationTokenSource _reads = new();
 
@@ -302,6 +305,7 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
         _generation++;
         _player?.Dispose();
         _player = null;
+        _bytes = null;
         StopCaptureSound();
         DetachMediaSource();
         CancelReads();
@@ -718,10 +722,20 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
             return false;
         }
 
-        _soundSink = sink;
-        _player?.SetAudioSink(sink);
+        _soundSink = new GraphSound(this, sink);
+        _player?.SetAudioSink(_soundSink);
         UpdateCaptureSound();
         return true;
+    }
+
+    /// <summary>
+    /// The element's sound into its MediaElementAudioSourceNode's graph: silence while its resource is not CORS-same-origin
+    /// (Web Audio 1.21: cross-origin without CORS), so the page cannot read another origin's sound.
+    /// </summary>
+    private sealed class GraphSound(MediaElement element, IAudioSampleSink sink) : IAudioSampleSink
+    {
+        public void Write(AudioSamples samples) =>
+            sink.Write(element._bytes is { Opaque: true } ? samples with { Samples = new float[samples.Samples.Length] } : samples);
     }
 
     /// <summary>The microphone of a srcObject track changed (applyConstraints): its sound plays again in the new format.</summary>
@@ -933,7 +947,8 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
         }
         else
         {
-            player = backend.CreatePlayer(_context.CreateMediaSource(document, _element, url, type, _reads.Token), this);
+            _bytes = _context.CreateMediaSource(document, _element, url, type, _reads.Token);
+            player = backend.CreatePlayer(_bytes, this);
         }
 
         _player = player;

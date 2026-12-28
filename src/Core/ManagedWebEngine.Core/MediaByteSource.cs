@@ -20,10 +20,17 @@ internal sealed class MediaByteSource(ResourceLoader loader, Url url, CookieCont
     private byte[]? _whole;
     private readonly SemaphoreSlim _probe = new(1, 1);
     private volatile bool _rangesKnown;
+    private volatile bool _opaque;
 
     public string? MimeType { get; private set; } = mimeType;
 
     public long? Length { get { lock (_lock) { return _length; } } }
+
+    /// <summary>
+    /// Whether an answer was cross-origin without CORS (opaque): the resource is not CORS-same-origin, so a
+    /// MediaElementAudioSourceNode of the element outputs silence (Web Audio 1.21, #1511).
+    /// </summary>
+    public bool Opaque => _opaque;
 
     public async ValueTask<int> ReadAsync(long offset, Memory<byte> buffer, CancellationToken cancellation)
     {
@@ -70,6 +77,11 @@ internal sealed class MediaByteSource(ResourceLoader loader, Url url, CookieCont
             }
 
             MimeType ??= resource.MimeType;
+            if (resource.Tainting == ResponseTainting.Opaque)
+            {
+                _opaque = true;
+            }
+
             switch (resource.Status)
             {
                 case 206:
