@@ -31,7 +31,11 @@ internal sealed partial class Page
         }
 
         RevealFilledPasswords();
+        UserActivated?.Invoke();
     }
+
+    /// <summary>The person activated the page (a key or a mouse button): AudioContexts waiting for it may start (#1510).</summary>
+    internal event Action? UserActivated;
 
     /// <summary>
     /// HTML "checking if unloading is canceled" for the top-level document: fires <c>beforeunload</c> at its window; when the

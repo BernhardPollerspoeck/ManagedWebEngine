@@ -94,6 +94,11 @@ public sealed class CryptoCredentialClipboardTests
             new ScriptArgument(ObjectId: copy.ObjectId), [], new ScriptValueOptions(ReturnByValue: true));
         Assert.Null(check.Exception);
         Assert.Equal("\"[object CryptoKey] secret true HMAC SHA-256 sign\"", check.Value!.Json);
+        // structuredClone (#1493) in the page takes the same path.
+        Assert.Equal("true CryptoKey HMAC sign", Run(realm, """
+            const clone = structuredClone(key);
+            console.log(clone !== key, clone.constructor.name, clone.algorithm.name, clone.usages.join());
+            """));
     }
 
     [Fact]

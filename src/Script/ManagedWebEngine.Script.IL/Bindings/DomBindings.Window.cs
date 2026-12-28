@@ -552,6 +552,33 @@ internal sealed partial class DomBindings
         new AttributeMember("matches", self => This<MediaQueryListEventData>(self).Matches),
     ]);
 
+    // ----- Picture-in-Picture (#1508) -----
+
+    // The window of a video in Picture-in-Picture: its size and resize, as Jint's.
+    private InterfaceDefinition PictureInPictureWindowInterface() => new("PictureInPictureWindow", "EventTarget", 0, null,
+    [
+        new AttributeMember("width", self => (double)This<PictureInPictureWindow>(self).Width),
+        new AttributeMember("height", self => (double)This<PictureInPictureWindow>(self).Height),
+        new AttributeMember("onresize", self => GetHandler(This<PictureInPictureWindow>(self), "resize"),
+            (self, value) => SetHandler(This<PictureInPictureWindow>(self), "resize", value)),
+    ]);
+
+    private InterfaceDefinition PictureInPictureEventInterface() => new("PictureInPictureEvent", "Event", 2, args =>
+    {
+        var (type, init, bubbles, cancelable, composed) = EventInit(args, "PictureInPictureEvent", "PictureInPictureEventInit");
+        return new PictureInPictureEvent(type)
+        {
+            Bubbles = bubbles, Cancelable = cancelable, Composed = composed,
+            PictureInPictureWindow = WebIdl.Member(init, "pictureInPictureWindow") is HostObject { Target: PictureInPictureWindow window } wrapper
+                && wrapper.Bindings == this
+                ? window
+                : throw Operations.TypeError("Failed to construct 'PictureInPictureEvent': member pictureInPictureWindow is not of type 'PictureInPictureWindow'."),
+        };
+    },
+    [
+        new AttributeMember("pictureInPictureWindow", self => Wrap(This<PictureInPictureEvent>(self).PictureInPictureWindow)),
+    ]);
+
     /// <summary>
     /// After a resize of the window, every live MediaQueryList whose outcome changed fires change (CSSOM View 4.2,
     /// "evaluate media queries and report changes"), in the order the lists were made, as in Jint.
@@ -632,32 +659,16 @@ internal sealed partial class DomBindings
         return Host.GetComputedStyle(style.Element, style.PseudoElement);
     }
 
-    private InterfaceDefinition ComputedStyleInterface() => new("CSSStyleDeclaration", null, 0, null,
-    [
-        new AttributeMember("length", self => (double)StyleOf(self).Count),
-        new AttributeMember("cssText", self => string.Join(" ", StyleOf(self).Select(pair => $"{pair.Key}: {pair.Value};")),
-            (_, _) => throw DomError("NoModificationAllowedError",
-                "Failed to set the 'cssText' property on 'CSSStyleDeclaration': These styles are computed, and therefore read-only.")),
-        new OperationMember("getPropertyValue", 1, (self, args) =>
-        {
-            WebIdl.Require(args, 1, "CSSStyleDeclaration", "getPropertyValue");
-            var name = WebIdl.DomString(args[0]);
-            return StyleOf(self).TryGetValue(name.StartsWith("--", StringComparison.Ordinal) ? name : name.ToLowerInvariant(), out var value)
-                ? value
-                : string.Empty;
-        }),
-        new OperationMember("getPropertyPriority", 1, (self, _) => Branded<ComputedStyleData>(self, string.Empty)),
-        new OperationMember("item", 1, (self, args) =>
-        {
-            var style = StyleOf(self);
-            var index = args.Length > 0 ? Operations.ToUint32(Operations.ToNumber(args[0])) : 0;
-            return index < style.Count ? style.Keys.ElementAt((int)index) : string.Empty;
-        }),
-        new OperationMember("setProperty", 2, (_, _) => throw DomError("NoModificationAllowedError",
-            "Failed to execute 'setProperty' on 'CSSStyleDeclaration': These styles are computed, and therefore the property is read-only.")),
-        new OperationMember("removeProperty", 1, (_, _) => throw DomError("NoModificationAllowedError",
-            "Failed to execute 'removeProperty' on 'CSSStyleDeclaration': These styles are computed, and therefore the property is read-only.")),
-    ]);
+    /// <summary>
+    /// A CSSStyleDeclaration member: <paramref name="declared"/> for element.style's declaration block, <paramref name="computed"/>
+    /// with the host's computed values for getComputedStyle; anything else is the brand check's TypeError.
+    /// </summary>
+    private object StyleMember(object self, Func<StyleData, object> declared, Func<IReadOnlyDictionary<string, string>, object> computed) =>
+        self is HostObject { Target: ComputedStyleData } ? computed(StyleOf(self)) : declared(This<StyleData>(self));
+
+    /// <summary>The error of a change to a computed style, which is read-only.</summary>
+    private JsThrow ComputedStyleReadOnly(string what) =>
+        DomError("NoModificationAllowedError", $"Failed to {what} 'CSSStyleDeclaration': These styles are computed, and therefore read-only.");
 
     /// <summary>
     /// The named properties of a computed style (style.color, style.backgroundColor, style['font-size']): own accessors of

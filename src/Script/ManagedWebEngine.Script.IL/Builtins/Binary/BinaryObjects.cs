@@ -69,6 +69,16 @@ internal sealed class JsArrayBuffer(JsObject? prototype, int byteLength, double?
 /// </summary>
 internal sealed class SharedBlock(byte[] data, int byteLength, double? maxByteLength)
 {
+    /// <summary>
+    /// A block over the same bytes as <paramref name="sameMemory"/> with a length of its own, sharing its lock and waiter list:
+    /// the SharedArrayBuffer a shared WebAssembly memory gives after it grew (#1496).
+    /// </summary>
+    public SharedBlock(SharedBlock sameMemory, int byteLength) : this(sameMemory.Data, byteLength, null)
+    {
+        Gate = sameMemory.Gate;
+        Waiters = sameMemory.Waiters;
+    }
+
     public byte[] Data { get; } = data;
 
     public int ByteLength = byteLength;

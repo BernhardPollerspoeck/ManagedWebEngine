@@ -117,6 +117,7 @@ internal sealed partial class DomBindings
         ClipboardEvent => "ClipboardEvent",
         ErrorEventData => "ErrorEvent",
         MediaQueryListEventData => "MediaQueryListEvent",
+        PictureInPictureEvent => "PictureInPictureEvent",
         _ => "Event",
     };
 
