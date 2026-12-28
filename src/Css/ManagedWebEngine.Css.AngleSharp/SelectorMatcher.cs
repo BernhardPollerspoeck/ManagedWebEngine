@@ -413,6 +413,7 @@ internal static class SelectorMatcher
         PseudoClass.State => pseudo.Values is [var state] && element.Internals?.HasState(state) == true,
         PseudoClass.Modal => (element.State & ElementState.Modal) != 0,
         PseudoClass.PopoverOpen => (element.State & ElementState.PopoverOpen) != 0,
+        PseudoClass.Fullscreen => (element.State & ElementState.Fullscreen) != 0,
         _ => false,
     };
 

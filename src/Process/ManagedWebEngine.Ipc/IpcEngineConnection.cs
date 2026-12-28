@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO.Pipes;
@@ -46,6 +47,14 @@ public sealed class IpcEngineConnection : IEngineConnection
     private readonly Stream? _processBroker;
     private readonly Task _processBrokering;
 
+    // getUserMedia out of process (#1506): the media process opens the system's devices for this renderer only by the host's
+    // grant of their kind to its capture token, given when the host allows a page of it the camera or the microphone and
+    // taken back when a page of it commits a navigation or the host stops its capture; the renderer's open capture requests
+    // (their kinds, by page and request id) until then.
+    private readonly MediaProcess? _media;
+    private readonly string _captureToken = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+    private readonly ConcurrentDictionary<(PageId Page, long RequestId), PermissionKind[]> _captureRequests = new();
+
     // The host's URL check (#1487), which the renderer asks over this connection; null when the renderer checks nothing.
     private readonly ManagedWebEngine.UrlCheck.IUrlCheck? _urlCheck;
 
@@ -67,8 +76,9 @@ public sealed class IpcEngineConnection : IEngineConnection
         Landlock = landlock;
         _urlCheck = options?.UrlCheck;
         _processBroker = processBroker;
+        _media = media;
         _processBrokering = processBroker is null || (gpu is null && media is null) ? Task.CompletedTask
-            : Task.Run(() => ProcessBroker.ServeAsync(processBroker, gpu, media, _stop.Token));
+            : Task.Run(() => ProcessBroker.ServeAsync(processBroker, gpu, media, _stop.Token, _captureToken));
         _network = network;
         _token = broker is null ? null : Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
         _frameDescriptors = frameDescriptors;
@@ -92,6 +102,12 @@ public sealed class IpcEngineConnection : IEngineConnection
     /// which passes it on. Called on the connection's reading thread.
     /// </summary>
     internal Action<BroadcastPosted>? Broadcast { get; set; }
+
+    /// <summary>
+    /// What the renderer posts of its localStorage changes for the other renderers' storage events (#1565); set by the process
+    /// manager, like <see cref="Broadcast"/>.
+    /// </summary>
+    internal Action<StorageChangePosted>? StorageChange { get; set; }
 
     /// <summary>Why the renderer is gone (the message of the faults it caused), or null while it runs.</summary>
     public string? LostReason
@@ -150,7 +166,7 @@ public sealed class IpcEngineConnection : IEngineConnection
         var ownedNetwork = network is null
             ? NetworkProcess.Start(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.Network.dll"), connectTimeout,
                 processSandbox?.ChannelIdentity, options?.CookieFolder, options?.UserAgent, options?.CacheFolder, options?.CacheMaxBytes,
-                options?.LinuxSandbox)
+                options?.LinuxSandbox, options?.StorageFolder, options?.IndexedDbFolder)
             : null;
         var sessionDirectory = CreateSessionDirectory();
         var endpoint = IpcTransport.NewEndpoint(sessionDirectory);
@@ -219,6 +235,7 @@ public sealed class IpcEngineConnection : IEngineConnection
             .. processBrokerChannel,
             "--user-agent", IpcSerializer.SerializeUserAgent(options?.UserAgent ?? new UserAgentOptions()),
             .. options?.OwnScriptEngine == true ? (string[])["--script-engine", "il"] : [],
+            .. options is not null ? (string[])["--capture-id-salt", options.CaptureIdSalt] : [],
             .. options?.UrlCheck is null ? [] : (string[])["--url-check"],
             .. rendererArguments ?? []])
         {
@@ -394,6 +411,24 @@ public sealed class IpcEngineConnection : IEngineConnection
             {
                 FaultAfterLoss(message);
                 return;
+            }
+        }
+
+        // The camera or microphone the host allowed (#1506) is granted at the media process before the renderer hears of it.
+        if (message is StopMediaCapture)
+        {
+            _media?.RevokeCapture(_captureToken);
+        }
+
+        if (message is PermissionAnswered answer && _captureRequests.TryRemove((answer.Page, answer.RequestId), out var kinds) && answer.Allowed
+            && _media is not null)
+        {
+            foreach (var kind in kinds)
+            {
+                if (kind is PermissionKind.Camera or PermissionKind.Microphone)
+                {
+                    _media.GrantCapture(_captureToken, kind == PermissionKind.Camera ? Media.CaptureDeviceKind.VideoInput : Media.CaptureDeviceKind.AudioInput);
+                }
             }
         }
 
@@ -581,10 +616,27 @@ public sealed class IpcEngineConnection : IEngineConnection
                     continue;
                 }
 
+                if (message is PermissionRequested { Devices: not null, Query: false } capture)
+                {
+                    _captureRequests[(capture.Page, capture.RequestId)] = capture.Kinds;
+                }
+                else if (message is NavigationCommitted && _media is not null)
+                {
+                    // A new document (maybe of another site) gets no device the old one was allowed (#1506): it asks again.
+                    _media.RevokeCapture(_captureToken);
+                }
+
                 if (message is BroadcastPosted broadcast)
                 {
                     // Only the process manager passes BroadcastChannel messages on to its other renderers (#1487).
                     Broadcast?.Invoke(broadcast);
+                    continue;
+                }
+
+                if (message is StorageChangePosted change)
+                {
+                    // And so does it pass the localStorage changes on for the other renderers' storage events (#1565).
+                    StorageChange?.Invoke(change);
                     continue;
                 }
 
@@ -792,7 +844,7 @@ public sealed class IpcEngineConnection : IEngineConnection
     // Called under _lock: a message after the renderer ended gets an answer instead of silence.
     private void FaultAfterLoss(HostMessage message)
     {
-        if (message is not (FrameAck or ClosePage))
+        if (message is not (FrameAck or PictureInPictureFrameAck or ClosePage))
         {
             _toHost.Writer.TryWrite(new EngineFault(message.Page, _lost!));
         }

@@ -51,6 +51,12 @@ internal static class DemoEngine
     /// </summary>
     public static bool OwnScriptEngine { get; set; }
 
+    /// <summary>
+    /// The media process lists the test camera and the test microphone instead of the system's devices: the demo's
+    /// <c>--fake-capture-devices</c> (#1505), out of process. Set before the first engine starts.
+    /// </summary>
+    public static bool FakeCaptureDevices { get; set; }
+
     // The transports' fallback Accept-Language (#1295): the engine sets one on every request itself, from the same languages.
     private static string FallbackAcceptLanguage => UserAgents.AcceptLanguage(UserAgents.Languages(UserAgent), false);
 
@@ -154,12 +160,42 @@ internal static class DemoEngine
             // The video and audio elements play through Media Foundation on Windows (#1204) and through GStreamer on Linux where
             // it is installed (#1203); otherwise none, and the media elements say "Media not available".
             Media = OperatingSystem.IsWindows() ? new MediaFoundationBackend() : GStreamerMediaBackend.TryCreate(),
+            // getUserMedia (#1506) in process: the system's cameras and microphones on Linux (the test device with
+            // --fake-capture-devices), after the person's permission in the prompt; none on Windows yet.
+            // The system's device monitor starts with the page's first use, not with every window.
+            Capture = OperatingSystem.IsLinux() ? new LazyCaptureBackend(() => GStreamerCaptureBackend.Create(testDevice: FakeCaptureDevices)) : null,
             KeySystems = [new ManagedWebEngine.Drm.ClearKey.ClearKeySystem()],
             // Jint, or with --script-engine il the own engine (#1473).
             Script = OwnScriptEngine ? new ILScriptEngine() : new JintScriptEngine(),
             UrlCheck = urlCheck,
         };
     }
+
+    /// <summary>
+    /// The folder of the demo's stored site permissions (#1504): camera, microphone and screen per site, in one file under its
+    /// app-data folder.
+    /// </summary>
+    public static string PermissionFolder { get; } =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManagedWebEngine", "Permissions");
+
+    private static readonly Lazy<SitePermissionStore?> SharedPermissions = new(() =>
+    {
+        try
+        {
+            var store = new SitePermissionStore(PermissionFolder);
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => store.Dispose();
+            return store;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // Also when another demo has the folder open: its windows ask every time.
+            DemoLog.Error("The site permissions are not stored.", exception);
+            return null;
+        }
+    });
+
+    /// <summary>The stored site permissions (#1504), one store for every window of this process; null when the folder cannot be used.</summary>
+    public static SitePermissionStore? Permissions => SharedPermissions.Value;
 
     /// <summary>
     /// The folder of the demo's cookies: the persistent ones in one file under its app-data folder (in process here, in the
@@ -220,29 +256,118 @@ internal static class DemoEngine
     /// Landlock) unless <paramref name="sandbox"/> is false (--no-sandbox, to debug them); that goes to the log.
     /// Throws <see cref="FileNotFoundException"/> when the renderer program is missing.
     /// </summary>
-    public static RendererProcessManager StartOutOfProcess(bool sandbox = true)
+    public static RendererProcessManager StartOutOfProcess(bool sandbox = true) => StartOutOfProcess(sandbox, RendererPath);
+
+    private static RendererProcessManager StartOutOfProcess(bool sandbox, string rendererPath)
     {
         if (!sandbox)
         {
             DemoLog.Info(NoSandboxLine);
         }
 
-        return new(Path.Combine(AppContext.BaseDirectory, "ManagedWebEngine.Renderer.dll"), ["--system-fonts"], OutOfProcessOptions(sandbox));
+        return new(rendererPath, ["--system-fonts"], OutOfProcessOptions(sandbox));
+    }
+
+    /// <summary>The renderer program, which the build and the publish put next to the demo.</summary>
+    private static string RendererPath => Path.Combine(AppContext.BaseDirectory, "ManagedWebEngine.Renderer.dll");
+
+    /// <summary>
+    /// The demo windows' arguments <c>[--in-process | --no-sandbox] [--script-engine il|jint] [--fake-capture-devices]
+    /// [url-or-file]</c>: --in-process (#1488: the engine in the window's own process; renderer processes are the default, so
+    /// --out-of-process, the old option, does nothing), --no-sandbox, --script-engine il|jint (#1473: il runs the pages on the own
+    /// JavaScript engine; Jint stays the default), --fake-capture-devices (#1505: the media process's test camera and
+    /// microphone) and the start address, the first other non-empty argument (null: the start page).
+    /// </summary>
+    internal static (bool InProcess, bool Sandbox, bool OwnScriptEngine, bool FakeCaptureDevices, string? StartUrl) ParseArguments(
+        IReadOnlyList<string> args)
+    {
+        bool inProcess = false, sandbox = true, ownScriptEngine = false, fakeCaptureDevices = false;
+        string? startUrl = null;
+        for (var i = 0; i < args.Count; i++)
+        {
+            switch (args[i])
+            {
+                case "--in-process":
+                    inProcess = true;
+                    break;
+                case "--out-of-process":
+                    break;
+                case "--no-sandbox":
+                    sandbox = false;
+                    break;
+                case "--fake-capture-devices":
+                    fakeCaptureDevices = true;
+                    break;
+                case "--script-engine":
+                    // Its value is the next argument; anything but il (jint, an unknown value, none) keeps Jint.
+                    ownScriptEngine = i + 1 < args.Count && args[++i] == "il";
+                    break;
+                case { Length: > 0 } address when startUrl is null:
+                    startUrl = address;
+                    break;
+            }
+        }
+
+        return (inProcess, sandbox, ownScriptEngine, fakeCaptureDevices, startUrl);
+    }
+
+    /// <summary>The start URL of a demo window's arguments (<see cref="ParseArguments"/>), or <paramref name="startPageUrl"/>.</summary>
+    public static string StartUrl(IReadOnlyList<string> args, string startPageUrl) => ParseArguments(args).StartUrl ?? startPageUrl;
+
+    /// <summary>
+    /// Starts the engine the way the demo windows do (#1488), from their arguments (<see cref="ParseArguments"/>, which also sets
+    /// <see cref="OwnScriptEngine"/> and <see cref="FakeCaptureDevices"/>): out of process with a renderer per page and the sandbox (off with --no-sandbox), unless
+    /// --in-process asks for the engine in this process. When the renderer does not
+    /// start (the program is missing, the sandbox cannot be set up), the engine runs in this process after all, the reason goes
+    /// to the log and <paramref name="startError"/> is the text of the window's red bar. <paramref name="rendererPath"/> is the
+    /// renderer program next to the demo; the test of that way out passes one that does not exist.
+    /// </summary>
+    public static IEngineConnection StartForWindow(IReadOnlyList<string> args, out string? startError, string? rendererPath = null)
+    {
+        startError = null;
+        var (inProcess, sandbox, ownScriptEngine, fakeCaptureDevices, _) = ParseArguments(args);
+        OwnScriptEngine = ownScriptEngine;
+        FakeCaptureDevices = fakeCaptureDevices;
+        if (inProcess)
+        {
+            return Start();
+        }
+
+        try
+        {
+            return StartOutOfProcess(sandbox, rendererPath ?? RendererPath);
+        }
+        catch (IOException exception)
+        {
+            DemoLog.Error("The renderer process did not start.", exception);
+            startError = $"The renderer process did not start ({exception.Message}); the engine runs in this process. Details in {DemoLog.FilePath}";
+            return Start();
+        }
     }
 
     /// <summary>The log line of --no-sandbox.</summary>
     internal const string NoSandboxLine =
         "Renderer-Sandbox abgeschaltet (--no-sandbox): die Renderer laufen ohne Sandbox (Windows ohne AppContainer, Linux ohne Namespaces, seccomp-Filter und Landlock).";
 
-    /// <summary>The renderer process options of <see cref="StartOutOfProcess"/>: both sandboxes on or both off.</summary>
+    /// <summary>
+    /// The renderer process options of <see cref="StartOutOfProcess"/>: both sandboxes on or both off, and the recommended memory
+    /// limit per renderer (<see cref="RendererProcessOptions.RecommendedMemoryLimitBytes"/>), so a page that takes too much
+    /// memory crashes alone and shows the crash page. The network process keeps localStorage and IndexedDB of every renderer in
+    /// <see cref="StorageFolder"/> and <see cref="IndexedDbFolder"/>, as <see cref="Start"/> (--in-process) does (#1565).
+    /// </summary>
     internal static RendererProcessOptions OutOfProcessOptions(bool sandbox) => new()
     {
         HeartbeatInterval = TimeSpan.FromSeconds(1),
+        MemoryLimitBytes = RendererProcessOptions.RecommendedMemoryLimitBytes,
         UserAgent = UserAgent,
         Sandbox = sandbox && OperatingSystem.IsWindowsVersionAtLeast(10) ? new AppContainerSandbox() : null,
         LinuxSandbox = new SandboxOptions { Enabled = sandbox },
         CookieFolder = CookieFolder,
         CacheFolder = CacheFolder,
+        // localStorage and IndexedDB in the folders of the in-process engine, kept by the network process (#1565).
+        StorageFolder = StorageFolder,
+        IndexedDbFolder = IndexedDbFolder,
         OwnScriptEngine = OwnScriptEngine,
+        FakeCaptureDevices = FakeCaptureDevices,
     };
 }

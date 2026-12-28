@@ -1,0 +1,185 @@
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Interactivity;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
+using ManagedWebEngine.Host.Avalonia;
+using ManagedWebEngine.Host.ScreenCapture;
+using ManagedWebEngine.TestDoubles;
+
+namespace ManagedWebEngine.Host.Demo.Tests;
+
+/// <summary>
+/// The own choice of a screen share's source of an X11 session (#1513), the web view package's dialog the demo opens with
+/// "Bildschirm teilen…": its tabs, "Teilen" only with a selection, the answer of Teilen and Abbrechen, and the screenshot
+/// screenshots/demo/screen-capture-dialog.png of the tab "Fenster" with a window selected; and the demo's "Bildschirm teilen…":
+/// its notice, the previous share ended before the next choice, no second choice while one is open, a source chosen after
+/// the window closed ended at once.
+/// </summary>
+public sealed class ScreenCaptureDialogTests
+{
+    private static readonly ScreenCaptureCandidate[] Candidates =
+    [
+        new(ScreenCaptureKind.Monitor, 0x1a1, "DP-1", 0, 0, 1920, 1080, Preview(320, 180, 0x2b5797)),
+        new(ScreenCaptureKind.Monitor, 0x1a1, "HDMI-1", 1920, 0, 1280, 1024, Preview(225, 180, 0x1e7145)),
+        new(ScreenCaptureKind.Window, 0x400001, "Editor – notes.txt", 0, 0, 1024, 768, Preview(240, 180, 0xe3a21a)),
+        new(ScreenCaptureKind.Window, 0x600003, "Terminal", 0, 0, 800, 600, Preview(240, 180, 0x603cba)),
+        new(ScreenCaptureKind.Window, 0x800005, "Ohne Vorschau", 0, 0, 640, 480, null),
+    ];
+
+    [Fact]
+    public async Task The_dialog_lists_monitors_and_windows_in_their_tabs_and_shares_the_selected_source()
+    {
+        var file = await WindowScreenshotTests.Session.Dispatch(async () =>
+        {
+            var owner = new Window { Width = 200, Height = 100 };
+            owner.Show();
+            var dialog = new ScreenCaptureDialog(Candidates);
+            var answer = dialog.ShowDialog<ScreenCaptureCandidate?>(owner);
+            Pump();
+
+            Assert.Equal(["Ganzer Bildschirm", "Fenster"], dialog.Tabs.Items.Cast<TabItem>().Select(tab => (string)tab.Header!));
+            Assert.Equal(["DP-1", "HDMI-1"], dialog.MonitorSources.Select(source => source.Title));
+            Assert.Equal(["Editor – notes.txt", "Terminal", "Ohne Vorschau"], dialog.WindowSources.Select(source => source.Title));
+            Assert.Equal(0, dialog.Tabs.SelectedIndex);
+            Assert.False(dialog.ShareButton.IsEnabled);
+
+            dialog.Select(Candidates[2]);
+            Pump();
+            Assert.Equal(1, dialog.Tabs.SelectedIndex);
+            Assert.True(dialog.ShareButton.IsEnabled);
+            var frame = dialog.CaptureRenderedFrame();
+            Assert.NotNull(frame);
+            var path = Path.Combine(ScreenshotFolder(), "demo", "screen-capture-dialog.png");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            frame.Save(path, new PngBitmapEncoderOptions());
+
+            dialog.ShareButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+            Assert.Same(Candidates[2], await answer);
+
+            // Abbrechen answers null: the selection is "cancelled".
+            var cancelled = new ScreenCaptureDialog(Candidates);
+            var none = cancelled.ShowDialog<ScreenCaptureCandidate?>(owner);
+            Pump();
+            cancelled.Select(Candidates[0]);
+            cancelled.CancelButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+            Assert.Null(await none);
+            owner.Close();
+            return path;
+        }, TestContext.Current.CancellationToken);
+
+        Assert.True(new FileInfo(file).Length > 0);
+    }
+
+    [Fact]
+    public async Task Share_screen_in_the_demo_names_the_source_ends_the_previous_one_and_ends_one_chosen_after_closing()
+    {
+        await using var connection = new ScriptedEngineConnection();
+        var folder = Directory.CreateTempSubdirectory("mwe-share-");
+        try
+        {
+            await WindowScreenshotTests.Session.Dispatch(async () =>
+            {
+                var window = new MainWindow(connection, null) { Width = 800, Height = 600 };
+                window.Show();
+                var first = PipeWire(folder, 41);
+                var choice = new TaskCompletionSource<ScreenCaptureSelection>();
+                var choices = 0;
+                window.ScreenCaptureChooser = () =>
+                {
+                    choices++;
+                    return choice.Task;
+                };
+
+                // The portal's answer is out: a second click starts no second choice.
+                var sharing = window.ShareScreenAsync();
+                Assert.False(window.ShareScreenMenuItem.IsEnabled);
+                await window.ShareScreenAsync();
+                choice.SetResult(new ScreenCaptureSelection(ScreenCaptureStatus.Selected, first));
+                await sharing;
+                Assert.Equal(1, choices);
+                Assert.True(window.ShareScreenMenuItem.IsEnabled);
+                Assert.Same(first, window.ScreenCapture);
+                Assert.Equal("Freigabe gewählt: Fenster, 1280 × 720 (PipeWire-Knoten 41)", window.Notice);
+
+                // The next choice ends the previous share first; a cancelled one leaves no source and no notice.
+                choice = new TaskCompletionSource<ScreenCaptureSelection>();
+                choice.SetResult(ScreenCaptureSelection.Cancelled);
+                await window.ShareScreenAsync();
+                Assert.True(first.IsClosed);
+                Assert.Null(window.ScreenCapture);
+                Assert.Null(window.Notice);
+
+                // A source that arrives after the window closed is ended at once.
+                var late = PipeWire(folder, 42);
+                choice = new TaskCompletionSource<ScreenCaptureSelection>();
+                sharing = window.ShareScreenAsync();
+                window.Close();
+                choice.SetResult(new ScreenCaptureSelection(ScreenCaptureStatus.Selected, late));
+                await sharing;
+                Assert.True(late.IsClosed);
+                Assert.Null(window.ScreenCapture);
+                return true;
+            }, TestContext.Current.CancellationToken);
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    [Fact]
+    public void The_demo_names_the_chosen_source_in_its_notice()
+    {
+        Assert.Equal("Freigabe gewählt: Fenster „Terminal“, 800 × 600 (X11)",
+            MainWindow.Describe(new ScreenCaptureSelection(ScreenCaptureStatus.Selected, Candidates[3].ToSource())));
+        Assert.Equal("Freigabe gewählt: Bildschirm „DP-1“, 1920 × 1080 (X11)",
+            MainWindow.Describe(new ScreenCaptureSelection(ScreenCaptureStatus.Selected, Candidates[0].ToSource())));
+        Assert.Null(MainWindow.Describe(ScreenCaptureSelection.Cancelled));
+        Assert.StartsWith("Bildschirm teilen ist hier nicht möglich", MainWindow.Describe(ScreenCaptureSelection.NotAvailable), StringComparison.Ordinal);
+    }
+
+    // A portal source on a file of the test's folder as its remote; closing it needs no bus.
+    private static PipeWireCaptureSource PipeWire(DirectoryInfo folder, uint node)
+    {
+        var path = Path.Combine(folder.FullName, $"remote-{node}");
+        File.WriteAllBytes(path, [0]);
+        return new PipeWireCaptureSource(ScreenCaptureKind.Window, 1280, 720, File.OpenHandle(path), node, $"/session/{node}",
+            () => ValueTask.CompletedTask);
+    }
+
+    private static void Pump()
+    {
+        for (var i = 0; i < 5; i++)
+        {
+            Dispatcher.UIThread.RunJobs();
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        }
+    }
+
+    // A preview: a coloured desktop with a light title bar and a window block, as a screen's thumbnail looks.
+    private static ScreenCaptureThumbnail Preview(int width, int height, int rgb)
+    {
+        var pixels = new byte[width * height * 4];
+        for (var y = 0; y < height; y++)
+        {
+            for (var x = 0; x < width; x++)
+            {
+                var bar = y < height / 10;
+                var block = x > width / 5 && x < width * 4 / 5 && y > height / 4 && y < height * 3 / 4;
+                var colour = bar ? 0xf0f0f0 : block ? 0xffffff : rgb;
+                var at = (y * width + x) * 4;
+                (pixels[at], pixels[at + 1], pixels[at + 2], pixels[at + 3]) = ((byte)colour, (byte)(colour >> 8), (byte)(colour >> 16), 255);
+            }
+        }
+
+        return new ScreenCaptureThumbnail(width, height, pixels);
+    }
+
+    private static string ScreenshotFolder() =>
+        Environment.GetEnvironmentVariable("MANAGEDWEBENGINE_SCREENSHOTS") is { Length: > 0 } folder
+            ? folder
+            : Path.Combine(AppContext.BaseDirectory, "screenshots");
+}

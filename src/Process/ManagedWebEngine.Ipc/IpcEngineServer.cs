@@ -170,9 +170,20 @@ public static class IpcEngineServer
                     continue;
                 }
 
+                if (message is StorageChangeDelivered change)
+                {
+                    bridge?.Deliver(change);
+                    continue;
+                }
+
                 if (message is FrameAck ack)
                 {
                     frames.Release(ack.Page, ack.FrameId);
+                }
+
+                if (message is PictureInPictureFrameAck pictureAck)
+                {
+                    frames.Release(pictureAck.Page, pictureAck.FrameId, pictureInPicture: true);
                 }
 
                 await engine.SendAsync(message, stop.Token).ConfigureAwait(false);
@@ -210,9 +221,16 @@ public static class IpcEngineServer
                     await WriteAsync(stream, writeLock, IpcSerializer.Serialize(timings), cancellationToken).ConfigureAwait(false);
                 }
 
-                var outgoing = message is FrameReady frame
-                    ? frame with { Buffer = frames.Write(frame.Page, frame.FrameId, engine.Frames.GetPixels(frame.Buffer), frame.Buffer.Stride) }
-                    : message;
+                var outgoing = message switch
+                {
+                    FrameReady frame => frame with { Buffer = frames.Write(frame.Page, frame.FrameId, engine.Frames.GetPixels(frame.Buffer), frame.Buffer.Stride) },
+                    // The Picture-in-Picture window's own frame stream (#1508), in the same shared memory as the page's frames.
+                    PictureInPictureFrame picture => picture with
+                    {
+                        Buffer = frames.Write(picture.Page, picture.FrameId, engine.Frames.GetPixels(picture.Buffer), picture.Buffer.Stride, pictureInPicture: true),
+                    },
+                    _ => message,
+                };
                 await WriteAsync(stream, writeLock, IpcSerializer.Serialize(outgoing), cancellationToken).ConfigureAwait(false);
             }
         }

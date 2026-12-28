@@ -194,6 +194,12 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
     private MediaNotice? _notice;
     private ScriptRunner.ScriptMediaSource? _mediaSource;
 
+    // srcObject (#1506): the getUserMedia tracks the element shows instead of its src, and the loop of their local sound.
+    private CaptureTrack[]? _captureTracks;
+    private AudioRenderLoop? _captureSound;
+    private readonly Queue<float> _captureSamples = new();
+    private AudioOutputFormat _captureFormat;
+
     // Cancels the reads of the current load's byte source (a new load, removal of its document, the page's end).
     private CancellationTokenSource _reads = new();
 
@@ -252,9 +258,6 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
     private bool EligibleForAutoplay =>
         _element.HasAttribute("autoplay") && Muted && BrowsingContext.FeatureEnabled(_element.NodeDocument, "autoplay");
 
-    /// <summary>Whether the fullscreen button last asked the host for fullscreen.</summary>
-    public bool Fullscreen { get; set; }
-
     public double CurrentTime => Seeking ? _seekTarget : _player is { } player && ReadyState >= HaveMetadata ? player.CurrentTime : _startTime;
 
     public IReadOnlyList<MediaTimeRange> Buffered => _player?.Buffered ?? [];
@@ -296,6 +299,7 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
         _generation++;
         _player?.Dispose();
         _player = null;
+        StopCaptureSound();
         DetachMediaSource();
         CancelReads();
         _deferred = false;
@@ -374,6 +378,7 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
 
         _autoplaying = false;
         _player?.Play();
+        UpdateCaptureSound();
         Invalidate();
     }
 
@@ -393,6 +398,7 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
         }
 
         _player?.Pause();
+        UpdateCaptureSound();
         Invalidate();
     }
 
@@ -444,6 +450,7 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
             player.Muted = muted;
         }
 
+        UpdateCaptureSound();
         Fire("volumechange");
         Invalidate();
     }
@@ -515,8 +522,233 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
         _generation++;
         _player?.Dispose();
         _player = null;
+        SetCaptureTracks(null, load: false);
         DetachMediaSource();
         CancelReads();
+    }
+
+    /// <summary>
+    /// srcObject (#1506): the element shows <paramref name="tracks"/> (a MediaStream's live getUserMedia tracks) instead of
+    /// its src from now on, or its src again for null, and loads again.
+    /// </summary>
+    public void SetCaptureTracks(IReadOnlyList<CaptureTrack>? tracks, bool load = true)
+    {
+        foreach (var track in _captureTracks ?? [])
+        {
+            track.Detach(this);
+        }
+
+        _captureTracks = tracks is null ? null : [.. tracks];
+        StopCaptureSound();
+        if (load)
+        {
+            Load();
+        }
+    }
+
+    // The load algorithm for a MediaStream: no network, an infinite duration; the metadata come with the first frame (at
+    // once without a video track).
+    private void StartCapture(CaptureTrack[] tracks)
+    {
+        CurrentSrc = string.Empty;
+        NetworkState = NetworkLoading;
+        Fire("loadstart");
+        Duration = double.PositiveInfinity;
+        Fire("durationchange");
+        if (!tracks.Any(t => t.IsVideo && !t.Ended))
+        {
+            CaptureReady();
+        }
+
+        var generation = _generation;
+        foreach (var track in tracks.Where(t => !t.Ended))
+        {
+            track.Attach(this);
+        }
+
+        if (_generation == generation && tracks.All(t => t.Ended))
+        {
+            Ended = true;
+        }
+    }
+
+    /// <summary>A camera frame of a srcObject track (any thread): shown while playing, the first one also while paused.</summary>
+    public void PresentCapture(VideoFrame frame)
+    {
+        bool first;
+        lock (_frameLock)
+        {
+            first = _frame is null;
+        }
+
+        if (!first && Paused)
+        {
+            return;
+        }
+
+        Present(frame);
+        var generation = _generation;
+        Post(() =>
+        {
+            if (_generation != generation || _captureTracks is null)
+            {
+                return;
+            }
+
+            var size = new MediaSize(frame.Width, frame.Height);
+            if (VideoSize != size)
+            {
+                var resized = VideoSize.Width > 0;
+                VideoSize = size;
+                if (resized)
+                {
+                    Fire("resize");
+                }
+            }
+
+            CaptureReady();
+        });
+    }
+
+    // The stream's metadata and data are there: every ready state at once, and autoplay (a capture page may autoplay).
+    private void CaptureReady()
+    {
+        if (ReadyState >= HaveMetadata)
+        {
+            return;
+        }
+
+        NetworkState = NetworkIdle;
+        ReadyState = HaveEnoughData;
+        Fire("loadedmetadata");
+        Fire("loadeddata");
+        Fire("canplay");
+        Fire("canplaythrough");
+        if (_autoplaying && Paused && _element.HasAttribute("autoplay"))
+        {
+            Paused = false;
+            Fire("play");
+            Fire("playing");
+        }
+        else if (!Paused)
+        {
+            Fire("playing");
+        }
+
+        UpdateCaptureSound();
+        Invalidate();
+    }
+
+    /// <summary>A track of srcObject ended: with the last one the element has ended.</summary>
+    public void CaptureTrackEnded(CaptureTrack track) => Post(() =>
+    {
+        if (_captureTracks is not { } tracks || !tracks.Contains(track))
+        {
+            return;
+        }
+
+        if (!track.IsVideo)
+        {
+            StopCaptureSound();
+        }
+
+        if (tracks.All(t => t.Ended) && !Ended)
+        {
+            Ended = true;
+            if (!Paused)
+            {
+                Paused = true;
+                Fire("pause");
+            }
+
+            Fire("ended");
+        }
+    });
+
+    /// <summary>
+    /// A block of a srcObject microphone's sound (the backend's thread): played on the media backend's audio output while the
+    /// element plays and is not muted, as Chrome plays a local stream in an unmuted element; dropped otherwise.
+    /// </summary>
+    public void PlayCapture(AudioSamples samples)
+    {
+        lock (_captureSamples)
+        {
+            if (_captureSound is null || samples.SampleRate != _captureFormat.SampleRate || samples.Channels != _captureFormat.Channels)
+            {
+                return;
+            }
+
+            foreach (var sample in samples.Samples.Span)
+            {
+                _captureSamples.Enqueue(sample);
+            }
+
+            // At most half a second waits; older sound is dropped, so the delay stays short.
+            var limit = _captureFormat.SampleRate * _captureFormat.Channels / 2;
+            while (_captureSamples.Count > limit)
+            {
+                _captureSamples.Dequeue();
+            }
+        }
+    }
+
+    /// <summary>The microphone of a srcObject track changed (applyConstraints): its sound plays again in the new format.</summary>
+    public void RestartCaptureSound() => Post(() =>
+    {
+        StopCaptureSound();
+        UpdateCaptureSound();
+    });
+
+    private void UpdateCaptureSound()
+    {
+        var track = _captureTracks?.FirstOrDefault(t => !t.IsVideo && !t.Ended);
+        if (track is null || Paused || Muted || ReadyState < HaveMetadata || _owner.Backend is not { } backend
+            || track.Source.Selection.Audio is not { } audio)
+        {
+            StopCaptureSound();
+            return;
+        }
+
+        if (_captureSound is not null)
+        {
+            return;
+        }
+
+        var format = new AudioOutputFormat(audio.SampleRate, audio.Channels);
+        var loop = AudioRenderLoop.Open(backend, format, buffer =>
+        {
+            lock (_captureSamples)
+            {
+                for (var i = 0; i < buffer.Length; i++)
+                {
+                    buffer[i] = _captureSamples.TryDequeue(out var sample) ? (float)(sample * Volume) : 0;
+                }
+            }
+        });
+        if (loop is null)
+        {
+            return;
+        }
+
+        lock (_captureSamples)
+        {
+            _captureFormat = format;
+            _captureSound = loop;
+        }
+
+        loop.Start();
+    }
+
+    private void StopCaptureSound()
+    {
+        AudioRenderLoop? loop;
+        lock (_captureSamples)
+        {
+            (loop, _captureSound) = (_captureSound, null);
+            _captureSamples.Clear();
+        }
+
+        loop?.Dispose();
     }
 
     /// <summary><c>endOfStream('network' | 'decode')</c> of the attached MediaSource (#1205): the element fails with that error.</summary>
@@ -576,6 +808,12 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
     {
         var baseUrl = _context.BaseUrl ?? _element.OwnerDocument?.Url;
         _selected = null;
+        if (_captureTracks is { } tracks)
+        {
+            StartCapture(tracks);
+            return;
+        }
+
         if (_element.GetAttribute("src") is { } src)
         {
             if (src.Length > 0 && Url.TryParse(src, baseUrl, out var url))

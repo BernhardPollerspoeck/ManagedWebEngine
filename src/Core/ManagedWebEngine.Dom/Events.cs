@@ -487,7 +487,8 @@ public class ToggleEvent(string type) : Event(type)
 /// <summary>An event with a script value (<c>detail</c>), opaque to the DOM.</summary>
 public class CustomEvent(string type) : Event(type)
 {
-    public object? Detail { get; init; }
+    /// <summary>The script value; settable for initCustomEvent (DOM 2.4), which sets it on an event not being dispatched.</summary>
+    public object? Detail { get; set; }
 }
 
 /// <summary>
@@ -499,6 +500,23 @@ public class MediaEncryptedEvent(string type) : Event(type)
     public string InitDataType { get; init; } = string.Empty;
 
     public object? InitData { get; set; }
+}
+
+/// <summary>
+/// The window of a video in Picture-in-Picture (#1508): its size in CSS px, 0 × 0 once the video left it; fires resize when
+/// the person resizes the host's window.
+/// </summary>
+public sealed class PictureInPictureWindow : EventTarget
+{
+    public int Width { get; set; }
+
+    public int Height { get; set; }
+}
+
+/// <summary>enterpictureinpicture and leavepictureinpicture (#1508): the Picture-in-Picture window of the video.</summary>
+public class PictureInPictureEvent(string type) : Event(type)
+{
+    public PictureInPictureWindow? PictureInPictureWindow { get; init; }
 }
 
 /// <summary>A user interface event: its window and detail (the click count for clicks).</summary>

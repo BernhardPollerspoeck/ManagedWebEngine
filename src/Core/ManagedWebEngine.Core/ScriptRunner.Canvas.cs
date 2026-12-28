@@ -55,6 +55,8 @@ internal sealed partial class ScriptRunner
         {
             HtmlNames.Canvas => _context.Page.Canvases.Snapshot(element),
             HtmlNames.Img => _context.Page.Images.GetElementBitmap(element),
+            // The current frame of a <video> (#1512, new VideoFrame(video)); the canvas and WebGL bindings take no video yet.
+            HtmlNames.Video => _context.Page.Media.TryGet(element, out var media) ? media.Frame : null,
             _ => null,
         };
     }

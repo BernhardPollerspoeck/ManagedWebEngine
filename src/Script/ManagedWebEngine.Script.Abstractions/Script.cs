@@ -333,6 +333,8 @@ public interface IScriptHost
     /// <c>queueMicrotask</c>: the callback runs at the next microtask checkpoint of the event loop. An engine with shared
     /// memory (Script.IL, #1469) also calls it from another thread: an <c>Atomics.notify</c> in another agent settles this
     /// realm's <c>Atomics.waitAsync</c> promise through it. A host whose realms share memory accepts that call from any thread.
+    /// The host runs a realm's microtasks in the order they were queued and drops them only all at once (Core after a time
+    /// limit); the engines rely on that to tell a dropped mutation observer notification (#1475).
     /// </summary>
     void QueueMicrotask(ScriptCallback callback);
 
@@ -543,7 +545,8 @@ public interface IScriptHost
 
     /// <summary>
     /// The pixels of an image source for <c>drawImage</c>, <c>createPattern</c> and <c>createImageBitmap</c>: a decoded
-    /// &lt;img&gt;, or a &lt;canvas&gt; (its current bitmap). Null while the image is loading or broken, or for other elements.
+    /// &lt;img&gt;, a &lt;canvas&gt; (its current bitmap), or a &lt;video&gt; (its current frame, #1512). Null while the image is
+    /// loading or broken, the video has no frame, or for other elements.
     /// </summary>
     Bitmap? GetCanvasImageSource(Element element) => null;
 
@@ -564,8 +567,43 @@ public interface IScriptHost
     {
     }
 
+    /// <summary>Whether the host shows a video in a Picture-in-Picture window (#1508); false where it has none.</summary>
+    bool PictureInPictureSupported => false;
+
+    /// <summary>
+    /// Whether <paramref name="document"/> (the video's, or the one pictureInPictureEnabled is read on) is allowed to use the
+    /// "picture-in-picture" feature (Permissions Policy, #1508).
+    /// </summary>
+    bool PictureInPictureAllowed(Document document) => false;
+
+    /// <summary>The element of the document (or of its shadow roots' hosts) that is in Picture-in-Picture now, if any (#1508).</summary>
+    Element? PictureInPictureElement(Document document) => null;
+
+    /// <summary>
+    /// Enters Picture-in-Picture with the video once the bindings' checks passed (#1508): takes the page's transient activation
+    /// (none is needed when the video is in it already), leaves the previous element, fires enterpictureinpicture and returns
+    /// the window; null when there was no activation (NotAllowedError).
+    /// </summary>
+    PictureInPictureWindow? RequestPictureInPicture(Element video) => null;
+
+    /// <summary>Leaves Picture-in-Picture and fires leavepictureinpicture (#1508); false when no element of the document is in it.</summary>
+    bool ExitPictureInPicture(Document document) => false;
+
     /// <summary><c>canPlayType</c>: "probably", "maybe" or "" as the media backend answers; "" without one.</summary>
     string CanPlayMediaType(string type) => string.Empty;
+
+    /// <summary>
+    /// WebCodecs' <c>isConfigSupported</c> (#1512): true if the media backend's codecs decode or encode <paramref name="config"/>
+    /// on this system; false without codecs.
+    /// </summary>
+    bool IsCodecSupported(ManagedWebEngine.Media.MediaCodecConfig config) => false;
+
+    /// <summary>
+    /// A decoder or encoder of WebCodecs (#1512) for a supported <paramref name="config"/>: its outputs are queued, and
+    /// <paramref name="onOutput"/> runs as a task (with no arguments) when there are new ones, which the realm takes with
+    /// <see cref="IScriptCodec.TakeOutput"/>. Null where the host has no codecs or the configuration is not supported.
+    /// </summary>
+    IScriptCodec? CreateCodec(ManagedWebEngine.Media.MediaCodecConfig config, ScriptCallback onOutput) => null;
 
     /// <summary><c>MediaSource.isTypeSupported</c> (#1205): true if the media backend takes segments of the MIME type.</summary>
     bool IsMediaSourceTypeSupported(string type) => false;
@@ -849,6 +887,78 @@ public interface IScriptHost
     /// complete. Null: no clipboard here.
     /// </summary>
     Task<ScriptClipboardData>? ClipboardRead(ScriptCallback completion) => null;
+
+    /// <summary>
+    /// <c>navigator.permissions.query</c> of a window (#1504) for <paramref name="name"/> ("camera", "microphone" or
+    /// "display-capture"): returns at once; the task holds the state ("granted", "denied" or "prompt") and
+    /// <paramref name="completion"/> runs as a task of its own once it is known. Null: no permissions (a worker).
+    /// </summary>
+    Task<string>? PermissionQuery(string name, ScriptCallback completion) => null;
+
+    /// <summary>
+    /// The realm's handler of permission changes (#1504): the host invokes <paramref name="onChange"/> as a task of its own
+    /// with (name, state) when a new decision changed the state of a permission of the document's origin.
+    /// </summary>
+    void SetPermissionListener(ScriptCallback onChange)
+    {
+    }
+
+    /// <summary>
+    /// <c>navigator.mediaDevices.getUserMedia</c> of a window (#1506) with <paramref name="constraintsJson"/> (a MediaStreamConstraints
+    /// object as JSON: audio and video, each false, true or a MediaTrackConstraints object): returns at once; the task holds the
+    /// answer as JSON, <c>{"tracks":[…]}</c> (each with id, kind, label, settings, capabilities and constraints) or
+    /// <c>{"error":name,"message":…,"constraint":…}</c> (NotAllowedError, NotFoundError, OverconstrainedError, NotReadableError),
+    /// and <paramref name="completion"/> runs as a task of its own once it is known. Null: no media devices (a worker).
+    /// </summary>
+    Task<string>? GetUserMedia(string constraintsJson, ScriptCallback completion) => null;
+
+    /// <summary>
+    /// <c>enumerateDevices</c> (#1506): the cameras and microphones as a JSON array of MediaDeviceInfo (deviceId, kind, label,
+    /// groupId); before the document was given a device, one entry per kind with empty ids and labels.
+    /// </summary>
+    string EnumerateMediaDevices() => "[]";
+
+    /// <summary>
+    /// A method of a getUserMedia track (#1506): "stop", "enable" or "disable" (answer <c>{}</c>), "describe" (the track's
+    /// JSON), "clone" (the new track's JSON) or "apply" with <paramref name="argumentJson"/> the MediaTrackConstraints (the
+    /// track's JSON, or <c>{"error":"OverconstrainedError","constraint":…}</c>; the track may switch to another device).
+    /// An unknown or ended track answers <c>{"ended":true}</c>.
+    /// </summary>
+    string MediaTrackCommand(string trackId, string command, string argumentJson) => "{\"ended\":true}";
+
+    /// <summary>
+    /// The realm's handler of capture events (#1506): the host invokes <paramref name="onEvent"/> as a task of its own with
+    /// ("devicechange", "") when the devices changed, and ("ended", track id) when a track ended without stop() (the host
+    /// ended it, or its device went away).
+    /// </summary>
+    void SetMediaCaptureListener(ScriptCallback onEvent)
+    {
+    }
+
+    /// <summary>
+    /// <c>HTMLMediaElement.srcObject</c> (#1506): <paramref name="trackIds"/> are the live tracks of the MediaStream the element
+    /// now shows (empty for a stream without them), null for no stream; the element loads again either way.
+    /// </summary>
+    void SetMediaSourceObject(Element media, IReadOnlyList<string>? trackIds)
+    {
+    }
+
+    /// <summary>
+    /// <c>document.fullscreenEnabled</c> (#1507): whether the realm's document may use fullscreen (the Permissions Policy's
+    /// "fullscreen"; an iframe needs <c>allowfullscreen</c>).
+    /// </summary>
+    bool FullscreenEnabled => false;
+
+    /// <summary>
+    /// <c>element.requestFullscreen()</c> (#1507) for an element of the realm's document; returns at once. The task holds null
+    /// once the element is fullscreen, else the TypeError's message (the host fired fullscreenerror before); as with
+    /// <see cref="Fetch"/> the host runs <paramref name="completion"/> on the engine thread once it is complete. Null: no
+    /// fullscreen here.
+    /// </summary>
+    Task<string?>? RequestFullscreen(Element element, ScriptCallback completion) => null;
+
+    /// <summary><c>document.exitFullscreen()</c> (#1507): as <see cref="RequestFullscreen"/>, for leaving fullscreen.</summary>
+    Task<string?>? ExitFullscreen(ScriptCallback completion) => null;
 
     /// <summary>
     /// Permissions Policy (#1425): the policy-controlled features the host knows (<c>document.featurePolicy.features()</c>),
@@ -1299,6 +1409,51 @@ public interface IScriptMediaSource
 
     /// <summary><c>endOfStream(error)</c>: <paramref name="error"/> is null, "network" or "decode".</summary>
     void EndOfStream(string? error);
+}
+
+/// <summary>
+/// A WebCodecs decoder or encoder of <see cref="IScriptHost.CreateCodec"/> (#1512), used on the realm's thread. Its inputs go
+/// to the media backend's codec in order; outputs, flush completions and an error come back in that order through
+/// <see cref="TakeOutput"/>.
+/// </summary>
+public interface IScriptCodec
+{
+    void Decode(ManagedWebEngine.Media.EncodedMediaChunk chunk);
+
+    void Encode(ManagedWebEngine.Media.CodecVideoFrame frame, bool keyFrame);
+
+    void Encode(ManagedWebEngine.Media.CodecAudioData data);
+
+    /// <summary><c>flush()</c>: an output with <see cref="ScriptCodecOutput.Flushed"/> <paramref name="id"/> follows the last output of the inputs before it.</summary>
+    void Flush(int id);
+
+    /// <summary><c>reset()</c>: drops the queued inputs, the outputs not taken yet and the pending flushes.</summary>
+    void Reset();
+
+    /// <summary><c>close()</c>: frees the codec; nothing is delivered after it.</summary>
+    void Close();
+
+    /// <summary>The next output, or null when there is none.</summary>
+    ScriptCodecOutput? TakeOutput();
+}
+
+/// <summary>
+/// An output of an <see cref="IScriptCodec"/>: a decoded frame or audio, an encoded chunk with the stream's decoder description
+/// (empty without one), the id of a completed flush, or an error message (the codec is unusable then). One of them is set.
+/// </summary>
+public sealed record ScriptCodecOutput
+{
+    public ManagedWebEngine.Media.CodecVideoFrame? Frame { get; init; }
+
+    public ManagedWebEngine.Media.CodecAudioData? Audio { get; init; }
+
+    public ManagedWebEngine.Media.EncodedMediaChunk? Chunk { get; init; }
+
+    public ReadOnlyMemory<byte> Description { get; init; }
+
+    public int? Flushed { get; init; }
+
+    public string? Error { get; init; }
 }
 
 /// <summary>A SourceBuffer of <see cref="IScriptMediaSource.AddSourceBuffer"/> (#1205), used on the engine thread.</summary>

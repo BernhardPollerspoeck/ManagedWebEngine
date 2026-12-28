@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>localStorage: a counter shared by windows, with storage events</title>
+<style>
+  body { margin: 0; font: 16px sans-serif; background: #f4f4f8; }
+  #count { position: absolute; left: 20px; top: 20px; width: 260px; height: 80px; background: rgb(0, 90, 160); color: white;
+           display: flex; align-items: center; justify-content: center; text-align: center; }
+  #actions { position: absolute; left: 300px; top: 20px; }
+  button, a { display: block; margin-bottom: 10px; font: 16px sans-serif; }
+  button { padding: 6px 12px; }
+  #events-title { position: absolute; left: 20px; top: 120px; margin: 0; font-weight: bold; }
+  #events { position: absolute; left: 20px; top: 145px; margin: 0; padding: 0; list-style: none; }
+  #note { position: absolute; left: 20px; top: 330px; margin: 0; color: #444; width: 600px; }
+</style>
+</head>
+<body>
+<!-- An interactive page for testers (#1565): "Count up" raises the counter in localStorage (key "reference-count"); the list
+     shows every storage event this window receives from another window of the same origin. Open the page a second time
+     with the link (a new window, out of process its own renderer process), count up in one window and watch the other: its
+     counter follows and it lists the event. The counter also stays across reloads and restarts. -->
+<div id="count">count: 0</div>
+<div id="actions">
+  <button id="up">Count up</button>
+  <button id="clear">Clear the counter</button>
+  <a href="local-storage.html" target="_blank">Open this page in a new window</a>
+</div>
+<p id="events-title">Storage events received:</p>
+<ul id="events"><li>none yet</li></ul>
+<p id="note">Open the page a second time with the link, then click "Count up" in one window: the other window shows the new
+count and lists the storage event with the old and the new value.</p>
+<script>
+  const count = document.getElementById('count');
+  const events = document.getElementById('events');
+  let received = 0;
+  const show = () => { count.textContent = 'count: ' + (localStorage.getItem('reference-count') ?? 0); };
+
+  document.getElementById('up').addEventListener('click', () => {
+    localStorage.setItem('reference-count', String(Number(localStorage.getItem('reference-count') ?? 0) + 1));
+    show();
+  });
+  document.getElementById('clear').addEventListener('click', () => {
+    localStorage.removeItem('reference-count');
+    show();
+  });
+  addEventListener('storage', (e) => {
+    if (received++ === 0) events.textContent = '';
+    const text = (e.key ?? '(all cleared)') + ': ' + (e.oldValue ?? '-') + ' → ' + (e.newValue ?? '-');
+    events.appendChild(document.createElement('li')).textContent = text;
+    console.log('storage event ' + text);
+    show();
+  });
+  show();
+</script>
+</body>
+</html>
