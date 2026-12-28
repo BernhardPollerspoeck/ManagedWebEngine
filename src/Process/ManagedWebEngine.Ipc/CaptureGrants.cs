@@ -1,4 +1,5 @@
 using ManagedWebEngine.Media;
+using ManagedWebEngine.Sandbox.Linux;
 
 namespace ManagedWebEngine.Ipc;
 
@@ -13,6 +14,37 @@ public sealed class CaptureGrants
     private readonly Lock _lock = new();
     private readonly HashSet<(string Token, CaptureDeviceKind Kind)> _granted = [];
     private readonly HashSet<(string Token, string Source)> _screens = [];
+    // The portal's PipeWire remotes the host handed over (#1515), by token and node, until the renderer opens them.
+    private readonly Dictionary<(string Token, uint Node), int> _remotes = [];
+
+    /// <summary>
+    /// The host hands over the PipeWire remote <paramref name="descriptor"/> of node <paramref name="node"/> for the renderer of
+    /// <paramref name="token"/> (#1515), which may open it once (<see cref="TakeRemote"/>); kept by this process until then.
+    /// </summary>
+    public void GrantRemote(string token, uint node, int descriptor)
+    {
+        int previous;
+        lock (_lock)
+        {
+            previous = _remotes.Remove((token, node), out var old) ? old : -1;
+            _remotes[(token, node)] = descriptor;
+            _screens.Add((token, new PipeWireScreenSource(descriptor, node).Id));
+        }
+
+        if (previous >= 0)
+        {
+            DescriptorPassing.Close(previous);
+        }
+    }
+
+    /// <summary>The remote handed over for <paramref name="token"/> and <paramref name="node"/>, now the caller's to close; -1 for none.</summary>
+    public int TakeRemote(string token, uint node)
+    {
+        lock (_lock)
+        {
+            return _remotes.Remove((token, node), out var descriptor) ? descriptor : -1;
+        }
+    }
 
     /// <summary>The renderer of <paramref name="token"/> may open the real screen <paramref name="sourceId"/> (#1515).</summary>
     public void GrantScreen(string token, string sourceId)
@@ -47,6 +79,11 @@ public sealed class CaptureGrants
         {
             _granted.RemoveWhere(grant => grant.Token == token);
             _screens.RemoveWhere(grant => grant.Token == token);
+            foreach (var key in _remotes.Keys.Where(key => key.Token == token).ToList())
+            {
+                _remotes.Remove(key, out var descriptor);
+                DescriptorPassing.Close(descriptor);
+            }
         }
     }
 

@@ -420,9 +420,9 @@ public sealed class IpcEngineConnection : IEngineConnection
             _media?.RevokeCapture(_captureToken);
         }
 
-        // The screen the person chose (#1515): an X11 screen or window is granted at the media process before the renderer
-        // hears of it. A PipeWire remote is a descriptor of this process, which the renderer cannot open: it goes without one,
-        // so the renderer's media client refuses it (NotReadableError) instead of passing a descriptor number of its own.
+        // The screen the person chose (#1515) is granted at the media process before the renderer hears of it: an X11 screen
+        // or window by its id; the portal's PipeWire remote, a descriptor of this process, is handed to the media process
+        // itself, and the renderer's answer goes without it (its media client opens the handed-over one).
         if (message is DisplayCaptureAnswered { Source: { } screen } display)
         {
             if (screen.Kind == DisplayCaptureSourceKind.X11)
@@ -431,6 +431,18 @@ public sealed class IpcEngineConnection : IEngineConnection
             }
             else if (screen.Kind == DisplayCaptureSourceKind.PipeWire)
             {
+                if (_media is not null && screen.Descriptor >= 0 && !OperatingSystem.IsWindows())
+                {
+                    try
+                    {
+                        await _media.GrantScreenRemoteAsync(_captureToken, screen.NodeId, screen.Descriptor, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (Exception exception) when (exception is IOException or System.Net.Sockets.SocketException or OperationCanceledException)
+                    {
+                        // Not handed over: the renderer's open is refused, the page gets NotReadableError.
+                    }
+                }
+
                 message = display with { Source = screen with { Descriptor = -1 } };
             }
         }

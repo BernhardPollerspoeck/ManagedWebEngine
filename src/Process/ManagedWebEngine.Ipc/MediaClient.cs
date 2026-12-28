@@ -75,15 +75,15 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(settings);
-        if (source is PipeWireScreenSource { Descriptor: < 0 })
-        {
-            throw new ArgumentException("A PipeWire screen source needs the portal's descriptor.", nameof(source));
-        }
-
         return OpenCapture(MediaMessageKind.OpenScreen, source.Id, frames, null, w =>
         {
             switch (source)
             {
+                // Without a descriptor (#1515): the one the host handed the media process for this renderer (GrantScreen).
+                case PipeWireScreenSource { Descriptor: < 0 } granted:
+                    w.Write((byte)ScreenSourceKind.PipeWireGranted);
+                    w.Write(granted.NodeId);
+                    break;
                 case PipeWireScreenSource pipeWire:
                     w.Write((byte)ScreenSourceKind.PipeWire);
                     w.Write(pipeWire.NodeId);

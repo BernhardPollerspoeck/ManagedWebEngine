@@ -1,3 +1,5 @@
+using ManagedWebEngine.Sandbox.Linux;
+
 namespace ManagedWebEngine.Ipc;
 
 /// <summary>
@@ -60,6 +62,37 @@ public sealed class MediaProcess(string programPath, string? allowedIdentity = n
     /// Takes every grant of <paramref name="token"/> back (#1506): the renderer's page went to another document, or the host
     /// stopped its capture; the next allowed request grants again. Open devices stay open until their tracks stop.
     /// </summary>
+    /// <summary>
+    /// Hands the portal's PipeWire remote <paramref name="descriptor"/> (a descriptor of this process, which stays the caller's)
+    /// of node <paramref name="node"/> to the media program for the renderer of <paramref name="token"/> (#1515, Linux): over a
+    /// connection of its own, as its only message, with the descriptor (SCM_RIGHTS) after it; returns once the program took it.
+    /// The renderer opens it once with a <c>PipeWireScreenSource</c> without a descriptor; a revoke of the token closes it.
+    /// </summary>
+    public async Task GrantScreenRemoteAsync(string token, uint node, int descriptor, CancellationToken cancellationToken)
+    {
+        var endpoint = await EnsureStartedAsync(cancellationToken).ConfigureAwait(false);
+        await GrantScreenRemoteAsync(endpoint, token, node, descriptor, cancellationToken).ConfigureAwait(false);
+    }
+
+    // The hand-over itself, to the media server at endpoint (Linux).
+    internal static async Task GrantScreenRemoteAsync(string endpoint, string token, uint node, int descriptor, CancellationToken cancellationToken)
+    {
+        using var connection = new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.Unix, System.Net.Sockets.SocketType.Stream,
+            System.Net.Sockets.ProtocolType.Unspecified);
+        await connection.ConnectAsync(new System.Net.Sockets.UnixDomainSocketEndPoint(endpoint), cancellationToken).ConfigureAwait(false);
+        connection.Send(MediaWire.Message(MediaMessageKind.GrantScreen, 0, w =>
+        {
+            w.Write(token);
+            w.Write(node);
+        }));
+        DescriptorPassing.Send(connection, descriptor);
+        // The program's reply (or its end): only then may the renderer open it.
+        var reply = new byte[64];
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        await connection.ReceiveAsync(reply, timeout.Token).ConfigureAwait(false);
+    }
+
     public void RevokeCapture(string token)
     {
         lock (_lock)
