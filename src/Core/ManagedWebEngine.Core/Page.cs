@@ -346,7 +346,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             NoteUserActivation();
         }
 
-        if (ToFocusedRemoteFrame(key))
+        if (FullscreenEscapeKey(key) || ToFocusedRemoteFrame(key))
         {
             return;
         }
@@ -789,10 +789,13 @@ internal sealed partial class Page : IFrameLookup, IDisposable
                 media.SetVolume(MediaControlsLayout.Fraction(partRect, local));
                 media.SetMuted(false);
                 break;
-            // Permissions Policy (#1425): entering fullscreen needs "fullscreen" in the media element's document; leaving never does.
-            case MediaControlPart.Fullscreen when media.Fullscreen || BrowsingContext.FeatureEnabled(element.NodeDocument, "fullscreen"):
-                media.Fullscreen = !media.Fullscreen;
-                Publish(new MediaFullscreenRequested(_id, media.Fullscreen));
+            // The Fullscreen API's way (#1507): the click's activation and the Permissions Policy (#1425) let the element in;
+            // leaving needs neither.
+            case MediaControlPart.Fullscreen when Fullscreen.ElementOf(element.NodeDocument) == element:
+                FullyExitFullscreen();
+                break;
+            case MediaControlPart.Fullscreen:
+                _ = RequestFullscreen(element);
                 break;
         }
     }
@@ -1266,6 +1269,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         }
 
         _needsFrame = false;
+        RunFullscreenSteps();
         RunRenderingSteps();
         if (_top.Document is null || _unackedFrame is not null)
         {
@@ -1609,6 +1613,7 @@ internal sealed partial class Page : IFrameLookup, IDisposable
         CancelAuthentications();
         _top.Dispose();
         Canvases.Dispose();
+        EndMediaCapture();
         Media.Clear();
         StopCaret();
         _surface?.Dispose();
@@ -1619,6 +1624,13 @@ internal sealed partial class Page : IFrameLookup, IDisposable
             _unackedFrame = null;
         }
 
+        if (_unackedPictureInPictureFrame is { } pictureBuffer)
+        {
+            _connection.FrameBuffers.Release(pictureBuffer);
+            _unackedPictureInPictureFrame = null;
+        }
+
+        _pictureInPicture = null;
         (_shaper as IDisposable)?.Dispose();
         _fonts.Dispose();
     }

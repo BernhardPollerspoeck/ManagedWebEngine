@@ -226,6 +226,20 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   `.headers`, `resources/nested-sandbox.html`). The static server sends no `.headers` files, so the pages that test a
   response header see none. `idlharness.window.js` is left out (`/resources/WebIDLParser.js` is not vendored). Their pages
   run in the nightly run of every page (`--wpt-testharness-all`), not in the default one.
+- Fullscreen API (#1507), at the same commit: all of `fullscreen/` (`api/`, `model/`, `rendering/` with their
+  `resources/`, and `trusted-click.js`, here already); the files they name outside it (`/resources/testdriver.js`,
+  `testdriver-vendor.js`, `testdriver-actions.js`, `/common/top-layer.js`, `/images/red.png`) were here already. Left out
+  as above and listed in `needs-javascript.txt` (19 tests): `.sub.` (9, with the two `.sub.` resources they load),
+  tentative (3) and `crashtests/` (6), and `idlharness.window.js` (`/resources/WebIDLParser.js` is not vendored); also
+  `META.yml` and `WEB_FEATURES.yml`. Almost every test enters fullscreen with a click or `bless()` of testdriver.js, which
+  the runner does not drive: `needs-https-or-devices.txt` names the 73 vendored tests that need it (72 `testdriver`, one
+  of them also `https`), among them the 6 reftests of `rendering/`, which run nowhere (`fullscreen` is no reftest
+  directory of the runner, and a reftest that cannot enter fullscreen only shows the page before it). Measured when they
+  were vendored (2 cores): testharness.js subtests 92 of 183 (50.3 %, 77 pages, 53 timed out): `fullscreen/api` 91 of
+  161, `fullscreen/model` 0 of 12, `fullscreen/rendering` 1 of 10. The 11 pages without testdriver passed 91 of 95
+  subtests (`historical.html` 85 of 85); the 66 testdriver pages 1 of 88. `baseline-testharness-all.txt` went up by them
+  (41196 + 92 of 92732 + 183). Their pages run in the nightly run of every page (`--wpt-testharness-all`), not in the
+  default one.
 - CSSOM, forms, WebRTC and media capture (#1482), at the same commit: all of `css/cssom/`, `html/semantics/forms/`,
   `webrtc/` and `mediacapture-streams/` (their reftests with their references, testharness.js pages, `.window.js` tests
   and support files, `webrtc/third_party/sdp/`, MIT, with its license), with the files they name in `src`, `href`,
@@ -237,7 +251,7 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   the directories have no `-print` and no worker-only tests. Also left out: the WPT server's Python handlers (5 in
   `html/semantics/forms/`, so the form submission pages that post to them fail), `META.yml`, `WEB_FEATURES.yml`, READMEs
   and `webrtc/tools/` (a Node codemod, no test). The runner has no https and no fake media devices, and does not drive
-  testdriver.js: `needs-https-or-devices.txt` names the 325 vendored tests that need one of these (`https`: an `.https.`
+  testdriver.js: `needs-https-or-devices.txt` names the 325 vendored tests (341 with Picture-in-Picture, #1508) that need one of these (`https`: an `.https.`
   page, which the static server serves over http, so it is no secure context; `testdriver`: user input or permissions
   through testdriver.js; `devices`: calls `getUserMedia`, `enumerateDevices` or `getDisplayMedia`), and they are
   expected to fail: `css/cssom` none, `html/semantics/forms` 165 (164 testdriver, 1 https), `webrtc` 103 (102 https, 17
@@ -250,6 +264,45 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   (forms 4 of 439, webrtc 3 of 614, mediacapture-streams 6 of 212). `baseline.txt` went up by the reftests (4578 + 54 of 11209 + 158),
   `baseline-testharness-all.txt` by the testharness.js subtests (37285 + 3911 of 81475 + 11257). Their testharness.js pages run in
   the nightly run of every page (`--wpt-testharness-all`), not in the default one.
+- getUserMedia (#1506) changed no file here: `mediacapture-streams` now has `navigator.mediaDevices`, `MediaStream`,
+  `MediaStreamTrack` and `OverconstrainedError`, and the runner answers permission requests "only this time" and starts
+  its engine with GStreamer's test device. Measured on 2 cores in a container without GStreamer (so with no device:
+  getUserMedia rejects NotFoundError there): its testharness.js subtests went from 6 of 213 (2.8 %) on main to 49 of
+  211 (23.2 %; 59 pages, 11 timed out). `baseline-testharness-all.txt` went down and up by them (41288 + 43 of
+  92915 − 2). With GStreamer's base plugins the test device runs and more pass.
+- Picture-in-Picture (#1508), at the same commit: the testharness.js pages of `picture-in-picture/` and all of
+  `picture-in-picture/resources/`, with the media they load (`media/movie_5.mp4`, `movie_5.webm`, `sound_5.mp3` and
+  `sound_5.oga`; `/common/media.js` and `shadow-dom/resources/shadow-dom.js` were here already). Left out and listed in
+  `needs-javascript.txt`: `idlharness.window.js` (`/resources/WebIDLParser.js` is not vendored) and
+  `permissions-policy.https.sub.html` (`.sub.`); also `META.yml` and `WEB_FEATURES.yml`. Every one of the 16 pages enters
+  Picture-in-Picture through `test_driver.bless` (a user gesture), which the runner does not drive, so all 16 are in
+  `needs-https-or-devices.txt` (`testdriver`, 341 tests there now) and expected to fail beyond their subtests without a
+  gesture. Their pages run in the nightly run of every page (`--wpt-testharness-all`), not in the default one; the
+  baselines are unchanged.
+- WebCodecs (#1512), at the same commit: all of `webcodecs/` (163 files, 0.9 MB): its 11 testharness.js pages, its 75
+  `.any.js` and 6 `.window.js` tests (every `.any.js` has a window global; 180 window pages with their
+  `// META: variant=`s), the `.headers` files of the `crossOriginIsolated` tests, the helper pages and scripts (`utils.js`,
+  the `*-utils.js` and `*-setup.js` scripts, `webgl-test-utils.js`, the four `.helper.html` pages,
+  `serialization.crossAgentCluster.serviceworker.js`) and every media file (0.35 MB together): the video samples
+  (`av1.mp4`, `h264.mp4`, `h264_444.mp4`, `h264_interlaced.mp4`, `h264_sei.mp4`, `h265.mp4`, `vp8.webm`, `vp9.mp4`,
+  `four-colors.mp4` and the Annex B streams `h264.annexb`, `h264_sei.annexb`, `h265.annexb`), the audio samples (`sfx-*`
+  and `sfx.*`: AAC in MP4 and ADTS, FLAC, MP3, Opus and Vorbis in Ogg, PCM, A-law and µ-law in WAV) and the images
+  (`four-colors*` in AVIF, GIF, JPEG, PNG and WebP, `animated-zero-delay.gif`, and `pattern.png`, which no test names).
+  The files they name outside it were here already (`/common/media.js`, `/common/get-host-info.sub.js`,
+  `/resources/idlharness.js`, `/service-workers/service-worker/resources/test-helpers.sub.js`,
+  `/webrtc/RTCPeerConnection-helper.js`); `/resources/WebIDLParser.js`, which `idlharness.https.any.js` names, is not
+  upstream. Left out as above: the `.sub.` page `videoFrame-construction.crossOriginSource.sub.html`, the four `-crash`
+  pages (`image-decoder-disconnect-readable-stream-crash`, `image-decoder-transfer-nondetachable-crash`,
+  `imagedecoder-bmp-in-ico-crash` and `imagedecoder-zero-length-crash`, all `.https.html`), `META.yml`, `WEB_FEATURES.yml`
+  and the README; the directory has no tentative, `-manual` and `.worker.js` tests. 54 of the vendored tests are
+  `.https.` pages or scripts (no secure context here); the static server sends no `.headers` files (so the
+  `crossOriginIsolated` tests are not cross-origin isolated), has no second origin for the `crossAgentCluster` and
+  `crossOrigin` pages, and serves the audio and video files and `.avif` as `application/octet-stream`. Their pages run in
+  the nightly run of every page (`--wpt-testharness-all`), not in the default one. Measured in the ticket run of #1512
+  (only `webcodecs/`, 2 cores, the runner's 60 s budget, no GStreamer in the container, so `isConfigSupported` says no
+  to every codec and the tests that decode or encode fail early): 183 of 963 subtests passed (19.0 %) on 162 pages, 6 of
+  them timed out, 28 with a harness error; the budget left 29 more pages unrun. `baseline-testharness-all.txt` went up by
+  them (41288 + 183 of 92915 + 963 + 29, a page the budget left unrun counting as one, as a timed-out variant of #1421).
 - The runner's reftest run takes the reftests of `css/` (so also `css/css-shadow/`), of the JavaScript directories, of
   `html/canvas/`, of the dialog, popover and inert directories, of `shadow-dom/`, `intersection-observer/`,
   `resize-observer/` and `svg/`; its testharness run takes every testharness.js page that is no reftest and the generated window

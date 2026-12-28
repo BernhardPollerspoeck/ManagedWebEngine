@@ -4,6 +4,7 @@ using Jint.Native;
 using Jint.Native.Object;
 using Jint.Runtime;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Script.Bindings;
 
 namespace ManagedWebEngine.Script.Jint.Bindings;
 
@@ -205,20 +206,13 @@ internal sealed partial class DomBindings
         Method(prototype, "getElementsByTagName", 1, (t, args) =>
         {
             var root = This<Node>(t);
-            var name = Text(args, 0, "getElementsByTagName");
-            var lowerName = name.ToLowerInvariant();
-            var html = string.Equals(root.NodeDocument.ContentType, "text/html", StringComparison.Ordinal);
-            Func<Element, bool> filter = name == "*"
-                ? static _ => true
-                : element => QualifiedName(element) == (html && element.IsHtml ? lowerName : name);
+            var filter = NodeOperations.TagNameFilter(root, Text(args, 0, "getElementsByTagName"));
             return new HtmlCollectionWrapper(this, _prototypes["HTMLCollection"], root, childrenOnly: false, filter);
         });
         Method(prototype, "getElementsByClassName", 1, (t, args) =>
         {
-            var classes = Text(args, 0, "getElementsByClassName")
-                .Split([' ', '\t', '\n', '\f', '\r'], StringSplitOptions.RemoveEmptyEntries);
-            return new HtmlCollectionWrapper(this, _prototypes["HTMLCollection"], This<Node>(t), childrenOnly: false,
-                element => classes.Length > 0 && classes.All(name => element.ClassList.Contains(name)));
+            var filter = NodeOperations.ClassNameFilter(Text(args, 0, "getElementsByClassName"));
+            return new HtmlCollectionWrapper(this, _prototypes["HTMLCollection"], This<Node>(t), childrenOnly: false, filter);
         });
     }
 
@@ -233,7 +227,4 @@ internal sealed partial class DomBindings
         var answer = Host.QueryCommand(query, command);
         return query == EditingQuery.Value ? JsValue.FromObject(Engine, answer) : answer == "true" ? JsBoolean.True : JsBoolean.False;
     }
-
-    private static string QualifiedName(Element element) =>
-        element.Prefix is null ? element.LocalName : element.Prefix + ":" + element.LocalName;
 }

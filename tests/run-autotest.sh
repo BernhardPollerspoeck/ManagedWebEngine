@@ -28,6 +28,17 @@
 #                          that passed in the baseline and now fails or is skipped or left out; the run then exits with
 #                          3 too. Meant for the nightly run with --test262 and --wpt-all (a partial WPT run has no
 #                          baseline to compare with, so its gate fails). Without it nothing changes.
+#                          With --speedometer it also gates Speedometer (#1500): a workload of its baseline.txt that does
+#                          not finish, also not on a repetition, is a regression.
+#                          The run's section "Rückschritte" in report.md (#1501) gathers the gates of all runners: the
+#                          regressions per suite, the newly passed tests (a hint to update the baselines) and the test
+#                          classes of dotnet test that ran (<results>/gate/test-classes.txt) and the skipped tests
+#                          (<results>/gate/skipped-tests.txt) against their checked-in lists tests/gate-test-classes.txt
+#                          and tests/gate-skipped-tests.txt: a listed class that did not run, or a skipped test that is
+#                          not listed, is a regression too (<results>/gate/missing-classes.txt, newly-skipped.txt).
+#                          Without those lists, or without baseline-testharness-all-passed.txt with
+#                          --wpt-testharness-all, the run writes them (<results>/gate/, the runner's --update-baseline)
+#                          instead of comparing, to be checked in. tests/bisect-regression.sh then names the commit.
 # Exit code 0 means every test passed; any failing test, a failed build or a rendered reference page that differs from
 # its committed reference image makes it non-zero.
 set -uo pipefail
@@ -163,6 +174,22 @@ fi
 if [ -n "$gstreamer_missing" ]; then
   left_out+=(--filter-not-class "ManagedWebEngine.Contracts.Tests.Media.GStreamerMediaBackendContractTests")
 fi
+# The capture backend's contract tests on the test device (#1505) need GStreamer with the test sources and the elements of
+# the capture pipelines (base plugins); asked the same way, and left out by name where one is missing.
+capture_missing=""
+if ! command -v gst-inspect-1.0 > /dev/null 2>&1; then
+  capture_missing="gst-inspect-1.0 is not installed, so GStreamer and its elements cannot be checked"
+else
+  for element in appsink capsfilter videotestsrc audiotestsrc videoconvert videoscale videorate audioconvert audioresample; do
+    if ! gst-inspect-1.0 --exists "$element" > /dev/null 2>&1; then
+      capture_missing="${capture_missing:+$capture_missing, }\`$element\`"
+    fi
+  done
+  if [ -n "$capture_missing" ]; then capture_missing="these GStreamer elements are missing: $capture_missing"; fi
+fi
+if [ -n "$capture_missing" ]; then
+  left_out+=(--filter-not-class "ManagedWebEngine.Contracts.Tests.Media.GStreamerCaptureBackendContractTests")
+fi
 # The AOT Blazor tests (#1313) publish the template app with RunAOTCompilation, which needs the wasm-tools workload
 # (with Emscripten; installing it needs network). Where it is not installed they are left out by name, and report.md says why.
 wasm_tools_missing=""
@@ -261,8 +288,16 @@ fi
 # The WPT testharness.js pages: run in the headless engine, their results read from the console, passed subtests out of
 # all subtests into report.md, never the exit code without --gate. The default run takes dom/events/ (a few minutes on two cores) with
 # its baseline; --wpt-testharness-all (nightly) runs every vendored testharness.js page against the baseline of all.
+testharness_gate_args=("${gate_args[@]}")
+testharness_list_written=0
 if [ "$testharness_all" -eq 1 ]; then
   testharness_args=(tests/ManagedWebEngine.Conformance.Wpt/baseline-testharness-all.txt)
+  # --gate without the list of all pages yet (#1499, #1501): this run writes it (--update-baseline) instead of failing
+  # the gate, and it is checked in from <results>/wpt-testharness/ (CLAUDE.md, "Updating the baselines").
+  if [ ${#gate_args[@]} -gt 0 ] && [ ! -f tests/ManagedWebEngine.Conformance.Wpt/baseline-testharness-all-passed.txt ]; then
+    testharness_gate_args=(--update-baseline)
+    testharness_list_written=1
+  fi
 elif [ ${#wpt_prefixes[@]} -gt 0 ]; then
   # On a ticket branch: the pages of the changed WPT directories; the baseline of dom/events/ only when that is all.
   if [ "${wpt_prefixes[*]}" = "dom/events/" ]; then
@@ -277,9 +312,15 @@ testharness_status=skipped
 if [ "$run_wpt" -eq 1 ]; then
   phase_begin "WPT testharness.js pages"
   dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release --no-build -- \
-    "${wpt_budget_args[@]}" "${gate_args[@]}" --testharness tests/data/wpt "$results/wpt-testharness" "${testharness_args[@]}" \
+    "${wpt_budget_args[@]}" "${testharness_gate_args[@]}" --testharness tests/data/wpt "$results/wpt-testharness" "${testharness_args[@]}" \
     2>&1 | tee "$results/wpt-testharness.log"
   testharness_status=${PIPESTATUS[0]}
+  if [ "$testharness_list_written" -eq 1 ] && [ -f tests/ManagedWebEngine.Conformance.Wpt/baseline-testharness-all-passed.txt ]; then
+    cp tests/ManagedWebEngine.Conformance.Wpt/baseline-testharness-all.txt tests/ManagedWebEngine.Conformance.Wpt/baseline-testharness-all-passed.txt \
+      "$results/wpt-testharness/"
+  elif [ "$testharness_list_written" -eq 1 ]; then
+    testharness_status=3
+  fi
   phase_end
   # The own engine's run below gets what both steps left of the budget (#1564).
   if [ "$wpt_all" -eq 0 ]; then
@@ -350,12 +391,12 @@ fi
 
 # Speedometer 3 (tests/data/speedometer), only with --speedometer: each default workload in a fresh page of the engine and
 # of Playwright's Chromium (when installed), from a local server; scores and per-workload results into report.md, never
-# the exit code.
+# the exit code without --gate (#1500: with it a workload of its baseline that does not pass makes the exit code 3).
 speedometer_status=0
 if [ "$run_speedometer" -eq 1 ]; then
   phase_begin "Speedometer 3"
   dotnet run --project tests/ManagedWebEngine.Benchmarks.Speedometer -c Release -- \
-    tests/data/speedometer "$results/speedometer" \
+    tests/data/speedometer "$results/speedometer" "${gate_args[@]}" \
     2>&1 | tee "$results/speedometer.log"
   speedometer_status=${PIPESTATUS[0]}
   phase_end
@@ -486,7 +527,7 @@ phase_end
 gate_status=0
 if [ ${#gate_args[@]} -gt 0 ]; then
   for runner_status in "$html5lib_status" "$wpt_status" "$testharness_status" "$testharness_il_status" "$wasmspec_status" "$test262_status" \
-    "$test262_parser_status" "$test262_il_status" "$test262_intl402_status" "$acid2_status"; do
+    "$test262_parser_status" "$test262_il_status" "$test262_intl402_status" "$acid2_status" "$speedometer_status"; do
     if [ "$runner_status" = 3 ]; then gate_status=3; fi
   done
   if [ "$status" -eq 0 ] && [ "$gate_status" -ne 0 ]; then status=$gate_status; fi
@@ -509,6 +550,27 @@ for trx in "${trx_files[@]}"; do
     END { for (id in times) printf "%s\t%s\t%.3f\t%s\n", classes[id], names[id], times[id], outcomes[id] }
   ' "$trx"
 done | sed 's/&quot;/"/g; s/&apos;/'"'"'/g; s/&lt;/</g; s/&gt;/>/g; s/&amp;/\&/g' | sort -t $'\t' -k3,3 -g -r > "$results/test-times.tsv"
+# --gate (#1501): the test classes that ran (a test of them that was not skipped) and the skipped tests, compared with their
+# checked-in lists: a listed class that did not run (a longer --filter-not-class list, a project left out, a class
+# removed) or a skipped test that is not listed is a regression too. A ticket that does that on purpose edits the lists.
+# Without the lists the run only writes its own, to be checked in.
+gate_classes_compared=0
+if [ ${#gate_args[@]} -gt 0 ]; then
+  mkdir -p "$results/gate"
+  awk -F '\t' '$4 != "NotExecuted" { print $1 }' "$results/test-times.tsv" | LC_ALL=C sort -u > "$results/gate/test-classes.txt"
+  awk -F '\t' '$4 == "NotExecuted" { print $1 "\t" $2 }' "$results/test-times.tsv" | LC_ALL=C sort -u > "$results/gate/skipped-tests.txt"
+  if [ -f tests/gate-test-classes.txt ] && [ -f tests/gate-skipped-tests.txt ]; then
+    gate_classes_compared=1
+    LC_ALL=C comm -23 <(LC_ALL=C sort -u tests/gate-test-classes.txt) "$results/gate/test-classes.txt" > "$results/gate/missing-classes.txt"
+    LC_ALL=C comm -13 <(LC_ALL=C sort -u tests/gate-test-classes.txt) "$results/gate/test-classes.txt" > "$results/gate/new-classes.txt"
+    LC_ALL=C comm -13 <(LC_ALL=C sort -u tests/gate-skipped-tests.txt) "$results/gate/skipped-tests.txt" > "$results/gate/newly-skipped.txt"
+    LC_ALL=C comm -23 <(LC_ALL=C sort -u tests/gate-skipped-tests.txt) "$results/gate/skipped-tests.txt" > "$results/gate/no-longer-skipped.txt"
+    if [ -s "$results/gate/missing-classes.txt" ] || [ -s "$results/gate/newly-skipped.txt" ]; then
+      gate_status=3
+      if [ "$status" -eq 0 ]; then status=3; fi
+    fi
+  fi
+fi
 # On a ticket branch: the test classes that ran, one per line.
 if [ "$scope_mode" != "full" ]; then
   cut -f1 "$results/test-times.tsv" | sort -u > "$results/partial-run.txt"
@@ -523,6 +585,82 @@ elif [ -n "${wpt_narrow_dirs[*]// /}" ]; then
 else
   wpt_left_out_note="Left out in this run: no changed path touches the WPT data or the WPT runner (see \"Scope\"). Every WPT test runs in the nightly workflow and with \`tests/run-autotest.sh --wpt-all\`."
 fi
+# The section "Rückschritte" of report.md with --gate (#1501): every runner's gate in one place, the newly passed tests as a
+# hint to update the baselines, and the test classes against the last green nightly run. tests/bisect-regression.sh adds
+# the commit that caused them at the end of report.md (the nightly workflow).
+gate_lines() { if [ -f "$1" ]; then grep -c . "$1"; else echo 0; fi; }
+gate_report_section() {
+  local row label folder runner_status count newly gate total_regressions=0 total_newly=0
+  local missing_count newly_skipped_count new_classes_count no_longer_skipped_count
+  local gate_rows=("html5lib|html5lib|$html5lib_status" "WPT reftests|wpt|$wpt_status"
+    "WPT testharness|wpt-testharness|$testharness_status" "WPT testharness (own engine)|wpt-testharness-il|$testharness_il_status"
+    "WebAssembly spec|wasm-spec|$wasmspec_status" "test262|test262|$test262_status"
+    "test262 syntax (own parser)|test262-parser|$test262_parser_status" "test262 (own engine)|test262-il|$test262_il_status"
+    "test262 intl402 (own engine)|test262-intl402|$test262_intl402_status" "Acid2|acid2|$acid2_status"
+    "Speedometer 3|speedometer|$speedometer_status")
+  echo "## Rückschritte"
+  echo
+  echo "Each suite against the list of the tests that passed in its baseline (\`--gate\`): a test of the list that now fails, is skipped or does not run is a regression and makes the run fail (exit code 3)."
+  echo
+  echo "| Suite | Regressions | Newly passed | Gate |"
+  echo "|---|---:|---:|---|"
+  for row in "${gate_rows[@]}"; do
+    IFS='|' read -r label folder runner_status <<< "$row"
+    [ -d "$results/$folder" ] || continue
+    count=$(gate_lines "$results/$folder/regressions.txt")
+    newly=$(gate_lines "$results/$folder/newly-passed.txt")
+    total_regressions=$((total_regressions + count))
+    total_newly=$((total_newly + newly))
+    case "$runner_status" in
+      0) if [ "$folder" = wpt-testharness ] && [ "$testharness_list_written" -eq 1 ]; then
+           gate="not gated: no list of the passed tests yet, this run wrote it (\`wpt-testharness/baseline-testharness-all-passed.txt\`), check it in"
+         else
+           gate=passed
+         fi ;;
+      3) if [ -f "$results/$folder/regressions.txt" ]; then gate="**failed**"; else gate="**failed** (no list of the passed tests, see its section)"; fi ;;
+      *) gate="did not run (exit code $runner_status, see \`$folder.log\`)" ;;
+    esac
+    echo "| $label | $count | $newly | $gate |"
+  done
+  echo
+  for row in "${gate_rows[@]}"; do
+    IFS='|' read -r label folder runner_status <<< "$row"
+    [ -s "$results/$folder/regressions.txt" ] || continue
+    count=$(gate_lines "$results/$folder/regressions.txt")
+    echo "### $label: $count regressions (\`$folder/regressions.txt\`)"
+    echo
+    head -n 20 "$results/$folder/regressions.txt" | sed 's/\t/ › /g; s/^/- `/; s/$/`/'
+    if [ "$count" -gt 20 ]; then echo "- and $((count - 20)) more in \`$folder/regressions.txt\`"; fi
+    echo
+  done
+  echo "### Test classes"
+  echo
+  if [ "$gate_classes_compared" -eq 1 ]; then
+    missing_count=$(gate_lines "$results/gate/missing-classes.txt")
+    newly_skipped_count=$(gate_lines "$results/gate/newly-skipped.txt")
+    new_classes_count=$(gate_lines "$results/gate/new-classes.txt")
+    no_longer_skipped_count=$(gate_lines "$results/gate/no-longer-skipped.txt")
+    echo "Against \`tests/gate-test-classes.txt\` and \`tests/gate-skipped-tests.txt\`: listed test classes that did not run: **$missing_count** (\`gate/missing-classes.txt\`); skipped tests that are not listed: **$newly_skipped_count** (\`gate/newly-skipped.txt\`). Both are regressions; a ticket that does that on purpose edits the lists."
+    if [ "$missing_count" -gt 0 ]; then echo; head -n 20 "$results/gate/missing-classes.txt" | sed 's/^/- missing: `/; s/$/`/'; fi
+    if [ "$newly_skipped_count" -gt 0 ]; then echo; head -n 20 "$results/gate/newly-skipped.txt" | sed 's/\t/ › /; s/^/- newly skipped: `/; s/$/`/'; fi
+    if [ "$new_classes_count" -gt 0 ] || [ "$no_longer_skipped_count" -gt 0 ]; then
+      echo
+      echo "Not on the lists yet: $new_classes_count test classes that ran (\`gate/new-classes.txt\`) and $no_longer_skipped_count listed skipped tests that are not skipped now (\`gate/no-longer-skipped.txt\`); take them over into the lists, so the gate guards them too."
+    fi
+  else
+    echo "Not compared: \`tests/gate-test-classes.txt\` and \`tests/gate-skipped-tests.txt\` are not checked in yet. This run wrote them as \`gate/test-classes.txt\` and \`gate/skipped-tests.txt\`; check them in under those names."
+  fi
+  echo
+  if [ "$total_newly" -gt 0 ]; then
+    echo "**$total_newly tests pass now that are not on their baseline's list** (\`<suite>/newly-passed.txt\`): update the baselines and their lists with \`--update-baseline\` (CLAUDE.md, \"Per-test baselines and the gate\") in a ticket, so the gate guards them too."
+    echo
+  fi
+  if [ "$gate_status" -ne 0 ]; then
+    echo "The commit that caused the regressions: \`tests/bisect-regression.sh\` between the last green nightly run and this commit (the nightly workflow), in the section \"Rückschritte: Bisect\" at the end of this report."
+  else
+    echo "No regression."
+  fi
+}
 report="$results/report.md"
 {
   echo "# Automated tests"
@@ -535,6 +673,7 @@ report="$results/report.md"
     echo
     echo "The render comparison did not run (exit code $compare_status). See \`render-compare.log\`."
   fi
+  if [ ${#gate_args[@]} -gt 0 ]; then echo; gate_report_section; fi
   echo
   echo "| Suite | Passed | Failed | Skipped |"
   echo "|---|---:|---:|---:|"
@@ -742,7 +881,7 @@ report="$results/report.md"
     echo
   fi
   if [ "$run_speedometer" -eq 1 ]; then
-    if [ "$speedometer_status" -eq 0 ] && [ -f "$results/speedometer/summary.md" ]; then
+    if { [ "$speedometer_status" -eq 0 ] || [ "$speedometer_status" -eq 3 ]; } && [ -f "$results/speedometer/summary.md" ]; then
       cat "$results/speedometer/summary.md"
     else
       echo "## Speedometer 3"
@@ -799,6 +938,9 @@ report="$results/report.md"
   fi
   if [ -n "$gstreamer_missing" ]; then
     echo "Left out by name: \`GStreamerMediaBackendContractTests\` (the media backend contract against the GStreamer backend: a clip generated with \`videotestsrc\` opens, plays, seeks and ends with red frames probed, and a clip whose codec no plugin decodes reports the missing plugin with its installation page): $gstreamer_missing. The unit tests of the bus message mapping and the installation pages run, the contract runs against the test backend, and the missing-plugin hint is shown from a simulated error (\`screenshots/media/missing-plugin.png\`)."
+  fi
+  if [ -n "$capture_missing" ]; then
+    echo "Left out by name: \`GStreamerCaptureBackendContractTests\` (#1505: the capture contract against the GStreamer backend's test device, \`videotestsrc\` and \`audiotestsrc\`: the device list, frames of the wanted size and frame rate, PCM of the wanted rate, stop, and an unplugged device that ends with an error): $capture_missing. The device list over a faked monitor (\`CaptureDeviceListTests\`) and the same contract through the media process's wire against a fake backend (\`FakeCaptureBackendThroughProcessContractTests\`) run."
   fi
   if [ -n "$wasm_tools_missing" ] && [[ " ${selected_tests[*]} " == *"ManagedWebEngine.Host.Headless.Tests.csproj"* ]]; then
     echo "Left out by name: \`AotBlazorTests\` and \`OutOfProcessAotBlazorTests\` (#1313: the Blazor template app published with AOT compilation, \`-p:RunAOTCompilation=true\`, with the checks of BlazorTests in process and out of process): the \`wasm-tools\` workload is not installed on this machine (\`dotnet workload list\`), and the AOT publish needs it (with Emscripten). It is not in the NuGet cache and installing it needs network; the agent container's .NET SDK is read-only, so it cannot be installed there. The Linux job of \`ci/github-actions/ci.yml\` installs it and runs them. The interpreted Blazor tests run."

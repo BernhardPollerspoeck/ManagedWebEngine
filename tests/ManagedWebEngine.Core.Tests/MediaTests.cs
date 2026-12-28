@@ -122,9 +122,12 @@ public sealed partial class MediaTests
         await session.ClickAsync(Center(parts[MediaControlPart.Mute]));
         await session.WaitForAsync("document.getElementById('v').muted", "true");
 
-        var fullscreen = session.NextMessageAsync<MediaFullscreenRequested>();
+        // The button takes the Fullscreen API's way (#1507): the host is asked, and the video fills the page once it agrees.
+        var fullscreen = session.NextMessageAsync<FullscreenRequested>();
         await session.ClickAsync(Center(parts[MediaControlPart.Fullscreen]));
-        Assert.Equal(new MediaFullscreenRequested(Page, true), await fullscreen);
+        Assert.Equal(new FullscreenRequested(Page, true), await fullscreen);
+        await session.SendAsync(new FullscreenAnswered(Page, true));
+        await session.WaitForAsync("document.fullscreenElement === document.getElementById('v') && document.getElementById('v').matches(':fullscreen')", "true");
 
         Assert.Equal(["Play", "Pause", "Seek"], session.Backend.Players.Single().Calls.Select(c => c.Split(' ')[0]).ToList());
     }
@@ -144,7 +147,7 @@ public sealed partial class MediaTests
         await session.ClickAsync(Center(parts[MediaControlPart.Fullscreen]));
         await session.ClickAsync(Center(parts[MediaControlPart.PlayPause]));
         await session.WaitForAsync("document.getElementById('v').paused", "false");
-        Assert.DoesNotContain(session.Seen, m => m is MediaFullscreenRequested);
+        Assert.DoesNotContain(session.Seen, m => m is FullscreenRequested);
     }
 
     [Fact]
@@ -369,7 +372,7 @@ public sealed partial class MediaTests
         return LocalHttpServer.Response("HTTP/1.1 200 OK", Clip, ("Content-Type", TestMediaBackend.VideoType));
     }
 
-    private sealed class Session : IAsyncDisposable
+    internal sealed class Session : IAsyncDisposable
     {
         private readonly IEngineConnection _connection;
         private readonly IAsyncEnumerator<EngineMessage> _messages;
@@ -391,16 +394,18 @@ public sealed partial class MediaTests
 
         public TestMediaBackend Backend { get; }
 
+        public IFrameBuffers Frames => _connection.Frames;
+
         /// <summary>The messages read while waiting for others and not taken yet.</summary>
         public IReadOnlyList<EngineMessage> Seen => _seen;
 
         public static async Task<Session> OpenAsync(string body, Media.MediaMissingPlugin? missingPlugin = null,
-            (string Name, string Value)[]? headers = null)
+            (string Name, string Value)[]? headers = null, Media.ICaptureBackend? capture = null, Media.IMediaCodecs? codecs = null)
         {
             var html = "<!DOCTYPE html><style>body{margin:0}</style>" + body + Logger;
             var server = LocalHttpServer.Respond(request => Serve(request, html, headers));
             var backend = new TestMediaBackend { MissingPlugin = missingPlugin };
-            var session = new Session(InProcessEngine.Start(Services(backend)), server, backend);
+            var session = new Session(InProcessEngine.Start(Services(backend, codecs) with { Capture = capture }), server, backend);
             await session.SendAsync(new CreatePage(Page, Width, Height, 1));
             await session.SendAsync(new Navigate(Page, new NavigationId(1), server.Url("/")));
             await session.NextMessageAsync<LoadStateChanged>(m => m.State == LoadState.Complete);
@@ -494,7 +499,7 @@ public sealed partial class MediaTests
                     return typed;
                 }
 
-                if (message is MediaFullscreenRequested)
+                if (message is FullscreenRequested or PermissionRequested or MediaCaptureStateChanged or PictureInPictureChanged or PictureInPictureFrame)
                 {
                     _seen.Add(message);
                 }
@@ -512,7 +517,7 @@ public sealed partial class MediaTests
         }
     }
 
-    private static EngineServices Services(TestMediaBackend backend)
+    private static EngineServices Services(TestMediaBackend backend, Media.IMediaCodecs? codecs = null)
     {
         var paint = new SkiaPaintBackend();
         return Fakes.Services() with
@@ -532,7 +537,9 @@ public sealed partial class MediaTests
             Paint = paint,
             Compositor = new LayerCompositor(paint),
             Script = new JintScriptEngine(),
-            Media = backend,
+            Media = codecs is null ? backend : new CodecBackend(backend, codecs),
+            // WebCodecs (#1512): the decoded frames are drawn on a 2D canvas.
+            Canvas = new SkiaCanvas2DBackend(),
             KeySystems = [new ManagedWebEngine.Drm.ClearKey.ClearKeySystem()],
         };
     }

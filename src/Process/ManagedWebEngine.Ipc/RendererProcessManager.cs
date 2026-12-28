@@ -46,7 +46,14 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
     // WebAuthn requests of frame pages that went to the host as their top-level page's (#1426): by the id the host knows
     // (negative, so it never meets an id of the top-level page's own renderer), the frame page and its own id.
     private readonly Dictionary<long, (PageState Top, PageState Frame, long RequestId)> _frameWebAuthn = [];
+    // Per top-level page, the frame page in fullscreen or asking for it (#1507), called under _lock.
+    private readonly Dictionary<PageState, PageState> _fullscreenFrames = [];
     private long _nextFrameWebAuthn;
+
+    // Permission requests and queries of frame pages that went to the host as their top-level page's (#1504): by the id the
+    // host knows (negative), the top-level page, the frame page and the frame renderer's own id.
+    private readonly Dictionary<long, (PageState Top, PageState Frame, long RequestId)> _framePermissions = [];
+    private long _nextFramePermission;
 
     // The performance figures of pages with remote frames being gathered (#1487): by the id the manager asked the page's and
     // its frame pages' renderers with (negative, as the WebAuthn ids).
@@ -69,7 +76,8 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         _options = options ?? new RendererProcessOptions { HeartbeatInterval = TimeSpan.FromSeconds(1) };
         _network = NetworkProcess.Start(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.Network.dll"),
             allowedIdentity: _options.Sandbox?.ChannelIdentity, cookieFolder: _options.CookieFolder, userAgent: _options.UserAgent,
-            cacheFolder: _options.CacheFolder, cacheMaxBytes: _options.CacheMaxBytes, linuxSandbox: _options.LinuxSandbox);
+            cacheFolder: _options.CacheFolder, cacheMaxBytes: _options.CacheMaxBytes, linuxSandbox: _options.LinuxSandbox,
+            storageFolder: _options.StorageFolder, indexedDbFolder: _options.IndexedDbFolder);
         _gpu = _options.GpuInProcess
             ? null
             : new GpuProcess(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.GpuProcess.dll"),
@@ -77,7 +85,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         _media = _options.MediaInProcess
             ? null
             : new MediaProcess(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(rendererPath))!, "ManagedWebEngine.MediaProcess.dll"),
-                _options.Sandbox?.ChannelIdentity);
+                _options.Sandbox?.ChannelIdentity, fakeCaptureDevices: _options.FakeCaptureDevices);
     }
 
     /// <summary>The engine's GPU process: null when the options keep the GPU in the renderers' own processes.</summary>
@@ -203,14 +211,24 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                     break;
                 case ClosePage:
                     _pages.Remove(message.Page);
+                    _fullscreenFrames.Remove(page);
                     EndFrames(page);
                     DropBuffers(page.Current);
                     page.Current.End();
                     _buffers.Where(b => b.Value.Page == message.Page).Select(b => b.Key).ToList().ForEach(index => _buffers.Remove(index));
                     return ValueTask.CompletedTask;
+                case PictureInPictureFrameAck pictureAck:
+                    foreach (var (index, _) in _buffers.Where(b => b.Value.Page == pictureAck.Page && b.Value.FrameId == pictureAck.FrameId
+                        && b.Value.PictureInPicture).ToList())
+                    {
+                        _buffers.Remove(index);
+                    }
+
+                    break;
                 case FrameAck ack:
                     var fromRenderer = false;
-                    foreach (var (index, buffer) in _buffers.Where(b => b.Value.Page == ack.Page && b.Value.FrameId == ack.FrameId).ToList())
+                    foreach (var (index, buffer) in _buffers.Where(b => b.Value.Page == ack.Page && b.Value.FrameId == ack.FrameId
+                        && !b.Value.PictureInPicture).ToList())
                     {
                         _buffers.Remove(index);
                         fromRenderer |= buffer.Renderer is not null;
@@ -233,11 +251,40 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                     break;
             }
 
+            // The host's fullscreen answer and exit (#1507) go to the frame page that asked for fullscreen, if one did; the exit
+            // goes on to the top-level page too, which may be in fullscreen itself (the window fully exits it).
+            if (message is FullscreenAnswered or ExitFullscreen && _fullscreenFrames.TryGetValue(page, out var fullscreenFrame))
+            {
+                if (message is ExitFullscreen || message is FullscreenAnswered { Granted: false })
+                {
+                    _fullscreenFrames.Remove(page);
+                }
+
+                Send(fullscreenFrame, message with { Page = fullscreenFrame.Create.Page });
+                if (message is FullscreenAnswered)
+                {
+                    return ValueTask.CompletedTask;
+                }
+            }
+
             // The host's answer to a frame page's WebAuthn request (#1426) goes to the frame's own renderer, under its own id.
             if (message is WebAuthnAnswered answered && _frameWebAuthn.TryGetValue(answered.RequestId, out var asked) && asked.Top == page)
             {
                 _frameWebAuthn.Remove(answered.RequestId);
                 Send(asked.Frame, answered with { Page = asked.Frame.Create.Page, RequestId = asked.RequestId });
+                return ValueTask.CompletedTask;
+            }
+
+            // The host's answer to a frame page's permission request (#1504) goes to the frame's own renderer, under its own id.
+            if (message is PermissionAnswered permission && _framePermissions.TryGetValue(permission.RequestId, out var askedFor)
+                && askedFor.Top == page)
+            {
+                _framePermissions.Remove(permission.RequestId);
+                if (!askedFor.Frame.Crashed)
+                {
+                    Send(askedFor.Frame, permission with { Page = askedFor.Frame.Create.Page, RequestId = askedFor.RequestId });
+                }
+
                 return ValueTask.CompletedTask;
             }
 
@@ -250,6 +297,15 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 }
 
                 return ValueTask.CompletedTask;
+            }
+
+            // The host ends the camera and microphone (#1506) of the page and of every frame of it in its own renderer.
+            if (message is StopMediaCapture)
+            {
+                foreach (var framePage in FramePagesOf(page))
+                {
+                    Send(framePage, new StopMediaCapture(framePage.Create.Page));
+                }
             }
 
             // "Continue anyway" (#1487) goes to every frame of the page, as in process: a cross-site frame's renderer shows its
@@ -462,7 +518,9 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         lock (_lock)
         {
             renderer.Connection = connection;
-            connection.Broadcast = posted => Broadcast(renderer, posted);
+            connection.Broadcast = posted => PassOn(renderer, posted.Origin, new BroadcastDelivered(posted.Origin, posted.Name, posted.Data));
+            connection.StorageChange = posted => PassOn(renderer, posted.Origin,
+                new StorageChangeDelivered(posted.Origin, posted.Key, posted.OldValue, posted.NewValue, posted.Url));
         }
 
         var reading = Task.Run(() => ReadAsync(renderer, connection));
@@ -483,27 +541,34 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         await reading.ConfigureAwait(false);
     }
 
-    // A BroadcastChannel message of one renderer (#1487) goes to the other running renderers of the engine whose page or frame
-    // page shows the origin's site, pages and frame pages alike: they share the network process and so the partition; each
-    // delivers it to its channels of the origin and name. A renderer is not trusted (#1392, #1426): a message naming an
-    // origin of another site than the one its page shows is dropped, and no renderer of another site gets one.
-    private void Broadcast(Renderer from, BroadcastPosted posted)
+    // A BroadcastChannel message (#1487) or a localStorage change for the storage events (#1565) of one renderer goes to the
+    // other running renderers of the engine whose page or frame page shows the origin's site, pages and frame pages alike: they
+    // share the network process and so the partition and the storage; each delivers it to its channels or documents of the
+    // origin. A renderer is not trusted (#1392, #1426): a message naming an origin of another site than the one its page shows
+    // is dropped, and no renderer of another site gets one. Every file: document keys its storage and channels as "file://"
+    // (they share that area in the network process), so that origin goes between renderers that show a file: page.
+    private void PassOn(Renderer from, string origin, HostMessage delivered)
     {
-        var delivered = new BroadcastDelivered(posted.Origin, posted.Name, posted.Data);
         lock (_lock)
         {
             // The frame pages are in _pages too.
-            if (!_pages.Values.Any(p => p.Current == from && !p.Crashed && SameSite(SiteUrlOf(p), posted.Origin)))
+            if (!_pages.Values.Any(p => p.Current == from && !p.Crashed && ShowsOrigin(SiteUrlOf(p), origin)))
             {
                 return;
             }
 
-            foreach (var page in _pages.Values.Where(p => !p.Crashed && p.Current != from && SameSite(SiteUrlOf(p), posted.Origin)))
+            foreach (var page in _pages.Values.Where(p => !p.Crashed && p.Current != from && ShowsOrigin(SiteUrlOf(p), origin)))
             {
                 page.Current.Outgoing.Writer.TryWrite(delivered);
             }
         }
     }
+
+    // Whether a renderer that shows url may post or get a message of origin (the origin that keys storage): of the same site,
+    // or "file://" for a file: page.
+    internal static bool ShowsOrigin(string? url, string origin) => origin == "file://"
+        ? url?.StartsWith("file:", StringComparison.OrdinalIgnoreCase) == true
+        : SameSite(url, origin);
 
     // The URL whose site a page's renderer shows: a frame page's is the one the manager sent it to.
     private static string? SiteUrlOf(PageState page) => page.Owner is null ? page.Url : page.FrameUrl;
@@ -569,6 +634,12 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                         page.HostFrameId = frame.FrameId;
                         _toHost.Writer.TryWrite(frame with { Buffer = frame.Buffer with { BufferIndex = index } });
                         continue;
+                    case PictureInPictureFrame picture when page.Owner is null:
+                        // The Picture-in-Picture window's frame stream (#1508): under a buffer index of the manager, as a frame.
+                        var pictureIndex = _nextBuffer++ & int.MaxValue;
+                        _buffers[pictureIndex] = new Buffer(page.Create.Page, picture.FrameId, renderer, picture.Buffer, null) { PictureInPicture = true };
+                        _toHost.Writer.TryWrite(picture with { Buffer = picture.Buffer with { BufferIndex = pictureIndex } });
+                        continue;
                     case NavigationFailed { Error: NavigationError.Download }:
                         (page.Url, page.Html) = page.Shown;
                         break;
@@ -576,6 +647,15 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                         page.Url = committed.Url;
                         // A document of another URL replaced the host's HTML (#1458).
                         page.Html = committed.Url == "about:blank" ? page.Html : null;
+                        break;
+                    case FullscreenRequested { Fullscreen: true } when page.Owner is null && _fullscreenFrames.Remove(page, out var frameBefore):
+                        // The top-level page asks for fullscreen itself (#1507): the frame page that had it leaves it, and the
+                        // host's answer goes to the page that asked.
+                        Send(frameBefore, new ExitFullscreen(frameBefore.Create.Page));
+                        break;
+                    case FullscreenRequested { Fullscreen: false } when page.Owner is null && _fullscreenFrames.Remove(page, out var frameAlso):
+                        // The top-level page left fullscreen (#1507): the window leaves it, so the frame page in it leaves it too.
+                        Send(frameAlso, new ExitFullscreen(frameAlso.Create.Page));
                         break;
                     case UserAgentMaskActive or UserAgentMaskEnded:
                         // The page's mask goes on to its remote frames (#1274); the host hears it too.
@@ -587,6 +667,22 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 if (page.Owner is not null)
                 {
                     FramePageMessage(page, message);
+                    continue;
+                }
+
+                if (message is MediaCaptureStateChanged capture)
+                {
+                    page.Capture = capture;
+                    CaptureChanged(page);
+                    continue;
+                }
+
+                if (message is PermissionRequested permission && !SameSite(page.Url, permission.Origin))
+                {
+                    // A top-level renderer names an origin of another site than its page's (#1504): refused, so a compromised
+                    // renderer cannot use another site's stored permissions either.
+                    Send(page, new PermissionAnswered(page.Create.Page, permission.RequestId, Allowed: false,
+                        [.. permission.Kinds.Select(_ => PermissionState.Denied)]));
                     continue;
                 }
 
@@ -612,6 +708,18 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
             DropBuffers(renderer);
             EndFrames(page);
             page.Base = null;
+            // Its tracks died with it (#1506): a frame's leave the page's state; the host clears a top-level page's on the crash.
+            var hadCapture = page.Capture is not null;
+            page.Capture = null;
+            if (page.Owner is null)
+            {
+                page.CaptureShown = null;
+            }
+            else if (hadCapture)
+            {
+                CaptureChanged(TopOf(page));
+            }
+
             if (page.Owner is { } owner)
             {
                 // A frame page: the page around it shows the crashed frame and keeps running; the host hears nothing but the
@@ -862,6 +970,26 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 _frameWebAuthn[forwarded] = (asker, framePage, request.RequestId);
                 _toHost.Writer.TryWrite(request with { Page = asker.Create.Page, RequestId = forwarded });
                 break;
+            case MediaCaptureStateChanged capture:
+                // A frame's camera or microphone (#1506): the host hears the top-level page's state, its frames' included.
+                framePage.Capture = capture;
+                CaptureChanged(TopOf(framePage));
+                break;
+            case PermissionRequested request when !SameSite(framePage.FrameUrl, request.Origin):
+                // A renderer names an origin of another site than the one the manager sent its frame to: refused, so a
+                // compromised renderer cannot use another site's stored permissions (#1504).
+                Send(framePage, new PermissionAnswered(framePage.Create.Page, request.RequestId, Allowed: false,
+                    [.. request.Kinds.Select(_ => PermissionState.Denied)]));
+                break;
+            case PermissionRequested request:
+                // A frame's permission request or query (#1504): its renderer has checked the secure context and the
+                // Permissions Policy the iframe's allow attribute delegates; the host gets it as the top-level page's with the
+                // frame's origin, under an id of its own, and its answer comes back to the frame.
+                var permissionTop = TopOf(framePage);
+                var forwardedPermission = -++_nextFramePermission;
+                _framePermissions[forwardedPermission] = (permissionTop, framePage, request.RequestId);
+                _toHost.Writer.TryWrite(request with { Page = permissionTop.Create.Page, RequestId = forwardedPermission });
+                break;
             case WebAuthnCancelled cancelled:
                 foreach (var (forwardedId, pending) in _frameWebAuthn.Where(f => f.Value.Frame == framePage && f.Value.RequestId == cancelled.RequestId).ToList())
                 {
@@ -923,7 +1051,26 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 framePage.Url = "about:blank";
                 Send(framePage, new Navigate(framePage.Create.Page, default, "about:blank") { FramePolicy = framePage.FramePolicy });
                 break;
-            case ConsoleMessage or CursorChanged or MediaFullscreenRequested or UnsafeUrlContinueRequested:
+            case FullscreenRequested request:
+                // A frame page's fullscreen (#1507) is the top-level page's window's: the host's answer and its exit go back
+                // to the frame's own renderer. Only the frame page that has the fullscreen can leave it for the window.
+                var topOfFrame = TopOf(framePage);
+                if (request.Fullscreen)
+                {
+                    _fullscreenFrames[topOfFrame] = framePage;
+                }
+                else if (_fullscreenFrames.GetValueOrDefault(topOfFrame) == framePage)
+                {
+                    _fullscreenFrames.Remove(topOfFrame);
+                }
+                else
+                {
+                    break;
+                }
+
+                _toHost.Writer.TryWrite(request with { Page = topOfFrame.Create.Page });
+                break;
+            case ConsoleMessage or CursorChanged or UnsafeUrlContinueRequested:
                 // "Continue anyway" on the warning page of the host's URL check in a cross-site frame (#1487) asks the host as
                 // the top-level page's would in process.
                 var top = framePage;
@@ -935,6 +1082,23 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 _toHost.Writer.TryWrite(message with { Page = top.Create.Page });
                 break;
         }
+    }
+
+    // Called under _lock: the camera and microphone state of the top-level page and its frames (#1506) as one, to the host
+    // when it changed: on while a track runs in any of them, the origin of the newest; off after the last.
+    private void CaptureChanged(PageState top)
+    {
+        var running = new[] { top }.Concat(FramePagesOf(top)).Select(p => p.Capture)
+            .OfType<MediaCaptureStateChanged>().Where(c => c.Camera || c.Microphone).ToList();
+        var state = new MediaCaptureStateChanged(top.Create.Page, running.Count > 0 ? running[^1].Origin : string.Empty,
+            running.Any(c => c.Camera), running.Any(c => c.Microphone));
+        if (state == top.CaptureShown || (top.CaptureShown is null && running.Count == 0))
+        {
+            return;
+        }
+
+        top.CaptureShown = state;
+        _toHost.Writer.TryWrite(state);
     }
 
     // Called under _lock: the top-level page around a frame page.
@@ -966,6 +1130,12 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
     // Called under _lock: the frame page is gone; the host stops the WebAuthn operations it still runs for it (#1426).
     private void CancelFrameWebAuthn(PageState framePage)
     {
+        // The frame's waiting permission requests (#1504): the host's answer, should it come, finds no frame any more.
+        foreach (var forwardedId in _framePermissions.Where(f => f.Value.Frame == framePage).Select(f => f.Key).ToList())
+        {
+            _framePermissions.Remove(forwardedId);
+        }
+
         foreach (var (forwardedId, pending) in _frameWebAuthn.Where(f => f.Value.Frame == framePage).ToList())
         {
             _frameWebAuthn.Remove(forwardedId);
@@ -1096,8 +1266,22 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
     private void EndPage(PageState framePage)
     {
         CancelFrameWebAuthn(framePage);
+        // A frame page in fullscreen goes away (#1507): the window leaves fullscreen as when the frame left it.
+        foreach (var top in _fullscreenFrames.Where(entry => entry.Value == framePage).Select(entry => entry.Key).ToList())
+        {
+            _fullscreenFrames.Remove(top);
+            _toHost.Writer.TryWrite(new FullscreenRequested(top.Create.Page, false));
+        }
+
         MetricsGone(framePage);
         EndFrames(framePage);
+        if (framePage.Capture is not null)
+        {
+            // Its tracks went with it (#1506).
+            framePage.Capture = null;
+            CaptureChanged(TopOf(framePage));
+        }
+
         _pages.Remove(framePage.Create.Page);
         DropBuffers(framePage.Current);
         framePage.Current.End();
@@ -1197,6 +1381,12 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
 
         /// <summary>The id of the last frame the host got for the page.</summary>
         public long HostFrameId { get; set; }
+
+        /// <summary>The camera and microphone state the page's own renderer reported last (#1506); null before.</summary>
+        public MediaCaptureStateChanged? Capture { get; set; }
+
+        /// <summary>For a top-level page: the state with its frames' the host got last (#1506); null before.</summary>
+        public MediaCaptureStateChanged? CaptureShown { get; set; }
     }
 
     // Called under _lock: the running frame pages of the page, down the tree.
@@ -1296,7 +1486,11 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
     }
 
     /// <summary>A frame handed to the host: in a renderer's shared memory (Renderer, Handle) or composited here (Pixels).</summary>
-    private sealed record Buffer(PageId Page, long FrameId, Renderer? Renderer, FrameBufferHandle Handle, byte[]? Pixels);
+    private sealed record Buffer(PageId Page, long FrameId, Renderer? Renderer, FrameBufferHandle Handle, byte[]? Pixels)
+    {
+        /// <summary>A frame of the page's Picture-in-Picture stream (#1508), acknowledged with its own message.</summary>
+        public bool PictureInPicture { get; init; }
+    }
 
     /// <summary>One renderer process of a page: its queue of host messages and, once it connected, its connection.</summary>
     private sealed class Renderer(PageId page)

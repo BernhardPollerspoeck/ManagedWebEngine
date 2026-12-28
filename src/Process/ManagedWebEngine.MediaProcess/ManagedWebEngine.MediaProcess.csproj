@@ -14,4 +14,8 @@
     <ProjectReference Include="..\..\Media\ManagedWebEngine.Media.GStreamer\ManagedWebEngine.Media.GStreamer.csproj" />
     <ProjectReference Include="..\..\Media\ManagedWebEngine.Media.MediaFoundation\ManagedWebEngine.Media.MediaFoundation.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The screen cast portal of the manual screen check (#1514, ScreenCastPortal.cs): xdg-desktop-portal over D-Bus, the version Host.Core's print dialog uses (MIT). -->
+    <PackageReference Include="Tmds.DBus.Protocol" />
+  </ItemGroup>
 </Project>

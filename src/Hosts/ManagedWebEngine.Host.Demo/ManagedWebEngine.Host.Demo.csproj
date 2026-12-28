@@ -68,6 +68,8 @@
     <None Include="MediaSourceSample.html" CopyToOutputDirectory="PreserveNewest" />
     <!-- The Encrypted Media Extensions sample (#1206), linked from the start page. -->
     <None Include="EncryptedMediaSample.html" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The Picture-in-Picture sample (#1508), linked from the start page. -->
+    <None Include="PictureInPictureSample.html" CopyToOutputDirectory="PreserveNewest" />
     <!-- The WebGL 2 sample (#1221), linked from the start page. -->
     <None Include="WebGl2Sample.html" CopyToOutputDirectory="PreserveNewest" />
     <None Include="DragAndDropSample.html" CopyToOutputDirectory="PreserveNewest" />
@@ -77,5 +79,9 @@
     <None Include="ImageCacheSample.html" CopyToOutputDirectory="PreserveNewest" />
     <!-- The incremental layout sample (#1479), linked from the start page. -->
     <None Include="IncrementalLayoutSample.html" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The fullscreen sample (#1507): a player of its own and a video, linked from the start page. -->
+    <None Include="FullscreenSample.html" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The WebCodecs sample (#1512), linked from the start page. -->
+    <None Include="WebCodecsSample.html" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

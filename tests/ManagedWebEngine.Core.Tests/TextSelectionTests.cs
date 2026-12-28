@@ -351,6 +351,9 @@ public sealed class TextSelectionTests
         /// <summary>How many document layouts the page's frames skipped so far (read after <see cref="SyncAsync"/>).</summary>
         public int LayoutsSkipped => ((InProcessConnection)_connection).Engine!.LayoutsSkipped(Page);
 
+        /// <summary>The engine behind the session, for the tests that call it directly (#1504).</summary>
+        internal Engine Engine => ((InProcessConnection)_connection).Engine!;
+
         public async Task ClickAsync(float x, float y, long time, Modifiers modifiers = Modifiers.None)
         {
             await SendAsync(new PointerInput(Page, PointerAction.Down, x, y, MouseButton.Left, MouseButtons.Left, modifiers, time));

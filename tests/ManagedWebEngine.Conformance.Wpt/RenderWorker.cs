@@ -138,7 +138,8 @@ internal sealed class RenderWorker(string folder, TimeSpan timeout, bool testhar
 
     internal static async Task<string> RunPageAsync(string url, int width, int height)
     {
-        await using var connection = HeadlessEngine.Start(ownScriptEngine: OwnScriptEngine);
+        // getUserMedia's pages (#1506) on the test camera and microphone, as Chrome runs WPT with its fake devices.
+        await using var connection = HeadlessEngine.Start(ownScriptEngine: OwnScriptEngine, fakeCaptureDevices: true);
         var page = new PageId(1);
         var navigation = new NavigationId(1);
         await connection.SendAsync(new CreatePage(page, width, height, 1f));
@@ -193,6 +194,10 @@ internal sealed class RenderWorker(string folder, TimeSpan timeout, bool testhar
                     return $"error\tEngine fault: {fault.Message}";
                 case FrameReady frame:
                     await connection.SendAsync(new FrameAck(page, frame.FrameId));
+                    break;
+                // The prompt answered "only this time", as Chrome's fake UI for media streams does; a query stays prompt.
+                case PermissionRequested permission:
+                    await connection.SendAsync(new PermissionAnswered(page, permission.RequestId, !permission.Query));
                     break;
             }
         }

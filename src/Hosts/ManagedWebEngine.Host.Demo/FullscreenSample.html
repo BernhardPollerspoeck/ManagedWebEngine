@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fullscreen sample</title>
+<style>
+  body { font-family: sans-serif; margin: 2em; }
+  /* A player in the style of a video site: its own controls over the picture, one button for fullscreen. */
+  .player { position: relative; width: 480px; height: 270px; background: #111; color: white; }
+  .player .picture { position: absolute; inset: 0 0 44px 0; background: linear-gradient(135deg, #c00, #300); display: flex; align-items: center; justify-content: center; font-size: 28px; }
+  .player .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 44px; background: rgba(0, 0, 0, 0.8); display: flex; align-items: center; gap: 8px; padding: 0 8px; }
+  .player .bar button { background: none; border: 1px solid #888; color: white; padding: 4px 10px; }
+  .player .progress { flex: 1; height: 4px; background: #555; }
+  .player .progress div { width: 30%; height: 100%; background: red; }
+  .player:fullscreen .picture { font-size: 64px; }
+  #state { margin-top: 1em; }
+</style>
+</head>
+<body>
+<h1>Fullscreen sample</h1>
+<p>The button at the bottom right of the player asks for fullscreen (<code>requestFullscreen()</code>); Esc or the button again leaves it. The video below uses the fullscreen button of its own controls.</p>
+<div class="player" id="player">
+  <div class="picture">▶ My video</div>
+  <div class="bar"><button id="play">▶</button><div class="progress"><div></div></div><button id="fullscreen">⛶ Fullscreen</button></div>
+</div>
+<p id="state">Not in fullscreen.</p>
+<video controls width="320" height="180"></video>
+<script>
+  const player = document.getElementById('player'), state = document.getElementById('state');
+  document.getElementById('fullscreen').addEventListener('click', () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else player.requestFullscreen().catch((e) => { state.textContent = 'Refused: ' + e.message; });
+  });
+  document.addEventListener('fullscreenchange', () => {
+    state.textContent = document.fullscreenElement ? 'In fullscreen: ' + (document.fullscreenElement.id || document.fullscreenElement.localName) : 'Not in fullscreen.';
+  });
+</script>
+</body>
+</html>
