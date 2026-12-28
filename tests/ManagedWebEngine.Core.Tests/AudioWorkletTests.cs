@@ -6,7 +6,7 @@ namespace ManagedWebEngine.Core.Tests;
 /// <summary>
 /// AudioWorklet and the MediaStream sources of Web Audio through the real stack (#1511): a worklet level meter on the test
 /// microphone (getUserMedia, MediaStreamAudioSourceNode, the processor's port both ways), and a processor with an endless loop
-/// that the script limits stop while another context renders on, the MediaStream destination and the media element source. The test audio outputs take frames only when the test plays
+/// that the script limits stop while another page's context renders on, the MediaStream destination and the media element source. The test audio outputs take frames only when the test plays
 /// them, so every rendering step is the test's.
 /// </summary>
 public sealed class AudioWorkletTests
@@ -94,6 +94,9 @@ public sealed class AudioWorkletTests
 
         // The tile's middle bar is full height (40px) at a level of 0.5, drawn in green.
         Assert.Equal("40px", await session.WaitForAsync("bars.children[2].style.height", "40px"));
+
+        // A new frame after that (the one of the bars may have come while waiting), as the media screenshots take theirs.
+        await session.EvaluateAsync("document.body.style.background = '#fff'; 0");
         var (pixels, stride) = await session.ScreenshotAsync("audioworklet-level-meter.png");
         var bar = (20 + 180 - 12 - 20) * stride + (20 + 320 - 12 - 44 + 18 + 3) * 4;
         Assert.Equal(((byte)0x6a, (byte)0xc2, (byte)0x1e), (pixels[bar], pixels[bar + 1], pixels[bar + 2]));
@@ -110,18 +113,27 @@ public sealed class AudioWorkletTests
     }
 
     [Fact]
-    public async Task A_processor_with_an_endless_loop_is_stopped_by_the_limits_while_another_context_keeps_rendering()
+    public async Task A_processor_with_an_endless_loop_is_stopped_by_the_limits_while_another_page_keeps_playing()
     {
         // A short time limit, so the test waits little; the stop itself is the realm's time limit as for any script.
         await using var session = await MediaTests.Session.OpenAsync("<p style='height:200px'>hang</p>", scripts: [("/hang.js", Module)],
             limits: new Script.ScriptLimits { Timeout = TimeSpan.FromSeconds(3) });
+
+        // Another page of the engine plays a tone in its own context.
+        var otherPage = new PageId(2);
+        await session.OpenPageAsync(otherPage);
+        await session.ClickAsync(new Primitives.Point(50, 50), otherPage);
+        Assert.Equal("\"running\"", await session.EvaluateAsync("""
+            window.other = new AudioContext();
+            const tone = new ConstantSourceNode(other, { offset: 0.25 });
+            tone.connect(other.destination);
+            tone.start();
+            other.state
+            """, otherPage));
+
         await session.ClickAsync(new Primitives.Point(50, 50));
         await session.EvaluateAsync("""
             (async () => {
-              window.other = new AudioContext();
-              const tone = new ConstantSourceNode(other, { offset: 0.25 });
-              tone.connect(other.destination);
-              tone.start();
               window.ctx = new AudioContext();
               await ctx.audioWorklet.addModule('/hang.js');
               const node = new AudioWorkletNode(ctx, 'hang');
@@ -143,7 +155,8 @@ public sealed class AudioWorkletTests
         var before = other.ReceivedFrames;
         other.Play(4096);
         Assert.True(SpinWait.SpinUntil(() => other.ReceivedFrames > before, TimeSpan.FromSeconds(30)), "The other context stopped rendering.");
-        Assert.Equal("\"undefined|running\"", await session.EvaluateAsync("String(window.error) + '|' + other.state"));
+        Assert.Equal("\"undefined\"", await session.EvaluateAsync("String(window.error)"));
+        Assert.Equal("\"running\"", await session.EvaluateAsync("other.state", otherPage));
         Assert.Equal(0.25f, other.Received[^1]);
 
         // The limit stops process(): processorerror, and the node is silent from then on while its context renders on.

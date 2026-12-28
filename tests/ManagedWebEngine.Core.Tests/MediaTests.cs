@@ -545,10 +545,18 @@ public sealed partial class MediaTests
 
         public ValueTask SendAsync(HostMessage message) => _connection.SendAsync(message, TestContext.Current.CancellationToken);
 
-        public async Task<string> EvaluateAsync(string expression)
+        /// <summary>A second page of the engine on the session's server (#1511: the sound of other pages goes on).</summary>
+        public async Task OpenPageAsync(PageId page)
+        {
+            await SendAsync(new CreatePage(page, Width, Height, 1));
+            await SendAsync(new Navigate(page, new NavigationId(page.Value), Server.Url("/")));
+            await NextMessageAsync<LoadStateChanged>(m => m.Page == page && m.State == LoadState.Complete);
+        }
+
+        public async Task<string> EvaluateAsync(string expression, PageId? page = null)
         {
             var id = ++_requestId;
-            await SendAsync(new EvaluateScript(Page, id, expression, true, true, null));
+            await SendAsync(new EvaluateScript(page ?? Page, id, expression, true, true, null));
             var answer = await NextMessageAsync<ScriptEvaluated>(m => m.RequestId == id);
             Assert.Null(answer.Exception);
             return answer.Result?.Json ?? string.Empty;
@@ -570,11 +578,11 @@ public sealed partial class MediaTests
             }
         }
 
-        public async Task ClickAsync(Primitives.Point point)
+        public async Task ClickAsync(Primitives.Point point, PageId? page = null)
         {
             _time += 1000;
-            await SendAsync(new PointerInput(Page, PointerAction.Down, point.X, point.Y, MouseButton.Left, MouseButtons.Left, Modifiers.None, _time));
-            await SendAsync(new PointerInput(Page, PointerAction.Up, point.X, point.Y, MouseButton.Left, MouseButtons.None, Modifiers.None, _time + 50));
+            await SendAsync(new PointerInput(page ?? Page, PointerAction.Down, point.X, point.Y, MouseButton.Left, MouseButtons.Left, Modifiers.None, _time));
+            await SendAsync(new PointerInput(page ?? Page, PointerAction.Up, point.X, point.Y, MouseButton.Left, MouseButtons.None, Modifiers.None, _time + 50));
         }
 
         /// <summary>The next message of the type that matches (also one that arrived while waiting for another); frames are acknowledged.</summary>
@@ -592,7 +600,7 @@ public sealed partial class MediaTests
                 var message = _messages.Current;
                 if (message is FrameReady frame)
                 {
-                    await SendAsync(new FrameAck(Page, frame.FrameId));
+                    await SendAsync(new FrameAck(frame.Page, frame.FrameId));
                 }
 
                 if (message is T typed && (matches?.Invoke(typed) ?? true))
