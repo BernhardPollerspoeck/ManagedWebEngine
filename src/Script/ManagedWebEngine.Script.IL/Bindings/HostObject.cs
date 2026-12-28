@@ -5,7 +5,7 @@ namespace ManagedWebEngine.Script.IL.Bindings;
 /// <see cref="JsObject"/> whose prototype comes from the realm's interface table, with the host object it stands for.
 /// Expandos live on the wrapper; the host object never sees a script engine type.
 /// </summary>
-internal sealed class HostObject(JsObject prototype, object target, DomBindings bindings) : JsObject(prototype)
+internal class HostObject(JsObject prototype, object target, DomBindings bindings) : JsObject(prototype)
 {
     public object Target { get; } = target;
 

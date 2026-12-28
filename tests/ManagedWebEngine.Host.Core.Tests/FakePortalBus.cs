@@ -159,6 +159,13 @@ internal sealed class FakePortalBus : IAsyncDisposable
             return;
         }
 
+        if (message.Member == "Get")
+        {
+            // The portal's properties (#1485): any answer says the Print interface is there.
+            await SendAsync(stream, Reply(message, PortalName, ("s", "2")));
+            return;
+        }
+
         var results = new Dictionary<string, (string Signature, object Value)>();
         var code = 0u;
         if (message.Member == "PreparePrint")

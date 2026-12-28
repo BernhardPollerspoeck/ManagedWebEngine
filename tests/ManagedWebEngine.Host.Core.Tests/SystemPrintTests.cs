@@ -348,6 +348,19 @@ public sealed class SystemPrintTests
     }
 
     [Fact]
+    public async Task The_portal_is_available_only_when_the_session_bus_answers_for_it()
+    {
+        await using var bus = new FakePortalBus(0, []);
+        var missing = Path.Combine(Path.GetTempPath(), $"mwe-no-bus-{Guid.NewGuid():N}");
+
+        Assert.True(await Task.Run(() => PortalPrinter.IsAvailableAsync(bus.Address)));
+        Assert.False(await PortalPrinter.IsAvailableAsync(null));
+        Assert.False(await PortalPrinter.IsAvailableAsync($"unix:path={missing}"));
+        // Asking opens no dialog.
+        Assert.Null(bus.PreparePrint);
+    }
+
+    [Fact]
     public async Task A_page_that_does_not_exist_cannot_be_printed_through_the_dialog()
     {
         var core = new WebViewCore();

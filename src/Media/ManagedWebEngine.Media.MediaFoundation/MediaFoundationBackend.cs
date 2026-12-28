@@ -61,6 +61,12 @@ public sealed class MediaFoundationBackend : IMediaBackend
         return mimeType.Split(';')[0].Trim().ToLowerInvariant() is "video/mp4" or "audio/mp4" ? CanPlayType(mimeType) : MediaSupport.No;
     }
 
+    /// <summary>
+    /// No audio output on Windows yet (#1509): the Media Engine renders its own sound only; the engine's PCM would need WASAPI
+    /// (an IAudioClient in shared mode), a follow-up.
+    /// </summary>
+    public IAudioOutput? CreateAudioOutput() => null;
+
     public IMediaSegmentPlayer CreateSegmentPlayer(IVideoFrameSink frames)
     {
         ArgumentNullException.ThrowIfNull(frames);

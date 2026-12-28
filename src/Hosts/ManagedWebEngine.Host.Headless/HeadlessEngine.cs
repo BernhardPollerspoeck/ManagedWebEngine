@@ -126,9 +126,10 @@ public static class HeadlessEngine
     /// <see cref="Start"/>, the caret of a focused field stays on and <paramref name="animationTime"/> fixes the animation time.
     /// With <paramref name="cacheFolder"/> the network process keeps the HTTP cache on disk in that folder (#1431).
     /// <paramref name="ownScriptEngine"/> runs the renderer's pages on the own JavaScript engine (#1473).
+    /// <paramref name="fakeCaptureDevices"/> gives the media process the test camera and microphone instead of the system's (#1505).
     /// </summary>
     public static IEngineConnection StartOutOfProcess(bool useSystemFonts = false, TimeSpan? animationTime = null, UserAgentOptions? userAgent = null,
-        string? cacheFolder = null, bool timings = false, bool ownScriptEngine = false)
+        string? cacheFolder = null, bool timings = false, bool ownScriptEngine = false, bool fakeCaptureDevices = false)
     {
         List<string> arguments = ["--no-caret-blink"];
         if (timings)
@@ -149,6 +150,7 @@ public static class HeadlessEngine
         return IpcEngineConnection.Start(RendererPath, arguments, options: new RendererProcessOptions
         {
             UserAgent = userAgent ?? UserAgent, CacheFolder = cacheFolder, OwnScriptEngine = ownScriptEngine,
+            FakeCaptureDevices = fakeCaptureDevices,
         });
     }
 

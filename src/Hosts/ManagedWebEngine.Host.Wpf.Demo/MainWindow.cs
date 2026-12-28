@@ -244,7 +244,7 @@ internal sealed class MainWindow : Window
         _forward.IsEnabled = _view.CanGoForward;
     }
 
-    private void ShowError(string? message)
+    internal void ShowError(string? message)
     {
         _error.Text = message;
         _errorBar.Visibility = message is null ? Visibility.Collapsed : Visibility.Visible;

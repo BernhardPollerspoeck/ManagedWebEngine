@@ -67,6 +67,42 @@ internal static class PortalPrinter
     }
 
     /// <summary>
+    /// Whether the session bus has the Print portal (#1485): its "version" property answers. Opens no dialog, so the print
+    /// preview can grey out "Drucker" before the person picks it.
+    /// </summary>
+    public static async Task<bool> IsAvailableAsync(string? busAddress)
+    {
+        using var connection = await XdgPortal.ConnectAsync(busAddress);
+        if (connection is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            MessageBuffer call;
+            var writer = connection.GetMessageWriter();
+            try
+            {
+                writer.WriteMethodCallHeader(XdgPortal.Destination, XdgPortal.ObjectPath, "org.freedesktop.DBus.Properties", "Get", "ss", MessageFlags.None);
+                writer.WriteString(Interface);
+                writer.WriteString("version");
+                call = writer.CreateMessage();
+            }
+            finally
+            {
+                writer.Dispose();
+            }
+
+            return await connection.CallMethodAsync(call, static (_, _) => true, null);
+        }
+        catch (Exception exception) when (exception is DBusConnectionException or DBusErrorReplyException or IOException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// The print layout of the portal's answer: the paper (Width and Height in mm) and Orientation of the page setup
     /// (GtkPageSetup as a{sv}), else paper-width, paper-height and orientation of the settings (GtkPrintSettings), else the
     /// preview's; margins, scale, backgrounds and headers and footers are the preview's. The page ranges stay empty: the

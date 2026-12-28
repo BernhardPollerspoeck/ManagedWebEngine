@@ -48,6 +48,43 @@ public sealed class MediaProcessTests : IDisposable
         <body></body>
         """;
 
+    // A renderer's connection gets no real camera or microphone without the host's permission (#1505), only the test devices
+    // with the option; without GStreamer (the agent container) the option's backend names the missing GStreamer instead.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_media_process_serves_renderers_only_the_test_devices_of_the_option(bool fakeCaptureDevices)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(90));
+        await using var media = new MediaProcess(Path.Combine(AppContext.BaseDirectory, "ManagedWebEngine.MediaProcess.dll"),
+            fakeCaptureDevices: fakeCaptureDevices);
+        var endpoint = await media.EnsureStartedAsync(timeout.Token);
+        using var client = new MediaClient(() => IpcTransport.ConnectAsync(endpoint, timeout.Token).GetAwaiter().GetResult(), _folder);
+
+        var devices = client.Devices;
+        var reason = client.UnavailableReason;
+
+        if (!fakeCaptureDevices)
+        {
+            Assert.Empty(devices);
+            Assert.Equal(MediaServer.NoCapture, reason);
+            Assert.Throws<IOException>(() => client.OpenVideo("video:0", new Media.VideoCaptureSettings(640, 480, 30), new NoFrames()));
+            return;
+        }
+
+        Assert.NotEqual(MediaServer.NoCapture, reason);
+        if (reason is null)
+        {
+            Assert.Equal(["test-camera", "test-microphone"], devices.Select(device => device.Id));
+        }
+        else
+        {
+            Assert.Empty(devices);
+            Assert.Contains("GStreamer", reason);
+        }
+    }
+
     [Fact]
     public async Task Killing_the_media_process_fails_the_playing_video_and_a_new_playback_starts_it_again()
     {
@@ -160,5 +197,16 @@ public sealed class MediaProcessTests : IDisposable
         }
 
         public ValueTask DisposeAsync() => _messages.DisposeAsync();
+    }
+
+    private sealed class NoFrames : Media.IVideoFrameSink
+    {
+        public void Present(Media.VideoFrame frame)
+        {
+        }
+
+        public void PresentSurface(Media.MediaSurfaceHandle surface)
+        {
+        }
     }
 }

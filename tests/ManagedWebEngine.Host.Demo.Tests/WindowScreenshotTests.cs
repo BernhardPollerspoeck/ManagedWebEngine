@@ -23,7 +23,8 @@ namespace ManagedWebEngine.Host.Demo.Tests;
 /// with the page's matches highlighted (screenshots/demo/find-in-page.png, #1297), the login dialog of a page behind HTTP authentication
 /// (screenshots/demo/http-auth.png, #1299),
 /// and "Nicht sicher" at the address bar after continuing past an invalid certificate (screenshots/demo/not-secure.png, #1300),
-/// and the Linux check page (screenshots/demo/linux-check.png, #1461).
+/// the Linux check page (screenshots/demo/linux-check.png, #1461), and the fullscreen sample (screenshots/demo/fullscreen-sample.png)
+/// with its player in fullscreen in the fullscreen window with the hint (screenshots/demo/fullscreen.png, #1507).
 /// </summary>
 public sealed class WindowScreenshotTests
 {
@@ -772,19 +773,71 @@ public sealed class WindowScreenshotTests
     }
 
     [Fact]
-    public async Task A_confirm_of_the_page_shows_the_demos_dialog_and_its_answer_goes_back_to_the_script_and_print_opens_the_print_dialog()
+    public async Task The_fullscreen_sample_puts_its_player_and_the_window_into_fullscreen_with_the_hint_and_esc_leaves_it()
     {
-        // The page draws first and asks after its load, so the screenshot shows the page under the dialog (#1271).
+        // The start page links the sample (#1507): a player of its own whose button calls requestFullscreen(). A click on it
+        // (user activation) puts the player into fullscreen; the window goes fullscreen without its toolbar and the view without its
+        // scrollbar, and shows the hint
+        // "Esc zum Beenden" (here longer than the test runs, so the screenshot shows it). Esc gives the window and the page back.
+        Assert.Contains("href=\"FullscreenSample.html\"", File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "StartPage.html")));
+        var sampleUrl = new Uri(Path.Combine(AppContext.BaseDirectory, "FullscreenSample.html")).AbsoluteUri;
+
+        var result = await Session.Dispatch(() =>
+        {
+            var connection = DemoEngine.Start();
+            var window = new MainWindow(connection, sampleUrl) { Width = 1024, Height = 768, FullscreenHintDuration = TimeSpan.FromHours(1) };
+            var view = window.WebView;
+            var lines = new List<string>();
+            view.ConsoleMessageReceived += (_, e) => lines.Add(e.Text);
+            window.Show();
+            RunUntil(window, () => IsDone(view, 1));
+            var sample = Save(window, "fullscreen-sample.png");
+
+            _ = connection.SendAsync(new EvaluateScript(view.Page, 1, """
+                document.addEventListener('fullscreenchange', () => console.log('fullscreen ' + (document.fullscreenElement ? document.fullscreenElement.id : 'none')));
+                const r = document.getElementById('fullscreen').getBoundingClientRect();
+                console.log('button ' + Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2));
+                """, true, false, null));
+            RunUntil(window, () => lines.Any(line => line.StartsWith("button ", StringComparison.Ordinal)));
+            var at = lines.First(line => line.StartsWith("button ", StringComparison.Ordinal)).Split(' ');
+            var (x, y) = (float.Parse(at[1], System.Globalization.CultureInfo.InvariantCulture), float.Parse(at[2], System.Globalization.CultureInfo.InvariantCulture));
+            _ = connection.SendAsync(new PointerInput(view.Page, PointerAction.Down, x, y, MouseButton.Left, MouseButtons.Left, Modifiers.None, 0));
+            _ = connection.SendAsync(new PointerInput(view.Page, PointerAction.Up, x, y, MouseButton.Left, MouseButtons.None, Modifiers.None, 50));
+            RunUntil(window, () => lines.Contains("fullscreen player") && window.WindowState == global::Avalonia.Controls.WindowState.FullScreen && LayOut(window) && IsDone(view, 1));
+            var entered = (State: window.WindowState, Hint: window.FullscreenHint.IsVisible, view.Core.IsFullscreen, Scrollbar: view.ScrollBar.IsVisible);
+            var fullscreen = Save(window, "fullscreen.png");
+
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            RunUntil(window, () => lines.Contains("fullscreen none") && window.WindowState != global::Avalonia.Controls.WindowState.FullScreen);
+            var left = (State: window.WindowState, Hint: window.FullscreenHint.IsVisible, view.Core.IsFullscreen, Scrollbar: view.ScrollBar.IsVisible);
+            window.Close();
+            return (Entered: entered, Left: left, Files: new[] { sample, fullscreen }, Lines: lines, Connection: connection);
+        }, TestContext.Current.CancellationToken);
+
+        await result.Connection.DisposeAsync();
+        Assert.Equal((global::Avalonia.Controls.WindowState.FullScreen, true, true, false), result.Entered);
+        Assert.Equal((global::Avalonia.Controls.WindowState.Normal, false, false, true), result.Left);
+        Assert.Equal(["fullscreen player", "fullscreen none"], result.Lines.Where(line => line.StartsWith("fullscreen ", StringComparison.Ordinal)));
+        Assert.All(result.Files, file => Assert.True(new FileInfo(file).Length > 0));
+    }
+
+    [Fact]
+    public async Task A_confirm_of_the_page_shows_the_demos_dialog_and_its_answer_goes_back_to_the_script_and_print_opens_the_print_preview()
+    {
+        // The page draws first and asks once it is loaded, so the screenshot shows the page under the dialog (#1271). The test
+        // starts the question after the view saw the load complete: a timer of the page could ask before the engine reports
+        // Complete, and the open confirm would hold that back until the test's wait ran out.
         // A fixed name: the address bar in the screenshot stays the same from run to run.
         var page = Path.Combine(Path.GetTempPath(), "managedwebengine-js-dialog.html");
         File.WriteAllText(page, """
             <!DOCTYPE html><title>Drafts</title>
             <body style="font-family:sans-serif;margin:24px"><h1>Drafts</h1><p>One draft, last saved 5 minutes ago.</p>
             <script>
-              onload = () => setTimeout(() => {
+              function ask() {
                 console.log('confirm ' + confirm('Delete the draft "Holiday plans"?'));
                 print();
-              }, 50);
+              }
             </script></body>
             """);
         var pdfFolder = Directory.CreateTempSubdirectory("mwe-demo-print-").FullName;
@@ -799,14 +852,21 @@ public sealed class WindowScreenshotTests
                 view.ConsoleMessageReceived += (_, e) => lines.Add(e.Text);
                 // Printing to PDF (#1301): every route asks for a file; each print goes into a file of its own.
                 var pdfs = new List<string>();
-                // The system print dialog (#1304): a fake that has no dialog for window.print(), then prints.
+                // The print preview (#1485): Ctrl+P, "Drucken…" and window.print() open it; its system print dialog is a fake that
+                // prints, and the check for it says yes.
                 var printed = new List<string>();
                 var headers = new List<bool>();
-                window.Printer = options =>
+                var previews = new List<PrintPreviewDialog>();
+                view.PrintPreviewOpening = preview =>
                 {
-                    printed.Add(options!.Title);
-                    headers.Add(options.HeadersAndFooters);
-                    return Task.FromResult(printed.Count == 1 ? SystemPrintResult.NotAvailable : SystemPrintResult.Printed);
+                    previews.Add(preview);
+                    preview.SystemPrintAvailable = () => Task.FromResult(true);
+                    preview.Printer = options =>
+                    {
+                        printed.Add(options!.Title);
+                        headers.Add(options.HeadersAndFooters);
+                        return Task.FromResult(SystemPrintResult.Printed);
+                    };
                 };
                 window.ChoosePdfPath = name =>
                 {
@@ -816,7 +876,9 @@ public sealed class WindowScreenshotTests
                 };
                 window.Show();
 
-                RunUntil(window, () => window.ScriptDialog.Open is not null && !view.IsLoading && view.LastFrame is not null);
+                WaitFor(window, () => IsDone(view, 1), "the loaded page");
+                _ = connection.SendAsync(new EvaluateScript(view.Page, 1, "setTimeout(ask)", true, false, null));
+                WaitFor(window, () => window.ScriptDialog.Open is not null && view.LastFrame is not null, "the confirm dialog");
                 var dialog = window.ScriptDialog.Open;
                 Assert.NotNull(dialog);
                 Assert.Equal(JavaScriptDialogKind.Confirm, dialog.Kind);
@@ -826,25 +888,37 @@ public sealed class WindowScreenshotTests
                 var file = Save(window, "js-dialog.png");
 
                 window.ScriptDialog.Close(accept: true);
-                RunUntil(window, () => lines.Contains("confirm true"));
 
-                // window.print() after the confirm opens the print dialog; without one it prints to PDF (#1304).
-                RunUntil(window, () => pdfs.Count == 1 && window.Notice is not null);
-                // Ctrl+P and the menu entry "Drucken…" open the print dialog, "Als PDF drucken…" asks for a file: one more PDF.
+                // window.print() after the confirm opens the print preview (#1485); "Drucken" there prints through the system dialog.
+                // The preview is waited for first: the confirm's console line may come only once the page's script goes on.
+                WaitFor(window, () => previews.Count == 1 && previews[0].IsVisible && previews[0].IsPrinterAvailable && !previews[0].IsBusy,
+                    "the preview of window.print()");
+                previews[0].PrintButton.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.Button.ClickEvent));
+                WaitFor(window, () => printed.Count == 1 && !previews[0].IsVisible, "the first print and the preview closed");
+                WaitFor(window, () => lines.Contains("confirm true"), "the confirm's answer in the console");
+                // Ctrl+P and the menu entry "Drucken…" open the preview too; its "Kopf- und Fußzeilen" asks for headers and footers.
                 window.KeyPressQwerty(PhysicalKey.P, RawInputModifiers.Control);
-                RunUntil(window, () => printed.Count == 2);
-                // "Kopf- und Fußzeilen" (#1455): checked, the next prints ask for headers and footers.
-                window.HeadersAndFootersMenuItem.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
+                WaitFor(window, () => previews.Count == 2 && previews[1].IsVisible && previews[1].IsPrinterAvailable && !previews[1].IsBusy,
+                    "the preview of Ctrl+P");
+                previews[1].Close();
                 window.PrintMenuItem.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
-                RunUntil(window, () => printed.Count == 3);
+                WaitFor(window, () => previews.Count == 3 && previews[2].IsVisible && previews[2].IsPrinterAvailable && !previews[2].IsBusy,
+                    "the preview of the menu entry");
+                previews[2].HeadersBox.IsChecked = true;
+                WaitFor(window, () => !previews[2].IsBusy, "the preview with headers and footers");
+                previews[2].PrintButton.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.Button.ClickEvent));
+                WaitFor(window, () => printed.Count == 2 && !previews[2].IsVisible, "the second print and the preview closed");
+                // "Kopf- und Fußzeilen" of the menu (#1455): checked, "Als PDF drucken…" asks for a file and prints with them.
+                window.HeadersAndFootersMenuItem.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
                 window.PrintToPdfMenuItem.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
-                RunUntil(window, () => pdfs.Count == 2 && File.Exists(pdfs[1]) && window.Notice!.Contains(Path.GetFileName(pdfs[1]), StringComparison.Ordinal));
+                WaitFor(window, () => pdfs.Count == 1 && File.Exists(pdfs[0]) && window.Notice is { } shown && shown.Contains(Path.GetFileName(pdfs[0]), StringComparison.Ordinal),
+                    "the PDF of \"Als PDF drucken…\" and its notice");
                 var notice = window.Notice;
                 // "Cache leeren" (#1431) clears the engine's HTTP cache; the page stays as it is.
                 window.ClearCacheMenuItem.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.MenuItem.ClickEvent));
                 // The window's menu "⋮" with both print entries, "Kopf- und Fußzeilen" checked and "Cache leeren".
                 window.MenuButton.Flyout!.ShowAt(window.MenuButton);
-                RunUntil(window, () => window.MenuButton.Flyout.IsOpen);
+                WaitFor(window, () => window.MenuButton.Flyout.IsOpen, "the open menu");
                 var menu = Save(window, "print-menu.png");
                 window.MenuButton.Flyout.Hide();
                 window.Close();
@@ -858,12 +932,142 @@ public sealed class WindowScreenshotTests
             Assert.True(new FileInfo(result.File).Length > 0);
             Assert.True(new FileInfo(result.Menu).Length > 0);
             Assert.Contains("confirm true", result.Lines);
-            Assert.Equal(["Drafts", "Drafts", "Drafts"], result.Printed);
-            Assert.Equal([false, false, true], result.Headers);
+            Assert.Equal(["Drafts", "Drafts"], result.Printed);
+            Assert.Equal([false, true], result.Headers);
             Assert.True(result.HeadersChecked);
-            Assert.Equal(["1-Drafts.pdf", "2-Drafts.pdf"], result.Pdfs.Select(Path.GetFileName));
+            Assert.Equal(["1-Drafts.pdf"], result.Pdfs.Select(Path.GetFileName));
             Assert.All(result.Pdfs, pdf => Assert.Equal("%PDF-"u8.ToArray(), File.ReadAllBytes(pdf)[..5]));
-            Assert.Equal("Als PDF gespeichert: 2-Drafts.pdf (1 Seite)", result.Notice);
+            Assert.Equal("Als PDF gespeichert: 1-Drafts.pdf (1 Seite)", result.Notice);
+        }
+        finally
+        {
+            File.Delete(page);
+            Directory.Delete(pdfFolder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task The_print_preview_shows_the_pages_in_view_its_options_change_them_and_its_pdf_has_the_same_pages()
+    {
+        // Six pages, each section on a page of its own (break-before: page). A fixed name: the title stays the same.
+        var page = Path.Combine(Path.GetTempPath(), "managedwebengine-print-preview.html");
+        File.WriteAllText(page, """
+            <!DOCTYPE html><title>Report</title>
+            <style>
+              body { font-family: sans-serif; margin: 0 }
+              section { break-before: page; } section:first-child { break-before: auto; }
+              h1 { font-size: 40px; color: #1a5fb4 } p { font-size: 18px; line-height: 1.5 }
+              .band { height: 120px; background: #e8f0fb }
+            </style>
+            <section><h1>Page 1</h1><div class="band"></div><p>The print preview renders only the pages in view. <a href="https://report.test/page-1">Page 1 link</a></p></section>
+            <section><h1>Page 2</h1><div class="band"></div><p>Second page. <a href="https://report.test/page-2">Page 2 link</a></p></section>
+            <section><h1>Page 3</h1><div class="band"></div><p>Third page. <a href="https://report.test/page-3">Page 3 link</a></p></section>
+            <section><h1>Page 4</h1><div class="band"></div><p>Fourth page. <a href="https://report.test/page-4">Page 4 link</a></p></section>
+            <section><h1>Page 5</h1><div class="band"></div><p>Fifth page. <a href="https://report.test/page-5">Page 5 link</a></p></section>
+            <section><h1>Page 6</h1><div class="band"></div><p>Sixth page. <a href="https://report.test/page-6">Page 6 link</a></p></section>
+            """);
+        var pdfFolder = Directory.CreateTempSubdirectory("mwe-demo-preview-").FullName;
+        try
+        {
+            var result = await Session.Dispatch(() =>
+            {
+                var connection = DemoEngine.Start();
+                var window = new MainWindow(connection, new Uri(page).AbsoluteUri) { Width = 900, Height = 600 };
+                var view = window.WebView;
+                PrintPreviewDialog? opened = null;
+                string? pdf = null;
+                // No system print dialog here: "Drucker" is greyed out, "Als PDF speichern" asks for a file in the test's folder.
+                view.PrintPreviewOpening = dialog =>
+                {
+                    opened = dialog;
+                    dialog.SystemPrintAvailable = () => Task.FromResult(false);
+                    dialog.ChoosePdfPath = name => Task.FromResult<string?>(pdf = Path.Combine(pdfFolder, name));
+                };
+                window.Show();
+                RunUntil(window, () => IsDone(view, 1));
+
+                window.KeyPressQwerty(PhysicalKey.P, RawInputModifiers.Control);
+                RunUntil(window, () => opened is { IsVisible: true, IsBusy: false, PrinterHint: not null } shown && shown.RenderedPages.Count > 0);
+                var preview = opened!;
+                Assert.False(preview.IsPrinterAvailable);
+                Assert.True(preview.IsPdf);
+                Assert.Equal(6, preview.TotalPages);
+                Assert.Equal([1, 2, 3, 4, 5, 6], preview.PageNumbers);
+                // Only the pages in view have images.
+                var firstRendered = preview.RenderedPages;
+                Assert.Contains(1, firstRendered);
+                Assert.True(firstRendered.Count < 6, $"Rendered: {string.Join(",", firstRendered)}");
+                Assert.Equal("Seite 1 von 6", preview.PageLabel);
+                var screenshot = Save(preview, "print-preview.png");
+
+                // The navigation goes to page 5 and renders it.
+                preview.GoToPage(4);
+                RunUntil(preview, () => !preview.IsBusy && preview.PageImage(5) is not null);
+                Assert.Equal("Seite 5 von 6", preview.PageLabel);
+
+                // Landscape, pages 2-4 and backgrounds: three landscape pages.
+                preview.OrientationBox.SelectedIndex = 1;
+                preview.PagesBox.Text = "2-4";
+                preview.BackgroundsBox.IsChecked = true;
+                RunUntil(preview, () => !preview.IsBusy && preview.PageNumbers.Count == 3 && preview.PageImage(2) is not null);
+                Assert.Equal([2, 3, 4], preview.PageNumbers);
+                Assert.Equal(PdfOrientation.Landscape, preview.Options.Orientation);
+                var shown = preview.PageImage(2)!;
+                Assert.True(shown.WidthMm > shown.HeightMm, $"{shown.WidthMm} x {shown.HeightMm} mm");
+                // Every shown page in view once, then its image is pixel for pixel the page of the raster print (the print path of the
+                // system dialog) with the same options at the same resolution. With the PDF's page count, sizes and pages below, this
+                // stands for "the PDF has the preview's page images": the repository has no PDF rasterizer, and the owner accepted this
+                // proof instead of adding one (#1485, 2026-12-26).
+                foreach (var index in new[] { 1, 2 })
+                {
+                    preview.GoToPage(index);
+                    RunUntil(preview, () => !preview.IsBusy && preview.PageImage(preview.PageNumbers[index]) is not null);
+                }
+
+                var raster = new Dictionary<int, byte[]>();
+                var rastering = view.Core.PrintToRasterAsync(preview.Options, 0.6f, band =>
+                {
+                    if (band.Top == 0)
+                    {
+                        raster[band.PageNumber] = new byte[band.Width * band.Height * 4];
+                    }
+
+                    band.Pixels.CopyTo(raster[band.PageNumber], band.Top * band.Width * 4);
+                });
+                RunUntil(preview, () => rastering.IsCompleted);
+                Assert.Equal(3, rastering.Result);
+                Assert.Equal([2, 3, 4], raster.Keys.Order());
+                foreach (var number in preview.PageNumbers)
+                {
+                    Assert.True(raster[number].AsSpan().SequenceEqual(preview.PagePixels(number)), $"Page {number} differs from the raster print.");
+                }
+
+                // "Speichern" writes the PDF of these options and closes the preview.
+                preview.PrintButton.RaiseEvent(new global::Avalonia.Interactivity.RoutedEventArgs(global::Avalonia.Controls.Button.ClickEvent));
+                RunUntil(window, () => !preview.IsVisible);
+                window.Close();
+                return (Screenshot: screenshot, Pdf: pdf, Saved: preview.SavedPageCount, Shown: preview.PageNumbers.Count, Width: shown.WidthMm,
+                    Height: shown.HeightMm, Connection: connection);
+            }, TestContext.Current.CancellationToken);
+
+            await result.Connection.DisposeAsync();
+
+            Assert.True(new FileInfo(result.Screenshot).Length > 0);
+            Assert.Equal("Report.pdf", Path.GetFileName(result.Pdf));
+            // The PDF has the preview's pages: as many, and of the preview's size (millimetres to points).
+            Assert.Equal(result.Shown, result.Saved);
+            var text = System.Text.Encoding.Latin1.GetString(File.ReadAllBytes(result.Pdf!));
+            Assert.Contains($"/Count {result.Shown}", text, StringComparison.Ordinal);
+            var boxes = System.Text.RegularExpressions.Regex.Matches(text, @"/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]");
+            Assert.Equal(result.Shown, boxes.Count);
+            Assert.All(boxes, box =>
+            {
+                Assert.Equal(result.Width * 72 / 25.4, double.Parse(box.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), 1.0);
+                Assert.Equal(result.Height * 72 / 25.4, double.Parse(box.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture), 1.0);
+            });
+            // And they are the preview's pages, 2 to 4 in order: each page's link is in the PDF.
+            Assert.Equal(["https://report.test/page-2", "https://report.test/page-3", "https://report.test/page-4"],
+                System.Text.RegularExpressions.Regex.Matches(text, @"https://report\.test/page-\d").Select(match => match.Value));
         }
         finally
         {
@@ -1004,6 +1208,57 @@ public sealed class WindowScreenshotTests
         Assert.True(new FileInfo(result.File).Length > 0);
         Assert.Equal($"{result.Origin} möchte die Zwischenablage lesen", result.Question);
         Assert.Null(result.Open);
+    }
+
+    [Fact]
+    public async Task A_site_that_wants_camera_and_microphone_asks_the_person_and_remembers_the_decision()
+    {
+        // #1504: the window asks "<Site> möchte Kamera und Mikrofon verwenden" (Erlauben, Nur dieses Mal, Blockieren); Erlauben
+        // is stored for the site (its next request is answered without the question, see the web view core's tests).
+        await using var server = LocalHttpServer.Respond(_ => LocalHttpServer.Response("HTTP/1.1 200 OK",
+            "<!DOCTYPE html><title>Besprechung</title><h1>Besprechung</h1><p>Kamera und Mikrofon für das Gespräch</p>",
+            ("Content-Type", "text/html; charset=utf-8")));
+        var folder = Directory.CreateTempSubdirectory("mwe-permissions-").FullName;
+        try
+        {
+            var result = await Session.Dispatch(() =>
+            {
+                var connection = DemoEngine.Start();
+                var window = new MainWindow(connection, server.Url("/")) { Width = 900, Height = 600 };
+                var view = window.WebView;
+                // The test's own store, not the person's app-data folder.
+                using var store = new SitePermissionStore(folder);
+                view.Core.PermissionStore = store;
+                window.Show();
+                RunUntil(window, () => view.Title == "Besprechung" && !view.IsLoading);
+
+                // The request the engine sends when the page wants camera and microphone.
+                var origin = server.Url(string.Empty).TrimEnd('/');
+                _ = view.Core.HandleAsync(new PermissionRequested(view.Page, 1, origin, [PermissionKind.Camera, PermissionKind.Microphone]));
+                RunUntil(window, () => window.PermissionDialog.Open is not null);
+                var question = window.PermissionDialog.Question;
+                var file = Save(window, "site-permission.png");
+                window.PermissionDialog.Close(allow: true, remember: true);
+                var open = window.PermissionDialog.Open;
+                var stored = store.List();
+                window.Close();
+                return (File: file, Question: question, Origin: origin, Open: open, Stored: stored, Connection: connection);
+            }, TestContext.Current.CancellationToken);
+
+            await result.Connection.DisposeAsync();
+
+            Assert.True(new FileInfo(result.File).Length > 0);
+            Assert.Equal($"{result.Origin} möchte Kamera und Mikrofon verwenden", result.Question);
+            Assert.Null(result.Open);
+            Assert.Equal(
+                [new SitePermission(result.Origin, PermissionKind.Camera, PermissionState.Granted),
+                    new SitePermission(result.Origin, PermissionKind.Microphone, PermissionState.Granted)],
+                result.Stored);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 
     [Fact]
@@ -1486,6 +1741,13 @@ public sealed class WindowScreenshotTests
     // settled window: its pending layout pass runs first, so a size change that a handled message caused (the loading bar
     // hidden at Complete, the inspector docked) is in the bounds before the condition reads them. Nothing runs between the
     // last check and the return, so the state the condition saw is the state the caller asserts and captures.
+    /// <summary>Runs the window until <paramref name="done"/> holds and fails with <paramref name="what"/> when it does not within RunUntil's time.</summary>
+    private static void WaitFor(global::Avalonia.Controls.Window window, Func<bool> done, string what)
+    {
+        RunUntil(window, done);
+        Assert.True(done(), $"Waited in vain for {what}.");
+    }
+
     private static void RunUntil(global::Avalonia.Controls.Window window, Func<bool> done)
     {
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
