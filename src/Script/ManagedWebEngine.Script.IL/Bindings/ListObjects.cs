@@ -80,8 +80,11 @@ internal sealed class AttrData(Element owner, Dom.Attribute attribute, int id)
     }
 }
 
-/// <summary>The CSSStyleDeclaration of an element's style attribute: the shared steps over the attribute text, its only state.</summary>
-internal sealed record StyleData(Element Owner, StyleDeclarationBlock Block);
+/// <summary>
+/// A CSSStyleDeclaration: the shared steps over an element's style attribute text, or over a CSS rule's declarations (its
+/// parentRule, #1576).
+/// </summary>
+internal sealed record StyleData(Element? Owner, StyleDeclarationBlock Block, CssRuleModel? Rule = null);
 
 /// <summary>The DOMStringMap of an element's data-* attributes.</summary>
 internal sealed record DatasetData(Element Owner);

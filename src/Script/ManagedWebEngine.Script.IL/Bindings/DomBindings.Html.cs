@@ -230,7 +230,7 @@ internal sealed partial class DomBindings
                     return Undefined.Value;
                 }, _ => throw ComputedStyleReadOnly("set the 'cssText' property on"))),
             new AttributeMember("length", self => StyleMember(self, style => (double)style.Block.Count, computed => (double)computed.Count)),
-            new AttributeMember("parentRule", self => StyleMember(self, _ => null!, _ => null!)),
+            new AttributeMember("parentRule", self => StyleMember(self, style => Wrap(style.Rule), _ => null!)),
             new AttributeMember("cssFloat",
                 self => StyleMember(self, style => style.Block.GetPropertyValue("float"), computed => computed.GetValueOrDefault("float", string.Empty)),
                 (self, value) => StyleMember(self, style =>
