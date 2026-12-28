@@ -615,12 +615,7 @@ internal sealed class WasmBindings : IDisposable
             : throw new ArgumentException($"The argument is not a {typeof(T).Name.Replace("IWasm", "", StringComparison.Ordinal)}.");
 
     // An ArrayBuffer over the memory's own bytes (no copy), and one over a copy.
-    private JsArrayBuffer Over(byte[] bytes)
-    {
-        var buffer = new JsArrayBuffer(_realm.ArrayBufferPrototype, 0, null) { Data = bytes };
-        buffer.ByteLength = bytes.Length;
-        return buffer;
-    }
+    private JsArrayBuffer Over(byte[] bytes) => _realm.ArrayBufferOver(bytes);
 
     private JsArrayBuffer Buffer(byte[] bytes) => Over(bytes);
 

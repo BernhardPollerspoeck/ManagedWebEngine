@@ -15,13 +15,17 @@ public sealed class MediaCaptureTests
 {
     private static readonly PageId Page = new(1);
 
-    [Fact]
-    public async Task Preview_constraints_device_switch_and_stop()
+    // The own engine (#1578) runs the JavaScript Jint runs, so both give the same answers.
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task Preview_constraints_device_switch_and_stop(string engine)
     {
         var capture = new TestCaptureBackend();
         await using var session = await MediaTests.Session.OpenAsync(
             "<video id='v' muted style='display:block;width:320px;height:240px'></video>"
-            + "<script>window.v = document.getElementById('v'); window.out = []; navigator.mediaDevices.ondevicechange = () => out.push('devicechange');</script>", capture: capture);
+            + "<script>window.v = document.getElementById('v'); window.out = []; navigator.mediaDevices.ondevicechange = () => out.push('devicechange');</script>", capture: capture,
+            script: engine == "il" ? new ManagedWebEngine.Script.IL.ILScriptEngine() : null);
 
         // Before a device was given: one entry per kind, without ids and names.
         await session.EvaluateAsync("navigator.mediaDevices.enumerateDevices().then(d => window.before = d.map(x => x.kind + '|' + x.label + '|' + x.deviceId).join(','))");
@@ -58,7 +62,11 @@ public sealed class MediaCaptureTests
         // The preview: the second camera's (blue) frames in the video, which plays.
         Assert.Equal("4|320|240|false", await session.WaitForAsync("v.readyState + '|' + v.videoWidth + '|' + v.videoHeight + '|' + v.paused", "4|320|240|false"));
         Assert.Equal("true", await session.EvaluateAsync("v.srcObject === stream"));
-        var (pixels, stride) = await session.ScreenshotAsync("capture-preview.png");
+        // The camera presents another frame, so a frame follows that shows it: the first one may already have been acknowledged
+        // while the state was polled, and without a change no frame comes. Only the Jint case writes the screenshot, so the two
+        // cases never write the same file.
+        capture.PushFrames();
+        var (pixels, stride) = await session.ScreenshotAsync(engine == "jint" ? "capture-preview.png" : null);
         var at = 120 * stride + 160 * 4;
         Assert.Equal(TestCaptureBackend.ColorOf(TestCaptureBackend.SecondCamera), (pixels[at], pixels[at + 1], pixels[at + 2]));
 

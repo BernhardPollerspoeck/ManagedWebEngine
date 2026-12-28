@@ -498,14 +498,14 @@ public sealed partial class MediaTests
 
         public static async Task<Session> OpenAsync(string body, Media.MediaMissingPlugin? missingPlugin = null,
             (string Name, string Value)[]? headers = null, Media.ICaptureBackend? capture = null, Media.IMediaCodecs? codecs = null,
-            (string Path, string Script)[]? scripts = null, Script.ScriptLimits? limits = null)
+            (string Path, string Script)[]? scripts = null, Script.ScriptLimits? limits = null, Script.IScriptEngine? script = null)
         {
             var html = "<!DOCTYPE html><style>body{margin:0}</style>" + body + Logger;
-            var server = LocalHttpServer.Respond(request => scripts?.FirstOrDefault(s => s.Path == request.Target) is { Script: { } script }
-                ? LocalHttpServer.Response("HTTP/1.1 200 OK", script, ("Content-Type", "text/javascript"))
+            var server = LocalHttpServer.Respond(request => scripts?.FirstOrDefault(s => s.Path == request.Target) is { Script: { } served }
+                ? LocalHttpServer.Response("HTTP/1.1 200 OK", served, ("Content-Type", "text/javascript"))
                 : Serve(request, html, headers));
             var backend = new TestMediaBackend { MissingPlugin = missingPlugin };
-            var services = Services(backend, codecs) with { Capture = capture };
+            var services = Services(backend, codecs) with { Capture = capture, Script = script ?? new JintScriptEngine() };
             var session = new Session(InProcessEngine.Start(limits is null ? services : services with { ScriptLimits = limits }), server, backend);
             await session.SendAsync(new CreatePage(Page, Width, Height, 1));
             await session.SendAsync(new Navigate(Page, new NavigationId(1), server.Url("/")));
@@ -515,9 +515,9 @@ public sealed partial class MediaTests
 
         /// <summary>
         /// The next frame, written as PNG to <c>screenshots/media/&lt;name&gt;</c> (MANAGEDWEBENGINE_SCREENSHOTS, else the output
-        /// folder) and returned as BGRA pixels before it is acknowledged.
+        /// folder; not written without a name) and returned as BGRA pixels before it is acknowledged.
         /// </summary>
-        public async Task<(byte[] Pixels, int Stride)> ScreenshotAsync(string name)
+        public async Task<(byte[] Pixels, int Stride)> ScreenshotAsync(string? name)
         {
             while (await _messages.MoveNextAsync())
             {
@@ -528,6 +528,11 @@ public sealed partial class MediaTests
 
                 var pixels = _connection.Frames.GetPixels(frame.Buffer).ToArray();
                 await SendAsync(new FrameAck(Page, frame.FrameId));
+                if (name is null)
+                {
+                    return (pixels, frame.Buffer.Stride);
+                }
+
                 var root = Environment.GetEnvironmentVariable("MANAGEDWEBENGINE_SCREENSHOTS") is { Length: > 0 } folder
                     ? folder
                     : Path.Combine(AppContext.BaseDirectory, "screenshots");
