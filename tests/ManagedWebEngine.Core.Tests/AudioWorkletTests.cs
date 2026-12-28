@@ -1,3 +1,4 @@
+using System.Globalization;
 using ManagedWebEngine.Contracts.Tests.Net;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.TestDoubles;
@@ -7,8 +8,8 @@ namespace ManagedWebEngine.Core.Tests;
 /// <summary>
 /// AudioWorklet and the MediaStream sources of Web Audio through the real stack (#1511): a worklet level meter on the test
 /// microphone (getUserMedia, MediaStreamAudioSourceNode, the processor's port both ways), and a processor with an endless loop
-/// that the script limits stop while another page's context renders on, the MediaStream destination and the media element source. The test audio outputs take frames only when the test plays
-/// them, so every rendering step is the test's.
+/// that the script limits stop while another page's context renders on, the MediaStream destination and the media element
+/// source. The test audio outputs take frames only when the test plays them, so every rendering step is the test's.
 /// </summary>
 public sealed class AudioWorkletTests
 {
@@ -36,8 +37,12 @@ public sealed class AudioWorkletTests
           }
         });
         registerProcessor('hang', class extends AudioWorkletProcessor {
-          constructor() { super(); this.hang = false; this.port.onmessage = () => this.hang = true; }
-          process() { while (this.hang) {} return true; }
+          constructor() { super(); this.hang = false; this.port.onmessage = () => { this.hang = true; this.port.postMessage('armed'); }; }
+          process(inputs, outputs) {
+            while (this.hang) {}
+            for (const channel of outputs[0]) channel.fill(0.5);
+            return true;
+          }
         });
         """;
 
@@ -96,12 +101,6 @@ public sealed class AudioWorkletTests
         // The tile's middle bar is full height (40px) at a level of 0.5, drawn in green.
         Assert.Equal("40px", await session.WaitForAsync("bars.children[2].style.height", "40px"));
 
-        // A new frame after that (the one of the bars may have come while waiting), as the media screenshots take theirs.
-        await session.EvaluateAsync("document.body.style.background = '#fff'; 0");
-        var (pixels, stride) = await session.ScreenshotAsync("audioworklet-level-meter.png");
-        var bar = (20 + 180 - 12 - 20) * stride + (20 + 320 - 12 - 44 + 18 + 3) * 4;
-        Assert.Equal(((byte)0x6a, (byte)0xc2, (byte)0x1e), (pixels[bar], pixels[bar + 1], pixels[bar + 2]));
-
         Assert.Equal("\"ping|48000\"", await session.EvaluateAsync("replies.map(r => r.echo + '|' + r.rate).join()"));
         Assert.Equal("true", await session.EvaluateAsync("levels.every((l, i) => l.frame % 128 === 0 && (i === 0 || l.frame > levels[i - 1].frame))"));
 
@@ -111,6 +110,44 @@ public sealed class AudioWorkletTests
              () => new AudioWorkletNode(ctx, 'meter', { numberOfOutputs: 2, outputChannelCount: [1] })]
               .map(f => { try { f(); return 'none'; } catch (e) { return e.name; } }).join('|')
             """));
+    }
+
+    [Fact]
+    public async Task The_demo_sample_shows_the_test_microphones_level_in_its_meeting_tile()
+    {
+        // The demo's AudioWorklet sample (#1511), the page a tester opens, with its level meter, on the test microphone.
+        var folder = Path.Combine(AppContext.BaseDirectory, "Samples");
+        var capture = new TestCaptureBackend { MicrophoneLevel = 0.5f };
+        await using var session = await MediaTests.Session.OpenAsync(await File.ReadAllTextAsync(Path.Combine(folder, "AudioWorkletSample.html"),
+            TestContext.Current.CancellationToken), capture: capture,
+            scripts: [("/AudioWorkletSample.js", await File.ReadAllTextAsync(Path.Combine(folder, "AudioWorkletSample.js"), TestContext.Current.CancellationToken))]);
+        await session.ClickAsync(new Primitives.Point(5, 5));
+        await session.EvaluateAsync("startMicrophone(); 0");
+        var asked = await session.NextMessageAsync<PermissionRequested>();
+        await session.SendAsync(new PermissionAnswered(Page, asked.RequestId, true, [PermissionState.Prompt], [asked.Devices![0]]));
+        Assert.Equal("Microphone", await session.WaitForAsync("document.getElementById('name').textContent", "Microphone"));
+
+        // The microphone's blocks go in as the output takes the rendered quanta, until the meter reports the level of 0.5.
+        var output = session.Backend.AudioOutputs.Single();
+        string level;
+        do
+        {
+            capture.PushFrames();
+            output.Play(4096);
+            level = await session.EvaluateAsync("Math.max(0, ...levels)");
+        }
+        while (level != "0.5");
+
+        // The tile's middle bar is full height (40px) in green; a new frame after scrolling the tile into view.
+        Assert.Equal("40px", await session.WaitForAsync("bars.children[2].style.height", "40px"));
+        var point = await session.EvaluateAsync("""
+            document.querySelector('.tile').scrollIntoView();
+            (() => { const r = bars.children[2].getBoundingClientRect(); return [Math.round(r.left + 3), Math.round(r.bottom - 2)].join(); })()
+            """);
+        var (pixels, stride) = await session.ScreenshotAsync("audioworklet-level-meter.png");
+        var (x, y) = (int.Parse(point.Trim('"').Split(',')[0], CultureInfo.InvariantCulture), int.Parse(point.Trim('"').Split(',')[1], CultureInfo.InvariantCulture));
+        var bar = y * stride + x * 4;
+        Assert.Equal(((byte)0x6a, (byte)0xc2, (byte)0x1e), (pixels[bar], pixels[bar + 1], pixels[bar + 2]));
     }
 
     [Fact]
@@ -139,6 +176,7 @@ public sealed class AudioWorkletTests
               await ctx.audioWorklet.addModule('/hang.js');
               const node = new AudioWorkletNode(ctx, 'hang');
               node.onprocessorerror = () => window.error = 'processorerror';
+              node.port.onmessage = (e) => window.armed = e.data;
               node.connect(ctx.destination);
               window.node = node;
               window.ready = 'yes';
@@ -149,24 +187,33 @@ public sealed class AudioWorkletTests
         var outputs = session.Backend.AudioOutputs;
         var (other, hanging) = (outputs[0], outputs[1]);
 
-        // The processor's next quantum runs the endless loop; meanwhile the other context renders on, and the page answers.
+        // The test output takes at most 4096 frames that are not played yet, and Play only plays what it holds, so every step
+        // below waits for the frames the output can take and the counts are exact. First 4096 frames of the processor's sound.
         Assert.True(SpinWait.SpinUntil(() => hanging.ReceivedFrames == 4096, TimeSpan.FromSeconds(30)), "The worklet's context did not render.");
+        hanging.Play(4096);
+        Assert.True(SpinWait.SpinUntil(() => hanging.ReceivedFrames == 8192, TimeSpan.FromSeconds(30)), "The worklet's context did not render.");
+        var channels = hanging.Format.Channels;
+        Assert.All(hanging.Received[(4096 * channels)..], sample => Assert.Equal(0.5f, sample));
+
+        // Armed (the processor got the message), so the next quantum runs the endless loop; meanwhile the other page plays on.
         await session.EvaluateAsync("node.port.postMessage('hang'); 0");
+        Assert.Equal("armed", await session.WaitForAsync("window.armed ?? ''", "armed"));
         hanging.Play(4096);
         var before = other.ReceivedFrames;
         other.Play(4096);
-        Assert.True(SpinWait.SpinUntil(() => other.ReceivedFrames > before, TimeSpan.FromSeconds(30)), "The other context stopped rendering.");
-        Assert.Equal("\"undefined\"", await session.EvaluateAsync("String(window.error)"));
+        Assert.True(SpinWait.SpinUntil(() => other.ReceivedFrames > before, TimeSpan.FromSeconds(30)), "The other page's context stopped rendering.");
         Assert.Equal("\"running\"", await session.EvaluateAsync("other.state", otherPage));
         Assert.Equal(0.25f, other.Received[^1]);
 
-        // The limit stops process(): processorerror, and the node is silent from then on while its context renders on.
+        // The limit stops process(): processorerror, and the context renders every frame the output takes from then on, the
+        // node silent: the 4096 frames played around the stop, then 4096 more.
         Assert.Equal("processorerror", await session.WaitForAsync("window.error ?? ''", "processorerror"));
-        var stopped = hanging.ReceivedFrames;
-        hanging.Play(8192);
-        Assert.True(SpinWait.SpinUntil(() => hanging.ReceivedFrames > stopped, TimeSpan.FromSeconds(30)),
-            $"The context stopped after the limit at {stopped} frames.");
-        Assert.All(hanging.Received, sample => Assert.Equal(0f, sample));
+        Assert.True(SpinWait.SpinUntil(() => hanging.ReceivedFrames == 12288, TimeSpan.FromSeconds(30)),
+            $"The context stopped after the limit at {hanging.ReceivedFrames} frames.");
+        hanging.Play(4096);
+        Assert.True(SpinWait.SpinUntil(() => hanging.ReceivedFrames == 16384, TimeSpan.FromSeconds(30)),
+            $"The context stopped after the limit at {hanging.ReceivedFrames} frames.");
+        Assert.All(hanging.Received[(8192 * channels)..], sample => Assert.Equal(0f, sample));
     }
 
     [Fact]
