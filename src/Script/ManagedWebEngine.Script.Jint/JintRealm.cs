@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Acornima;
 using Jint;
+using ManagedWebEngine.Script.Bindings;
 using Jint.Native;
 using Jint.Native.Error;
 using Jint.Native.Json;
@@ -176,6 +177,7 @@ internal sealed partial class JintRealm : IScriptRealm
             // An AudioWorkletGlobalScope (#1511): the events and MessagePort for the processors' ports, no DOM, no network.
             var scope = Url.TryParse(_documentUrl, null, out var url) || Url.TryParse("about:blank", null, out url) ? url! : null!;
             _bindings = new DomBindings(_engine, _host, new Dom.Document(scope), CallListener, ReportUncaught, QueueMicrotask, worker: true);
+            _engine.Evaluate(AudioWorkletScript.MessageEventSource, AudioWorkletScript.SourceUrl);
             _messaging = new MessagingBindings(_engine, _host, this, _documentUrl, null);
             _ = new AudioWorkletBindings(_engine, this, worklet);
         }

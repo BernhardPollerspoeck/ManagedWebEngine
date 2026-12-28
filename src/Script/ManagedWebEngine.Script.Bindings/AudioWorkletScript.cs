@@ -12,6 +12,26 @@ public static class AudioWorkletScript
     /// <summary>The script URL of this JavaScript; never a page position.</summary>
     public const string SourceUrl = "managedwebengine:audioworklet-bindings";
 
+    /// <summary>
+    /// The ports' MessageEvent in a worklet scope, which has no network interfaces (they define it elsewhere): a script the
+    /// engine evaluates before the messaging bindings, which take the realm's MessageEvent when they are installed.
+    /// </summary>
+    public const string MessageEventSource = """
+        (function (g) {
+          'use strict';
+          if (typeof g.MessageEvent === 'function') return;
+          class MessageEvent extends Event {
+            constructor(type, init = {}) {
+              super(type, init);
+              const fields = { data: init.data ?? null, origin: String(init.origin ?? ''), lastEventId: String(init.lastEventId ?? ''),
+                source: init.source ?? null, ports: Object.freeze([...(init.ports ?? [])]) };
+              for (const [key, value] of Object.entries(fields)) Object.defineProperty(this, key, { value, enumerable: true });
+            }
+          }
+          Object.defineProperty(g, 'MessageEvent', { value: MessageEvent, writable: true, configurable: true, enumerable: false });
+        })(globalThis)
+        """;
+
     /// <summary>The script: a function expression the engine evaluates once per realm and calls with its native operations.</summary>
     public const string Source = """
         (function (native) {

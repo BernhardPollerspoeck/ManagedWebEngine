@@ -148,8 +148,10 @@ public sealed class AudioWorkletTests
 
         // The limit stops process(): processorerror, and the node is silent from then on while its context renders on.
         Assert.Equal("processorerror", await session.WaitForAsync("window.error ?? ''", "processorerror"));
-        hanging.Play(4096);
-        Assert.True(SpinWait.SpinUntil(() => hanging.ReceivedFrames >= 3 * 4096, TimeSpan.FromSeconds(30)), "The context stopped after the limit.");
+        var stopped = hanging.ReceivedFrames;
+        hanging.Play(8192);
+        Assert.True(SpinWait.SpinUntil(() => hanging.ReceivedFrames > stopped, TimeSpan.FromSeconds(30)),
+            $"The context stopped after the limit at {stopped} frames.");
         Assert.All(hanging.Received, sample => Assert.Equal(0f, sample));
     }
 }
