@@ -4,7 +4,8 @@
 # On a ticket branch (HUAIBRIDGE_TEST_SCOPE=ticket with HUAIBRIDGE_CHANGED_FILES, optionally HUAIBRIDGE_TEST_NARROW=1) it
 # runs only the part of the suite the changed paths reach (tests/test-scope.sh) and names the test classes that ran in
 # <results>/partial-run.txt.
-# Usage: tests/run-autotest.sh [--test262] [--wpt-all] [--wpt-testharness-all] [--speedometer] [--real-sites] [--gate] [results-folder]
+# Usage: tests/run-autotest.sh [--test262] [--wpt-all] [--wpt-testharness-all] [--speedometer] [--real-sites] [--acceptance]
+#        [--soak-minutes <n>] [--checks-fail-run] [--checks-history <file>] [--gate] [results-folder]
 #        (default results folder: artifacts/autotest)
 #   --test262              also runs the test262 suite against the script engine (long; the nightly workflow uses it), against
 #                          the own engine Script.IL (test262 (own engine), #1391) and its test/intl402 (test262 intl402 (own
@@ -13,15 +14,28 @@
 #   --wpt-all              runs every WPT reftest, the dom/events testharness.js pages (both against their baselines; the
 #                          pages also on the own engine Script.IL against baseline-testharness-il.txt, #1473) and
 #                          Acid2, whatever changed (about 13 minutes on two cores; nightly, and a ticket that moves a WPT
-#                          pass count to update the baselines). Without it the WPT runs take only the WPT directories the
-#                          changed paths touch (tests/test-scope.sh, #1282), within a time budget for both WPT steps
-#                          together (#1433: 240 s in a full run, 60 s on a ticket branch; the pages not reached are
+#                          pass count to update the baselines). Without it a full run takes no WPT step (#1564), and a
+#                          ticket branch only the WPT directories the changed paths touch (tests/test-scope.sh, #1282),
+#                          within a time budget of 60 s for the WPT steps together (#1433; the pages not reached are
 #                          named in report.md); --wpt-all has no budget.
 #   --wpt-testharness-all  runs every vendored WPT testharness.js page instead of the dom/events subset (long; nightly);
 #                          implies --wpt-all.
 #   --speedometer          also runs Speedometer 3 in the engine and in Playwright's Chromium (long; nightly).
 #   --real-sites           also renders the sites of tests/real-sites.txt in the engine and in Playwright's Chromium, side
 #                          by side (needs network; nightly).
+#   --acceptance           also runs the acceptance check of real sites (#1490, criterion C of release 1: tests/acceptance-sites.txt,
+#                          the steps of every site in the engine and in Chromium; needs network and Chromium; nightly). Its
+#                          verdict (passed, failed, or not measurable when a site did not load in both browsers because of the
+#                          network) stands at the top of report.md in the section "Nightly checks" and in <results>/acceptance/.
+#   --soak-minutes <n>     also runs a short soak run of n minutes (#1465, criterion B of release 1; the nightly workflow uses 45):
+#                          4 pages out of process through tests/real-sites.txt and the local test pages, the memory of every
+#                          process sampled; verdict (passed or failed, with the reason) in "Nightly checks", the memory curve
+#                          in <results>/soak/memory.svg.
+#   --checks-fail-run      a failed --acceptance or --soak-minutes check makes the run exit with 4 (otherwise they have a status
+#                          of their own in report.md and never change the exit code; exit code 3 stays the gate's, for the
+#                          conformance regressions). A check that did not run counts as failed.
+#   --checks-history <f>   the file nightly-checks.tsv of the previous nightly run: this run's verdicts are appended to it and
+#                          the last nights go into the section "Nightly checks" (the nightly workflow downloads it).
 #   --gate                 passes --gate to every conformance runner (#1499): each compares its run per test with the
 #                          list of the tests that passed in its baseline (<baseline>-passed.txt), writes regressions.txt
 #                          into its results folder and the gate into its report section, and exits with 3 on a test
@@ -49,6 +63,10 @@ wpt_all=0
 testharness_all=0
 run_speedometer=0
 run_real_sites=0
+run_acceptance=0
+soak_minutes=0
+checks_fail_run=0
+checks_history_in=""
 gate_args=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -57,6 +75,16 @@ while [ $# -gt 0 ]; do
     --wpt-testharness-all) testharness_all=1; wpt_all=1; shift ;;
     --speedometer) run_speedometer=1; shift ;;
     --real-sites) run_real_sites=1; shift ;;
+    --acceptance) run_acceptance=1; shift ;;
+    --soak-minutes)
+      if [ $# -lt 2 ] || ! [[ "$2" =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! awk -v m="$2" 'BEGIN { exit !(m > 0) }'; then
+        echo "--soak-minutes needs a number of minutes above 0" >&2; exit 2
+      fi
+      soak_minutes=$2; shift 2 ;;
+    --checks-fail-run) checks_fail_run=1; shift ;;
+    --checks-history)
+      if [ $# -lt 2 ]; then echo "--checks-history needs a file" >&2; exit 2; fi
+      checks_history_in=$2; shift 2 ;;
     --gate) gate_args=(--gate); shift ;;
     *) break ;;
   esac
@@ -67,8 +95,116 @@ mkdir -p "$results/trx" "$results/screenshots"
 run_started=$(date +%s)
 # Wall-clock seconds of each phase, as "name|seconds", for the "Where the time went" section of report.md.
 phases=()
-phase_begin() { phase_name=$1; phase_started=$(date +%s); }
-phase_end() { phases+=("$phase_name|$(($(date +%s) - phase_started))"); }
+phase_running=0
+progress_pid=""
+phase_begin() { phase_name=$1; phase_started=$(date +%s); phase_running=1; write_progress_report "running"; }
+phase_end() { phases+=("$phase_name|$(($(date +%s) - phase_started))"); phase_running=0; write_progress_report "running"; }
+
+# The time of every test from the TRX files there are so far: <results>/test-times.tsv (class, test, seconds, outcome),
+# slowest first.
+collect_test_times() {
+  local trx
+  for trx in "$results"/trx/*.trx; do
+    [ -f "$trx" ] || continue
+    awk -v RS='<' '
+      function attr(name) {
+        if (match($0, " " name "=\"[^\"]*\"")) return substr($0, RSTART + length(name) + 3, RLENGTH - length(name) - 4)
+        return ""
+      }
+      function seconds(duration, parts) { split(duration, parts, ":"); return parts[1] * 3600 + parts[2] * 60 + parts[3] }
+      /^UnitTestResult / { id = attr("testId"); names[id] = attr("testName"); times[id] = seconds(attr("duration")); outcomes[id] = attr("outcome") }
+      /^UnitTest / { test = attr("id") }
+      /^TestMethod / { classes[test] = attr("className") }
+      END { for (id in times) printf "%s\t%s\t%.3f\t%s\n", classes[id], names[id], times[id], outcomes[id] }
+    ' "$trx"
+  done | sed 's/&quot;/"/g; s/&apos;/'"'"'/g; s/&lt;/</g; s/&gt;/>/g; s/&amp;/\&/g' | sort -t $'\t' -k3,3 -g -r > "$results/test-times.tsv"
+}
+
+# The wall-clock seconds of every test project that has finished (its TRX file's start and finish), slowest first, as
+# Markdown table rows; the projects of one dotnet test run side by side, as many as the machine has cores.
+test_project_rows() {
+  local trx suite start finish
+  for trx in "$results"/trx/*.trx; do
+    [ -f "$trx" ] || continue
+    suite=$(grep -o 'storage="[^"]*"' "$trx" | head -1 | sed -E 's/storage="(.*)"/\1/; s#.*[/\\]##; s/\.dll$//')
+    start=$(grep -o '<Times [^>]*' "$trx" | head -1 | sed -E 's/.* start="([^"]*)".*/\1/')
+    finish=$(grep -o '<Times [^>]*' "$trx" | head -1 | sed -E 's/.* finish="([^"]*)".*/\1/')
+    start=$(date -d "$start" +%s 2> /dev/null) || continue
+    finish=$(date -d "$finish" +%s 2> /dev/null) || continue
+    printf '%d\t%s\n' "$((finish - start))" "${suite:-unknown}"
+  done | sort -g -r | awk -F '\t' '{ printf "| `%s` | %d |\n", $2, $1 }'
+}
+
+# The report of a run that has not finished (#1533): written at the start and the end of every phase, every 30 s while
+# the tests run, and when the run is stopped (SIGTERM, SIGINT, SIGHUP: a time limit), so a run that times out still leaves
+# report.md with the phases so far, the phase it was in, the test projects that finished with their times and the ones
+# still running, and the time of every test class and test that finished. The full report at the end replaces it.
+write_progress_report() {
+  local state=$1 now entry project done_suites
+  now=$(date +%s)
+  collect_test_times
+  done_suites=$(for entry in "$results"/trx/*.trx; do
+    [ -f "$entry" ] && grep -o 'storage="[^"]*"' "$entry" | head -1 | sed -E 's/storage="(.*)"/\1/; s#.*[/\\]##; s/\.dll$//'
+  done)
+  {
+    echo "# Automated tests"
+    echo
+    if [ "$state" = "stopped" ]; then
+      echo "Result: **stopped** after $(((now - run_started) / 60)):$(printf '%02d' $(((now - run_started) % 60))) min, in the phase \"${phase_name:-before the build}\" (the run was ended from outside, for example by its time limit). This is the report so far."
+    else
+      echo "Result: **not finished yet** ($(((now - run_started) / 60)):$(printf '%02d' $(((now - run_started) % 60))) min so far, in the phase \"${phase_name:-before the build}\"). This is the report so far; the full report replaces it when the run ends."
+    fi
+    echo
+    echo "## Where the time went (so far)"
+    echo
+    echo "| Phase | Seconds |"
+    echo "|---|---:|"
+    for entry in "${phases[@]}"; do echo "| ${entry%|*} | ${entry##*|} |"; done
+    if [ "$phase_running" -eq 1 ]; then
+      echo "| ${phase_name} (not finished; started at $(((phase_started - run_started) / 60)):$(printf '%02d' $(((phase_started - run_started) % 60))) min) | at least $((now - phase_started)) |"
+    fi
+    echo
+    if [ -n "${selected_tests[*]:-}" ] && [ -d "$results/trx" ]; then
+      echo "### Test projects"
+      echo
+      echo "Finished, with their wall-clock seconds:"
+      echo
+      echo "| Test project | Seconds |"
+      echo "|---|---:|"
+      test_project_rows
+      echo
+      echo "Not finished:$(for project in "${selected_tests[@]}"; do
+        project=$(basename "$project" .csproj)
+        [ "$project" = ManagedWebEngine.Host.Wpf.Tests ] && continue
+        grep -qx -F "$project" <<< "$done_suites" || printf ' `%s`' "$project"
+      done)"
+      echo
+    fi
+    if [ -s "$results/test-times.tsv" ]; then
+      echo "### Test classes (finished projects)"
+      echo
+      echo "| Test class | Tests | Seconds |"
+      echo "|---|---:|---:|"
+      awk -F '\t' '{ count[$1]++; sum[$1] += $3 } END { for (c in sum) printf "%.3f\t%s\t%d\n", sum[c], c, count[c] }' "$results/test-times.tsv" \
+        | sort -g -r | awk -F '\t' '{ printf "| `%s` | %d | %.1f |\n", $2, $3, $1 }'
+      echo
+      echo "### Slowest tests (finished projects)"
+      echo
+      echo "| Test | Seconds | Outcome |"
+      echo "|---|---:|---|"
+      head -50 "$results/test-times.tsv" | awk -F '\t' '{ gsub(/\|/, "\\|", $2); printf "| `%s` | %.2f | %s |\n", $2, $3, $4 }'
+      echo
+    fi
+  } > "$results/report.md.part" 2> /dev/null && mv -f "$results/report.md.part" "$results/report.md"
+}
+on_stop() {
+  trap - TERM INT HUP
+  [ -n "${progress_pid:-}" ] && kill "$progress_pid" 2> /dev/null
+  write_progress_report "stopped"
+  if [ "${scope_mode:-full}" != "full" ]; then cut -f1 "$results/test-times.tsv" | sort -u > "$results/partial-run.txt"; fi
+  exit 143
+}
+trap on_stop TERM INT HUP
 
 # shellcheck source=tests/test-scope.sh
 source tests/test-scope.sh
@@ -77,6 +213,7 @@ if [ "$wpt_all" -eq 1 ]; then
   run_wpt=1
   run_acid2=1
   wpt_prefixes=()
+  full_run_without_wpt=0
   build_headless=1
 fi
 # The projects to build and test: the whole solution in a full run; on a ticket branch a solution of its own with the
@@ -84,9 +221,9 @@ fi
 # (build_headless, tests/test-scope.sh, #1318).
 to_root=$(realpath --relative-to="$results" .)
 if [ "$scope_mode" = "full" ]; then
-  # The whole solution, the Windows-only test projects included (tests/test-scope.sh): they build in the same build as
-  # everything else (#1574: one build instead of one more per project, each of which evaluated and checked the engine's
-  # projects again) and are left out of the test run below; their tests run in the Windows CI job.
+  # The whole solution, the Windows-only test projects (tests/test-scope.sh) included: built in the same build, which
+  # takes about 45 s less on two cores than building them on their own after it (#1564); their tests run in the Windows
+  # CI job, so the test solution below leaves them out.
   solution="$results/full.slnx"
   to_root=$(realpath --relative-to="$results" .)
   sed "s#Path=\"#Path=\"$to_root/#" ManagedWebEngine.slnx > "$solution"
@@ -94,8 +231,7 @@ else
   solution="$results/selected.slnx"
   {
     echo "<Solution>"
-    # The Windows-only test projects the changed paths reach build here too (left out of the test run below).
-    for project in "${selected_tests[@]}" "${windows_tests_built[@]}" \
+    for project in "${selected_tests[@]}" \
       tests/ManagedWebEngine.Conformance.History/ManagedWebEngine.Conformance.History.csproj \
       tests/ManagedWebEngine.Conformance.WasmSpec/ManagedWebEngine.Conformance.WasmSpec.csproj; do
       echo "  <Project Path=\"$to_root/$project\" />"
@@ -128,7 +264,7 @@ if [ "$scope_mode" = "full" ]; then
   sed -E "s#Path=\"([^\"]*)\"#Path=\"$to_root/\1\"#" ManagedWebEngine.slnx | grep -v "ManagedWebEngine.Host.Wpf.Tests.csproj" \
     | grep -v -F -f <(printf '%s\n' "${windows_only_tests[@]}") > "$test_solution"
 else
-  grep -v "ManagedWebEngine.Host.Wpf.Tests.csproj" "$solution" | grep -v -F -f <(printf '%s\n' "${windows_only_tests[@]}") > "$test_solution"
+  grep -v "ManagedWebEngine.Host.Wpf.Tests.csproj" "$solution" > "$test_solution"
 fi
 runnable_tests=0
 for project in "${selected_tests[@]}"; do
@@ -140,7 +276,12 @@ phase_begin "Build (Release)"
 dotnet build "$solution" -c Release -v quiet 2>&1 | tee "$results/build.log"
 build_status=${PIPESTATUS[0]}
 # The Windows-only test projects (the WinForms web view, #1264; the WPF inspector, #1265; the WinForms inspector, #1266)
-# are part of this build (the solution above); their tests run in the Windows CI job.
+# build here too; their tests run in the Windows CI job. A full run builds them with the solution above.
+[ "$scope_mode" = "full" ] && windows_separate_builds=() || windows_separate_builds=("${windows_tests_built[@]}")
+for project in "${windows_separate_builds[@]}"; do
+  dotnet build "$project" -c Release -v quiet 2>&1 | tee -a "$results/build.log"
+  if [ "${PIPESTATUS[0]}" -ne 0 ] && [ "$build_status" -eq 0 ]; then build_status=1; fi
+done
 phase_end
 # Tests that render write their PNGs below this folder (<results>/screenshots/<feature>/<case>.png).
 export MANAGEDWEBENGINE_SCREENSHOTS="$(cd "$results/screenshots" && pwd)"
@@ -226,10 +367,18 @@ elif [ "$runnable_tests" -eq 0 ]; then
   status=0
   echo "No test project that runs on Linux is reached by the changed paths." | tee "$results/dotnet-test.log"
 else
+  # The report so far every 30 s while the tests run (write_progress_report): the projects that finished and the ones
+  # still running, should the run be stopped in the middle of the tests.
+  # It ends with the run, also when the run is killed (kill -0 on the run's own process).
+  (trap - TERM INT HUP; while sleep 30 && kill -0 $$ 2> /dev/null; do write_progress_report "running"; done) &
+  progress_pid=$!
   dotnet test --solution "$test_solution" -c Release --no-build --no-ansi --no-progress \
     --results-directory "$results/trx" --report-xunit-trx \
     "${left_out[@]}" 2>&1 | tee "$results/dotnet-test.log"
   status=${PIPESTATUS[0]}
+  kill "$progress_pid" 2> /dev/null
+  wait "$progress_pid" 2> /dev/null
+  progress_pid=""
 fi
 phase_end
 
@@ -248,13 +397,12 @@ if [ "$run_html5lib" -eq 1 ]; then
   phase_end
 fi
 
-# The time budget of both WPT steps together (#1433): without --wpt-all they share 240 s in a full run and 60 s on a ticket
-# branch (whose build and tests take most of its 10 minutes); once it is used up, a step starts no further page, and its
-# report section names the pages it did not reach (they run nightly and with --wpt-all). WPT pages that stall in the
-# runner (#1421) would otherwise make a review package's full run, or a ticket run, take too long. --wpt-all runs every
-# page without a budget.
-wpt_budget_seconds=240
-[ "$scope_mode" = "full" ] || wpt_budget_seconds=60
+# The time budget of the WPT steps together (#1433; the own engine's testharness run too, #1564). Without --wpt-all only
+# a ticket branch's run has WPT steps (a full run takes none, #1564); they share 60 s, since the ticket run's build and
+# tests take most of its 10 minutes. Once the budget is used up, a step starts no further page, and its report section
+# names the pages it did not reach (they run nightly and with --wpt-all). WPT pages that stall in the runner (#1421)
+# would otherwise make a ticket run take too long. --wpt-all runs every page without a budget.
+wpt_budget_seconds=60
 wpt_budget_args=()
 if [ "$wpt_all" -eq 0 ]; then wpt_budget_args=(--budget "$wpt_budget_seconds"); fi
 
@@ -319,16 +467,23 @@ if [ "$run_wpt" -eq 1 ]; then
     testharness_status=3
   fi
   phase_end
+  # The own engine's step below gets what both steps left of the budget (#1533, #1564: it was the only WPT step without one).
+  if [ "$wpt_all" -eq 0 ]; then
+    left=$((wpt_budget_seconds - ($(date +%s) - wpt_started)))
+    wpt_budget_args=(--budget "$((left > 0 ? left : 0))")
+  fi
 fi
 
 # The dom/events testharness.js pages once more on the own engine Script.IL (#1473), against its own baseline: whenever the
 # step above takes them against their baseline, and with --wpt-all. Its pages fail fast while the own engine has no DOM core
-# yet (about half a minute); numbers into report.md, never the exit code without --gate.
+# yet (about half a minute); numbers into report.md, never the exit code without --gate. Without --wpt-all it runs within
+# what the two steps above left of the WPT budget (#1533, #1564), as they are: outside it, it made a review package's full
+# run exceed its 20 minutes; the pages it does not reach run nightly.
 testharness_il_status=skipped
 if [ "$run_wpt" -eq 1 ] && { [ "$wpt_all" -eq 1 ] || [ "${testharness_args[0]}" = tests/ManagedWebEngine.Conformance.Wpt/baseline-testharness.txt ]; }; then
   phase_begin "WPT testharness.js pages (own engine)"
   dotnet run --project tests/ManagedWebEngine.Conformance.Wpt -c Release --no-build -- \
-    "${gate_args[@]}" --engine il --testharness tests/data/wpt "$results/wpt-testharness-il" \
+    "${wpt_budget_args[@]}" "${gate_args[@]}" --engine il --testharness tests/data/wpt "$results/wpt-testharness-il" \
     tests/ManagedWebEngine.Conformance.Wpt/baseline-testharness-il.txt dom/events/ \
     2>&1 | tee "$results/wpt-testharness-il.log"
   testharness_il_status=${PIPESTATUS[0]}
@@ -402,6 +557,33 @@ if [ "$run_real_sites" -eq 1 ]; then
     tests/real-sites.txt "$results/real-sites" \
     2>&1 | tee "$results/real-sites.log"
   real_sites_status=${PIPESTATUS[0]}
+  phase_end
+fi
+
+# The acceptance check of real sites (tests/acceptance-sites.txt, #1502), only with --acceptance: every site in a fresh engine
+# and in Playwright's Chromium, over the network, with its steps; verdict.txt (passed, failed or not measurable, with the
+# reason) goes to the section "Nightly checks" of report.md, never the exit code without --checks-fail-run.
+acceptance_status=skipped
+if [ "$run_acceptance" -eq 1 ]; then
+  phase_begin "Acceptance of real sites"
+  dotnet run --project tests/ManagedWebEngine.RealSites -c Release -- \
+    tests/acceptance-sites.txt "$results/acceptance" --acceptance \
+    2>&1 | tee "$results/acceptance.log"
+  acceptance_status=${PIPESTATUS[0]}
+  phase_end
+fi
+
+# The short soak run (#1465, #1502), only with --soak-minutes: 4 pages out of process for that many minutes through the
+# real sites and the local test pages, the crash check at half time; verdict.txt (passed or failed, with the reason) and the
+# memory curve (memory.svg), never the exit code without --checks-fail-run. The warm-up is a third of the run, at most 10 min.
+soak_status=skipped
+if [ "$soak_minutes" != 0 ]; then
+  phase_begin "Soak run ($soak_minutes min)"
+  soak_warmup=$(awk -v m="$soak_minutes" 'BEGIN { w = m / 3; if (w > 10) w = 10; print w }')
+  dotnet run --project tests/ManagedWebEngine.Soak -c Release -- \
+    tests/real-sites.txt "$results/soak" --tabs 4 --minutes "$soak_minutes" --warmup-minutes "$soak_warmup" \
+    2>&1 | tee "$results/soak.log"
+  soak_status=${PIPESTATUS[0]}
   phase_end
 fi
 
@@ -522,24 +704,44 @@ if [ ${#gate_args[@]} -gt 0 ]; then
   done
   if [ "$status" -eq 0 ] && [ "$gate_status" -ne 0 ]; then status=$gate_status; fi
 fi
+# The verdicts of the acceptance check and the soak run (#1502): <check folder>/verdict.txt, "<status><TAB><reason>" (the
+# programs write it; without it the check did not run). They have a status of their own: the exit code stays as it is,
+# except with --checks-fail-run, where a failed check or one that did not run makes it 4 (3 stays the gate's).
+checks=()
+checks_failed=0
+nightly_date=$(date -u +%Y-%m-%d)
+nightly_commit=$(git rev-parse --short HEAD 2> /dev/null || echo unknown)
+add_check() {
+  local label=$1 folder=$2 check_status=$3 verdict_status verdict_reason
+  [ "$check_status" = skipped ] && return
+  if [ -f "$results/$folder/verdict.txt" ]; then
+    IFS=$'\t' read -r verdict_status verdict_reason < "$results/$folder/verdict.txt"
+  else
+    verdict_status="did not run"
+    verdict_reason="exit code $check_status, no verdict: see \`$folder.log\`"
+  fi
+  case "$verdict_status" in passed | "not measurable") ;; *) checks_failed=1 ;; esac
+  checks+=("$label|$verdict_status|$verdict_reason")
+}
+add_check "Acceptance of real sites (C)" acceptance "$acceptance_status"
+add_check "Soak run (B)" soak "$soak_status"
+if [ "$checks_fail_run" -eq 1 ] && [ "$checks_failed" -eq 1 ] && [ "$status" -eq 0 ]; then status=4; fi
+# The history: the previous nights' verdicts from --checks-history, this run's appended; the last 200 rows are kept.
+if [ ${#checks[@]} -gt 0 ]; then
+  {
+    if [ -n "$checks_history_in" ] && [ -f "$checks_history_in" ]; then cat "$checks_history_in"; fi
+    for row in "${checks[@]}"; do
+      IFS='|' read -r check_label check_status check_reason <<< "$row"
+      printf '%s\t%s\t%s\t%s\t%s\n' "$nightly_date" "$nightly_commit" "${check_label% (*}" "$check_status" "${check_reason//$'\t'/ }"
+    done
+  } | tail -n 200 > "$results/nightly-checks.tsv"
+fi
 run_seconds=$(($(date +%s) - run_started))
 
 # The time of every test from the TRX files: <results>/test-times.tsv (class, test, seconds, outcome), slowest first.
 shopt -s nullglob
 trx_files=("$results"/trx/*.trx)
-for trx in "${trx_files[@]}"; do
-  awk -v RS='<' '
-    function attr(name) {
-      if (match($0, " " name "=\"[^\"]*\"")) return substr($0, RSTART + length(name) + 3, RLENGTH - length(name) - 4)
-      return ""
-    }
-    function seconds(duration, parts) { split(duration, parts, ":"); return parts[1] * 3600 + parts[2] * 60 + parts[3] }
-    /^UnitTestResult / { id = attr("testId"); names[id] = attr("testName"); times[id] = seconds(attr("duration")); outcomes[id] = attr("outcome") }
-    /^UnitTest / { test = attr("id") }
-    /^TestMethod / { classes[test] = attr("className") }
-    END { for (id in times) printf "%s\t%s\t%.3f\t%s\n", classes[id], names[id], times[id], outcomes[id] }
-  ' "$trx"
-done | sed 's/&quot;/"/g; s/&apos;/'"'"'/g; s/&lt;/</g; s/&gt;/>/g; s/&amp;/\&/g' | sort -t $'\t' -k3,3 -g -r > "$results/test-times.tsv"
+collect_test_times
 # --gate (#1501): the test classes that ran (a test of them that was not skipped) and the skipped tests, compared with their
 # checked-in lists: a listed class that did not run (a longer --filter-not-class list, a project left out, a class
 # removed) or a skipped test that is not listed is a regression too. A ticket that does that on purpose edits the lists.
@@ -568,8 +770,10 @@ fi
 
 # Why the WPT runs were left out, for both WPT sections of report.md.
 wpt_narrow_dirs=("${wpt_narrow_left_out[@]/Acid2/}")
-if [ -n "${wpt_narrow_dirs[*]// /}" ]; then
-  wpt_left_out_note="Left out in this narrow run (\`HUAIBRIDGE_TEST_NARROW=1\`, #1433), although the changed paths touch \`$(echo ${wpt_narrow_dirs[*]})\`: the WPT runs are numbers that never fail the run, and they run for these directories in the review package's full run. Every WPT test runs in the nightly workflow and with \`tests/run-autotest.sh --wpt-all\`."
+if [ "$full_run_without_wpt" -eq 1 ]; then
+  wpt_left_out_note="Left out in a full run without \`--wpt-all\` (#1564): the WPT runs are conformance numbers that never fail the run, and the build, tests and render step take most of a review package's time$(if [ ${#wpt_full_left_out[@]} -gt 0 ]; then echo ". The changed paths touch \`$(echo ${wpt_full_left_out[*]})\`, which the ticket runs take"; fi). Every WPT test runs in the nightly workflow and with \`tests/run-autotest.sh --wpt-all\`."
+elif [ -n "${wpt_narrow_dirs[*]// /}" ]; then
+  wpt_left_out_note="Left out in this narrow run (\`HUAIBRIDGE_TEST_NARROW=1\`, #1433), although the changed paths touch \`$(echo ${wpt_narrow_dirs[*]})\`: the WPT runs are numbers that never fail the run. Every WPT test runs in the nightly workflow and with \`tests/run-autotest.sh --wpt-all\`."
 else
   wpt_left_out_note="Left out in this run: no changed path touches the WPT data or the WPT runner (see \"Scope\"). Every WPT test runs in the nightly workflow and with \`tests/run-autotest.sh --wpt-all\`."
 fi
@@ -649,11 +853,55 @@ gate_report_section() {
     echo "No regression."
   fi
 }
+# The section "Nightly checks" of report.md (#1502): the verdict of each check with its reason, whether a failure makes the run
+# fail, the history of the last nights, then the details of each check (the acceptance table without the per-site screenshots,
+# which are in acceptance/report.md; the soak report with its memory curve).
+nightly_checks_section() {
+  local row label check_status reason mark
+  echo "## Nightly checks"
+  echo
+  echo "Acceptance criteria of release 1 that run every night, each with a status of its own: **C** the acceptance check of real sites (#1490), **B** the short soak run (#1465). A site that did not load in both browsers because of the network is **not measurable**, no failure. $(if [ "$checks_fail_run" -eq 1 ]; then echo "A failed check makes this run fail (exit code 4, \`--checks-fail-run\`)."; else echo "A failed check does not change the result above or the exit code (exit code 3 stays the gate's); \`--checks-fail-run\` makes it exit with 4."; fi)"
+  echo
+  echo "| Check | Status | Reason |"
+  echo "|---|---|---|"
+  for row in "${checks[@]}"; do
+    IFS='|' read -r label check_status reason <<< "$row"
+    mark=$check_status
+    case "$check_status" in passed | "not measurable") ;; *) mark="**$check_status**" ;; esac
+    echo "| $label | $mark | ${reason//|/\\|} |"
+  done
+  echo
+  if [ -s "$results/nightly-checks.tsv" ]; then
+    echo "### History"
+    echo
+    echo "The last nights, newest first (\`nightly-checks.tsv\`)."
+    echo
+    echo "| Date | Commit | Check | Status | Reason |"
+    echo "|---|---|---|---|---|"
+    tac "$results/nightly-checks.tsv" | head -n 28 | awk -F '\t' '{ gsub(/\|/, "\\|", $5); printf "| %s | %s | %s | %s | %s |\n", $1, $2, $3, $4, $5 }'
+    echo
+  fi
+  if [ "$acceptance_status" != skipped ] && [ -f "$results/acceptance/report.md" ]; then
+    echo "### Acceptance of real sites"
+    echo
+    echo "Its screenshots of every state in both browsers: \`acceptance/report.md\` and \`acceptance/<site>/\`; every number: \`acceptance/results.json\`."
+    echo
+    awk '/^## / { exit } !/^# / { print }' "$results/acceptance/report.md" | sed 's#](\#\([^)]*\))#](acceptance/report.md\#\1)#g'
+    echo
+  fi
+  if [ "$soak_status" != skipped ] && [ -f "$results/soak/report.md" ]; then
+    echo "### Soak run"
+    echo
+    sed -e '/^# /d' -e 's/^## /#### /' -e 's#(memory.svg)#(soak/memory.svg)#' -e 's#`samples.csv`#`soak/samples.csv`#' -e 's#`events.csv`#`soak/events.csv`#' "$results/soak/report.md"
+    echo
+  fi
+}
 report="$results/report.md"
 {
   echo "# Automated tests"
   echo
   if [ "$status" -eq 0 ]; then echo "Result: **passed**"; else echo "Result: **failed** (exit code $status)"; fi
+  if [ "$status" -eq 4 ]; then echo; echo "A nightly check failed (exit code 4, \`--checks-fail-run\`): see \"Nightly checks\"."; fi
   if [ "$compare_status" -eq 1 ]; then
     echo
     echo "The render comparison found changed pages (see \"Render comparison\")."
@@ -661,6 +909,7 @@ report="$results/report.md"
     echo
     echo "The render comparison did not run (exit code $compare_status). See \`render-compare.log\`."
   fi
+  if [ ${#checks[@]} -gt 0 ]; then echo; nightly_checks_section; fi
   if [ ${#gate_args[@]} -gt 0 ]; then echo; gate_report_section; fi
   echo
   echo "| Suite | Passed | Failed | Skipped |"
@@ -721,13 +970,13 @@ report="$results/report.md"
   echo "## Scope"
   echo
   case "$scope_mode" in
-    full) echo "Full run ($scope_reason): every test project and every step; the WPT runs $(if [ "$wpt_all" -eq 1 ]; then echo "for every WPT test (\`--wpt-all\`)"; else echo "only for the WPT directories the changed paths touch (changed paths from $changed_source: ${#changed_files[@]}; every WPT test runs nightly and with \`--wpt-all\`)"; fi)." ;;
+    full) echo "Full run ($scope_reason): every test project and every step; the WPT runs $(if [ "$wpt_all" -eq 1 ]; then echo "for every WPT test (\`--wpt-all\`)"; elif [ "$full_run_without_wpt" -eq 1 ]; then echo "left out (#1564: conformance numbers that never fail the run; changed paths from $changed_source: ${#changed_files[@]}; every WPT test runs nightly and with \`--wpt-all\`)"; else echo "only for the WPT directories the changed paths touch (a ticket run that became a full run)"; fi)." ;;
     ticket) echo "Partial run on a ticket branch (\`HUAIBRIDGE_TEST_SCOPE=ticket\`, $scope_reason): the test projects and steps the changed paths reach directly (\`tests/test-scope.sh\`, #1433; what they reach only through other projects runs in the review package's full run). The test classes that ran are listed in \`partial-run.txt\`." ;;
     narrow) echo "Narrow run on a ticket branch (\`HUAIBRIDGE_TEST_NARROW=1\`, $scope_reason): only the test projects and steps the changed paths reach directly (\`tests/test-scope.sh\`). The test classes that ran are listed in \`partial-run.txt\`." ;;
   esac
   if [ "$scope_mode" = "full" ]; then
     echo
-    echo "WPT reftests and testharness.js pages: $(if [ "$run_wpt" -eq 0 ]; then echo "left out (no changed path touches the WPT data or runner)"; elif [ ${#wpt_prefixes[@]} -gt 0 ]; then echo "only \`${wpt_prefixes[*]}\`"; else echo "every reftest and the default testharness.js pages"; fi)."
+    echo "WPT reftests and testharness.js pages: $(if [ "$full_run_without_wpt" -eq 1 ]; then echo "left out (#1564: only with \`--wpt-all\` in a full run)"; elif [ "$run_wpt" -eq 0 ]; then echo "left out (no changed path touches the WPT data or runner)"; elif [ ${#wpt_prefixes[@]} -gt 0 ]; then echo "only \`${wpt_prefixes[*]}\`"; else echo "every reftest and the default testharness.js pages"; fi)."
   else
     echo
     echo "Test projects: ${#selected_tests[@]} of ${#all_test_projects[@]}$(for project in "${selected_tests[@]}"; do printf ', `%s`' "$(basename "$project" .csproj)"; done)."
@@ -748,6 +997,16 @@ report="$results/report.md"
   echo "|---|---:|"
   for phase in "${phases[@]}"; do echo "| ${phase%|*} | ${phase##*|} |"; done
   echo
+  if [ ${#trx_files[@]} -gt 0 ]; then
+    echo "### Test projects"
+    echo
+    echo "Wall-clock seconds of each test project (start to finish of its TRX file), slowest first; dotnet test runs as many projects side by side as the machine has cores."
+    echo
+    echo "| Test project | Seconds |"
+    echo "|---|---:|"
+    test_project_rows
+    echo
+  fi
   if [ -s "$results/test-times.tsv" ]; then
     echo "### Test classes"
     echo
@@ -959,7 +1218,7 @@ report="$results/report.md"
     echo "Left out by name: \`WebGlIntegrationTests\` (skipped: clear, triangle, textured quad, depth test, read back pixels) and \`WebGl2IntegrationTests\` (skipped: VAO draw, uniform buffer, instanced draw, multiple render targets, 3D texture sample, transform feedback capture): this machine has no Mesa EGL and GLES (\`libEGL.so.1\`, \`libGLESv2.so.2\`; the agent container's image does not bring them), so WebGL is off and \`getContext('webgl')\` and \`getContext('webgl2')\` return null, also on the \`webgl\` and \`webgl2\` reference pages. The validation layer's unit tests run against a fake GL. The integration tests run in the Linux CI job (Mesa installed) and on ANGLE in the Windows CI job."
   fi
   echo "The test browser's client page (\`src/Hosts/ManagedWebEngine.Host.Web/wwwroot\`) is not screenshot-tested: the agent container has no browser. Its server is tested over the WebSocket, and the frames it sends go to \`screenshots/web-host/\`."
-  echo "Of the conformance suites html5lib tree-construction, the WebAssembly spec tests and Acid2 run here, the WPT reftests (with and without scripts) and testharness.js pages only for the WPT directories the changed paths touch (all reftests and the \`dom/events\` pages with \`--wpt-all\`, nightly); test262 runs only with \`--test262\` and every WPT testharness.js page only with \`--wpt-testharness-all\` (both nightly), Acid3 (needs JavaScript) comes in its own ticket."
+  echo "Of the conformance suites html5lib tree-construction, the WebAssembly spec tests and Acid2 run here, the WPT reftests (with and without scripts) and testharness.js pages on a ticket branch only for the WPT directories the changed paths touch and in a full run only with \`--wpt-all\` (#1564; all reftests and the \`dom/events\` pages with \`--wpt-all\`, nightly); test262 runs only with \`--test262\` and every WPT testharness.js page only with \`--wpt-testharness-all\` (both nightly), Acid3 (needs JavaScript) comes in its own ticket."
   echo "Acid1 is not vendored: upstream it is the WPT visual test \`css/CSS2/css1/c5526c-display-000.xht\`, which has no reference to compare with, and \`css/CSS2/css1\` is not in the vendored subset."
   echo
   echo "## Rendered reference pages"

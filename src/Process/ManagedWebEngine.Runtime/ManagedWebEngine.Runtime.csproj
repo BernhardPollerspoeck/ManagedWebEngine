@@ -37,6 +37,8 @@
     <ProjectReference Include="..\ManagedWebEngine.Sandbox.Linux\ManagedWebEngine.Sandbox.Linux.csproj" />
     <ProjectReference Include="..\..\Hosts\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
     <ProjectReference Include="..\..\Core\ManagedWebEngine.Core\ManagedWebEngine.Core.csproj" />
+    <!-- The managed Web Audio renderer (#1510), which the renderer program runs on. -->
+    <ProjectReference Include="..\..\Media\ManagedWebEngine.WebAudio\ManagedWebEngine.WebAudio.csproj" />
     <ProjectReference Include="..\..\Net\ManagedWebEngine.Net.Abstractions\ManagedWebEngine.Net.Abstractions.csproj" />
     <ProjectReference Include="..\..\Net\ManagedWebEngine.Net.HttpClient\ManagedWebEngine.Net.HttpClient.csproj" />
     <ProjectReference Include="..\..\Net\ManagedWebEngine.Net.Cookies\ManagedWebEngine.Net.Cookies.csproj" />

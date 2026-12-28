@@ -67,6 +67,9 @@ public sealed class MediaFoundationBackend : IMediaBackend
     /// </summary>
     public IAudioOutput? CreateAudioOutput() => null;
 
+    /// <summary>No decoding of whole files yet (#1510), as no audio output: decodeAudioData takes WAV only on Windows.</summary>
+    public DecodedAudio? DecodeAudio(byte[] file, int sampleRate) => null;
+
     public IMediaSegmentPlayer CreateSegmentPlayer(IVideoFrameSink frames)
     {
         ArgumentNullException.ThrowIfNull(frames);

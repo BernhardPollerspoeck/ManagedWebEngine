@@ -5,7 +5,8 @@ using ManagedWebEngine.RealSites;
 // Usage: <site-list> <results-folder> [--site-seconds 30] [--settle-seconds 2] [--firefox-mask] [--cache <folder>] [--out-of-process] [--layout-metrics]
 //        <acceptance-list> <results-folder> --acceptance [--site-seconds 30] [--settle-seconds 2]
 //                           the acceptance check (#1490): tests/acceptance-sites.txt, the steps of every site in both browsers,
-//                           report.md with a verdict per site; exit code 1 when a site fails
+//                           report.md with a verdict per site (passed, failed, or not measurable when the site did not load in both
+//                           browsers because of the network, #1502) and verdict.txt; exit code 1 when a site fails
 //        <corpus-folder> <results-folder> --mail-corpus [--site-seconds 30] [--settle-seconds 2]
 //                           the mail corpus check (#1491): every .eml of tests/data/mail-corpus in mail mode, before and after
 //                           the release, and in Chromium; report.md with a verdict per mail; exit code 1 when a mail fails
@@ -82,8 +83,9 @@ if (positional.Count != 2)
 if (acceptance)
 {
     var verdicts = await Acceptance.RunAsync(SiteList.LoadAcceptance(positional[0]), positional[1], options);
-    var failed = verdicts.Count(verdict => !verdict.Passed);
-    Console.WriteLine($"Acceptance: {verdicts.Count} sites, {verdicts.Count - failed} passed, {failed} failed");
+    var failed = verdicts.Count(verdict => verdict.Failed);
+    var unmeasured = verdicts.Count(verdict => verdict.NotMeasurable);
+    Console.WriteLine($"Acceptance: {verdicts.Count} sites, {verdicts.Count(verdict => verdict.Passed)} passed, {failed} failed, {unmeasured} not measurable");
     return failed == 0 ? 0 : 1;
 }
 
