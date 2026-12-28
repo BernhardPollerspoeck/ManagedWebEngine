@@ -24,6 +24,9 @@ public sealed class TestCaptureBackend : ICaptureBackend
 
     public string? UnavailableReason => null;
 
+    /// <summary>The value of every sample the test microphone delivers (#1511): 0 is silence, 0.5 a constant level of 0.5.</summary>
+    public float MicrophoneLevel { get; set; }
+
     public event EventHandler? DevicesChanged;
 
     /// <summary>The ids of the devices open now, with their settings, in the order they were opened.</summary>
@@ -124,7 +127,9 @@ public sealed class TestCaptureBackend : ICaptureBackend
             }
             else if (samples is not null && Settings is AudioCaptureSettings audio)
             {
-                samples.Write(new AudioSamples(audio.SampleRate, audio.Channels, new float[480 * audio.Channels], 0));
+                var pcm = new float[480 * audio.Channels];
+                Array.Fill(pcm, owner.MicrophoneLevel);
+                samples.Write(new AudioSamples(audio.SampleRate, audio.Channels, pcm, 0));
             }
         }
 

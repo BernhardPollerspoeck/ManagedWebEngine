@@ -497,12 +497,16 @@ public sealed partial class MediaTests
         public IReadOnlyList<EngineMessage> Seen => _seen;
 
         public static async Task<Session> OpenAsync(string body, Media.MediaMissingPlugin? missingPlugin = null,
-            (string Name, string Value)[]? headers = null, Media.ICaptureBackend? capture = null, Media.IMediaCodecs? codecs = null)
+            (string Name, string Value)[]? headers = null, Media.ICaptureBackend? capture = null, Media.IMediaCodecs? codecs = null,
+            (string Path, string Script)[]? scripts = null, Script.ScriptLimits? limits = null)
         {
             var html = "<!DOCTYPE html><style>body{margin:0}</style>" + body + Logger;
-            var server = LocalHttpServer.Respond(request => Serve(request, html, headers));
+            var server = LocalHttpServer.Respond(request => scripts?.FirstOrDefault(s => s.Path == request.Target) is { Script: { } script }
+                ? LocalHttpServer.Response("HTTP/1.1 200 OK", script, ("Content-Type", "text/javascript"))
+                : Serve(request, html, headers));
             var backend = new TestMediaBackend { MissingPlugin = missingPlugin };
-            var session = new Session(InProcessEngine.Start(Services(backend, codecs) with { Capture = capture }), server, backend);
+            var services = Services(backend, codecs) with { Capture = capture };
+            var session = new Session(InProcessEngine.Start(limits is null ? services : services with { ScriptLimits = limits }), server, backend);
             await session.SendAsync(new CreatePage(Page, Width, Height, 1));
             await session.SendAsync(new Navigate(Page, new NavigationId(1), server.Url("/")));
             await session.NextMessageAsync<LoadStateChanged>(m => m.State == LoadState.Complete);

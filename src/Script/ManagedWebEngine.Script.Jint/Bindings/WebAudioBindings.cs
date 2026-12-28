@@ -101,7 +101,7 @@ internal sealed class WebAudioBindings
             return task is not null;
         });
         Fn("workletProcessor", a => _host.AudioWorkletProcessor(Get<IAudioGraph>(a[0]), TypeConverter.ToString(a[1])) is { } parameters
-            ? _engine.Intrinsics.Array.Construct([.. parameters.Select(p => (JsValue)_engine.Intrinsics.Array.Construct([p.Name]))])
+            ? new JsArray(_engine, [.. parameters.Select(p => (JsValue)p.Name)])
             : JsValue.Null);
         Fn("workletNode", a =>
         {
@@ -110,6 +110,7 @@ internal sealed class WebAudioBindings
             try
             {
                 data = _realm.SerializeValue(a[5], transfer);
+                _realm.DetachPorts(transfer);
             }
             catch (DomException exception)
             {

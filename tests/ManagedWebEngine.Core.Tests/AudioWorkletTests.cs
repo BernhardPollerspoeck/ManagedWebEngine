@@ -1,0 +1,155 @@
+using ManagedWebEngine.Host;
+using ManagedWebEngine.TestDoubles;
+
+namespace ManagedWebEngine.Core.Tests;
+
+/// <summary>
+/// AudioWorklet and the MediaStream sources of Web Audio through the real stack (#1511): a worklet level meter on the test
+/// microphone (getUserMedia, MediaStreamAudioSourceNode, the processor's port both ways), and a processor with an endless loop
+/// that the script limits stop while another context renders on. The test audio outputs take frames only when the test plays
+/// them, so every rendering step is the test's.
+/// </summary>
+public sealed class AudioWorkletTests
+{
+    private static readonly PageId Page = new(1);
+
+    private const string Module = """
+        registerProcessor('meter', class extends AudioWorkletProcessor {
+          static get parameterDescriptors() { return [{ name: 'gain', defaultValue: 1, minValue: 0, maxValue: 2, automationRate: 'k-rate' }]; }
+          constructor(options) {
+            super();
+            this.every = options.processorOptions.every;
+            this.count = 0;
+            this.max = 0;
+            this.port.onmessage = (e) => this.port.postMessage({ echo: e.data, rate: sampleRate });
+          }
+          process(inputs, outputs, parameters) {
+            const channel = inputs[0][0];
+            if (channel) {
+              let sum = 0;
+              for (const sample of channel) sum += sample * sample;
+              this.max = Math.max(this.max, Math.sqrt(sum / channel.length) * parameters.gain[0]);
+            }
+            if (++this.count % this.every === 0) this.port.postMessage({ level: this.max, frame: currentFrame });
+            return true;
+          }
+        });
+        registerProcessor('hang', class extends AudioWorkletProcessor {
+          constructor() { super(); this.hang = false; this.port.onmessage = () => this.hang = true; }
+          process() { while (this.hang) {} return true; }
+        });
+        """;
+
+    [Fact]
+    public async Task A_worklet_level_meter_on_the_test_microphone_reports_its_level_through_its_port()
+    {
+        var capture = new TestCaptureBackend { MicrophoneLevel = 0.5f };
+        // A meeting tile as Jitsi shows one: the participant's name and a level indicator the worklet's messages drive.
+        await using var session = await MediaTests.Session.OpenAsync("""
+            <div style='margin:20px;width:320px;height:180px;background:#292a2f;border-radius:8px;position:relative;font:16px sans-serif;color:#fff'>
+              <div style='position:absolute;left:12px;bottom:12px'>Test microphone</div>
+              <div id='bars' style='position:absolute;right:12px;bottom:12px;width:44px;height:40px'></div>
+            </div>
+            <script>
+              const bars = document.getElementById('bars');
+              for (let i = 0; i < 5; i++) bars.insertAdjacentHTML('beforeend', `<i style='position:absolute;bottom:0;left:${i * 9}px;width:6px;height:4px;background:#1ec26a;border-radius:3px'></i>`);
+              window.showLevel = (level) => [...bars.children].forEach((bar, i) => bar.style.height = Math.max(4, Math.round(40 * Math.min(1, level * 2) * (1 - Math.abs(i - 2) * 0.3))) + 'px');
+            </script>
+            """, capture: capture, scripts: [("/meter.js", Module)]);
+        await session.ClickAsync(new Primitives.Point(50, 50));
+        await session.EvaluateAsync("void navigator.mediaDevices.getUserMedia({ audio: true }).then(s => window.stream = s, e => window.stream = e.name)");
+        var asked = await session.NextMessageAsync<PermissionRequested>();
+        await session.SendAsync(new PermissionAnswered(Page, asked.RequestId, true, [PermissionState.Prompt], [asked.Devices![0]]));
+        Assert.Equal("true", await session.WaitForAsync("String(window.stream instanceof MediaStream)", "true"));
+
+        await session.EvaluateAsync("""
+            window.levels = [];
+            window.replies = [];
+            (async () => {
+              window.ctx = new AudioContext();
+              await ctx.audioWorklet.addModule('/meter.js');
+              const node = new AudioWorkletNode(ctx, 'meter', { numberOfOutputs: 0, processorOptions: { every: 4 } });
+              node.port.onmessage = (e) => {
+                ('level' in e.data ? levels : replies).push(e.data);
+                if ('level' in e.data) showLevel(Math.max(...levels.map(l => l.level)));
+              };
+              node.port.postMessage('ping');
+              ctx.createMediaStreamSource(stream).connect(node);
+              window.ready = [ctx.state, node.numberOfInputs, node.numberOfOutputs, [...node.parameters.keys()].join(), node.parameters.get('gain').value].join('|');
+            })().catch(e => window.ready = e.name + ': ' + e.message);
+            0
+            """);
+        Assert.Equal("running|1|0|gain|1", await session.WaitForAsync("window.ready ?? ''", "running|1|0|gain|1"));
+
+        // The microphone's blocks go in as the output takes the rendered quanta; the meter's maximum arrives on the main thread.
+        var output = session.Backend.AudioOutputs.Single();
+        string level;
+        do
+        {
+            capture.PushFrames();
+            output.Play(4096);
+            level = await session.EvaluateAsync("Math.max(0, ...levels.map(l => l.level))");
+        }
+        while (level != "0.5");
+
+        // The tile's middle bar is full height (40px) at a level of 0.5, drawn in green.
+        Assert.Equal("40px", await session.WaitForAsync("bars.children[2].style.height", "40px"));
+        var (pixels, stride) = await session.ScreenshotAsync("audioworklet-level-meter.png");
+        var bar = (20 + 180 - 12 - 20) * stride + (20 + 320 - 12 - 44 + 18 + 3) * 4;
+        Assert.Equal(((byte)0x6a, (byte)0xc2, (byte)0x1e), (pixels[bar], pixels[bar + 1], pixels[bar + 2]));
+
+        Assert.Equal("\"ping|48000\"", await session.EvaluateAsync("replies.map(r => r.echo + '|' + r.rate).join()"));
+        Assert.Equal("true", await session.EvaluateAsync("levels.every((l, i) => l.frame % 128 === 0 && (i === 0 || l.frame > levels[i - 1].frame))"));
+
+        // A name the scope did not register, and options the node cannot have.
+        Assert.Equal("\"InvalidStateError|NotSupportedError|IndexSizeError\"", await session.EvaluateAsync("""
+            [() => new AudioWorkletNode(ctx, 'nothing'), () => new AudioWorkletNode(ctx, 'meter', { numberOfInputs: 0, numberOfOutputs: 0 }),
+             () => new AudioWorkletNode(ctx, 'meter', { numberOfOutputs: 2, outputChannelCount: [1] })]
+              .map(f => { try { f(); return 'none'; } catch (e) { return e.name; } }).join('|')
+            """));
+    }
+
+    [Fact]
+    public async Task A_processor_with_an_endless_loop_is_stopped_by_the_limits_while_another_context_keeps_rendering()
+    {
+        // A short time limit, so the test waits little; the stop itself is the realm's time limit as for any script.
+        await using var session = await MediaTests.Session.OpenAsync("<p style='height:200px'>hang</p>", scripts: [("/hang.js", Module)],
+            limits: new Script.ScriptLimits { Timeout = TimeSpan.FromSeconds(3) });
+        await session.ClickAsync(new Primitives.Point(50, 50));
+        await session.EvaluateAsync("""
+            (async () => {
+              window.other = new AudioContext();
+              const tone = new ConstantSourceNode(other, { offset: 0.25 });
+              tone.connect(other.destination);
+              tone.start();
+              window.ctx = new AudioContext();
+              await ctx.audioWorklet.addModule('/hang.js');
+              const node = new AudioWorkletNode(ctx, 'hang');
+              node.onprocessorerror = () => window.error = 'processorerror';
+              node.connect(ctx.destination);
+              window.node = node;
+              window.ready = 'yes';
+            })().catch(e => window.ready = e.name);
+            0
+            """);
+        Assert.Equal("yes", await session.WaitForAsync("window.ready ?? ''", "yes"));
+        var outputs = session.Backend.AudioOutputs;
+        var (other, hanging) = (outputs[0], outputs[1]);
+
+        // The processor's next quantum runs the endless loop; meanwhile the other context renders on, and the page answers.
+        Assert.True(SpinWait.SpinUntil(() => hanging.ReceivedFrames == 4096, TimeSpan.FromSeconds(30)), "The worklet's context did not render.");
+        await session.EvaluateAsync("node.port.postMessage('hang'); 0");
+        hanging.Play(4096);
+        var before = other.ReceivedFrames;
+        other.Play(4096);
+        Assert.True(SpinWait.SpinUntil(() => other.ReceivedFrames > before, TimeSpan.FromSeconds(30)), "The other context stopped rendering.");
+        Assert.Equal("\"undefined|running\"", await session.EvaluateAsync("String(window.error) + '|' + other.state"));
+        Assert.Equal(0.25f, other.Received[^1]);
+
+        // The limit stops process(): processorerror, and the node is silent from then on while its context renders on.
+        Assert.Equal("processorerror", await session.WaitForAsync("window.error ?? ''", "processorerror"));
+        hanging.Play(4096);
+        Assert.True(SpinWait.SpinUntil(() => hanging.ReceivedFrames >= 3 * 4096, TimeSpan.FromSeconds(30)), "The context stopped after the limit.");
+        Assert.All(hanging.Received, sample => Assert.Equal(0f, sample));
+    }
+}

@@ -136,6 +136,18 @@ internal sealed partial class JintRealm
     }
 
     /// <summary>The value of <paramref name="data"/> in this realm, and its transferred ports as MessagePort objects.</summary>
+    /// <summary>The message ports of <paramref name="transfer"/> leave this realm (#1511, an AudioWorkletNode's processor port).</summary>
+    internal void DetachPorts(IReadOnlyList<JsValue> transfer)
+    {
+        foreach (var item in transfer)
+        {
+            if (item is ObjectInstance port)
+            {
+                _messaging?.Detach(port);
+            }
+        }
+    }
+
     internal JsValue DeserializeValue(StructuredData data, out JsValue[] ports)
     {
         var memo = new Dictionary<object, JsValue>(ReferenceEqualityComparer.Instance);

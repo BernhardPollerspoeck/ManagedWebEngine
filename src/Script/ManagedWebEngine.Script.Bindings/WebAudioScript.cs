@@ -506,7 +506,7 @@ public static class WebAudioScript
               super(KEY, context, handle);
               target = this;
               const map = new Map();
-              for (const [n] of descriptors) map.set(n, new AudioParam(KEY, native.param(handle, n)));
+              for (const n of descriptors) map.set(n, new AudioParam(KEY, native.param(handle, n)));
               if (options.parameterData !== undefined && options.parameterData !== null) {
                 for (const [n, v] of Object.entries(options.parameterData)) if (map.has(n)) map.get(n).value = v;
               }
