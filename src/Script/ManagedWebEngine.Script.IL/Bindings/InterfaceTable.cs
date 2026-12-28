@@ -9,7 +9,7 @@ namespace ManagedWebEngine.Script.IL.Bindings;
 /// Error.prototype with <paramref name="ErrorPrototype"/>).</param>
 /// <param name="Construct">Creates the host object of <c>new</c> from the arguments (WebIDL-converted by the row itself).</param>
 internal sealed record InterfaceDefinition(string Name, string? Parent, int ConstructorLength, Func<object[], object>? Construct,
-    IReadOnlyList<InterfaceMember> Members, bool ErrorPrototype = false);
+    IReadOnlyList<InterfaceMember> Members, bool ErrorPrototype = false, Func<JsFunction, object>? ConstructHtml = null);
 
 /// <summary>A member of an interface: an operation, an attribute or a constant.</summary>
 internal abstract record InterfaceMember(string Name);

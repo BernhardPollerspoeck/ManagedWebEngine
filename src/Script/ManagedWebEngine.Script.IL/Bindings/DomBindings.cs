@@ -45,6 +45,7 @@ internal sealed partial class DomBindings
         SetUpEventHandlers();
         SetUpRanges();
         SetUpShadowDom();
+        SetUpCustomElements();
     }
 
     public Realm Realm { get; }
@@ -64,6 +65,7 @@ internal sealed partial class DomBindings
         .. PerformanceInterfaces(), .. ObserverInterfaces(), NodeInterface(), DocumentInterface(), DocumentFragmentInterface(),
         DocumentTypeInterface(), CharacterDataInterface(), TextInterface(), CommentInterface(), ElementInterface(),
         .. CollectionInterfaces(), .. HtmlInterfaceDefinitions(), .. RangeInterfaces(), .. ShadowDomInterfaces(),
+        CustomElementRegistryInterface(), .. ElementInternalsInterfaces(),
     ];
 
     /// <summary>The interface tables of a dedicated worker's global scope, each after the interface it inherits from.</summary>
@@ -86,6 +88,12 @@ internal sealed partial class DomBindings
                 $"Failed to construct '{name}': Please use the 'new' operator, this DOM object constructor cannot be called as a function."),
             (args, newTarget) =>
             {
+                // The HTML element constructors (#1579): a custom element's class reaches them with super().
+                if (definition.ConstructHtml is { } constructHtml)
+                {
+                    return Guard(() => constructHtml(newTarget));
+                }
+
                 if (definition.Construct is not { } construct)
                 {
                     throw Operations.TypeError("Illegal constructor");
@@ -251,6 +259,10 @@ internal sealed partial class DomBindings
         CssStyleSheet => "CSSStyleSheet",
         DomImplementationData => "DOMImplementation",
         DomParserData => "DOMParser",
+        CustomElementRegistryData => "CustomElementRegistry",
+        ElementInternalsData => "ElementInternals",
+        CustomStateSetData => "CustomStateSet",
+        ValidityData => "ValidityState",
         _ => throw new InvalidOperationException($"No interface binds {target.GetType().Name}."),
     };
 
@@ -303,9 +315,12 @@ internal sealed partial class DomBindings
     /// <summary>
     /// Runs a binding body; a <see cref="DomException"/> of the DOM becomes a JavaScript DOMException with the same name and
     /// message (contracts.md 9.102 "exceptions"); a <see cref="Script.Bindings.BindingError"/> of the engine-neutral rules becomes
-    /// the TypeError or RangeError it names.
+    /// the TypeError or RangeError it names. Once a custom element is defined, every binding body runs as [CEReactions]: the
+    /// custom element reactions it enqueues run when it returns (#1579).
     /// </summary>
-    public object Guard(Func<object> body)
+    public object Guard(Func<object> body) => _definitionsByName.Count == 0 ? GuardCore(body) : WithReactions(() => GuardCore(body));
+
+    private object GuardCore(Func<object> body)
     {
         try
         {

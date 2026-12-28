@@ -70,12 +70,29 @@ internal sealed class NetworkBindings
             realm.Host.RevokeObjectUrl(Str(args, 0));
             return Undefined.Value;
         });
-        // The files of a file input, a form's entries and a form-associated custom element's value work on elements; the own
-        // engine has no element wrappers yet (the DOM core bindings come with their own ticket), so no value reaches them.
-        foreach (var name in (string[])["inputFiles", "formEntries", "setInputFiles", "setFormValue", "formAssociatedEntries"])
+        // The files of a file input and a form's entries work on form controls, which the own engine does not bind yet, so no
+        // value reaches them.
+        foreach (var name in (string[])["inputFiles", "formEntries", "setInputFiles", "formAssociatedEntries"])
         {
             Set(native, name, 2, _ => throw Operations.TypeError("Illegal invocation"));
         }
+
+        // setFormValue(internals, value, state) of ElementInternals (#1307, #1579): each of value and state is null, a string,
+        // ['file', [name, type, lastModified, bytes]] or ['entries', [[name, string or [name, type, lastModified, bytes]], ...]].
+        Set(native, "setFormValue", 3, args =>
+        {
+            if (WebIdl.Arg(args, 0) is not HostObject { Target: ElementInternalsData } internals)
+            {
+                throw Operations.TypeError("Illegal invocation");
+            }
+
+            internals.Bindings.Guard(() =>
+            {
+                internals.Bindings.SetFormValue(internals, ToFormValue(WebIdl.Arg(args, 1)), ToFormValue(WebIdl.Arg(args, 2)));
+                return Undefined.Value;
+            });
+            return Undefined.Value;
+        });
 
         DefineDataTransferNatives(native);
         realm.RunBindingScript(NetworkScript.Source, NetworkScript.SourceUrl, [native, streams]);
@@ -388,6 +405,39 @@ internal sealed class NetworkBindings
     private static bool Bool(object[] args, int index) => Operations.ToBoolean(WebIdl.Arg(args, index));
 
     private static string Binary(byte[] bytes) => Encoding.Latin1.GetString(bytes);
+
+    private static Dom.FormValue? ToFormValue(object value)
+    {
+        if (value is null or Undefined)
+        {
+            return null;
+        }
+
+        if (value is not JsArray tagged)
+        {
+            return new Dom.FormValue(Operations.ToString(value), null, null);
+        }
+
+        if (Operations.ToString(Operations.Get(tagged, "0")) == "file")
+        {
+            return new Dom.FormValue(null, ToSelectedFile(Operations.Get(tagged, "1")), null);
+        }
+
+        var entries = new List<Dom.FormEntry>();
+        foreach (var entry in Items(Operations.Get(tagged, "1")))
+        {
+            var name = Operations.ToString(Operations.Get(entry, "0"));
+            entries.Add(Operations.Get(entry, "1") is JsArray fileTuple
+                ? new Dom.FormEntry(name, Operations.ToString(Operations.Get(fileTuple, "0")), ToSelectedFile(fileTuple))
+                : new Dom.FormEntry(name, Operations.ToString(Operations.Get(entry, "1")), null));
+        }
+
+        return new Dom.FormValue(null, null, entries);
+    }
+
+    private static Dom.SelectedFile ToSelectedFile(object file) =>
+        new(Operations.ToString(Operations.Get(file, "0")), Operations.ToString(Operations.Get(file, "1")),
+            (long)Operations.ToNumber(Operations.Get(file, "2")), FromBinary(Operations.ToString(Operations.Get(file, "3"))));
 
     private static byte[] FromBinary(string text)
     {
