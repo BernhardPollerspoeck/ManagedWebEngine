@@ -4,7 +4,6 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Acornima;
 using Jint;
-using ManagedWebEngine.Script.Bindings;
 using Jint.Native;
 using Jint.Native.Error;
 using Jint.Native.Json;
@@ -14,6 +13,7 @@ using Jint.Runtime.Descriptors;
 using Jint.Runtime.Interop;
 using Jint.Runtime.Modules;
 using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Script.Bindings;
 using ManagedWebEngine.Script.Jint.Bindings;
 
 namespace ManagedWebEngine.Script.Jint;
@@ -180,6 +180,9 @@ internal sealed partial class JintRealm : IScriptRealm
             _engine.Evaluate(AudioWorkletScript.MessageEventSource, AudioWorkletScript.SourceUrl);
             _messaging = new MessagingBindings(_engine, _host, this, _documentUrl, null);
             _ = new AudioWorkletBindings(_engine, this, worklet);
+            // The rendering thread may not block (Web Audio 1.32.1, [[CanBlock]] false): Atomics.wait throws as in a window, so a
+            // module or process() cannot hold the scope's lock beyond the script limits; a SharedArrayBuffer only when isolated.
+            DefineCrossOriginIsolation(options.CrossOriginIsolated, window: true);
         }
 
         // performance (#1288): High Resolution Time, the Performance Timeline and User Timing, in every realm with its own time
@@ -621,13 +624,13 @@ internal sealed partial class JintRealm : IScriptRealm
         return (url, line);
     }
 
+    /// <summary>The capture API's maker of a MediaStream around a host track's JSON (a MediaStreamAudioDestinationNode's stream, #1511).</summary>
+    internal JsValue? MediaStreamOf { get; set; }
+
     /// <summary>
     /// The script position of the running host call with its column: the innermost script frame of a page script; the
     /// document's URL and line 0 when no page script is on the stack.
     /// </summary>
-    /// <summary>The capture API's maker of a MediaStream around a host track's JSON (a MediaStreamAudioDestinationNode's stream, #1511).</summary>
-    internal JsValue? MediaStreamOf { get; set; }
-
     internal (string Url, int Line, int Column) CallerLocation()
     {
         // Jint's stack text has one frame per line, innermost first: "   at name (url:line:column)".

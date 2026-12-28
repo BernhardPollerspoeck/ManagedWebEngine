@@ -28,6 +28,9 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
     private readonly Func<string, Task<ScriptSource?>> _loadScript;
     private readonly DedicatedWorker? _worker;
 
+    // An AudioWorkletGlobalScope's runner (#1511): the page's runner, whose document's CSP its eval and WebAssembly obey.
+    private ScriptRunner? _policyOwner;
+
     // The navigator values of a worker's global scope (#1295), those of its creator.
     private readonly ScriptNavigator? _workerNavigator;
     private readonly List<DedicatedWorker> _workers = [];
@@ -249,6 +252,11 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
     /// </summary>
     public string? CheckStringCompilation()
     {
+        if (_policyOwner is { } owner)
+        {
+            return owner.CheckStringCompilation();
+        }
+
         if (_context is null || _worker is not null)
         {
             return null;
