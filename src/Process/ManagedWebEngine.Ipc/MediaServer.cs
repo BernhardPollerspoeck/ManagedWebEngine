@@ -161,6 +161,8 @@ public static class MediaServer
         private readonly Stream _stream;
         private readonly ICaptureBackend? _capture;
         private readonly ConcurrentDictionary<int, ICaptureStream> _captures = new();
+        // The PipeWire descriptors of OpenScreen requests the worker has not taken yet (#1514), by the request's id.
+        private readonly ConcurrentDictionary<int, int> _descriptors = new();
         private readonly Lock _write = new();
         private readonly ConcurrentDictionary<int, ServedPlayer> _players = new();
         private readonly ConcurrentDictionary<int, (IMediaTrackBuffer Track, ServedPlayer Owner)> _tracks = new();
@@ -226,6 +228,34 @@ public static class MediaServer
                     }
 
                     return true;
+                // A PipeWire screen's descriptor (#1514) follows its message on the socket: taken off here, kept by the request's
+                // id for the worker, which opens the screen and closes it after.
+                case MediaMessageKind.OpenScreen:
+                    reader.ReadInt32();
+                    if ((ScreenSourceKind)reader.ReadByte() == ScreenSourceKind.PipeWire)
+                    {
+                        if (OperatingSystem.IsWindows())
+                        {
+                            throw new InvalidDataException("A PipeWire screen opens on Linux only.");
+                        }
+
+                        var socket = (_stream as NetworkStream)?.Socket ?? throw new InvalidDataException("A PipeWire descriptor needs a Unix domain socket.");
+                        var (descriptor, _) = DescriptorPassing.Receive(socket);
+                        if (descriptor < 0)
+                        {
+                            throw new InvalidDataException("No PipeWire descriptor.");
+                        }
+
+                        if (_descriptors.TryRemove(id, out var previous))
+                        {
+                            DescriptorPassing.Close(previous);
+                        }
+
+                        _descriptors[id] = descriptor;
+                    }
+
+                    reader.BaseStream.Position = 0;
+                    return false;
                 // The audio outputs (#1509) never wait for the worker: their ring's descriptor follows on the socket, and a stop
                 // must not wait behind a Load.
                 case MediaMessageKind.OpenAudioOutput:
@@ -448,6 +478,9 @@ public static class MediaServer
                     _players[videoStream] = frames;
                     OpenCapture(id, videoStream, camera, capture => capture.OpenVideo(camera, video, frames));
                     break;
+                case MediaMessageKind.OpenScreen:
+                    OpenScreen(id, reader);
+                    break;
                 case MediaMessageKind.OpenAudio:
                     var (audioStream, microphone) = (reader.ReadInt32(), reader.ReadString());
                     var audio = new AudioCaptureSettings(reader.ReadInt32(), reader.ReadInt32());
@@ -455,6 +488,47 @@ public static class MediaServer
                     break;
                 default:
                     throw new InvalidDataException($"Unknown media message {kind}.");
+            }
+        }
+
+        // A screen (#1514) under the renderer's stream id, its frames as a camera's; the PipeWire descriptor of the read loop is
+        // closed once the backend opened it (its pipeline keeps a duplicate) or failed.
+        private void OpenScreen(int request, BinaryReader reader)
+        {
+            var screenStream = reader.ReadInt32();
+            var kind = (ScreenSourceKind)reader.ReadByte();
+            var descriptor = -1;
+            if (kind == ScreenSourceKind.PipeWire && !_descriptors.TryRemove(request, out descriptor))
+            {
+                throw new InvalidDataException("A PipeWire screen without its descriptor.");
+            }
+
+            try
+            {
+                ScreenSource source = kind switch
+                {
+                    ScreenSourceKind.PipeWire => new PipeWireScreenSource(descriptor, reader.ReadUInt32()),
+                    ScreenSourceKind.X11 => new X11ScreenSource(reader.ReadNullableString(), reader.ReadUInt64()),
+                    ScreenSourceKind.Test => new TestScreenSource(reader.ReadInt32(), reader.ReadInt32(), reader.ReadDouble())
+                    {
+                        ResizeAfterFrames = reader.ReadInt32(),
+                        ResizedWidth = reader.ReadInt32(),
+                        ResizedHeight = reader.ReadInt32(),
+                        EndAfterFrames = reader.ReadInt32(),
+                    },
+                    _ => throw new InvalidDataException($"Unknown screen source {kind}."),
+                };
+                var settings = new ScreenCaptureSettings(reader.ReadInt32(), reader.ReadInt32(), reader.ReadDouble(), reader.ReadBoolean());
+                var frames = new ServedPlayer(this, screenStream);
+                _players[screenStream] = frames;
+                OpenCapture(request, screenStream, capture => capture.OpenScreen(source, settings, frames));
+            }
+            finally
+            {
+                if (descriptor >= 0)
+                {
+                    DescriptorPassing.Close(descriptor);
+                }
             }
         }
 
@@ -661,6 +735,13 @@ public static class MediaServer
             {
                 capture.Stop();
             }
+
+            foreach (var descriptor in _descriptors.Values)
+            {
+                DescriptorPassing.Close(descriptor);
+            }
+
+            _descriptors.Clear();
 
             _captures.Clear();
             foreach (var output in _outputs.Values)

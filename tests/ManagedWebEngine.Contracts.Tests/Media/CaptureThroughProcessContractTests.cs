@@ -1,5 +1,8 @@
 using ManagedWebEngine.Ipc;
 using ManagedWebEngine.Media;
+using ManagedWebEngine.Media.GStreamer;
+using ManagedWebEngine.Sandbox.Linux;
+using Microsoft.Win32.SafeHandles;
 
 namespace ManagedWebEngine.Contracts.Tests.Media;
 
@@ -7,7 +10,8 @@ namespace ManagedWebEngine.Contracts.Tests.Media;
 /// The capture contract through the media process's wire (#1505), against a fake capture backend: the media server runs in
 /// this test process on its own endpoint, the renderer's proxy (MediaClient) talks to it as a renderer does, so the device
 /// list, its change, a camera's frames (shared memory), a microphone's PCM, the stop and the end of an unplugged device cross
-/// the same messages as with the media program. Needs no GStreamer.
+/// the same messages as with the media program, and so do the screens (#1514), a PipeWire stream's descriptor over the socket.
+/// Needs no GStreamer.
 /// </summary>
 public sealed class FakeCaptureBackendThroughProcessContractTests : CaptureBackendContract, IDisposable
 {
@@ -78,6 +82,35 @@ public sealed class FakeCaptureBackendThroughProcessContractTests : CaptureBacke
         // A connection without the host's token gets nothing, and still sees the list (the engine picks before it asks).
         Assert.Equal(2, unnamed.Devices.Count);
         Assert.Equal(MediaServer.NotGranted, Assert.Throws<IOException>(() => unnamed.OpenVideo(CameraId, video, new Frames())).Message);
+    }
+
+    // The portal's descriptor reaches the media process (SCM_RIGHTS): there it reads the file the test opened.
+    [Fact]
+    public async Task A_pipewire_screen_hands_its_descriptor_to_the_media_process()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Descriptors pass over Unix domain sockets on Linux only.");
+        var path = Path.Combine(_folder, "pipewire-remote");
+        await File.WriteAllTextAsync(path, "the portal's remote", TestContext.Current.CancellationToken);
+        var descriptor = DescriptorPassing.OpenForReading(path);
+        Assert.True(descriptor >= 0);
+        try
+        {
+            var fake = new FakeCaptureBackend();
+            var client = Serve(fake);
+            var frames = new Frames();
+
+            using (var screen = client.OpenScreen(new PipeWireScreenSource(descriptor, 42), new ScreenCaptureSettings(1920, 1080, 30, ShowCursor: true), frames))
+            {
+                Assert.Equal("pipewire:42", screen.DeviceId);
+                await frames.AtLeast(1).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+            }
+
+            Assert.Equal((42u, "the portal's remote"), fake.PipeWire);
+        }
+        finally
+        {
+            DescriptorPassing.Close(descriptor);
+        }
     }
 
     // A media server with only a capture backend, and the renderer's proxy connected to it; with a token the connection starts
@@ -156,6 +189,7 @@ public sealed class FakeCaptureBackendThroughProcessContractTests : CaptureBacke
             {
                 var stride = settings.Width * 4;
                 frames.Present(new VideoFrame(settings.Width, settings.Height, stride, new byte[stride * settings.Height], index / settings.FrameRate));
+                return null;
             });
 
         public ICaptureStream OpenAudio(string deviceId, AudioCaptureSettings settings, IAudioSampleSink samples) =>
@@ -170,7 +204,55 @@ public sealed class FakeCaptureBackendThroughProcessContractTests : CaptureBacke
                 }
 
                 samples.Write(new AudioSamples(settings.SampleRate, settings.Channels, block, index * 0.01));
+                return null;
             });
+
+        /// <summary>The node and what the descriptor of the last PipeWire screen read, in this (the media) process.</summary>
+        public (uint NodeId, string Content)? PipeWire { get; private set; }
+
+        // The test source as the contract describes it, and a PipeWire screen of 64×64 frames.
+        public ICaptureStream OpenScreen(ScreenSource source, ScreenCaptureSettings settings, IVideoFrameSink frames)
+        {
+            if (settings.MaxWidth is <= 0 or > 4096 || settings.MaxHeight is <= 0 or > 4096 || !(settings.MaxFrameRate is > 0 and <= 240))
+            {
+                throw new ArgumentException("Screen settings out of range.", nameof(settings));
+            }
+
+            if (source is PipeWireScreenSource pipeWire)
+            {
+                var content = new byte[64];
+                using var handle = new SafeFileHandle(pipeWire.Descriptor, ownsHandle: false);
+                var length = RandomAccess.Read(handle, content, 0);
+                PipeWire = (pipeWire.NodeId, System.Text.Encoding.UTF8.GetString(content, 0, length));
+                return new Stream(source.Id, index =>
+                {
+                    frames.Present(new VideoFrame(64, 64, 256, new byte[256 * 64], index / 30.0));
+                    return null;
+                }, _ => { });
+            }
+
+            var test = source as TestScreenSource ?? throw new ArgumentException("No such screen source.", nameof(source));
+            var limit = new ScreenFrameLimit(settings.MaxFrameRate);
+            return new Stream(source.Id, index =>
+            {
+                if (test.EndAfterFrames > 0 && index >= test.EndAfterFrames)
+                {
+                    return "The source ended.";
+                }
+
+                var (width, height) = test.ResizeAfterFrames > 0 && index >= test.ResizeAfterFrames
+                    ? (test.ResizedWidth, test.ResizedHeight) : (test.Width, test.Height);
+                var scale = Math.Min(1, Math.Min((double)settings.MaxWidth / width, (double)settings.MaxHeight / height));
+                (width, height) = ((int)Math.Round(width * scale), (int)Math.Round(height * scale));
+                var time = index / test.FrameRate;
+                if (limit.Pass(time))
+                {
+                    frames.Present(new VideoFrame(width, height, width * 4, new byte[width * 4 * height], time));
+                }
+
+                return null;
+            }, _ => { });
+        }
 
         public void Unplug(string deviceId)
         {
@@ -185,7 +267,7 @@ public sealed class FakeCaptureBackendThroughProcessContractTests : CaptureBacke
             DevicesChanged?.Invoke(this, EventArgs.Empty);
         }
 
-        private Stream Open(string deviceId, CaptureDeviceKind kind, Action<int> deliver)
+        private Stream Open(string deviceId, CaptureDeviceKind kind, Func<int, string?> deliver)
         {
             lock (_lock)
             {
@@ -222,7 +304,8 @@ public sealed class FakeCaptureBackendThroughProcessContractTests : CaptureBacke
             private EventHandler<CaptureEndedEventArgs>? _ended;
             private CaptureEndedEventArgs? _endedWith;
 
-            public Stream(string deviceId, Action<int> deliver, Action<Stream> closed)
+            // A delivery that returns a message ends the stream by itself with it, as a source that went away.
+            public Stream(string deviceId, Func<int, string?> deliver, Action<Stream> closed)
             {
                 DeviceId = deviceId;
                 _closed = closed;
@@ -230,7 +313,12 @@ public sealed class FakeCaptureBackendThroughProcessContractTests : CaptureBacke
                 {
                     for (var index = 0; !_stop.IsCancellationRequested; index++)
                     {
-                        deliver(index);
+                        if (deliver(index) is { } end)
+                        {
+                            _ = Task.Run(() => End(end));
+                            return;
+                        }
+
                         try
                         {
                             await Task.Delay(10, _stop.Token);

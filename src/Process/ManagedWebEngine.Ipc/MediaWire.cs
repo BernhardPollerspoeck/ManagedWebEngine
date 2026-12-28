@@ -53,6 +53,9 @@ internal enum MediaMessageKind : byte
     // getUserMedia out of process (#1506): the host's first message on a renderer's connection, the renderer's capture token
     // (the host writes it before it hands the connection over; any later Identify is refused).
     Identify = 31,
+    // A screen opened under the stream id in the payload (#1514), answered and stopped as a camera, its frames as a camera's.
+    // The payload is the stream id, then the source's kind and its fields; a PipeWire stream's descriptor follows the message on the socket (Linux).
+    OpenScreen = 32,
 
     // Media process to renderer.
     Reply = 40,
@@ -197,6 +200,9 @@ internal static class MediaWire
         return ranges;
     }
 }
+
+/// <summary>The kinds of screen sources on the wire (#1514).</summary>
+internal enum ScreenSourceKind : byte { PipeWire = 1, X11 = 2, Test = 3 }
 
 /// <summary>A player's properties as the media process last reported them.</summary>
 internal sealed record MediaSnapshot(MediaPlayerState State, double Duration, double CurrentTime, MediaSize VideoSize,

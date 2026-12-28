@@ -14,6 +14,50 @@ using ManagedWebEngine.Media.MediaFoundation;
 // ManagedWebEngine.MediaProcess --capture-check [--fake-capture-devices] [seconds] is the manual check of the capture backend
 // (#1505, CLAUDE.md), run by people: it lists the cameras and microphones, opens the first of each and prints what they
 // deliver every second, and the devices plugged in or out, for the given seconds (20 by default).
+// ManagedWebEngine.MediaProcess --screen-check <seconds> x11 [window-id in hex] | portal | pipewire <node-id> | test is the
+// manual check of screen capture (#1514, CLAUDE.md): it opens the X11 screen (or window), the PipeWire stream of the screen
+// cast portal (portal: this program asks the portal itself, the desktop shows its dialog; pipewire: the remote's descriptor
+// inherited as descriptor 3 from another program) or the test source at 1920×1080, 30 fps, and prints every second the
+// frames that came and the processor time used.
+if (args.Length > 0 && args[0] == "--screen-check")
+{
+    const string screenUsage = "Usage: ManagedWebEngine.MediaProcess --screen-check <seconds> x11 [window-id in hex] | portal | pipewire <node-id> | test";
+    if (args.Length < 3 || !int.TryParse(args[1], out var seconds) || seconds <= 0)
+    {
+        Console.Error.WriteLine(screenUsage);
+        return 2;
+    }
+
+    switch (args[2])
+    {
+        case "x11" when args.Length == 3:
+            return CaptureCheck.RunScreen(new X11ScreenSource(null, 0), false, seconds);
+        // The window's id as xwininfo prints it, in hex with or without 0x.
+        case "x11" when args.Length == 4 && ulong.TryParse(args[3].StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? args[3][2..] : args[3],
+            System.Globalization.NumberStyles.AllowHexSpecifier, System.Globalization.CultureInfo.InvariantCulture, out var window):
+            return CaptureCheck.RunScreen(new X11ScreenSource(null, window), false, seconds);
+        case "pipewire" when args.Length == 4 && uint.TryParse(args[3], out var node):
+            return CaptureCheck.RunScreen(new PipeWireScreenSource(3, node), false, seconds);
+        case "portal" when args.Length == 3:
+            var (portal, error) = await ScreenCastPortal.StartAsync();
+            if (portal is null)
+            {
+                Console.Error.WriteLine(error);
+                return 1;
+            }
+
+            using (portal)
+            {
+                return CaptureCheck.RunScreen(new PipeWireScreenSource((int)portal.Remote.DangerousGetHandle(), portal.NodeId), false, seconds);
+            }
+        case "test" when args.Length == 3:
+            return CaptureCheck.RunScreen(new TestScreenSource(1920, 1080, 30), true, seconds);
+        default:
+            Console.Error.WriteLine(screenUsage);
+            return 2;
+    }
+}
+
 if (args.Length > 0 && args[0] == "--capture-check")
 {
     return CaptureCheck.Run(args.Contains("--fake-capture-devices"),
