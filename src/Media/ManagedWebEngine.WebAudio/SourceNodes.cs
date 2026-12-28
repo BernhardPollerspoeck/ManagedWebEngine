@@ -405,8 +405,15 @@ internal sealed class BufferSourceNode : ScheduledSourceNode
             }
 
             // The sub-sample start: the first played frame lies a fraction after the start time.
-            var late = from == 0 && StartTime * Graph.SampleRate < Graph.Frame ? 0 : Math.Ceiling(StartTime * Graph.SampleRate - 1e-9) - StartTime * Graph.SampleRate;
+            // A start in an earlier quantum (a context that was already running) has no fraction; a start time a hair after
+            // its frame (rounding of k / sampleRate) none either, or the position would begin before the buffer.
+            var exactStart = StartTime * Graph.SampleRate;
+            var firstFrame = Math.Ceiling(exactStart - 1e-9);
+            var late = firstFrame < Graph.Frame ? 0 : Math.Max(firstFrame - exactStart, 0);
             _position = offset * bufferRate + late * step;
+
+            // The duration counts from the start time, so the fraction before the first frame is already played.
+            _played = late * Math.Abs(step);
         }
 
         var maxPlayed = _duration * bufferRate;

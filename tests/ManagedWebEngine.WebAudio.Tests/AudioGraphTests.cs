@@ -223,6 +223,77 @@ public sealed class AudioGraphTests
     }
 
     [Fact]
+    public void A_negative_playback_rate_plays_backwards_into_its_loop_and_from_the_end_of_the_buffer()
+    {
+        float[] ramp = [1, 2, 3, 4, 5, 6, 7, 8];
+        using var looped = Engine.CreateGraph(Rate, 1);
+        var source = Node(looped, AudioNodeKind.AudioBufferSource);
+        source.SetBuffer(new AudioBufferData(Rate, [ramp]));
+        source.SetNumber("loop", 1);
+        source.SetNumber("loopStart", 2 / (double)Rate);
+        source.SetNumber("loopEnd", 4 / (double)Rate);
+        source.Param("playbackRate")!.Value = -1;
+        source.Connect(looped.Destination, 0, 0);
+        source.Start(0, 6 / (double)Rate, double.PositiveInfinity);
+
+        // From an offset after loopEnd it plays down into the loop [2, 4) and loops there backwards.
+        Assert.Equal([7f, 6, 5, 4, 3, 4, 3], looped.RenderOffline(128, TestContext.Current.CancellationToken)[0][..7]);
+
+        using var plain = Engine.CreateGraph(Rate, 1);
+        var fromEnd = Node(plain, AudioNodeKind.AudioBufferSource);
+        fromEnd.SetBuffer(new AudioBufferData(Rate, [ramp[..4]]));
+        fromEnd.Param("playbackRate")!.Value = -1;
+        fromEnd.Connect(plain.Destination, 0, 0);
+        fromEnd.Start(0, 10 / (double)Rate, double.PositiveInfinity);
+
+        // An offset at or past the buffer's duration starts at its end: one silent frame, then the buffer backwards.
+        Assert.Equal([0f, 4, 3, 2, 1, 0], plain.RenderOffline(128, TestContext.Current.CancellationToken)[0][..6]);
+    }
+
+    [Fact]
+    public void A_buffer_source_started_between_two_frames_before_a_quantum_boundary_plays_the_fraction()
+    {
+        using var graph = Engine.CreateGraph(Rate, 1);
+        var source = Node(graph, AudioNodeKind.AudioBufferSource);
+        source.SetBuffer(new AudioBufferData(Rate, [Enumerable.Range(1, 512).Select(k => (float)k).ToArray()]));
+        source.Connect(graph.Destination, 0, 0);
+        source.Start(127.75 / (double)Rate, 0, double.PositiveInfinity);
+
+        var output = graph.RenderOffline(256, TestContext.Current.CancellationToken)[0];
+
+        // The first frame, 128, is the first of the next quantum and lies 0.25 frames after the start.
+        Assert.Equal(0, output[127]);
+        Assert.Equal(1.25f, output[128], 5);
+        Assert.Equal(2.25f, output[129], 5);
+    }
+
+    [Fact]
+    public void A_delay_outputs_the_channel_count_of_the_input_it_reads()
+    {
+        using var graph = Engine.CreateGraph(Rate, 1);
+        var left = Node(graph, AudioNodeKind.ConstantSource);
+        var right = Node(graph, AudioNodeKind.ConstantSource);
+        right.Param("offset")!.Value = 0.5f;
+        var merger = Node(graph, AudioNodeKind.ChannelMerger, new AudioNodeOptions { Channels = 2 });
+        var delay = Node(graph, AudioNodeKind.Delay);
+        delay.Param("delayTime")!.Value = 256 / Rate;
+        var splitter = Node(graph, AudioNodeKind.ChannelSplitter, new AudioNodeOptions { Channels = 2 });
+        left.Connect(merger, 0, 0);
+        right.Connect(merger, 0, 1);
+        merger.Connect(delay, 0, 0);
+        delay.Connect(splitter, 0, 0);
+        splitter.Connect(graph.Destination, 1, 0);
+        left.Start(0, 0, double.PositiveInfinity);
+        right.Start(0, 0, double.PositiveInfinity);
+
+        var output = graph.RenderOffline(512, TestContext.Current.CancellationToken)[0];
+
+        // While the delay reads frames before its first input it is mono, so the splitter's second output is silent.
+        Assert.All(output[..256], v => Assert.Equal(0, v));
+        Assert.All(output[384..], v => Assert.Equal(0.5f, v));
+    }
+
+    [Fact]
     public void A_delay_delays_by_its_frames_and_a_biquad_lowpass_passes_a_constant()
     {
         using var graph = Engine.CreateGraph(Rate, 1);
