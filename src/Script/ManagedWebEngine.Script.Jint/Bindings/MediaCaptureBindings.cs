@@ -14,6 +14,8 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 /// (<see cref="IScriptHost.GetUserMedia"/>, <see cref="IScriptHost.MediaTrackCommand"/> and the others, engine-neutral): the
 /// constraints and the answers pass as JSON. mediaDevices is there in every window, so an insecure context and a Permissions
 /// Policy without camera or microphone reject getUserMedia with NotAllowedError (the host refuses them without asking).
+/// getDisplayMedia (#1515) answers with one video track of the screen or window the person chose in the host
+/// (<see cref="IScriptHost.GetDisplayMedia"/>); its settings add displaySurface, cursor and logicalSurface.
 /// </summary>
 internal sealed class MediaCaptureBindings
 {
@@ -37,6 +39,20 @@ internal sealed class MediaCaptureBindings
                 return JsValue.Undefined;
             }), [], null);
             task = host.GetUserMedia(TypeConverter.ToString(args[0]), completion);
+            return task is not null;
+        }));
+        // getDisplayMedia (#1515): the same answer as getUserMedia's, one video track of a screen or window.
+        native.Set("getDisplayMedia", new ClrFunction(engine, "getDisplayMedia", (_, args) =>
+        {
+            var done = args[1];
+            Task<string>? task = null;
+            var completion = new JintRealm.JintCallback(new ClrFunction(_engine, "complete", (_, _) =>
+            {
+                _engine.Call(done, task!.IsCompletedSuccessfully ? task.Result : """{"error":"AbortError","message":"The request failed"}""");
+                JintRealm.RunPromiseJobs(_engine);
+                return JsValue.Undefined;
+            }), [], null);
+            task = host.GetDisplayMedia(TypeConverter.ToString(args[0]), completion);
             return task is not null;
         }));
         native.Set("devices", new ClrFunction(engine, "devices", (_, _) => host.EnumerateMediaDevices()));
@@ -246,7 +262,7 @@ internal sealed class MediaCaptureBindings
             getSupportedConstraints() {
               return {
                 aspectRatio: true, autoGainControl: true, channelCount: true, deviceId: true, echoCancellation: true, facingMode: true,
-                frameRate: true, groupId: true, height: true, noiseSuppression: true, resizeMode: true, sampleRate: true, sampleSize: true, width: true,
+                displaySurface: true, frameRate: true, groupId: true, height: true, noiseSuppression: true, resizeMode: true, sampleRate: true, sampleSize: true, width: true,
               };
             }
             getUserMedia(constraints) {
@@ -265,6 +281,21 @@ internal sealed class MediaCaptureBindings
                   else {
                     resolve(new MediaStream(answer.tracks.map((info) => new MediaStreamTrack(KEY, info, false))));
                   }
+                });
+                if (!started) reject(new DOMException('Permission denied', 'NotAllowedError'));
+              });
+            }
+            getDisplayMedia(options) {
+              return new Promise((resolve, reject) => {
+                const fail = (message) => reject(new TypeError(`Failed to execute 'getDisplayMedia' on 'MediaDevices': ${message}`));
+                if (options === undefined) options = {};
+                if (options === null || typeof options !== 'object') { fail("parameter 1 is not of type 'DisplayMediaStreamOptions'."); return; }
+                const pick = (value, fallback) => value === undefined ? fallback : value !== null && typeof value === 'object' ? plain(value) : !!value;
+                const started = native.getDisplayMedia(JSON.stringify({ video: pick(options.video, true), audio: pick(options.audio, false) }), (json) => {
+                  const answer = JSON.parse(json);
+                  if (answer.error === 'TypeError') fail(answer.message);
+                  else if (answer.error) reject(new DOMException(answer.message, answer.error));
+                  else resolve(new MediaStream(answer.tracks.map((info) => new MediaStreamTrack(KEY, info, false))));
                 });
                 if (!started) reject(new DOMException('Permission denied', 'NotAllowedError'));
               });

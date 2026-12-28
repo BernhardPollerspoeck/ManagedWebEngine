@@ -38,6 +38,18 @@ internal sealed partial class ScriptRunner
         return task;
     }
 
+    Task<string>? IScriptHost.GetDisplayMedia(string optionsJson, ScriptCallback completion)
+    {
+        if (_worker is not null || _disposed || _context is null)
+        {
+            return null;
+        }
+
+        var task = GetDisplayMediaAsync(_context, optionsJson);
+        _ = CompleteFetchAsync(task, completion);
+        return task;
+    }
+
     string IScriptHost.EnumerateMediaDevices()
     {
         var devices = _worker is null && !_disposed ? _context?.Page.Services.Capture?.Devices ?? [] : [];
@@ -89,6 +101,10 @@ internal sealed partial class ScriptRunner
                 track.Source.Add(clone);
                 Started(clone);
                 return clone.Describe().ToJsonString();
+            case "apply" when track.IsScreen:
+                // A screen keeps the limits it started with (#1515); the constraints are kept for getConstraints.
+                track.Constrain(MediaConstraints.Parse(argumentJson));
+                return track.Describe().ToJsonString();
             case "apply":
                 return Apply(track, MediaConstraints.Parse(argumentJson));
             default:
@@ -267,6 +283,104 @@ internal sealed partial class ScriptRunner
         }
 
         return new JsonObject { ["tracks"] = tracks }.ToJsonString();
+    }
+
+    // getDisplayMedia (Screen Capture §5.1, #1515): the options' checks (video not false, no min, exact or advanced), the
+    // user activation (InvalidStateError), the secure context and Permissions Policy display-capture (NotAllowedError without
+    // asking), then the host's choice every time (cancelled: NotAllowedError) and the capture backend's screen with the limits
+    // of the constraints (max, else ideal; at most 3840 × 2160 at 30 fps by default). System sound is not shared: audio is
+    // ignored.
+    private async Task<string> GetDisplayMediaAsync(BrowsingContext context, string json)
+    {
+        var root = MediaConstraints.Parse(json);
+        JsonObject? constraints = null;
+        switch (root?["video"])
+        {
+            case JsonValue value when value.TryGetValue<bool>(out var on) && !on:
+                return Error("TypeError", "video must be requested");
+            case JsonObject video:
+                constraints = video;
+                break;
+        }
+
+        foreach (var part in new[] { root?["video"], root?["audio"] })
+        {
+            if (part is JsonObject asked && (asked.ContainsKey("advanced")
+                || asked.Any(pair => pair.Value is JsonObject range && (range.ContainsKey("min") || range.ContainsKey("exact")))))
+            {
+                return Error("TypeError", "min, exact and advanced constraints are not allowed");
+            }
+        }
+
+        if (!context.Page.HasTransientActivation)
+        {
+            return Error("InvalidStateError", "getDisplayMedia requires transient activation from a user gesture.");
+        }
+
+        var capture = context.Page.Services.Capture;
+        if (!Page.MayAskForPermission(context, _document, [PermissionKind.DisplayCapture]) || capture is null)
+        {
+            return Error("NotAllowedError", "Permission denied");
+        }
+
+        var cursor = Text(constraints?["cursor"]) is "motion" or "never" ? Text(constraints?["cursor"])! : "always";
+        var settings = new ScreenCaptureSettings((int)Limit(constraints?["width"], 3840), (int)Limit(constraints?["height"], 2160),
+            Limit(constraints?["frameRate"], 30), ShowCursor: cursor != "never");
+        var origin = _document.Origin.Serialize();
+        var chosen = await context.Page.RequestDisplayCaptureAsync(origin, cursor);
+        if (_disposed)
+        {
+            return Error("AbortError", "The document is gone");
+        }
+
+        if (chosen is null)
+        {
+            return Error("NotAllowedError", "Permission denied by user");
+        }
+
+        ScreenSource screen = chosen.Kind switch
+        {
+            DisplayCaptureSourceKind.PipeWire => new PipeWireScreenSource(chosen.Descriptor, chosen.NodeId),
+            DisplayCaptureSourceKind.X11 => new X11ScreenSource(chosen.Display, chosen.Window),
+            _ => new TestScreenSource(Math.Max(1, chosen.Width), Math.Max(1, chosen.Height), settings.MaxFrameRate),
+        };
+        var share = new ScreenShare(chosen.Label, chosen.Surface == DisplaySurface.Window ? "window" : "monitor", cursor, settings);
+        CaptureSource source;
+        try
+        {
+            source = await Task.Run(() => CaptureSource.OpenScreen(capture, screen, share));
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or IOException)
+        {
+            return Error("NotReadableError", "Could not start video source");
+        }
+
+        if (_disposed)
+        {
+            source.Close();
+            return Error("AbortError", "The document is gone");
+        }
+
+        var track = new CaptureTrack(Guid.NewGuid().ToString(), this, origin, CaptureIdScope, source, constraints?.DeepClone() as JsonObject);
+        source.Add(track);
+        Started(track);
+        Watch(source);
+        return new JsonObject { ["tracks"] = new JsonArray(track.Describe()) }.ToJsonString();
+
+        static string? Text(JsonNode? node) => node switch
+        {
+            JsonValue value when value.TryGetValue<string>(out var text) => text,
+            JsonObject range => Text(range["ideal"]),
+            _ => null,
+        };
+
+        // A bare number or ideal is what the page would like; max is a limit; the smaller one of both counts.
+        static double Limit(JsonNode? node, double fallback)
+        {
+            static double? Number(JsonNode? value) => value is JsonValue v && v.TryGetValue<double>(out var d) && d > 0 ? d : null;
+            var wanted = node is JsonObject range ? Math.Min(Number(range["max"]) ?? double.MaxValue, Number(range["ideal"]) ?? double.MaxValue) : Number(node) ?? double.MaxValue;
+            return wanted == double.MaxValue ? fallback : Math.Max(1, wanted);
+        }
     }
 
     // applyConstraints: the current device and settings where they still meet the constraints best; otherwise the track

@@ -304,10 +304,71 @@ public sealed class WebViewCore
     /// <summary>Ends every camera and microphone track of the page (#1506); its tracks fire ended and the devices are freed.</summary>
     public void StopMediaCapture()
     {
-        if (IsCameraActive || IsMicrophoneActive)
+        if (IsCameraActive || IsMicrophoneActive || IsScreenShared)
         {
             Send(new Host.StopMediaCapture(_page));
         }
+    }
+
+    /// <summary>
+    /// A getDisplayMedia track runs in the page (#1515): it shares a screen or a window. A host shows "Bildschirm wird geteilt"
+    /// while it is true (<see cref="MediaCaptureChanged"/>) and ends it with <see cref="StopScreenSharing"/>.
+    /// </summary>
+    public bool IsScreenShared { get; private set; }
+
+    /// <summary>
+    /// A site wants to share the screen (getDisplayMedia, #1515): the handler lets the person choose a screen or a window and
+    /// sets <see cref="WebViewDisplayCaptureEventArgs.Source"/>. Asked every time; nothing is stored.
+    /// </summary>
+    public event EventHandler<WebViewDisplayCaptureEventArgs>? DisplayCaptureRequested;
+
+    /// <summary>Ends the page's screen sharing (#1515); its tracks fire ended, the camera and microphone keep running.</summary>
+    public void StopScreenSharing()
+    {
+        if (IsScreenShared)
+        {
+            Send(new Host.StopMediaCapture(_page, ScreenOnly: true));
+        }
+    }
+
+    // What keeps the chosen screens open (the portal's sessions, #1515), disposed once the sharing ended.
+    private readonly List<IAsyncDisposable> _screenKeepAlives = [];
+
+    private void AnswerDisplayCapture(DisplayCaptureRequested request)
+    {
+        if (!IsScreenShared)
+        {
+            // A choice whose sharing never started (the page went away, the source did not open) ends before the next one.
+            EndScreenKeepAlives();
+        }
+
+        var args = new WebViewDisplayCaptureEventArgs(request.Origin, request.Cursor, (source, keepAlive) => OnContext(() =>
+        {
+            if (keepAlive is not null)
+            {
+                _screenKeepAlives.Add(keepAlive);
+            }
+
+            Send(new DisplayCaptureAnswered(_page, request.RequestId, source));
+        }));
+        if (DisplayCaptureRequested is null)
+        {
+            args.Complete();
+            return;
+        }
+
+        DisplayCaptureRequested.Invoke(this, args);
+        args.CompleteUnlessDeferred();
+    }
+
+    private void EndScreenKeepAlives()
+    {
+        foreach (var keepAlive in _screenKeepAlives)
+        {
+            _ = keepAlive.DisposeAsync().AsTask();
+        }
+
+        _screenKeepAlives.Clear();
     }
 
     /// <summary>
@@ -1542,14 +1603,23 @@ public sealed class WebViewCore
                 break;
 
             case MediaCaptureStateChanged capture:
-                if ((IsCameraActive, IsMicrophoneActive, MediaCaptureOrigin) != (capture.Camera, capture.Microphone,
-                    capture.Camera || capture.Microphone ? capture.Origin : null))
+                var any = capture.Camera || capture.Microphone || capture.Screen;
+                if ((IsCameraActive, IsMicrophoneActive, IsScreenShared, MediaCaptureOrigin) != (capture.Camera, capture.Microphone,
+                    capture.Screen, any ? capture.Origin : null))
                 {
-                    (IsCameraActive, IsMicrophoneActive) = (capture.Camera, capture.Microphone);
-                    MediaCaptureOrigin = capture.Camera || capture.Microphone ? capture.Origin : null;
+                    if (IsScreenShared && !capture.Screen)
+                    {
+                        EndScreenKeepAlives();
+                    }
+
+                    (IsCameraActive, IsMicrophoneActive, IsScreenShared) = (capture.Camera, capture.Microphone, capture.Screen);
+                    MediaCaptureOrigin = any ? capture.Origin : null;
                     MediaCaptureChanged?.Invoke(this, EventArgs.Empty);
                 }
 
+                break;
+            case DisplayCaptureRequested display:
+                AnswerDisplayCapture(display);
                 break;
             case PermissionRequested permission:
                 AnswerPermission(permission);
@@ -1849,9 +1919,10 @@ public sealed class WebViewCore
 
                 _prints.Clear();
                 // Its tracks died with it (#1506).
-                if (IsCameraActive || IsMicrophoneActive)
+                EndScreenKeepAlives();
+                if (IsCameraActive || IsMicrophoneActive || IsScreenShared)
                 {
-                    (IsCameraActive, IsMicrophoneActive, MediaCaptureOrigin) = (false, false, null);
+                    (IsCameraActive, IsMicrophoneActive, IsScreenShared, MediaCaptureOrigin) = (false, false, false, null);
                     MediaCaptureChanged?.Invoke(this, EventArgs.Empty);
                 }
 
