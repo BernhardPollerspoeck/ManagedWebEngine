@@ -109,6 +109,9 @@ internal sealed partial class Realm : IScriptRealm
                 _ = new AnimationBindings(this, Bindings);
                 // The media APIs (#1202, #1205, #1206, #1496): the JavaScript Jint runs, over the host's media, media sources and key systems.
                 _ = new MediaBindings(this, Bindings);
+                // The Fullscreen API and the Permissions API (#1575): the JavaScript Jint runs, over the host's answers.
+                _ = new FullscreenBindings(this, Bindings);
+                _ = new PermissionsBindings(this);
                 // WebAuthn and the async Clipboard API (#1494), as in Jint only in a window and a secure context ([SecureContext]).
                 if (options.SecureContext)
                 {
