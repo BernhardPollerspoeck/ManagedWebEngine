@@ -110,6 +110,8 @@ internal static class RendererEngine
             // getUserMedia (#1506): the media process's capture devices (only its test device for now, contracts.md 9.138).
             Capture = media,
             Images = new SkiaImageDecoder(),
+            // Web Audio (#1510): the managed renderer; a real-time context plays through the media backend's audio output.
+            WebAudio = new ManagedWebEngine.WebAudio.ManagedWebAudioEngine(),
             VectorImages = new SvgImageDecoder(),
             // Jint, or with --script-engine il the own engine (#1473).
             Script = ownScriptEngine ? new ILScriptEngine() : new JintScriptEngine(),

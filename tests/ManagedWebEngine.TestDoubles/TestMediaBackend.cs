@@ -90,6 +90,12 @@ public sealed class TestMediaBackend : IMediaBackend
         return output;
     }
 
+    /// <summary>decodeAudioData's files (#1510): what <see cref="Decoder"/> makes of them; null (not decoded) without one.</summary>
+    public DecodedAudio? DecodeAudio(byte[] file, int sampleRate) => Decoder?.Invoke(file, sampleRate);
+
+    /// <summary>The decoding of <see cref="DecodeAudio"/>: the file and the wanted rate to the decoded samples, or null.</summary>
+    public Func<byte[], int, DecodedAudio?>? Decoder { get; set; }
+
     /// <summary>The frames the audio outputs created from now on buffer.</summary>
     public int AudioOutputCapacity { get; set; } = 4096;
 

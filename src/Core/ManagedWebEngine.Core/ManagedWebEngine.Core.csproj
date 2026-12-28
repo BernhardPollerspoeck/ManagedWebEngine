@@ -32,6 +32,8 @@
     <ProjectReference Include="..\..\Wasm\ManagedWebEngine.Wasm.Abstractions\ManagedWebEngine.Wasm.Abstractions.csproj" />
     <ProjectReference Include="..\..\Hosts\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />
     <ProjectReference Include="..\..\Media\ManagedWebEngine.Media.Abstractions\ManagedWebEngine.Media.Abstractions.csproj" />
+    <!-- The Web Audio contract (#1510): an AudioContext per document renders its graph to the media backend's audio output. -->
+    <ProjectReference Include="..\..\Media\ManagedWebEngine.WebAudio.Abstractions\ManagedWebEngine.WebAudio.Abstractions.csproj" />
     <!-- The key system contract of Encrypted Media Extensions (#1206). -->
     <ProjectReference Include="..\..\Media\ManagedWebEngine.Drm.Abstractions\ManagedWebEngine.Drm.Abstractions.csproj" />
     <ProjectReference Include="..\..\Security\ManagedWebEngine.UrlCheck.Abstractions\ManagedWebEngine.UrlCheck.Abstractions.csproj" />

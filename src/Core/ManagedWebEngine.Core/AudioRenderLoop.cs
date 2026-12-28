@@ -85,16 +85,36 @@ internal sealed class AudioRenderLoop : IDisposable
         return written;
     }
 
+    /// <summary>
+    /// Raised on the loop's thread when it ends because the output stopped playing (the device failed, the media process
+    /// ended), not when it is disposed.
+    /// </summary>
+    public event Action? Failed;
+
     /// <summary>Pumps on a thread of its own until disposed, looking a few times per quantum.</summary>
     public void Start()
     {
         var interval = TimeSpan.FromSeconds((double)Quantum / _format.SampleRate / 2);
         _thread = new Thread(() =>
         {
-            while (!_stop.IsCancellationRequested && _output.State == AudioOutputState.Playing)
+            try
             {
-                Pump();
-                _stop.Token.WaitHandle.WaitOne(interval);
+                while (!_stop.IsCancellationRequested && _output.State == AudioOutputState.Playing)
+                {
+                    Pump();
+                    _stop.Token.WaitHandle.WaitOne(interval);
+                }
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                // A failing node ends the sound of this loop, never the process.
+                System.Diagnostics.Trace.TraceError($"Web Audio rendering stopped: {exception.Message}");
+                return;
+            }
+
+            if (!_stop.IsCancellationRequested)
+            {
+                Failed?.Invoke();
             }
         }) { IsBackground = true, Name = "Audio render loop" };
         _thread.Start();

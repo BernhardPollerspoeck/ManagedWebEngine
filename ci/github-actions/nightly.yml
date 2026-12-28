@@ -7,12 +7,27 @@
 # lists (tests/gate-test-classes.txt, tests/gate-skipped-tests.txt); a regression makes the run red, and
 # tests/bisect-regression.sh names the commit between the last green nightly run and HEAD in report.md (section
 # "Rückschritte: Bisect"). Nothing is reverted, no issue or pull request is opened.
+# Two more checks of the release's acceptance criteria (#1502), each with a status of its own in the section "Nightly checks"
+# at the top of report.md (and in the job summary), with their history of the last nights: the acceptance check of real
+# sites (tests/acceptance-sites.txt, criterion C; a site that does not load in both browsers because of the network is "not
+# measurable", not failed) and a short soak run (criterion B, 45 minutes, 4 pages, the memory curve in soak/memory.svg).
+# By default a failed check does not make the run red (exit code 3 stays the gate's); with the input checks_fail_run (by hand)
+# or the repository variable NIGHTLY_CHECKS_FAIL_RUN set to true it does (exit code 4, no bisect: it is no regression).
 name: Nightly conformance
 
 on:
   schedule:
     - cron: '0 3 * * *'
   workflow_dispatch:
+    inputs:
+      checks_fail_run:
+        description: 'A failed acceptance check or soak run makes the run fail (without the input: the repository variable NIGHTLY_CHECKS_FAIL_RUN, else no)'
+        type: boolean
+        default: false
+      soak_minutes:
+        description: 'Minutes of the short soak run (0 leaves it out)'
+        type: string
+        default: '45'
 
 # Read only: the last green nightly run comes from the Actions API (actions), the pull request of the commit that caused
 # a regression from the commits API (pull-requests).
@@ -64,14 +79,44 @@ jobs:
               break
             fi
           done
-      - name: Run tests/run-autotest.sh with test262, every WPT reftest and testharness.js page, Speedometer, the real sites and the gate
+      # The verdicts of the previous nights (the small artifact nightly-checks of the latest earlier run that has one): the
+      # history of the section "Nightly checks" continues from it; without one it starts here.
+      - name: Fetch the history of the nightly checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p artifacts/previous
+          for run in $(gh api "repos/${{ github.repository }}/actions/workflows/nightly.yml/runs?status=completed&per_page=20" \
+              --jq '.workflow_runs[] | select(.id != ${{ github.run_id }}) | .id'); do
+            if gh run download "$run" --name nightly-checks --dir artifacts/previous 2> /dev/null; then
+              echo "History of the nightly checks from run $run"
+              break
+            fi
+          done
+      - name: Run tests/run-autotest.sh with test262, every WPT reftest and testharness.js page, Speedometer, the real sites, the acceptance check, the soak run and the gate
         id: autotest
+        env:
+          SOAK_MINUTES: ${{ inputs.soak_minutes }}
+          CHECKS_FAIL_RUN: ${{ inputs.checks_fail_run || vars.NIGHTLY_CHECKS_FAIL_RUN }}
         run: |
           set +e
-          tests/run-autotest.sh --test262 --wpt-all --wpt-testharness-all --speedometer --real-sites --gate artifacts/autotest
+          args=(--test262 --wpt-all --wpt-testharness-all --speedometer --real-sites --acceptance --checks-history artifacts/previous/nightly-checks.tsv --gate)
+          # Scheduled runs have no inputs: 45 minutes; by hand 0 leaves the soak run out.
+          SOAK_MINUTES=${SOAK_MINUTES:-45}
+          if [ "$SOAK_MINUTES" != 0 ]; then args+=(--soak-minutes "$SOAK_MINUTES"); fi
+          if [ "$CHECKS_FAIL_RUN" = true ]; then args+=(--checks-fail-run); fi
+          tests/run-autotest.sh "${args[@]}" artifacts/autotest
           echo "status=$?" >> "$GITHUB_OUTPUT"
+      # The status of the acceptance check and the soak run, where the run's page shows it without opening the artifact.
+      - name: Show the nightly checks in the job summary
+        if: always()
+        run: |
+          if [ -f artifacts/autotest/report.md ]; then
+            awk '/^## Nightly checks/ { show = 1; next } /^## / { if (show) exit } show' artifacts/autotest/report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      # A regression is a commit to find; a failed nightly check (exit code 4) is no regression of the conformance numbers.
       - name: Find the commit that caused the regressions
-        if: steps.autotest.outputs.status != '0'
+        if: steps.autotest.outputs.status != '0' && steps.autotest.outputs.status != '4'
         env:
           GH_TOKEN: ${{ github.token }}
         run: tests/bisect-regression.sh --budget-minutes 90 "${{ steps.last-green.outputs.sha }}" artifacts/autotest
@@ -82,8 +127,16 @@ jobs:
           name: nightly-${{ github.run_number }}
           path: artifacts/autotest/
           if-no-files-found: warn
-      - name: Fail on a failed test or a regression
+      # Only the verdicts (a few lines each night), for the history of the next night.
+      - name: Upload the history of the nightly checks
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nightly-checks
+          path: artifacts/autotest/nightly-checks.tsv
+          if-no-files-found: ignore
+      - name: Fail on a failed test, a regression or a failed check
         if: steps.autotest.outputs.status != '0'
         run: |
-          echo "tests/run-autotest.sh exited with ${{ steps.autotest.outputs.status }} (3: a regression): see report.md in the artifact nightly-${{ github.run_number }}, section Rückschritte."
+          echo "tests/run-autotest.sh exited with ${{ steps.autotest.outputs.status }} (3: a regression, section Rückschritte; 4: a failed nightly check with checks_fail_run, section Nightly checks): see report.md in the artifact nightly-${{ github.run_number }}."
           exit 1
