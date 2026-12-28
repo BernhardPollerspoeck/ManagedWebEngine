@@ -50,6 +50,30 @@ public sealed class WebAudioBindingsTests
     }
 
     [Fact]
+    public void An_audio_context_follows_the_hosts_state()
+    {
+        var host = new TestHost { WebAudio = new ManagedWebAudioEngine() };
+        Assert.Equal("suspended|44100|0.01|0.02|0.25|2|statechange running|resumed running|statechange suspended|suspended|statechange closed|closed|InvalidStateError", Run("""
+            const context = new AudioContext({ sampleRate: 44100 });
+            console.log(context.state);
+            console.log(context.sampleRate);
+            console.log(context.baseLatency);
+            console.log(context.outputLatency);
+            console.log(context.currentTime);
+            console.log(context.destination.channelCount);
+            context.onstatechange = () => console.log('statechange ' + context.state);
+            context.resume()
+              .then(() => console.log('resumed ' + context.state))
+              .then(() => context.suspend())
+              .then(() => console.log(context.state))
+              .then(() => context.close())
+              .then(() => console.log(context.state))
+              .then(() => context.resume())
+              .catch(e => console.log(e.name));
+            """, host));
+    }
+
+    [Fact]
     public void Without_the_hosts_audio_a_context_cannot_be_made()
     {
         Assert.Equal("function|NotSupportedError", Run("""

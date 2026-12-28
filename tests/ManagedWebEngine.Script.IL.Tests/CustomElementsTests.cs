@@ -6,9 +6,11 @@ namespace ManagedWebEngine.Script.IL.Tests;
 /// <summary>Custom elements and ElementInternals in the own engine (#1579), as Jint's.</summary>
 public sealed class CustomElementsTests
 {
-    private static string Run(string script)
+    private static string Run(string script) => Run(script, out _);
+
+    private static string Run(string script, out Document document)
     {
-        var document = new Document(Url.TryParse("https://example.test/page.html", null, out var url) ? url! : throw new InvalidOperationException());
+        document = new Document(Url.TryParse("https://example.test/page.html", null, out var url) ? url! : throw new InvalidOperationException());
         var html = document.AppendChild(document.CreateElement("html"));
         html.AppendChild(document.CreateElement("head"));
         html.AppendChild(document.CreateElement("body"));
@@ -83,7 +85,7 @@ public sealed class CustomElementsTests
     public void Element_internals_reflect_states_validity_and_the_form()
     {
         Assert.Equal(
-            "ElementInternals|NotSupportedError|button|true|false|1|true|false|Too short|invalid|false|form true|true|ValidityState|NotSupportedError|NotSupportedError",
+            "ElementInternals|NotSupportedError|button|Accept|true|null|null|true|true|false|1|true|false|Too short|invalid|false|form true|true|ValidityState|form true|NotSupportedError|NotSupportedError",
             Run("""
             class FormEl extends HTMLElement {
               static formAssociated = true;
@@ -97,6 +99,15 @@ public sealed class CustomElementsTests
             try { el.attachInternals(); } catch (e) { console.log(e.name); }
             internals.role = 'button';
             console.log(internals.role);
+            internals.ariaLabel = 'Accept';
+            console.log(internals.ariaLabel);
+            internals.ariaChecked = 'true';
+            console.log(internals.ariaChecked);
+            internals.ariaChecked = null;
+            console.log(internals.ariaChecked);
+            console.log(internals.ariaLabelledByElements);
+            internals.ariaLabelledByElements = [document.body];
+            console.log(internals.ariaLabelledByElements[0] === document.body);
             internals.states.add('checked');
             console.log(internals.states.has('checked'));
             console.log(internals.states.has('open'));
@@ -112,11 +123,31 @@ public sealed class CustomElementsTests
             theForm.append(el);
             console.log(internals.form === theForm);
             console.log(internals.validity instanceof ValidityState ? 'ValidityState' : 'other');
-            internals.setFormValue('value');
+            internals.setFormValue('value', 'restore');
+            const file = document.createElement('form-el');
+            file.id = 'file';
+            theForm.append(file);
+            const data = new FormData();
+            data.append('name', 'Ada');
+            data.append('upload', new File(['hi'], 'a.txt', { type: 'text/plain', lastModified: 7 }));
+            file.internals.setFormValue(data);
             class Plain extends HTMLElement { static disabledFeatures = ['internals']; }
             customElements.define('plain-el', Plain);
             try { new Plain().attachInternals(); } catch (e) { console.log(e.name); }
             try { document.createElement('div').attachInternals(); } catch (e) { console.log(e.name); }
-            """));
+            """, out var document));
+
+        // setFormValue reaches the element: the value and the state, and a FormData's entries with its file (#1579).
+        var elements = FormValidation.Descendants(document).Where(e => e.LocalName == "form-el").ToList();
+        var internals = elements[0].Internals!;
+        Assert.Equal("value", internals.SubmissionValue!.Text);
+        Assert.Equal("restore", internals.State!.Text);
+        var entries = elements[1].Internals!.SubmissionValue!.Entries!;
+        Assert.Equal(["name", "upload"], entries.Select(entry => entry.Name));
+        Assert.Equal("Ada", entries[0].Value);
+        Assert.Equal(("a.txt", "text/plain", 7L, "hi"), (entries[1].File!.Name, entries[1].File!.Type, entries[1].File!.LastModified,
+            System.Text.Encoding.UTF8.GetString(entries[1].File!.Bytes)));
+        // Without a state the value is the state.
+        Assert.Equal(["name", "upload"], elements[1].Internals!.State!.Entries!.Select(entry => entry.Name));
     }
 }

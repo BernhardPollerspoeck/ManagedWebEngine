@@ -1,4 +1,5 @@
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Script.Bindings;
 
 namespace ManagedWebEngine.Script.IL.Bindings;
 
@@ -26,22 +27,6 @@ internal sealed partial class DomBindings : ICustomElementReactions
     // The realm's Array.from and String, captured once: a page that replaces them later does not change what define reads.
     private JsFunction? _arrayFrom;
     private JsFunction? _stringConstructor;
-
-    // The HTML elements with an own interface (HTML's element index; an unknown name would be HTMLUnknownElement): what a
-    // customized built-in element may extend.
-    private static readonly HashSet<string> KnownHtmlElements = new(StringComparer.Ordinal)
-    {
-        "a", "abbr", "address", "area", "article", "aside", "audio", "b", "base", "bdi", "bdo", "blockquote", "body", "br",
-        "button", "canvas", "caption", "cite", "code", "col", "colgroup", "data", "datalist", "dd", "del", "details", "dfn",
-        "dialog", "div", "dl", "dt", "em", "embed", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3",
-        "h4", "h5", "h6", "head", "header", "hgroup", "hr", "html", "i", "iframe", "img", "input", "ins", "kbd", "label",
-        "legend", "li", "link", "main", "map", "mark", "menu", "meta", "meter", "nav", "noscript", "object", "ol",
-        "optgroup", "option", "output", "p", "picture", "pre", "progress", "q", "rp", "rt", "ruby", "s", "samp", "script",
-        "search", "section", "select", "slot", "small", "source", "span", "strong", "style", "sub", "summary", "sup",
-        "table", "tbody", "td", "template", "textarea", "tfoot", "th", "thead", "time", "title", "tr", "track", "u", "ul",
-        "var", "video", "wbr", "acronym", "basefont", "big", "center", "dir", "font", "frame", "frameset", "listing",
-        "marquee", "nobr", "noembed", "noframes", "plaintext", "rb", "rtc", "strike", "tt", "xmp", "param",
-    };
 
     /// <summary>A custom element definition: its name, the local name it applies to, its constructor and callbacks.</summary>
     internal sealed class CustomElementDefinition(string name, string localName, JsFunction constructor, HashSet<string> observedAttributes)
@@ -139,7 +124,7 @@ internal sealed partial class DomBindings : ICustomElementReactions
         {
             This<CustomElementRegistryData>(self);
             WebIdl.Require(args, 1, "CustomElementRegistry", "upgrade");
-            foreach (var element in InclusiveDescendantElements(NodeArg(args, 0, "CustomElementRegistry", "upgrade")))
+            foreach (var element in CustomElementRules.InclusiveDescendantElements(NodeArg(args, 0, "CustomElementRegistry", "upgrade")))
             {
                 TryUpgrade(element, anyDocument: true);
             }
@@ -211,7 +196,7 @@ internal sealed partial class DomBindings : ICustomElementReactions
             : null;
         if (extends is not null)
         {
-            if (Element.IsValidCustomElementName(extends) || !KnownHtmlElements.Contains(extends))
+            if (!CustomElementRules.IsExtendable(extends))
             {
                 throw DomError("NotSupportedError", $"Failed to execute 'define': \"{extends}\" is not a built-in element name");
             }
@@ -291,7 +276,7 @@ internal sealed partial class DomBindings : ICustomElementReactions
         _definitionsByConstructor[constructor] = definition;
 
         // The connected candidates, in tree order, each get an upgrade reaction (they run when define returns).
-        foreach (var element in InclusiveDescendantElements(Document))
+        foreach (var element in CustomElementRules.InclusiveDescendantElements(Document))
         {
             if (element.IsHtml && element.LocalName == localName && (extends is null || element.IsValue == name))
             {
@@ -418,7 +403,7 @@ internal sealed partial class DomBindings : ICustomElementReactions
             return;
         }
 
-        foreach (var element in InclusiveDescendantElements(root))
+        foreach (var element in CustomElementRules.InclusiveDescendantElements(root))
         {
             TryUpgrade(element, anyDocument: false);
         }
@@ -628,7 +613,7 @@ internal sealed partial class DomBindings : ICustomElementReactions
             return;
         }
 
-        foreach (var element in InclusiveDescendantElements(node))
+        foreach (var element in CustomElementRules.InclusiveDescendantElements(node))
         {
             if (element.CustomElementState == CustomElementState.Custom)
             {
@@ -648,7 +633,7 @@ internal sealed partial class DomBindings : ICustomElementReactions
             return;
         }
 
-        foreach (var element in InclusiveDescendantElements(node))
+        foreach (var element in CustomElementRules.InclusiveDescendantElements(node))
         {
             if (element.CustomElementState == CustomElementState.Custom)
             {
@@ -664,7 +649,7 @@ internal sealed partial class DomBindings : ICustomElementReactions
             return;
         }
 
-        foreach (var element in InclusiveDescendantElements(node))
+        foreach (var element in CustomElementRules.InclusiveDescendantElements(node))
         {
             if (element.CustomElementState == CustomElementState.Custom)
             {
@@ -679,34 +664,5 @@ internal sealed partial class DomBindings : ICustomElementReactions
         {
             EnqueueCallback(element, d => d.AttributeChangedCallback, localName, oldValue!, newValue!, namespaceUri!);
         }
-    }
-
-    /// <summary>The inclusive descendant elements of <paramref name="root"/> in tree order (a snapshot, so callers may mutate).</summary>
-    private static List<Element> InclusiveDescendantElements(Node root)
-    {
-        var elements = new List<Element>();
-        var node = root;
-        while (node is not null)
-        {
-            if (node is Element element)
-            {
-                elements.Add(element);
-            }
-
-            if (node.FirstChild is { } first)
-            {
-                node = first;
-                continue;
-            }
-
-            while (node is not null && node != root && node.NextSibling is null)
-            {
-                node = node.ParentNode;
-            }
-
-            node = node is null || node == root ? null : node.NextSibling;
-        }
-
-        return elements;
     }
 }
