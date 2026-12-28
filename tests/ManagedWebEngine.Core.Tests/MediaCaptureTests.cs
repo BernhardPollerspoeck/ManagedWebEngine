@@ -62,7 +62,11 @@ public sealed class MediaCaptureTests
         // The preview: the second camera's (blue) frames in the video, which plays.
         Assert.Equal("4|320|240|false", await session.WaitForAsync("v.readyState + '|' + v.videoWidth + '|' + v.videoHeight + '|' + v.paused", "4|320|240|false"));
         Assert.Equal("true", await session.EvaluateAsync("v.srcObject === stream"));
-        var (pixels, stride) = await session.ScreenshotAsync("capture-preview.png");
+        // The camera presents another frame, so a frame follows that shows it: the first one may already have been acknowledged
+        // while the state was polled, and without a change no frame comes. Only the Jint case writes the screenshot, so the two
+        // cases never write the same file.
+        capture.PushFrames();
+        var (pixels, stride) = await session.ScreenshotAsync(engine == "jint" ? "capture-preview.png" : null);
         var at = 120 * stride + 160 * 4;
         Assert.Equal(TestCaptureBackend.ColorOf(TestCaptureBackend.SecondCamera), (pixels[at], pixels[at + 1], pixels[at + 2]));
 

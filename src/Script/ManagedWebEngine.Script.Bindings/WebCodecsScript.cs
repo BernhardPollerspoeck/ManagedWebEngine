@@ -11,7 +11,8 @@ namespace ManagedWebEngine.Script.Bindings;
 /// take(handle) (the next output: { error } or { flushed } or a frame, audio or chunk record, or null), fromImage(element)
 /// ({ data, width, height } in straight BGRA, or null) and toRgba(format, bytes, width, height). Bytes cross as Uint8Arrays.
 /// The script returns the function the canvas's drawImage calls with a VideoFrame (its RGBA pixels, null once closed,
-/// undefined for anything else). The pixel conversions are <see cref="ToBgra"/> and <see cref="Unpremultiply"/>.
+/// undefined for anything else). The pixel conversions are <see cref="ToBgra"/>,
+/// <see cref="ToRgba"/>, <see cref="Unpremultiply"/> and <see cref="Pack"/>.
 /// </summary>
 public static class WebCodecsScript
 {

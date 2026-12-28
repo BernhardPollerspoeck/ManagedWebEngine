@@ -512,9 +512,9 @@ public sealed partial class MediaTests
 
         /// <summary>
         /// The next frame, written as PNG to <c>screenshots/media/&lt;name&gt;</c> (MANAGEDWEBENGINE_SCREENSHOTS, else the output
-        /// folder) and returned as BGRA pixels before it is acknowledged.
+        /// folder; not written without a name) and returned as BGRA pixels before it is acknowledged.
         /// </summary>
-        public async Task<(byte[] Pixels, int Stride)> ScreenshotAsync(string name)
+        public async Task<(byte[] Pixels, int Stride)> ScreenshotAsync(string? name)
         {
             while (await _messages.MoveNextAsync())
             {
@@ -525,6 +525,11 @@ public sealed partial class MediaTests
 
                 var pixels = _connection.Frames.GetPixels(frame.Buffer).ToArray();
                 await SendAsync(new FrameAck(Page, frame.FrameId));
+                if (name is null)
+                {
+                    return (pixels, frame.Buffer.Stride);
+                }
+
                 var root = Environment.GetEnvironmentVariable("MANAGEDWEBENGINE_SCREENSHOTS") is { Length: > 0 } folder
                     ? folder
                     : Path.Combine(AppContext.BaseDirectory, "screenshots");
