@@ -38,6 +38,18 @@ internal sealed partial class ScriptRunner
         return task;
     }
 
+    Task<string>? IScriptHost.GetDisplayMedia(string optionsJson, ScriptCallback completion)
+    {
+        if (_worker is not null || _disposed || _context is null)
+        {
+            return null;
+        }
+
+        var task = GetDisplayMediaAsync(_context, optionsJson);
+        _ = CompleteFetchAsync(task, completion);
+        return task;
+    }
+
     string IScriptHost.EnumerateMediaDevices()
     {
         var devices = _worker is null && !_disposed ? _context?.Page.Services.Capture?.Devices ?? [] : [];
@@ -90,7 +102,9 @@ internal sealed partial class ScriptRunner
                 Started(clone);
                 return clone.Describe().ToJsonString();
             case "apply" when track.Source.FromGraph:
+            case "apply" when track.IsScreen:
                 // A destination node's track has no device to change to: the constraints are kept, nothing else changes.
+                // A screen keeps the limits it started with (#1515); the constraints are kept for getConstraints.
                 track.Constrain(MediaConstraints.Parse(argumentJson));
                 return track.Describe().ToJsonString();
             case "apply":
@@ -271,6 +285,117 @@ internal sealed partial class ScriptRunner
         }
 
         return new JsonObject { ["tracks"] = tracks }.ToJsonString();
+    }
+
+    // getDisplayMedia (Screen Capture §5.1, #1515): the secure context and Permissions Policy display-capture
+    // (NotAllowedError without asking), the user activation (InvalidStateError), the options' checks (video not false, no
+    // min, exact or advanced: TypeError), then the host's choice every time (cancelled: NotAllowedError) and the capture backend's screen with the limits
+    // of the constraints (max, else ideal; at most 3840 × 2160 at 30 fps by default). System sound is not shared: audio is
+    // ignored.
+    private async Task<string> GetDisplayMediaAsync(BrowsingContext context, string json)
+    {
+        // The order of Screen Capture §5.1: the policy, the user activation, then the options.
+        var capture = context.Page.Services.Capture;
+        if (!Page.MayAskForPermission(context, _document, [PermissionKind.DisplayCapture]))
+        {
+            return Error("NotAllowedError", "Permission denied");
+        }
+
+        if (!context.Page.HasTransientActivation)
+        {
+            return Error("InvalidStateError", "getDisplayMedia requires transient activation from a user gesture.");
+        }
+
+        var root = MediaConstraints.Parse(json);
+        JsonObject? constraints = null;
+        switch (root?["video"])
+        {
+            case JsonValue value when value.TryGetValue<bool>(out var on) && !on:
+                return Error("TypeError", "video must be requested");
+            case JsonObject video:
+                constraints = video;
+                break;
+        }
+
+        foreach (var part in new[] { root?["video"], root?["audio"] })
+        {
+            if (part is JsonObject asked && (asked.ContainsKey("advanced")
+                || asked.Any(pair => pair.Value is JsonObject range && (range.ContainsKey("min") || range.ContainsKey("exact")))))
+            {
+                return Error("TypeError", "min, exact and advanced constraints are not allowed");
+            }
+        }
+
+        if (capture is null)
+        {
+            return Error("NotAllowedError", "Permission denied");
+        }
+
+        var cursor = Text(constraints?["cursor"]) is "motion" or "never" ? Text(constraints?["cursor"])! : "always";
+        var settings = new ScreenCaptureSettings((int)Limit(constraints?["width"], 3840), (int)Limit(constraints?["height"], 2160),
+            Limit(constraints?["frameRate"], 30), ShowCursor: cursor != "never");
+        var origin = _document.Origin.Serialize();
+        var (requestId, answer) = context.Page.RequestDisplayCaptureAsync(origin, cursor);
+        var chosen = await answer;
+        if (chosen is not { } picked)
+        {
+            return _disposed ? Error("AbortError", "The document is gone") : Error("NotAllowedError", "Permission denied by user");
+        }
+
+        // From here on the host keeps the chosen source open (the portal's session) until it hears that this share ended.
+        if (_disposed)
+        {
+            context.Page.DisplayCaptureEnded(requestId);
+            return Error("AbortError", "The document is gone");
+        }
+
+        ScreenSource screen = picked.Kind switch
+        {
+            DisplayCaptureSourceKind.PipeWire => new PipeWireScreenSource(picked.Descriptor, (uint)picked.NodeId),
+            // A monitor (window 0) only as its area of the screen; the same source as IpcEngineConnection grants out of process.
+            DisplayCaptureSourceKind.X11 => picked.Window == 0
+                ? new X11ScreenSource(picked.Display, 0) { X = picked.X, Y = picked.Y, Width = picked.Width, Height = picked.Height }
+                : new X11ScreenSource(picked.Display, (ulong)picked.Window),
+            _ => new TestScreenSource(Math.Max(1, picked.Width), Math.Max(1, picked.Height), settings.MaxFrameRate),
+        };
+        var share = new ScreenShare(picked.Label, picked.Surface == DisplaySurface.Window ? "window" : "monitor", cursor, settings);
+        CaptureSource source;
+        try
+        {
+            source = await Task.Run(() => CaptureSource.OpenScreen(capture, screen, share, () => context.Page.DisplayCaptureEnded(requestId)));
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or IOException)
+        {
+            context.Page.DisplayCaptureEnded(requestId);
+            return Error("NotReadableError", "Could not start video source");
+        }
+
+        if (_disposed)
+        {
+            source.Close();
+            return Error("AbortError", "The document is gone");
+        }
+
+        var track = new CaptureTrack(Guid.NewGuid().ToString(), this, origin, CaptureIdScope, source, constraints?.DeepClone() as JsonObject);
+        source.Add(track);
+        Started(track);
+        Watch(source);
+        return new JsonObject { ["tracks"] = new JsonArray(track.Describe()) }.ToJsonString();
+
+        static string? Text(JsonNode? node) => node switch
+        {
+            JsonValue value when value.TryGetValue<string>(out var text) => text,
+            JsonObject range => Text(range["ideal"]),
+            _ => null,
+        };
+
+        // A bare number or ideal is what the page would like; max is a limit; the smaller one of both counts.
+        static double Limit(JsonNode? node, double fallback)
+        {
+            static double? Number(JsonNode? value) => value is JsonValue v && v.TryGetValue<double>(out var d) && d > 0 ? d : null;
+            var wanted = node is JsonObject range ? Math.Min(Number(range["max"]) ?? double.MaxValue, Number(range["ideal"]) ?? double.MaxValue) : Number(node) ?? double.MaxValue;
+            return wanted == double.MaxValue ? fallback : Math.Max(1, wanted);
+        }
     }
 
     // applyConstraints: the current device and settings where they still meet the constraints best; otherwise the track

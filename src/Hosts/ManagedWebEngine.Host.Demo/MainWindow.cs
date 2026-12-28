@@ -65,6 +65,9 @@ internal sealed class MainWindow : Window
     // The page records (#1506): shown while a camera or microphone track runs, with the menu "Beenden".
     private readonly Button _capturing = new() { Margin = new Thickness(4, 0, 0, 0), IsVisible = false, Foreground = Brushes.White,
         Background = new SolidColorBrush(Color.FromRgb(0xc6, 0x28, 0x28)) };
+    // The page shares the screen (#1515): shown while a getDisplayMedia track runs, with the menu "Beenden".
+    private readonly Button _sharing = new() { Content = "Bildschirm wird geteilt", Margin = new Thickness(4, 0, 0, 0), IsVisible = false,
+        Foreground = Brushes.White, Background = new SolidColorBrush(Color.FromRgb(0x15, 0x65, 0xc0)) };
     private bool _headersAndFooters;
     /// <summary>The menu entry "Drucken…" of the window's menu "⋮": the print preview (#1485), also Ctrl+P.</summary>
     internal MenuItem PrintMenuItem { get; } = new() { Header = "Drucken…", InputGesture = new KeyGesture(Key.P, KeyModifiers.Control) };
@@ -174,6 +177,12 @@ internal sealed class MainWindow : Window
         var endCapture = new MenuItem { Header = "Beenden" };
         endCapture.Click += (_, _) => _view.Core.StopMediaCapture();
         _capturing.Flyout = new MenuFlyout { Items = { endCapture } };
+        var endSharing = new MenuItem { Header = "Beenden" };
+        endSharing.Click += (_, _) => _view.Core.StopScreenSharing();
+        _sharing.Flyout = new MenuFlyout { Items = { endSharing } };
+        // getDisplayMedia (#1515): the page's request opens the same choice, every time.
+        DisplayCaptureChooser = (origin, showCursor) => ScreenCaptureDialog.SelectAsync(this,
+            new ScreenCaptureOptions { ShowCursor = showCursor, Requester = origin });
         // The window's menu: the print preview (#1485; also Ctrl+P and the page's window.print()) and printing to PDF directly (#1301).
         PrintMenuItem.Click += (_, _) => _ = PrintAsync();
         PrintToPdfMenuItem.Click += (_, _) => _ = PrintToPdfAsync();
@@ -216,8 +225,9 @@ internal sealed class MainWindow : Window
         DockPanel.SetDock(_notWorking, Dock.Right);
         DockPanel.SetDock(_masked, Dock.Right);
         DockPanel.SetDock(_capturing, Dock.Right);
+        DockPanel.SetDock(_sharing, Dock.Right);
         DockPanel.SetDock(_notSecure, Dock.Left);
-        toolbar.Children.AddRange([_back, _forward, _reload, _favicon, _notSecure, _menu, _notWorking, _masked, _capturing, _address]);
+        toolbar.Children.AddRange([_back, _forward, _reload, _favicon, _notSecure, _menu, _notWorking, _masked, _capturing, _sharing, _address]);
 
         _errorBar = new Border { Background = new SolidColorBrush(Color.FromRgb(0xb9, 0x1c, 0x1c)), Child = _error, IsVisible = false };
         _noticeBar = new Border { Background = new SolidColorBrush(Color.FromRgb(0xfe, 0xf3, 0xc7)), Child = _notice, IsVisible = false };
@@ -385,6 +395,7 @@ internal sealed class MainWindow : Window
         _view.Core.PermissionStore = DemoEngine.Permissions;
         _view.Core.PermissionRequested += (_, e) => _permissionDialog.Show(e);
         _view.Core.MediaCaptureChanged += (_, _) => ShowCapture();
+        _view.Core.DisplayCaptureRequested += (_, e) => _ = ChooseDisplayCaptureAsync(e);
         _view.AuthenticatorPromptRequested += (_, e) => _securityKeyDialog.Show(e);
         // The check page learns the desktop session from its address (#1461).
         _view.LinkClicked += (_, e) =>
@@ -552,6 +563,55 @@ internal sealed class MainWindow : Window
         ShowNotice(notice);
     }
 
+    /// <summary>
+    /// Chooses the screen or window of a page's getDisplayMedia (#1515) for the asking origin, with the cursor shown or not.
+    /// Tests replace it.
+    /// </summary>
+    internal Func<string, bool, Task<ScreenCaptureSelection>> DisplayCaptureChooser { get; set; }
+
+    /// <summary>
+    /// A page's getDisplayMedia (#1515): the person chooses a screen or a window (the portal under Wayland, the own dialog under
+    /// X11), every time; the choice goes to the page and stays open until its sharing ended (the web view disposes it). A
+    /// cancelled choice gives the page nothing; no way to share says so in the notice bar.
+    /// </summary>
+    internal async Task ChooseDisplayCaptureAsync(WebViewDisplayCaptureEventArgs request)
+    {
+        request.GetDeferral();
+        try
+        {
+            ScreenCaptureSelection selection;
+            try
+            {
+                selection = await DisplayCaptureChooser(request.Origin, request.Cursor != "never");
+            }
+            catch (Exception exception) when (exception is InvalidOperationException or IOException)
+            {
+                DemoLog.Error($"Screen sharing failed: {exception.Message}", exception);
+                ShowNotice($"Bildschirm teilen fehlgeschlagen: {exception.Message}");
+                return;
+            }
+
+            if (selection.Source is { } source && !_closed)
+            {
+                request.SetSource(source);
+                DemoLog.Info($"Screen sharing for {request.Origin}: {Describe(selection)}");
+            }
+            else if (selection.Source is { } late)
+            {
+                await late.DisposeAsync();
+            }
+            else if (selection.Status == ScreenCaptureStatus.NotAvailable)
+            {
+                ShowNotice(Describe(selection));
+            }
+        }
+        finally
+        {
+            // Whatever happened, the page's promise is answered (without a source unless one was set).
+            request.Complete();
+        }
+    }
+
     /// <summary>The notice of a choice: the source with its size, or that sharing is not possible here; null when cancelled.</summary>
     internal static string? Describe(ScreenCaptureSelection selection)
     {
@@ -700,6 +760,9 @@ internal sealed class MainWindow : Window
     /// <summary>The indicator of a running camera or microphone (#1506).</summary>
     internal Button CaptureIndicator => _capturing;
 
+    /// <summary>"Bildschirm wird geteilt" with the menu "Beenden" (#1515).</summary>
+    internal Button ScreenShareIndicator => _sharing;
+
     // "Kamera aktiv", "Mikrofon aktiv" or both while the page records, with the site in the tooltip.
     private void ShowCapture()
     {
@@ -712,6 +775,8 @@ internal sealed class MainWindow : Window
             _ => "Mikrofon",
         };
         _capturing.Content = what + " aktiv";
+        _sharing.IsVisible = core.IsScreenShared;
+        ToolTip.SetTip(_sharing, core.IsScreenShared && core.MediaCaptureOrigin is { } sharer ? $"{sharer} teilt den Bildschirm" : null);
         ToolTip.SetTip(_capturing, core.MediaCaptureOrigin is { } origin ? $"{origin} verwendet {what}" : null);
     }
 

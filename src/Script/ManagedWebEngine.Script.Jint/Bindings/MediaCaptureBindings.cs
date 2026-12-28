@@ -15,6 +15,8 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 /// (<see cref="IScriptHost.GetUserMedia"/>, <see cref="IScriptHost.MediaTrackCommand"/> and the others, engine-neutral): the
 /// constraints and the answers pass as JSON. mediaDevices is there in every window, so an insecure context and a Permissions
 /// Policy without camera or microphone reject getUserMedia with NotAllowedError (the host refuses them without asking).
+/// getDisplayMedia (#1515) answers with one video track of the screen or window the person chose in the host
+/// (<see cref="IScriptHost.GetDisplayMedia"/>); its settings add displaySurface, cursor and logicalSurface.
 /// </summary>
 internal sealed class MediaCaptureBindings
 {
@@ -27,19 +29,9 @@ internal sealed class MediaCaptureBindings
     {
         _engine = engine;
         var native = new JsObject(engine);
-        native.Set("getUserMedia", new ClrFunction(engine, "getUserMedia", (_, args) =>
-        {
-            var done = args[1];
-            Task<string>? task = null;
-            var completion = new JintRealm.JintCallback(new ClrFunction(_engine, "complete", (_, _) =>
-            {
-                _engine.Call(done, task!.IsCompletedSuccessfully ? task.Result : """{"error":"AbortError","message":"The request failed"}""");
-                JintRealm.RunPromiseJobs(_engine);
-                return JsValue.Undefined;
-            }), [], null);
-            task = host.GetUserMedia(TypeConverter.ToString(args[0]), completion);
-            return task is not null;
-        }));
+        native.Set("getUserMedia", Request("getUserMedia", host.GetUserMedia));
+        // getDisplayMedia (#1515): the same answer as getUserMedia's, one video track of a screen or window.
+        native.Set("getDisplayMedia", Request("getDisplayMedia", host.GetDisplayMedia));
         native.Set("devices", new ClrFunction(engine, "devices", (_, _) => host.EnumerateMediaDevices()));
         native.Set("command", new ClrFunction(engine, "command", (_, args) =>
             host.MediaTrackCommand(TypeConverter.ToString(args[0]), TypeConverter.ToString(args[1]), TypeConverter.ToString(args[2]))));
@@ -61,6 +53,22 @@ internal sealed class MediaCaptureBindings
         }));
         realm.MediaStreamOf = engine.Call(engine.Evaluate(Prepared), native);
     }
+
+    // A native request of the realm's (getUserMedia, getDisplayMedia): its JSON argument goes to the host's call, and the done
+    // callback gets the answer as JSON once it is known (AbortError when the call failed); true when the host took it.
+    private ClrFunction Request(string name, Func<string, ScriptCallback, Task<string>?> call) => new(_engine, name, (_, args) =>
+    {
+        var done = args[1];
+        Task<string>? task = null;
+        var completion = new JintRealm.JintCallback(new ClrFunction(_engine, "complete", (_, _) =>
+        {
+            _engine.Call(done, task!.IsCompletedSuccessfully ? task.Result : """{"error":"AbortError","message":"The request failed"}""");
+            JintRealm.RunPromiseJobs(_engine);
+            return JsValue.Undefined;
+        }), [], null);
+        task = call(TypeConverter.ToString(args[0]), completion);
+        return task is not null;
+    });
 
     // Parsed once per process: every window's realm evaluates the same script.
     private static readonly Prepared<Acornima.Ast.Script> Prepared = Engine.PrepareScript(MediaCaptureScript.Source, SourceUrl);

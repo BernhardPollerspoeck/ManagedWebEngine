@@ -192,6 +192,11 @@ public static class HeadlessRenderer
                     await connection.SendAsync(new PermissionAnswered(page, permission.RequestId, Allowed: false), cancellationToken);
                     break;
 
+                case DisplayCaptureRequested display:
+                    // Nor a screen to choose (#1515): no source, the page gets NotAllowedError.
+                    await connection.SendAsync(new DisplayCaptureAnswered(page, display.RequestId, null), cancellationToken);
+                    break;
+
                 case AuthenticationRequested login:
                     // A render has no person to log in (#1299): cancelled, the server's 401 page is rendered.
                     await connection.SendAsync(new AuthenticationAnswered(page, login.RequestId, Cancelled: true), cancellationToken);

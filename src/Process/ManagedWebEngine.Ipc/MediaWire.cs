@@ -62,6 +62,11 @@ internal enum MediaMessageKind : byte
     // A player's sound to the renderer instead of the device (#1511, a MediaElementAudioSourceNode): on or off (a bool); its
     // blocks of PCM come as Samples with the player's id.
     SetAudioSink = 34,
+    // A screen the person chose (#1515), from the host: the only message on a connection of the host's own, answered with
+    // Reply once taken. The renderer's capture token, then the kind: X11 with the screen's id (the renderer of that token
+    // opens it once), or PipeWire with the node, its descriptor after the message on the socket (Linux; the renderer opens it
+    // once with OpenScreen of kind PipeWireGranted, without a descriptor of its own).
+    GrantScreen = 35,
     // WebCodecs (#1512; from 60 on, as 31 and 32 are taken): a codec's id is given by the renderer, like a player's;
     // CodecSupported and FlushCodec are requests answered with Reply. A decoder's video frames come through its shared memory
     // segment (NeedSegment, Segment, FrameDone by the codec's id), everything else inline.
@@ -229,7 +234,7 @@ internal static class MediaWire
 }
 
 /// <summary>The kinds of screen sources on the wire (#1514).</summary>
-internal enum ScreenSourceKind : byte { PipeWire = 1, X11 = 2, Test = 3 }
+internal enum ScreenSourceKind : byte { PipeWire = 1, X11 = 2, Test = 3, PipeWireGranted = 4 }
 
 /// <summary>The codec parts of the wire (#1512).</summary>
 internal static class CodecWire

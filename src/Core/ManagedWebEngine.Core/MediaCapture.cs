@@ -19,6 +19,8 @@ internal sealed class CaptureSource : IVideoFrameSink, IAudioSampleSink
     private VideoFrame? _black;
     private string? _endedReason;
     private Action<string>? _ended;
+    // A screen's (#1515): runs once when the source stops, so the host lets go of what it kept open for it.
+    private Action? _stopped;
 
     private CaptureSource(MediaConstraints.Selection selection) => Selection = selection;
 
@@ -37,6 +39,9 @@ internal sealed class CaptureSource : IVideoFrameSink, IAudioSampleSink
             [new CaptureFormat(0, 0, 0, sampleRate, channels)]);
         return new CaptureSource(new MediaConstraints.Selection(device, null, new AudioCaptureSettings(sampleRate, channels), 0)) { FromGraph = true };
     }
+
+    /// <summary>A screen or window of getDisplayMedia (#1515): what is shared and with which limits; null for a camera or microphone.</summary>
+    public ScreenShare? Screen { get; private init; }
 
     public CaptureDevice Device => Selection.Device;
 
@@ -87,6 +92,40 @@ internal sealed class CaptureSource : IVideoFrameSink, IAudioSampleSink
         return source;
     }
 
+    /// <summary>
+    /// Opens <paramref name="screen"/> for getDisplayMedia (#1515) with the limits of <paramref name="share"/>; the backend's
+    /// exception passes through. <paramref name="stopped"/> runs once when the source stops (its last track, or
+    /// <see cref="Close"/>).
+    /// </summary>
+    public static CaptureSource OpenScreen(ICaptureBackend backend, ScreenSource screen, ScreenShare share, Action stopped)
+    {
+        var device = new CaptureDevice(CaptureDeviceKind.VideoInput, screen.Id, share.Label, string.Empty, []);
+        var settings = share.Settings;
+        var source = new CaptureSource(new MediaConstraints.Selection(device,
+            new VideoCaptureSettings(settings.MaxWidth, settings.MaxHeight, settings.MaxFrameRate), null, 0))
+        {
+            Screen = share,
+        };
+        var stream = backend.OpenScreen(screen, settings, source);
+        source._stopped = stopped;
+        stream.Ended += (_, e) => source.End(e.Message);
+        lock (source._lock)
+        {
+            source._stream = stream;
+        }
+
+        return source;
+    }
+
+    /// <summary>The size of the last frame (a screen's settings show the size its frames have); null before the first.</summary>
+    public (int Width, int Height)? LastSize()
+    {
+        lock (_lock)
+        {
+            return _last is { } frame ? (frame.Width, frame.Height) : null;
+        }
+    }
+
     private void End(string reason)
     {
         Action<string>? ended;
@@ -124,8 +163,7 @@ internal sealed class CaptureSource : IVideoFrameSink, IAudioSampleSink
             }
         }
 
-        stop?.Stop();
-        stop?.Dispose();
+        Stopped(stop);
     }
 
     /// <summary>Stops a source that no track took (getUserMedia failed or its document went away meanwhile).</summary>
@@ -137,8 +175,19 @@ internal sealed class CaptureSource : IVideoFrameSink, IAudioSampleSink
             (stop, _stream, _closed) = (_stream, null, true);
         }
 
-        stop?.Stop();
-        stop?.Dispose();
+        Stopped(stop);
+    }
+
+    private void Stopped(ICaptureStream? stream)
+    {
+        if (stream is null)
+        {
+            return;
+        }
+
+        stream.Stop();
+        stream.Dispose();
+        Interlocked.Exchange(ref _stopped, null)?.Invoke();
     }
 
     /// <summary>The last frame of the camera, for an element that shows the track from now on; null before the first.</summary>
@@ -232,12 +281,15 @@ internal sealed class CaptureTrack(string id, ScriptRunner owner, string origin,
 
     public bool IsVideo => Source.Device.Kind == CaptureDeviceKind.VideoInput;
 
+    /// <summary>Whether the track shares a screen or a window (getDisplayMedia, #1515).</summary>
+    public bool IsScreen => Source.Screen is not null;
+
     public volatile bool Enabled = true;
 
     public bool Ended { get; private set; }
 
     /// <summary>The track's state for the realm: id, kind, label, settings, capabilities and constraints.</summary>
-    public JsonObject Describe() => new()
+    public JsonObject Describe() => Source.Screen is { } screen ? DescribeScreen(screen) : new()
     {
         ["id"] = Id,
         ["kind"] = IsVideo ? "video" : "audio",
@@ -246,6 +298,43 @@ internal sealed class CaptureTrack(string id, ScriptRunner owner, string origin,
         ["capabilities"] = MediaConstraints.Capabilities(Source.Device, IdScope),
         ["constraints"] = Constraints?.DeepClone() ?? new JsonObject(),
     };
+
+    // A screen's track (#1515): the size of its frames (the limits before the first), displaySurface, cursor and logicalSurface.
+    private JsonObject DescribeScreen(ScreenShare screen)
+    {
+        var settings = screen.Settings;
+        var (width, height) = Source.LastSize() ?? (settings.MaxWidth, settings.MaxHeight);
+        return new JsonObject
+        {
+            ["id"] = Id,
+            ["kind"] = "video",
+            ["label"] = screen.Label,
+            ["settings"] = new JsonObject
+            {
+                ["deviceId"] = MediaConstraints.IdFor(IdScope, Source.Device.Id),
+                ["width"] = width,
+                ["height"] = height,
+                ["frameRate"] = settings.MaxFrameRate,
+                ["aspectRatio"] = Math.Round((double)width / Math.Max(1, height), 10),
+                ["resizeMode"] = "crop-and-scale",
+                ["displaySurface"] = screen.Surface,
+                ["cursor"] = screen.Cursor,
+                ["logicalSurface"] = true,
+            },
+            ["capabilities"] = new JsonObject
+            {
+                ["deviceId"] = MediaConstraints.IdFor(IdScope, Source.Device.Id),
+                ["width"] = new JsonObject { ["min"] = 1, ["max"] = settings.MaxWidth },
+                ["height"] = new JsonObject { ["min"] = 1, ["max"] = settings.MaxHeight },
+                ["frameRate"] = new JsonObject { ["min"] = 1.0, ["max"] = settings.MaxFrameRate },
+                ["resizeMode"] = new JsonArray("none", "crop-and-scale"),
+                ["displaySurface"] = screen.Surface,
+                ["cursor"] = new JsonArray(screen.Cursor),
+                ["logicalSurface"] = true,
+            },
+            ["constraints"] = Constraints?.DeepClone() ?? new JsonObject(),
+        };
+    }
 
     /// <summary>The track shows from now on in <paramref name="element"/> (its srcObject holds it); the last frame at once.</summary>
     public void Attach(MediaElement element)
@@ -367,3 +456,9 @@ internal sealed class CaptureTrack(string id, ScriptRunner owner, string origin,
         }
     }
 }
+
+/// <summary>
+/// What a getDisplayMedia track shares (#1515): its label, displaySurface ("monitor" or "window"), cursor ("always", "motion" or
+/// "never") and the limits the capture backend keeps (size and frame rate from the page's constraints).
+/// </summary>
+internal sealed record ScreenShare(string Label, string Surface, string Cursor, ScreenCaptureSettings Settings);

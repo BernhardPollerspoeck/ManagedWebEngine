@@ -304,7 +304,7 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
             {
                 foreach (var framePage in FramePagesOf(page))
                 {
-                    Send(framePage, new StopMediaCapture(framePage.Create.Page));
+                    Send(framePage, new StopMediaCapture(framePage.Create.Page, ((StopMediaCapture)message).ScreenOnly));
                 }
             }
 
@@ -677,6 +677,13 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                     continue;
                 }
 
+                if (message is DisplayCaptureRequested display && !SameSite(page.Url, display.Origin))
+                {
+                    // As a permission request (#1515): a renderer that names another site's origin gets no screen.
+                    Send(page, new DisplayCaptureAnswered(page.Create.Page, display.RequestId, null));
+                    continue;
+                }
+
                 if (message is PermissionRequested permission && !SameSite(page.Url, permission.Origin))
                 {
                     // A top-level renderer names an origin of another site than its page's (#1504): refused, so a compromised
@@ -975,6 +982,10 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 framePage.Capture = capture;
                 CaptureChanged(TopOf(framePage));
                 break;
+            case DisplayCaptureRequested display:
+                // getDisplayMedia in a frame of its own process (#1515) is not offered: no source, NotAllowedError.
+                Send(framePage, new DisplayCaptureAnswered(framePage.Create.Page, display.RequestId, null));
+                break;
             case PermissionRequested request when !SameSite(framePage.FrameUrl, request.Origin):
                 // A renderer names an origin of another site than the one the manager sent its frame to: refused, so a
                 // compromised renderer cannot use another site's stored permissions (#1504).
@@ -1084,14 +1095,14 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
         }
     }
 
-    // Called under _lock: the camera and microphone state of the top-level page and its frames (#1506) as one, to the host
+    // Called under _lock: the camera, microphone and screen state of the top-level page and its frames (#1506, #1515) as one, to the host
     // when it changed: on while a track runs in any of them, the origin of the newest; off after the last.
     private void CaptureChanged(PageState top)
     {
         var running = new[] { top }.Concat(FramePagesOf(top)).Select(p => p.Capture)
-            .OfType<MediaCaptureStateChanged>().Where(c => c.Camera || c.Microphone).ToList();
+            .OfType<MediaCaptureStateChanged>().Where(c => c.Camera || c.Microphone || c.Screen).ToList();
         var state = new MediaCaptureStateChanged(top.Create.Page, running.Count > 0 ? running[^1].Origin : string.Empty,
-            running.Any(c => c.Camera), running.Any(c => c.Microphone));
+            running.Any(c => c.Camera), running.Any(c => c.Microphone), running.Any(c => c.Screen));
         if (state == top.CaptureShown || (top.CaptureShown is null && running.Count == 0))
         {
             return;

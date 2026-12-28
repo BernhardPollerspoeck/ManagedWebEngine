@@ -348,6 +348,54 @@ public sealed class SiteIsolationTests
         Assert.IsType<ConsoleMessage>(await reader.UntilAsync(m => m is ConsoleMessage { Text: "capture ended" }));
     }
 
+    [Fact]
+    public async Task Screen_sharing_crosses_the_renderer_and_the_media_process_and_a_cross_site_frame_gets_no_choice()
+    {
+        // #1515: the 127.0.0.1 page asks the host through the manager (cancelled: NotAllowedError); its localhost frame in its
+        // own process gets NotAllowedError without the host hearing of it; then the test screen opens in the media process, the
+        // host hears the page share the screen, and its screen-only stop ends the track and lets go of the choice.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(90));
+        await using var server = new TwoSiteServer();
+        await using var manager = new RendererProcessManager(HeadlessEngine.RendererPath, ["--no-caret-blink"],
+            new RendererProcessOptions { FakeCaptureDevices = true });
+        await using var reader = new Reader(manager, timeout.Token);
+        await manager.SendAsync(new CreatePage(CrossSite, 400, 340, 1), timeout.Token);
+        await manager.SendAsync(new Navigate(CrossSite, new NavigationId(1), server.Url("127.0.0.1", "/display.html")), timeout.Token);
+        await reader.UntilAsync(m => m is ConsoleMessage { Text: "frame ready" });
+        var time = 0L;
+        async Task Click(float y)
+        {
+            await manager.SendAsync(new PointerInput(CrossSite, PointerAction.Down, 5, y, MouseButton.Left, MouseButtons.Left, Modifiers.None, ++time), timeout.Token);
+            await manager.SendAsync(new PointerInput(CrossSite, PointerAction.Up, 5, y, MouseButton.Left, MouseButtons.None, Modifiers.None, ++time), timeout.Token);
+        }
+
+        await Click(300);
+        var cancelled = (DisplayCaptureRequested)await reader.UntilAsync(m => m is DisplayCaptureRequested);
+        Assert.Equal((CrossSite, server.Url("127.0.0.1", "")), (cancelled.Page, cancelled.Origin));
+        await manager.SendAsync(new DisplayCaptureAnswered(CrossSite, cancelled.RequestId, null), timeout.Token);
+        await reader.UntilAsync(m => m is ConsoleMessage { Text: "display NotAllowedError" });
+
+        await Click(5);
+        await reader.UntilAsync(m => m is ConsoleMessage { Text: "frame display NotAllowedError" });
+        Assert.Single(reader.Seen.OfType<DisplayCaptureRequested>());
+
+        await Click(300);
+        var asked = (DisplayCaptureRequested)await reader.UntilAsync(m => m is DisplayCaptureRequested);
+        await manager.SendAsync(new DisplayCaptureAnswered(CrossSite, asked.RequestId,
+            new DisplayCaptureSource(DisplayCaptureSourceKind.Test, DisplaySurface.Window, "Editor", Width: 320, Height: 240)), timeout.Token);
+        var result = (ConsoleMessage)await reader.UntilAsync(m => m is ConsoleMessage { Text: var text } && text.StartsWith("display ", StringComparison.Ordinal));
+        Assert.SkipWhen(result.Text == "display NotReadableError", "The media process has no test source on this machine (GStreamer is not installed).");
+        Assert.Equal("display live window", result.Text);
+        Assert.Equal(new MediaCaptureStateChanged(CrossSite, server.Url("127.0.0.1", ""), false, false, Screen: true),
+            await reader.UntilAsync(m => m is MediaCaptureStateChanged));
+
+        await manager.SendAsync(new StopMediaCapture(CrossSite, ScreenOnly: true), timeout.Token);
+        await reader.UntilAsync(m => m is ConsoleMessage { Text: "display ended" });
+        Assert.Equal(new MediaCaptureStateChanged(CrossSite, string.Empty, false, false), await reader.UntilAsync(m => m is MediaCaptureStateChanged));
+        Assert.Equal(new DisplayCaptureEnded(CrossSite, asked.RequestId), await reader.UntilAsync(m => m is DisplayCaptureEnded));
+    }
+
     [Theory]
     [InlineData("https://login.example.com", "login.example.com", true)]
     [InlineData("https://login.example.com", "example.com", true)]
@@ -492,6 +540,28 @@ public sealed class SiteIsolationTests
                     ? "<!DOCTYPE html><html><body><script>navigator.mediaDevices.getUserMedia({ video: true }).then((s) => {"
                       + " s.getVideoTracks()[0].onended = () => console.log('capture ended'); console.log('capture live'); },"
                       + " (e) => console.log('capture ' + e.name));</script></body></html>"
+                    : context.Request.Url.AbsolutePath == "/display.html"
+                    ? $$"""
+                      <!DOCTYPE html><html><body style="margin:0;height:340px">
+                      <iframe src="{{Url("localhost", "/display-frame.html")}}" allow="display-capture" style="display:block;border:0;width:360px;height:200px"></iframe>
+                      <script>
+                        // The clicks below the iframe share the screen.
+                        document.body.addEventListener('click', () => navigator.mediaDevices.getDisplayMedia().then((s) => {
+                          const t = s.getVideoTracks()[0];
+                          t.onended = () => console.log('display ended');
+                          console.log('display live ' + t.getSettings().displaySurface);
+                        }, (e) => console.log('display ' + e.name)));
+                      </script>
+                      </body></html>
+                      """
+                    : context.Request.Url.AbsolutePath == "/display-frame.html"
+                    ? """
+                      <!DOCTYPE html><html><body style="margin:0;height:200px"><script>
+                        document.body.onclick = () => navigator.mediaDevices.getDisplayMedia().then(
+                          () => console.log('frame display live'), (e) => console.log('frame display ' + e.name));
+                        console.log('frame ready');
+                      </script></body></html>
+                      """
                     : context.Request.Url.AbsolutePath == "/fullscreen.html"
                     ? $$"""
                       <!DOCTYPE html><html><body style="margin:0;height:340px;background:#0000ff">

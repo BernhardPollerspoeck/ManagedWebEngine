@@ -920,6 +920,14 @@ public interface IScriptHost
     Task<string>? GetUserMedia(string constraintsJson, ScriptCallback completion) => null;
 
     /// <summary>
+    /// <c>navigator.mediaDevices.getDisplayMedia</c> of a window (#1515) with <paramref name="optionsJson"/> (a
+    /// DisplayMediaStreamOptions object as JSON: video and audio): as <see cref="GetUserMedia"/>, the answer holds one video track
+    /// whose settings have displaySurface and cursor, or an error (TypeError, InvalidStateError, NotAllowedError,
+    /// NotReadableError). Null: no media devices (a worker).
+    /// </summary>
+    Task<string>? GetDisplayMedia(string optionsJson, ScriptCallback completion) => null;
+
+    /// <summary>
     /// <c>enumerateDevices</c> (#1506): the cameras and microphones as a JSON array of MediaDeviceInfo (deviceId, kind, label,
     /// groupId); before the document was given a device, one entry per kind with empty ids and labels.
     /// </summary>

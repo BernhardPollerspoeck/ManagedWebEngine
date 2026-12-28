@@ -2,11 +2,12 @@ namespace ManagedWebEngine.Script.Bindings;
 
 /// <summary>
 /// Media Capture and Streams in JavaScript, shared by both script engines (#1506, #1578): <c>navigator.mediaDevices</c>
-/// (getUserMedia, enumerateDevices, getSupportedConstraints, devicechange), MediaStream, MediaStreamTrack (stop, enabled,
+/// (getUserMedia, getDisplayMedia of #1515, enumerateDevices, getSupportedConstraints, devicechange), MediaStream, MediaStreamTrack (stop, enabled,
 /// muted, onended, getSettings, getConstraints, getCapabilities, applyConstraints, clone), MediaDeviceInfo, InputDeviceInfo,
 /// OverconstrainedError and <c>HTMLMediaElement.srcObject</c>, on top of the realm's Navigator, HTMLMediaElement,
 /// EventTarget, Event and DOMException. The engine passes the native operations over the host's capture (the <c>native</c>
 /// argument): getUserMedia(constraintsJson, done) (false when the host has no media devices; done gets the answer's JSON),
+/// getDisplayMedia(optionsJson, done) (the same, for a screen or window the person chose),
 /// devices() (the device list's JSON), command(trackId, command, argumentJson), listen(onEvent) (onEvent(type, trackId)) and
 /// setSource(element, trackIds) (comma-separated live track ids, or null for no stream). Constraints and answers pass as JSON.
 /// </summary>
@@ -187,6 +188,18 @@ public static class MediaCaptureScript
           }
           tag(InputDeviceInfo, 'InputDeviceInfo');
 
+          // getUserMedia's and getDisplayMedia's request: the host's answer becomes a MediaStream or the error it names.
+          const ask = (request, options, resolve, reject, fail) => {
+            const started = request(JSON.stringify(options), (json) => {
+              const answer = JSON.parse(json);
+              if (answer.error === 'OverconstrainedError') reject(new OverconstrainedError(answer.constraint, answer.message));
+              else if (answer.error === 'TypeError') fail(answer.message);
+              else if (answer.error) reject(new DOMException(answer.message, answer.error));
+              else resolve(new MediaStream(answer.tracks.map((info) => new MediaStreamTrack(KEY, info, false))));
+            });
+            if (!started) reject(new DOMException('Permission denied', 'NotAllowedError'));
+          };
+
           class MediaDevices extends EventTarget {
             constructor(key) {
               if (key !== KEY) throw new TypeError('Illegal constructor');
@@ -198,7 +211,7 @@ public static class MediaCaptureScript
             getSupportedConstraints() {
               return {
                 aspectRatio: true, autoGainControl: true, channelCount: true, deviceId: true, echoCancellation: true, facingMode: true,
-                frameRate: true, groupId: true, height: true, noiseSuppression: true, resizeMode: true, sampleRate: true, sampleSize: true, width: true,
+                displaySurface: true, frameRate: true, groupId: true, height: true, noiseSuppression: true, resizeMode: true, sampleRate: true, sampleSize: true, width: true,
               };
             }
             getUserMedia(constraints) {
@@ -209,16 +222,16 @@ public static class MediaCaptureScript
                 const pick = (value) => value !== null && typeof value === 'object' ? plain(value) : !!value;
                 const audio = pick(constraints.audio), video = pick(constraints.video);
                 if (!audio && !video) { fail('At least one of audio and video must be requested'); return; }
-                const started = native.getUserMedia(JSON.stringify({ audio, video }), (json) => {
-                  const answer = JSON.parse(json);
-                  if (answer.error === 'OverconstrainedError') reject(new OverconstrainedError(answer.constraint, answer.message));
-                  else if (answer.error === 'TypeError') fail(answer.message);
-                  else if (answer.error) reject(new DOMException(answer.message, answer.error));
-                  else {
-                    resolve(new MediaStream(answer.tracks.map((info) => new MediaStreamTrack(KEY, info, false))));
-                  }
-                });
-                if (!started) reject(new DOMException('Permission denied', 'NotAllowedError'));
+                ask(native.getUserMedia, { audio, video }, resolve, reject, fail);
+              });
+            }
+            getDisplayMedia(options) {
+              return new Promise((resolve, reject) => {
+                const fail = (message) => reject(new TypeError(`Failed to execute 'getDisplayMedia' on 'MediaDevices': ${message}`));
+                if (options === undefined) options = {};
+                if (options === null || typeof options !== 'object') { fail("parameter 1 is not of type 'DisplayMediaStreamOptions'."); return; }
+                const pick = (value, fallback) => value === undefined ? fallback : value !== null && typeof value === 'object' ? plain(value) : !!value;
+                ask(native.getDisplayMedia, { video: pick(options.video, true), audio: pick(options.audio, false) }, resolve, reject, fail);
               });
             }
           }

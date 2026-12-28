@@ -67,11 +67,20 @@ public sealed record PipeWireScreenSource(int Descriptor, uint NodeId) : ScreenS
 
 /// <summary>
 /// An X11 screen (<paramref name="WindowId"/> 0: the whole screen, the root window) or a window (its XID), on the display
-/// <paramref name="Display"/> (null: the DISPLAY of the process).
+/// <paramref name="Display"/> (null: the DISPLAY of the process). With a <see cref="Width"/> above 0 only the area of the
+/// screen at <see cref="X"/>, <see cref="Y"/> of <see cref="Width"/> × <see cref="Height"/> is recorded (#1515: one monitor).
 /// </summary>
 public sealed record X11ScreenSource(string? Display, ulong WindowId) : ScreenSource
 {
-    public override string Id => $"x11:{Display}:{WindowId}";
+    public int X { get; init; }
+
+    public int Y { get; init; }
+
+    public int Width { get; init; }
+
+    public int Height { get; init; }
+
+    public override string Id => Width > 0 ? $"x11:{Display}:{WindowId}:{X},{Y},{Width}x{Height}" : $"x11:{Display}:{WindowId}";
 }
 
 /// <summary>

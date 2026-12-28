@@ -23,7 +23,9 @@ internal sealed class MediaCaptureBindings
         void Set(string name, Func<object[], object> body) =>
             native.DefineOwn(name, new PropertySlot(new NativeFunction(realm, name, 0, (_, args) => body(args)), PropertyFlags.All));
 
-        Set("getUserMedia", args =>
+        // A request (getUserMedia, getDisplayMedia of #1515): its JSON argument goes to the host's call, and the done callback
+        // gets the answer as JSON once it is known (AbortError when the call failed); true when the host took it.
+        void Request(string name, Func<string, ScriptCallback, Task<string>?> call) => Set(name, args =>
         {
             var done = WebIdl.Arg(args, 1);
             Task<string>? task = null;
@@ -33,9 +35,12 @@ internal sealed class MediaCaptureBindings
                     [task!.IsCompletedSuccessfully ? task.Result : """{"error":"AbortError","message":"The request failed"}"""], "done");
                 return Undefined.Value;
             }));
-            task = host.GetUserMedia(Str(args, 0), completion);
+            task = call(Str(args, 0), completion);
             return task is not null;
         });
+
+        Request("getUserMedia", host.GetUserMedia);
+        Request("getDisplayMedia", host.GetDisplayMedia);
         Set("devices", _ => host.EnumerateMediaDevices());
         Set("command", args => host.MediaTrackCommand(Str(args, 0), Str(args, 1), Str(args, 2)));
         Set("listen", args =>
