@@ -57,6 +57,38 @@ internal sealed class TestHost : IScriptHost
 
     public void QueueMicrotask(ScriptCallback callback) => Microtasks.Enqueue(callback);
 
+    /// <summary>The WebAssembly engine of the realm (#1496); null: no WebAssembly global.</summary>
+    public ManagedWebEngine.Wasm.IWasmEngine? Wasm { get; init; }
+
+    /// <summary>Compiles at once; the completion runs as a task of its own after the microtasks (queued as a timer).</summary>
+    public Task<ManagedWebEngine.Wasm.IWasmModule> CompileWasm(byte[] bytes, ScriptCallback completion)
+    {
+        Timers.Enqueue(completion);
+        try
+        {
+            return Task.FromResult(Wasm!.Compile(bytes));
+        }
+        catch (ManagedWebEngine.Wasm.WasmCompileError e)
+        {
+            return Task.FromException<ManagedWebEngine.Wasm.IWasmModule>(e);
+        }
+    }
+
+    /// <summary>The state every media element reports (#1496); null: the elements have no media.</summary>
+    public ScriptMediaState? MediaState { get; set; }
+
+    /// <summary>The media commands of the page, as "command value".</summary>
+    public List<string> MediaCommands { get; } = [];
+
+    public ScriptMediaState? GetMediaState(Element media) => MediaState;
+
+    public void MediaCommand(Element media, ScriptMediaCommand command, double value) =>
+        MediaCommands.Add(FormattableString.Invariant($"{command} {value}"));
+
+    public string CanPlayMediaType(string type) => type.StartsWith("video/mp4", StringComparison.Ordinal) ? "maybe" : string.Empty;
+
+    public bool IsMediaSourceTypeSupported(string type) => type.StartsWith("video/mp4", StringComparison.Ordinal);
+
     public bool MatchesSelector(Element element, string selectors) => throw new NotSupportedException();
 
     public Element? QuerySelector(Node root, string selectors) => throw new NotSupportedException();
