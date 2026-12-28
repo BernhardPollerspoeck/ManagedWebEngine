@@ -285,9 +285,9 @@ internal sealed partial class ScriptRunner
         return new JsonObject { ["tracks"] = tracks }.ToJsonString();
     }
 
-    // getDisplayMedia (Screen Capture §5.1, #1515): the options' checks (video not false, no min, exact or advanced), the
-    // user activation (InvalidStateError), the secure context and Permissions Policy display-capture (NotAllowedError without
-    // asking), then the host's choice every time (cancelled: NotAllowedError) and the capture backend's screen with the limits
+    // getDisplayMedia (Screen Capture §5.1, #1515): the secure context and Permissions Policy display-capture
+    // (NotAllowedError without asking), the user activation (InvalidStateError), the options' checks (video not false, no
+    // min, exact or advanced: TypeError), then the host's choice every time (cancelled: NotAllowedError) and the capture backend's screen with the limits
     // of the constraints (max, else ideal; at most 3840 × 2160 at 30 fps by default). System sound is not shared: audio is
     // ignored.
     private async Task<string> GetDisplayMediaAsync(BrowsingContext context, string json)
@@ -350,7 +350,10 @@ internal sealed partial class ScriptRunner
         ScreenSource screen = picked.Kind switch
         {
             DisplayCaptureSourceKind.PipeWire => new PipeWireScreenSource(picked.Descriptor, (uint)picked.NodeId),
-            DisplayCaptureSourceKind.X11 => new X11ScreenSource(picked.Display, (ulong)picked.Window),
+            // A monitor (window 0) only as its area of the screen; the same source as IpcEngineConnection grants out of process.
+            DisplayCaptureSourceKind.X11 => picked.Window == 0
+                ? new X11ScreenSource(picked.Display, 0) { X = picked.X, Y = picked.Y, Width = picked.Width, Height = picked.Height }
+                : new X11ScreenSource(picked.Display, (ulong)picked.Window),
             _ => new TestScreenSource(Math.Max(1, picked.Width), Math.Max(1, picked.Height), settings.MaxFrameRate),
         };
         var share = new ScreenShare(picked.Label, picked.Surface == DisplaySurface.Window ? "window" : "monitor", cursor, settings);

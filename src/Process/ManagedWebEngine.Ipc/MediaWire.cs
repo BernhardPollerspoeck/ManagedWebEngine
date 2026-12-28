@@ -56,9 +56,10 @@ internal enum MediaMessageKind : byte
     // A screen opened under the stream id in the payload (#1514), answered and stopped as a camera, its frames as a camera's.
     // The payload is the stream id, then the source's kind and its fields; a PipeWire stream's descriptor follows the message on the socket (Linux).
     OpenScreen = 32,
-    // The portal's PipeWire remote of a screen the person chose (#1515), from the host: the only message on a connection of
-    // the host's own, with the renderer's capture token and the node; the descriptor follows on the socket (Linux). The
-    // renderer of that token opens it once with OpenScreen of kind PipeWireGranted, without a descriptor of its own.
+    // A screen the person chose (#1515), from the host: the only message on a connection of the host's own, answered with
+    // Reply once taken. The renderer's capture token, then the kind: X11 with the screen's id (the renderer of that token
+    // opens it once), or PipeWire with the node, its descriptor after the message on the socket (Linux; the renderer opens it
+    // once with OpenScreen of kind PipeWireGranted, without a descriptor of its own).
     GrantScreen = 33,
     // WebCodecs (#1512; from 60 on, as 31 and 32 are taken): a codec's id is given by the renderer, like a player's;
     // CodecSupported and FlushCodec are requests answered with Reply. A decoder's video frames come through its shared memory

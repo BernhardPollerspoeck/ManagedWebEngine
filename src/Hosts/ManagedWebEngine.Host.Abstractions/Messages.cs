@@ -1198,11 +1198,12 @@ public sealed record DisplayCaptureEnded(PageId Page, long RequestId) : EngineMe
 /// A screen or window the person chose for getDisplayMedia (#1515), as the engine's capture backend opens it: Kind says which
 /// fields count. <see cref="DisplayCaptureSourceKind.PipeWire"/>: the portal's PipeWire remote (Descriptor, a file descriptor
 /// of the host's process that the host keeps open while the share runs) and its NodeId; <see cref="DisplayCaptureSourceKind.X11"/>:
-/// Display (null: the default) and Window (0: the whole screen); <see cref="DisplayCaptureSourceKind.Test"/>: the capture
+/// Display (null: the default) and Window (a window's XID; 0: the screen, of which only the monitor's area at X, Y of
+/// Width × Height is recorded, the whole screen when Width is 0); <see cref="DisplayCaptureSourceKind.Test"/>: the capture
 /// backend's moving test picture of Width × Height. Surface is what the page sees as displaySurface, Label the track's label.
 /// </summary>
 public readonly record struct DisplayCaptureSource(DisplayCaptureSourceKind Kind, DisplaySurface Surface, string Label, int Descriptor = -1,
-    long NodeId = 0, string? Display = null, long Window = 0, int Width = 0, int Height = 0);
+    long NodeId = 0, string? Display = null, long Window = 0, int Width = 0, int Height = 0, int X = 0, int Y = 0);
 
 /// <summary>Which capture source a <see cref="DisplayCaptureSource"/> names (#1515).</summary>
 public enum DisplayCaptureSourceKind

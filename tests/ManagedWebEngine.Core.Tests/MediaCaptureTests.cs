@@ -177,6 +177,17 @@ public sealed class MediaCaptureTests
         Assert.Equal("ended,ended", await session.WaitForAsync("out.join(',')", "ended,ended"));
         Assert.False((await session.NextMessageAsync<MediaCaptureStateChanged>(m => !m.Screen)).Screen);
         Assert.Equal(new DisplayCaptureEnded(Page, closing.RequestId), await session.NextMessageAsync<DisplayCaptureEnded>());
+
+        // An X11 monitor reaches the capture backend as its area of the screen, not as the whole screen; this backend cannot
+        // open it (NotReadableError), and the host hears that the choice ended.
+        await session.ClickAsync(origin);
+        await session.EvaluateAsync("share()");
+        var monitor = await session.NextMessageAsync<DisplayCaptureRequested>();
+        await session.SendAsync(new DisplayCaptureAnswered(Page, monitor.RequestId,
+            new DisplayCaptureSource(DisplayCaptureSourceKind.X11, DisplaySurface.Monitor, "HDMI-1", Width: 1280, Height: 1024, X: 1920, Y: 0)));
+        Assert.Equal("NotReadableError", await session.WaitForAsync("window.got ?? ''", "NotReadableError"));
+        Assert.Equal(new Media.X11ScreenSource(null, 0) { X = 1920, Y = 0, Width = 1280, Height = 1024 }, capture.LastScreen);
+        Assert.Equal(new DisplayCaptureEnded(Page, monitor.RequestId), await session.NextMessageAsync<DisplayCaptureEnded>());
     }
 
     [Fact]

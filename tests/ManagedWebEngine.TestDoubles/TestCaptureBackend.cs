@@ -78,6 +78,7 @@ public sealed class TestCaptureBackend : ICaptureBackend
     public ICaptureStream OpenScreen(ScreenSource source, ScreenCaptureSettings settings, IVideoFrameSink frames)
     {
         // Scaled down into the limits with the aspect ratio kept, as the real backends do.
+        LastScreen = source;
         if (source is not TestScreenSource test)
         {
             throw new ArgumentException($"No screen {source.Id}.", nameof(source));
@@ -94,6 +95,9 @@ public sealed class TestCaptureBackend : ICaptureBackend
         stream.Push();
         return stream;
     }
+
+    /// <summary>The last screen source asked for (#1515), also one this backend does not know.</summary>
+    public ScreenSource? LastScreen { get; private set; }
 
     /// <summary>The settings of the open screen (#1515); null when none is open.</summary>
     public ScreenCaptureSettings? OpenScreenSettings

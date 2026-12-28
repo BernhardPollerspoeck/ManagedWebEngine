@@ -577,34 +577,39 @@ internal sealed class MainWindow : Window
     internal async Task ChooseDisplayCaptureAsync(WebViewDisplayCaptureEventArgs request)
     {
         request.GetDeferral();
-        ScreenCaptureSelection selection;
         try
         {
-            selection = await DisplayCaptureChooser(request.Origin, request.Cursor != "never");
+            ScreenCaptureSelection selection;
+            try
+            {
+                selection = await DisplayCaptureChooser(request.Origin, request.Cursor != "never");
+            }
+            catch (Exception exception) when (exception is InvalidOperationException or IOException)
+            {
+                DemoLog.Error($"Screen sharing failed: {exception.Message}", exception);
+                ShowNotice($"Bildschirm teilen fehlgeschlagen: {exception.Message}");
+                return;
+            }
+
+            if (selection.Source is { } source && !_closed)
+            {
+                request.SetSource(source);
+                DemoLog.Info($"Screen sharing for {request.Origin}: {Describe(selection)}");
+            }
+            else if (selection.Source is { } late)
+            {
+                await late.DisposeAsync();
+            }
+            else if (selection.Status == ScreenCaptureStatus.NotAvailable)
+            {
+                ShowNotice(Describe(selection));
+            }
         }
-        catch (Exception exception) when (exception is InvalidOperationException or IOException)
+        finally
         {
-            DemoLog.Error($"Screen sharing failed: {exception.Message}", exception);
-            ShowNotice($"Bildschirm teilen fehlgeschlagen: {exception.Message}");
+            // Whatever happened, the page's promise is answered (without a source unless one was set).
             request.Complete();
-            return;
         }
-
-        if (selection.Source is { } source && !_closed)
-        {
-            request.SetSource(source);
-            DemoLog.Info($"Screen sharing for {request.Origin}: {Describe(selection)}");
-        }
-        else if (selection.Source is { } late)
-        {
-            await late.DisposeAsync();
-        }
-        else if (selection.Status == ScreenCaptureStatus.NotAvailable)
-        {
-            ShowNotice(Describe(selection));
-        }
-
-        request.Complete();
     }
 
     /// <summary>The notice of a choice: the source with its size, or that sharing is not possible here; null when cancelled.</summary>

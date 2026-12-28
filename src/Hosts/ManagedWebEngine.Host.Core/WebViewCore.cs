@@ -301,7 +301,10 @@ public sealed class WebViewCore
     /// <summary>The origin of the document that records (the newest, when several do); null when nothing runs.</summary>
     public string? MediaCaptureOrigin { get; private set; }
 
-    /// <summary>Ends every camera and microphone track of the page (#1506); its tracks fire ended and the devices are freed.</summary>
+    /// <summary>
+    /// Ends every camera and microphone track of the page (#1506) and its screen sharing (#1515); its tracks fire ended and the
+    /// devices are freed. <see cref="StopScreenSharing"/> ends only the screen sharing.
+    /// </summary>
     public void StopMediaCapture()
     {
         if (IsCameraActive || IsMicrophoneActive || IsScreenShared)
@@ -338,9 +341,9 @@ public sealed class WebViewCore
     {
         var args = new WebViewDisplayCaptureEventArgs(request.Origin, request.Cursor, (source, keepAlive) => OnContext(() =>
         {
-            if (source is null)
+            if (source is null || _pageClosed)
             {
-                // Nothing is shared: nothing to keep.
+                // Nothing is shared, or the page is gone: nothing to keep.
                 _ = keepAlive?.DisposeAsync().AsTask();
             }
             else if (keepAlive is not null)
@@ -360,7 +363,7 @@ public sealed class WebViewCore
         args.CompleteUnlessDeferred();
     }
 
-    // The page crashed: every share ended with it.
+    // The page crashed or was closed: every share ended with it.
     private void EndScreenKeepAlives()
     {
         foreach (var keepAlive in _screenKeepAlives.Values)
@@ -1372,6 +1375,8 @@ public sealed class WebViewCore
             Send(new Host.ClosePage(_page));
         }
 
+        // Its screen shares (#1515) end with the page: no DisplayCaptureEnded comes for them any more.
+        EndScreenKeepAlives();
         // The view stays without a page: no new page, no reading. Its own popups stay reachable: the reading goes to the first
         // of them (StopReading), or their messages come through this view's opener from now on.
         _pageClosed = true;

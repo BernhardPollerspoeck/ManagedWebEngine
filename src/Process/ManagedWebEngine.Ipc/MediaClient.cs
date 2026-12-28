@@ -92,6 +92,10 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
                     w.Write((byte)ScreenSourceKind.X11);
                     w.WriteNullableString(x11.Display);
                     w.Write(x11.WindowId);
+                    w.Write(x11.X);
+                    w.Write(x11.Y);
+                    w.Write(x11.Width);
+                    w.Write(x11.Height);
                     break;
                 case TestScreenSource test:
                     w.Write((byte)ScreenSourceKind.Test);

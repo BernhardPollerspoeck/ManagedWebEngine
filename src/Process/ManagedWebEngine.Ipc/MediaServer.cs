@@ -202,8 +202,22 @@ public static class MediaServer
             switch (kind)
             {
                 case MediaMessageKind.GrantScreen:
-                    // The host's own connection (#1515): the descriptor follows; only as the first message and with grants.
+                    // The host's own connection (#1515), only as its first message and with grants: an X11 screen's id, or a
+                    // PipeWire remote whose descriptor follows.
                     var grantToken = reader.ReadString();
+                    if ((ScreenSourceKind)reader.ReadByte() == ScreenSourceKind.X11)
+                    {
+                        var screenId = reader.ReadString();
+                        if (!first || _grants is null)
+                        {
+                            throw new InvalidDataException("A screen grant only from the host, first on its connection.");
+                        }
+
+                        _grants.GrantScreen(grantToken, screenId);
+                        Send(MediaMessageKind.Reply, id, w => w.Write(true));
+                        return true;
+                    }
+
                     var node = reader.ReadUInt32();
                     if (OperatingSystem.IsWindows() || (_stream as NetworkStream)?.Socket is not { } grantSocket)
                     {
@@ -585,7 +599,13 @@ public static class MediaServer
                     ScreenSourceKind.PipeWire => new PipeWireScreenSource(descriptor, reader.ReadUInt32()),
                     // The remote the host handed over for this renderer (#1515); without one the grant check below refuses it.
                     ScreenSourceKind.PipeWireGranted => TakeRemote(reader.ReadUInt32(), out descriptor),
-                    ScreenSourceKind.X11 => new X11ScreenSource(reader.ReadNullableString(), reader.ReadUInt64()),
+                    ScreenSourceKind.X11 => new X11ScreenSource(reader.ReadNullableString(), reader.ReadUInt64())
+                    {
+                        X = reader.ReadInt32(),
+                        Y = reader.ReadInt32(),
+                        Width = reader.ReadInt32(),
+                        Height = reader.ReadInt32(),
+                    },
                     ScreenSourceKind.Test => new TestScreenSource(reader.ReadInt32(), reader.ReadInt32(), reader.ReadDouble())
                     {
                         ResizeAfterFrames = reader.ReadInt32(),

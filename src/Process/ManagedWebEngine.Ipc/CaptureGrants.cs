@@ -108,8 +108,9 @@ public sealed class CaptureGrants
     }
 
     /// <summary>
-    /// One line of the host's standard input: <c>grant &lt;token&gt; video|audio</c>, <c>grant &lt;token&gt; screen &lt;id&gt;</c>,
-    /// <c>revoke &lt;token&gt;</c> or <c>revoke-screens &lt;token&gt;</c>; false for anything else, which changes nothing.
+    /// One line of the host's standard input: <c>grant &lt;token&gt; video|audio</c>, <c>revoke &lt;token&gt;</c> or
+    /// <c>revoke-screens &lt;token&gt;</c>; false for anything else, which changes nothing. Screens are granted over a
+    /// connection of the host's own (<see cref="MediaMessageKind.GrantScreen"/>), which it waits for.
     /// </summary>
     public bool Apply(string line)
     {
@@ -123,12 +124,6 @@ public sealed class CaptureGrants
         if (parts is ["revoke-screens", { Length: > 0 } screensOf])
         {
             RevokeScreens(screensOf);
-            return true;
-        }
-
-        if (parts is ["grant", { Length: > 0 } screenToken, "screen", { Length: > 0 } source])
-        {
-            GrantScreen(screenToken, source);
             return true;
         }
 

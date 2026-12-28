@@ -430,9 +430,21 @@ public sealed class IpcEngineConnection : IEngineConnection
         // itself, and the renderer's answer goes without it (its media client opens the handed-over one).
         if (message is DisplayCaptureAnswered { Source: { } screen } display)
         {
-            if (screen.Kind == DisplayCaptureSourceKind.X11)
+            if (screen.Kind == DisplayCaptureSourceKind.X11 && _media is not null && !OperatingSystem.IsWindows())
             {
-                _media?.GrantScreen(_captureToken, new Media.X11ScreenSource(screen.Display, (ulong)screen.Window).Id);
+                // A monitor (window 0) only as its area of the screen, the source the renderer's engine opens.
+                var x11 = screen.Window == 0
+                    ? new Media.X11ScreenSource(screen.Display, 0) { X = screen.X, Y = screen.Y, Width = screen.Width, Height = screen.Height }
+                    : new Media.X11ScreenSource(screen.Display, (ulong)screen.Window);
+                try
+                {
+                    // Waits until the media process (started now if it was not running) took the grant.
+                    await _media.GrantScreenAsync(_captureToken, x11.Id, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is IOException or System.Net.Sockets.SocketException or OperationCanceledException)
+                {
+                    // Not granted: the renderer's open is refused, the page gets NotReadableError.
+                }
             }
             else if (screen.Kind == DisplayCaptureSourceKind.PipeWire)
             {

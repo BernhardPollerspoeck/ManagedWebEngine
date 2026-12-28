@@ -148,7 +148,9 @@ public sealed class MediaCaptureTests
                 args.Source);
             var monitor = new ScreenCaptureCandidate(ScreenCaptureKind.Monitor, 0x1e1, "DP-1", 1920, 0, 1920, 1080, null).ToSource();
             args.SetSource(monitor);
-            Assert.Equal(new DisplayCaptureSource(DisplayCaptureSourceKind.X11, DisplaySurface.Monitor, "DP-1", Window: 0, Width: 1920, Height: 1080),
+            // A monitor: its area of the screen, not the whole screen.
+            Assert.Equal(new DisplayCaptureSource(DisplayCaptureSourceKind.X11, DisplaySurface.Monitor, "DP-1", Window: 0, Width: 1920, Height: 1080,
+                X: 1920, Y: 0),
                 args.Source);
         }
         finally
