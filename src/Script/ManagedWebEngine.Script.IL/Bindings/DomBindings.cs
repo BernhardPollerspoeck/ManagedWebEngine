@@ -58,7 +58,7 @@ internal sealed partial class DomBindings
     [
         DomExceptionInterface(), EventTargetInterface(), EventInterface(), AbortSignalInterface(), AbortControllerInterface(), .. EventInterfaces(), WindowInterface(), LocationInterface(),
         HistoryInterface(), NavigatorInterface(), ScreenInterface(), MediaQueryListInterface(), MediaQueryListEventInterface(), .. GeometryInterfaces(),
-        ComputedStyleInterface(), .. PerformanceInterfaces(), .. ObserverInterfaces(), NodeInterface(), DocumentInterface(), DocumentFragmentInterface(),
+        .. PerformanceInterfaces(), .. ObserverInterfaces(), NodeInterface(), DocumentInterface(), DocumentFragmentInterface(),
         DocumentTypeInterface(), CharacterDataInterface(), TextInterface(), CommentInterface(), ElementInterface(),
         .. CollectionInterfaces(), .. HtmlInterfaceDefinitions(),
     ];
