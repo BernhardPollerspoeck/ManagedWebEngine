@@ -7,12 +7,15 @@ namespace ManagedWebEngine.Ipc;
 /// The kinds of capture devices the host allowed per renderer (#1506), in the media process: the host grants a renderer's
 /// capture token a kind after the person allowed a page of it the camera or the microphone, and the media server opens the
 /// system's devices of that kind only for connections with that token. The host takes them back when the renderer's page
-/// commits a navigation or the host stops its capture; it sends the rest again to a new media process. Thread-safe.
+/// commits a navigation or the host stops its capture; it sends the rest again to a new media process. A screen or window
+/// the person chose for getDisplayMedia (#1515), and a portal's PipeWire remote the host handed over, is granted for one open
+/// only, as the person is asked every time. Thread-safe.
 /// </summary>
 public sealed class CaptureGrants
 {
     private readonly Lock _lock = new();
     private readonly HashSet<(string Token, CaptureDeviceKind Kind)> _granted = [];
+    // The chosen X11 screens and windows (#1515), by token and source id, until the renderer opens them.
     private readonly HashSet<(string Token, string Source)> _screens = [];
     // The portal's PipeWire remotes the host handed over (#1515), by token and node, until the renderer opens them.
     private readonly Dictionary<(string Token, uint Node), int> _remotes = [];
@@ -28,7 +31,6 @@ public sealed class CaptureGrants
         {
             previous = _remotes.Remove((token, node), out var old) ? old : -1;
             _remotes[(token, node)] = descriptor;
-            _screens.Add((token, new PipeWireScreenSource(descriptor, node).Id));
         }
 
         if (previous >= 0)
@@ -46,7 +48,7 @@ public sealed class CaptureGrants
         }
     }
 
-    /// <summary>The renderer of <paramref name="token"/> may open the real screen <paramref name="sourceId"/> (#1515).</summary>
+    /// <summary>The renderer of <paramref name="token"/> may open the real screen <paramref name="sourceId"/> once (#1515).</summary>
     public void GrantScreen(string token, string sourceId)
     {
         lock (_lock)
@@ -55,12 +57,12 @@ public sealed class CaptureGrants
         }
     }
 
-    /// <summary>Whether the renderer of <paramref name="token"/> may open the real screen <paramref name="sourceId"/>.</summary>
-    public bool IsScreenGranted(string token, string sourceId)
+    /// <summary>Whether the renderer of <paramref name="token"/> may open the real screen <paramref name="sourceId"/>; the grant is used up.</summary>
+    public bool TakeScreen(string token, string sourceId)
     {
         lock (_lock)
         {
-            return _screens.Contains((token, sourceId));
+            return _screens.Remove((token, sourceId));
         }
     }
 
@@ -78,6 +80,16 @@ public sealed class CaptureGrants
         lock (_lock)
         {
             _granted.RemoveWhere(grant => grant.Token == token);
+        }
+
+        RevokeScreens(token);
+    }
+
+    /// <summary>Takes the unused screens and PipeWire remotes of <paramref name="token"/> back (#1515: the host ended its screen sharing).</summary>
+    public void RevokeScreens(string token)
+    {
+        lock (_lock)
+        {
             _screens.RemoveWhere(grant => grant.Token == token);
             foreach (var key in _remotes.Keys.Where(key => key.Token == token).ToList())
             {
@@ -96,8 +108,8 @@ public sealed class CaptureGrants
     }
 
     /// <summary>
-    /// One line of the host's standard input: <c>grant &lt;token&gt; video|audio</c> or <c>revoke &lt;token&gt;</c>; false for
-    /// anything else, which changes nothing.
+    /// One line of the host's standard input: <c>grant &lt;token&gt; video|audio</c>, <c>grant &lt;token&gt; screen &lt;id&gt;</c>,
+    /// <c>revoke &lt;token&gt;</c> or <c>revoke-screens &lt;token&gt;</c>; false for anything else, which changes nothing.
     /// </summary>
     public bool Apply(string line)
     {
@@ -105,6 +117,12 @@ public sealed class CaptureGrants
         if (parts is ["revoke", { Length: > 0 } revoked])
         {
             Revoke(revoked);
+            return true;
+        }
+
+        if (parts is ["revoke-screens", { Length: > 0 } screensOf])
+        {
+            RevokeScreens(screensOf);
             return true;
         }
 

@@ -19,6 +19,8 @@ public sealed class MediaProcess(string programPath, string? allowedIdentity = n
 {
     private readonly Lock _lock = new();
     private readonly HashSet<string> _grants = [];
+    // The tokens that were granted a screen or handed a PipeWire remote (#1515), so a revoke reaches the program.
+    private readonly HashSet<string> _screenTokens = [];
 
     protected override IEnumerable<string> Arguments => fakeCaptureDevices ? ["--fake-capture-devices"] : [];
 
@@ -41,27 +43,19 @@ public sealed class MediaProcess(string programPath, string? allowedIdentity = n
     }
 
     /// <summary>
-    /// The renderer of <paramref name="token"/> may open the real screen or window <paramref name="sourceId"/> from now on
-    /// (#1515: the person chose it for a page of it); kept for a restarted media process, taken back with the token's grants.
+    /// The renderer of <paramref name="token"/> may open the real screen or window <paramref name="sourceId"/> once (#1515: the
+    /// person chose it for a page of it, and is asked again the next time); not sent again to a restarted media process.
     /// </summary>
     public void GrantScreen(string token, string sourceId)
     {
-        var line = $"grant {token} screen {sourceId}";
         lock (_lock)
         {
-            if (!_grants.Add(line))
-            {
-                return;
-            }
+            _screenTokens.Add(token);
         }
 
-        WriteInput(line);
+        WriteInput($"grant {token} screen {sourceId}");
     }
 
-    /// <summary>
-    /// Takes every grant of <paramref name="token"/> back (#1506): the renderer's page went to another document, or the host
-    /// stopped its capture; the next allowed request grants again. Open devices stay open until their tracks stop.
-    /// </summary>
     /// <summary>
     /// Hands the portal's PipeWire remote <paramref name="descriptor"/> (a descriptor of this process, which stays the caller's)
     /// of node <paramref name="node"/> to the media program for the renderer of <paramref name="token"/> (#1515, Linux): over a
@@ -71,6 +65,11 @@ public sealed class MediaProcess(string programPath, string? allowedIdentity = n
     public async Task GrantScreenRemoteAsync(string token, uint node, int descriptor, CancellationToken cancellationToken)
     {
         var endpoint = await EnsureStartedAsync(cancellationToken).ConfigureAwait(false);
+        lock (_lock)
+        {
+            _screenTokens.Add(token);
+        }
+
         await GrantScreenRemoteAsync(endpoint, token, node, descriptor, cancellationToken).ConfigureAwait(false);
     }
 
@@ -93,17 +92,40 @@ public sealed class MediaProcess(string programPath, string? allowedIdentity = n
         await connection.ReceiveAsync(reply, timeout.Token).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Takes every grant of <paramref name="token"/> back (#1506): the renderer's page went to another document, or the host
+    /// stopped its capture; the next allowed request grants again. Open devices stay open until their tracks stop.
+    /// </summary>
     public void RevokeCapture(string token)
     {
         lock (_lock)
         {
-            if (_grants.RemoveWhere(line => line.Split(' ')[1] == token) == 0)
+            if (_grants.RemoveWhere(line => line.Split(' ')[1] == token) == 0 && !_screenTokens.Remove(token))
+            {
+                return;
+            }
+
+            _screenTokens.Remove(token);
+        }
+
+        WriteInput($"revoke {token}");
+    }
+
+    /// <summary>
+    /// Takes the unused screens and PipeWire remotes of <paramref name="token"/> back (#1515: the host ended the screen
+    /// sharing only); the camera and microphone grants stay.
+    /// </summary>
+    public void RevokeScreens(string token)
+    {
+        lock (_lock)
+        {
+            if (!_screenTokens.Remove(token))
             {
                 return;
             }
         }
 
-        WriteInput($"revoke {token}");
+        WriteInput($"revoke-screens {token}");
     }
 
     protected override void Started()

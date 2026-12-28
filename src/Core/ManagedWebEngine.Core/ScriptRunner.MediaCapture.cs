@@ -292,6 +292,18 @@ internal sealed partial class ScriptRunner
     // ignored.
     private async Task<string> GetDisplayMediaAsync(BrowsingContext context, string json)
     {
+        // The order of Screen Capture §5.1: the policy, the user activation, then the options.
+        var capture = context.Page.Services.Capture;
+        if (!Page.MayAskForPermission(context, _document, [PermissionKind.DisplayCapture]))
+        {
+            return Error("NotAllowedError", "Permission denied");
+        }
+
+        if (!context.Page.HasTransientActivation)
+        {
+            return Error("InvalidStateError", "getDisplayMedia requires transient activation from a user gesture.");
+        }
+
         var root = MediaConstraints.Parse(json);
         JsonObject? constraints = null;
         switch (root?["video"])
@@ -312,13 +324,7 @@ internal sealed partial class ScriptRunner
             }
         }
 
-        if (!context.Page.HasTransientActivation)
-        {
-            return Error("InvalidStateError", "getDisplayMedia requires transient activation from a user gesture.");
-        }
-
-        var capture = context.Page.Services.Capture;
-        if (!Page.MayAskForPermission(context, _document, [PermissionKind.DisplayCapture]) || capture is null)
+        if (capture is null)
         {
             return Error("NotAllowedError", "Permission denied");
         }
@@ -327,15 +333,18 @@ internal sealed partial class ScriptRunner
         var settings = new ScreenCaptureSettings((int)Limit(constraints?["width"], 3840), (int)Limit(constraints?["height"], 2160),
             Limit(constraints?["frameRate"], 30), ShowCursor: cursor != "never");
         var origin = _document.Origin.Serialize();
-        var chosen = await context.Page.RequestDisplayCaptureAsync(origin, cursor);
-        if (_disposed)
-        {
-            return Error("AbortError", "The document is gone");
-        }
-
+        var (requestId, answer) = context.Page.RequestDisplayCaptureAsync(origin, cursor);
+        var chosen = await answer;
         if (chosen is not { } picked)
         {
-            return Error("NotAllowedError", "Permission denied by user");
+            return _disposed ? Error("AbortError", "The document is gone") : Error("NotAllowedError", "Permission denied by user");
+        }
+
+        // From here on the host keeps the chosen source open (the portal's session) until it hears that this share ended.
+        if (_disposed)
+        {
+            context.Page.DisplayCaptureEnded(requestId);
+            return Error("AbortError", "The document is gone");
         }
 
         ScreenSource screen = picked.Kind switch
@@ -348,10 +357,11 @@ internal sealed partial class ScriptRunner
         CaptureSource source;
         try
         {
-            source = await Task.Run(() => CaptureSource.OpenScreen(capture, screen, share));
+            source = await Task.Run(() => CaptureSource.OpenScreen(capture, screen, share, () => context.Page.DisplayCaptureEnded(requestId)));
         }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException or IOException)
         {
+            context.Page.DisplayCaptureEnded(requestId);
             return Error("NotReadableError", "Could not start video source");
         }
 

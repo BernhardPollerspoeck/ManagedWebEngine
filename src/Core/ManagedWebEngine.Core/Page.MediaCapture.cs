@@ -59,7 +59,7 @@ internal sealed partial class Page
     /// getDisplayMedia (#1515): asks the host to let the person choose a screen or a window for <paramref name="origin"/>; the
     /// chosen source, or null when the person cancelled. Asked every time, nothing is stored.
     /// </summary>
-    internal Task<DisplayCaptureSource?> RequestDisplayCaptureAsync(string origin, string cursor)
+    internal (long Id, Task<DisplayCaptureSource?> Answer) RequestDisplayCaptureAsync(string origin, string cursor)
     {
         var answer = new TaskCompletionSource<DisplayCaptureSource?>(TaskCreationOptions.RunContinuationsAsynchronously);
         long id;
@@ -70,8 +70,11 @@ internal sealed partial class Page
         }
 
         Publish(new DisplayCaptureRequested(_id, id, origin, cursor));
-        return answer.Task;
+        return (id, answer.Task);
     }
+
+    /// <summary>The sharing of request <paramref name="requestId"/>'s source ended, or it never started: the host lets go of it.</summary>
+    internal void DisplayCaptureEnded(long requestId) => Publish(new Host.DisplayCaptureEnded(_id, requestId));
 
     /// <summary>The host's choice for a getDisplayMedia request; an answer to an unknown request is dropped.</summary>
     public void AnswerDisplayCapture(DisplayCaptureAnswered answer)

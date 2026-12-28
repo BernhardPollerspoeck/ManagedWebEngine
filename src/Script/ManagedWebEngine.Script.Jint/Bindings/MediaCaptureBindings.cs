@@ -28,33 +28,9 @@ internal sealed class MediaCaptureBindings
     {
         _engine = engine;
         var native = new JsObject(engine);
-        native.Set("getUserMedia", new ClrFunction(engine, "getUserMedia", (_, args) =>
-        {
-            var done = args[1];
-            Task<string>? task = null;
-            var completion = new JintRealm.JintCallback(new ClrFunction(_engine, "complete", (_, _) =>
-            {
-                _engine.Call(done, task!.IsCompletedSuccessfully ? task.Result : """{"error":"AbortError","message":"The request failed"}""");
-                JintRealm.RunPromiseJobs(_engine);
-                return JsValue.Undefined;
-            }), [], null);
-            task = host.GetUserMedia(TypeConverter.ToString(args[0]), completion);
-            return task is not null;
-        }));
+        native.Set("getUserMedia", Request("getUserMedia", host.GetUserMedia));
         // getDisplayMedia (#1515): the same answer as getUserMedia's, one video track of a screen or window.
-        native.Set("getDisplayMedia", new ClrFunction(engine, "getDisplayMedia", (_, args) =>
-        {
-            var done = args[1];
-            Task<string>? task = null;
-            var completion = new JintRealm.JintCallback(new ClrFunction(_engine, "complete", (_, _) =>
-            {
-                _engine.Call(done, task!.IsCompletedSuccessfully ? task.Result : """{"error":"AbortError","message":"The request failed"}""");
-                JintRealm.RunPromiseJobs(_engine);
-                return JsValue.Undefined;
-            }), [], null);
-            task = host.GetDisplayMedia(TypeConverter.ToString(args[0]), completion);
-            return task is not null;
-        }));
+        native.Set("getDisplayMedia", Request("getDisplayMedia", host.GetDisplayMedia));
         native.Set("devices", new ClrFunction(engine, "devices", (_, _) => host.EnumerateMediaDevices()));
         native.Set("command", new ClrFunction(engine, "command", (_, args) =>
             host.MediaTrackCommand(TypeConverter.ToString(args[0]), TypeConverter.ToString(args[1]), TypeConverter.ToString(args[2]))));
@@ -76,6 +52,22 @@ internal sealed class MediaCaptureBindings
         }));
         engine.Call(engine.Evaluate(Prepared), native);
     }
+
+    // A native request of the realm's (getUserMedia, getDisplayMedia): its JSON argument goes to the host's call, and the done
+    // callback gets the answer as JSON once it is known (AbortError when the call failed); true when the host took it.
+    private ClrFunction Request(string name, Func<string, ScriptCallback, Task<string>?> call) => new(_engine, name, (_, args) =>
+    {
+        var done = args[1];
+        Task<string>? task = null;
+        var completion = new JintRealm.JintCallback(new ClrFunction(_engine, "complete", (_, _) =>
+        {
+            _engine.Call(done, task!.IsCompletedSuccessfully ? task.Result : """{"error":"AbortError","message":"The request failed"}""");
+            JintRealm.RunPromiseJobs(_engine);
+            return JsValue.Undefined;
+        }), [], null);
+        task = call(TypeConverter.ToString(args[0]), completion);
+        return task is not null;
+    });
 
     // Parsed once per process: every window's realm evaluates the same script.
     private static readonly Prepared<Acornima.Ast.Script> Prepared = Engine.PrepareScript(Source, SourceUrl);
@@ -251,6 +243,18 @@ internal sealed class MediaCaptureBindings
           }
           tag(InputDeviceInfo, 'InputDeviceInfo');
 
+          // getUserMedia's and getDisplayMedia's request: the host's answer becomes a MediaStream or the error it names.
+          const ask = (request, options, resolve, reject, fail) => {
+            const started = request(JSON.stringify(options), (json) => {
+              const answer = JSON.parse(json);
+              if (answer.error === 'OverconstrainedError') reject(new OverconstrainedError(answer.constraint, answer.message));
+              else if (answer.error === 'TypeError') fail(answer.message);
+              else if (answer.error) reject(new DOMException(answer.message, answer.error));
+              else resolve(new MediaStream(answer.tracks.map((info) => new MediaStreamTrack(KEY, info, false))));
+            });
+            if (!started) reject(new DOMException('Permission denied', 'NotAllowedError'));
+          };
+
           class MediaDevices extends EventTarget {
             constructor(key) {
               if (key !== KEY) throw new TypeError('Illegal constructor');
@@ -273,16 +277,7 @@ internal sealed class MediaCaptureBindings
                 const pick = (value) => value !== null && typeof value === 'object' ? plain(value) : !!value;
                 const audio = pick(constraints.audio), video = pick(constraints.video);
                 if (!audio && !video) { fail('At least one of audio and video must be requested'); return; }
-                const started = native.getUserMedia(JSON.stringify({ audio, video }), (json) => {
-                  const answer = JSON.parse(json);
-                  if (answer.error === 'OverconstrainedError') reject(new OverconstrainedError(answer.constraint, answer.message));
-                  else if (answer.error === 'TypeError') fail(answer.message);
-                  else if (answer.error) reject(new DOMException(answer.message, answer.error));
-                  else {
-                    resolve(new MediaStream(answer.tracks.map((info) => new MediaStreamTrack(KEY, info, false))));
-                  }
-                });
-                if (!started) reject(new DOMException('Permission denied', 'NotAllowedError'));
+                ask(native.getUserMedia, { audio, video }, resolve, reject, fail);
               });
             }
             getDisplayMedia(options) {
@@ -291,13 +286,7 @@ internal sealed class MediaCaptureBindings
                 if (options === undefined) options = {};
                 if (options === null || typeof options !== 'object') { fail("parameter 1 is not of type 'DisplayMediaStreamOptions'."); return; }
                 const pick = (value, fallback) => value === undefined ? fallback : value !== null && typeof value === 'object' ? plain(value) : !!value;
-                const started = native.getDisplayMedia(JSON.stringify({ video: pick(options.video, true), audio: pick(options.audio, false) }), (json) => {
-                  const answer = JSON.parse(json);
-                  if (answer.error === 'TypeError') fail(answer.message);
-                  else if (answer.error) reject(new DOMException(answer.message, answer.error));
-                  else resolve(new MediaStream(answer.tracks.map((info) => new MediaStreamTrack(KEY, info, false))));
-                });
-                if (!started) reject(new DOMException('Permission denied', 'NotAllowedError'));
+                ask(native.getDisplayMedia, { video: pick(options.video, true), audio: pick(options.audio, false) }, resolve, reject, fail);
               });
             }
           }

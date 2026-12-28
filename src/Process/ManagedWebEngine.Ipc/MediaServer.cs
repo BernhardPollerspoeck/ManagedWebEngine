@@ -559,14 +559,15 @@ public static class MediaServer
             }
         }
 
-        // A screen (#1514) under the renderer's stream id, its frames as a camera's; the PipeWire descriptor of the read loop is
-        // closed once the backend opened it (its pipeline keeps a duplicate) or failed.
+        // The PipeWire remote the host handed over for this connection's renderer (#1515), now this call's to close; -1 for none.
         private PipeWireScreenSource TakeRemote(uint node, out int descriptor)
         {
             descriptor = _token is not null && _grants is not null ? _grants.TakeRemote(_token, node) : -1;
             return new PipeWireScreenSource(descriptor, node);
         }
 
+        // A screen (#1514) under the renderer's stream id, its frames as a camera's; the PipeWire descriptor of the read loop is
+        // closed once the backend opened it (its pipeline keeps a duplicate) or failed.
         private void OpenScreen(int request, BinaryReader reader)
         {
             var screenStream = reader.ReadInt32();
@@ -597,10 +598,13 @@ public static class MediaServer
                 var settings = new ScreenCaptureSettings(reader.ReadInt32(), reader.ReadInt32(), reader.ReadDouble(), reader.ReadBoolean());
                 var frames = new ServedPlayer(this, screenStream);
                 _players[screenStream] = frames;
-                // A real screen only by the host's grant of that source to the renderer (#1515); the test source for every one.
+                // A real screen only by the host's grant to the renderer, used up by this open (#1515): a handed-over PipeWire
+                // remote, or the chosen X11 screen or window; a renderer's own PipeWire descriptor is never granted. The test
+                // source for every renderer.
+                var granted = _grants is null || source is TestScreenSource
+                    || (kind == ScreenSourceKind.PipeWireGranted ? descriptor >= 0 : _token is not null && _grants.TakeScreen(_token, source.Id));
                 OpenCapture(request, screenStream, source.Id, capture =>
-                    _grants is not null && source is not TestScreenSource
-                        && (_token is null || !_grants.IsScreenGranted(_token, source.Id) || source is PipeWireScreenSource { Descriptor: < 0 })
+                    !granted
                         ? throw new IOException(NotGranted)
                         : capture.OpenScreen(source, settings, frames));
             }

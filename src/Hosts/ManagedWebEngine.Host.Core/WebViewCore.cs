@@ -331,22 +331,21 @@ public sealed class WebViewCore
         }
     }
 
-    // What keeps the chosen screens open (the portal's sessions, #1515), disposed once the sharing ended.
-    private readonly List<IAsyncDisposable> _screenKeepAlives = [];
+    // What keeps the chosen screens open (the portal's sessions, #1515), by the request they answered, until the engine's DisplayCaptureEnded of that request.
+    private readonly Dictionary<long, IAsyncDisposable> _screenKeepAlives = [];
 
     private void AnswerDisplayCapture(DisplayCaptureRequested request)
     {
-        if (!IsScreenShared)
-        {
-            // A choice whose sharing never started (the page went away, the source did not open) ends before the next one.
-            EndScreenKeepAlives();
-        }
-
         var args = new WebViewDisplayCaptureEventArgs(request.Origin, request.Cursor, (source, keepAlive) => OnContext(() =>
         {
-            if (keepAlive is not null)
+            if (source is null)
             {
-                _screenKeepAlives.Add(keepAlive);
+                // Nothing is shared: nothing to keep.
+                _ = keepAlive?.DisposeAsync().AsTask();
+            }
+            else if (keepAlive is not null)
+            {
+                _screenKeepAlives[request.RequestId] = keepAlive;
             }
 
             Send(new DisplayCaptureAnswered(_page, request.RequestId, source));
@@ -361,9 +360,10 @@ public sealed class WebViewCore
         args.CompleteUnlessDeferred();
     }
 
+    // The page crashed: every share ended with it.
     private void EndScreenKeepAlives()
     {
-        foreach (var keepAlive in _screenKeepAlives)
+        foreach (var keepAlive in _screenKeepAlives.Values)
         {
             _ = keepAlive.DisposeAsync().AsTask();
         }
@@ -1607,11 +1607,6 @@ public sealed class WebViewCore
                 if ((IsCameraActive, IsMicrophoneActive, IsScreenShared, MediaCaptureOrigin) != (capture.Camera, capture.Microphone,
                     capture.Screen, any ? capture.Origin : null))
                 {
-                    if (IsScreenShared && !capture.Screen)
-                    {
-                        EndScreenKeepAlives();
-                    }
-
                     (IsCameraActive, IsMicrophoneActive, IsScreenShared) = (capture.Camera, capture.Microphone, capture.Screen);
                     MediaCaptureOrigin = any ? capture.Origin : null;
                     MediaCaptureChanged?.Invoke(this, EventArgs.Empty);
@@ -1620,6 +1615,13 @@ public sealed class WebViewCore
                 break;
             case DisplayCaptureRequested display:
                 AnswerDisplayCapture(display);
+                break;
+            case DisplayCaptureEnded ended:
+                if (_screenKeepAlives.Remove(ended.RequestId, out var keptOpen))
+                {
+                    _ = keptOpen.DisposeAsync().AsTask();
+                }
+
                 break;
             case PermissionRequested permission:
                 AnswerPermission(permission);

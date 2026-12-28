@@ -181,7 +181,8 @@ internal sealed class MainWindow : Window
         endSharing.Click += (_, _) => _view.Core.StopScreenSharing();
         _sharing.Flyout = new MenuFlyout { Items = { endSharing } };
         // getDisplayMedia (#1515): the page's request opens the same choice, every time.
-        DisplayCaptureChooser = showCursor => ScreenCaptureDialog.SelectAsync(this, new ScreenCaptureOptions { ShowCursor = showCursor });
+        DisplayCaptureChooser = (origin, showCursor) => ScreenCaptureDialog.SelectAsync(this,
+            new ScreenCaptureOptions { ShowCursor = showCursor, Requester = origin });
         // The window's menu: the print preview (#1485; also Ctrl+P and the page's window.print()) and printing to PDF directly (#1301).
         PrintMenuItem.Click += (_, _) => _ = PrintAsync();
         PrintToPdfMenuItem.Click += (_, _) => _ = PrintToPdfAsync();
@@ -562,8 +563,11 @@ internal sealed class MainWindow : Window
         ShowNotice(notice);
     }
 
-    /// <summary>Chooses the screen or window of a page's getDisplayMedia (#1515) with the cursor shown or not. Tests replace it.</summary>
-    internal Func<bool, Task<ScreenCaptureSelection>> DisplayCaptureChooser { get; set; }
+    /// <summary>
+    /// Chooses the screen or window of a page's getDisplayMedia (#1515) for the asking origin, with the cursor shown or not.
+    /// Tests replace it.
+    /// </summary>
+    internal Func<string, bool, Task<ScreenCaptureSelection>> DisplayCaptureChooser { get; set; }
 
     /// <summary>
     /// A page's getDisplayMedia (#1515): the person chooses a screen or a window (the portal under Wayland, the own dialog under
@@ -576,7 +580,7 @@ internal sealed class MainWindow : Window
         ScreenCaptureSelection selection;
         try
         {
-            selection = await DisplayCaptureChooser(request.Cursor != "never");
+            selection = await DisplayCaptureChooser(request.Origin, request.Cursor != "never");
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException)
         {
@@ -588,8 +592,7 @@ internal sealed class MainWindow : Window
 
         if (selection.Source is { } source && !_closed)
         {
-            request.Source = ToDisplayCaptureSource(source);
-            request.KeepAlive = source;
+            request.SetSource(source);
             DemoLog.Info($"Screen sharing for {request.Origin}: {Describe(selection)}");
         }
         else if (selection.Source is { } late)
@@ -602,26 +605,6 @@ internal sealed class MainWindow : Window
         }
 
         request.Complete();
-    }
-
-    /// <summary>The engine's description of a chosen source (#1515): a PipeWire remote, or an X11 window or the whole screen.</summary>
-    internal static DisplayCaptureSource ToDisplayCaptureSource(ScreenCaptureSource source)
-    {
-        var surface = source.Kind == ScreenCaptureKind.Window ? DisplaySurface.Window : DisplaySurface.Monitor;
-        var label = source switch
-        {
-            X11CaptureSource { Title.Length: > 0 } x11 => x11.Title,
-            _ => surface == DisplaySurface.Window ? "Fenster" : "Bildschirm",
-        };
-        return source switch
-        {
-            PipeWireCaptureSource pipeWire => new DisplayCaptureSource(DisplayCaptureSourceKind.PipeWire, surface, label,
-                Descriptor: pipeWire.RemoteDescriptor, NodeId: pipeWire.NodeId, Width: source.Width, Height: source.Height),
-            // A monitor of X11 is shared as the whole screen (window 0).
-            X11CaptureSource x11 => new DisplayCaptureSource(DisplayCaptureSourceKind.X11, surface, label,
-                Window: surface == DisplaySurface.Window ? (long)x11.Window : 0, Width: source.Width, Height: source.Height),
-            _ => throw new ArgumentException($"Unknown source {source.GetType().Name}.", nameof(source)),
-        };
     }
 
     /// <summary>The notice of a choice: the source with its size, or that sharing is not possible here; null when cancelled.</summary>

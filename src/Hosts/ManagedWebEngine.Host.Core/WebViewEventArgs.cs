@@ -471,6 +471,28 @@ public sealed class WebViewDisplayCaptureEventArgs(string origin, string cursor,
     /// <summary>Disposed by the web view once the sharing of <see cref="Source"/> ended (or never started).</summary>
     public IAsyncDisposable? KeepAlive { get; set; }
 
+    /// <summary>
+    /// Sets <see cref="Source"/> to the choice of <c>ScreenCaptureSelector</c> or the Avalonia web view's dialog and
+    /// <see cref="KeepAlive"/> to <paramref name="source"/> itself, so its portal session stays open while it is shared: the
+    /// portal's PipeWire remote, or an X11 window; an X11 monitor is shared as the whole X11 screen (window 0).
+    /// </summary>
+    public void SetSource(ScreenCapture.ScreenCaptureSource source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        var surface = source.Kind == ScreenCapture.ScreenCaptureKind.Window ? DisplaySurface.Window : DisplaySurface.Monitor;
+        var label = source is ScreenCapture.X11CaptureSource { Title.Length: > 0 } titled ? titled.Title
+            : surface == DisplaySurface.Window ? "Fenster" : "Bildschirm";
+        Source = source switch
+        {
+            ScreenCapture.PipeWireCaptureSource pipeWire => new DisplayCaptureSource(DisplayCaptureSourceKind.PipeWire, surface, label,
+                Descriptor: pipeWire.RemoteDescriptor, NodeId: pipeWire.NodeId, Width: source.Width, Height: source.Height),
+            ScreenCapture.X11CaptureSource x11 => new DisplayCaptureSource(DisplayCaptureSourceKind.X11, surface, label,
+                Window: surface == DisplaySurface.Window ? (long)x11.Window : 0, Width: source.Width, Height: source.Height),
+            _ => throw new ArgumentException($"Unknown source {source.GetType().Name}.", nameof(source)),
+        };
+        KeepAlive = source;
+    }
+
     /// <summary>True once the request was answered.</summary>
     public bool IsAnswered => _answered != 0;
 

@@ -30,7 +30,9 @@ public sealed class ScreenCaptureDialog : Window
         Content = "Abbrechen", MinWidth = 96, Margin = new Thickness(8, 0, 0, 0), HorizontalContentAlignment = HorizontalAlignment.Center,
     };
 
-    public ScreenCaptureDialog(IReadOnlyList<ScreenCaptureCandidate> candidates)
+    /// <param name="candidates">The monitors and windows to choose from.</param>
+    /// <param name="requester">The site that asks (#1515), named in the question; null when the person asked.</param>
+    public ScreenCaptureDialog(IReadOnlyList<ScreenCaptureCandidate> candidates, string? requester = null)
     {
         ArgumentNullException.ThrowIfNull(candidates);
         Title = "Bildschirm teilen";
@@ -72,7 +74,13 @@ public sealed class ScreenCaptureDialog : Window
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
         buttons.Children.AddRange([_share, _cancel]);
-        var question = new TextBlock { Text = "Wählen Sie, was Sie teilen möchten.", FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 0, 0, 8) };
+        var question = new TextBlock
+        {
+            Text = requester is null ? "Wählen Sie, was Sie teilen möchten." : $"Wählen Sie, was Sie mit {requester} teilen möchten.",
+            TextWrapping = TextWrapping.Wrap,
+            FontWeight = FontWeight.SemiBold,
+            Margin = new Thickness(0, 0, 0, 8),
+        };
         var layout = new DockPanel { Margin = new Thickness(16) };
         DockPanel.SetDock(question, Dock.Top);
         DockPanel.SetDock(buttons, Dock.Bottom);
@@ -114,7 +122,7 @@ public sealed class ScreenCaptureDialog : Window
         }
 
         return ScreenCaptureSelector.SelectAsync(options,
-            candidates => new ScreenCaptureDialog(candidates).ShowDialog<ScreenCaptureCandidate?>(owner));
+            candidates => new ScreenCaptureDialog(candidates, options.Requester).ShowDialog<ScreenCaptureCandidate?>(owner));
     }
 
     private ScreenCaptureCandidate? Selected =>

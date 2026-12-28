@@ -74,10 +74,10 @@ public sealed class TestCaptureBackend : ICaptureBackend
         return stream;
     }
 
-    /// <summary>No screens: the getUserMedia tests open cameras and microphones only.</summary>
+    /// <summary>The test screen only (#1515, getDisplayMedia): one orange frame of its size within the limits; any other source is unknown.</summary>
     public ICaptureStream OpenScreen(ScreenSource source, ScreenCaptureSettings settings, IVideoFrameSink frames)
     {
-        // The test source only (#1515): one orange frame of its size, scaled down into the limits with the aspect ratio kept.
+        // Scaled down into the limits with the aspect ratio kept, as the real backends do.
         if (source is not TestScreenSource test)
         {
             throw new ArgumentException($"No screen {source.Id}.", nameof(source));

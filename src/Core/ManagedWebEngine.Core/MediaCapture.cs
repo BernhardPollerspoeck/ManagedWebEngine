@@ -19,6 +19,8 @@ internal sealed class CaptureSource : IVideoFrameSink, IAudioSampleSink
     private VideoFrame? _black;
     private string? _endedReason;
     private Action<string>? _ended;
+    // A screen's (#1515): runs once when the source stops, so the host lets go of what it kept open for it.
+    private Action? _stopped;
 
     private CaptureSource(MediaConstraints.Selection selection) => Selection = selection;
 
@@ -77,10 +79,11 @@ internal sealed class CaptureSource : IVideoFrameSink, IAudioSampleSink
     }
 
     /// <summary>
-    /// Opens a screen or window of getDisplayMedia (#1515) with <paramref name="settings"/>'s limits; the backend's exception
-    /// passes through.
+    /// Opens <paramref name="screen"/> for getDisplayMedia (#1515) with the limits of <paramref name="share"/>; the backend's
+    /// exception passes through. <paramref name="stopped"/> runs once when the source stops (its last track, or
+    /// <see cref="Close"/>).
     /// </summary>
-    public static CaptureSource OpenScreen(ICaptureBackend backend, ScreenSource screen, ScreenShare share)
+    public static CaptureSource OpenScreen(ICaptureBackend backend, ScreenSource screen, ScreenShare share, Action stopped)
     {
         var device = new CaptureDevice(CaptureDeviceKind.VideoInput, screen.Id, share.Label, string.Empty, []);
         var settings = share.Settings;
@@ -90,6 +93,7 @@ internal sealed class CaptureSource : IVideoFrameSink, IAudioSampleSink
             Screen = share,
         };
         var stream = backend.OpenScreen(screen, settings, source);
+        source._stopped = stopped;
         stream.Ended += (_, e) => source.End(e.Message);
         lock (source._lock)
         {
@@ -145,8 +149,7 @@ internal sealed class CaptureSource : IVideoFrameSink, IAudioSampleSink
             }
         }
 
-        stop?.Stop();
-        stop?.Dispose();
+        Stopped(stop);
     }
 
     /// <summary>Stops a source that no track took (getUserMedia failed or its document went away meanwhile).</summary>
@@ -158,8 +161,19 @@ internal sealed class CaptureSource : IVideoFrameSink, IAudioSampleSink
             (stop, _stream, _closed) = (_stream, null, true);
         }
 
-        stop?.Stop();
-        stop?.Dispose();
+        Stopped(stop);
+    }
+
+    private void Stopped(ICaptureStream? stream)
+    {
+        if (stream is null)
+        {
+            return;
+        }
+
+        stream.Stop();
+        stream.Dispose();
+        Interlocked.Exchange(ref _stopped, null)?.Invoke();
     }
 
     /// <summary>The last frame of the camera, for an element that shows the track from now on; null before the first.</summary>

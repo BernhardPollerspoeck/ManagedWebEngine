@@ -1188,6 +1188,13 @@ public sealed record DisplayCaptureRequested(PageId Page, long RequestId, string
 public sealed record DisplayCaptureAnswered(PageId Page, long RequestId, DisplayCaptureSource? Source) : HostMessage(Page);
 
 /// <summary>
+/// The sharing of the source the host chose for <see cref="DisplayCaptureRequested"/> with this RequestId ended (#1515): its
+/// last track stopped, the source ended, it did not open, or its document went away first. The host lets go of what it kept
+/// open for the choice (the portal's session). Sent once per answer with a source.
+/// </summary>
+public sealed record DisplayCaptureEnded(PageId Page, long RequestId) : EngineMessage(Page);
+
+/// <summary>
 /// A screen or window the person chose for getDisplayMedia (#1515), as the engine's capture backend opens it: Kind says which
 /// fields count. <see cref="DisplayCaptureSourceKind.PipeWire"/>: the portal's PipeWire remote (Descriptor, a file descriptor
 /// of the host's process that the host keeps open while the share runs) and its NodeId; <see cref="DisplayCaptureSourceKind.X11"/>:

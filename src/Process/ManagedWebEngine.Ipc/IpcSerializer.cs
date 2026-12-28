@@ -50,7 +50,7 @@ public static class IpcSerializer
         typeof(PictureInPictureChanged), typeof(PictureInPictureFrame),
         typeof(DebuggerScriptParsed), typeof(DebuggerPaused), typeof(DebuggerResumed), typeof(JavaScriptDialogRequested),
         typeof(CloseAllowed), typeof(CloseCancelled), typeof(FindResult),
-        typeof(DownloadStarted), typeof(DownloadData), typeof(DownloadFinished), typeof(ContextMenuRequested), typeof(AuthenticationRequested), typeof(ClipboardReadRequested), typeof(PermissionRequested), typeof(MediaCaptureStateChanged), typeof(DisplayCaptureRequested), typeof(DropEffectChanged),
+        typeof(DownloadStarted), typeof(DownloadData), typeof(DownloadFinished), typeof(ContextMenuRequested), typeof(AuthenticationRequested), typeof(ClipboardReadRequested), typeof(PermissionRequested), typeof(MediaCaptureStateChanged), typeof(DisplayCaptureRequested), typeof(DisplayCaptureEnded), typeof(DropEffectChanged),
         typeof(WebAuthnRequested), typeof(WebAuthnCancelled), typeof(WebAuthnFieldFocused),
         typeof(PrintData), typeof(PrintBand), typeof(PrintFinished), typeof(PrintRequested),
         typeof(LoginFormsFound), typeof(LoginFieldFocused), typeof(LoginSubmitted), typeof(InlineResourceRequested), typeof(RemoteContentBlocked),
@@ -219,6 +219,7 @@ public static class IpcSerializer
 [JsonSerializable(typeof(MediaCaptureStateChanged))]
 [JsonSerializable(typeof(DisplayCaptureRequested))]
 [JsonSerializable(typeof(DisplayCaptureAnswered))]
+[JsonSerializable(typeof(DisplayCaptureEnded))]
 [JsonSerializable(typeof(LoadHtml))]
 [JsonSerializable(typeof(InlineResourceRequested))]
 [JsonSerializable(typeof(InlineResourceAnswered))]

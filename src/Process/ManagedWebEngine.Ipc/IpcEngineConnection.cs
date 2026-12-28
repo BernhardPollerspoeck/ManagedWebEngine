@@ -415,9 +415,14 @@ public sealed class IpcEngineConnection : IEngineConnection
         }
 
         // The camera or microphone the host allowed (#1506) is granted at the media process before the renderer hears of it.
-        if (message is StopMediaCapture)
+        if (message is StopMediaCapture { ScreenOnly: false })
         {
             _media?.RevokeCapture(_captureToken);
+        }
+        else if (message is StopMediaCapture)
+        {
+            // Only the screen sharing ends (#1515): the camera and microphone keep their grants.
+            _media?.RevokeScreens(_captureToken);
         }
 
         // The screen the person chose (#1515) is granted at the media process before the renderer hears of it: an X11 screen
