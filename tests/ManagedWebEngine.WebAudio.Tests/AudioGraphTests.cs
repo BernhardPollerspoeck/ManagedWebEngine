@@ -97,6 +97,26 @@ public sealed class AudioGraphTests
     }
 
     [Fact]
+    public void A_value_curve_may_start_at_the_time_of_another_event_but_not_inside_another_curve()
+    {
+        // Web Audio 1.6.2, as WPT's audioparam-setValueCurve-exceptions and event-insertion.
+        using var graph = Engine.CreateGraph(Rate, 1);
+        var source = Node(graph, AudioNodeKind.ConstantSource);
+        var offset = source.Param("offset")!;
+        offset.LinearRampToValueAtTime(0, 128 / (double)Rate);
+        offset.SetValueCurveAtTime([3, 4], 128 / (double)Rate, 128 / (double)Rate);
+        Assert.Equal("NotSupportedError", Assert.Throws<WebAudioException>(() =>
+            offset.SetValueCurveAtTime([1, 2], 128 / (double)Rate, 64 / (double)Rate)).Name);
+        source.Connect(graph.Destination, 0, 0);
+        source.Start(0, 0, double.PositiveInfinity);
+
+        var output = graph.RenderOffline(384, TestContext.Current.CancellationToken)[0];
+
+        Assert.Equal(3, output[128]);
+        Assert.Equal(4, output[256]);
+    }
+
+    [Fact]
     public void Released_nodes_leave_the_rendering_once_nothing_plays_into_them()
     {
         using var graph = new AudioGraph(Rate, 1);

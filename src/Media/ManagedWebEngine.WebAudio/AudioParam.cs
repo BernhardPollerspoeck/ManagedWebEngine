@@ -231,8 +231,10 @@ internal sealed class AudioParam : IAudioParam
 
         foreach (var e in _events)
         {
+            // Web Audio 1.6.2: no event in [T, T + D) of a curve, and no event after a new curve's T and before its end; an event at
+            // a new curve's own start time is fine (a ramp or a set value that ends where the curve begins).
             var overlaps = e.Kind == EventKind.SetValueCurve && added.Time >= e.Time && added.Time < e.End
-                || added.Kind == EventKind.SetValueCurve && e.Time >= added.Time && e.Time < added.End;
+                || added.Kind == EventKind.SetValueCurve && e.Time > added.Time && e.Time < added.End;
             if (overlaps)
             {
                 throw new WebAudioException("NotSupportedError", $"setValueCurveAtTime overlaps an event at {e.Time} (curve from {(e.Kind == EventKind.SetValueCurve ? e.Time : added.Time)}).");
