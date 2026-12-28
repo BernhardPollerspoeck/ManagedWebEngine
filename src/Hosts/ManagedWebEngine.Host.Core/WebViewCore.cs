@@ -280,6 +280,31 @@ public sealed class WebViewCore
     public event EventHandler<WebViewClipboardReadEventArgs>? ClipboardReadRequested;
 
     /// <summary>
+    /// The page's camera or microphone use changed (#1506): <see cref="IsCameraActive"/>, <see cref="IsMicrophoneActive"/>
+    /// and <see cref="MediaCaptureOrigin"/> say what runs now. A host shows that the page records while one is true, and
+    /// ends it with <see cref="StopMediaCapture"/>.
+    /// </summary>
+    public event EventHandler? MediaCaptureChanged;
+
+    /// <summary>A camera track of getUserMedia runs in the page (#1506).</summary>
+    public bool IsCameraActive { get; private set; }
+
+    /// <summary>A microphone track of getUserMedia runs in the page (#1506).</summary>
+    public bool IsMicrophoneActive { get; private set; }
+
+    /// <summary>The origin of the document that records (the newest, when several do); null when nothing runs.</summary>
+    public string? MediaCaptureOrigin { get; private set; }
+
+    /// <summary>Ends every camera and microphone track of the page (#1506); its tracks fire ended and the devices are freed.</summary>
+    public void StopMediaCapture()
+    {
+        if (IsCameraActive || IsMicrophoneActive)
+        {
+            Send(new Host.StopMediaCapture(_page));
+        }
+    }
+
+    /// <summary>
     /// The page enters or leaves fullscreen (#1507, the Fullscreen API and the fullscreen button of a video's controls): the
     /// handler shows its window in fullscreen or restores it; the page fills the view either way. Without a handler the
     /// request is granted, so the element fills the view. Esc in the page leaves fullscreen (the engine handles it).
@@ -1149,7 +1174,9 @@ public sealed class WebViewCore
             return;
         }
 
-        var args = new WebViewPermissionEventArgs(origin, kinds, (allow, remember) =>
+        var devices = (request.Devices ?? []).Where(d => kinds.Contains(d.Kind)).ToArray();
+        WebViewPermissionEventArgs? args = null;
+        args = new WebViewPermissionEventArgs(origin, kinds, (allow, remember) =>
         {
             var decided = states;
             if (remember && store is not null)
@@ -1170,8 +1197,12 @@ public sealed class WebViewCore
                 }
             }
 
-            Send(new PermissionAnswered(_page, id, allow, decided));
-        });
+            // The chosen devices (#1506): only ids the engine offered, one per kind.
+            CaptureDeviceChoice[]? chosen = allow && devices.Length > 0
+                ? [.. devices.Where(d => args!.ChosenDevices.Contains(d.Id)).GroupBy(d => d.Kind).Select(g => g.First())]
+                : null;
+            Send(new PermissionAnswered(_page, id, allow, decided, chosen is { Length: > 0 } ? chosen : null));
+        }, devices);
         PermissionRequested?.Invoke(this, args);
         args.CompleteUnlessDeferred();
     }
@@ -1463,6 +1494,16 @@ public sealed class WebViewCore
                 _ = AnswerInlineResourceAsync(inline.RequestId, inline.Url);
                 break;
 
+            case MediaCaptureStateChanged capture:
+                if ((IsCameraActive, IsMicrophoneActive, MediaCaptureOrigin) != (capture.Camera, capture.Microphone,
+                    capture.Camera || capture.Microphone ? capture.Origin : null))
+                {
+                    (IsCameraActive, IsMicrophoneActive) = (capture.Camera, capture.Microphone);
+                    MediaCaptureOrigin = capture.Camera || capture.Microphone ? capture.Origin : null;
+                    MediaCaptureChanged?.Invoke(this, EventArgs.Empty);
+                }
+
+                break;
             case PermissionRequested permission:
                 AnswerPermission(permission);
                 break;
@@ -1758,6 +1799,13 @@ public sealed class WebViewCore
                 }
 
                 _prints.Clear();
+                // Its tracks died with it (#1506).
+                if (IsCameraActive || IsMicrophoneActive)
+                {
+                    (IsCameraActive, IsMicrophoneActive, MediaCaptureOrigin) = (false, false, null);
+                    MediaCaptureChanged?.Invoke(this, EventArgs.Empty);
+                }
+
                 IsLoading = false;
                 IsCrashed = true;
                 CrashReason = crashed.Reason;

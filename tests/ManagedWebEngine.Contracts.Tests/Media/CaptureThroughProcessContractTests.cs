@@ -55,14 +55,49 @@ public sealed class FakeCaptureBackendThroughProcessContractTests : CaptureBacke
         Assert.Equal(MicrophoneId, microphone.DeviceId);
     }
 
-    // A media server with only a capture backend, and the renderer's proxy connected to it.
-    private MediaClient Serve(ICaptureBackend? capture)
+    // The system's devices out of process (#1506): a renderer's connection opens a device only when the host granted its kind
+    // to the connection's token, which only the host's first message names, until the host takes it back.
+    [Fact]
+    public void With_grants_a_connection_opens_only_the_kinds_the_host_granted_to_its_token()
+    {
+        var grants = new CaptureGrants();
+        var unnamed = Serve(new FakeCaptureBackend(), grants);
+        var named = Serve(new FakeCaptureBackend(), grants, token: "renderer-1");
+        var video = new VideoCaptureSettings(320, 240, 30);
+
+        Assert.Equal(MediaServer.NotGranted, Assert.Throws<IOException>(() => named.OpenVideo(CameraId, video, new Frames())).Message);
+        Assert.True(grants.Apply("grant renderer-1 video"));
+        Assert.False(grants.Apply("grant renderer-1 screen"));
+        using var camera = named.OpenVideo(CameraId, video, new Frames());
+        Assert.Equal(CameraId, camera.DeviceId);
+        Assert.Equal(MediaServer.NotGranted,
+            Assert.Throws<IOException>(() => named.OpenAudio(MicrophoneId, new AudioCaptureSettings(48000, 2), new Samples())).Message);
+        // The host takes the grant back (a navigation, its stop): the open camera stays, a new one does not open.
+        Assert.True(grants.Apply("revoke renderer-1"));
+        Assert.Equal(MediaServer.NotGranted, Assert.Throws<IOException>(() => named.OpenVideo(CameraId, video, new Frames())).Message);
+        // A connection without the host's token gets nothing, and still sees the list (the engine picks before it asks).
+        Assert.Equal(2, unnamed.Devices.Count);
+        Assert.Equal(MediaServer.NotGranted, Assert.Throws<IOException>(() => unnamed.OpenVideo(CameraId, video, new Frames())).Message);
+    }
+
+    // A media server with only a capture backend, and the renderer's proxy connected to it; with a token the connection starts
+    // with the host's Identify, as the process broker writes it.
+    private MediaClient Serve(ICaptureBackend? capture, CaptureGrants? grants = null, string? token = null)
     {
         var endpoint = IpcTransport.NewEndpoint(_folder, $"media-{_served.Count}.sock");
         var listening = new TaskCompletionSource();
-        var serving = MediaServer.ServeAsync(null, endpoint, () => listening.TrySetResult(), _stop.Token, capture: capture);
+        var serving = MediaServer.ServeAsync(null, endpoint, () => listening.TrySetResult(), _stop.Token, capture: capture, grants: grants);
         listening.Task.Wait(TimeSpan.FromSeconds(10));
-        var client = new MediaClient(() => IpcTransport.ConnectAsync(endpoint).GetAwaiter().GetResult(), _folder);
+        var client = new MediaClient(() =>
+        {
+            var stream = IpcTransport.ConnectAsync(endpoint).GetAwaiter().GetResult();
+            if (token is not null)
+            {
+                stream.Write(MediaWire.Message(MediaMessageKind.Identify, 0, w => w.Write(token)));
+            }
+
+            return stream;
+        }, _folder);
         _served.Add((client, serving));
         return client;
     }

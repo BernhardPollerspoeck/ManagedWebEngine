@@ -289,6 +289,15 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 return ValueTask.CompletedTask;
             }
 
+            // The host ends the camera and microphone (#1506) of the page and of every frame of it in its own renderer.
+            if (message is StopMediaCapture)
+            {
+                foreach (var framePage in FramePagesOf(page))
+                {
+                    Send(framePage, new StopMediaCapture(framePage.Create.Page));
+                }
+            }
+
             // "Continue anyway" (#1487) goes to every frame of the page, as in process: a cross-site frame's renderer shows its
             // own warning page for the URL.
             if (message is ContinueToUnsafeUrl proceed)
@@ -636,6 +645,13 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                     continue;
                 }
 
+                if (message is MediaCaptureStateChanged capture)
+                {
+                    page.Capture = capture;
+                    CaptureChanged(page);
+                    continue;
+                }
+
                 if (message is PermissionRequested permission && !SameSite(page.Url, permission.Origin))
                 {
                     // A top-level renderer names an origin of another site than its page's (#1504): refused, so a compromised
@@ -667,6 +683,18 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
             DropBuffers(renderer);
             EndFrames(page);
             page.Base = null;
+            // Its tracks died with it (#1506): a frame's leave the page's state; the host clears a top-level page's on the crash.
+            var hadCapture = page.Capture is not null;
+            page.Capture = null;
+            if (page.Owner is null)
+            {
+                page.CaptureShown = null;
+            }
+            else if (hadCapture)
+            {
+                CaptureChanged(TopOf(page));
+            }
+
             if (page.Owner is { } owner)
             {
                 // A frame page: the page around it shows the crashed frame and keeps running; the host hears nothing but the
@@ -917,6 +945,11 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 _frameWebAuthn[forwarded] = (asker, framePage, request.RequestId);
                 _toHost.Writer.TryWrite(request with { Page = asker.Create.Page, RequestId = forwarded });
                 break;
+            case MediaCaptureStateChanged capture:
+                // A frame's camera or microphone (#1506): the host hears the top-level page's state, its frames' included.
+                framePage.Capture = capture;
+                CaptureChanged(TopOf(framePage));
+                break;
             case PermissionRequested request when !SameSite(framePage.FrameUrl, request.Origin):
                 // A renderer names an origin of another site than the one the manager sent its frame to: refused, so a
                 // compromised renderer cannot use another site's stored permissions (#1504).
@@ -1024,6 +1057,23 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
                 _toHost.Writer.TryWrite(message with { Page = top.Create.Page });
                 break;
         }
+    }
+
+    // Called under _lock: the camera and microphone state of the top-level page and its frames (#1506) as one, to the host
+    // when it changed: on while a track runs in any of them, the origin of the newest; off after the last.
+    private void CaptureChanged(PageState top)
+    {
+        var running = new[] { top }.Concat(FramePagesOf(top)).Select(p => p.Capture)
+            .OfType<MediaCaptureStateChanged>().Where(c => c.Camera || c.Microphone).ToList();
+        var state = new MediaCaptureStateChanged(top.Create.Page, running.Count > 0 ? running[^1].Origin : string.Empty,
+            running.Any(c => c.Camera), running.Any(c => c.Microphone));
+        if (state == top.CaptureShown || (top.CaptureShown is null && running.Count == 0))
+        {
+            return;
+        }
+
+        top.CaptureShown = state;
+        _toHost.Writer.TryWrite(state);
     }
 
     // Called under _lock: the top-level page around a frame page.
@@ -1200,6 +1250,13 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
 
         MetricsGone(framePage);
         EndFrames(framePage);
+        if (framePage.Capture is not null)
+        {
+            // Its tracks went with it (#1506).
+            framePage.Capture = null;
+            CaptureChanged(TopOf(framePage));
+        }
+
         _pages.Remove(framePage.Create.Page);
         DropBuffers(framePage.Current);
         framePage.Current.End();
@@ -1299,6 +1356,12 @@ public sealed class RendererProcessManager : IEngineConnection, IFrameBuffers
 
         /// <summary>The id of the last frame the host got for the page.</summary>
         public long HostFrameId { get; set; }
+
+        /// <summary>The camera and microphone state the page's own renderer reported last (#1506); null before.</summary>
+        public MediaCaptureStateChanged? Capture { get; set; }
+
+        /// <summary>For a top-level page: the state with its frames' the host got last (#1506); null before.</summary>
+        public MediaCaptureStateChanged? CaptureShown { get; set; }
     }
 
     // Called under _lock: the running frame pages of the page, down the tree.

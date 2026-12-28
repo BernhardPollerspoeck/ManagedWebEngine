@@ -590,6 +590,46 @@ public sealed class SiteIsolationTests
         Assert.Equal("permission denied", results[SameSite]);
     }
 
+    [Fact]
+    public async Task A_cross_site_frame_s_camera_shows_as_the_page_s_and_the_host_s_stop_ends_it()
+    {
+        // #1506: the localhost frame of a 127.0.0.1 page, in its own process, opens the test camera; the host hears the
+        // camera as the top-level page's with the frame's origin, and its StopMediaCapture of the page ends the frame's track.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(90));
+        await using var server = new TwoSiteServer();
+        await using var manager = new RendererProcessManager(HeadlessEngine.RendererPath, ["--no-caret-blink"],
+            new RendererProcessOptions { FakeCaptureDevices = true });
+        await using var reader = new Reader(manager, timeout.Token);
+        await manager.SendAsync(new CreatePage(CrossSite, 400, 240, 1), timeout.Token);
+        await manager.SendAsync(new Navigate(CrossSite, new NavigationId(1), server.Url("127.0.0.1", "/capture.html")), timeout.Token);
+
+        string? result = null;
+        while (result is null)
+        {
+            switch (await reader.UntilAsync(m => m is PermissionRequested
+                || (m is ConsoleMessage { Text: var text } && text.StartsWith("capture ", StringComparison.Ordinal))))
+            {
+                case PermissionRequested request:
+                    Assert.Equal((CrossSite, server.Url("localhost", "")), (request.Page, request.Origin));
+                    await manager.SendAsync(new PermissionAnswered(request.Page, request.RequestId, true, [PermissionState.Prompt]), timeout.Token);
+                    break;
+                case ConsoleMessage line:
+                    result = line.Text;
+                    break;
+            }
+        }
+
+        Assert.SkipWhen(result == "capture NotFoundError", "The media process has no test device on this machine (GStreamer is not installed).");
+        Assert.Equal("capture live", result);
+        var on = (MediaCaptureStateChanged)await reader.UntilAsync(m => m is MediaCaptureStateChanged);
+        Assert.Equal(new MediaCaptureStateChanged(CrossSite, server.Url("localhost", ""), true, false), on);
+
+        await manager.SendAsync(new StopMediaCapture(CrossSite), timeout.Token);
+        Assert.Equal(new MediaCaptureStateChanged(CrossSite, string.Empty, false, false), await reader.UntilAsync(m => m is MediaCaptureStateChanged));
+        Assert.IsType<ConsoleMessage>(await reader.UntilAsync(m => m is ConsoleMessage { Text: "capture ended" }));
+    }
+
     [Theory]
     [InlineData("https://login.example.com", "login.example.com", true)]
     [InlineData("https://login.example.com", "example.com", true)]
@@ -724,6 +764,16 @@ public sealed class SiteIsolationTests
                     : context.Request.Url.AbsolutePath == "/permissions-frame.html"
                     ? "<!DOCTYPE html><html><body><script>navigator.permissions.query({ name: 'camera' })"
                       + ".then((s) => console.log('permission ' + s.state));</script></body></html>"
+                    : context.Request.Url.AbsolutePath == "/capture.html"
+                    ? $"""
+                      <!DOCTYPE html><html><body style="margin:0">
+                      <iframe src="{Url("localhost", "/capture-frame.html")}" allow="camera" style="display:block;border:0;width:360px;height:200px"></iframe>
+                      </body></html>
+                      """
+                    : context.Request.Url.AbsolutePath == "/capture-frame.html"
+                    ? "<!DOCTYPE html><html><body><script>navigator.mediaDevices.getUserMedia({ video: true }).then((s) => {"
+                      + " s.getVideoTracks()[0].onended = () => console.log('capture ended'); console.log('capture live'); },"
+                      + " (e) => console.log('capture ' + e.name));</script></body></html>"
                     : context.Request.Url.AbsolutePath == "/fullscreen.html"
                     ? $$"""
                       <!DOCTYPE html><html><body style="margin:0;height:340px;background:#0000ff">

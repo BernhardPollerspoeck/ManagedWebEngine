@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO.Pipes;
@@ -46,6 +47,14 @@ public sealed class IpcEngineConnection : IEngineConnection
     private readonly Stream? _processBroker;
     private readonly Task _processBrokering;
 
+    // getUserMedia out of process (#1506): the media process opens the system's devices for this renderer only by the host's
+    // grant of their kind to its capture token, given when the host allows a page of it the camera or the microphone and
+    // taken back when a page of it commits a navigation or the host stops its capture; the renderer's open capture requests
+    // (their kinds, by page and request id) until then.
+    private readonly MediaProcess? _media;
+    private readonly string _captureToken = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+    private readonly ConcurrentDictionary<(PageId Page, long RequestId), PermissionKind[]> _captureRequests = new();
+
     // The host's URL check (#1487), which the renderer asks over this connection; null when the renderer checks nothing.
     private readonly ManagedWebEngine.UrlCheck.IUrlCheck? _urlCheck;
 
@@ -67,8 +76,9 @@ public sealed class IpcEngineConnection : IEngineConnection
         Landlock = landlock;
         _urlCheck = options?.UrlCheck;
         _processBroker = processBroker;
+        _media = media;
         _processBrokering = processBroker is null || (gpu is null && media is null) ? Task.CompletedTask
-            : Task.Run(() => ProcessBroker.ServeAsync(processBroker, gpu, media, _stop.Token));
+            : Task.Run(() => ProcessBroker.ServeAsync(processBroker, gpu, media, _stop.Token, _captureToken));
         _network = network;
         _token = broker is null ? null : Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
         _frameDescriptors = frameDescriptors;
@@ -219,6 +229,7 @@ public sealed class IpcEngineConnection : IEngineConnection
             .. processBrokerChannel,
             "--user-agent", IpcSerializer.SerializeUserAgent(options?.UserAgent ?? new UserAgentOptions()),
             .. options?.OwnScriptEngine == true ? (string[])["--script-engine", "il"] : [],
+            .. options is not null ? (string[])["--capture-id-salt", options.CaptureIdSalt] : [],
             .. options?.UrlCheck is null ? [] : (string[])["--url-check"],
             .. rendererArguments ?? []])
         {
@@ -394,6 +405,24 @@ public sealed class IpcEngineConnection : IEngineConnection
             {
                 FaultAfterLoss(message);
                 return;
+            }
+        }
+
+        // The camera or microphone the host allowed (#1506) is granted at the media process before the renderer hears of it.
+        if (message is StopMediaCapture)
+        {
+            _media?.RevokeCapture(_captureToken);
+        }
+
+        if (message is PermissionAnswered answer && _captureRequests.TryRemove((answer.Page, answer.RequestId), out var kinds) && answer.Allowed
+            && _media is not null)
+        {
+            foreach (var kind in kinds)
+            {
+                if (kind is PermissionKind.Camera or PermissionKind.Microphone)
+                {
+                    _media.GrantCapture(_captureToken, kind == PermissionKind.Camera ? Media.CaptureDeviceKind.VideoInput : Media.CaptureDeviceKind.AudioInput);
+                }
             }
         }
 
@@ -579,6 +608,16 @@ public sealed class IpcEngineConnection : IEngineConnection
                 {
                     _ = Task.Run(() => AnswerUrlCheckAsync(check));
                     continue;
+                }
+
+                if (message is PermissionRequested { Devices: not null, Query: false } capture)
+                {
+                    _captureRequests[(capture.Page, capture.RequestId)] = capture.Kinds;
+                }
+                else if (message is NavigationCommitted && _media is not null)
+                {
+                    // A new document (maybe of another site) gets no device the old one was allowed (#1506): it asks again.
+                    _media.RevokeCapture(_captureToken);
                 }
 
                 if (message is BroadcastPosted broadcast)

@@ -264,6 +264,12 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   (forms 4 of 439, webrtc 3 of 614, mediacapture-streams 6 of 212). `baseline.txt` went up by the reftests (4578 + 54 of 11209 + 158),
   `baseline-testharness-all.txt` by the testharness.js subtests (37285 + 3911 of 81475 + 11257). Their testharness.js pages run in
   the nightly run of every page (`--wpt-testharness-all`), not in the default one.
+- getUserMedia (#1506) changed no file here: `mediacapture-streams` now has `navigator.mediaDevices`, `MediaStream`,
+  `MediaStreamTrack` and `OverconstrainedError`, and the runner answers permission requests "only this time" and starts
+  its engine with GStreamer's test device. Measured on 2 cores in a container without GStreamer (so with no device:
+  getUserMedia rejects NotFoundError there): its testharness.js subtests went from 6 of 213 (2.8 %) on main to 49 of
+  211 (23.2 %; 59 pages, 11 timed out). `baseline-testharness-all.txt` went down and up by them (41288 + 43 of
+  92915 − 2). With GStreamer's base plugins the test device runs and more pass.
 - The runner's reftest run takes the reftests of `css/` (so also `css/css-shadow/`), of the JavaScript directories, of
   `html/canvas/`, of the dialog, popover and inert directories, of `shadow-dom/`, `intersection-observer/`,
   `resize-observer/` and `svg/`; its testharness run takes every testharness.js page that is no reftest and the generated window

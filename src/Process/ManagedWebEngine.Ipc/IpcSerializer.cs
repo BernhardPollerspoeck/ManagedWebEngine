@@ -27,7 +27,7 @@ public static class IpcSerializer
         typeof(SetCacheDisabled), typeof(ResolvePausedRequest),
         typeof(SetDebuggerEnabled), typeof(SetBreakpoint), typeof(RemoveBreakpoint), typeof(SetPauseOnExceptions), typeof(PauseScript),
         typeof(ResumeScript), typeof(EvaluateOnCallFrame), typeof(JavaScriptDialogClosed), typeof(RequestClose),
-        typeof(AcceptDownload), typeof(CancelDownload), typeof(DownloadUrl), typeof(InspectNode), typeof(Find), typeof(StopFind), typeof(AuthenticationAnswered), typeof(WebAuthnAnswered), typeof(ClipboardReadAnswered), typeof(PermissionAnswered), typeof(FullscreenAnswered), typeof(ExitFullscreen), typeof(ExternalDrag),
+        typeof(AcceptDownload), typeof(CancelDownload), typeof(DownloadUrl), typeof(InspectNode), typeof(Find), typeof(StopFind), typeof(AuthenticationAnswered), typeof(WebAuthnAnswered), typeof(ClipboardReadAnswered), typeof(PermissionAnswered), typeof(FullscreenAnswered), typeof(ExitFullscreen), typeof(StopMediaCapture), typeof(ExternalDrag),
         typeof(FillLogin), typeof(LoadHtml), typeof(InlineResourceAnswered), typeof(SetContentPolicy), typeof(AllowRemoteContent),
         typeof(UrlCheckReply), typeof(BroadcastDelivered),
     ];
@@ -48,7 +48,7 @@ public static class IpcSerializer
         typeof(ResponseBody), typeof(PerformanceMetricsReported), typeof(FullscreenRequested),
         typeof(DebuggerScriptParsed), typeof(DebuggerPaused), typeof(DebuggerResumed), typeof(JavaScriptDialogRequested),
         typeof(CloseAllowed), typeof(CloseCancelled), typeof(FindResult),
-        typeof(DownloadStarted), typeof(DownloadData), typeof(DownloadFinished), typeof(ContextMenuRequested), typeof(AuthenticationRequested), typeof(ClipboardReadRequested), typeof(PermissionRequested), typeof(DropEffectChanged),
+        typeof(DownloadStarted), typeof(DownloadData), typeof(DownloadFinished), typeof(ContextMenuRequested), typeof(AuthenticationRequested), typeof(ClipboardReadRequested), typeof(PermissionRequested), typeof(MediaCaptureStateChanged), typeof(DropEffectChanged),
         typeof(WebAuthnRequested), typeof(WebAuthnCancelled), typeof(WebAuthnFieldFocused),
         typeof(PrintData), typeof(PrintBand), typeof(PrintFinished), typeof(PrintRequested),
         typeof(LoginFormsFound), typeof(LoginFieldFocused), typeof(LoginSubmitted), typeof(InlineResourceRequested), typeof(RemoteContentBlocked),
@@ -208,6 +208,8 @@ public static class IpcSerializer
 [JsonSerializable(typeof(PermissionAnswered))]
 [JsonSerializable(typeof(FullscreenAnswered))]
 [JsonSerializable(typeof(ExitFullscreen))]
+[JsonSerializable(typeof(StopMediaCapture))]
+[JsonSerializable(typeof(MediaCaptureStateChanged))]
 [JsonSerializable(typeof(LoadHtml))]
 [JsonSerializable(typeof(InlineResourceRequested))]
 [JsonSerializable(typeof(InlineResourceAnswered))]

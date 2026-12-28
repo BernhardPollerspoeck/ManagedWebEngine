@@ -160,6 +160,10 @@ internal static class DemoEngine
             // The video and audio elements play through Media Foundation on Windows (#1204) and through GStreamer on Linux where
             // it is installed (#1203); otherwise none, and the media elements say "Media not available".
             Media = OperatingSystem.IsWindows() ? new MediaFoundationBackend() : GStreamerMediaBackend.TryCreate(),
+            // getUserMedia (#1506) in process: the system's cameras and microphones on Linux (the test device with
+            // --fake-capture-devices), after the person's permission in the prompt; none on Windows yet.
+            // The system's device monitor starts with the page's first use, not with every window.
+            Capture = OperatingSystem.IsLinux() ? new LazyCaptureBackend(() => GStreamerCaptureBackend.Create(testDevice: FakeCaptureDevices)) : null,
             KeySystems = [new ManagedWebEngine.Drm.ClearKey.ClearKeySystem()],
             // Jint, or with --script-engine il the own engine (#1473).
             Script = OwnScriptEngine ? new ILScriptEngine() : new JintScriptEngine(),

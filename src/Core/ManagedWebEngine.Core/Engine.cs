@@ -228,6 +228,10 @@ internal sealed class Engine : IAsyncDisposable
                 page.AnswerPermission(answer);
                 break;
 
+            case StopMediaCapture stop when _pages.TryGetValue(stop.Page, out var page):
+                page.StopMediaCapture();
+                break;
+
             case FullscreenAnswered answer when _pages.TryGetValue(answer.Page, out var page):
                 page.AnswerFullscreen(answer);
                 break;

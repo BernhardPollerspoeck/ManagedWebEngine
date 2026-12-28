@@ -55,7 +55,7 @@ internal static class RendererEngine
     public static IEngineConnection Start(NetworkClient network, bool useSystemFonts, bool caretBlinks = true, TimeSpan? animationTime = null,
         bool filesThroughNetwork = false, bool siteIsolation = false, GpuClient? gpu = null, UserAgentOptions? userAgent = null,
         MediaClient? media = null, ManagedWebEngine.UrlCheck.IUrlCheck? urlCheck = null, BroadcastRelay? broadcasts = null,
-        Action<NavigationTimingsReported>? timings = null, bool ownScriptEngine = false)
+        Action<NavigationTimingsReported>? timings = null, bool ownScriptEngine = false, string? captureIdSalt = null)
     {
         var fonts = new HarfBuzzFontSystem(useSystemFonts);
         var paint = new SkiaPaintBackend();
@@ -100,6 +100,8 @@ internal static class RendererEngine
             Media = media is not null ? media
                 : filesThroughNetwork ? null
                 : OperatingSystem.IsWindows() ? new MediaFoundationBackend() : GStreamerMediaBackend.TryCreate(),
+            // getUserMedia (#1506): the media process's capture devices (only its test device for now, contracts.md 9.138).
+            Capture = media,
             Images = new SkiaImageDecoder(),
             VectorImages = new SvgImageDecoder(),
             // Jint, or with --script-engine il the own engine (#1473).
@@ -118,6 +120,11 @@ internal static class RendererEngine
                 (float)phases.Style.TotalMilliseconds, (float)phases.Layout.TotalMilliseconds, (float)phases.Paint.TotalMilliseconds,
                 (float)phases.Raster.TotalMilliseconds, (float)phases.Total.TotalMilliseconds, phases.CompositedFrames)),
         };
+        if (captureIdSalt is not null)
+        {
+            engine = engine with { CaptureIdSalt = captureIdSalt };
+        }
+
         return InProcessEngine.Start(caretBlinks ? engine : engine with { CaretBlinkInterval = null });
     }
 }
