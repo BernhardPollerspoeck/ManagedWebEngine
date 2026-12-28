@@ -28,11 +28,11 @@ internal sealed partial class ScriptRunner
         _ = CompleteFetchAsync(task, completion);
         return task;
 
-        // The module comes through the page's loader on the engine thread, and runs in the scope off it: its imports wait for
-        // the engine thread, as a worker's do.
+        // The module is a script request of the document (CSP script-src, a cors request, as HTML fetches a worklet's module
+        // script), fetched and run off the engine thread; its imports load the same way on the scope's thread.
         async Task<string?> LoadAsync()
         {
-            var source = await _loadScript(url);
+            var source = await Task.Run(() => _loadModule(url, null));
             if (source is null)
             {
                 return $"Unable to load a worklet's module '{url}'.";
@@ -53,9 +53,29 @@ internal sealed partial class ScriptRunner
             return null;
         }
 
+        // Web Audio 1.32.4: the node's options are checked before the processor is constructed, so a node that cannot be made
+        // runs no constructor; until the processor is there the node is silent.
         var engineThread = SynchronizationContext.Current;
-        var processor = scope.CreateProcessor(name, data, message => engineThread?.Post(_ => RunAudioCallback(onProcessorError, message), null));
-        return graph.CreateNode(AudioNodeKind.AudioWorklet, options with { Processor = processor });
+        var processor = new ConstructedProcessor();
+        var node = graph.CreateNode(AudioNodeKind.AudioWorklet, options with { Processor = processor });
+        processor.Constructed = scope.CreateProcessor(name, data,
+            message => engineThread?.Post(_ => RunAudioCallback(onProcessorError, message), null));
+        return node;
+    }
+
+    /// <summary>An AudioWorkletNode's processor once its constructor ran; silent and active before (rendering thread).</summary>
+    private sealed class ConstructedProcessor : IAudioWorkletProcessor
+    {
+        private volatile IAudioWorkletProcessor? _constructed;
+
+        public IAudioWorkletProcessor? Constructed
+        {
+            get => _constructed;
+            set => _constructed = value;
+        }
+
+        public bool Process(float[][][] inputs, float[][][] outputs, IReadOnlyDictionary<string, float[]> parameters) =>
+            _constructed?.Process(inputs, outputs, parameters) ?? true;
     }
 
     IAudioNode? IScriptHost.CreateAudioTrackSource(IAudioGraph graph, string trackId)
@@ -65,7 +85,7 @@ internal sealed partial class ScriptRunner
             return null;
         }
 
-        var input = new TrackAudioInput(graph.SampleRate);
+        var input = new LiveAudioInput(graph.SampleRate);
         track.AddAudioListener(input.Write);
         return graph.CreateNode(AudioNodeKind.MediaInput, new AudioNodeOptions { Input = input });
     }
@@ -77,7 +97,7 @@ internal sealed partial class ScriptRunner
             return null;
         }
 
-        var input = new TrackAudioInput(graph.SampleRate);
+        var input = new LiveAudioInput(graph.SampleRate);
         return media.RouteSound(input) ? graph.CreateNode(AudioNodeKind.MediaInput, new AudioNodeOptions { Input = input }) : null;
     }
 
@@ -108,6 +128,15 @@ internal sealed partial class ScriptRunner
         }
 
         return scope;
+    }
+
+    /// <summary>A context closed (or an offline one rendered): its AudioWorkletGlobalScope goes, with its realm.</summary>
+    private void CloseAudioWorklet(IAudioGraph graph)
+    {
+        if (_audioWorklets.Remove(graph, out var scope))
+        {
+            scope.Dispose();
+        }
     }
 
     private void CloseAudioWorklets()
@@ -149,10 +178,13 @@ internal sealed partial class ScriptRunner
                     }
                 }, null),
                 ResolveWorkerModule,
-                (href, timeLeft) => WaitForScript(owner.OnPageThread(page, () => owner._loadScript(href)), timeLeft, CancellationToken.None),
+                (href, timeLeft) => owner._loadModule(href, timeLeft),
                 (_, _) => Task.FromException<ScriptResponse>(new NotSupportedException("A worklet has no network.")),
                 href => owner.OnPageThread(page, () => owner._loadScript(href)),
                 ownerIsSecure: owner.IsSecureContext, wasm: owner._wasm, audioWorklet: _scope);
+
+            // A worklet keeps its document's policy container (HTML): the document's CSP decides eval and WebAssembly compilation.
+            _runner._policyOwner = owner;
         }
 
         public IReadOnlyList<AudioParamDescriptor>? Processor(string name) => _processors.GetValueOrDefault(name);
@@ -248,23 +280,46 @@ internal sealed partial class ScriptRunner
             }
         }
 
-        /// <summary>The scope's tasks (its ports' messages): each on the thread pool, under the scope's lock.</summary>
+        /// <summary>
+        /// The scope's tasks (its ports' messages), in order on one pool item at a time, each under the scope's lock: a slow
+        /// process() holds back the scope's own messages, not the pool's threads.
+        /// </summary>
         private sealed class WorkletContext(AudioWorkletScope scope) : SynchronizationContext
         {
-            public override void Post(SendOrPostCallback d, object? state) => ThreadPool.QueueUserWorkItem(_ => scope.Run(() =>
+            private readonly ConcurrentQueue<(SendOrPostCallback Callback, object? State)> _tasks = new();
+            private int _running;
+
+            public override void Post(SendOrPostCallback d, object? state)
             {
-                d(state);
-                return ScriptResult.Success;
-            }));
+                _tasks.Enqueue((d, state));
+                if (Interlocked.Exchange(ref _running, 1) == 0)
+                {
+                    ThreadPool.QueueUserWorkItem(_ => RunTasks());
+                }
+            }
+
+            private void RunTasks()
+            {
+                do
+                {
+                    while (_tasks.TryDequeue(out var task))
+                    {
+                        scope.Run(() =>
+                        {
+                            task.Callback(task.State);
+                            return ScriptResult.Success;
+                        });
+                    }
+
+                    Volatile.Write(ref _running, 0);
+                }
+                while (!_tasks.IsEmpty && Interlocked.Exchange(ref _running, 1) == 0);
+            }
 
             public override SynchronizationContext CreateCopy() => this;
         }
     }
 
-    /// <summary>
-    /// The sound of a microphone track as a graph's input (#1511): the track's blocks of PCM, resampled linearly to the graph's
-    /// rate, read a quantum at a time; at most a fifth of a second waits, so the input stays live when the graph renders late.
-    /// </summary>
     /// <summary>
     /// What a MediaStreamAudioDestinationNode renders, as blocks of interleaved PCM to its track's source (#1511), so media
     /// elements and Web Audio sources of the track get it as they get a microphone's sound. Rendering thread.
@@ -291,7 +346,12 @@ internal sealed partial class ScriptRunner
         }
     }
 
-    internal sealed class TrackAudioInput(float sampleRate) : IAudioInput, IAudioSampleSink
+    /// <summary>
+    /// Live sound as a graph's input (#1511), a microphone track's or a media element's: its blocks of PCM, resampled linearly
+    /// to the graph's rate, read a quantum at a time; at most a fifth of a second waits, so the input stays live when the graph
+    /// renders late.
+    /// </summary>
+    internal sealed class LiveAudioInput(float sampleRate) : IAudioInput, IAudioSampleSink
     {
         private readonly Lock _lock = new();
         private float[] _pending = [];
