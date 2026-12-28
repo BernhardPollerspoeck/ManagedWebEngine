@@ -17,7 +17,8 @@ namespace ManagedWebEngine.Host.Headless.Tests;
 /// local Kestrel server: Home renders, a click on the Counter link navigates on the client (history API), three clicks count
 /// to 3, and Weather fetches its JSON file. Writes <c>screenshots/blazor/home.png</c> and <c>screenshots/blazor/counter.png</c>
 /// and the time from the navigation to the rendered Home page and to an interactive Counter (report.md, "Blazor WebAssembly").
-/// <see cref="OutOfProcessBlazorTests"/> runs it again with the engine in the renderer process, sandboxed on Linux.
+/// <see cref="OutOfProcessBlazorTests"/> runs it again with the engine in the renderer process, sandboxed on Linux,
+/// <see cref="OwnEngineBlazorTests"/> with the pages on the own JavaScript engine (Script.IL, #1571).
 /// <see cref="AotBlazorTests"/> and <see cref="OutOfProcessAotBlazorTests"/> (#1313) do the same checks against the app
 /// published with AOT compilation (<c>-p:RunAOTCompilation=true</c>), which needs the wasm-tools workload;
 /// <c>tests/run-autotest.sh</c> leaves them out by name where it is not installed.
@@ -37,6 +38,9 @@ public class BlazorTests
     /// <summary>True to run the app published with AOT compilation instead of the interpreted build.</summary>
     protected virtual bool Aot => false;
 
+    /// <summary>True to run the pages on the own JavaScript engine (Script.IL) instead of Jint (#1571).</summary>
+    protected virtual bool OwnScriptEngine => false;
+
     [Fact]
     public async Task Template_app_renders_home_counts_on_the_counter_page_and_loads_the_weather()
     {
@@ -45,7 +49,7 @@ public class BlazorTests
         timeout.CancelAfter(TimeSpan.FromMinutes(3));
         var token = timeout.Token;
         await using var server = await StartServerAsync(root, token);
-        await using var connection = OutOfProcess ? HeadlessEngine.StartOutOfProcess() : HeadlessEngine.Start();
+        await using var connection = OutOfProcess ? HeadlessEngine.StartOutOfProcess() : HeadlessEngine.Start(ownScriptEngine: OwnScriptEngine);
         if (OutOfProcess && SeccompFilter.IsSupported)
         {
             // The renderer runs sandboxed on Linux (with the seccomp filter only where user namespaces are disabled).
@@ -82,7 +86,7 @@ public class BlazorTests
 
     private async Task SaveScreenshotAsync(Session session, string name, CancellationToken token)
     {
-        if (OutOfProcess || Aot)
+        if (OutOfProcess || Aot || OwnScriptEngine)
         {
             // The interpreted in-process run writes the screenshots; the frames are the same.
             return;
@@ -100,13 +104,15 @@ public class BlazorTests
             ? reports
             : Path.Combine(AppContext.BaseDirectory, "reports");
         Directory.CreateDirectory(folder);
-        var mode = OutOfProcess ? "out of process" : "in process";
+        var mode = OutOfProcess ? "out of process" : OwnScriptEngine ? "in process, own engine" : "in process";
         var build = Aot ? "AOT" : "interpreted";
         // The runtime's module (dotnet.native.<hash>.wasm): with AOT it holds the compiled app and framework too.
         var module = new FileInfo(Directory.GetFiles(Path.Combine(root, "_framework"), "dotnet.native.*wasm").Single());
         var line = string.Create(CultureInfo.InvariantCulture,
             $"| {build} | {mode} | {module.Length / 1048576.0:F1} MB | {home.TotalSeconds:F1} s | {counter.TotalSeconds:F1} s |{Environment.NewLine}");
-        var name = $"blazor-{(Aot ? "aot-" : "")}{(OutOfProcess ? "out-of-process" : "in-process")}.md";
+        var name = OwnScriptEngine
+            ? "blazor-in-process-il.md"
+            : $"blazor-{(Aot ? "aot-" : "")}{(OutOfProcess ? "out-of-process" : "in-process")}.md";
         await File.WriteAllTextAsync(Path.Combine(folder, name), line, token);
     }
 
@@ -282,6 +288,16 @@ public class BlazorTests
 public sealed class OutOfProcessBlazorTests : BlazorTests
 {
     protected override bool OutOfProcess => true;
+}
+
+/// <summary>
+/// The Blazor test with the pages on the own JavaScript engine (Script.IL) instead of Jint, in process (#1571); after the
+/// in-process one, not beside it.
+/// </summary>
+[Collection(nameof(BlazorTests))]
+public sealed class OwnEngineBlazorTests : BlazorTests
+{
+    protected override bool OwnScriptEngine => true;
 }
 
 /// <summary>
