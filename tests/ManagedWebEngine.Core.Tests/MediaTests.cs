@@ -499,7 +499,8 @@ public sealed partial class MediaTests
                     return typed;
                 }
 
-                if (message is FullscreenRequested or PermissionRequested or MediaCaptureStateChanged or PictureInPictureChanged or PictureInPictureFrame)
+                if (message is FullscreenRequested or PermissionRequested or MediaCaptureStateChanged or PictureInPictureChanged or PictureInPictureFrame
+                    or DisplayCaptureRequested)
                 {
                     _seen.Add(message);
                 }

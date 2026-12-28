@@ -9,7 +9,9 @@ namespace ManagedWebEngine.Core.Tests;
 /// getUserMedia through the real stack (#1506) with the test capture backend: the preview of the chosen camera in a video
 /// through srcObject, constraints and OverconstrainedError (before any question), the device choice of the prompt, the switch
 /// to another camera with applyConstraints, clone, stop freeing the device, the host's StopMediaCapture ending the rest with
-/// ended, the capture state messages, devicechange, and the refusal of a Permissions Policy and of an insecure context.
+/// ended, the capture state messages, devicechange, and the refusal of a Permissions Policy and of an insecure context;
+/// getDisplayMedia (#1515) with the test screen: the user gesture, the host's choice every time, the frames in a video, the
+/// settings, and the end by the host, by stop() and by the source.
 /// </summary>
 public sealed class MediaCaptureTests
 {
@@ -97,15 +99,98 @@ public sealed class MediaCaptureTests
     }
 
     [Fact]
+    public async Task Screen_sharing_asks_every_time_shows_the_frames_and_ends_by_the_host_stop_and_the_source()
+    {
+        var capture = new TestCaptureBackend();
+        await using var session = await MediaTests.Session.OpenAsync(
+            "<video id='v' muted autoplay style='display:block;width:320px;height:180px'></video>"
+            + "<script>window.v = document.getElementById('v'); window.out = [];"
+            + " window.share = (options) => { window.got = undefined; navigator.mediaDevices.getDisplayMedia(options).then(s => {"
+            + "   window.stream = s; const t = s.getVideoTracks()[0]; t.onended = () => out.push('ended'); const g = t.getSettings();"
+            + "   window.got = [s.getTracks().length, t.kind, t.label, g.displaySurface, g.cursor, g.width, g.height].join('|'); }, e => window.got = e.name); };</script>",
+            capture: capture);
+        var origin = new Primitives.Point(200, 250);
+
+        // Without a user gesture: InvalidStateError, and the host is not asked.
+        await session.EvaluateAsync("share()");
+        Assert.Equal("InvalidStateError", await session.WaitForAsync("window.got ?? ''", "InvalidStateError"));
+        Assert.Empty(session.Seen.OfType<DisplayCaptureRequested>());
+
+        // The person cancels the host's choice: NotAllowedError.
+        await session.ClickAsync(origin);
+        await session.EvaluateAsync("share()");
+        var cancelled = await session.NextMessageAsync<DisplayCaptureRequested>();
+        Assert.Equal("always", cancelled.Cursor);
+        await session.SendAsync(new DisplayCaptureAnswered(Page, cancelled.RequestId, null));
+        Assert.Equal("NotAllowedError", await session.WaitForAsync("window.got ?? ''", "NotAllowedError"));
+
+        // Asked again (nothing is stored); the test screen of 1280 × 720 within the page's 320 × 320 at 15 fps, no cursor.
+        await session.ClickAsync(origin);
+        await session.EvaluateAsync("share({ video: { cursor: 'never', width: { max: 320 }, height: 320, frameRate: { ideal: 15 } } })");
+        var asked = await session.NextMessageAsync<DisplayCaptureRequested>();
+        Assert.Equal("never", asked.Cursor);
+        Assert.StartsWith("http://127.0.0.1:", asked.Origin, StringComparison.Ordinal);
+        await session.SendAsync(new DisplayCaptureAnswered(Page, asked.RequestId,
+            new DisplayCaptureSource(DisplayCaptureSourceKind.Test, DisplaySurface.Monitor, "Bildschirm 1", Width: 1280, Height: 720)));
+        Assert.Equal("1|video|Bildschirm 1|monitor|never|320|180", await session.WaitForAsync("window.got ?? ''", "1|video|Bildschirm 1|monitor|never|320|180"));
+        Assert.Equal(new Media.ScreenCaptureSettings(320, 320, 15, ShowCursor: false), capture.OpenScreenSettings);
+        var on = await session.NextMessageAsync<MediaCaptureStateChanged>(m => m.Screen);
+        Assert.Equal((false, false), (on.Camera, on.Microphone));
+
+        // The frames in the video.
+        await session.EvaluateAsync("v.srcObject = stream");
+        Assert.Equal("4|320|180", await session.WaitForAsync("v.readyState + '|' + v.videoWidth + '|' + v.videoHeight", "4|320|180"));
+        var (pixels, stride) = await session.ScreenshotAsync("screen-share.png");
+        var at = 90 * stride + 160 * 4;
+        Assert.Equal(TestCaptureBackend.ScreenColor, (pixels[at], pixels[at + 1], pixels[at + 2]));
+
+        // The host's "Beenden": ended, the screen is freed, the state goes off.
+        await session.SendAsync(new StopMediaCapture(Page, ScreenOnly: true));
+        Assert.Equal("ended", await session.WaitForAsync("out.join(',')", "ended"));
+        Assert.Null(capture.OpenScreenSettings);
+        Assert.False((await session.NextMessageAsync<MediaCaptureStateChanged>()).Screen);
+
+        // A window, ended by stop(): no event, the screen is freed, the state goes off.
+        await session.ClickAsync(origin);
+        await session.EvaluateAsync("share({ video: true })");
+        var window = await session.NextMessageAsync<DisplayCaptureRequested>();
+        await session.SendAsync(new DisplayCaptureAnswered(Page, window.RequestId,
+            new DisplayCaptureSource(DisplayCaptureSourceKind.Test, DisplaySurface.Window, "Editor", Width: 640, Height: 480)));
+        Assert.Equal("1|video|Editor|window|always|640|480", await session.WaitForAsync("window.got ?? ''", "1|video|Editor|window|always|640|480"));
+        Assert.True((await session.NextMessageAsync<MediaCaptureStateChanged>()).Screen);
+        await session.EvaluateAsync("stream.getVideoTracks()[0].stop()");
+        Assert.Null(capture.OpenScreenSettings);
+        Assert.False((await session.NextMessageAsync<MediaCaptureStateChanged>()).Screen);
+        Assert.Equal("\"ended|ended\"", await session.EvaluateAsync("out.join(',') + '|' + stream.getVideoTracks()[0].readyState"));
+
+        // The shared window closes: ended.
+        await session.ClickAsync(origin);
+        await session.EvaluateAsync("share()");
+        var closing = await session.NextMessageAsync<DisplayCaptureRequested>();
+        await session.SendAsync(new DisplayCaptureAnswered(Page, closing.RequestId,
+            new DisplayCaptureSource(DisplayCaptureSourceKind.Test, DisplaySurface.Window, "Editor", Width: 640, Height: 480)));
+        await session.WaitForAsync("window.got ?? ''", "1|video|Editor|window|always|640|480");
+        capture.EndScreens();
+        Assert.Equal("ended,ended", await session.WaitForAsync("out.join(',')", "ended,ended"));
+        Assert.False((await session.NextMessageAsync<MediaCaptureStateChanged>(m => !m.Screen)).Screen);
+    }
+
+    [Fact]
     public async Task A_permissions_policy_and_an_insecure_context_are_refused_without_asking()
     {
         var capture = new TestCaptureBackend();
         const string Request = "navigator.mediaDevices.getUserMedia({video:true}).then(() => window.result = 'granted', e => window.result = e.name)";
-        await using (var session = await MediaTests.Session.OpenAsync(string.Empty, headers: [("Permissions-Policy", "camera=()")], capture: capture))
+        await using (var session = await MediaTests.Session.OpenAsync(string.Empty, headers: [("Permissions-Policy", "camera=(), display-capture=()")], capture: capture))
         {
             await session.EvaluateAsync(Request);
             Assert.Equal("NotAllowedError", await session.WaitForAsync("window.result ?? ''", "NotAllowedError"));
             Assert.Empty(session.Seen.OfType<PermissionRequested>());
+
+            // getDisplayMedia after a user gesture (#1515): the policy refuses it without asking the host.
+            await session.ClickAsync(new Primitives.Point(5, 5));
+            await session.EvaluateAsync("navigator.mediaDevices.getDisplayMedia().then(() => window.screen = 'granted', e => window.screen = e.name)");
+            Assert.Equal("NotAllowedError", await session.WaitForAsync("window.screen ?? ''", "NotAllowedError"));
+            Assert.Empty(session.Seen.OfType<DisplayCaptureRequested>());
         }
 
         // http://site.test is no secure context; mediaDevices is there, and getUserMedia is refused.
