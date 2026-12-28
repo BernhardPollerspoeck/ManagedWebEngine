@@ -95,6 +95,11 @@ internal sealed partial class Realm : IScriptRealm
                 _ = new AnimationBindings(this, Bindings);
                 // The media APIs (#1202, #1205, #1206, #1496): the JavaScript Jint runs, over the host's media, media sources and key systems.
                 _ = new MediaBindings(this, Bindings);
+                // The 2D canvas, WebGPU and WebGL 1 and 2 (#1200, #1219, #1220, #1221, #1577): the JavaScript Jint runs, in Jint's
+                // order, so getContext answers '2d', 'webgpu', 'webgl', 'experimental-webgl' and 'webgl2' as there.
+                _ = new CanvasBindings(this, Bindings);
+                _gpu = new GpuBindings(this, Bindings);
+                _ = new WebGlBindings(this, Bindings);
             }
 
             // WebAssembly (#1253, #1258, #1496): the JavaScript Jint runs; no WebAssembly global without the host's engine.
@@ -107,6 +112,9 @@ internal sealed partial class Realm : IScriptRealm
 
     // The WebAssembly API of a realm with a document and the host's WebAssembly engine; null otherwise.
     private readonly WasmBindings? _wasm;
+
+    // WebGPU of a realm with a document (#1577): its adapters and devices go with the realm; null otherwise.
+    private readonly GpuBindings? _gpu;
 
     public JsObject ObjectPrototype { get; }
 
@@ -442,6 +450,7 @@ internal sealed partial class Realm : IScriptRealm
         _disposed = true;
         _indexedDb?.AbortOpenTransactions();
         _wasm?.Dispose();
+        _gpu?.Dispose();
         GlobalLexicals.Clear();
         _handles.Clear();
         FailPendingPromises();

@@ -37,6 +37,14 @@ internal sealed partial class Realm
         return new JsTypedArray(prototype, kind, buffer, 0, (int)length);
     }
 
+    /// <summary>A typed array of <paramref name="kind"/> over <paramref name="bytes"/> (no copy), for the bindings' results (#1577).</summary>
+    public JsTypedArray NewTypedArray(ElementKind kind, byte[] bytes)
+    {
+        var buffer = new JsArrayBuffer(ArrayBufferPrototype, 0, null) { Data = bytes };
+        buffer.ByteLength = bytes.Length;
+        return new JsTypedArray(_typedArrays[kind].Prototype, kind, buffer, 0, bytes.Length / Elements.Size(kind));
+    }
+
     /// <summary>TypedArrayCreateFromConstructor: constructs and validates (with one length argument, at least that long).</summary>
     private static JsTypedArray CreateFromConstructor(JsFunction constructor, object[] arguments)
     {

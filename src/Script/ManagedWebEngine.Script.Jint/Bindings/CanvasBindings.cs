@@ -1,6 +1,4 @@
-using System.Globalization;
 using System.Runtime.CompilerServices;
-using System.Text.RegularExpressions;
 using Jint;
 using Jint.Native;
 using Jint.Native.Object;
@@ -22,7 +20,7 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 /// gives them the native operations: drawing on the canvas's bitmap (<see cref="IScriptHost.GetCanvas2D"/>), image sources,
 /// colour and font parsing. Paths cross as flat number arrays, the state as a plain object per call.
 /// </summary>
-internal sealed partial class CanvasBindings
+internal sealed class CanvasBindings
 {
     /// <summary>The script URL of the canvas interfaces' JavaScript; never a page position.</summary>
     public const string SourceUrl = CanvasScript.SourceUrl;
@@ -140,9 +138,9 @@ internal sealed partial class CanvasBindings
                 ? new JsArray(_engine, [(int)color.R, (int)color.G, (int)color.B, (int)color.A])
                 : JsValue.Null));
         native.Set("parseFont", Function("parseFont", (_, args) =>
-            ParseFont(TypeConverter.ToString(args[0])) is { } font
-                ? new JsArray(_engine, [new JsArray(_engine, [.. font.Font.Families.Select(f => (JsValue)f)]), font.Font.SizePx,
-                    font.Font.Weight, (int)font.Font.Slant, font.Serialized])
+            CanvasFontShorthand.Parse(TypeConverter.ToString(args[0])) is { } font
+                ? new JsArray(_engine, [new JsArray(_engine, [.. font.Families.Select(f => (JsValue)f)]), font.SizePx,
+                    font.Weight, font.Slant, font.Serialized])
                 : JsValue.Null));
         var install = engine.Evaluate(Prepared);
         engine.Call(install, native);
@@ -445,122 +443,6 @@ internal sealed partial class CanvasBindings
 
         return new Bitmap(width, height, width * 4, pixels);
     }
-
-    /// <summary>
-    /// The CSS font shorthand of the context's font attribute (HTML, §4.12.5.1.12): optional style, variant, weight and
-    /// stretch keywords, a size (relative sizes against the default 10px), an optional line height (ignored) and a family
-    /// list. Null if it does not parse (the attribute then keeps its value). Serialized with the size in px.
-    /// </summary>
-    internal static (CanvasFont Font, string Serialized)? ParseFont(string text)
-    {
-        var match = FontPattern().Match(text.Trim());
-        if (!match.Success)
-        {
-            return null;
-        }
-
-        var weight = 400;
-        var slant = FontSlant.Upright;
-        foreach (var keyword in match.Groups["pre"].Value.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-        {
-            switch (keyword.ToLowerInvariant())
-            {
-                case "italic":
-                    slant = FontSlant.Italic;
-                    break;
-                case "oblique":
-                    slant = FontSlant.Oblique;
-                    break;
-                case "bold" or "bolder":
-                    weight = 700;
-                    break;
-                case "lighter":
-                    weight = 100;
-                    break;
-                case var number when int.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out var value):
-                    if (value is < 1 or > 1000)
-                    {
-                        return null;
-                    }
-
-                    weight = value;
-                    break;
-            }
-        }
-
-        var size = SizePx(match.Groups["size"].Value.ToLowerInvariant());
-        if (size is null)
-        {
-            return null;
-        }
-
-        var families = new List<string>();
-        foreach (var part in match.Groups["family"].Value.Split(','))
-        {
-            var family = part.Trim();
-            if (family.Length >= 2 && (family[0] is '"' or '\'') && family[^1] == family[0])
-            {
-                family = family[1..^1];
-            }
-            else if (family.Length == 0 || family.Any(c => c is '"' or '\'' or ';' or '{' or '}' or '/'))
-            {
-                return null;
-            }
-
-            families.Add(family);
-        }
-
-        var serialized = string.Join(' ', new[]
-        {
-            slant == FontSlant.Italic ? "italic" : slant == FontSlant.Oblique ? "oblique" : null,
-            weight == 400 ? null : weight == 700 ? "bold" : weight.ToString(CultureInfo.InvariantCulture),
-            size.Value.ToString(CultureInfo.InvariantCulture) + "px",
-            string.Join(", ", match.Groups["family"].Value.Split(',').Select(part => part.Trim())),
-        }.Where(part => part is not null));
-        return (new CanvasFont(families, size.Value, weight, slant), serialized);
-    }
-
-    private static float? SizePx(string size)
-    {
-        var keyword = size switch
-        {
-            "xx-small" => 9f, "x-small" => 10f, "small" => 13f, "medium" => 16f, "large" => 18f, "x-large" => 24f,
-            "xx-large" => 32f, "xxx-large" => 48f, "smaller" => 10f / 1.2f, "larger" => 12f,
-            _ => (float?)null,
-        };
-        if (keyword is not null)
-        {
-            return keyword;
-        }
-
-        var unit = UnitPattern().Match(size);
-        if (!unit.Success || !float.TryParse(unit.Groups["n"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) || value < 0)
-        {
-            return null;
-        }
-
-        return unit.Groups["u"].Value switch
-        {
-            "px" => value,
-            "pt" => value * 4 / 3,
-            "pc" => value * 16,
-            "in" => value * 96,
-            "cm" => value * 96 / 2.54f,
-            "mm" => value * 96 / 25.4f,
-            "q" => value * 96 / 101.6f,
-            "em" or "rem" => value * 10,
-            "%" => value / 10,
-            "" when value == 0 => 0,
-            _ => null,
-        };
-    }
-
-    [GeneratedRegex(@"^(?<pre>(?:(?:normal|italic|oblique|small-caps|bold|bolder|lighter|\d{1,4}|ultra-condensed|extra-condensed|condensed|semi-condensed|semi-expanded|expanded|extra-expanded|ultra-expanded)\s+)*)(?<size>(?:[+]?\d*\.?\d+(?:px|pt|pc|in|cm|mm|q|em|rem|%)?)|xx-small|x-small|small|medium|large|x-large|xx-large|xxx-large|smaller|larger)(?:\s*/\s*\S+)?\s+(?<family>\S.*)$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex FontPattern();
-
-    [GeneratedRegex(@"^\+?(?<n>\d*\.?\d+)(?<u>[a-z%]*)$", RegexOptions.CultureInvariant)]
-    private static partial Regex UnitPattern();
 
     // Parsed once per process: every realm with a document evaluates the same script.
     private static readonly Prepared<Acornima.Ast.Script> Prepared = Engine.PrepareScript(CanvasScript.Source, SourceUrl);
