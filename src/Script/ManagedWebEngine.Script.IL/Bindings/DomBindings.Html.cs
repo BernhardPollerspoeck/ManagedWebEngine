@@ -218,38 +218,75 @@ internal sealed partial class DomBindings
             yield return new InterfaceDefinition(definition.Name, definition.Parent, 0, null, members);
         }
 
+        // element.style and, read-only, a computed style (getComputedStyle; DomBindings.Window.cs) share this interface.
         yield return new InterfaceDefinition("CSSStyleDeclaration", null, 0, null,
         [
-            new AttributeMember("cssText", self => This<StyleData>(self).Block.CssText,
-                (self, value) => This<StyleData>(self).Block.SetCssText(NullToEmpty(value))),
-            new AttributeMember("length", self => (double)This<StyleData>(self).Block.Count),
+            new AttributeMember("cssText", self => IsComputed(self) ? ComputedCssText(self) : This<StyleData>(self).Block.CssText,
+                (self, value) =>
+                {
+                    if (IsComputed(self))
+                    {
+                        throw ComputedReadOnly("cssText", property: true);
+                    }
+
+                    This<StyleData>(self).Block.SetCssText(NullToEmpty(value));
+                }),
+            new AttributeMember("length", self => (double)(IsComputed(self) ? StyleOf(self).Count : This<StyleData>(self).Block.Count)),
             new AttributeMember("parentRule", self =>
             {
-                This<StyleData>(self);
+                if (!IsComputed(self))
+                {
+                    This<StyleData>(self);
+                }
+
                 return null!;
             }),
-            new AttributeMember("cssFloat", self => This<StyleData>(self).Block.GetPropertyValue("float"),
-                (self, value) => This<StyleData>(self).Block.SetProperty("float", NullToEmpty(value), string.Empty)),
+            new AttributeMember("cssFloat", self => IsComputed(self) ? ComputedValue(self, "float") : This<StyleData>(self).Block.GetPropertyValue("float"),
+                (self, value) =>
+                {
+                    if (IsComputed(self))
+                    {
+                        throw ComputedReadOnly("cssFloat", property: true);
+                    }
+
+                    This<StyleData>(self).Block.SetProperty("float", NullToEmpty(value), string.Empty);
+                }),
             new OperationMember("item", 1, (self, args) =>
             {
+                if (IsComputed(self))
+                {
+                    return ComputedItem(self, args);
+                }
+
                 var block = This<StyleData>(self).Block;
                 WebIdl.Require(args, 1, "CSSStyleDeclaration", "item");
                 return block.Item(UnsignedLong(args[0])) ?? string.Empty;
             }),
             new OperationMember("getPropertyValue", 1, (self, args) =>
             {
-                var block = This<StyleData>(self).Block;
+                var computed = IsComputed(self);
+                var block = computed ? null : This<StyleData>(self).Block;
                 WebIdl.Require(args, 1, "CSSStyleDeclaration", "getPropertyValue");
-                return block.GetPropertyValue(WebIdl.DomString(args[0]));
+                return computed ? ComputedValue(self, WebIdl.DomString(args[0])) : block!.GetPropertyValue(WebIdl.DomString(args[0]));
             }),
             new OperationMember("getPropertyPriority", 1, (self, args) =>
             {
+                if (IsComputed(self))
+                {
+                    return string.Empty;
+                }
+
                 var block = This<StyleData>(self).Block;
                 WebIdl.Require(args, 1, "CSSStyleDeclaration", "getPropertyPriority");
                 return block.GetPropertyPriority(WebIdl.DomString(args[0]));
             }),
             new OperationMember("setProperty", 2, (self, args) =>
             {
+                if (IsComputed(self))
+                {
+                    throw ComputedReadOnly("setProperty", property: false);
+                }
+
                 var block = This<StyleData>(self).Block;
                 WebIdl.Require(args, 2, "CSSStyleDeclaration", "setProperty");
                 block.SetProperty(WebIdl.DomString(args[0]), NullToEmpty(args[1]), WebIdl.Arg(args, 2) is Undefined ? string.Empty : NullToEmpty(args[2]));
@@ -257,6 +294,11 @@ internal sealed partial class DomBindings
             }),
             new OperationMember("removeProperty", 1, (self, args) =>
             {
+                if (IsComputed(self))
+                {
+                    throw ComputedReadOnly("removeProperty", property: false);
+                }
+
                 var block = This<StyleData>(self).Block;
                 WebIdl.Require(args, 1, "CSSStyleDeclaration", "removeProperty");
                 return block.RemoveProperty(WebIdl.DomString(args[0]));
