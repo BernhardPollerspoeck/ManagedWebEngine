@@ -13,19 +13,19 @@ namespace ManagedWebEngine.Host.Headless.Tests;
 /// (different hosts without a registrable domain, so different sites). A cross-site iframe runs in its own renderer
 /// process and looks the same as a same-site iframe, which stays in the page's process (also at device scale 2); clicks
 /// reach it; killing its process shows a crashed frame inside the page, which keeps running
-/// (<c>screenshots/site-isolation/crashed-frame.png</c>); a frame in its own process asks for fullscreen as the top-level page (#1507).
+/// (<c>screenshots/site-isolation/crashed-frame.png</c>).
 /// </summary>
 public sealed class SiteIsolationTests
 {
     internal static readonly PageId CrossSite = new(1);
     internal static readonly PageId SameSite = new(2);
-    internal static readonly PageId CrossSiteZoomed = new(3);
-    internal static readonly PageId SameSiteZoomed = new(4);
+    private static readonly PageId CrossSiteZoomed = new(3);
+    private static readonly PageId SameSiteZoomed = new(4);
 
     internal const string Green = "00FF00FF";
-    internal const string Red = "0000FFFF";
+    private const string Red = "0000FFFF";
     internal const string Blue = "FF0000FF";
-    internal const string CrashedFrame = "F5F4F4FF";
+    private const string CrashedFrame = "F5F4F4FF";
 
     // The URL check's warning page: its red background (185, 28, 28) as BGRA.
     internal const string WarningRed = "1C1CB9FF";
@@ -202,7 +202,7 @@ public sealed class SiteIsolationTests
         Assert.Equal(3, server.Count("localhost", "/styled.html"));
     }
 
-    internal static Process? TryGetProcess(int id)
+    private static Process? TryGetProcess(int id)
     {
         try
         {
@@ -599,14 +599,14 @@ public sealed class SiteIsolationTests
     }
 
     // The Permissions Policy test's frames log where they are and whether fullscreen and publickey-credentials-get are enabled.
-    internal const string PolicyReport = """
+    private const string PolicyReport = """
         <script>console.log('policy ' + location.host.split(':')[0] + (location.search || ' frame') + ' '
           + document.featurePolicy.allowsFeature('fullscreen') + ' ' + document.featurePolicy.allowsFeature('publickey-credentials-get'));</script>
         """;
 
     // The WebAuthn test's frame (#1426): after a click it registers and signs in, and logs both clientDataJSONs, the public key,
     // the authenticator data and the signature (base64), or the error's name.
-    internal const string WebAuthnFrame = """
+    private const string WebAuthnFrame = """
         <script>
         const text = (b) => String.fromCharCode(...new Uint8Array(b));
         const base64 = (b) => btoa(text(b));
