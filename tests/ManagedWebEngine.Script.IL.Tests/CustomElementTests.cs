@@ -136,9 +136,13 @@ public sealed class CustomElementTests
             class XNo extends HTMLElement { static disabledFeatures = ['internals']; }
             customElements.define('x-no', XNo);
             try { new XNo().attachInternals(); } catch (e) { console.log(e.name); }
+            class XNoShadow extends HTMLElement { static disabledFeatures = ['shadow']; }
+            customElements.define('x-no-shadow', XNoShadow);
+            try { new XNoShadow().attachShadow({ mode: 'open' }); } catch (e) { console.log(e.name); }
+            console.log(document.createElement('x-other').attachShadow({ mode: 'open' }).mode);
             """);
         Assert.Equal("form form|[object ElementInternals] true true|NotSupportedError|true false Fill it false|true true|TypeError"
-            + "|true 2 open,big true|checkbox true null|disabled true|NotSupportedError|NotSupportedError|NotSupportedError", lines);
+            + "|true 2 open,big true|checkbox true null|disabled true|NotSupportedError|NotSupportedError|NotSupportedError|NotSupportedError|open", lines);
         var field = (Element)document.Body!.FirstChild!.FirstChild!;
         Assert.Equal("v1", field.Internals!.SubmissionValue!.Text);
         Assert.True(field.Internals.HasState("open"));

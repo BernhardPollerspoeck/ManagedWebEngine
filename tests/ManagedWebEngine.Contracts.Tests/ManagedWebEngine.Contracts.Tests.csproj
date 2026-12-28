@@ -30,6 +30,8 @@
     <ProjectReference Include="..\..\src\Gpu\ManagedWebEngine.Gpu.Abstractions\ManagedWebEngine.Gpu.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\WebApi\ManagedWebEngine.WebApi.Abstractions\ManagedWebEngine.WebApi.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\Wasm\ManagedWebEngine.Wasm.Abstractions\ManagedWebEngine.Wasm.Abstractions.csproj" />
+    <!-- The Web Audio contract and its managed renderer (#1510): WebAudio/WebAudioEngineContract.cs. -->
+    <ProjectReference Include="..\..\src\Media\ManagedWebEngine.WebAudio\ManagedWebEngine.WebAudio.csproj" />
     <!-- EME (#1206): the key system contract and Clear Key; the encrypted segments are decrypted with Core's own CENC parsing, shared as source. -->
     <ProjectReference Include="..\..\src\Media\ManagedWebEngine.Drm.Abstractions\ManagedWebEngine.Drm.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\Media\ManagedWebEngine.Drm.ClearKey\ManagedWebEngine.Drm.ClearKey.csproj" />

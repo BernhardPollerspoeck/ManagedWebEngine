@@ -9,6 +9,7 @@ using ManagedWebEngine.Soak;
 //        A site list of "-" runs only the local test pages (no network).
 // Exit code: 0; 1 when a process grew faster than the threshold after the warm-up (a leak suspect); 3 when the crash check
 // failed (the kill of the first page's renderer hit another page too, or the page did not load again); 2 for wrong arguments.
+// verdict.txt: the verdict for the nightly report (#1502), "passed" or "failed", a tab and the reason.
 // Ctrl+C ends the run early and still writes the report of what it measured.
 var positional = new List<string>();
 var options = SoakOptions.Default;

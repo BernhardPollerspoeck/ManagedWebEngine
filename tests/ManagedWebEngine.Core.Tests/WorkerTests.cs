@@ -7,6 +7,7 @@ using ManagedWebEngine.Net.Cache;
 using ManagedWebEngine.Net.HttpClient;
 using ManagedWebEngine.Primitives;
 using ManagedWebEngine.Script;
+using ManagedWebEngine.Script.IL;
 using ManagedWebEngine.Script.Jint;
 
 namespace ManagedWebEngine.Core.Tests;
@@ -14,13 +15,17 @@ namespace ManagedWebEngine.Core.Tests;
 /// <summary>
 /// Dedicated workers, postMessage and MessageChannel (#1197) on a real page with Jint and the real HTTP transport against a
 /// local server: the page's script and the worker scripts come from the server; the console lines of the page and of its
-/// workers are collected until "done".
+/// workers are collected until "done". The tests that are theories run on Jint and on the own engine (Script.IL, #1493).
 /// </summary>
 public sealed class WorkerTests
 {
     private static readonly PageId Page = new(1);
 
-    private static async Task<List<string>> RunAsync(string pageScript, params (string Path, string Script)[] workers)
+    private static Task<List<string>> RunAsync(string pageScript, params (string Path, string Script)[] workers) =>
+        RunOnAsync("jint", pageScript, workers);
+
+    /// <summary>The page on the script engine <paramref name="engine"/>: jint or il.</summary>
+    private static async Task<List<string>> RunOnAsync(string engine, string pageScript, params (string Path, string Script)[] workers)
     {
         var scripts = workers.ToDictionary(w => w.Path, w => w.Script);
         await using var server = new LocalHttpServer(async (request, socket) =>
@@ -43,7 +48,7 @@ public sealed class WorkerTests
             Http = new HttpClientTransport(),
             HttpCache = new MemoryHttpCache(),
             Html = new AngleSharpHtmlParser(),
-            Script = new JintScriptEngine(),
+            Script = engine == "il" ? new ILScriptEngine() : new JintScriptEngine(),
         };
         await using var connection = InProcessEngine.Start(services);
         var token = TestContext.Current.CancellationToken;
@@ -76,10 +81,12 @@ public sealed class WorkerTests
         throw new TimeoutException("The page did not log \"done\".");
     }
 
-    [Fact]
-    public async Task An_echo_worker_answers_in_order_and_ping_pong_alternates()
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task An_echo_worker_answers_in_order_and_ping_pong_alternates(string engine)
     {
-        var lines = await RunAsync("""
+        var lines = await RunOnAsync(engine, """
             const w = new Worker('/echo.js', { name: 'echo' });
             let pongs = 0;
             w.onmessage = (e) => {
@@ -185,10 +192,12 @@ public sealed class WorkerTests
         ], lines);
     }
 
-    [Fact]
-    public async Task Messages_clone_every_supported_type_transfer_buffers_and_ports_and_reject_nodes()
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task Messages_clone_every_supported_type_transfer_buffers_and_ports_and_reject_nodes(string engine)
     {
-        var lines = await RunAsync("""
+        var lines = await RunOnAsync(engine, """
             const w = new Worker('/clone.js');
             const value = { n: 1.5, s: 'ä', b: true, nil: null, u: undefined, big: 10n, d: new Date(5), r: /a+/gi,
               m: new Map([[1, 'one']]), set: new Set([1, 2]), arr: [1, , 3], buf: new Uint8Array([1, 2, 3]).buffer, f64: new Float64Array([1.5]) };
@@ -273,9 +282,52 @@ public sealed class WorkerTests
     }
 
     [Fact]
-    public async Task ImportScripts_nests_and_module_workers_import()
+    public async Task Errors_and_reportError_in_a_worker_of_the_own_engine_reach_its_global_the_worker_and_the_console()
     {
-        var lines = await RunAsync("""
+        // The own engine (#1493): the error events and reports of the two tests above, without the script positions, which
+        // Script.IL does not give its errors yet.
+        var lines = await RunOnAsync("il", """
+            const w = new Worker('/throw.js');
+            let errors = 0;
+            let ended = false;
+            const finish = () => { if (errors === 3 && ended) log('done'); };
+            w.onerror = (e) => {
+              log('error event', e instanceof ErrorEvent, e.message, new URL(e.filename).pathname, e.cancelable);
+              if (++errors === 1) w.postMessage('throw');
+              else if (errors === 2) w.postMessage('report');
+              finish();
+            };
+            w.onmessage = () => { ended = true; finish(); };
+            """, ("/throw.js", """
+            onmessage = (e) => {
+              if (e.data === 'throw') throw new TypeError('in handler');
+              addEventListener('error', (event) => console.log('global', event instanceof ErrorEvent, event.cancelable, event.message));
+              onerror = (message, filename, lineno, colno, error) => error.message === 'canceled';
+              reportError(new Error('x'));
+              reportError(new Error('canceled'));
+              postMessage('end');
+            };
+            throw new Error('boom');
+            """));
+
+        Assert.Contains("Uncaught Error: boom [/throw.js]", lines);
+        Assert.Contains("error event true Uncaught Error: boom /throw.js true", lines);
+        Assert.Contains("Uncaught TypeError: in handler [/throw.js]", lines);
+        Assert.Contains("error event true Uncaught TypeError: in handler /throw.js true", lines);
+        Assert.Contains("global true true Uncaught Error: x [/throw.js]", lines);
+        Assert.Contains("Uncaught Error: x [/throw.js]", lines);
+        Assert.Contains("global true true Uncaught Error: canceled [/throw.js]", lines);
+        Assert.Contains("error event true Uncaught Error: x /throw.js true", lines);
+        Assert.DoesNotContain("Uncaught Error: canceled [/throw.js]", lines);
+        Assert.Equal(3, lines.Count(line => line.StartsWith("error event", StringComparison.Ordinal)));
+    }
+
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task ImportScripts_nests_and_module_workers_import(string engine)
+    {
+        var lines = await RunOnAsync(engine, """
             let answers = 0;
             const done = () => { if (++answers === 2) log('done'); };
             new Worker('/classic.js').onmessage = (e) => { log('classic', e.data); done(); };

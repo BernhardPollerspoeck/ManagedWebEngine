@@ -16,12 +16,25 @@ internal sealed partial class DomBindings
     private readonly Dictionary<string, JsFunction> _interfaces = new(StringComparer.Ordinal);
     private readonly WrapperCache _wrappers = new();
 
-    public DomBindings(Realm realm, Document document)
+    public DomBindings(Realm realm, Document document, bool worker = false)
     {
         Realm = realm;
         Document = document;
         // The window is a plain event target of the DOM (Document.DefaultView); the global object stands for it in script.
         Window = document.DefaultView ??= new EventTarget();
+        if (worker)
+        {
+            // A dedicated worker's global scope (#1493), as Jint's: the event interfaces over a document no script can reach,
+            // the global object is the event target; no DOM, no window.
+            foreach (var definition in WorkerInterfaces())
+            {
+                Define(definition);
+            }
+
+            SetUpWorkerScope();
+            return;
+        }
+
         foreach (var definition in Interfaces())
         {
             Define(definition);
@@ -31,6 +44,8 @@ internal sealed partial class DomBindings
         SetUpWindow();
         SetUpGeometry();
         SetUpEventHandlers();
+        SetUpRanges();
+        SetUpShadowDom();
         SetUpElementInternals();
         SetUpCustomElements();
     }
@@ -47,10 +62,19 @@ internal sealed partial class DomBindings
     private IEnumerable<InterfaceDefinition> Interfaces() =>
     [
         DomExceptionInterface(), EventTargetInterface(), EventInterface(), AbortSignalInterface(), AbortControllerInterface(), .. EventInterfaces(), WindowInterface(), LocationInterface(),
-        HistoryInterface(), NavigatorInterface(), ScreenInterface(), MediaQueryListInterface(), MediaQueryListEventInterface(), .. GeometryInterfaces(),
-        ComputedStyleInterface(), .. PerformanceInterfaces(), .. ObserverInterfaces(), NodeInterface(), DocumentInterface(), DocumentFragmentInterface(),
+        HistoryInterface(), NavigatorInterface(), ScreenInterface(), MediaQueryListInterface(), MediaQueryListEventInterface(),
+        PictureInPictureWindowInterface(), PictureInPictureEventInterface(), .. GeometryInterfaces(),
+        .. PerformanceInterfaces(), .. ObserverInterfaces(), NodeInterface(), DocumentInterface(), DocumentFragmentInterface(),
         DocumentTypeInterface(), CharacterDataInterface(), TextInterface(), CommentInterface(), ElementInterface(),
-        .. CollectionInterfaces(), .. HtmlInterfaceDefinitions(), CustomElementRegistryInterface(), .. ElementInternalsInterfaces(),
+        .. CollectionInterfaces(), .. HtmlInterfaceDefinitions(), .. RangeInterfaces(), .. ShadowDomInterfaces(),
+        CustomElementRegistryInterface(), .. ElementInternalsInterfaces(),
+    ];
+
+    /// <summary>The interface tables of a dedicated worker's global scope, each after the interface it inherits from.</summary>
+    private IEnumerable<InterfaceDefinition> WorkerInterfaces() =>
+    [
+        DomExceptionInterface(), EventTargetInterface(), EventInterface(), AbortSignalInterface(), AbortControllerInterface(), .. EventInterfaces(),
+        WorkerGlobalScopeInterface(), DedicatedWorkerGlobalScopeInterface(), WorkerNavigatorInterface(), .. PerformanceInterfaces(),
     ];
 
     /// <summary>Builds an interface object and its prototype from the table row and defines the interface object on the global.</summary>
@@ -192,6 +216,7 @@ internal sealed partial class DomBindings
         DomExceptionData => "DOMException",
         Event @event => EventInterfaceNameOf(@event),
         Dom.Document => "Document",
+        ShadowRoot => "ShadowRoot",
         DocumentFragment => "DocumentFragment",
         DocumentType => "DocumentType",
         Comment => "Comment",
@@ -203,8 +228,10 @@ internal sealed partial class DomBindings
         LocationData => "Location",
         HistoryData => "History",
         NavigatorData => "Navigator",
+        WorkerNavigatorData => "WorkerNavigator",
         ScreenData => "Screen",
         MediaQueryListData => "MediaQueryList",
+        PictureInPictureWindow => "PictureInPictureWindow",
         RectData data => data.ReadOnly ? "DOMRectReadOnly" : "DOMRect",
         RectListData => "DOMRectList",
         ComputedStyleData => "CSSStyleDeclaration",
@@ -233,6 +260,12 @@ internal sealed partial class DomBindings
         ElementInternalsData => "ElementInternals",
         CustomStateSetData => "CustomStateSet",
         InternalsValidityData => "ValidityState",
+        StaticRange => "StaticRange",
+        Dom.Range => "Range",
+        Selection => "Selection",
+        CssStyleSheet => "CSSStyleSheet",
+        DomImplementationData => "DOMImplementation",
+        DomParserData => "DOMParser",
         _ => throw new InvalidOperationException($"No interface binds {target.GetType().Name}."),
     };
 

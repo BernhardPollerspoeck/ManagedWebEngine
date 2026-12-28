@@ -66,6 +66,9 @@ public sealed class GStreamerMediaBackend : IMediaBackend
     /// </summary>
     public IAudioOutput? CreateAudioOutput() => new GStreamerAudioOutput(_audioSink);
 
+    /// <summary>decodeAudioData's files (#1510): through decodebin, so whatever codec plugins the system has (GStreamerAudioDecoder).</summary>
+    public DecodedAudio? DecodeAudio(byte[] file, int sampleRate) => GStreamerAudioDecoder.Decode(file, sampleRate);
+
     private static bool Initialize()
     {
         if (Native.gst_init_check(0, 0, out var error) == 0)

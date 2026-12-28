@@ -50,4 +50,24 @@ public sealed class ReportTests : IDisposable
         Assert.Contains("No leak suspect", md, StringComparison.Ordinal);
         Assert.Contains("Crash check: not done: no kill asked (--no-kill).", md, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void The_verdict_file_says_passed_or_failed_with_the_reason_in_one_line()
+    {
+        Report.Write(_folder, Options, Result(new KillCheck(true, true, "renderer 10 killed")), []);
+        var passed = File.ReadAllText(Path.Combine(_folder, "verdict.txt")).TrimEnd('\n').Split('\t');
+        Assert.Equal("passed", passed[0]);
+        Assert.Equal("no leak suspect, crash check passed (60 min, 1 crashes, 0 hangs, 0 processes rated)", passed[1]);
+
+        Growth[] growth = [new("tab-1", 10, 9, 200, 260, 60, 0.98, true)];
+        var failed = Report.Verdict(Result(new KillCheck(true, false, "page 2 crashed too")), growth).TrimEnd('\n').Split('\t');
+        Assert.Equal("failed", failed[0]);
+        Assert.Contains("1 leak suspect(s): tab-1 60.0 MB/h", failed[1], StringComparison.Ordinal);
+        Assert.Contains("crash check failed: page 2 crashed too", failed[1], StringComparison.Ordinal);
+
+        var stopped = new SoakResult([], [new SoakEvent(TimeSpan.FromMinutes(7), "stopped", 0, "-", "the run stopped: IOException: gone")],
+            new KillCheck(false, false, "the run ended before the kill"), TimeSpan.FromMinutes(7));
+        Assert.Equal("failed\tstopped after 7.0 min: the run stopped: IOException: gone (7 min, 0 crashes, 0 hangs, 0 processes rated)\n",
+            Report.Verdict(stopped, []));
+    }
 }

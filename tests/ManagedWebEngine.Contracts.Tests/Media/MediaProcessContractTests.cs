@@ -161,6 +161,8 @@ public sealed class TestMediaBackendThroughProcessContractTests : MediaBackendCo
 
         public IAudioOutput? CreateAudioOutput() => inner.CreateAudioOutput();
 
+        public DecodedAudio? DecodeAudio(byte[] file, int sampleRate) => inner.DecodeAudio(file, sampleRate);
+
         private sealed class Player(IMediaPlayer player, IMediaByteSource source, bool readInLoad, bool rateFails) : IMediaPlayer
         {
             public void Load()

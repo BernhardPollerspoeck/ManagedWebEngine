@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Wasm;
 using static ManagedWebEngine.Script.IL.Operations;
 
 namespace ManagedWebEngine.Script.IL;
@@ -27,37 +28,78 @@ internal sealed partial class Realm
         CurrentRealm = this;
         try
         {
-            var root = CloneArgument(value);
-            var buffers = new List<JsArrayBuffer>();
-            foreach (var entry in transfer ?? [])
-            {
-                if (CloneArgument(entry) is not JsArrayBuffer { Shared: null, Detached: false } buffer || buffers.Contains(buffer))
-                {
-                    throw CloneError("Only distinct ArrayBuffers that are not detached can be transferred by the own engine.");
-                }
-
-                buffers.Add(buffer);
-            }
-
-            var memo = new Dictionary<object, object>(ReferenceEqualityComparer.Instance);
-            foreach (var buffer in buffers)
-            {
-                memo[buffer] = new ClonedArrayBuffer(buffer.Data.AsSpan(0, buffer.ByteLength).ToArray());
-            }
-
-            var data = new StructuredData(SerializeValue(root, memo), []);
-            foreach (var buffer in buffers)
-            {
-                buffer.Detach();
-            }
-
-            return data;
+            return SerializeWithTransfer(CloneArgument(value), [.. (transfer ?? []).Select(CloneArgument)]);
         }
         finally
         {
             CurrentRealm = previous;
         }
     }
+
+    /// <summary>The messaging bindings of a realm with a document: its MessagePort objects and their host ports (#1493).</summary>
+    public Bindings.MessagingBindings? Messaging { get; private set; }
+
+    /// <summary>
+    /// StructuredSerializeWithTransfer of a value of this realm: the ArrayBuffers of <paramref name="transfer"/> move into
+    /// the clone and are detached here, its MessagePorts go into <see cref="StructuredData.Ports"/> (#1493). Throws a
+    /// DataCloneError before anything is detached.
+    /// </summary>
+    public StructuredData SerializeWithTransfer(object value, IReadOnlyList<object> transfer)
+    {
+        var buffers = new List<JsArrayBuffer>();
+        var ports = new List<IScriptMessagePort>();
+        var memo = new Dictionary<object, object>(ReferenceEqualityComparer.Instance);
+        foreach (var entry in transfer)
+        {
+            if (Messaging?.PortOf(entry) is { } port)
+            {
+                if (ports.Contains(port))
+                {
+                    throw CloneError("A MessagePort is listed more than once in the transfer list.");
+                }
+
+                ports.Add(port);
+                memo[entry] = port;
+                continue;
+            }
+
+            if (entry is not JsArrayBuffer { Shared: null, Detached: false } buffer || buffers.Contains(buffer))
+            {
+                throw CloneError("Only distinct ArrayBuffers that are not detached and MessagePorts can be transferred by the own engine.");
+            }
+
+            buffers.Add(buffer);
+        }
+
+        foreach (var buffer in buffers)
+        {
+            memo[buffer] = new ClonedArrayBuffer(buffer.Data.AsSpan(0, buffer.ByteLength).ToArray());
+        }
+
+        var data = new StructuredData(SerializeValue(value, memo), ports);
+        foreach (var buffer in buffers)
+        {
+            buffer.Detach();
+        }
+
+        return data;
+    }
+
+    /// <summary>The value of <paramref name="data"/> in this realm, and its transferred ports as MessagePort objects.</summary>
+    public object DeserializeValue(StructuredData data, out object[] ports)
+    {
+        var memo = new Dictionary<object, object>(ReferenceEqualityComparer.Instance);
+        ports = new object[data.Ports.Count];
+        for (var i = 0; i < ports.Length; i++)
+        {
+            ports[i] = memo[data.Ports[i]] = Messaging?.CreatePort(data.Ports[i]) ?? throw CloneError("This realm cannot receive message ports.");
+        }
+
+        return Deserialize(data.Value, memo);
+    }
+
+    /// <summary>The messaging bindings of a realm with a document or of a worker's global scope, installed after the network bindings (#1493).</summary>
+    public void InstallMessaging() => Messaging = new Bindings.MessagingBindings(this, Bindings!, _options.Worker);
 
     public ScriptValue Deserialize(StructuredData data, ScriptValueOptions options)
     {
@@ -74,11 +116,14 @@ internal sealed partial class Realm
         }
     }
 
-    /// <summary>The value of <paramref name="data"/> in this realm; a message port is a DataCloneError (no ports yet).</summary>
-    private object DeserializeValue(StructuredData data) =>
-        data.Ports.Count > 0
-            ? throw CloneError("The own engine cannot receive message ports yet.")
-            : Deserialize(data.Value, new Dictionary<object, object>(ReferenceEqualityComparer.Instance));
+    /// <summary>
+    /// The structured clone of a value of this realm with no transfer list (IndexedDB's values, #1493): the
+    /// same graph <see cref="Serialize"/> makes, so <see cref="Jint.StructuredDataCodec"/> stores it in the bytes Jint stores.
+    /// </summary>
+    public StructuredData SerializeValue(object value) => SerializeWithTransfer(value, []);
+
+    /// <summary>The value of <paramref name="data"/> in this realm; its transferred ports become MessagePort objects.</summary>
+    public object DeserializeValue(StructuredData data) => DeserializeValue(data, out _);
 
     private static DomException CloneError(string message) => new("DataCloneError", message);
 
@@ -99,6 +144,18 @@ internal sealed partial class Realm
         if (memo.TryGetValue(value, out var known))
         {
             return known;
+        }
+
+        // A WebAssembly.Module: the compiled module itself, shared with the realm that receives it. A shared WebAssembly.Memory:
+        // the memory itself, posted only as a SharedArrayBuffer is (#1572, as Jint's).
+        switch (value is JsObject wasmObject ? _wasm?.CloneOf(wasmObject) : null)
+        {
+            case IWasmModule module:
+                return memo[value] = new ClonedWasmModule(module);
+            case IWasmMemory memory:
+                return _options.CrossOriginIsolated
+                    ? memo[value] = new ClonedWasmMemory(memory)
+                    : throw CloneError("A shared WebAssembly.Memory can only be posted with self.crossOriginIsolated.");
         }
 
         switch (value)
@@ -202,6 +259,12 @@ internal sealed partial class Realm
 
         switch (value)
         {
+            case ClonedWasmModule wasmModule:
+                return memo[value] = _wasm?.WrapModule(wasmModule.Module) ?? throw CloneError("A WebAssembly.Module could not be recreated.");
+            case ClonedWasmMemory wasmMemory:
+                return memo[value] = !_options.CrossOriginIsolated
+                    ? throw CloneError("A shared WebAssembly.Memory cannot be received without self.crossOriginIsolated.")
+                    : _wasm?.WrapMemory(wasmMemory.Memory) ?? throw CloneError("A WebAssembly.Memory could not be recreated.");
             case ClonedArrayBuffer { Shared: true } shared:
                 if (!_options.CrossOriginIsolated)
                 {

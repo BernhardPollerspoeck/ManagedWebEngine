@@ -116,6 +116,7 @@ internal sealed partial class DomBindings
         ToggleEvent => "ToggleEvent",
         ErrorEventData => "ErrorEvent",
         MediaQueryListEventData => "MediaQueryListEvent",
+        PictureInPictureEvent => "PictureInPictureEvent",
         _ => "Event",
     };
 
