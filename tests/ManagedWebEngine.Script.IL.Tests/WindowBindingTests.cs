@@ -206,6 +206,7 @@ public sealed class WindowBindingTests
             const style = getComputedStyle(box);
             console.log(style.color, style.fontSize, style['font-size'], style.getPropertyValue('FONT-SIZE'), style.length, style.item(0));
             try { style.setProperty('color', 'red'); } catch (e) { console.log(e.name); }
+            try { style.fontSize = '9px'; } catch (e) { console.log(e.name); }
             const rect = new DOMRect(1, 2, -3, 4);
             console.log(rect.left, rect.right, rect.bottom, JSON.stringify(rect), rect instanceof DOMRectReadOnly);
             const fixed = new DOMRectReadOnly(1, 2, 3, 4);
@@ -218,7 +219,7 @@ public sealed class WindowBindingTests
         Assert.True(realm.Invoke(_host.ObserverCallbacks[2], [false, 30.0]).Succeeded);
         Assert.Equal(
         [
-            "10px 5% 10px 5% 0,0.5", "RangeError", "SyntaxError", "TypeError", "rgb(0, 0, 0) 16px 16px 16px 2 color", "NoModificationAllowedError",
+            "10px 5% 10px 5% 0,0.5", "RangeError", "SyntaxError", "TypeError", "rgb(0, 0, 0) 16px 16px 16px 2 color", "NoModificationAllowedError", "NoModificationAllowedError",
             "-2 1 6 {\"x\":1,\"y\":2,\"width\":-3,\"height\":4,\"top\":2,\"right\":1,\"bottom\":6,\"left\":-2} true", "1",
             "io true true 1 50 null true", "ro 50 60", "idle false true",
         ], _host.Lines);

@@ -50,6 +50,7 @@ internal sealed partial class DomBindings
         SetUpShadowDom();
         SetUpElementInternals();
         SetUpCustomElements();
+        SetUpCssom();
     }
 
     public Realm Realm { get; }
@@ -68,7 +69,7 @@ internal sealed partial class DomBindings
         PictureInPictureWindowInterface(), PictureInPictureEventInterface(), .. GeometryInterfaces(),
         .. PerformanceInterfaces(), .. ObserverInterfaces(), NodeInterface(), DocumentInterface(), DocumentFragmentInterface(),
         DocumentTypeInterface(), CharacterDataInterface(), TextInterface(), CommentInterface(), ElementInterface(),
-        .. CollectionInterfaces(), .. HtmlInterfaceDefinitions(), .. RangeInterfaces(), .. ShadowDomInterfaces(),
+        .. CollectionInterfaces(), .. HtmlInterfaceDefinitions(), .. RangeInterfaces(), .. ShadowDomInterfaces(), .. CssomInterfaces(),
         CustomElementRegistryInterface(), .. ElementInternalsInterfaces(),
     ];
 
@@ -205,6 +206,9 @@ internal sealed partial class DomBindings
                 TokenListData tokens => new ListObject(prototype, key, this, () => tokens.Tokens.Count, i => tokens.Tokens[i]),
                 NamedNodeMapData map => new ListObject(prototype, key, this, () => map.Owner.Attributes.Count,
                     i => Wrap(AttrOf(map.Owner, map.Owner.Attributes[i]))),
+                RuleListData rules => new ListObject(prototype, key, this, () => rules.Items.Count, i => Wrap(rules.Items[i])),
+                SheetListData sheets => new ListObject(prototype, key, this, () => sheets.Items.Count, i => Wrap(sheets.Items[i])),
+                MediaListData media => new ListObject(prototype, key, this, () => media.Media.Count, i => media.Media[i]),
                 StyleData style => StyleObject(prototype, style),
                 DatasetData dataset => DatasetObject(prototype, dataset),
                 _ => new HostObject(prototype, key, this),
@@ -270,6 +274,10 @@ internal sealed partial class DomBindings
         Dom.Range => "Range",
         Selection => "Selection",
         CssStyleSheet => "CSSStyleSheet",
+        CssRuleModel rule => Script.Bindings.CssomRules.InterfaceName(rule.Kind),
+        RuleListData => "CSSRuleList",
+        SheetListData => "StyleSheetList",
+        MediaListData => "MediaList",
         DomImplementationData => "DOMImplementation",
         DomParserData => "DOMParser",
         _ => throw new InvalidOperationException($"No interface binds {target.GetType().Name}."),

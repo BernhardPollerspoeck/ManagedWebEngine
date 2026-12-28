@@ -154,7 +154,31 @@ internal sealed class TestHost : IScriptHost
 
     public string GetHtml(Node node, bool serializableShadowRoots, IReadOnlyCollection<ShadowRoot> shadowRoots) => throw new NotSupportedException();
 
-    public IReadOnlyList<StyleDeclaration> ParseStyleDeclarations(string text) => throw new NotSupportedException();
+    /// <summary>A small declaration parser for the CSSOM tests (#1576): the properties it knows, the last declaration of each.</summary>
+    public IReadOnlyList<StyleDeclaration> ParseStyleDeclarations(string text)
+    {
+        var declarations = new List<StyleDeclaration>();
+        foreach (var part in text.Split(';'))
+        {
+            var colon = part.IndexOf(':', StringComparison.Ordinal);
+            var property = colon < 0 ? string.Empty : part[..colon].Trim().ToLowerInvariant();
+            if (property is not ("color" or "margin-top" or "font-size" or "float" or "src" or "font-family"))
+            {
+                continue;
+            }
+
+            var value = part[(colon + 1)..].Trim();
+            var important = value.EndsWith("!important", StringComparison.OrdinalIgnoreCase);
+            value = important ? value[..^"!important".Length].Trim() : value;
+            declarations.RemoveAll(d => d.Property == property);
+            declarations.Add(new StyleDeclaration(property, value, important));
+        }
+
+        return declarations;
+    }
+
+    /// <summary>A selector is valid unless it names the pseudo-class :bogus (#1576).</summary>
+    public bool IsValidSelector(string selectors) => !selectors.Contains(":bogus", StringComparison.Ordinal);
 
     /// <summary>The module scripts the host serves, by URL (#1416).</summary>
     public Dictionary<string, string> Modules { get; } = new(StringComparer.Ordinal);
