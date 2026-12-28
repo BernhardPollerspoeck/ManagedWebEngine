@@ -877,7 +877,8 @@ internal sealed class JsStringObject : JsObject
 /// <summary>
 /// An error object ([[ErrorData]]) with V8's own <c>stack</c>: as in V8, its text is made when it is first read, so a
 /// subclass's constructor can still set <c>name</c> and <c>message</c> after <c>super(...)</c>. The first line is the
-/// error's name and message; the engine has no stack frames yet, so one anonymous frame follows.
+/// error's name and message; the frames follow, taken when the error is made (Realm.Frames.cs; one anonymous frame when no
+/// script code runs).
 /// </summary>
 internal sealed class JsError : JsObject
 {
@@ -888,8 +889,17 @@ internal sealed class JsError : JsObject
     public JsError(JsObject? prototype) : base(prototype)
     {
         Internal = "Error";
+        var stack = Operations.CurrentRealm?.CaptureStack();
+        Frames = stack?.Frames ?? Realm.AnonymousFrame;
+        Location = stack is { Url: { } url } s ? (url, s.Line, s.Column) : null;
         DefineOwn("stack", new PropertySlot(Pending, PropertyFlags.Writable | PropertyFlags.Configurable));
     }
+
+    /// <summary>The frames of its stack as V8 writes them, each line "\n    at ...".</summary>
+    public string Frames { get; }
+
+    /// <summary>Where the error was made (<see cref="Realm.CaptureStack"/>): the innermost frame of a script; null without one.</summary>
+    public (string Url, int Line, int Column)? Location { get; }
 
     public override PropertySlot? GetOwn(string key)
     {
@@ -909,11 +919,11 @@ internal sealed class JsError : JsObject
         {
             var name = Operations.Get(this, "name") is var n && n is Undefined ? "Error" : Operations.ToString(n);
             var message = Operations.Get(this, "message") is var m && m is Undefined ? string.Empty : Operations.ToString(m);
-            return (name.Length == 0 ? message : message.Length == 0 ? name : name + ": " + message) + "\n    at <anonymous>";
+            return (name.Length == 0 ? message : message.Length == 0 ? name : name + ": " + message) + Frames;
         }
         catch (JsThrow)
         {
-            return "Error\n    at <anonymous>";
+            return "Error" + Frames;
         }
     }
 }

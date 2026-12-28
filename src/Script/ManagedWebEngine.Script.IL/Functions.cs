@@ -94,6 +94,9 @@ internal sealed class FunctionTemplate
 
     public ResumableCode Resumable => _resumable!.Value;
 
+    /// <summary>With a debugger: the script whose sequence points the function's code gets (Debugger.cs); null without one.</summary>
+    public DebugScript? Debug { get; init; }
+
     /// <summary>Its code resolves names at run time (it contains direct eval or with, or sits in such code); set when compiled.</summary>
     public bool UsesDynamicLookups { get; set; }
 }
@@ -108,6 +111,7 @@ internal sealed class ScriptFunctionObject : JsFunction
     {
         Template = template;
         Closure = closure;
+        Origin = realm.CurrentOrigin;
         DefineOwn("length", new PropertySlot((double)template.Length, PropertyFlags.Configurable));
         DefineOwn("name", new PropertySlot(template.Name, PropertyFlags.Configurable));
         if (template.Kind == FunctionKind.Normal && !template.Strict && !template.IsAsync && !template.IsGenerator)
@@ -133,6 +137,9 @@ internal sealed class ScriptFunctionObject : JsFunction
     }
 
     public FunctionTemplate Template { get; }
+
+    /// <summary>The script or module the function was made in, for the frames of Error.prototype.stack; null when made by the host.</summary>
+    public ScriptOrigin? Origin { get; init; }
 
     public Env? Closure { get; }
 
@@ -195,13 +202,16 @@ internal sealed class ScriptFunctionObject : JsFunction
             return GeneratorRun.Start(realm, this, thisValue, arguments);
         }
 
-        realm.EnterCall();
+        realm.EnterCall(this);
+        var debugger = realm.DebugState;
+        debugger?.Enter(this, thisValue);
         try
         {
             return Template.Code(this, thisValue, arguments, Undefined.Value);
         }
         finally
         {
+            debugger?.Exit();
             realm.ExitCall();
         }
     }
@@ -221,7 +231,8 @@ internal sealed class ScriptFunctionObject : JsFunction
             instance = new JsObject(prototype);
         }
 
-        realm.EnterCall();
+        realm.EnterCall(this);
+        realm.DebugState?.Enter(this, (object?)instance ?? Undefined.Value);
         try
         {
             if (instance is null)
@@ -240,6 +251,7 @@ internal sealed class ScriptFunctionObject : JsFunction
         }
         finally
         {
+            realm.DebugState?.Exit();
             realm.ExitCall();
         }
     }

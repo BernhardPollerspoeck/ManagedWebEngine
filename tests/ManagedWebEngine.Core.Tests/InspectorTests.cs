@@ -278,19 +278,23 @@ public sealed class InspectorTests : IAsyncDisposable
         }
     }
 
-    [Fact]
-    public async Task The_debugger_pauses_a_timer_on_a_breakpoint_answers_while_paused_and_resumes()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_debugger_pauses_a_timer_on_a_breakpoint_answers_while_paused_and_resumes(bool ownScriptEngine)
     {
-        await OpenAsync("""
+        // The own engine (Script.IL, #1497) has no document.title binding yet: its tick writes a global instead.
+        var target = ownScriptEngine ? "lastTick" : "document.title";
+        await OpenAsync($$"""
             <!DOCTYPE html><title>t</title>
             <script>
             function tick(count) {
               var doubled = count * 2;
-              document.title = 'Tick ' + doubled;
+              {{target}} = 'Tick ' + doubled;
             }
             setInterval(() => tick(21), 20);
             </script>
-            """, scripts: true);
+            """, scripts: true, ownScriptEngine);
 
         // The document loaded before the debugger was on has no debuggable realm; the reloaded one has.
         await SendAsync(new SetDebuggerEnabled(Page, true));
@@ -315,11 +319,11 @@ public sealed class InspectorTests : IAsyncDisposable
         await SendAsync(new RemoveBreakpoint(Page, script.Url, line, 0));
         await SendAsync(new ResumeScript(Page, ResumeAction.Resume));
         await ReadUntilAsync(m => m is DebuggerResumed);
-        var title = await RequestAsync<ScriptEvaluated>(id => new EvaluateScript(Page, id, "document.title", true, false, null));
+        var title = await RequestAsync<ScriptEvaluated>(id => new EvaluateScript(Page, id, target, true, false, null));
         Assert.Equal("\"Tick 42\"", title.Result?.Json);
     }
 
-    private async Task OpenAsync(string html, bool scripts = false)
+    private async Task OpenAsync(string html, bool scripts = false, bool ownScriptEngine = false)
     {
         var services = Fakes.Services() with
         {
@@ -335,7 +339,8 @@ public sealed class InspectorTests : IAsyncDisposable
             PaintPhase = new PaintPhase(),
             Paint = new SkiaPaintBackend(),
             Compositor = new LayerCompositor(new SkiaPaintBackend()),
-            Script = scripts ? new ManagedWebEngine.Script.Jint.JintScriptEngine() : null,
+            Script = !scripts ? null
+                : ownScriptEngine ? new ManagedWebEngine.Script.IL.ILScriptEngine() : new ManagedWebEngine.Script.Jint.JintScriptEngine(),
         };
         _connection = InProcessEngine.Start(services);
         _messages = _connection.ReadMessagesAsync(TestContext.Current.CancellationToken).GetAsyncEnumerator(TestContext.Current.CancellationToken);

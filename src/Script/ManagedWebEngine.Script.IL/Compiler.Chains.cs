@@ -29,7 +29,7 @@ internal sealed partial class Compiler
                         var thisValue = E.Variable(typeof(object), "thisValue");
                         return E.Block(typeof(object), [thisValue], E.Assign(thisValue, UndefinedConstant),
                             Guarded(ChainedCallee(chained, thisValue), call.Optional, shortValue, function =>
-                                rest(E.Call(Op(nameof(Operations.Call)), function, thisValue, Arguments(call.Arguments), E.Constant(Describe(chained))))));
+                                rest(E.Call(Op(nameof(Operations.Call)), function, thisValue, CallArguments(call, call.Arguments), E.Constant(Describe(chained))))));
                     }
 
                     var callee = call.Callee is ParenthesizedExpression { Expression: MemberExpression inner } ? inner : call.Callee;
@@ -38,11 +38,11 @@ internal sealed partial class Compiler
                         // The function's this is the member's object.
                         return Chain(member.Object, target => Guarded(target, member.Optional, shortValue, t =>
                             Guarded(GetMember(t, member), call.Optional, shortValue, function =>
-                                rest(E.Call(Op(nameof(Operations.Call)), function, t, Arguments(call.Arguments), E.Constant(Describe(member)))))), shortValue);
+                                rest(E.Call(Op(nameof(Operations.Call)), function, t, CallArguments(call, call.Arguments), E.Constant(Describe(member)))))), shortValue);
                     }
 
                     return Chain(callee, value => Guarded(value, call.Optional, shortValue, function =>
-                        rest(E.Call(Op(nameof(Operations.Call)), function, UndefinedConstant, Arguments(call.Arguments), E.Constant(Describe(callee))))), shortValue);
+                        rest(E.Call(Op(nameof(Operations.Call)), function, UndefinedConstant, CallArguments(call, call.Arguments), E.Constant(Describe(callee))))), shortValue);
                 }
 
             default:
@@ -65,7 +65,7 @@ internal sealed partial class Compiler
     {
         var thisValue = E.Variable(typeof(object), "thisValue");
         return E.Block(typeof(object), [thisValue], E.Assign(thisValue, UndefinedConstant),
-            E.Call(Op(nameof(Operations.Call)), ChainedCallee(member, thisValue), thisValue, Arguments(call.Arguments), E.Constant(Describe(member))));
+            E.Call(Op(nameof(Operations.Call)), ChainedCallee(member, thisValue), thisValue, CallArguments(call, call.Arguments), E.Constant(Describe(member))));
     }
 
     /// <summary>The value of the chain <c>a?.b</c> in parentheses, keeping <c>a</c> in <paramref name="thisValue"/>.</summary>
