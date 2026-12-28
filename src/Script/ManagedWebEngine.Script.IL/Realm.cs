@@ -86,12 +86,17 @@ internal sealed partial class Realm : IScriptRealm
             }
 
             InstallMessaging();
-            // DOM traversal (#1496): NodeFilter, TreeWalker and NodeIterator, the JavaScript Jint runs.
-            RunBindingScript(TraversalScript.Source, TraversalScript.SourceUrl, []);
-            // Web Animations (#1429, #1496): the JavaScript Jint runs, over the host's animation engine.
-            _ = new AnimationBindings(this, Bindings);
-            // The media APIs (#1202, #1205, #1206, #1496): the JavaScript Jint runs, over the host's media, media sources and key systems.
-            _ = new MediaBindings(this, Bindings);
+            // As in Jint, traversal, animations and media belong to the window: a worker's realm has no Document to wrap.
+            if (options.Worker is null)
+            {
+                // DOM traversal (#1496): NodeFilter, TreeWalker and NodeIterator, the JavaScript Jint runs.
+                RunBindingScript(TraversalScript.Source, TraversalScript.SourceUrl, []);
+                // Web Animations (#1429, #1496): the JavaScript Jint runs, over the host's animation engine.
+                _ = new AnimationBindings(this, Bindings);
+                // The media APIs (#1202, #1205, #1206, #1496): the JavaScript Jint runs, over the host's media, media sources and key systems.
+                _ = new MediaBindings(this, Bindings);
+            }
+
             // WebAssembly (#1253, #1258, #1496): the JavaScript Jint runs; no WebAssembly global without the host's engine.
             if (Host.Wasm is { } wasm)
             {
