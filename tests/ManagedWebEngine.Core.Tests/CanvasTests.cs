@@ -19,7 +19,10 @@ using ManagedWebEngine.Text.Unicode;
 
 namespace ManagedWebEngine.Core.Tests;
 
-/// <summary>The canvas element through the real stack (#1200): its bitmap painted as an image, and frames without layout.</summary>
+/// <summary>
+/// The canvas element through the real stack (#1200): its bitmap painted as an image, and frames without layout; the script
+/// tests on both engines, Jint and the own engine Script.IL (#1577).
+/// </summary>
 public sealed class CanvasTests
 {
     private const int Width = 200;
@@ -129,6 +132,40 @@ public sealed class CanvasTests
 
         Assert.Null(answer.Exception);
         Assert.Equal("\"true true true null #00ff00 0,255,0,255 true false 0,0,255,255 0 bold 20px sans-serif true 255,255,255,255 true rgba(255, 0, 0, 0.502) true true\"", answer.Result?.Json);
+    }
+
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task Gradients_patterns_and_hit_tests_draw_and_answer_on_the_bitmap(string engine)
+    {
+        await using var session = await Session.OpenAsync(new CountingLayout(), engine: engine);
+
+        await session.SendAsync(new EvaluateScript(Page, 1, """
+            createImageBitmap(new ImageData(new Uint8ClampedArray([0, 0, 255, 255]), 1, 1)).then((tile) => {
+              const c = document.createElement('canvas');
+              c.width = 20;
+              c.height = 10;
+              const ctx = c.getContext('2d');
+              const gradient = ctx.createLinearGradient(0, 0, 10, 0);
+              gradient.addColorStop(0, 'red');
+              gradient.addColorStop(1, 'red');
+              ctx.fillStyle = gradient;
+              ctx.fillRect(0, 0, 10, 10);
+              ctx.fillStyle = ctx.createPattern(tile, 'repeat');
+              ctx.fillRect(10, 0, 10, 10);
+              const at = (x, y) => Array.from(ctx.getImageData(x, y, 1, 1).data).join(',');
+              ctx.beginPath();
+              ctx.rect(0, 0, 5, 5);
+              ctx.lineWidth = 2;
+              return [at(5, 5), at(15, 5), ctx.isPointInPath(2, 2), ctx.isPointInPath(8, 8), ctx.isPointInStroke(5, 2),
+                ctx.isPointInStroke(2, 2)].join(' ');
+            })
+            """, true, true, null));
+        var answer = await session.AnswerAsync(1);
+
+        Assert.Null(answer.Exception);
+        Assert.Equal("\"255,0,0,255 0,0,255,255 true false true false\"", answer.Result?.Json);
     }
 
     [Theory]
@@ -356,7 +393,7 @@ public sealed class CanvasTests
 
     private static byte[] Pixel(byte[] bgra, int x, int y) => bgra.AsSpan((y * Width + x) * 4, 4).ToArray();
 
-    private static EngineServices Services(CountingLayout layout)
+    private static EngineServices Services(CountingLayout layout, string engine)
     {
         var paint = new SkiaPaintBackend();
         return Fakes.Services() with
@@ -375,7 +412,7 @@ public sealed class CanvasTests
             Paint = paint,
             Compositor = new LayerCompositor(paint),
             Canvas = new SkiaCanvas2DBackend(),
-            Script = new JintScriptEngine(),
+            Script = engine == "il" ? new ILScriptEngine() : new JintScriptEngine(),
         };
     }
 

@@ -125,6 +125,36 @@ internal sealed class TestHost : IScriptHost
             : Task.FromException<ScriptCredential>(new ScriptCredentialException("NotAllowedError", "No authenticator."));
     }
 
+    /// <summary>The bitmap of every canvas element's 2D context (#1577); null: getContext('2d') answers null.</summary>
+    public ManagedWebEngine.Paint.ICanvas2DSurface? Canvas2D { get; set; }
+
+    public ManagedWebEngine.Paint.ICanvas2DSurface? GetCanvas2D(Element canvas) => Canvas2D;
+
+    public void CanvasDrawn(Element canvas) => Calls.Add("drawn " + canvas.LocalName);
+
+    /// <summary>The colours the canvas tests use, as the color property parses them.</summary>
+    public ManagedWebEngine.Primitives.Color? ParseCanvasColor(string text) => text switch
+    {
+        "red" => new ManagedWebEngine.Primitives.Color(255, 0, 0, 255),
+        "rgba(0, 0, 255, 0.5)" => new ManagedWebEngine.Primitives.Color(0, 0, 255, 128),
+        _ => null,
+    };
+
+    /// <summary>Makes a canvas's WebGL context (#1577), once per canvas; null: no WebGL.</summary>
+    public Func<Gpu.WebGlContextAttributes, bool, Gpu.IWebGlContext>? WebGl { get; init; }
+
+    private readonly Dictionary<Element, Gpu.IWebGlContext> _webGl = [];
+
+    public Gpu.IWebGlContext? GetWebGl(Element canvas, Gpu.WebGlContextAttributes attributes, bool webgl2 = false)
+    {
+        if (!_webGl.TryGetValue(canvas, out var context) && WebGl is not null)
+        {
+            _webGl[canvas] = context = WebGl(attributes, webgl2);
+        }
+
+        return context;
+    }
+
     /// <summary>The state every media element reports (#1496); null: the elements have no media.</summary>
     public ScriptMediaState? MediaState { get; set; }
 

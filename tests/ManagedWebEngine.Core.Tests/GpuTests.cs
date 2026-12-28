@@ -17,8 +17,9 @@ using ManagedWebEngine.Text.Unicode;
 namespace ManagedWebEngine.Core.Tests;
 
 /// <summary>
-/// The WebGPU bindings (#1219) over a test double of the GPU contract, through the real stack (Jint, Core, paint): no GPU
-/// needed. The contract itself is tested against wgpu in the contract tests.
+/// The WebGPU bindings (#1219) over a test double of the GPU contract, through the real stack (Core, paint) on both script
+/// engines, Jint and the own engine Script.IL (#1577): no GPU needed. The contract itself is tested against wgpu in the
+/// contract tests.
 /// </summary>
 public sealed class GpuTests
 {
@@ -244,7 +245,7 @@ public sealed class GpuTests
         }
     }
 
-    private static EngineServices Services(IGpu gpu)
+    private static EngineServices Services(IGpu gpu, string engine)
     {
         var paint = new SkiaPaintBackend();
         return Fakes.Services() with
@@ -262,7 +263,7 @@ public sealed class GpuTests
             PaintPhase = new PaintPhase(),
             Paint = paint,
             Compositor = new LayerCompositor(paint),
-            Script = new JintScriptEngine(),
+            Script = engine == "il" ? new ILScriptEngine() : new JintScriptEngine(),
             Gpu = gpu,
         };
     }
