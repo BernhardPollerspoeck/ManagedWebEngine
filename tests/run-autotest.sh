@@ -13,9 +13,9 @@
 #   --wpt-all              runs every WPT reftest, the dom/events testharness.js pages (both against their baselines; the
 #                          pages also on the own engine Script.IL against baseline-testharness-il.txt, #1473) and
 #                          Acid2, whatever changed (about 13 minutes on two cores; nightly, and a ticket that moves a WPT
-#                          pass count to update the baselines). Without it the WPT runs take only the WPT directories the
-#                          changed paths touch (tests/test-scope.sh, #1282), within a time budget for the WPT steps
-#                          together (#1433: 240 s in a full run, 60 s on a ticket branch; the pages not reached are
+#                          pass count to update the baselines). Without it a full run takes no WPT step (#1564), and a
+#                          ticket branch only the WPT directories the changed paths touch (tests/test-scope.sh, #1282),
+#                          within a time budget of 60 s for the WPT steps together (#1433; the pages not reached are
 #                          named in report.md); --wpt-all has no budget.
 #   --wpt-testharness-all  runs every vendored WPT testharness.js page instead of the dom/events subset (long; nightly);
 #                          implies --wpt-all.
@@ -225,13 +225,12 @@ if [ "$run_html5lib" -eq 1 ]; then
   phase_end
 fi
 
-# The time budget of the WPT steps together (#1433; the own engine's testharness run too, #1564): without --wpt-all they
-# share 240 s in a full run and 60 s on a ticket branch (whose build and tests take most of its 10 minutes); once it is
-# used up, a step starts no further page, and its report section names the pages it did not reach (they run nightly and
-# with --wpt-all). WPT pages that stall in the runner (#1421) would otherwise make a review package's full run, or a
-# ticket run, take too long. --wpt-all runs every page without a budget.
-wpt_budget_seconds=240
-[ "$scope_mode" = "full" ] || wpt_budget_seconds=60
+# The time budget of the WPT steps together (#1433; the own engine's testharness run too, #1564): without --wpt-all,
+# which only a ticket branch's run has WPT steps (a full run takes none, #1564), they share 60 s (its build and tests
+# take most of its 10 minutes); once it is used up, a step starts no further page, and its report section names the
+# pages it did not reach (they run nightly and with --wpt-all). WPT pages that stall in the runner (#1421) would
+# otherwise make a ticket run take too long. --wpt-all runs every page without a budget.
+wpt_budget_seconds=60
 wpt_budget_args=()
 if [ "$wpt_all" -eq 0 ]; then wpt_budget_args=(--budget "$wpt_budget_seconds"); fi
 
@@ -517,8 +516,10 @@ fi
 
 # Why the WPT runs were left out, for both WPT sections of report.md.
 wpt_narrow_dirs=("${wpt_narrow_left_out[@]/Acid2/}")
-if [ -n "${wpt_narrow_dirs[*]// /}" ]; then
-  wpt_left_out_note="Left out in this narrow run (\`HUAIBRIDGE_TEST_NARROW=1\`, #1433), although the changed paths touch \`$(echo ${wpt_narrow_dirs[*]})\`: the WPT runs are numbers that never fail the run, and they run for these directories in the review package's full run. Every WPT test runs in the nightly workflow and with \`tests/run-autotest.sh --wpt-all\`."
+if [ "$scope_mode" = "full" ]; then
+  wpt_left_out_note="Left out in a full run without \`--wpt-all\` (#1564): the WPT runs are conformance numbers that never fail the run, and the build, tests and render step take most of a review package's time$(if [ ${#wpt_full_left_out[@]} -gt 0 ]; then echo ". The changed paths touch \`$(echo ${wpt_full_left_out[*]})\`, which the ticket runs take"; fi). Every WPT test runs in the nightly workflow and with \`tests/run-autotest.sh --wpt-all\`."
+elif [ -n "${wpt_narrow_dirs[*]// /}" ]; then
+  wpt_left_out_note="Left out in this narrow run (\`HUAIBRIDGE_TEST_NARROW=1\`, #1433), although the changed paths touch \`$(echo ${wpt_narrow_dirs[*]})\`: the WPT runs are numbers that never fail the run. Every WPT test runs in the nightly workflow and with \`tests/run-autotest.sh --wpt-all\`."
 else
   wpt_left_out_note="Left out in this run: no changed path touches the WPT data or the WPT runner (see \"Scope\"). Every WPT test runs in the nightly workflow and with \`tests/run-autotest.sh --wpt-all\`."
 fi
@@ -593,13 +594,13 @@ report="$results/report.md"
   echo "## Scope"
   echo
   case "$scope_mode" in
-    full) echo "Full run ($scope_reason): every test project and every step; the WPT runs $(if [ "$wpt_all" -eq 1 ]; then echo "for every WPT test (\`--wpt-all\`)"; else echo "only for the WPT directories the changed paths touch (changed paths from $changed_source: ${#changed_files[@]}; every WPT test runs nightly and with \`--wpt-all\`)"; fi)." ;;
+    full) echo "Full run ($scope_reason): every test project and every step; the WPT runs $(if [ "$wpt_all" -eq 1 ]; then echo "for every WPT test (\`--wpt-all\`)"; else echo "left out (#1564: conformance numbers that never fail the run; changed paths from $changed_source: ${#changed_files[@]}; every WPT test runs nightly and with \`--wpt-all\`)"; fi)." ;;
     ticket) echo "Partial run on a ticket branch (\`HUAIBRIDGE_TEST_SCOPE=ticket\`, $scope_reason): the test projects and steps the changed paths reach directly (\`tests/test-scope.sh\`, #1433; what they reach only through other projects runs in the review package's full run). The test classes that ran are listed in \`partial-run.txt\`." ;;
     narrow) echo "Narrow run on a ticket branch (\`HUAIBRIDGE_TEST_NARROW=1\`, $scope_reason): only the test projects and steps the changed paths reach directly (\`tests/test-scope.sh\`). The test classes that ran are listed in \`partial-run.txt\`." ;;
   esac
   if [ "$scope_mode" = "full" ]; then
     echo
-    echo "WPT reftests and testharness.js pages: $(if [ "$run_wpt" -eq 0 ]; then echo "left out (no changed path touches the WPT data or runner)"; elif [ ${#wpt_prefixes[@]} -gt 0 ]; then echo "only \`${wpt_prefixes[*]}\`"; else echo "every reftest and the default testharness.js pages"; fi)."
+    echo "WPT reftests and testharness.js pages: $(if [ "$run_wpt" -eq 0 ]; then echo "left out (#1564: only with \`--wpt-all\` in a full run)"; elif [ ${#wpt_prefixes[@]} -gt 0 ]; then echo "only \`${wpt_prefixes[*]}\`"; else echo "every reftest and the default testharness.js pages"; fi)."
   else
     echo
     echo "Test projects: ${#selected_tests[@]} of ${#all_test_projects[@]}$(for project in "${selected_tests[@]}"; do printf ', `%s`' "$(basename "$project" .csproj)"; done)."
