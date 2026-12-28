@@ -382,8 +382,9 @@ internal sealed class BufferSourceNode : ScheduledSourceNode
         var step = rate * bufferRate / Graph.SampleRate;
         var loopStart = _loopStart;
         var loopEnd = _loopEnd;
-        var loops = _loop && loopStart >= 0 && loopEnd > 0 && loopStart < loopEnd;
-        var startFrame = loops ? Math.Min(loopStart, bufferDuration) * bufferRate : 0;
+        // A negative loopStart counts as 0; loopEnd at or below 0, or not after loopStart, loops the whole buffer (Chrome).
+        var loops = _loop && loopEnd > 0 && Math.Max(loopStart, 0) < loopEnd;
+        var startFrame = loops ? Math.Clamp(loopStart, 0, bufferDuration) * bufferRate : 0;
         var endFrame = loops ? Math.Min(loopEnd, bufferDuration) * bufferRate : length;
         if (_loop && !loops)
         {
@@ -393,8 +394,13 @@ internal sealed class BufferSourceNode : ScheduledSourceNode
         if (double.IsNaN(_position))
         {
             var offset = Math.Clamp(_offset, 0, bufferDuration);
-            if (_loop && offset >= endFrame / bufferRate)
+            if (_loop && step >= 0 && offset >= endFrame / bufferRate)
             {
+                offset = startFrame / bufferRate;
+            }
+            else if (_loop && step < 0 && offset < startFrame / bufferRate)
+            {
+                // Played backwards, an offset before the loop starts at loopStart; one after the loop plays down into it.
                 offset = startFrame / bufferRate;
             }
 
@@ -411,7 +417,7 @@ internal sealed class BufferSourceNode : ScheduledSourceNode
                 var span = endFrame - startFrame;
                 if (span > 0)
                 {
-                    if (_position >= endFrame)
+                    if (_position >= endFrame && step >= 0)
                     {
                         _position = startFrame + (_position - endFrame) % span;
                     }
@@ -421,7 +427,7 @@ internal sealed class BufferSourceNode : ScheduledSourceNode
                     }
                 }
             }
-            else if (_position >= length || _position < 0)
+            else if (_position >= length && step >= 0 || _position < 0)
             {
                 Finish();
                 return;
@@ -431,6 +437,14 @@ internal sealed class BufferSourceNode : ScheduledSourceNode
             {
                 Finish();
                 return;
+            }
+
+            if (_position >= length)
+            {
+                // Played backwards from the end of the buffer (or past it): silence until the position is inside the buffer.
+                _position += step;
+                _played += Math.Abs(step);
+                continue;
             }
 
             var index = (int)Math.Floor(_position);

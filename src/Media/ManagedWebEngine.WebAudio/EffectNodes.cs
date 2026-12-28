@@ -69,6 +69,9 @@ internal sealed class DelayNode : AudioNode
     private int _write;
     private int _tail;
     private int _lineChannels = 1;
+    private readonly byte[] _frameChannels;
+    private readonly double[] _reads = new double[IAudioGraph.Quantum];
+    private int _written;
 
     public DelayNode(AudioGraph graph, double maxDelayTime) : base(graph, AudioNodeKind.Delay, 1, 1, 2, ChannelCountMode.Max)
     {
@@ -79,6 +82,7 @@ internal sealed class DelayNode : AudioNode
 
         _delay = AddParam("delayTime", 0, 0, (float)maxDelayTime);
         _size = (int)Math.Ceiling(maxDelayTime * graph.SampleRate) + IAudioGraph.Quantum + 1;
+        _frameChannels = new byte[_size];
     }
 
     protected override long TailFrames => _size;
@@ -87,12 +91,11 @@ internal sealed class DelayNode : AudioNode
     {
         var input = inputs[0];
         var output = outputs[0];
-        var channels = input.Silent && _tail > 0 ? output.Channels : input.Channels;
         if (input.Silent)
         {
             if (_tail <= 0)
             {
-                output.SetChannels(input.Channels);
+                output.SetChannels(1);
                 output.Zero();
                 return;
             }
@@ -102,30 +105,53 @@ internal sealed class DelayNode : AudioNode
         else
         {
             _tail = _size;
+            _written = Math.Max(_written, input.Channels);
         }
 
-        output.SetChannels(channels);
+        // Every frame keeps the channel count of the input that wrote it (0: silent or never written), so the output has
+        // the channel count of the delayed input it reads (Chrome, delaynode-channel-count-1).
+        var inputChannels = input.Silent ? 0 : input.Channels;
         var rate = Graph.SampleRate;
-        for (var c = 0; c < channels; c++)
+        var channels = 0;
+        for (var i = 0; i < IAudioGraph.Quantum; i++)
+        {
+            var w = (_write + i) % _size;
+            _frameChannels[w] = (byte)inputChannels;
+            var read = w - _delay.Values[i] * rate;
+            if (read < 0)
+            {
+                read += _size;
+            }
+
+            var index = (int)read;
+            _reads[i] = read;
+            var fraction = read - index;
+            channels = Math.Max(channels, _frameChannels[index % _size]);
+            if (fraction > 0)
+            {
+                channels = Math.Max(channels, _frameChannels[(index + 1) % _size]);
+            }
+        }
+
+        channels = Math.Max(channels, 1);
+        output.SetChannels(channels);
+        for (var c = 0; c < Math.Max(channels, _written); c++)
         {
             var line = _lines[c] ??= new float[_size];
             var source = input.Silent || c >= input.Channels ? null : input[c];
-            var target = output[c];
+            var target = c < channels ? output[c] : null;
             for (var i = 0; i < IAudioGraph.Quantum; i++)
             {
-                var w = (_write + i) % _size;
-                line[w] = source?[i] ?? 0;
-                var read = w - _delay.Values[i] * rate;
-                if (read < 0)
+                line[(_write + i) % _size] = source?[i] ?? 0;
+                if (target is not null)
                 {
-                    read += _size;
+                    var read = _reads[i];
+                    var index = (int)read;
+                    var fraction = (float)(read - index);
+                    var a = line[index % _size];
+                    var b = line[(index + 1) % _size];
+                    target[i] = a + (b - a) * fraction;
                 }
-
-                var index = (int)read;
-                var fraction = (float)(read - index);
-                var a = line[index % _size];
-                var b = line[(index + 1) % _size];
-                target[i] = a + (b - a) * fraction;
             }
         }
 
