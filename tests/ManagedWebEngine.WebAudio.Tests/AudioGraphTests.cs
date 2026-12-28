@@ -116,6 +116,56 @@ public sealed class AudioGraphTests
     }
 
     [Fact]
+    public void An_oscillator_at_or_above_Nyquist_is_silent()
+    {
+        using var graph = Engine.CreateGraph(Rate, 1);
+        var oscillator = Node(graph, AudioNodeKind.Oscillator);
+        oscillator.Param("frequency")!.Value = 1;
+        oscillator.Param("detune")!.Value = (float)(1200 * Math.Log2(Rate / 2));
+        oscillator.Connect(graph.Destination, 0, 0);
+        oscillator.Start(0, 0, double.PositiveInfinity);
+
+        var output = graph.RenderOffline(512, TestContext.Current.CancellationToken)[0];
+
+        Assert.All(output, v => Assert.Equal(0, v));
+    }
+
+    [Fact]
+    public void A_buffer_source_started_without_a_buffer_ends_at_once_and_ignores_a_later_buffer()
+    {
+        using var graph = Engine.CreateGraph(Rate, 1);
+        var source = Node(graph, AudioNodeKind.AudioBufferSource);
+        source.Connect(graph.Destination, 0, 0);
+        var ended = 0;
+        graph.Ended += node => ended += node == source ? 1 : 0;
+        source.Start(1024 / (double)Rate, 0, double.PositiveInfinity);
+
+        graph.RenderOffline(128, TestContext.Current.CancellationToken);
+        Assert.Equal(1, ended);
+
+        source.SetBuffer(new AudioBufferData(Rate, [Enumerable.Repeat(1f, 4096).ToArray()]));
+        var output = graph.RenderOffline(2048, TestContext.Current.CancellationToken)[0];
+        Assert.All(output, v => Assert.Equal(0, v));
+        Assert.Equal(1, ended);
+    }
+
+    [Fact]
+    public void A_destination_with_fewer_channels_than_the_device_is_mixed_up_to_them()
+    {
+        using var graph = Engine.CreateGraph(Rate, 2);
+        Assert.Throws<WebAudioException>(() => graph.Destination.ChannelCount = 3);
+        graph.Destination.ChannelCount = 1;
+        var source = Node(graph, AudioNodeKind.ConstantSource);
+        source.Connect(graph.Destination, 0, 0);
+        source.Start(0, 0, double.PositiveInfinity);
+
+        var output = graph.RenderOffline(128, TestContext.Current.CancellationToken);
+
+        Assert.All(output[0], v => Assert.Equal(1, v));
+        Assert.All(output[1], v => Assert.Equal(1, v));
+    }
+
+    [Fact]
     public void A_sine_oscillator_matches_the_sine_and_stops_with_an_ended_event()
     {
         using var graph = Engine.CreateGraph(Rate, 1);
