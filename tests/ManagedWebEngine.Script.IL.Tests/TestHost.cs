@@ -260,4 +260,17 @@ internal sealed class TestHost : IScriptHost
 
         public void Close(int? code, string reason) => Sent.Add($"close {code} {reason}");
     }
+
+    /// <summary>The Web Audio engine of the offline contexts (#1579); null: no Web Audio.</summary>
+    public ManagedWebEngine.WebAudio.IWebAudioEngine? WebAudio { get; init; }
+
+    public ManagedWebEngine.WebAudio.IAudioGraph? CreateOfflineAudioGraph(int channels, float sampleRate, ScriptCallback onEnded) =>
+        WebAudio?.CreateGraph(sampleRate, channels);
+
+    /// <summary>Renders at once; the completion runs as a task of its own after the microtasks (queued as a timer).</summary>
+    public Task<float[][]>? RenderOfflineAudio(ManagedWebEngine.WebAudio.IAudioGraph graph, int length, ScriptCallback completion)
+    {
+        Timers.Enqueue(completion);
+        return Task.FromResult(graph.RenderOffline(length));
+    }
 }
