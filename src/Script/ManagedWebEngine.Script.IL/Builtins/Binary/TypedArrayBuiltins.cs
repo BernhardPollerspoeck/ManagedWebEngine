@@ -14,6 +14,14 @@ internal sealed partial class Realm
 
     private static string NameOf(ElementKind kind) => kind + "Array";
 
+    /// <summary>A typed array of <paramref name="kind"/> over <paramref name="bytes"/> (no copy), for the bindings' byte results (#1578).</summary>
+    public JsTypedArray TypedArrayOver(ElementKind kind, byte[] bytes)
+    {
+        var buffer = new JsArrayBuffer(ArrayBufferPrototype, 0, null) { Data = bytes };
+        buffer.ByteLength = bytes.Length;
+        return new JsTypedArray(_typedArrays[kind].Prototype, kind, buffer, 0, bytes.Length / Elements.Size(kind));
+    }
+
     /// <summary>ValidateTypedArray: a typed array that is in bounds.</summary>
     private static JsTypedArray ValidTypedArray(object t, string method)
     {

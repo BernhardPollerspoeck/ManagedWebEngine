@@ -95,6 +95,13 @@ internal sealed partial class Realm : IScriptRealm
                 _ = new AnimationBindings(this, Bindings);
                 // The media APIs (#1202, #1205, #1206, #1496): the JavaScript Jint runs, over the host's media, media sources and key systems.
                 _ = new MediaBindings(this, Bindings);
+                // Media Capture and Streams (#1506, #1578): the JavaScript Jint runs, over the host's capture devices.
+                _ = new MediaCaptureBindings(this, Bindings);
+                // WebCodecs (#1512, #1578): [SecureContext], as in Jint; an http page reaches no codec of the host.
+                if (options.SecureContext)
+                {
+                    _ = new WebCodecsBindings(this, Bindings);
+                }
             }
 
             // WebAssembly (#1253, #1258, #1496): the JavaScript Jint runs; no WebAssembly global without the host's engine.

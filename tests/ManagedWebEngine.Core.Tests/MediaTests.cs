@@ -497,12 +497,13 @@ public sealed partial class MediaTests
         public IReadOnlyList<EngineMessage> Seen => _seen;
 
         public static async Task<Session> OpenAsync(string body, Media.MediaMissingPlugin? missingPlugin = null,
-            (string Name, string Value)[]? headers = null, Media.ICaptureBackend? capture = null, Media.IMediaCodecs? codecs = null)
+            (string Name, string Value)[]? headers = null, Media.ICaptureBackend? capture = null, Media.IMediaCodecs? codecs = null,
+            Script.IScriptEngine? script = null)
         {
             var html = "<!DOCTYPE html><style>body{margin:0}</style>" + body + Logger;
             var server = LocalHttpServer.Respond(request => Serve(request, html, headers));
             var backend = new TestMediaBackend { MissingPlugin = missingPlugin };
-            var session = new Session(InProcessEngine.Start(Services(backend, codecs) with { Capture = capture }), server, backend);
+            var session = new Session(InProcessEngine.Start(Services(backend, codecs) with { Capture = capture, Script = script ?? new JintScriptEngine() }), server, backend);
             await session.SendAsync(new CreatePage(Page, Width, Height, 1));
             await session.SendAsync(new Navigate(Page, new NavigationId(1), server.Url("/")));
             await session.NextMessageAsync<LoadStateChanged>(m => m.State == LoadState.Complete);
