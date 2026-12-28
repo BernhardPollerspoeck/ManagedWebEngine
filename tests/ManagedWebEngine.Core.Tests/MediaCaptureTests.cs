@@ -60,9 +60,7 @@ public sealed class MediaCaptureTests
         // The preview: the second camera's (blue) frames in the video, which plays.
         Assert.Equal("4|320|240|false", await session.WaitForAsync("v.readyState + '|' + v.videoWidth + '|' + v.videoHeight + '|' + v.paused", "4|320|240|false"));
         Assert.Equal("true", await session.EvaluateAsync("v.srcObject === stream"));
-        var (pixels, stride) = await session.ScreenshotAsync("capture-preview.png");
-        var at = 120 * stride + 160 * 4;
-        Assert.Equal(TestCaptureBackend.ColorOf(TestCaptureBackend.SecondCamera), (pixels[at], pixels[at + 1], pixels[at + 2]));
+        await ScreenshotShowingAsync(session, capture, "capture-preview.png", 160, 120, TestCaptureBackend.ColorOf(TestCaptureBackend.SecondCamera));
 
         // After the permission the devices have their names and ids; the track moves to the first camera with applyConstraints.
         await session.EvaluateAsync("(async () => { const list = await navigator.mediaDevices.enumerateDevices(); const cam = list.find(d => d.label === 'Test camera 1').deviceId;"
@@ -140,9 +138,7 @@ public sealed class MediaCaptureTests
         // The frames in the video.
         await session.EvaluateAsync("v.srcObject = stream");
         Assert.Equal("4|320|180", await session.WaitForAsync("v.readyState + '|' + v.videoWidth + '|' + v.videoHeight", "4|320|180"));
-        var (pixels, stride) = await session.ScreenshotAsync("screen-share.png");
-        var at = 90 * stride + 160 * 4;
-        Assert.Equal(TestCaptureBackend.ScreenColor, (pixels[at], pixels[at + 1], pixels[at + 2]));
+        await ScreenshotShowingAsync(session, capture, "screen-share.png", 160, 90, TestCaptureBackend.ScreenColor);
 
         // The host's "Beenden": ended, the screen is freed, the state goes off.
         await session.SendAsync(new StopMediaCapture(Page, ScreenOnly: true));
@@ -223,6 +219,24 @@ public sealed class MediaCaptureTests
         Assert.Contains("result|NotAllowedError", log);
         Assert.Empty(insecure.Received.OfType<PermissionRequested>());
         Assert.Empty(capture.Open);
+    }
+
+    // The screenshot once the page's frame shows the capture's colour at (x, y). The capture presents a frame when it opens,
+    // and a page frame comes only when something changed: the one with the video may already have been taken while the test
+    // waited for the video's state. So each attempt first has the capture present a new frame, which gives a new page frame.
+    private static async Task ScreenshotShowingAsync(MediaTests.Session session, TestCaptureBackend capture, string name, int x, int y,
+        (byte B, byte G, byte R) color)
+    {
+        while (true)
+        {
+            capture.PushFrames();
+            var (pixels, stride) = await session.ScreenshotAsync(name);
+            var at = y * stride + x * 4;
+            if ((pixels[at], pixels[at + 1], pixels[at + 2]) == color)
+            {
+                return;
+            }
+        }
     }
 
     /// <summary>The page of the insecure context for every URL, as text/html.</summary>
