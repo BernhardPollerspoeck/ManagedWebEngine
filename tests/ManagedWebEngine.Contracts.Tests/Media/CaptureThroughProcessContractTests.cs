@@ -84,6 +84,33 @@ public sealed class FakeCaptureBackendThroughProcessContractTests : CaptureBacke
         Assert.Equal(MediaServer.NotGranted, Assert.Throws<IOException>(() => unnamed.OpenVideo(CameraId, video, new Frames())).Message);
     }
 
+    // getDisplayMedia out of process (#1515): a chosen X11 screen opens once for the renderer it was granted to, as the person is
+    // asked every time; a screen-only revoke takes unused screens back and leaves the camera's grant.
+    [Fact]
+    public void A_granted_screen_opens_once_and_a_screen_only_revoke_keeps_the_camera()
+    {
+        var grants = new CaptureGrants();
+        var fake = new FakeCaptureBackend();
+        var renderer = Serve(fake, grants, token: "renderer-1");
+        var other = Serve(fake, grants, token: "renderer-2");
+        var settings = new ScreenCaptureSettings(1920, 1080, 30, ShowCursor: true);
+        var window = new X11ScreenSource(":0", 0x600003);
+
+        Assert.Equal(MediaServer.NotGranted, Assert.Throws<IOException>(() => renderer.OpenScreen(window, settings, new Frames())).Message);
+        Assert.True(grants.Apply($"grant renderer-1 screen {window.Id}"));
+        Assert.Equal(MediaServer.NotGranted, Assert.Throws<IOException>(() => other.OpenScreen(window, settings, new Frames())).Message);
+        // The grant is used up by the open, whether the backend opens it or not (the fake knows no X11 screen: unknown source).
+        Assert.Throws<ArgumentException>(() => renderer.OpenScreen(window, settings, new Frames()));
+        Assert.Equal(MediaServer.NotGranted, Assert.Throws<IOException>(() => renderer.OpenScreen(window, settings, new Frames())).Message);
+
+        Assert.True(grants.Apply("grant renderer-1 video"));
+        Assert.True(grants.Apply($"grant renderer-1 screen {window.Id}"));
+        Assert.True(grants.Apply("revoke-screens renderer-1"));
+        Assert.Equal(MediaServer.NotGranted, Assert.Throws<IOException>(() => renderer.OpenScreen(window, settings, new Frames())).Message);
+        using var camera = renderer.OpenVideo(CameraId, new VideoCaptureSettings(320, 240, 30), new Frames());
+        Assert.Equal(CameraId, camera.DeviceId);
+    }
+
     // The portal's descriptor reaches the media process (SCM_RIGHTS): there it reads the file the test opened.
     [Fact]
     public async Task A_pipewire_screen_hands_its_descriptor_to_the_media_process()
