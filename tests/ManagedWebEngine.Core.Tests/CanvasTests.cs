@@ -37,11 +37,13 @@ public sealed class CanvasTests
         </script>
         """;
 
-    [Fact]
-    public async Task A_canvas_whose_context_comes_after_the_layout_shows_and_its_timer_animation_renders_without_layout()
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task A_canvas_whose_context_comes_after_the_layout_shows_and_its_timer_animation_renders_without_layout(string engine)
     {
         var layout = new CountingLayout();
-        await using var session = await Session.OpenAsync(layout);
+        await using var session = await Session.OpenAsync(layout, engine: engine);
 
         // The first drawing of canvas b, after the last layout, then an animation step from a timer.
         await session.SendAsync(new EvaluateScript(Page, 1, """
@@ -129,11 +131,13 @@ public sealed class CanvasTests
         Assert.Equal("\"true true true null #00ff00 0,255,0,255 true false 0,0,255,255 0 bold 20px sans-serif true 255,255,255,255 true rgba(255, 0, 0, 0.502) true true\"", answer.Result?.Json);
     }
 
-    [Fact]
-    public async Task Without_a_WebGL_backend_getContext_webgl_returns_null_and_the_canvas_keeps_its_2D_context()
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task Without_a_WebGL_backend_getContext_webgl_returns_null_and_the_canvas_keeps_its_2D_context(string engine)
     {
         // The services of this session have no WebGL backend, as on a machine without EGL and GLES (#1220).
-        await using var session = await Session.OpenAsync(new CountingLayout());
+        await using var session = await Session.OpenAsync(new CountingLayout(), engine: engine);
 
         await session.SendAsync(new EvaluateScript(Page, 1, """
             const c = document.createElement('canvas');
@@ -223,10 +227,12 @@ public sealed class CanvasTests
         Assert.Equal("\"true true true true true 35345 4 true true true true true true true true 3 true true null true 0\"", answer.Result?.Json);
     }
 
-    [Fact]
-    public async Task A_page_keeps_at_most_16_WebGL_contexts_and_the_oldest_is_lost()
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task A_page_keeps_at_most_16_WebGL_contexts_and_the_oldest_is_lost(string engine)
     {
-        await using var session = await Session.OpenAsync(new CountingLayout(), new FakeWebGlBackend());
+        await using var session = await Session.OpenAsync(new CountingLayout(), new FakeWebGlBackend(), engine);
 
         // Feature detection on throwaway canvases, as libraries do it.
         await session.SendAsync(new EvaluateScript(Page, 1, """
