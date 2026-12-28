@@ -10,6 +10,7 @@ using ManagedWebEngine.Dom;
 using ManagedWebEngine.Images;
 using ManagedWebEngine.Paint;
 using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Script.Bindings;
 using ManagedWebEngine.Text;
 
 namespace ManagedWebEngine.Script.Jint.Bindings;
@@ -17,14 +18,14 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 /// <summary>
 /// The 2D canvas API of a realm with a document (#1200): HTMLCanvasElement's getContext('2d'), toDataURL and toBlob,
 /// CanvasRenderingContext2D, Path2D, ImageData, CanvasGradient, CanvasPattern, TextMetrics, ImageBitmap and
-/// createImageBitmap. The interfaces and the context's state are written in JavaScript (<see cref="Source"/>); this class
+/// createImageBitmap. The interfaces and the context's state are written in JavaScript (<see cref="CanvasScript"/>, shared with the own engine Script.IL, #1577); this class
 /// gives them the native operations: drawing on the canvas's bitmap (<see cref="IScriptHost.GetCanvas2D"/>), image sources,
 /// colour and font parsing. Paths cross as flat number arrays, the state as a plain object per call.
 /// </summary>
 internal sealed partial class CanvasBindings
 {
     /// <summary>The script URL of the canvas interfaces' JavaScript; never a page position.</summary>
-    public const string SourceUrl = "managedwebengine:canvas-bindings";
+    public const string SourceUrl = CanvasScript.SourceUrl;
 
     // Path commands of the flat arrays.
     private const int MoveTo = 0, LineTo = 1, Quad = 2, Bezier = 3, ArcTo = 4, Ellipse = 5, Rect = 6, RoundRect = 7, Close = 8,
@@ -562,5 +563,5 @@ internal sealed partial class CanvasBindings
     private static partial Regex UnitPattern();
 
     // Parsed once per process: every realm with a document evaluates the same script.
-    private static readonly Prepared<Acornima.Ast.Script> Prepared = Engine.PrepareScript(Source, SourceUrl);
+    private static readonly Prepared<Acornima.Ast.Script> Prepared = Engine.PrepareScript(CanvasScript.Source, SourceUrl);
 }

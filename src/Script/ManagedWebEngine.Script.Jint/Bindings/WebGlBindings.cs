@@ -7,6 +7,7 @@ using Jint.Runtime;
 using Jint.Runtime.Interop;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Gpu;
+using ManagedWebEngine.Script.Bindings;
 
 namespace ManagedWebEngine.Script.Jint.Bindings;
 
@@ -14,15 +15,15 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 /// WebGL 1 of a realm with a document (#1220): HTMLCanvasElement's getContext('webgl') and 'experimental-webgl',
 /// WebGLRenderingContext with its methods and constants, the WebGL* object wrappers, WebGLActiveInfo,
 /// WebGLShaderPrecisionFormat, WebGLContextEvent and the extensions. The interfaces are written in JavaScript
-/// (<see cref="Source"/>), which turns typed array arguments into bytes and a kind; this class calls the canvas's context
+/// (<see cref="WebGlScript"/>, shared with the own engine Script.IL, #1577), which turns typed array arguments into bytes and a kind; this class calls the canvas's context
 /// (<see cref="IScriptHost.GetWebGl"/>), whose validation layer checks every call.
 /// </summary>
 internal sealed partial class WebGlBindings
 {
     /// <summary>The script URL of the WebGL interfaces' JavaScript; never a page position.</summary>
-    public const string SourceUrl = "managedwebengine:webgl-bindings";
+    public const string SourceUrl = WebGlScript.SourceUrl;
 
-    private static readonly Prepared<Acornima.Ast.Script> Prepared = Engine.PrepareScript(Source, SourceUrl);
+    private static readonly Prepared<Acornima.Ast.Script> Prepared = Engine.PrepareScript(WebGlScript.Source, SourceUrl);
 
     private readonly Engine _engine;
     private readonly IScriptHost _host;

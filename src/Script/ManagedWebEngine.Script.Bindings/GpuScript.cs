@@ -1,9 +1,18 @@
-namespace ManagedWebEngine.Script.Jint.Bindings;
+namespace ManagedWebEngine.Script.Bindings;
 
-/// <summary>The JavaScript half of the WebGPU bindings: the GPU* interfaces over the native operations of <see cref="GpuBindings"/>.</summary>
-internal sealed partial class GpuBindings
+/// <summary>
+/// WebGPU in JavaScript, shared by both script engines (#1219, #1577): navigator.gpu, GPUAdapter, GPUDevice and the GPU*
+/// object interfaces, error scopes, uncapturederror and device.lost, and canvas.getContext('webgpu'), with their promises
+/// and descriptor defaults. The engine passes the native operations over the host's WebGPU backend; GPU objects cross as
+/// opaque handle objects, descriptors as plain objects with handles in them.
+/// </summary>
+public static class GpuScript
 {
-    private const string Source = """
+    /// <summary>The script URL of this JavaScript; never a page position.</summary>
+    public const string SourceUrl = "managedwebengine:gpu-bindings";
+
+    /// <summary>The JavaScript: a function expression the engine calls with its native operations.</summary>
+    public const string Source = """
         (function (native) {
           'use strict';
           const H = new WeakMap();        // wrapper -> native handle

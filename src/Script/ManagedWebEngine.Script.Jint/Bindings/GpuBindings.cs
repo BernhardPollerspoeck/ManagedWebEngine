@@ -7,19 +7,20 @@ using Jint.Runtime;
 using Jint.Runtime.Interop;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Gpu;
+using ManagedWebEngine.Script.Bindings;
 
 namespace ManagedWebEngine.Script.Jint.Bindings;
 
 /// <summary>
 /// WebGPU in a realm with a document (#1219): navigator.gpu, GPUAdapter, GPUDevice and the GPU* object interfaces, error
 /// scopes, uncapturederror and device.lost, and canvas.getContext('webgpu'). The interfaces, their promises and the
-/// descriptor defaults are written in JavaScript (<see cref="Source"/>); this class passes the calls through to the host's
+/// descriptor defaults are written in JavaScript (<see cref="GpuScript"/>, shared with the own engine Script.IL, #1577); this class passes the calls through to the host's
 /// <see cref="IGpu"/>. GPU objects cross as opaque handle objects, descriptors as plain objects with handles in them.
 /// </summary>
-internal sealed partial class GpuBindings : IDisposable
+internal sealed class GpuBindings : IDisposable
 {
     /// <summary>The script URL of the WebGPU interfaces' JavaScript; never a page position.</summary>
-    public const string SourceUrl = "managedwebengine:gpu-bindings";
+    public const string SourceUrl = GpuScript.SourceUrl;
 
     private readonly Engine _engine;
     private readonly IScriptHost _host;
@@ -440,5 +441,5 @@ internal sealed partial class GpuBindings : IDisposable
     }
 
     // Parsed once per process: every realm with a document evaluates the same script.
-    private static readonly Prepared<Acornima.Ast.Script> Prepared = Engine.PrepareScript(Source, SourceUrl);
+    private static readonly Prepared<Acornima.Ast.Script> Prepared = Engine.PrepareScript(GpuScript.Source, SourceUrl);
 }
