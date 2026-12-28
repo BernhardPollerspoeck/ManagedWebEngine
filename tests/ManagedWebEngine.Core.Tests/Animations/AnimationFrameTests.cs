@@ -71,8 +71,11 @@ public sealed class AnimationFrameTests
         Assert.True(frames >= 1);
     }
 
-    [Fact]
-    public async Task Element_animate_runs_resolves_its_promises_commits_its_styles_and_pauses_a_CSS_animation()
+    // Jint and the own engine (#1496) run the same animation script over the same host.
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task Element_animate_runs_resolves_its_promises_commits_its_styles_and_pauses_a_CSS_animation(string engine)
     {
         await using var session = await FrameSession.OpenAsync("""
             <style>@keyframes k { to { opacity: 0 } } #c { animation: k 10s linear }</style>
@@ -90,7 +93,7 @@ public sealed class AnimationFrameTests
               console.log(`css ${css.animationName} ${css instanceof CSSAnimation} ${css.playState} ${css === document.getAnimations()[0]}`);
               console.log(`keyframes ${JSON.stringify(a.effect.getKeyframes()[1])}`);
             </script>
-            """);
+            """, engine);
 
         Assert.True(session.Console.Contains("state running true true true true 2"), string.Join(" | ", session.Console));
         Assert.Contains("css k true paused true", session.Console);
@@ -113,7 +116,7 @@ public sealed class AnimationFrameTests
             _messages = connection.ReadMessagesAsync(TestContext.Current.CancellationToken).GetAsyncEnumerator(TestContext.Current.CancellationToken);
         }
 
-        public static async Task<FrameSession> OpenAsync(string html)
+        public static async Task<FrameSession> OpenAsync(string html, string engine = "jint")
         {
             var services = Fakes.Services() with
             {
@@ -129,7 +132,7 @@ public sealed class AnimationFrameTests
                 PaintPhase = new PaintPhase(),
                 Paint = new SkiaPaintBackend(),
                 Compositor = new LayerCompositor(new SkiaPaintBackend()),
-                Script = new ManagedWebEngine.Script.Jint.JintScriptEngine(),
+                Script = engine == "il" ? new ManagedWebEngine.Script.IL.ILScriptEngine() : new ManagedWebEngine.Script.Jint.JintScriptEngine(),
             };
             var session = new FrameSession(InProcessEngine.Start(services));
             await session.SendAsync(new CreatePage(Page, 200, 100, 1));

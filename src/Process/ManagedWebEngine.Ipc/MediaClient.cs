@@ -193,6 +193,26 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
     /// </summary>
     public IAudioOutput? CreateAudioOutput() => new RemoteAudioOutput(Connect);
 
+    /// <summary>decodeAudioData's files (#1510), decoded in the media process; the samples come back in the reply.</summary>
+    public DecodedAudio? DecodeAudio(byte[] file, int sampleRate)
+    {
+        using var reply = Connect()?.Call(MediaMessageKind.DecodeAudio, w =>
+        {
+            w.Write(sampleRate);
+            w.Write(file.Length);
+            w.Write(file);
+        });
+        if (reply is null || !reply.ReadBoolean())
+        {
+            return null;
+        }
+
+        var (rate, channels) = (reply.ReadInt32(), reply.ReadInt32());
+        var samples = new float[reply.ReadInt32()];
+        reply.BaseStream.ReadExactly(MemoryMarshal.AsBytes(samples.AsSpan()));
+        return new DecodedAudio(rate, channels, samples);
+    }
+
     public IMediaSegmentPlayer CreateSegmentPlayer(IVideoFrameSink frames)
     {
         var channel = Connect();
