@@ -1,3 +1,4 @@
+using System.Text;
 using ManagedWebEngine.Script.Bindings;
 
 namespace ManagedWebEngine.Script.IL.Bindings;
@@ -95,5 +96,5 @@ internal sealed class CredentialBindings
         return Operations.Call(done, Undefined.Value, [null!, result], "done");
     }
 
-    private static string Binary(byte[] bytes) => CryptoOperations.Binary(bytes);
+    private static string Binary(byte[] bytes) => Encoding.Latin1.GetString(bytes);
 }

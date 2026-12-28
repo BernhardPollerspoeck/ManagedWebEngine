@@ -1,3 +1,4 @@
+using System.Text;
 using ManagedWebEngine.Script.Bindings;
 
 namespace ManagedWebEngine.Script.IL.Bindings;
@@ -47,7 +48,7 @@ internal sealed class ClipboardBindings
         result.DefineOwn("text", new PropertySlot(data.Text, PropertyFlags.All));
         result.DefineOwn("html", new PropertySlot(data.Html, PropertyFlags.All));
         result.DefineOwn("files", new PropertySlot(Runtime.CreateArray([.. data.Files.Select(file =>
-            Runtime.CreateArray([file.Name, file.Type, (double)file.LastModified, CryptoOperations.Binary(file.Bytes)]))]), PropertyFlags.All));
+            Runtime.CreateArray([file.Name, file.Type, (double)file.LastModified, Encoding.Latin1.GetString(file.Bytes)]))]), PropertyFlags.All));
         return Operations.Call(done, Undefined.Value, [result], "done");
     }
 
