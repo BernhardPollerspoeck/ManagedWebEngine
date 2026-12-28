@@ -777,7 +777,7 @@ nightly_checks_section() {
   if [ "$soak_status" != skipped ] && [ -f "$results/soak/report.md" ]; then
     echo "### Soak run"
     echo
-    sed -e '/^# /d' -e 's/^## /#### /' -e 's#(memory.svg)#(soak/memory.svg)#' "$results/soak/report.md"
+    sed -e '/^# /d' -e 's/^## /#### /' -e 's#(memory.svg)#(soak/memory.svg)#' -e 's#`samples.csv`#`soak/samples.csv`#' -e 's#`events.csv`#`soak/events.csv`#' "$results/soak/report.md"
     echo
   fi
 }
