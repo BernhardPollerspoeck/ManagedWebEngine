@@ -162,6 +162,8 @@ public sealed partial class MediaTests
         public IMediaCodecs? Codecs => codecs;
 
         public IAudioOutput? CreateAudioOutput() => inner.CreateAudioOutput();
+
+        public DecodedAudio? DecodeAudio(byte[] file, int sampleRate) => inner.DecodeAudio(file, sampleRate);
     }
 
     /// <summary>The fake codecs: every output synchronously, in the order of the inputs.</summary>

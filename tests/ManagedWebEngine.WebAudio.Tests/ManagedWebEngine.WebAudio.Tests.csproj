@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Media\ManagedWebEngine.WebAudio\ManagedWebEngine.WebAudio.csproj" />
+  </ItemGroup>
+</Project>

@@ -4252,3 +4252,42 @@ were not measured in this container: it has no GStreamer and no audio device.
 | Core, Ipc | storage events reached only the documents of one engine | `EngineServices.StorageRelay` (Core, public `StorageRelay(post)` with `Deliver(origin, key, oldValue, newValue, url)`); the manager's renderers post a localStorage change as `StorageChangePosted` and get the others' as `StorageChangeDelivered`, passed on by `RendererProcessManager.PassOn` with the site rule of BroadcastChannel (9.135); `ShowsOrigin` lets the origin "file://" (every file: document's storage key) go between renderers that show a file: page | renderers share the storage, so they share its events, within the site only |
 | tests | — | Contracts.Tests: the localStorage and IndexedDB contracts through the proxies, `StorageServerTurnTests`, `DependencyRuleTests`; Core.Tests `IndexedDbTests` (a failing begin and abort); Host.Headless.Tests `SiteIsolationTests` (two renderers share both, the storage event in the other and not in another site, a page that leaves with an open transaction, the file: reference page `tests/reference-pages/web-apis/local-storage.html` in two renderers with `screenshots/web-apis/local-storage-event.png`, a restart of the manager with `screenshots/web-apis/indexeddb-after-restart.png`) | the ticket's criteria |
 | — | — | not done: `versionchange` and `blocked` across renderers (the bindings schedule per realm, in process too); the origin of storage calls bound to the renderer's site (as for cookies) | out of scope |
+
+### 9.145 Web Audio: the graph contract and the managed renderer (#1510)
+
+`ManagedWebEngine.WebAudio.Abstractions` (no reference) is the contract: `IWebAudioEngine` makes an `IAudioGraph` per
+`AudioContext` or `OfflineAudioContext` and decodes files for `decodeAudioData` (null for an unknown format). A graph is
+thread-safe: the script thread creates nodes, connects them and schedules `IAudioParam` automation while the audio thread
+calls `Render` (interleaved, whole 128-frame quanta) or a worker thread `RenderOffline` (planar). Invalid calls throw
+`WebAudioException` with the error name the page sees (a DOMException name, RangeError or TypeError). Source ends come as
+`Ended` on the rendering thread; Core posts them to the engine thread. Script.Abstractions references the contract:
+`IScriptHost.CreateAudioContext` (an `IScriptAudioContext` with state, latencies, resume, suspend and close),
+`CreateOfflineAudioGraph`, `RenderOfflineAudio` and `DecodeAudioData`. `ManagedWebEngine.WebAudio` is the implementation,
+set as `EngineServices.WebAudio` by the headless host, the renderer program and the demos. Out of process the renderer
+renders the graph itself and plays it through the media process's audio output (9.139).
+
+The JavaScript of the bindings is engine-neutral, `WebAudioScript` in Script.Bindings (9.102, as `NetworkScript`); Jint's
+`WebAudioBindings` only adds the native functions, whose graph objects are opaque script objects
+held by the wrappers (no handle table), so a dropped node is collected. A started source is held by its context until its
+`ended` event. `IAudioNode.Release()` (the wrapper was collected, through a `FinalizationRegistry`) lets the graph drop a
+node once nothing plays into it and it does not play itself, disconnecting its outputs, so a node per sound does not add to
+every quantum. `AudioBufferData.MaxSamples` (64 Mi floats) bounds the WAV decoder and `RenderOffline`, which also takes a
+cancellation token that Core cancels when the document closes; the WAV decoder takes only the rates 3000 to 768000.
+`DecodedAudio.MaxSamples` bounds the media backend's decoding while it decodes, and the media process decodes at most two
+files of a renderer at a time. A context whose document may not use `autoplay` never starts, also after a click; closing a
+context rejects its waiting `resume()` promises; an audio output that fails hands over to the clock thread. A document runs
+at most two offline renderings or decodings at a time, and an exception of a node ends that context's rendering thread, not
+the process. Cycles (Web Audio 2.4): the graph finds the strongly connected components of its connections after every change;
+the nodes of a cycle without a DelayNode are muted, and a DelayNode in a cycle renders its output from its delay line (at
+least one quantum late) and takes its input after the rest of the quantum. A node with a tail (delay, convolver, biquad and
+IIR filters) counts as playing for its tail time after its last sound, so a released node is not dropped mid-echo.
+`IAudioGraph.CurrentTime` is the one formula of `currentTime`.
+
+`decodeAudioData` takes WAV in the renderer's own decoder; every other file goes to the media backend:
+`IMediaBackend.DecodeAudio(byte[] file, int sampleRate)` returns a `DecodedAudio(SampleRate, Channels, Samples)` of
+interleaved 32-bit floats at the context's rate, or null (unknown format, broken data, a missing codec). GStreamer decodes
+with `appsrc ! decodebin ! audioconvert ! audioresample ! appsink` (F32LE at the wanted rate, sync=false, the first audio
+track), so whatever codecs the system's plugins have; Media Foundation returns null for now, like its audio output. Out of
+process `MediaClient.DecodeAudio` sends `DecodeAudio` (the rate and the file) to the media process, which decodes off its
+worker and answers with the samples, or with "not decoded" when they would not fit into one message (256 MiB). Core calls it
+on a worker thread and turns the samples planar.

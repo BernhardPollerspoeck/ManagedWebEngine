@@ -305,6 +305,77 @@ public sealed class OutOfProcessTests : IDisposable
     }
 
     [Fact]
+    public async Task Web_audio_renders_offline_and_in_real_time_in_and_out_of_process()
+    {
+        var path = Path.Combine(_folder, "web-audio.html");
+        File.WriteAllText(path, """
+            <!DOCTYPE html><body style="margin:0;height:200px"><script>
+              window.events = [];
+              const offline = new OfflineAudioContext(1, 256, 8000);
+              const constant = new ConstantSourceNode(offline, { offset: 0.5 });
+              constant.connect(offline.destination);
+              constant.start();
+              offline.startRendering().then(b => events.push('offline:' + b.getChannelData(0)[255]));
+              document.addEventListener('click', () => {
+                const context = new AudioContext();
+                const tone = context.createOscillator();
+                tone.connect(context.destination);
+                tone.onended = () => events.push('ended:' + context.state + ':' + (context.currentTime > 0));
+                tone.start();
+                tone.stop(context.currentTime + 0.05);
+              });
+            </script></body>
+            """);
+        await using var inProcess = HeadlessEngine.Start();
+        await using var outOfProcess = HeadlessEngine.StartOutOfProcess();
+
+        // The click activates the page, so the context starts running; out of process it renders in the renderer and plays
+        // through the media process's output (or, without one, at the same pace on its own clock thread).
+        Assert.Equal("offline:0.5,ended:running:true", await WebAudioEventsAsync(inProcess, new Uri(path).AbsoluteUri));
+        Assert.Equal("offline:0.5,ended:running:true", await WebAudioEventsAsync(outOfProcess, new Uri(path).AbsoluteUri));
+    }
+
+    private static async Task<string> WebAudioEventsAsync(IEngineConnection connection, string url)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        var page = new PageId(1);
+        await connection.SendAsync(new CreatePage(page, 320, 240, 1), timeout.Token);
+        await connection.SendAsync(new Navigate(page, new NavigationId(1), url), timeout.Token);
+        var request = 0L;
+        await foreach (var message in connection.ReadMessagesAsync(timeout.Token))
+        {
+            switch (message)
+            {
+                case EngineFault fault:
+                    Assert.Fail(fault.Message);
+                    break;
+                case FrameReady frame:
+                    await connection.SendAsync(new FrameAck(page, frame.FrameId), timeout.Token);
+                    break;
+                case LoadStateChanged { State: LoadState.Complete }:
+                    await connection.SendAsync(new PointerInput(page, PointerAction.Down, 50, 50, MouseButton.Left, MouseButtons.Left, Modifiers.None, 1000), timeout.Token);
+                    await connection.SendAsync(new PointerInput(page, PointerAction.Up, 50, 50, MouseButton.Left, MouseButtons.None, Modifiers.None, 1050), timeout.Token);
+                    await connection.SendAsync(new EvaluateScript(page, ++request, "events.join()", true, true, null), timeout.Token);
+                    break;
+                case ScriptEvaluated evaluated when evaluated.RequestId == request:
+                    var events = evaluated.Result?.Json?.Trim('"') ?? "";
+                    if (events.Split(',').Length >= 2)
+                    {
+                        return events;
+                    }
+
+                    // Not both yet: ask again shortly.
+                    await Task.Delay(20, timeout.Token);
+                    await connection.SendAsync(new EvaluateScript(page, ++request, "events.join()", true, true, null), timeout.Token);
+                    break;
+            }
+        }
+
+        throw new TimeoutException("No Web Audio events.");
+    }
+
+    [Fact]
     public async Task Performance_metrics_answer_with_the_same_figures_in_and_out_of_process()
     {
         var path = Path.Combine(_folder, "metrics.html");
