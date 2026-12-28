@@ -5,6 +5,7 @@ using Jint.Native.Object;
 using Jint.Runtime;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Script.Bindings;
 
 namespace ManagedWebEngine.Script.Jint.Bindings;
 
@@ -15,26 +16,10 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 /// </summary>
 internal sealed partial class DomBindings
 {
-    private enum Reflect
-    {
-        /// <summary>DOMString: the attribute, or the empty string.</summary>
-        Text,
-
-        /// <summary>USVString URL: the attribute resolved against the document URL (as it is if it does not parse).</summary>
-        Url,
-
-        /// <summary>boolean: present or not.</summary>
-        Bool,
-
-        /// <summary>unsigned long with a default: the attribute as a non-negative integer.</summary>
-        UnsignedLong,
-    }
-
     private void DefineHtmlElements()
     {
         var html = Interface("HTMLElement", "Element", constructHtml: newTarget => ConstructHtmlElement(newTarget, null));
-        Reflected(html, ("title", Reflect.Text), ("lang", Reflect.Text), ("dir", Reflect.Text), ("hidden", Reflect.Bool),
-            ("inert", Reflect.Bool));
+        Reflected(html, HtmlInterfaces.HtmlElementAttributes);
         DefineStyleAndDataset(html);
         DefinePopover(html);
         DefineFocus(html);
@@ -111,42 +96,18 @@ internal sealed partial class DomBindings
         });
         Interface("SVGAElement", "SVGGraphicsElement");
 
-        // Interfaces without own members here (their members come with later tickets).
-        foreach (var (name, localNames) in new (string, string[])[]
-                 {
-                     ("HTMLDivElement", ["div"]), ("HTMLSpanElement", ["span"]), ("HTMLParagraphElement", ["p"]),
-                     ("HTMLHeadingElement", ["h1", "h2", "h3", "h4", "h5", "h6"]), ("HTMLUListElement", ["ul"]),
-                     ("HTMLLIElement", ["li"]), ("HTMLDListElement", ["dl"]), ("HTMLBodyElement", ["body"]),
-                     ("HTMLHeadElement", ["head"]), ("HTMLHtmlElement", ["html"]), ("HTMLTitleElement", ["title"]),
-                     ("HTMLBRElement", ["br"]), ("HTMLHRElement", ["hr"]), ("HTMLPreElement", ["pre", "listing", "xmp"]),
-                     ("HTMLQuoteElement", ["blockquote", "q"]), ("HTMLTableElement", ["table"]),
-                     ("HTMLTableRowElement", ["tr"]), ("HTMLTableCellElement", ["td", "th"]),
-                     ("HTMLTableSectionElement", ["thead", "tbody", "tfoot"]), ("HTMLTableCaptionElement", ["caption"]),
-                     ("HTMLStyleElement", ["style"]),
-                 })
+        // The interfaces and their reflected attributes come from the table both engines share (#1474); the members beyond
+        // reflection follow.
+        foreach (var definition in HtmlInterfaces.All)
         {
-            HtmlInterface(name, "HTMLElement", localNames);
+            Reflected(HtmlInterface(definition.Name, definition.Parent, [.. definition.LocalNames]), definition.Attributes);
         }
 
-        var anchor = HtmlInterface("HTMLAnchorElement", "HTMLElement", "a");
-        Reflected(anchor, ("href", Reflect.Url), ("target", Reflect.Text), ("rel", Reflect.Text), ("type", Reflect.Text));
-        DefineHyperlinkUtils(anchor);
-        var area = HtmlInterface("HTMLAreaElement", "HTMLElement", "area");
-        Reflected(area, ("href", Reflect.Url), ("alt", Reflect.Text), ("target", Reflect.Text), ("rel", Reflect.Text));
-        DefineHyperlinkUtils(area);
-        Reflected(HtmlInterface("HTMLLinkElement", "HTMLElement", "link"),
-            ("href", Reflect.Url), ("rel", Reflect.Text), ("type", Reflect.Text));
-        var image = HtmlInterface("HTMLImageElement", "HTMLElement", "img");
-        Reflected(image, ("src", Reflect.Url), ("srcset", Reflect.Text), ("sizes", Reflect.Text), ("alt", Reflect.Text),
-            ("name", Reflect.Text), ("width", Reflect.UnsignedLong), ("height", Reflect.UnsignedLong));
+        DefineHyperlinkUtils(_prototypes["HTMLAnchorElement"]);
+        DefineHyperlinkUtils(_prototypes["HTMLAreaElement"]);
         // The URL of the source the engine chose from src, srcset, sizes and the picture (#1290).
-        Accessor(image, "currentSrc", t => Host.ImageCurrentSrc(This<Element>(t)));
-        HtmlInterface("HTMLPictureElement", "HTMLElement", "picture");
-        Reflected(HtmlInterface("HTMLSourceElement", "HTMLElement", "source"), ("src", Reflect.Url), ("srcset", Reflect.Text),
-            ("sizes", Reflect.Text), ("media", Reflect.Text), ("type", Reflect.Text));
-        var input = HtmlInterface("HTMLInputElement", "HTMLElement", "input");
-        Reflected(input, ("src", Reflect.Url), ("alt", Reflect.Text), ("name", Reflect.Text), ("disabled", Reflect.Bool),
-            ("width", Reflect.UnsignedLong), ("height", Reflect.UnsignedLong));
+        Accessor(_prototypes["HTMLImageElement"], "currentSrc", t => Host.ImageCurrentSrc(This<Element>(t)));
+        var input = _prototypes["HTMLInputElement"];
         // value, checked and selected read and write the form control state (#1180), which the attributes only initialise.
         Accessor(input, "value", t => InputValue(This<Element>(t)), (t, value) => SetInputValue(This<Element>(t), TypeConverter.ToString(value)));
         Accessor(input, "checked", t => FormControlState.IsChecked(This<Element>(t)) ? JsBoolean.True : JsBoolean.False,
@@ -155,15 +116,11 @@ internal sealed partial class DomBindings
                 var element = This<Element>(t);
                 element.GetOrCreateFormState(element.GetAttribute("value") ?? string.Empty).Checked = TypeConverter.ToBoolean(value);
             });
-        Accessor(_prototypes["HTMLInputElement"], "type", t => EnumeratedType(This<Element>(t), "text"),
+        Accessor(input, "type", t => AttributeReflection.EnumeratedType(This<Element>(t), "text"),
             (t, value) => This<Element>(t).SetAttribute("type", TypeConverter.ToString(value)));
-        var button = HtmlInterface("HTMLButtonElement", "HTMLElement", "button");
-        Reflected(button, ("name", Reflect.Text), ("value", Reflect.Text), ("disabled", Reflect.Bool));
-        Accessor(button, "type", t => EnumeratedType(This<Element>(t), "submit"),
+        Accessor(_prototypes["HTMLButtonElement"], "type", t => AttributeReflection.EnumeratedType(This<Element>(t), "submit"),
             (t, value) => This<Element>(t).SetAttribute("type", TypeConverter.ToString(value)));
-        Reflected(HtmlInterface("HTMLSelectElement", "HTMLElement", "select"), ("name", Reflect.Text), ("disabled", Reflect.Bool));
-        var textarea = HtmlInterface("HTMLTextAreaElement", "HTMLElement", "textarea");
-        Reflected(textarea, ("name", Reflect.Text), ("disabled", Reflect.Bool));
+        var textarea = _prototypes["HTMLTextAreaElement"];
         Accessor(textarea, "value", t => This<Element>(t).FormState?.Value ?? This<Element>(t).TextContent ?? string.Empty,
             (t, value) =>
             {
@@ -173,8 +130,7 @@ internal sealed partial class DomBindings
             });
         DefineTextSelection(input);
         DefineTextSelection(textarea);
-        var option = HtmlInterface("HTMLOptionElement", "HTMLElement", "option");
-        Reflected(option, ("disabled", Reflect.Bool));
+        var option = _prototypes["HTMLOptionElement"];
         Accessor(option, "selected", t => FormControlState.IsSelected(This<Element>(t)) ? JsBoolean.True : JsBoolean.False,
             (t, value) => SetSelected(This<Element>(t), TypeConverter.ToBoolean(value)));
         // value falls back to the option's text without the attribute (whitespace stripped and collapsed).
@@ -182,18 +138,7 @@ internal sealed partial class DomBindings
             t => This<Element>(t).GetAttribute("value") ?? string.Join(' ',
                 (This<Element>(t).TextContent ?? string.Empty).Split([' ', '\t', '\n', '\f', '\r'], StringSplitOptions.RemoveEmptyEntries)),
             (t, value) => This<Element>(t).SetAttribute("value", TypeConverter.ToString(value)));
-        Reflected(HtmlInterface("HTMLFieldSetElement", "HTMLElement", "fieldset"), ("name", Reflect.Text), ("disabled", Reflect.Bool));
-        Reflected(HtmlInterface("HTMLFormElement", "HTMLElement", "form"),
-            ("name", Reflect.Text), ("target", Reflect.Text), ("rel", Reflect.Text));
-        Reflected(HtmlInterface("HTMLOutputElement", "HTMLElement", "output"), ("name", Reflect.Text));
-        // data, type, width and height: the resource the object shows and its size (#1483).
-        Reflected(HtmlInterface("HTMLObjectElement", "HTMLElement", "object"), ("name", Reflect.Text), ("data", Reflect.Url), ("type", Reflect.Text),
-            ("width", Reflect.Text), ("height", Reflect.Text));
-        Reflected(HtmlInterface("HTMLLabelElement", "HTMLElement", "label"));
-        Reflected(HtmlInterface("HTMLScriptElement", "HTMLElement", "script"), ("src", Reflect.Url), ("type", Reflect.Text));
-        var iframe = HtmlInterface("HTMLIFrameElement", "HTMLElement", "iframe");
-        Reflected(iframe, ("src", Reflect.Url), ("srcdoc", Reflect.Text), ("name", Reflect.Text), ("width", Reflect.Text), ("height", Reflect.Text),
-            ("allow", Reflect.Text), ("scrolling", Reflect.Text));
+        var iframe = _prototypes["HTMLIFrameElement"];
         // frameBorder reflects the frameborder content attribute (HTML 16.3.1, obsolete but still in browsers, #1448).
         Accessor(iframe, "frameBorder", t => This<Element>(t).GetAttribute("frameborder") ?? string.Empty,
             (t, value) => This<Element>(t).SetAttribute("frameborder", TypeConverter.ToString(value)));
@@ -201,19 +146,8 @@ internal sealed partial class DomBindings
         Accessor(iframe, "contentWindow", t => WindowObject(Host.ContentWindow(This<Element>(t))));
         // The frame's document (#1325): only while it is of the same origin as this document, null otherwise.
         Accessor(iframe, "contentDocument", t => Wrap(Realm?.DocumentOf(Host.ContentWindow(This<Element>(t)))));
-        Reflected(HtmlInterface("HTMLMetaElement", "HTMLElement", "meta"), ("name", Reflect.Text));
-        // Setting open opens or closes the details element; the engine closes its name group and fires toggle (#1235).
-        Reflected(HtmlInterface("HTMLDetailsElement", "HTMLElement", "details"), ("open", Reflect.Bool), ("name", Reflect.Text));
-        Reflected(HtmlInterface("HTMLOListElement", "HTMLElement", "ol"), ("type", Reflect.Text));
-        var canvas = HtmlInterface("HTMLCanvasElement", "HTMLElement", "canvas");
-        ReflectedUnsignedLong(canvas, "width", 300);
-        ReflectedUnsignedLong(canvas, "height", 150);
-        Reflected(HtmlInterface("HTMLMediaElement", "HTMLElement"), ("src", Reflect.Url));
-        Reflected(HtmlInterface("HTMLVideoElement", "HTMLMediaElement", "video"),
-            ("width", Reflect.UnsignedLong), ("height", Reflect.UnsignedLong));
-        HtmlInterface("HTMLAudioElement", "HTMLMediaElement", "audio");
         DefineDialog();
-        var template = HtmlInterface("HTMLTemplateElement", "HTMLElement", "template");
+        var template = _prototypes["HTMLTemplateElement"];
         Accessor(template, "content", t => Wrap(This<TemplateElement>(t).Content));
         // Declarative shadow DOM (#1305): shadowRootMode is an enumerated attribute limited to known values, the others
         // boolean attributes.
@@ -223,8 +157,8 @@ internal sealed partial class DomBindings
             "closed" => "closed",
             _ => string.Empty,
         }, (t, value) => This<Element>(t).SetAttribute("shadowrootmode", TypeConverter.ToString(value)));
-        Reflected(template, ("shadowRootDelegatesFocus", Reflect.Bool), ("shadowRootClonable", Reflect.Bool),
-            ("shadowRootSerializable", Reflect.Bool));
+        Reflected(template, [new("shadowRootDelegatesFocus", ReflectKind.Bool), new("shadowRootClonable", ReflectKind.Bool),
+            new("shadowRootSerializable", ReflectKind.Bool)]);
     }
 
     // The form API of #1315 on the engine's form logic (FormValidation, and through the host Core's submission, reset and entry
@@ -584,7 +518,7 @@ internal sealed partial class DomBindings
     private static FormControlState? TextState(Element element, bool selectionAttributes)
     {
         if (!FormValidation.IsTextControl(element)
-            || (selectionAttributes && element.LocalName == "input" && EnumeratedType(element, "text") is "email" or "number"))
+            || (selectionAttributes && element.LocalName == "input" && AttributeReflection.EnumeratedType(element, "text") is "email" or "number"))
         {
             return null;
         }
@@ -596,7 +530,7 @@ internal sealed partial class DomBindings
 
     private static FormControlState SelectableState(Element element) =>
         TextState(element, selectionAttributes: true)
-        ?? throw new DomException("InvalidStateError", $"The input element's type ('{EnumeratedType(element, "text")}') does not support selection.");
+        ?? throw new DomException("InvalidStateError", $"The input element's type ('{AttributeReflection.EnumeratedType(element, "text")}') does not support selection.");
 
     private static int SelectionOffset(JsValue[] args, int index) =>
         (int)Math.Min(int.MaxValue, TypeConverter.ToUint32(args.Length > index ? args[index] : JsValue.Undefined));
@@ -626,7 +560,7 @@ internal sealed partial class DomBindings
     private void DefineDialog()
     {
         var dialog = HtmlInterface("HTMLDialogElement", "HTMLElement", "dialog");
-        Reflected(dialog, ("open", Reflect.Bool));
+        Reflected(dialog, [new ReflectedAttribute("open", ReflectKind.Bool)]);
         Accessor(dialog, "returnValue", t => Dialogs.ReturnValue(This<Element>(t)),
             (t, value) => Dialogs.SetReturnValue(This<Element>(t), TypeConverter.ToString(value)));
         Method(dialog, "show", 0, (t, _) =>
@@ -778,50 +712,24 @@ internal sealed partial class DomBindings
         return prototype;
     }
 
-    private void Reflected(ObjectInstance prototype, params (string Name, Reflect Kind)[] attributes)
+    private void Reflected(ObjectInstance prototype, IReadOnlyList<ReflectedAttribute> attributes)
     {
-        foreach (var (name, kind) in attributes)
+        foreach (var attribute in attributes)
         {
-            switch (kind)
+            var name = attribute.Name;
+            Accessor(prototype, name, t => AttributeReflection.Get(This<Element>(t), attribute) switch
             {
-                case Reflect.Text:
-                    Accessor(prototype, name, t => This<Element>(t).GetAttribute(name) ?? string.Empty,
-                        (t, value) => This<Element>(t).SetAttribute(name, TypeConverter.ToString(value)));
-                    break;
-                case Reflect.Url:
-                    Accessor(prototype, name, t => ResolveUrl(This<Element>(t), name),
-                        (t, value) => This<Element>(t).SetAttribute(name, TypeConverter.ToString(value)));
-                    break;
-                case Reflect.Bool:
-                    Accessor(prototype, name, t => This<Element>(t).HasAttribute(name), (t, value) =>
-                    {
-                        if (TypeConverter.ToBoolean(value))
-                        {
-                            This<Element>(t).SetAttribute(name, string.Empty);
-                        }
-                        else
-                        {
-                            This<Element>(t).RemoveAttribute(name);
-                        }
-                    });
-                    break;
-                case Reflect.UnsignedLong:
-                    ReflectedUnsignedLong(prototype, name, 0);
-                    break;
-            }
+                string text => new JsString(text),
+                bool flag => flag ? JsBoolean.True : JsBoolean.False,
+                var number => JsNumber.Create((double)number),
+            }, attribute.Kind switch
+            {
+                ReflectKind.Bool => (t, value) => AttributeReflection.SetBool(This<Element>(t), name, TypeConverter.ToBoolean(value)),
+                ReflectKind.UnsignedLong => (t, value) => AttributeReflection.SetUnsignedLong(This<Element>(t), name, TypeConverter.ToUint32(value)),
+                _ => (t, value) => This<Element>(t).SetAttribute(name, TypeConverter.ToString(value)),
+            });
         }
     }
-
-    private void ReflectedUnsignedLong(ObjectInstance prototype, string name, uint defaultValue) =>
-        Accessor(prototype, name, t =>
-        {
-            var text = This<Element>(t).GetAttribute(name)?.Trim(' ', '\t', '\n', '\f', '\r');
-            var digits = text is null ? string.Empty : new string(text.TrimStart('+').TakeWhile(char.IsAsciiDigit).ToArray());
-            return uint.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number <= int.MaxValue
-                ? number
-                : defaultValue;
-        }, (t, value) => This<Element>(t).SetAttribute(name,
-            Math.Min(TypeConverter.ToUint32(value), (uint)int.MaxValue).ToString(CultureInfo.InvariantCulture)));
 
     /// <summary>
     /// The URL parts of HTMLHyperlinkElementUtils (HTML 4.6.6; #1517) on a and area: origin, protocol, username, password, host,
@@ -837,7 +745,7 @@ internal sealed partial class DomBindings
                 (t, value) => SetHyperlinkPart(This<Element>(t), part, TypeConverter.ToString(value)));
         }
 
-        Method(prototype, "toString", 0, (t, _) => ResolveUrl(This<Element>(t), "href"));
+        Method(prototype, "toString", 0, (t, _) => AttributeReflection.ResolveUrl(This<Element>(t), "href"));
     }
 
     // The element's url: its href parsed as the href getter does; null without one or if it does not parse.
@@ -1004,20 +912,6 @@ internal sealed partial class DomBindings
             element.SetAttribute("href", changed.Href);
         }
     }
-
-    private static string ResolveUrl(Element element, string name)
-    {
-        if (element.GetAttribute(name) is not { } value)
-        {
-            return string.Empty;
-        }
-
-        return Url.TryParse(value, element.NodeDocument.Url, out var url) && url is not null ? url.Href : value;
-    }
-
-    /// <summary>The type of input and button: the attribute in lower case, or the default without one.</summary>
-    private static string EnumeratedType(Element element, string defaultValue) =>
-        element.GetAttribute("type") is { Length: > 0 } type ? type.ToLowerInvariant() : defaultValue;
 
     // The input types whose value is the state's (value mode "value"); the others reflect the value attribute.
     private static bool HasValueState(Element input) =>

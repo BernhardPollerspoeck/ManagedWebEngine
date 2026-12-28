@@ -159,6 +159,8 @@ public sealed class TestMediaBackendThroughProcessContractTests : MediaBackendCo
 
         public IMediaSegmentPlayer CreateSegmentPlayer(IVideoFrameSink frames) => inner.CreateSegmentPlayer(frames);
 
+        public IAudioOutput? CreateAudioOutput() => inner.CreateAudioOutput();
+
         private sealed class Player(IMediaPlayer player, IMediaByteSource source, bool readInLoad, bool rateFails) : IMediaPlayer
         {
             public void Load()

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using ManagedWebEngine.Media;
 using ManagedWebEngine.Sandbox.Linux;
 
@@ -11,26 +12,104 @@ namespace ManagedWebEngine.Ipc;
 /// from the engine's byte sources, read here when the media process asks; the frames come back through shared memory. When
 /// the media process ended (a crash, or someone killed it), every player of the broken connection reports an error, as
 /// Chrome's media elements do when their media process is gone (MEDIA_ERR_DECODE); the next player connects again, which
-/// starts the media process again. The codecs of WebCodecs (#1512) are proxies over the same connection: a decoder's video
+/// starts the media process again. It is also the renderer's capture backend (#1505): the media process's cameras and
+/// microphones, a camera's frames through shared memory as a player's, a microphone's PCM inline; a stream of a broken
+/// connection ends with an error. The codecs of WebCodecs (#1512) are proxies over the same connection: a decoder's video
 /// frames come back through a shared memory segment of their own, chunks, audio and the frames an encoder takes travel inline.
 /// </summary>
-public sealed class MediaClient : IMediaBackend, IDisposable
+public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) : IMediaBackend, ICaptureBackend, IDisposable
 {
-    private readonly Func<Stream> _connect;
-    private readonly string _segmentDirectory;
     private readonly Lock _lock = new();
+    private RemoteCodecs? _codecProxy;
     private Channel? _channel;
     private bool _disposed;
+    private EventHandler? _devicesChanged;
 
-    public MediaClient(Func<Stream> connect, string segmentDirectory)
+    public IReadOnlyList<CaptureDevice> Devices => ListDevices().Devices;
+
+    public string? UnavailableReason => ListDevices().UnavailableReason;
+
+    /// <summary>Connects to the media process on the first handler, so its reports of plugged devices come.</summary>
+    public event EventHandler? DevicesChanged
     {
-        _connect = connect;
-        _segmentDirectory = segmentDirectory;
-        Codecs = new RemoteCodecs(this);
+        add
+        {
+            lock (_lock)
+            {
+                _devicesChanged += value;
+            }
+
+            Connect();
+        }
+        remove
+        {
+            lock (_lock)
+            {
+                _devicesChanged -= value;
+            }
+        }
+    }
+
+    public ICaptureStream OpenVideo(string deviceId, VideoCaptureSettings settings, IVideoFrameSink frames) =>
+        OpenCapture(MediaMessageKind.OpenVideo, deviceId, frames, null, w =>
+        {
+            w.Write(settings.Width);
+            w.Write(settings.Height);
+            w.Write(settings.FrameRate);
+        });
+
+    public ICaptureStream OpenAudio(string deviceId, AudioCaptureSettings settings, IAudioSampleSink samples) =>
+        OpenCapture(MediaMessageKind.OpenAudio, deviceId, null, samples, w =>
+        {
+            w.Write(settings.SampleRate);
+            w.Write(settings.Channels);
+        });
+
+    private (string? UnavailableReason, CaptureDevice[] Devices) ListDevices()
+    {
+        using var reply = Connect()?.Call(MediaMessageKind.ListDevices, _ => { });
+        return reply is null ? ("The media process cannot be reached.", []) : reply.ReadDevices();
+    }
+
+    // A stream in the media process under a new id: its frames come to a player of that id, its PCM to the samples' sink.
+    private RemoteCaptureStream OpenCapture(MediaMessageKind kind, string deviceId, IVideoFrameSink? frames, IAudioSampleSink? samples,
+        Action<BinaryWriter> settings)
+    {
+        var channel = Connect() ?? throw new IOException("The media process cannot be reached.");
+        var stream = new RemoteCaptureStream(deviceId, frames, samples);
+        var transport = new RemotePlayer(channel, channel.NewId(), stream, source: null);
+        stream.Attach(transport);
+        channel.Register(transport, samples is null ? null : stream);
+        using var reply = channel.Call(kind, w =>
+        {
+            w.Write(transport.Id);
+            w.Write(deviceId);
+            settings(w);
+        });
+        if (reply is null || !reply.ReadBoolean())
+        {
+            var unknown = reply?.ReadBoolean() ?? false;
+            var message = reply?.ReadNullableString() ?? "The media process ended.";
+            channel.Unregister(transport.Id);
+            throw unknown ? new ArgumentException(message, nameof(deviceId)) : new IOException(message);
+        }
+
+        return stream;
+    }
+
+    private void OnDevicesChanged()
+    {
+        EventHandler? handlers;
+        lock (_lock)
+        {
+            handlers = _devicesChanged;
+        }
+
+        handlers?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>The media process's codecs (#1512); none is supported while it cannot be reached.</summary>
-    public IMediaCodecs? Codecs { get; }
+    public IMediaCodecs? Codecs => _codecProxy ??= new RemoteCodecs(this);
 
     public MediaSupport CanPlayType(string mimeType) => Ask(MediaMessageKind.CanPlayType, mimeType);
 
@@ -47,6 +126,12 @@ public sealed class MediaClient : IMediaBackend, IDisposable
         }));
         return player;
     }
+
+    /// <summary>
+    /// An audio output in the media process (#1509): the samples go through a ring in shared memory, which the media process
+    /// empties into its device, so a write sends no message. It connects on <see cref="IAudioOutput.Open"/>.
+    /// </summary>
+    public IAudioOutput? CreateAudioOutput() => new RemoteAudioOutput(Connect);
 
     public IMediaSegmentPlayer CreateSegmentPlayer(IVideoFrameSink frames)
     {
@@ -96,7 +181,7 @@ public sealed class MediaClient : IMediaBackend, IDisposable
             _channel = null;
             try
             {
-                _channel = new Channel(_connect(), _segmentDirectory);
+                _channel = new Channel(connect(), segmentDirectory, OnDevicesChanged);
             }
             catch (Exception exception) when (exception is IOException or SocketException or OperationCanceledException or UnauthorizedAccessException)
             {
@@ -115,16 +200,20 @@ public sealed class MediaClient : IMediaBackend, IDisposable
         private readonly Lock _write = new();
         private readonly ConcurrentDictionary<int, RemotePlayer> _players = new();
         private readonly ConcurrentDictionary<int, RemoteCodec> _codecs = new();
+        private readonly ConcurrentDictionary<int, RemoteAudioOutput> _outputs = new();
         private readonly ConcurrentDictionary<int, TaskCompletionSource<BinaryReader?>> _replies = new();
+        private readonly ConcurrentDictionary<int, IAudioSampleSink> _samples = new();
+        private readonly Action? _devicesChanged;
         private readonly Task _reading;
         private int _nextId;
         private int _segments;
         private int _broken;
 
-        public Channel(Stream stream, string segmentDirectory)
+        public Channel(Stream stream, string segmentDirectory, Action? devicesChanged = null)
         {
             _stream = stream;
             _segmentDirectory = segmentDirectory;
+            _devicesChanged = devicesChanged;
             _reading = Task.Run(ReadAsync);
         }
 
@@ -158,6 +247,22 @@ public sealed class MediaClient : IMediaBackend, IDisposable
         }
 
         public void RemoveCodec(int id) => _codecs.TryRemove(id, out _);
+
+        /// <summary>A capture stream's player (its frames and end) and the sink of its PCM, before the stream is opened.</summary>
+        public void Register(RemotePlayer transport, IAudioSampleSink? samples)
+        {
+            _players[transport.Id] = transport;
+            if (samples is not null)
+            {
+                _samples[transport.Id] = samples;
+            }
+        }
+
+        public void Unregister(int id)
+        {
+            _players.TryRemove(id, out _);
+            _samples.TryRemove(id, out _);
+        }
 
         /// <summary>Sends a request and waits for its answer; null when the connection broke.</summary>
         public BinaryReader? Call(MediaMessageKind kind, Action<BinaryWriter> payload) =>
@@ -298,6 +403,31 @@ public sealed class MediaClient : IMediaBackend, IDisposable
                 case MediaMessageKind.CodecAudio or MediaMessageKind.CodecChunk or MediaMessageKind.CodecError or MediaMessageKind.CodecFlushed:
                     _codecs.GetValueOrDefault(id)?.OnOutput(kind, reader);
                     break;
+                // Off the read loop: a handler that reads the devices again waits for an answer only this loop reads.
+                case MediaMessageKind.DevicesChanged:
+                    if (_devicesChanged is { } changed)
+                    {
+                        ThreadPool.QueueUserWorkItem(_ => changed());
+                    }
+
+                    break;
+                case MediaMessageKind.Samples:
+                    var (rate, channels, time, length) = (reader.ReadInt32(), reader.ReadInt32(), reader.ReadDouble(), reader.ReadInt32());
+                    if (_samples.TryGetValue(id, out var sink))
+                    {
+                        var values = new float[length];
+                        reader.BaseStream.ReadExactly(MemoryMarshal.AsBytes(values.AsSpan()));
+                        sink.Write(new AudioSamples(rate, channels, values, time));
+                    }
+
+                    break;
+                case MediaMessageKind.CaptureEnded:
+                    _samples.TryRemove(id, out _);
+                    _players.GetValueOrDefault(id)?.OnCaptureEnded(reader.ReadString());
+                    break;
+                case MediaMessageKind.AudioEvent:
+                    _outputs.GetValueOrDefault(id)?.OnEvent((AudioOutputEventKind)reader.ReadByte(), reader.ReadNullableString());
+                    break;
             }
 
             reader.Dispose();
@@ -335,7 +465,14 @@ public sealed class MediaClient : IMediaBackend, IDisposable
         /// A new segment for a player's frames: a memfd passed over the socket on Linux (also for a sandboxed renderer, which
         /// creates no files), a file in the renderer's session folder on Windows.
         /// </summary>
-        public MappedSegment? CreateSegment(int player, long capacity)
+        public MappedSegment? CreateSegment(int player, long capacity) =>
+            CreateSegment(capacity, writable: false, path => MediaWire.Message(MediaMessageKind.Segment, player, w => w.Write(path)));
+
+        /// <summary>
+        /// A new shared memory segment announced by <paramref name="message"/> (built from the segment file's path, "" for a
+        /// descriptor); <paramref name="writable"/> maps it for writing here too (the ring of an audio output, #1509).
+        /// </summary>
+        public MappedSegment? CreateSegment(long capacity, bool writable, Func<string, byte[]> message)
         {
             try
             {
@@ -352,10 +489,10 @@ public sealed class MediaClient : IMediaBackend, IDisposable
                         MappedSegment mapped;
                         try
                         {
-                            _stream.Write(MediaWire.Message(MediaMessageKind.Segment, player, w => w.Write("")));
+                            _stream.Write(message(""));
                             _stream.Flush();
                             DescriptorPassing.Send(network.Socket, descriptor);
-                            mapped = MappedSegment.FromDescriptor(descriptor, writable: false);
+                            mapped = MappedSegment.FromDescriptor(descriptor, writable);
                         }
                         catch
                         {
@@ -370,7 +507,7 @@ public sealed class MediaClient : IMediaBackend, IDisposable
                     var segment = MappedSegment.Create(path, capacity);
                     try
                     {
-                        _stream.Write(MediaWire.Message(MediaMessageKind.Segment, player, w => w.Write(path)));
+                        _stream.Write(message(path));
                         _stream.Flush();
                     }
                     catch
@@ -408,6 +545,13 @@ public sealed class MediaClient : IMediaBackend, IDisposable
             }
 
             _players.Clear();
+            _samples.Clear();
+            foreach (var output in _outputs.Values)
+            {
+                output.Lost();
+            }
+
+            _outputs.Clear();
             foreach (var codec in _codecs.Values)
             {
                 codec.Lost();
@@ -415,6 +559,49 @@ public sealed class MediaClient : IMediaBackend, IDisposable
 
             _codecs.Clear();
         }
+
+        /// <summary>
+        /// Opens an audio output in the media process (#1509) on a new ring of <paramref name="frames"/> frames: its shared
+        /// memory goes with the request, as a frame segment does. The ring, or null with the media process's reason.
+        /// </summary>
+        public (AudioRing? Ring, string? Error) OpenAudio(RemoteAudioOutput output, AudioOutputFormat format, int frames)
+        {
+            _outputs[output.Id] = output;
+            var request = NewId();
+            var reply = new TaskCompletionSource<BinaryReader?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _replies[request] = reply;
+            var segment = IsBroken ? null : CreateSegment(AudioRing.SizeFor(frames, format.Channels), writable: true,
+                path => MediaWire.Message(MediaMessageKind.OpenAudioOutput, request, w =>
+                {
+                    w.Write(output.Id);
+                    w.Write(format.SampleRate);
+                    w.Write(format.Channels);
+                    w.Write(frames);
+                    w.Write(path);
+                }));
+            if (segment is null)
+            {
+                _replies.TryRemove(request, out _);
+                return (null, "The media process ended.");
+            }
+
+            using var answer = reply.Task.GetAwaiter().GetResult();
+            if (answer is null)
+            {
+                segment.Dispose();
+                return (null, "The media process ended.");
+            }
+
+            if (!answer.ReadBoolean())
+            {
+                segment.Dispose();
+                return (null, answer.ReadString());
+            }
+
+            return (new AudioRing(segment, frames, format.Channels), null);
+        }
+
+        public void RemoveOutput(int id) => _outputs.TryRemove(id, out _);
     }
 
     /// <summary>The codecs of the media process (#1512), over the client's connection.</summary>
@@ -844,6 +1031,17 @@ public sealed class MediaClient : IMediaBackend, IDisposable
             }
         }
 
+        /// <summary>The capture stream behind this player ended by itself in the media process (#1505).</summary>
+        internal void OnCaptureEnded(string message)
+        {
+            if (Interlocked.Exchange(ref _lost, 1) != 0)
+            {
+                return;
+            }
+
+            EventRaised?.Invoke(this, new MediaPlayerEvent(MediaPlayerEventKind.Error) { ErrorKind = MediaErrorKind.Decode, Message = message });
+        }
+
         /// <summary>The media process ended: the player fails, as a media element whose media process crashed.</summary>
         internal void Lost()
         {
@@ -860,6 +1058,140 @@ public sealed class MediaClient : IMediaBackend, IDisposable
                 Message = "The media process ended.",
             });
         }
+    }
+
+    /// <summary>
+    /// A camera or microphone opened in the media process (#1505), on a player of the same id for its frames and its end: the
+    /// end it reports, or the media process's, raises <see cref="Ended"/> once, on the thread pool (a handler may open another
+    /// device, which waits for an answer of the read loop that reported the end); <see cref="Stop"/> stops it there. The
+    /// frames and the PCM reach the caller's sinks through this stream, under its lock, so nothing comes after Stop returns.
+    /// </summary>
+    private sealed class RemoteCaptureStream(string deviceId, IVideoFrameSink? frames, IAudioSampleSink? samples) : ICaptureStream, IVideoFrameSink, IAudioSampleSink
+    {
+        private readonly Lock _lock = new();
+        private RemotePlayer? _transport;
+        private EventHandler<CaptureEndedEventArgs>? _ended;
+        private CaptureEndedEventArgs? _endedWith;
+        private bool _stopped;
+
+        public string DeviceId => deviceId;
+
+        /// <summary>The player of the stream's id, which brings its frames and its end.</summary>
+        public void Attach(RemotePlayer transport)
+        {
+            _transport = transport;
+            transport.EventRaised += (_, e) =>
+            {
+                if (e.Kind != MediaPlayerEventKind.Error)
+                {
+                    return;
+                }
+
+                EventHandler<CaptureEndedEventArgs>? handlers;
+                var ended = new CaptureEndedEventArgs(e.Message ?? "The capture stream ended.");
+                lock (_lock)
+                {
+                    if (_stopped || _endedWith is not null)
+                    {
+                        return;
+                    }
+
+                    _endedWith = ended;
+                    handlers = _ended;
+                    _ended = null;
+                }
+
+                if (handlers is not null)
+                {
+                    ThreadPool.QueueUserWorkItem(_ => handlers(this, ended));
+                }
+            };
+        }
+
+        /// <summary>A handler added after the stream ended hears it at once.</summary>
+        public event EventHandler<CaptureEndedEventArgs>? Ended
+        {
+            add
+            {
+                CaptureEndedEventArgs? already;
+                lock (_lock)
+                {
+                    already = _endedWith;
+                    if (already is null)
+                    {
+                        _ended += value;
+                    }
+                }
+
+                if (already is not null)
+                {
+                    value?.Invoke(this, already);
+                }
+            }
+            remove
+            {
+                lock (_lock)
+                {
+                    _ended -= value;
+                }
+            }
+        }
+
+        public void Present(VideoFrame frame)
+        {
+            lock (_lock)
+            {
+                if (!_stopped && _endedWith is null)
+                {
+                    frames?.Present(frame);
+                }
+            }
+        }
+
+        public void PresentSurface(MediaSurfaceHandle surface)
+        {
+            lock (_lock)
+            {
+                if (!_stopped && _endedWith is null)
+                {
+                    frames?.PresentSurface(surface);
+                }
+            }
+        }
+
+        public void Write(AudioSamples block)
+        {
+            lock (_lock)
+            {
+                if (!_stopped && _endedWith is null)
+                {
+                    samples?.Write(block);
+                }
+            }
+        }
+
+        /// <summary>Waits for a frame or block being delivered right now; then nothing more is delivered.</summary>
+        public void Stop()
+        {
+            lock (_lock)
+            {
+                if (_stopped)
+                {
+                    return;
+                }
+
+                _stopped = true;
+                _ended = null;
+            }
+
+            if (_transport is { } transport)
+            {
+                transport.Channel?.Unregister(transport.Id);
+                transport.Dispose();
+            }
+        }
+
+        public void Dispose() => Stop();
     }
 
     /// <summary>A track buffer in the media process, by its id; its buffered ranges are those of its last append or remove.</summary>
@@ -925,6 +1257,207 @@ public sealed class MediaClient : IMediaBackend, IDisposable
                 case MediaTrackStatus.Failed:
                     throw new IOException(message);
             }
+        }
+    }
+
+    /// <summary>
+    /// An audio output in the media process (#1509), by its id: <see cref="Write"/> copies into the ring and moves its counter,
+    /// the clock and the latency are read from the ring's header, which the media process keeps. When the media process ended
+    /// or the device failed, the output fails with one Error event, every write returns 0 at once and the clock stays where it
+    /// was; Stop and Dispose still free the output in the media process.
+    /// </summary>
+    internal sealed class RemoteAudioOutput(Func<Channel?> connect) : IAudioOutput
+    {
+        /// <summary>The ring holds this much sound, in seconds.</summary>
+        public const double RingSeconds = 0.1;
+
+        private static int _nextId;
+
+        private readonly Lock _lock = new();
+        private Channel? _channel;
+        private AudioRing? _ring;
+        private AudioOutputFormat _format;
+        private AudioOutputState _state;
+        private long _lastPlayed;
+        private bool _disposed;
+
+        public int Id { get; } = Interlocked.Increment(ref _nextId);
+
+        public event EventHandler<AudioOutputEvent>? EventRaised;
+
+        public AudioOutputState State
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return _state;
+                }
+            }
+        }
+
+        public long PlayedFrames
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return _ring?.Played ?? _lastPlayed;
+                }
+            }
+        }
+
+        public int WritableFrames
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return Writable();
+                }
+            }
+        }
+
+        public double Latency
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return _ring is { } ring ? (double)(ring.Written - ring.Taken) / _format.SampleRate + ring.Latency : 0;
+                }
+            }
+        }
+
+        public void Open(AudioOutputFormat format)
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThan(format.SampleRate, 1);
+            ArgumentOutOfRangeException.ThrowIfLessThan(format.Channels, 1);
+            Stop();
+            var channel = connect();
+            lock (_lock)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                (_format, _channel, _state, _lastPlayed) = (format, channel, AudioOutputState.Closed, 0);
+            }
+
+            // Not under the lock: an Error event may come before the answer, and the read loop that brings it takes the lock.
+            var (ring, error) = channel is null ? (null, "The media process cannot be reached.")
+                : channel.OpenAudio(this, format, Math.Max(128, (int)(format.SampleRate * RingSeconds)));
+            lock (_lock)
+            {
+                if (_state == AudioOutputState.Failed)
+                {
+                    // Failed while it opened (its Error event came already); Stop or Dispose frees it in the media process.
+                    ring?.Segment.Dispose();
+                    return;
+                }
+
+                if (ring is null)
+                {
+                    channel?.RemoveOutput(Id);
+                    _channel = null;
+                }
+
+                _ring = ring;
+                _state = ring is null ? AudioOutputState.Failed : AudioOutputState.Playing;
+            }
+
+            if (error is not null)
+            {
+                EventRaised?.Invoke(this, new AudioOutputEvent(AudioOutputEventKind.Error) { Message = error });
+            }
+        }
+
+        public int Write(ReadOnlySpan<float> samples)
+        {
+            lock (_lock)
+            {
+                if (_ring is not { } ring)
+                {
+                    return 0;
+                }
+
+                var frames = Math.Min(samples.Length / _format.Channels, Writable());
+                var position = ring.Written;
+                var copied = 0;
+                while (copied < frames)
+                {
+                    var target = ring.Samples(position + copied, frames - copied);
+                    samples.Slice(copied * _format.Channels, target.Length).CopyTo(target);
+                    copied += target.Length / _format.Channels;
+                }
+
+                ring.Written = position + frames;
+                return frames;
+            }
+        }
+
+        public void Stop()
+        {
+            lock (_lock)
+            {
+                Close(MediaMessageKind.StopAudio);
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (_lock)
+            {
+                Close(MediaMessageKind.DisposeAudio);
+                _disposed = true;
+            }
+        }
+
+        /// <summary>An event of the output in the media process; after a failure or Dispose nothing more is reported.</summary>
+        internal void OnEvent(AudioOutputEventKind kind, string? message)
+        {
+            lock (_lock)
+            {
+                if (_disposed || _state == AudioOutputState.Failed)
+                {
+                    return;
+                }
+
+                if (kind == AudioOutputEventKind.Error)
+                {
+                    DropRing(AudioOutputState.Failed);
+                }
+            }
+
+            EventRaised?.Invoke(this, new AudioOutputEvent(kind) { Message = message });
+        }
+
+        /// <summary>The media process ended: the output fails, and nothing waits for it.</summary>
+        internal void Lost() => OnEvent(AudioOutputEventKind.Error, "The media process ended.");
+
+        private int Writable() => _ring is { } ring ? (int)Math.Max(0, ring.Frames - (ring.Written - ring.Taken)) : 0;
+
+        // Frees the output in the media process (also a failed one, whose device and ring it still keeps) and here.
+        private void Close(MediaMessageKind kind)
+        {
+            if (_channel is { } channel)
+            {
+                channel.RemoveOutput(Id);
+                channel.Send(MediaWire.Message(kind, Id));
+                _channel = null;
+            }
+
+            DropRing(_state == AudioOutputState.Playing ? AudioOutputState.Closed : _state);
+        }
+
+        // The clock keeps its last value, so it never goes back after a failure or a stop.
+        private void DropRing(AudioOutputState state)
+        {
+            if (_ring is { } ring)
+            {
+                _lastPlayed = ring.Played;
+                ring.Segment.Dispose();
+                _ring = null;
+            }
+
+            _state = state;
         }
     }
 }

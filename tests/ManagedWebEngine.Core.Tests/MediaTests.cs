@@ -122,9 +122,12 @@ public sealed partial class MediaTests
         await session.ClickAsync(Center(parts[MediaControlPart.Mute]));
         await session.WaitForAsync("document.getElementById('v').muted", "true");
 
-        var fullscreen = session.NextMessageAsync<MediaFullscreenRequested>();
+        // The button takes the Fullscreen API's way (#1507): the host is asked, and the video fills the page once it agrees.
+        var fullscreen = session.NextMessageAsync<FullscreenRequested>();
         await session.ClickAsync(Center(parts[MediaControlPart.Fullscreen]));
-        Assert.Equal(new MediaFullscreenRequested(Page, true), await fullscreen);
+        Assert.Equal(new FullscreenRequested(Page, true), await fullscreen);
+        await session.SendAsync(new FullscreenAnswered(Page, true));
+        await session.WaitForAsync("document.fullscreenElement === document.getElementById('v') && document.getElementById('v').matches(':fullscreen')", "true");
 
         Assert.Equal(["Play", "Pause", "Seek"], session.Backend.Players.Single().Calls.Select(c => c.Split(' ')[0]).ToList());
     }
@@ -144,7 +147,7 @@ public sealed partial class MediaTests
         await session.ClickAsync(Center(parts[MediaControlPart.Fullscreen]));
         await session.ClickAsync(Center(parts[MediaControlPart.PlayPause]));
         await session.WaitForAsync("document.getElementById('v').paused", "false");
-        Assert.DoesNotContain(session.Seen, m => m is MediaFullscreenRequested);
+        Assert.DoesNotContain(session.Seen, m => m is FullscreenRequested);
     }
 
     [Fact]
@@ -369,7 +372,7 @@ public sealed partial class MediaTests
         return LocalHttpServer.Response("HTTP/1.1 200 OK", Clip, ("Content-Type", TestMediaBackend.VideoType));
     }
 
-    private sealed class Session : IAsyncDisposable
+    internal sealed class Session : IAsyncDisposable
     {
         private readonly IEngineConnection _connection;
         private readonly IAsyncEnumerator<EngineMessage> _messages;
@@ -494,7 +497,7 @@ public sealed partial class MediaTests
                     return typed;
                 }
 
-                if (message is MediaFullscreenRequested)
+                if (message is FullscreenRequested)
                 {
                     _seen.Add(message);
                 }

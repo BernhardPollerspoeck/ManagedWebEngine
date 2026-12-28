@@ -12,26 +12,14 @@ internal sealed class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            // ManagedWebEngine.Host.Demo [--out-of-process [--no-sandbox]] [--script-engine il|jint] [url-or-file]
-            var (outOfProcess, sandbox, ownScriptEngine, startUrl) = ParseArguments(desktop.Args ?? []);
-            DemoEngine.OwnScriptEngine = ownScriptEngine;
-            string? startError = null;
-            IEngineConnection connection;
-            try
-            {
-                connection = outOfProcess ? DemoEngine.StartOutOfProcess(sandbox) : DemoEngine.Start();
-            }
-            catch (IOException exception) when (outOfProcess)
-            {
-                // The window still opens: the engine runs in this process, and the red bar says why.
-                DemoLog.Error("The renderer process did not start.", exception);
-                startError = $"The renderer process did not start ({exception.Message}); the engine runs in this process. Details in {DemoLog.FilePath}";
-                connection = DemoEngine.Start();
-            }
+            // ManagedWebEngine.Host.Demo [--in-process | --no-sandbox] [--script-engine il|jint] [--fake-capture-devices] [url-or-file] (DemoEngine.ParseArguments)
+            var args = desktop.Args ?? [];
+            var connection = DemoEngine.StartForWindow(args, out var startError);
 
             // The engine-wide mask list every web view of the demo shares, kept in the app-data folder (#1275).
             DemoEngine.KeepUserAgentMasks(UserAgentMaskList.Default, DemoEngine.UserAgentMasksFile);
-            var window = new MainWindow(connection, startUrl ?? Program.StartPageUrl);
+            var startUrl = DemoEngine.StartUrl(args, Program.StartPageUrl);
+            var window = new MainWindow(connection, startUrl);
             if (startError is not null)
             {
                 window.ShowStartError(startError);
@@ -44,36 +32,5 @@ internal sealed class App : Application
         }
 
         base.OnFrameworkInitializationCompleted();
-    }
-
-    /// <summary>
-    /// The demo's arguments: --out-of-process, --no-sandbox, --script-engine il|jint (#1473: il runs the pages on the own
-    /// JavaScript engine; Jint stays the default) and the start address, the first other non-empty argument (null: the start page).
-    /// </summary>
-    internal static (bool OutOfProcess, bool Sandbox, bool OwnScriptEngine, string? StartUrl) ParseArguments(IReadOnlyList<string> args)
-    {
-        bool outOfProcess = false, sandbox = true, ownScriptEngine = false;
-        string? startUrl = null;
-        for (var i = 0; i < args.Count; i++)
-        {
-            switch (args[i])
-            {
-                case "--out-of-process":
-                    outOfProcess = true;
-                    break;
-                case "--no-sandbox":
-                    sandbox = false;
-                    break;
-                case "--script-engine":
-                    // Its value is the next argument; anything but il (jint, an unknown value, none) keeps Jint.
-                    ownScriptEngine = i + 1 < args.Count && args[++i] == "il";
-                    break;
-                case { Length: > 0 } address when startUrl is null:
-                    startUrl = address;
-                    break;
-            }
-        }
-
-        return (outOfProcess, sandbox, ownScriptEngine, startUrl);
     }
 }

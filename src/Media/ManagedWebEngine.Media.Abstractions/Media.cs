@@ -36,6 +36,73 @@ public interface IMediaBackend
 
     /// <summary>The decoders and encoders of WebCodecs (#1512); null where the backend has none.</summary>
     IMediaCodecs? Codecs => null;
+
+    /// <summary>
+    /// An output of the engine's own sound (#1509, the base of Web Audio) to the system's default audio device, not opened
+    /// yet; null where the backend has none (Media Foundation for now). In the media process (#1486) it plays there.
+    /// </summary>
+    IAudioOutput? CreateAudioOutput();
+}
+
+/// <summary>
+/// The engine's own PCM sound to an audio device (#1509): interleaved 32-bit float samples of <see cref="AudioOutputFormat"/>,
+/// pushed with <see cref="Write"/>, which never blocks. <see cref="PlayedFrames"/> is the clock (the frames the device has
+/// played, so <c>PlayedFrames / SampleRate</c> is the time Web Audio's <c>currentTime</c> derives from), <see cref="Latency"/>
+/// the delay between a written frame and the speaker. Failures (the device is gone, the media process ended) come as an
+/// <see cref="AudioOutputEventKind.Error"/> event, never as an exception of <see cref="Write"/>. Thread-safe.
+/// </summary>
+public interface IAudioOutput : IDisposable
+{
+    /// <summary>
+    /// Opens the device for <paramref name="format"/> and starts playing what is written; the clock starts at 0. After
+    /// <see cref="Stop"/> it may open again, also with another format. A failure is an Error event and the state Failed.
+    /// </summary>
+    void Open(AudioOutputFormat format);
+
+    /// <summary>
+    /// Takes as many whole frames of <paramref name="samples"/> (interleaved, <see cref="AudioOutputFormat.Channels"/> per frame)
+    /// as fit into the output's buffer now and returns their number; 0 when it is full, closed or failed. Never blocks.
+    /// </summary>
+    int Write(ReadOnlySpan<float> samples);
+
+    /// <summary>The frames <see cref="Write"/> would take now.</summary>
+    int WritableFrames { get; }
+
+    /// <summary>The frames played since <see cref="Open"/>: never goes back while open.</summary>
+    long PlayedFrames { get; }
+
+    /// <summary>The delay from a frame written now to the speaker, in seconds (the buffered frames and the device's latency).</summary>
+    double Latency { get; }
+
+    AudioOutputState State { get; }
+
+    /// <summary>Stops playing and closes the device; frames not played yet are dropped.</summary>
+    void Stop();
+
+    /// <summary>Raised on any thread.</summary>
+    event EventHandler<AudioOutputEvent>? EventRaised;
+}
+
+/// <summary>The format of an audio output: frames per second and samples per frame (interleaved 32-bit float).</summary>
+public readonly record struct AudioOutputFormat(int SampleRate, int Channels);
+
+/// <summary>The states of an audio output.</summary>
+public enum AudioOutputState : byte { Closed, Playing, Failed }
+
+/// <summary>What an audio output reports.</summary>
+public enum AudioOutputEventKind : byte
+{
+    /// <summary>The sound moved to another device (the system's default changed); <see cref="IAudioOutput.Latency"/> may differ.</summary>
+    DeviceChanged,
+
+    /// <summary>The output failed (<see cref="AudioOutputEvent.Message"/>); the state is Failed, nothing more is played.</summary>
+    Error,
+}
+
+/// <summary>An event of an audio output.</summary>
+public sealed record AudioOutputEvent(AudioOutputEventKind Kind)
+{
+    public string? Message { get; init; }
 }
 
 /// <summary>

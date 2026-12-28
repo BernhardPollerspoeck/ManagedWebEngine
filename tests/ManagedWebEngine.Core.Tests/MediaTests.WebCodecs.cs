@@ -160,6 +160,8 @@ public sealed partial class MediaTests
         public IMediaSegmentPlayer CreateSegmentPlayer(IVideoFrameSink frames) => inner.CreateSegmentPlayer(frames);
 
         public IMediaCodecs? Codecs => codecs;
+
+        public IAudioOutput? CreateAudioOutput() => inner.CreateAudioOutput();
     }
 
     /// <summary>The fake codecs: every output synchronously, in the order of the inputs.</summary>

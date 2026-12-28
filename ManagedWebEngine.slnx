@@ -136,6 +136,8 @@
     <Project Path="tests/ManagedWebEngine.Benchmarks.Speedometer.Tests/ManagedWebEngine.Benchmarks.Speedometer.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.RealSites/ManagedWebEngine.RealSites.csproj" />
     <Project Path="tests/ManagedWebEngine.RealSites.Tests/ManagedWebEngine.RealSites.Tests.csproj" />
+    <Project Path="tests/ManagedWebEngine.Soak/ManagedWebEngine.Soak.csproj" />
+    <Project Path="tests/ManagedWebEngine.Soak.Tests/ManagedWebEngine.Soak.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Css.AngleSharp.Tests/ManagedWebEngine.Css.AngleSharp.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Text.HarfBuzz.Tests/ManagedWebEngine.Text.HarfBuzz.Tests.csproj" />
     <Project Path="tests/ManagedWebEngine.Text.Unicode.Tests/ManagedWebEngine.Text.Unicode.Tests.csproj" />

@@ -1,0 +1,124 @@
+{
+  "date": "2026-12-22",
+  "width": 1280,
+  "height": 800,
+  "siteTimeoutSeconds": 30,
+  "settleSeconds": 8,
+  "firefoxMask": true,
+  "durationSeconds": 35.7,
+  "chromium": {
+    "version": "156.0.8078.4",
+    "notAvailable": null
+  },
+  "sites": [
+    {
+      "name": "recaptcha-v2",
+      "url": "https://www.google.com/recaptcha/api2/demo",
+      "notReachable": false,
+      "similarity": 0.994,
+      "managedWebEngine": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 3.869,
+        "httpStatus": 200,
+        "consoleErrors": [],
+        "scriptErrors": [
+          "Uncaught RangeError: Script nesting exceeds maximum depth of 256 levels."
+        ],
+        "failedRequests": [],
+        "failedFonts": [],
+        "screenshot": "recaptcha-v2/engine.png",
+        "fullPageScreenshot": "recaptcha-v2/engine-full.png",
+        "evidence": {
+          "finalUrl": "https://www.google.com/recaptcha/api2/demo",
+          "title": "ReCAPTCHA demo",
+          "text": "Sample Form with ReCAPTCHA First Name Last Name Email Pick your favorite color: Red Green \u003Cdiv style=\u0022width: 302px; height: 462px;\u0022\u003E\u003Ciframe src=\u0022/recaptcha/api/fallback?k=6Le-wvkSAAAAAPBMRTvw0Q4Muexq9bi0DJwx_mJ-\u0022 frameborder=\u00220\u0022 scrolling=\u0022no\u0022\u003E\u003C/iframe\u003E\u003Cdiv\u003E\u003Ctextarea id=\u0022g-recaptcha-response\u0022 name=\u0022",
+          "iframes": 0,
+          "documents": 1,
+          "scriptMs": 1172.5,
+          "taskMs": 3166,
+          "longTasks": 4,
+          "longTaskMs": 3069.2,
+          "longestTasks": [
+            "1806.9 ms Other https://www.google.com/recaptcha/api2/demo",
+            "1141.2 ms Script https://www.gstatic.com/recaptcha/releases/HzvUlBBhftrPtgXS-eyBM8Au/recaptcha__en.js",
+            "67.3 ms StyleLayout",
+            "53.8 ms Other"
+          ]
+        },
+        "errorCount": 1,
+        "networkRequests": null,
+        "cacheHits": null
+      },
+      "managedWebEngineFirefoxMask": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 4.631,
+        "httpStatus": 200,
+        "consoleErrors": [],
+        "scriptErrors": [
+          "Uncaught RangeError: Script nesting exceeds maximum depth of 256 levels."
+        ],
+        "failedRequests": [],
+        "failedFonts": [],
+        "screenshot": "recaptcha-v2/engine-firefox.png",
+        "fullPageScreenshot": "recaptcha-v2/engine-firefox-full.png",
+        "evidence": {
+          "finalUrl": "https://www.google.com/recaptcha/api2/demo",
+          "title": "ReCAPTCHA demo",
+          "text": "Sample Form with ReCAPTCHA First Name Last Name Email Pick your favorite color: Red Green \u003Cdiv style=\u0022width: 302px; height: 462px;\u0022\u003E\u003Ciframe src=\u0022/recaptcha/api/fallback?k=6Le-wvkSAAAAAPBMRTvw0Q4Muexq9bi0DJwx_mJ-\u0022 frameborder=\u00220\u0022 scrolling=\u0022no\u0022\u003E\u003C/iframe\u003E\u003Cdiv\u003E\u003Ctextarea id=\u0022g-recaptcha-response\u0022 name=\u0022",
+          "iframes": 0,
+          "documents": 1,
+          "scriptMs": 1488,
+          "taskMs": 3804.3,
+          "longTasks": 3,
+          "longTaskMs": 3664.7,
+          "longestTasks": [
+            "2123.5 ms Other https://www.google.com/recaptcha/api2/demo",
+            "1461.4 ms Script https://www.gstatic.com/recaptcha/releases/HzvUlBBhftrPtgXS-eyBM8Au/recaptcha__en.js",
+            "79.9 ms StyleLayout"
+          ]
+        },
+        "errorCount": 1,
+        "networkRequests": null,
+        "cacheHits": null
+      },
+      "chromium": {
+        "status": "loaded",
+        "reason": null,
+        "loadSeconds": 0.7018589,
+        "httpStatus": 200,
+        "consoleErrors": [
+          "requestStorageAccess: Permission denied.",
+          "requestStorageAccess: Permission denied."
+        ],
+        "scriptErrors": [],
+        "failedRequests": [],
+        "failedFonts": [],
+        "screenshot": "recaptcha-v2/chromium.png",
+        "fullPageScreenshot": "recaptcha-v2/chromium-full.png",
+        "evidence": {
+          "finalUrl": "https://www.google.com/recaptcha/api2/demo",
+          "title": "ReCAPTCHA demo",
+          "text": "Sample Form with ReCAPTCHA First Name Last Name Email Pick your favorite color: Red Green",
+          "iframes": 3,
+          "documents": 1,
+          "scriptMs": 855.1569999999999,
+          "taskMs": 1347.159,
+          "longTasks": 10,
+          "longTaskMs": 857,
+          "longestTasks": [
+            "212.0 ms",
+            "116.0 ms",
+            "111.0 ms",
+            "71.0 ms",
+            "65.0 ms"
+          ]
+        },
+        "errorCount": 2,
+        "networkRequests": null,
+        "cacheHits": null
+      }
+    }
+  ]
+}

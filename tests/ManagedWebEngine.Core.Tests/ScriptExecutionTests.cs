@@ -123,6 +123,33 @@ public sealed class ScriptExecutionTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_script_Jint_cannot_prepare_reports_an_error_and_still_fires_load()
+    {
+        // reCAPTCHA's recaptcha__en.js (#1453): Jint (4.7 and later) refuses to prepare code nested deeper than 256 levels,
+        // with an exception that was no script error, so the inserted script ended without a console line and without its
+        // load event. Reduced case: an expression of 300 nested additions in a script a script inserts.
+        var deep = "var deep = " + string.Concat(Enumerable.Repeat("(", 300)) + "1" + string.Concat(Enumerable.Repeat("+1)", 300)) + ";";
+        var site = new Site
+        {
+            ["index.html"] = Html("""
+                <script>
+                const script = document.createElement('script');
+                script.src = 'deep.js';
+                script.addEventListener('load', () => console.log('load ' + typeof deep));
+                script.addEventListener('error', () => console.log('error'));
+                document.head.appendChild(script);
+                </script>
+                """),
+            ["deep.js"] = Js(deep),
+        };
+
+        var messages = await LoadAsync(site, until: m => m is ConsoleMessage { Text: "load undefined" or "error" });
+
+        Assert.Equal(["Uncaught RangeError: Script nesting exceeds maximum depth of 256 levels.", "load undefined"],
+            messages.OfType<ConsoleMessage>().Select(m => m.Text));
+    }
+
+    [Fact]
     public async Task Uncaught_errors_of_scripts_listeners_and_timers_show_their_stack_in_the_console()
     {
         var site = new Site

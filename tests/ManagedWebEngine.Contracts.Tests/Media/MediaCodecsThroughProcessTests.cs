@@ -207,6 +207,8 @@ public sealed class MediaCodecsThroughProcessTests : IDisposable
         public IMediaSegmentPlayer CreateSegmentPlayer(IVideoFrameSink frames) => inner.CreateSegmentPlayer(frames);
 
         public IMediaCodecs? Codecs => codecs;
+
+        public IAudioOutput? CreateAudioOutput() => inner.CreateAudioOutput();
     }
 
     /// <summary>
