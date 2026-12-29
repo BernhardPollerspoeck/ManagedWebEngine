@@ -202,6 +202,44 @@ public static class MediaServer
             _started = true;
             switch (kind)
             {
+                case MediaMessageKind.GrantScreen:
+                    // The host's own connection (#1515), only as its first message and with grants: an X11 screen's id, or a
+                    // PipeWire remote whose descriptor follows.
+                    var grantToken = reader.ReadString();
+                    if ((ScreenSourceKind)reader.ReadByte() == ScreenSourceKind.X11)
+                    {
+                        var screenId = reader.ReadString();
+                        if (!first || _grants is null)
+                        {
+                            throw new InvalidDataException("A screen grant only from the host, first on its connection.");
+                        }
+
+                        _grants.GrantScreen(grantToken, screenId);
+                        Send(MediaMessageKind.Reply, id, w => w.Write(true));
+                        return true;
+                    }
+
+                    var node = reader.ReadUInt32();
+                    if (OperatingSystem.IsWindows() || (_stream as NetworkStream)?.Socket is not { } grantSocket)
+                    {
+                        throw new InvalidDataException("A PipeWire remote needs a Unix domain socket.");
+                    }
+
+                    var (remote, _) = DescriptorPassing.Receive(grantSocket);
+                    if (!first || _grants is null || remote < 0)
+                    {
+                        if (remote >= 0)
+                        {
+                            DescriptorPassing.Close(remote);
+                        }
+
+                        throw new InvalidDataException("A PipeWire remote only from the host, first on its connection.");
+                    }
+
+                    _grants.GrantRemote(grantToken, node, remote);
+                    // The host waits for this, so the renderer it answers next finds the remote.
+                    Send(MediaMessageKind.Reply, id, w => w.Write(true));
+                    return true;
                 case MediaMessageKind.Identify:
                     // Only the host's first message names the token; the renderer cannot name one afterwards.
                     var token = reader.ReadString();
@@ -424,6 +462,10 @@ public static class MediaServer
                     var muted = reader.ReadBoolean();
                     _players.GetValueOrDefault(id)?.Player?.Muted = muted;
                     break;
+                case MediaMessageKind.SetAudioSink:
+                    var handOver = reader.ReadBoolean();
+                    _players.GetValueOrDefault(id)?.Player?.SetAudioSink(handOver ? new ServedSamples(this, id) : null);
+                    break;
                 case MediaMessageKind.DisposePlayer:
                     // A capture stream stops first, so no frame comes after; then its frames' segment goes with the player.
                     if (_captures.TryRemove(id, out var stopped))
@@ -540,6 +582,13 @@ public static class MediaServer
             }
         }
 
+        // The PipeWire remote the host handed over for this connection's renderer (#1515), now this call's to close; -1 for none.
+        private PipeWireScreenSource TakeRemote(uint node, out int descriptor)
+        {
+            descriptor = _token is not null && _grants is not null ? _grants.TakeRemote(_token, node) : -1;
+            return new PipeWireScreenSource(descriptor, node);
+        }
+
         // A screen (#1514) under the renderer's stream id, its frames as a camera's; the PipeWire descriptor of the read loop is
         // closed once the backend opened it (its pipeline keeps a duplicate) or failed.
         private void OpenScreen(int request, BinaryReader reader)
@@ -557,7 +606,15 @@ public static class MediaServer
                 ScreenSource source = kind switch
                 {
                     ScreenSourceKind.PipeWire => new PipeWireScreenSource(descriptor, reader.ReadUInt32()),
-                    ScreenSourceKind.X11 => new X11ScreenSource(reader.ReadNullableString(), reader.ReadUInt64()),
+                    // The remote the host handed over for this renderer (#1515); without one the grant check below refuses it.
+                    ScreenSourceKind.PipeWireGranted => TakeRemote(reader.ReadUInt32(), out descriptor),
+                    ScreenSourceKind.X11 => new X11ScreenSource(reader.ReadNullableString(), reader.ReadUInt64())
+                    {
+                        X = reader.ReadInt32(),
+                        Y = reader.ReadInt32(),
+                        Width = reader.ReadInt32(),
+                        Height = reader.ReadInt32(),
+                    },
                     ScreenSourceKind.Test => new TestScreenSource(reader.ReadInt32(), reader.ReadInt32(), reader.ReadDouble())
                     {
                         ResizeAfterFrames = reader.ReadInt32(),
@@ -570,7 +627,15 @@ public static class MediaServer
                 var settings = new ScreenCaptureSettings(reader.ReadInt32(), reader.ReadInt32(), reader.ReadDouble(), reader.ReadBoolean());
                 var frames = new ServedPlayer(this, screenStream);
                 _players[screenStream] = frames;
-                OpenCapture(request, screenStream, source.Id, capture => capture.OpenScreen(source, settings, frames));
+                // A real screen only by the host's grant to the renderer, used up by this open (#1515): a handed-over PipeWire
+                // remote, or the chosen X11 screen or window; a renderer's own PipeWire descriptor is never granted. The test
+                // source for every renderer.
+                var granted = _grants is null || source is TestScreenSource
+                    || (kind == ScreenSourceKind.PipeWireGranted ? descriptor >= 0 : _token is not null && _grants.TakeScreen(_token, source.Id));
+                OpenCapture(request, screenStream, source.Id, capture =>
+                    !granted
+                        ? throw new IOException(NotGranted)
+                        : capture.OpenScreen(source, settings, frames));
             }
             finally
             {
@@ -1093,7 +1158,7 @@ public static class MediaServer
         }
     }
 
-    /// <summary>A microphone's PCM to the renderer, inline: a block of 10 to 100 ms is a few kilobytes.</summary>
+    /// <summary>A microphone's (or a player's, #1511) PCM to the renderer, inline: a block of 10 to 100 ms is a few kilobytes.</summary>
     private sealed class ServedSamples(Connection connection, int id) : IAudioSampleSink
     {
         public void Write(AudioSamples samples) =>

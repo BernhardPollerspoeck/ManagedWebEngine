@@ -13,6 +13,7 @@ using Jint.Runtime.Descriptors;
 using Jint.Runtime.Interop;
 using Jint.Runtime.Modules;
 using ManagedWebEngine.Primitives;
+using ManagedWebEngine.Script.Bindings;
 using ManagedWebEngine.Script.Jint.Bindings;
 
 namespace ManagedWebEngine.Script.Jint;
@@ -140,12 +141,12 @@ internal sealed partial class JintRealm : IScriptRealm
             _ = new MediaBindings(_engine, _host, _bindings);
             _ = new FullscreenBindings(_engine, _host, _bindings);
             // Web Audio (#1510): AudioContext, OfflineAudioContext and the standard nodes on the host's graph.
-            _ = new WebAudioBindings(_engine, _host);
+            _ = new WebAudioBindings(_engine, _host, this);
             _ = new AnimationBindings(_engine, _host, _bindings);
             // The Permissions API (#1504): navigator.permissions.query for camera, microphone and display-capture.
             _ = new PermissionsBindings(_engine, _host);
             // Media Capture and Streams (#1506): navigator.mediaDevices, MediaStream, MediaStreamTrack and srcObject.
-            _ = new MediaCaptureBindings(_engine, _host);
+            _ = new MediaCaptureBindings(_engine, _host, this);
             // WebAuthn (#1386): [SecureContext], so an http page has no navigator.credentials and no PublicKeyCredential.
             if (options.SecureContext)
             {
@@ -170,6 +171,18 @@ internal sealed partial class JintRealm : IScriptRealm
             _messaging = new MessagingBindings(_engine, _host, this, _documentUrl, worker);
             _streams.UseMessageChannel(_engine.Global.Get("MessageChannel"));
             DefineCrossOriginIsolation(options.CrossOriginIsolated, window: false);
+        }
+        else if (options.AudioWorklet is { } worklet)
+        {
+            // An AudioWorkletGlobalScope (#1511): the events and MessagePort for the processors' ports, no DOM, no network.
+            var scope = Url.TryParse(_documentUrl, null, out var url) || Url.TryParse("about:blank", null, out url) ? url! : null!;
+            _bindings = new DomBindings(_engine, _host, new Dom.Document(scope), CallListener, ReportUncaught, QueueMicrotask, worker: true);
+            _engine.Evaluate(AudioWorkletScript.MessageEventSource, AudioWorkletScript.SourceUrl);
+            _messaging = new MessagingBindings(_engine, _host, this, _documentUrl, null);
+            _ = new AudioWorkletBindings(_engine, this, worklet);
+            // The rendering thread may not block (Web Audio 1.32.1, [[CanBlock]] false): Atomics.wait throws as in a window, so a
+            // module or process() cannot hold the scope's lock beyond the script limits; a SharedArrayBuffer only when isolated.
+            DefineCrossOriginIsolation(options.CrossOriginIsolated, window: true);
         }
 
         // performance (#1288): High Resolution Time, the Performance Timeline and User Timing, in every realm with its own time
@@ -610,6 +623,9 @@ internal sealed partial class JintRealm : IScriptRealm
         var (url, line, _) = CallerLocation();
         return (url, line);
     }
+
+    /// <summary>The capture API's maker of a MediaStream around a host track's JSON (a MediaStreamAudioDestinationNode's stream, #1511).</summary>
+    internal JsValue? MediaStreamOf { get; set; }
 
     /// <summary>
     /// The script position of the running host call with its column: the innermost script frame of a page script; the

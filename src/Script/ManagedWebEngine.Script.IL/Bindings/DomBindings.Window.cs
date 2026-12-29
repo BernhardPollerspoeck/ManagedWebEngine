@@ -672,7 +672,7 @@ internal sealed partial class DomBindings
 
     /// <summary>
     /// The named properties of a computed style (style.color, style.backgroundColor, style['font-size']): own accessors of
-    /// the wrapper, one per property the host computes, in both spellings; each reads the current value.
+    /// the wrapper, one per property the host computes, in both spellings; each reads the current value, a write throws.
     /// </summary>
     private void DefineStyleProperties(HostObject wrapper, ComputedStyleData style)
     {
@@ -684,7 +684,8 @@ internal sealed partial class DomBindings
             var slot = new PropertySlot(Undefined.Value, PropertyFlags.Accessor | PropertyFlags.Enumerable | PropertyFlags.Configurable)
             {
                 Getter = getter,
-                Setter = Undefined.Value,
+                // Read-only, as Jint's: a write throws NoModificationAllowedError (CSSOM 6.7), also in sloppy code.
+                Setter = new NativeFunction(Realm, "set " + property, 1, (_, _) => throw ComputedStyleReadOnly($"set the '{property}' property on")),
             };
             wrapper.DefineOwn(property, slot);
             if (!property.StartsWith("--", StringComparison.Ordinal) && property.Contains('-'))

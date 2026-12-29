@@ -5,9 +5,8 @@ namespace ManagedWebEngine.Script.IL;
 /// <summary>Error and the native errors (ECMAScript 2025, 20.5), with the cause option and a Chrome-style stack.</summary>
 internal sealed partial class Realm
 {
-    /// <summary>The stack text as Chrome starts it; the engine has no call frames to list, so one anonymous frame follows.</summary>
-    private static string StackOf(string name, string message) =>
-        (message.Length == 0 ? name : name + ": " + message) + "\n    at <anonymous>";
+    /// <summary>The one frame of a stack made while no script code runs.</summary>
+    public const string AnonymousFrame = "\n    at <anonymous>";
 
     private JsObject NewError(JsObject prototype, object message, object options)
     {

@@ -1,3 +1,5 @@
+using ManagedWebEngine.Sandbox.Linux;
+
 namespace ManagedWebEngine.Ipc;
 
 /// <summary>
@@ -17,6 +19,8 @@ public sealed class MediaProcess(string programPath, string? allowedIdentity = n
 {
     private readonly Lock _lock = new();
     private readonly HashSet<string> _grants = [];
+    // The tokens that were granted a screen or handed a PipeWire remote (#1515), so a revoke reaches the program.
+    private readonly HashSet<string> _screenTokens = [];
 
     protected override IEnumerable<string> Arguments => fakeCaptureDevices ? ["--fake-capture-devices"] : [];
 
@@ -39,6 +43,76 @@ public sealed class MediaProcess(string programPath, string? allowedIdentity = n
     }
 
     /// <summary>
+    /// The renderer of <paramref name="token"/> may open the real screen or window <paramref name="sourceId"/> once (#1515: the
+    /// person chose it for a page of it, and is asked again the next time). Starts the media program when it does not run yet
+    /// and returns once it took the grant, over a connection of its own (<see cref="MediaMessageKind.GrantScreen"/>), so the
+    /// renderer's open that follows finds it; not sent again to a restarted media process.
+    /// </summary>
+    public async Task GrantScreenAsync(string token, string sourceId, CancellationToken cancellationToken)
+    {
+        var endpoint = await EnsureStartedAsync(cancellationToken).ConfigureAwait(false);
+        lock (_lock)
+        {
+            _screenTokens.Add(token);
+        }
+
+        await GrantScreenAsync(endpoint, token, sourceId, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Hands the portal's PipeWire remote <paramref name="descriptor"/> (a descriptor of this process, which stays the caller's)
+    /// of node <paramref name="node"/> to the media program for the renderer of <paramref name="token"/> (#1515, Linux), as
+    /// <see cref="GrantScreenAsync(string, string, CancellationToken)"/> does with a screen's id, the descriptor (SCM_RIGHTS)
+    /// after the message. The renderer opens it once with a <c>PipeWireScreenSource</c> without a descriptor; a revoke of the
+    /// token closes it.
+    /// </summary>
+    public async Task GrantScreenRemoteAsync(string token, uint node, int descriptor, CancellationToken cancellationToken)
+    {
+        var endpoint = await EnsureStartedAsync(cancellationToken).ConfigureAwait(false);
+        lock (_lock)
+        {
+            _screenTokens.Add(token);
+        }
+
+        await GrantScreenRemoteAsync(endpoint, token, node, descriptor, cancellationToken).ConfigureAwait(false);
+    }
+
+    // The grants themselves, to the media server at endpoint (Linux): an X11 screen's id, or a PipeWire remote.
+    internal static Task GrantScreenAsync(string endpoint, string token, string sourceId, CancellationToken cancellationToken) =>
+        SendGrantAsync(endpoint, w =>
+        {
+            w.Write(token);
+            w.Write((byte)ScreenSourceKind.X11);
+            w.Write(sourceId);
+        }, -1, cancellationToken);
+
+    internal static Task GrantScreenRemoteAsync(string endpoint, string token, uint node, int descriptor, CancellationToken cancellationToken) =>
+        SendGrantAsync(endpoint, w =>
+        {
+            w.Write(token);
+            w.Write((byte)ScreenSourceKind.PipeWire);
+            w.Write(node);
+        }, descriptor, cancellationToken);
+
+    private static async Task SendGrantAsync(string endpoint, Action<BinaryWriter> payload, int descriptor, CancellationToken cancellationToken)
+    {
+        using var connection = new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.Unix, System.Net.Sockets.SocketType.Stream,
+            System.Net.Sockets.ProtocolType.Unspecified);
+        await connection.ConnectAsync(new System.Net.Sockets.UnixDomainSocketEndPoint(endpoint), cancellationToken).ConfigureAwait(false);
+        connection.Send(MediaWire.Message(MediaMessageKind.GrantScreen, 0, payload));
+        if (descriptor >= 0)
+        {
+            DescriptorPassing.Send(connection, descriptor);
+        }
+
+        // The program's reply (or its end): only then may the renderer open it.
+        var reply = new byte[64];
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        await connection.ReceiveAsync(reply, timeout.Token).ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// Takes every grant of <paramref name="token"/> back (#1506): the renderer's page went to another document, or the host
     /// stopped its capture; the next allowed request grants again. Open devices stay open until their tracks stop.
     /// </summary>
@@ -46,13 +120,32 @@ public sealed class MediaProcess(string programPath, string? allowedIdentity = n
     {
         lock (_lock)
         {
-            if (_grants.RemoveWhere(line => line.Split(' ')[1] == token) == 0)
+            if (_grants.RemoveWhere(line => line.Split(' ')[1] == token) == 0 && !_screenTokens.Remove(token))
+            {
+                return;
+            }
+
+            _screenTokens.Remove(token);
+        }
+
+        WriteInput($"revoke {token}");
+    }
+
+    /// <summary>
+    /// Takes the unused screens and PipeWire remotes of <paramref name="token"/> back (#1515: the host ended the screen
+    /// sharing only); the camera and microphone grants stay.
+    /// </summary>
+    public void RevokeScreens(string token)
+    {
+        lock (_lock)
+        {
+            if (!_screenTokens.Remove(token))
             {
                 return;
             }
         }
 
-        WriteInput($"revoke {token}");
+        WriteInput($"revoke-screens {token}");
     }
 
     protected override void Started()

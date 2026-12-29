@@ -36,6 +36,12 @@ public sealed record ScreenCaptureOptions
 
     /// <summary>Whether the pointer is drawn into the frames (the portal's cursor mode "embedded", else "hidden").</summary>
     public bool ShowCursor { get; init; } = true;
+
+    /// <summary>
+    /// The site that asks (#1515, getDisplayMedia: its origin), named in the host's own dialog; null when the person asked
+    /// (the demo's menu). The portal's dialog names the app, not the site.
+    /// </summary>
+    public string? Requester { get; init; }
 }
 
 /// <summary>The result of <see cref="ScreenCaptureSelector.SelectAsync"/>: its status and, when selected, the source.</summary>

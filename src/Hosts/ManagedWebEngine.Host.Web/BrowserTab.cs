@@ -1276,6 +1276,11 @@ internal sealed class BrowserTab
                         .ConfigureAwait(false);
                     break;
 
+                case DisplayCaptureRequested display:
+                    // Nor a screen to choose (#1515): no source, the page gets NotAllowedError.
+                    await _engine.SendAsync(new DisplayCaptureAnswered(_page, display.RequestId, null), cancellationToken).ConfigureAwait(false);
+                    break;
+
                 case AuthenticationRequested login:
                     // The test browser has no login dialog (#1299): cancelled, the server's 401 page is shown.
                     await _engine.SendAsync(new AuthenticationAnswered(_page, login.RequestId, Cancelled: true), cancellationToken)

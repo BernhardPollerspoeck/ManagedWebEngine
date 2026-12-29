@@ -1,4 +1,5 @@
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.WebAudio;
 
 namespace ManagedWebEngine.Script.IL.Tests;
 
@@ -18,6 +19,9 @@ internal sealed class TestHost : IScriptHost
 
     public Queue<ScriptCallback> Timers { get; } = new();
 
+    /// <summary>The host's tasks with arguments, run in order after the microtasks and before the timers.</summary>
+    public Queue<(ScriptCallback Callback, object?[] Arguments)> Tasks { get; } = new();
+
     public int SetTimer(ScriptCallback callback, double delayMilliseconds, bool repeat)
     {
         Timers.Enqueue(callback);
@@ -36,6 +40,18 @@ internal sealed class TestHost : IScriptHost
                 {
                     Lines.Add("error: " + result.Error!.Message);
                 }
+            }
+
+            // A task of the host with its arguments (an audio context's state change and completions) before the timers.
+            if (Tasks.TryDequeue(out var task))
+            {
+                var taskResult = realm.Invoke(task.Callback, task.Arguments);
+                if (!taskResult.Succeeded)
+                {
+                    Lines.Add("error: " + taskResult.Error!.Message);
+                }
+
+                continue;
             }
 
             if (!Timers.TryDequeue(out var timer))
@@ -74,8 +90,127 @@ internal sealed class TestHost : IScriptHost
         }
     }
 
+    // ----- Permissions and fullscreen (#1575): answered at once, the completion runs as a task (a timer). -----
+
+    public Task<string>? PermissionQuery(string name, ScriptCallback completion)
+    {
+        Timers.Enqueue(completion);
+        Calls.Add($"permission {name}");
+        return Task.FromResult(name == "camera" ? "granted" : "prompt");
+    }
+
+    public bool FullscreenEnabled => true;
+
+    public Task<string?>? RequestFullscreen(Element element, ScriptCallback completion)
+    {
+        Timers.Enqueue(completion);
+        Calls.Add($"fullscreen {element.LocalName}");
+        return Task.FromResult<string?>(null);
+    }
+
+    public Task<string?>? ExitFullscreen(ScriptCallback completion)
+    {
+        Timers.Enqueue(completion);
+        Calls.Add("exit fullscreen");
+        return Task.FromResult<string?>(null);
+    }
+
+    /// <summary>The bitmap of every canvas element's 2D context (#1577); null: getContext('2d') answers null.</summary>
+    public ManagedWebEngine.Paint.ICanvas2DSurface? Canvas2D { get; set; }
+
+    public ManagedWebEngine.Paint.ICanvas2DSurface? GetCanvas2D(Element canvas) => Canvas2D;
+
+    public void CanvasDrawn(Element canvas) => Calls.Add("drawn " + canvas.LocalName);
+
+    /// <summary>The colours the canvas tests use, as the color property parses them.</summary>
+    public ManagedWebEngine.Primitives.Color? ParseCanvasColor(string text) => text switch
+    {
+        "red" => new ManagedWebEngine.Primitives.Color(255, 0, 0, 255),
+        "rgba(0, 0, 255, 0.5)" => new ManagedWebEngine.Primitives.Color(0, 0, 255, 128),
+        _ => null,
+    };
+
+    /// <summary>Makes a canvas's WebGL context (#1577), once per canvas; null: no WebGL.</summary>
+    public Func<Gpu.WebGlContextAttributes, bool, Gpu.IWebGlContext>? WebGl { get; init; }
+
+    private readonly Dictionary<Element, Gpu.IWebGlContext> _webGl = [];
+
+    public Gpu.IWebGlContext? GetWebGl(Element canvas, Gpu.WebGlContextAttributes attributes, bool webgl2 = false)
+    {
+        if (!_webGl.TryGetValue(canvas, out var context) && WebGl is not null)
+        {
+            _webGl[canvas] = context = WebGl(attributes, webgl2);
+        }
+
+        return context;
+    }
+
     /// <summary>The state every media element reports (#1496); null: the elements have no media.</summary>
     public ScriptMediaState? MediaState { get; set; }
+
+    /// <summary>
+    /// The capture devices (#1578): one test camera; getUserMedia answers at once with its track, the completion runs as a
+    /// task of its own after the microtasks (queued as a timer).
+    /// </summary>
+    public Task<string>? GetUserMedia(string constraintsJson, ScriptCallback completion)
+    {
+        Calls.Add("getUserMedia " + constraintsJson);
+        Timers.Enqueue(completion);
+        return Task.FromResult("""{"tracks":[{"id":"cam-1","kind":"video","label":"Test camera","settings":{"width":640,"height":480},"capabilities":{},"constraints":{}}]}""");
+    }
+
+    public string EnumerateMediaDevices() =>
+        """[{"deviceId":"cam","kind":"videoinput","label":"Test camera","groupId":"g"},{"deviceId":"mic","kind":"audioinput","label":"Test microphone","groupId":"g"}]""";
+
+    public string MediaTrackCommand(string trackId, string command, string argumentJson)
+    {
+        Calls.Add($"track {trackId} {command}");
+        return command == "describe"
+            ? """{"id":"cam-1","kind":"video","label":"Test camera","settings":{"width":640,"height":480},"capabilities":{},"constraints":{}}"""
+            : "{}";
+    }
+
+    /// <summary>The realm's handler of capture events (#1578).</summary>
+    public ScriptCallback? CaptureListener { get; private set; }
+
+    public void SetMediaCaptureListener(ScriptCallback onEvent) => CaptureListener = onEvent;
+
+    public void SetMediaSourceObject(Element media, IReadOnlyList<string>? trackIds) =>
+        Calls.Add($"srcObject {media.LocalName} {(trackIds is null ? "none" : string.Join(",", trackIds))}");
+
+    /// <summary>The codecs (#1578): only "vp8"; its decoder turns a chunk into a 1×1 frame of the chunk's first four bytes.</summary>
+    public bool IsCodecSupported(ManagedWebEngine.Media.MediaCodecConfig config) => config.Codec == "vp8";
+
+    public IScriptCodec? CreateCodec(ManagedWebEngine.Media.MediaCodecConfig config, ScriptCallback onOutput) =>
+        config.Codec == "vp8" ? new TestCodec(this, onOutput) : null;
+
+    /// <summary>A decoder whose outputs are ready at once; the host's output callback runs as a timer.</summary>
+    private sealed class TestCodec(TestHost host, ScriptCallback onOutput) : IScriptCodec
+    {
+        private readonly Queue<ScriptCodecOutput> _outputs = new();
+
+        public void Decode(ManagedWebEngine.Media.EncodedMediaChunk chunk) =>
+            Ready(new ScriptCodecOutput { Frame = new(1, 1, 4, chunk.Data[..4], chunk.Timestamp, chunk.Duration) });
+
+        public void Encode(ManagedWebEngine.Media.CodecVideoFrame frame, bool keyFrame) =>
+            Ready(new ScriptCodecOutput { Chunk = new(keyFrame, frame.Timestamp, frame.Duration, frame.Pixels[..4]) });
+
+        public void Encode(ManagedWebEngine.Media.CodecAudioData data) => throw new NotSupportedException();
+
+        public void Flush(int id) => Ready(new ScriptCodecOutput { Flushed = id });
+
+        public void Reset() => _outputs.Clear();
+
+        public void Close() => _outputs.Clear();
+
+        public ScriptCodecOutput? TakeOutput() => _outputs.TryDequeue(out var output) ? output : null;
+
+        private void Ready(ScriptCodecOutput output)
+        {
+            _outputs.Enqueue(output);
+            host.Timers.Enqueue(onOutput);
+        }
+    }
 
     /// <summary>The media commands of the page, as "command value".</summary>
     public List<string> MediaCommands { get; } = [];
@@ -103,7 +238,31 @@ internal sealed class TestHost : IScriptHost
 
     public string GetHtml(Node node, bool serializableShadowRoots, IReadOnlyCollection<ShadowRoot> shadowRoots) => throw new NotSupportedException();
 
-    public IReadOnlyList<StyleDeclaration> ParseStyleDeclarations(string text) => throw new NotSupportedException();
+    /// <summary>A small declaration parser for the CSSOM tests (#1576): the properties it knows, the last declaration of each.</summary>
+    public IReadOnlyList<StyleDeclaration> ParseStyleDeclarations(string text)
+    {
+        var declarations = new List<StyleDeclaration>();
+        foreach (var part in text.Split(';'))
+        {
+            var colon = part.IndexOf(':', StringComparison.Ordinal);
+            var property = colon < 0 ? string.Empty : part[..colon].Trim().ToLowerInvariant();
+            if (property is not ("color" or "margin-top" or "font-size" or "float" or "src" or "font-family"))
+            {
+                continue;
+            }
+
+            var value = part[(colon + 1)..].Trim();
+            var important = value.EndsWith("!important", StringComparison.OrdinalIgnoreCase);
+            value = important ? value[..^"!important".Length].Trim() : value;
+            declarations.RemoveAll(d => d.Property == property);
+            declarations.Add(new StyleDeclaration(property, value, important));
+        }
+
+        return declarations;
+    }
+
+    /// <summary>A selector is valid unless it names the pseudo-class :bogus (#1576).</summary>
+    public bool IsValidSelector(string selectors) => !selectors.Contains(":bogus", StringComparison.Ordinal);
 
     /// <summary>The module scripts the host serves, by URL (#1416).</summary>
     public Dictionary<string, string> Modules { get; } = new(StringComparer.Ordinal);
@@ -212,6 +371,43 @@ internal sealed class TestHost : IScriptHost
 
     public ScriptNavigator Navigator { get; } = new("test", "5.0", "Linux", null, ["en"]);
 
+    /// <summary>When set, the answer of WebAuthn's operations (#1494); the completion runs as the next task.</summary>
+    public Func<ScriptCredentialRequest, ScriptCredential>? WebAuthnAnswer { get; set; }
+
+    public List<ScriptCredentialRequest> CredentialRequests { get; } = [];
+
+    public Task<ScriptCredential>? WebAuthn(ScriptCredentialRequest request, ScriptCallback completion, CancellationToken abort)
+    {
+        if (WebAuthnAnswer is not { } answer)
+        {
+            return null;
+        }
+
+        CredentialRequests.Add(request);
+        Timers.Enqueue(completion);
+        try
+        {
+            return Task.FromResult(answer(request));
+        }
+        catch (ScriptCredentialException failure)
+        {
+            return Task.FromException<ScriptCredential>(failure);
+        }
+    }
+
+    /// <summary>The clipboard of the async Clipboard API (#1494): always allowed, read answers with its text.</summary>
+    public (string Text, string Html) Clipboard { get; set; } = (string.Empty, string.Empty);
+
+    public string? ClipboardDenied(bool read) => null;
+
+    public void ClipboardWrite(string text, string html) => Clipboard = (text, html);
+
+    public Task<ScriptClipboardData>? ClipboardRead(ScriptCallback completion)
+    {
+        Timers.Enqueue(completion);
+        return Task.FromResult(new ScriptClipboardData(true, Clipboard.Text, Clipboard.Html, []));
+    }
+
     /// <summary>The answer of fetch's requests, kept with them; without it a request is not supported.</summary>
     public Func<ScriptRequest, ScriptResponse>? FetchResponse { get; set; }
 
@@ -259,5 +455,54 @@ internal sealed class TestHost : IScriptHost
         public void Send(bool text, byte[] data) => Sent.Add((text ? "text " : "binary ") + System.Text.Encoding.UTF8.GetString(data));
 
         public void Close(int? code, string reason) => Sent.Add($"close {code} {reason}");
+    }
+
+    /// <summary>The Web Audio engine of the audio contexts (#1579); null: no Web Audio.</summary>
+    public IWebAudioEngine? WebAudio { get; init; }
+
+    /// <summary>A real-time context over a graph of <see cref="WebAudio"/>: suspended until resume, its changes as tasks.</summary>
+    public IScriptAudioContext? CreateAudioContext(float? sampleRate, ScriptCallback onStateChange, ScriptCallback onEnded) =>
+        WebAudio is null ? null : new TestAudioContext(this, WebAudio.CreateGraph(sampleRate ?? 48000, 2), onStateChange);
+
+    public IAudioGraph? CreateOfflineAudioGraph(int channels, float sampleRate, ScriptCallback onEnded) =>
+        WebAudio?.CreateGraph(sampleRate, channels);
+
+    /// <summary>Renders at once; the completion runs as a task of its own after the microtasks (queued as a timer).</summary>
+    public Task<float[][]>? RenderOfflineAudio(IAudioGraph graph, int length, ScriptCallback completion)
+    {
+        Timers.Enqueue(completion);
+        return Task.FromResult(graph.RenderOffline(length));
+    }
+
+    /// <summary>An audio context without an audio device: the state changes at once, the completion follows the state change.</summary>
+    private sealed class TestAudioContext(TestHost host, IAudioGraph graph, ScriptCallback onStateChange) : IScriptAudioContext
+    {
+        public IAudioGraph Graph { get; } = graph;
+
+        public string State { get; private set; } = "suspended";
+
+        public double CurrentTime => 0.25;
+
+        public double BaseLatency => 0.01;
+
+        public double OutputLatency => 0.02;
+
+        public Task Resume(ScriptCallback completion) => Change("running", completion);
+
+        public Task Suspend(ScriptCallback completion) => Change("suspended", completion);
+
+        public Task Close(ScriptCallback completion) => Change("closed", completion);
+
+        private Task Change(string state, ScriptCallback completion)
+        {
+            if (State != state)
+            {
+                State = state;
+                host.Tasks.Enqueue((onStateChange, [state]));
+            }
+
+            host.Tasks.Enqueue((completion, [null]));
+            return Task.CompletedTask;
+        }
     }
 }

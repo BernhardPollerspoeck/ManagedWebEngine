@@ -12,8 +12,8 @@ internal sealed class DomParserData;
 /// Shadow DOM (#1496, as Jint's: DOM standard 4.8, HTML slot, CSSOM constructable sheets): attachShadow, shadowRoot,
 /// ShadowRoot (mode, host, innerHTML, adoptedStyleSheets), HTMLSlotElement (assignedNodes, assignedElements, assign),
 /// assignedSlot, slot, declarative shadow DOM (setHTMLUnsafe, getHTML, Document.parseHTMLUnsafe), document.implementation,
-/// DOMParser, and the constructable CSSStyleSheet the adopted sheets need (constructor, replace, replaceSync, insertRule,
-/// deleteRule, disabled; the rule objects of CSSOM are not part of it). slotchange fires from a microtask, as mutation observers.
+/// DOMParser; the constructable CSSStyleSheet the adopted sheets need is part of the CSSOM (DomBindings.Cssom.cs, #1576).
+/// slotchange fires from a microtask, as mutation observers.
 /// </summary>
 internal sealed partial class DomBindings
 {
@@ -79,7 +79,7 @@ internal sealed partial class DomBindings
                 slot.Assign(nodes);
                 return Undefined.Value;
             }),
-        ]);
+        ], HtmlConstructor: true);
 
         yield return new InterfaceDefinition("DOMImplementation", null, 0, null,
         [
@@ -112,67 +112,6 @@ internal sealed partial class DomBindings
                 };
             }),
         ]);
-
-        yield return new InterfaceDefinition("StyleSheet", null, 0, null,
-        [
-            new AttributeMember("type", self => Branded<CssStyleSheet>(self, "text/css")),
-            new AttributeMember("href", self => (object?)This<CssStyleSheet>(self).Href ?? null!),
-            new AttributeMember("ownerNode", self => Wrap(This<CssStyleSheet>(self).OwnerNode)),
-            new AttributeMember("parentStyleSheet", self => Branded<CssStyleSheet>(self, (object)null!)),
-            new AttributeMember("disabled", self => This<CssStyleSheet>(self).Disabled,
-                (self, value) => This<CssStyleSheet>(self).Disabled = WebIdl.Boolean(value)),
-        ]);
-        yield return new InterfaceDefinition("CSSStyleSheet", "StyleSheet", 0, args =>
-        {
-            var sheet = new CssStyleSheet();
-            var options = WebIdl.Dictionary(WebIdl.Arg(args, 0), "CSSStyleSheet", "constructor", "CSSStyleSheetInit");
-            if (WebIdl.Member(options, "media") is not Undefined and var media)
-            {
-                sheet.ConstructedMedia = media is JsObject list && Operations.Get(list, "mediaText") is string text ? text : WebIdl.DomString(media);
-            }
-
-            sheet.Disabled = WebIdl.Boolean(WebIdl.Member(options, "disabled"));
-            return sheet;
-        },
-        [
-            new AttributeMember("ownerRule", self => Branded<CssStyleSheet>(self, (object)null!)),
-            new OperationMember("insertRule", 1, (self, args) =>
-            {
-                var sheet = ReadableSheet(self, "insertRule");
-                WebIdl.Require(args, 1, "CSSStyleSheet", "insertRule");
-                return (double)sheet.InsertRule(WebIdl.DomString(args[0]), args.Length > 1 ? ClampOffset(args[1]) : 0);
-            }),
-            new OperationMember("deleteRule", 1, (self, args) =>
-            {
-                var sheet = ReadableSheet(self, "deleteRule");
-                WebIdl.Require(args, 1, "CSSStyleSheet", "deleteRule");
-                sheet.DeleteRule(ClampOffset(args[0]));
-                return Undefined.Value;
-            }),
-            new OperationMember("replaceSync", 1, (self, args) =>
-            {
-                var sheet = ConstructedSheet(self, "replaceSync");
-                WebIdl.Require(args, 1, "CSSStyleSheet", "replaceSync");
-                sheet.Text = WebIdl.DomString(args[0]);
-                return Undefined.Value;
-            }),
-            new OperationMember("replace", 1, (self, args) =>
-            {
-                var promise = Operations.Get(Realm.GlobalObject, "Promise");
-                try
-                {
-                    var sheet = ConstructedSheet(self, "replace");
-                    WebIdl.Require(args, 1, "CSSStyleSheet", "replace");
-                    Guard(() => sheet.Text = WebIdl.DomString(args[0]));
-                }
-                catch (JsThrow exception)
-                {
-                    return Operations.Call(Operations.Get(promise, "reject"), promise, [exception.Value], "Promise.reject");
-                }
-
-                return Operations.Call(Operations.Get(promise, "resolve"), promise, [self], "Promise.resolve");
-            }),
-        ]);
     }
 
     private IEnumerable<InterfaceMember> ElementShadowMembers() =>
@@ -198,6 +137,12 @@ internal sealed partial class DomBindings
                     "manual" => SlotAssignmentMode.Manual,
                     _ => throw Operations.TypeError("Failed to execute 'attachShadow' on 'Element': the slotAssignment must be 'named' or 'manual'."),
                 };
+            // A custom element whose class lists "shadow" in disabledFeatures has no shadow root (HTML 4.13.4, #1572).
+            if (host.CustomElementDefinition is CustomElementDefinition { DisableShadow: true })
+            {
+                throw DomError("NotSupportedError", "Failed to execute 'attachShadow' on 'Element': the custom element disabled its shadow root");
+            }
+
             // A declarative root that attachShadow hands back keeps the flag the parser gave it (DOM "attach a shadow root").
             var declarative = host.ShadowRoot is not null;
             var attached = host.AttachShadow(mode, WebIdl.Boolean(WebIdl.Member(init, "delegatesFocus")), slotAssignment,
@@ -287,21 +232,5 @@ internal sealed partial class DomBindings
         var array = new JsArray(Realm.ArrayPrototype);
         array.Items.AddRange(nodes.Select(Wrap));
         return array;
-    }
-
-    private CssStyleSheet ReadableSheet(object self, string member)
-    {
-        var sheet = This<CssStyleSheet>(self);
-        return sheet.OriginClean
-            ? sheet
-            : throw DomError("SecurityError", $"Failed to execute '{member}' on 'CSSStyleSheet': Cannot access StyleSheet to {member}");
-    }
-
-    private CssStyleSheet ConstructedSheet(object self, string method)
-    {
-        var sheet = This<CssStyleSheet>(self);
-        return sheet.IsConstructed
-            ? sheet
-            : throw DomError("NotAllowedError", $"Failed to execute '{method}' on 'CSSStyleSheet': Can't call {method} on non-constructed CSSStyleSheets.");
     }
 }

@@ -401,7 +401,9 @@ public static class WebAudioScript
               const h = self(this);
               h.destination = new AudioDestinationNode(KEY, this, native.destination(graph));
               h.listener = new AudioListener(KEY, graph);
+              h.audioWorklet = new AudioWorklet(KEY, this);
             }
+            get audioWorklet() { return self(this).audioWorklet; }
             get destination() { return self(this).destination; }
             get listener() { return self(this).listener; }
             get sampleRate() { return native.rate(self(this).graph); }
@@ -444,6 +446,135 @@ public static class WebAudioScript
           }
           handler(BaseAudioContext.prototype, 'statechange');
 
+          // AudioWorklet (#1511): the context's AudioWorkletGlobalScope runs on its rendering thread; addModule evaluates a module there.
+          class AudioWorklet {
+            constructor(key, context) {
+              if (key !== KEY) throw new TypeError('Illegal constructor');
+              H.set(this, { context });
+            }
+            addModule(moduleURL) {
+              const graph = self(self(this).context).graph;
+              let href;
+              try { href = new URL(String(moduleURL), document.baseURI).href; } catch (e) {
+                return Promise.reject(new DOMException(`Failed to execute 'addModule' on 'Worklet': Failed to resolve module specifier '${moduleURL}'.`, 'SyntaxError'));
+              }
+              return new Promise((resolve, reject) => {
+                const started = native.addModule(graph, href, (error) => error === null ? resolve() : reject(new DOMException(error, 'AbortError')));
+                if (!started) reject(new DOMException("Failed to execute 'addModule' on 'Worklet': AudioWorklet is not available.", 'AbortError'));
+              });
+            }
+          }
+
+          class AudioParamMap {
+            constructor(key, map) {
+              if (key !== KEY) throw new TypeError('Illegal constructor');
+              H.set(this, map);
+            }
+            get size() { return self(this).size; }
+            get(name) { return self(this).get(name); }
+            has(name) { return self(this).has(name); }
+            keys() { return self(this).keys(); }
+            values() { return self(this).values(); }
+            entries() { return self(this).entries(); }
+            forEach(callback, thisArg) { self(this).forEach((value, key) => callback.call(thisArg, value, key, this)); }
+            [Symbol.iterator]() { return self(this).entries(); }
+          }
+
+          class AudioWorkletNode extends AudioNode {
+            constructor(context, name, options) {
+              if (!(context instanceof BaseAudioContext)) throw new TypeError("Failed to construct 'AudioWorkletNode': parameter 1 is not of type 'BaseAudioContext'.");
+              if (arguments.length < 2) throw new TypeError("Failed to construct 'AudioWorkletNode': 2 arguments required, but only 1 present.");
+              if (options !== undefined && options !== null && typeof options !== 'object' && typeof options !== 'function') throw new TypeError("Failed to construct 'AudioWorkletNode': The provided value is not of type 'AudioWorkletNodeOptions'.");
+              options = options ?? {};
+              name = String(name);
+              const graph = self(context).graph;
+              const descriptors = native.workletProcessor(graph, name);
+              if (descriptors === null) throw new DOMException(`Failed to construct 'AudioWorkletNode': AudioWorkletNode cannot be created: The node name '${name}' is not defined in AudioWorkletGlobalScope.`, 'InvalidStateError');
+              const inputs = options.numberOfInputs === undefined ? 1 : Number(options.numberOfInputs) >>> 0;
+              const outputs = options.numberOfOutputs === undefined ? 1 : Number(options.numberOfOutputs) >>> 0;
+              const counts = options.outputChannelCount === undefined ? [] : Array.from(options.outputChannelCount, (c) => Number(c) >>> 0);
+              const processorOptions = { numberOfInputs: inputs, numberOfOutputs: outputs };
+              if (options.outputChannelCount !== undefined) processorOptions.outputChannelCount = counts;
+              if (options.parameterData !== undefined) processorOptions.parameterData = options.parameterData;
+              if (options.processorOptions !== undefined) processorOptions.processorOptions = options.processorOptions;
+              const channel = new MessageChannel();
+              let target = null;
+              const handle = native.workletNode(graph, name, inputs, outputs, counts, { options: processorOptions, port: channel.port2 }, [channel.port2], (message) => {
+                if (!target) return;
+                target.dispatchEvent(typeof ErrorEvent === 'function' ? new ErrorEvent('processorerror', { message }) : new Event('processorerror'));
+              });
+              super(KEY, context, handle);
+              target = this;
+              const map = new Map();
+              for (const n of descriptors) map.set(n, new AudioParam(KEY, native.param(handle, n)));
+              if (options.parameterData !== undefined && options.parameterData !== null) {
+                for (const [n, v] of Object.entries(options.parameterData)) if (map.has(n)) map.get(n).value = v;
+              }
+              Object.assign(self(this), { port: channel.port1, parameters: new AudioParamMap(KEY, map) });
+              apply(this, options, []);
+            }
+            get port() { return self(this).port; }
+            get parameters() { return self(this).parameters; }
+          }
+          handler(AudioWorkletNode.prototype, 'processorerror');
+
+          // MediaStream sources (#1511): the sound of a getUserMedia track of this document, at the context's rate.
+          const trackSource = (context, track, what) => {
+            const handle = native.trackSource(self(context).graph, String(track.id));
+            if (handle === null) throw new DOMException(`Failed to construct '${what}': The MediaStreamTrack is not a live audio track of this document.`, 'InvalidStateError');
+            return handle;
+          };
+          class MediaStreamAudioSourceNode extends AudioNode {
+            constructor(context, options) {
+              if (!(context instanceof AudioContext)) throw new TypeError("Failed to construct 'MediaStreamAudioSourceNode': parameter 1 is not of type 'AudioContext'.");
+              const stream = options?.mediaStream;
+              if (typeof MediaStream !== 'function' || !(stream instanceof MediaStream)) throw new TypeError("Failed to construct 'MediaStreamAudioSourceNode': Failed to read the 'mediaStream' property from 'MediaStreamAudioSourceOptions': Required member is undefined.");
+              // Web Audio 1.24.1: the audio track whose id comes first in code unit order.
+              const tracks = stream.getAudioTracks().slice().sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+              if (tracks.length === 0) throw new DOMException("Failed to construct 'MediaStreamAudioSourceNode': MediaStream has no audio track", 'InvalidStateError');
+              super(KEY, context, trackSource(context, tracks[0], 'MediaStreamAudioSourceNode'));
+              self(this).stream = stream;
+            }
+            get mediaStream() { return self(this).stream; }
+          }
+          class MediaStreamTrackAudioSourceNode extends AudioNode {
+            constructor(context, options) {
+              if (!(context instanceof AudioContext)) throw new TypeError("Failed to construct 'MediaStreamTrackAudioSourceNode': parameter 1 is not of type 'AudioContext'.");
+              const track = options?.mediaStreamTrack;
+              if (typeof MediaStreamTrack !== 'function' || !(track instanceof MediaStreamTrack)) throw new TypeError("Failed to construct 'MediaStreamTrackAudioSourceNode': Failed to read the 'mediaStreamTrack' property from 'MediaStreamTrackAudioSourceOptions': Required member is undefined.");
+              if (track.kind !== 'audio') throw new DOMException("Failed to construct 'MediaStreamTrackAudioSourceNode': MediaStreamTrack must be an audio track", 'InvalidStateError');
+              super(KEY, context, trackSource(context, track, 'MediaStreamTrackAudioSourceNode'));
+            }
+          }
+
+          // MediaElementAudioSourceNode (#1511): the element's sound goes into the graph instead of the device; one per element.
+          class MediaElementAudioSourceNode extends AudioNode {
+            constructor(context, options) {
+              if (!(context instanceof AudioContext)) throw new TypeError("Failed to construct 'MediaElementAudioSourceNode': parameter 1 is not of type 'AudioContext'.");
+              const element = options?.mediaElement;
+              if (typeof HTMLMediaElement !== 'function' || !(element instanceof HTMLMediaElement)) throw new TypeError("Failed to construct 'MediaElementAudioSourceNode': Failed to read the 'mediaElement' property from 'MediaElementAudioSourceOptions': Required member is undefined.");
+              const handle = native.elementSource(self(context).graph, element);
+              if (handle === null) throw new DOMException("Failed to construct 'MediaElementAudioSourceNode': HTMLMediaElement already connected previously to a different MediaElementSourceNode.", 'InvalidStateError');
+              super(KEY, context, handle);
+              self(this).element = element;
+            }
+            get mediaElement() { return self(this).element; }
+          }
+
+          // MediaStreamAudioDestinationNode (#1511): what its input renders is the sound of a new live audio track of its stream.
+          class MediaStreamAudioDestinationNode extends AudioNode {
+            constructor(context, options) {
+              if (!(context instanceof AudioContext)) throw new TypeError("Failed to construct 'MediaStreamAudioDestinationNode': parameter 1 is not of type 'AudioContext'.");
+              const channels = options?.channelCount === undefined ? 2 : Number(options.channelCount);
+              if (!(channels >= 1 && channels <= 32)) throw new DOMException(`Failed to construct 'MediaStreamAudioDestinationNode': The number of channels provided (${options.channelCount}) is outside the range [1, 32].`, 'NotSupportedError');
+              const made = native.streamDestination(self(context).graph, channels >>> 0);
+              if (made === null) throw new DOMException("Failed to construct 'MediaStreamAudioDestinationNode': Media stream destinations are not available.", 'NotSupportedError');
+              super(KEY, context, made[0]);
+              self(this).stream = made[1];
+            }
+            get stream() { return self(this).stream; }
+          }
+
           class AudioContext extends BaseAudioContext {
             constructor(options = {}) {
               const rate = options?.sampleRate;
@@ -475,9 +606,10 @@ public static class WebAudioScript
             resume() { return self(this).closing ? Promise.reject(new DOMException("Failed to execute 'resume' on 'AudioContext': Cannot resume a context that is being closed or has already been closed.", 'InvalidStateError')) : this.change('resume'); }
             suspend() { return this.change('suspend'); }
             close() { return this.change('close'); }
-            createMediaElementSource() { throw new DOMException('Media element sources are not supported.', 'NotSupportedError'); }
-            createMediaStreamSource() { throw new DOMException('Media stream sources are not supported.', 'NotSupportedError'); }
-            createMediaStreamDestination() { throw new DOMException('Media stream destinations are not supported.', 'NotSupportedError'); }
+            createMediaElementSource(mediaElement) { return new MediaElementAudioSourceNode(this, { mediaElement }); }
+            createMediaStreamSource(mediaStream) { return new MediaStreamAudioSourceNode(this, { mediaStream }); }
+            createMediaStreamTrackSource(mediaStreamTrack) { return new MediaStreamTrackAudioSourceNode(this, { mediaStreamTrack }); }
+            createMediaStreamDestination(options) { return new MediaStreamAudioDestinationNode(this, options); }
           }
 
           class OfflineAudioCompletionEvent extends Event {
@@ -586,7 +718,8 @@ public static class WebAudioScript
             BaseAudioContext, AudioContext, OfflineAudioContext, OfflineAudioCompletionEvent, AudioBuffer, PeriodicWave, AudioParam, AudioListener,
             AudioNode, AudioDestinationNode, AudioScheduledSourceNode, GainNode, OscillatorNode, AudioBufferSourceNode, ConstantSourceNode,
             BiquadFilterNode, IIRFilterNode, DelayNode, DynamicsCompressorNode, ConvolverNode, WaveShaperNode, StereoPannerNode, PannerNode,
-            AnalyserNode, ChannelSplitterNode, ChannelMergerNode,
+            AnalyserNode, ChannelSplitterNode, ChannelMergerNode, AudioWorklet, AudioWorkletNode, AudioParamMap,
+            MediaElementAudioSourceNode, MediaStreamAudioSourceNode, MediaStreamTrackAudioSourceNode, MediaStreamAudioDestinationNode,
           })) define(name, value);
         })
         """;

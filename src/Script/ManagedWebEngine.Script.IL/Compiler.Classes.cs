@@ -89,7 +89,7 @@ internal sealed partial class Compiler
         var callee = CalleeRef();
         var result = E.Variable(typeof(object), "superResult");
         return E.Block(typeof(object), [result],
-            E.Assign(result, E.Call(Cr(nameof(ClassRuntime.SuperConstruct)), callee, newTarget, Arguments(call.Arguments))),
+            E.Assign(result, E.Call(Cr(nameof(ClassRuntime.SuperConstruct)), callee, newTarget, CallArguments(call, call.Arguments))),
             E.Assign(thisSlot, E.Call(Cr(nameof(ClassRuntime.BindThis)), thisSlot, result)),
             E.Call(Cr(nameof(ClassRuntime.InitializeFields)), result, callee));
     }

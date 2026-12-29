@@ -130,6 +130,33 @@ public sealed class TestMediaBackendThroughProcessContractTests : MediaBackendCo
         Assert.NotEqual(MediaSupport.No, client.CanPlayType(type));
     }
 
+    // A MediaElementAudioSourceNode out of process (#1511): the served player's sound comes to the renderer as blocks of PCM
+    // while a sink takes it, and goes back to the device when the sink is gone.
+    [Fact]
+    public async Task A_players_sound_comes_to_the_renderer_while_an_audio_sink_takes_it()
+    {
+        var (bytes, type, _, _) = Resource();
+        var inner = new TestMediaBackend();
+        var client = Serve(inner);
+        using var player = client.CreatePlayer(new MemoryMediaByteSource(bytes, type), new RecordingFrameSink());
+        var received = new TaskCompletionSource<AudioSamples>(TaskCreationOptions.RunContinuationsAsynchronously);
+        player.SetAudioSink(new FirstBlock(received));
+        Assert.True(SpinWait.SpinUntil(() => inner.Players is [{ AudioSink: not null }], TimeSpan.FromSeconds(10)), "The served player got no sink.");
+
+        inner.Players[0].AudioSink!.Write(new AudioSamples(48000, 2, new[] { 0.25f, -0.25f, 0.5f, -0.5f }, 1.5));
+        var block = await received.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        Assert.Equal((48000, 2, 1.5), (block.SampleRate, block.Channels, block.Time));
+        Assert.Equal([0.25f, -0.25f, 0.5f, -0.5f], block.Samples.ToArray());
+
+        player.SetAudioSink(null);
+        Assert.True(SpinWait.SpinUntil(() => inner.Players[0].AudioSink is null, TimeSpan.FromSeconds(10)), "The served player kept its sink.");
+    }
+
+    private sealed class FirstBlock(TaskCompletionSource<AudioSamples> received) : IAudioSampleSink
+    {
+        public void Write(AudioSamples samples) => received.TrySetResult(samples with { Samples = samples.Samples.ToArray() });
+    }
+
     private MediaClient Serve(TestMediaBackend backend) => Serve(backend, backend);
 
     private MediaClient Serve(TestMediaBackend inner, IMediaBackend backend)

@@ -3,6 +3,7 @@ using Jint.Native;
 using Jint.Runtime;
 using Jint.Runtime.Interop;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Script.Bindings;
 
 namespace ManagedWebEngine.Script.Jint.Bindings;
 
@@ -15,7 +16,7 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 internal sealed class FullscreenBindings
 {
     /// <summary>The script URL of the Fullscreen API's JavaScript; never a page position.</summary>
-    public const string SourceUrl = "managedwebengine:fullscreen-bindings";
+    public const string SourceUrl = FullscreenScript.SourceUrl;
 
     private readonly Engine _engine;
     private readonly IScriptHost _host;
@@ -63,32 +64,5 @@ internal sealed class FullscreenBindings
     // Parsed once per process: every document's realm evaluates the same script.
     private static readonly Prepared<Acornima.Ast.Script> Prepared = Engine.PrepareScript(Source, SourceUrl);
 
-    private const string Source = """
-        (function (native) {
-          'use strict';
-          const method = (proto, name, fn) => Object.defineProperty(proto, name, { value: fn, writable: true, enumerable: true, configurable: true });
-          const getter = (proto, name, get) => Object.defineProperty(proto, name, { get, enumerable: true, configurable: true });
-          const settle = (what, iface, start) => new Promise((resolve, reject) => {
-            const started = start((error) => {
-              if (error === null) resolve();
-              else reject(new TypeError(`Failed to execute '${what}' on '${iface}': ${error}`));
-            });
-            if (!started) reject(new TypeError(`Failed to execute '${what}' on '${iface}': Fullscreen is not supported`));
-          });
-          const element = (o) => { if (!(o instanceof Element)) throw new TypeError('Illegal invocation'); return o; };
-          const document = (o) => { if (!(o instanceof Document)) throw new TypeError('Illegal invocation'); return o; };
-
-          method(Element.prototype, 'requestFullscreen', function requestFullscreen(options) {
-            const self = element(this);
-            return settle('requestFullscreen', 'Element', (done) => native.request(self, done));
-          });
-          method(Document.prototype, 'exitFullscreen', function exitFullscreen() {
-            document(this);
-            return settle('exitFullscreen', 'Document', (done) => native.exit(done));
-          });
-          getter(Document.prototype, 'fullscreenElement', function () { return native.element(document(this)); });
-          getter(Document.prototype, 'fullscreenEnabled', function () { document(this); return native.enabled(); });
-          getter(Document.prototype, 'fullscreen', function () { return native.element(document(this)) !== null; });
-        })
-        """;
+    private const string Source = FullscreenScript.Source;
 }

@@ -21,7 +21,8 @@ internal sealed partial class Compiler
     /// Compiles a module: its scope holds its vars, functions, lexical declarations and its imports (lexical constants
     /// whose slot holds an <see cref="ImportBinding"/> or the namespace object), and <c>*default*</c>.
     /// </summary>
-    public static ModuleCode CompileModule(Parser.Program program, string source, ModuleRecord module, out CompileScope scope)
+    public static ModuleCode CompileModule(Parser.Program program, string source, ModuleRecord module, out CompileScope scope,
+        DebugScript? debug = null)
     {
         var fn = new FunctionContext(true);
         var global = new CompileScope(null, null);
@@ -43,7 +44,7 @@ internal sealed partial class Compiler
             scope.Add(DefaultBinding, exportDefault.Declaration is not FunctionDeclaration, false);
         }
 
-        var compiler = new Compiler(fn, scope, source);
+        var compiler = new Compiler(fn, scope, source) { _debug = debug };
         var env = E.Variable(typeof(Env), "moduleEnv");
         scope.EnvVar = env;
         var init = new List<E>();
