@@ -274,6 +274,8 @@ public static class MediaCaptureScript
           define('InputDeviceInfo', InputDeviceInfo);
           define('OverconstrainedError', OverconstrainedError);
           Object.defineProperty(Navigator.prototype, 'mediaDevices', { get() { return mediaDevices; }, enumerable: true, configurable: true });
+          // A MediaStreamAudioDestinationNode's stream (#1511): its one live track, which the host made (JSON as getUserMedia's).
+          return (json) => new MediaStream([new MediaStreamTrack(KEY, JSON.parse(json), false)]);
         })
         """;
 }
