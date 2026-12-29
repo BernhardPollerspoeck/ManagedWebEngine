@@ -65,10 +65,10 @@ internal sealed partial class Realm : IScriptRealm
                 // and AbortSignal (#1492).
                 Bindings = new DomBindings(this, options.Document);
             }
-            else if (options.Worker is not null)
+            else if (options.Worker is not null || options.AudioWorklet is not null)
             {
-                // A dedicated worker's global scope (#1493), as in Jint: the event interfaces over a document no script can
-                // reach, no DOM.
+                // A dedicated worker's global scope (#1493) or an AudioWorkletGlobalScope (#1511, #1571), as in Jint: the event
+                // interfaces over a document no script can reach, no DOM.
                 var scope = Url.TryParse(options.DocumentUrl, null, out var url) || Url.TryParse("about:blank", null, out url) ? url! : null!;
                 Bindings = new DomBindings(this, new Document(scope), worker: true);
             }
@@ -78,7 +78,20 @@ internal sealed partial class Realm : IScriptRealm
             Operations.CurrentRealm = previous;
         }
 
-        if (Bindings is not null)
+        if (Bindings is not null && options.AudioWorklet is { } worklet)
+        {
+            // An AudioWorkletGlobalScope (#1511), as in Jint: the events and MessagePort for the processors' ports, no DOM, no
+            // network; MessageEvent comes from the worklet's own script, which the messaging bindings then take.
+            RunBindingScript("(() => " + AudioWorkletScript.MessageEventSource + ")", AudioWorkletScript.SourceUrl, []);
+            InstallMessaging();
+            _ = new AudioWorkletBindings(this, worklet);
+            // WebAssembly in the worklet scope too, as in Jint; no WebAssembly global without the host's engine.
+            if (Host.Wasm is { } wasm)
+            {
+                _wasm = new WasmBindings(this, wasm, options.Limits.WasmCallTimeout);
+            }
+        }
+        else if (Bindings is not null)
         {
             // The network and data APIs (#1492): the streams' and the network's shared JavaScript, each a job of its own.
             Bindings.DataTransfers = new NetworkBindings(this, options.DocumentUrl);
@@ -113,7 +126,7 @@ internal sealed partial class Realm : IScriptRealm
                 _ = new FullscreenBindings(this, Bindings);
                 _ = new PermissionsBindings(this);
                 // Media Capture and Streams (#1506, #1578): the JavaScript Jint runs, over the host's capture devices.
-                _ = new MediaCaptureBindings(this, Bindings);
+                var capture = new MediaCaptureBindings(this, Bindings);
                 // WebAuthn and the async Clipboard API (#1494), as in Jint only in a window and a secure context ([SecureContext]);
                 // WebCodecs (#1512, #1578) likewise [SecureContext], as in Jint: an http page reaches no codec of the host.
                 if (options.SecureContext)
@@ -123,7 +136,7 @@ internal sealed partial class Realm : IScriptRealm
                     _ = new WebCodecsBindings(this, Bindings);
                 }
                 // Web Audio (#1510, #1579): the JavaScript Jint runs, over the audio graphs the host keeps.
-                _ = new WebAudioBindings(this, Bindings);
+                _ = new WebAudioBindings(this, Bindings, capture.StreamOf);
             }
 
             // WebAssembly (#1253, #1258, #1496): the JavaScript Jint runs; no WebAssembly global without the host's engine.
