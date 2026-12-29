@@ -117,4 +117,30 @@ public sealed class ModuleTests
         Assert.True(result.Succeeded, result.Error?.Message);
         Assert.Equal("from lib", string.Join("\n", _host.Lines));
     }
+
+    /// <summary>
+    /// import() in a function that runs after its script ended (a timer, a promise job, a function of another script's
+    /// call) resolves against the URL of the script the function is in, not the document's (#1571; Blazor's
+    /// blazor.webassembly.js imports ./dotnet.js so).
+    /// </summary>
+    [Fact]
+    public void DynamicImportFromACallbackResolvesAgainstTheFunctionsScript()
+    {
+        _host.Modules[Base + "_framework/dotnet.js"] = "export const value = 'framework';";
+        _host.Modules[Base + "dotnet.js"] = "export const value = 'document';";
+
+        var first = _realm.Evaluate(new ScriptSource("""
+            function start() { return import('./dotnet.js').then(ns => console.log('call ' + ns.value)); }
+            setTimeout(() => import('./dotnet.js').then(ns => console.log('timer ' + ns.value)), 0);
+            Promise.resolve().then(() => { const later = () => import('./dotnet.js'); return later(); })
+                .then(ns => console.log('job ' + ns.value));
+            """, Base + "_framework/blazor.js"));
+        var second = _realm.Evaluate(new ScriptSource("start(); import('./dotnet.js').then(ns => console.log('page ' + ns.value));", Base + "index.html"));
+        _host.RunEventLoop(_realm);
+
+        Assert.True(first.Succeeded, first.Error?.Message);
+        Assert.True(second.Succeeded, second.Error?.Message);
+        var lines = _host.Lines.Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal(["call framework", "job framework", "page document", "timer framework"], lines);
+    }
 }

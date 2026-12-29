@@ -404,6 +404,18 @@ public sealed partial class MediaTests
     }
 
     [Fact]
+    public async Task An_audio_context_reads_latencyHint_as_a_category_or_a_double()
+    {
+        // WebIDL's union (#1573): a number is the double; anything else, also null and a boolean, becomes the category's string.
+        await using var session = await Session.OpenAsync("<p>web audio</p>");
+        Assert.Equal("\"TypeError,TypeError,TypeError,ok,ok\"", await session.EvaluateAsync("""
+            [null, true, Infinity, 0.02, 'playback'].map((latencyHint) => {
+              try { new AudioContext({ latencyHint }).close(); return 'ok'; } catch (e) { return e.name; }
+            }).join()
+            """));
+    }
+
+    [Fact]
     public async Task An_audio_context_waits_for_activation_then_renders_into_the_audio_output_with_its_events()
     {
         await using var session = await Session.OpenAsync("<p style='height:200px'>web audio</p>");

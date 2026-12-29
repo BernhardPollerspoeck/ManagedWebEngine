@@ -177,7 +177,14 @@ internal sealed class AudioParam : IAudioParam
         CheckTime(time);
         lock (_graph.Sync)
         {
-            _events.RemoveAll(e => e.Time >= time);
+            // Web Audio 1.6.2: also a value curve still running at the cancel time goes, with everything after it, as in Chrome's
+            // AudioParamTimeline::CancelScheduledValues.
+            var first = _events.FindIndex(e => e.Time >= time || e.Kind == EventKind.SetValueCurve && e.End > time);
+            if (first >= 0)
+            {
+                _events.RemoveRange(first, _events.Count - first);
+            }
+
             _dirty = true;
         }
     }
@@ -187,6 +194,15 @@ internal sealed class AudioParam : IAudioParam
         CheckTime(time);
         lock (_graph.Sync)
         {
+            // A value curve that starts at the cancel time goes with everything after it and the value before it is held, as in
+            // Chrome's AudioParamTimeline::CancelAndHoldAtTime.
+            var curveNow = _events.FindIndex(e => e.Kind == EventKind.SetValueCurve && e.Time == time);
+            if (curveNow >= 0)
+            {
+                _events.RemoveRange(curveNow, _events.Count - curveNow);
+                _dirty = true;
+            }
+
             Prepare();
             var held = (float)ValueAt(time, Segment(time));
             var next = _events.FindIndex(e => e.Time > time);
@@ -231,8 +247,10 @@ internal sealed class AudioParam : IAudioParam
 
         foreach (var e in _events)
         {
+            // Web Audio 1.6.2: no event in [T, T + D) of a curve, and no event after a new curve's T and before its end; an event at
+            // a new curve's own start time is fine (a ramp or a set value that ends where the curve begins).
             var overlaps = e.Kind == EventKind.SetValueCurve && added.Time >= e.Time && added.Time < e.End
-                || added.Kind == EventKind.SetValueCurve && e.Time >= added.Time && e.Time < added.End;
+                || added.Kind == EventKind.SetValueCurve && e.Time > added.Time && e.Time < added.End;
             if (overlaps)
             {
                 throw new WebAudioException("NotSupportedError", $"setValueCurveAtTime overlaps an event at {e.Time} (curve from {(e.Kind == EventKind.SetValueCurve ? e.Time : added.Time)}).");
@@ -323,7 +341,16 @@ internal sealed class AudioParam : IAudioParam
             var fraction = span <= 0 ? 1 : (time - t0) / span;
             if (ramp.Kind == EventKind.LinearRamp)
             {
-                return v0 + (ramp.Value - v0) * fraction;
+                // In float, as Chrome's AudioParamTimeline::ProcessLinearRamp: value1 + x * (value2 - value1). So a ramp on a
+                // parameter and the same ramp on the input that adds to its value give the same float (k-rate-audiobuffersource-connections).
+                if (span <= 0)
+                {
+                    return ramp.Value;
+                }
+
+                // A span at or below FLT_MIN would overflow 1 / span in float (and 0 * infinity is NaN): Chrome takes 0 there.
+                var x = (float)((time - t0) * (span <= 1.17549435E-38 ? 0f : (float)(1 / span)));
+                return (float)v0 + x * ((float)ramp.Value - (float)v0);
             }
 
             return v0 == 0 || v0 * ramp.Value < 0 ? v0 : v0 * Math.Pow(ramp.Value / v0, fraction);
@@ -402,6 +429,8 @@ internal sealed class AudioParam : IAudioParam
             }
         }
 
+        // The value attribute is the intrinsic value (Web Audio 1.6.3, [[current value]]): what the inputs add is not part of it.
+        var intrinsic = Values[0];
         if (Inputs.Count > 0)
         {
             Constant = false;
@@ -427,6 +456,6 @@ internal sealed class AudioParam : IAudioParam
             Values[i] = float.IsNaN(v) ? DefaultValue : Math.Clamp(v, MinValue, MaxValue);
         }
 
-        _last = Values[0];
+        _last = Inputs.Count == 0 ? Values[0] : float.IsNaN(intrinsic) ? DefaultValue : Math.Clamp(intrinsic, MinValue, MaxValue);
     }
 }

@@ -33,6 +33,11 @@ public static class WebAudioScript
             });
           };
           const finite = (v, what) => { const n = Number(v); if (!Number.isFinite(n)) throw new TypeError(`Failed to set the '${what}' property: The provided float value is non-finite.`); return n; };
+          // WebIDL float: a value that is non-finite as a float (also one beyond the float range) is a TypeError.
+          const floats = (what, values) => values.map((v) => { const n = Math.fround(Number(v)); if (!Number.isFinite(n)) throw new TypeError(`Failed to execute '${what}': The provided float value is non-finite.`); return n; });
+          // A view on a SharedArrayBuffer (also a shared WebAssembly memory's in a realm without the global), which a WebIDL
+          // argument without [AllowShared] refuses.
+          const shared = (view) => Object.prototype.toString.call(view.buffer) === '[object SharedArrayBuffer]';
           const self = (o) => { const h = H.get(o); if (h === undefined) throw new TypeError('Illegal invocation'); return h; };
 
           class AudioBuffer {
@@ -66,6 +71,7 @@ public static class WebAudioScript
             copyFromChannel(destination, channel, start = 0) {
               const h = self(this);
               if (!(destination instanceof Float32Array)) throw new TypeError("Failed to execute 'copyFromChannel' on 'AudioBuffer': parameter 1 is not of type 'Float32Array'.");
+              if (shared(destination)) throw new TypeError("Failed to execute 'copyFromChannel' on 'AudioBuffer': The provided ArrayBufferView value must not be shared.");
               channel = Number(channel) >>> 0; start = Number(start) >>> 0;
               if (channel >= h.data.length) throw new DOMException(`Failed to execute 'copyFromChannel' on 'AudioBuffer': The channelNumber provided (${channel}) is outside the range [0, ${h.data.length - 1}].`, 'IndexSizeError');
               if (start < h.length) destination.set(h.data[channel].subarray(start, start + destination.length));
@@ -73,6 +79,7 @@ public static class WebAudioScript
             copyToChannel(source, channel, start = 0) {
               const h = self(this);
               if (!(source instanceof Float32Array)) throw new TypeError("Failed to execute 'copyToChannel' on 'AudioBuffer': parameter 1 is not of type 'Float32Array'.");
+              if (shared(source)) throw new TypeError("Failed to execute 'copyToChannel' on 'AudioBuffer': The provided ArrayBufferView value must not be shared.");
               channel = Number(channel) >>> 0; start = Number(start) >>> 0;
               if (channel >= h.data.length) throw new DOMException(`Failed to execute 'copyToChannel' on 'AudioBuffer': The channelNumber provided (${channel}) is outside the range [0, ${h.data.length - 1}].`, 'IndexSizeError');
               if (start < h.length) h.data[channel].set(source.subarray(0, h.length - start), start);
@@ -86,8 +93,8 @@ public static class WebAudioScript
               if (real !== undefined && imag !== undefined && real.length !== imag.length) throw new DOMException(`Failed to construct 'PeriodicWave': real and imag lengths must match (${real.length} != ${imag.length}).`, 'IndexSizeError');
               const n = real?.length ?? imag?.length ?? 2;
               if (n < 2) throw new DOMException(`Failed to construct 'PeriodicWave': The length of the coefficient arrays (${n}) must be at least 2.`, 'IndexSizeError');
-              real = real === undefined ? new Float32Array(n) : Float32Array.from(real);
-              imag = imag === undefined ? (() => { const a = new Float32Array(n); if (options.real === undefined) a[1] = 1; return a; })() : Float32Array.from(imag);
+              real = real === undefined ? new Float32Array(n) : Float32Array.from(floats('createPeriodicWave', Array.from(real)));
+              imag = imag === undefined ? (() => { const a = new Float32Array(n); if (options.real === undefined) a[1] = 1; return a; })() : Float32Array.from(floats('createPeriodicWave', Array.from(imag)));
               H.set(this, { real, imag, disableNormalization: !!options.disableNormalization });
             }
           }
@@ -125,8 +132,11 @@ public static class WebAudioScript
                 Object.defineProperty(this, name, { value: new AudioParam(KEY, native.listener(graph, name)), enumerable: true });
               }
             }
-            setPosition(x, y, z) { this.positionX.value = x; this.positionY.value = y; this.positionZ.value = z; }
-            setOrientation(x, y, z, ux, uy, uz) { this.forwardX.value = x; this.forwardY.value = y; this.forwardZ.value = z; this.upX.value = ux; this.upY.value = uy; this.upZ.value = uz; }
+            setPosition(x, y, z) { [x, y, z] = floats('setPosition', [x, y, z]); this.positionX.value = x; this.positionY.value = y; this.positionZ.value = z; }
+            setOrientation(x, y, z, ux, uy, uz) {
+              [x, y, z, ux, uy, uz] = floats('setOrientation', [x, y, z, ux, uy, uz]);
+              this.forwardX.value = x; this.forwardY.value = y; this.forwardZ.value = z; this.upX.value = ux; this.upY.value = uy; this.upZ.value = uz;
+            }
           }
 
           // A node the page holds no more is released, so the graph stops rendering it once it is silent for good.
@@ -202,8 +212,19 @@ public static class WebAudioScript
             }
           };
 
+          // The destination has no output for the page (Web Audio 1.6: numberOfOutputs 0); a realtime destination takes 1 to
+          // maxChannelCount channels, an offline one only the context's channel count.
           class AudioDestinationNode extends AudioNode {
             get maxChannelCount() { return self(self(this).context).channels; }
+            get numberOfOutputs() { self(this); return 0; }
+            get channelCount() { return super.channelCount; }
+            set channelCount(v) {
+              const n = Number(v) >>> 0, max = this.maxChannelCount;
+              if (n > max || (n >= 1 && self(this).context instanceof OfflineAudioContext && n !== max)) {
+                throw new DOMException(`Failed to set the 'channelCount' property on 'AudioDestinationNode': The channel count provided (${n}) is outside the range [1, ${max}].`, 'IndexSizeError');
+              }
+              super.channelCount = v;
+            }
           }
 
           // A started source stays alive until its ended event (Web Audio 1.4.1): its context holds it, not only the page.
@@ -356,8 +377,8 @@ public static class WebAudioScript
               apply(this, options, ['panningModel', 'distanceModel', 'positionX', 'positionY', 'positionZ', 'orientationX', 'orientationY', 'orientationZ',
                 'refDistance', 'maxDistance', 'rolloffFactor', 'coneInnerAngle', 'coneOuterAngle', 'coneOuterGain']);
             }
-            setPosition(x, y, z) { this.positionX.value = x; this.positionY.value = y; this.positionZ.value = z; }
-            setOrientation(x, y, z) { this.orientationX.value = x; this.orientationY.value = y; this.orientationZ.value = z; }
+            setPosition(x, y, z) { [x, y, z] = floats('setPosition', [x, y, z]); this.positionX.value = x; this.positionY.value = y; this.positionZ.value = z; }
+            setOrientation(x, y, z) { [x, y, z] = floats('setOrientation', [x, y, z]); this.orientationX.value = x; this.orientationY.value = y; this.orientationZ.value = z; }
           }
           text(PannerNode.prototype, 'panningModel', ['equalpower', 'HRTF']);
           text(PannerNode.prototype, 'distanceModel', ['linear', 'inverse', 'exponential']);
@@ -577,6 +598,15 @@ public static class WebAudioScript
 
           class AudioContext extends BaseAudioContext {
             constructor(options = {}) {
+              // AudioContextOptions is a dictionary; its latencyHint an AudioContextLatencyCategory or a finite double. The
+              // engine renders one quantum ahead whatever the hint, so baseLatency stays the same for every hint.
+              if (options !== null && typeof options !== 'object' && typeof options !== 'function') throw new TypeError("Failed to construct 'AudioContext': The provided value is not of type 'AudioContextOptions'.");
+              // WebIDL's union: a number is the double, anything else (also null and a boolean) becomes the enum's string.
+              const hint = options?.latencyHint;
+              if (typeof hint === 'number' && !Number.isFinite(hint)) throw new TypeError("Failed to construct 'AudioContext': Failed to read the 'latencyHint' property from 'AudioContextOptions': The provided double value is non-finite.");
+              if (hint !== undefined && typeof hint !== 'number' && !['interactive', 'balanced', 'playback'].includes(String(hint))) {
+                throw new TypeError(`Failed to construct 'AudioContext': Failed to read the 'latencyHint' property from 'AudioContextOptions': The provided value '${String(hint)}' is not a valid enum value of type AudioContextLatencyCategory.`);
+              }
               const rate = options?.sampleRate;
               if (rate !== undefined && !(Number(rate) >= 3000 && Number(rate) <= 768000)) throw new DOMException(`Failed to construct 'AudioContext': The hardware sample rate provided (${rate}) is outside the range [3000, 768000].`, 'NotSupportedError');
               let target = null;

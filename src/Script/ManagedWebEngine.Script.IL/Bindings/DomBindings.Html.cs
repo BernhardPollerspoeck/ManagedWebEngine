@@ -194,6 +194,31 @@ internal sealed partial class DomBindings
                     new StyleDeclarationBlock(() => key.GetAttribute("style") ?? string.Empty, text => key.SetAttribute("style", text), ParseCss, CssNames)))),
                 (self, value) => This<Element>(self).SetAttribute("style", WebIdl.DomString(value))),
             new AttributeMember("dataset", self => Wrap(_datasets.GetValue(This<Element>(self), key => new DatasetData(key)))),
+            // tabIndex, focus() and blur() of HTMLOrSVGElement (HTML 6.6.3 and 6.6.4) through the engine's focus hooks, as
+            // Jint's (#1571; Blazor focuses the heading after each navigation).
+            new AttributeMember("tabIndex", self => (double)FocusOperations.TabIndex(This<Element>(self)),
+                (self, value) => FocusOperations.SetTabIndex(This<Element>(self), Operations.ToInt32(value))),
+            new OperationMember("focus", 0, (self, _) =>
+            {
+                FocusOperations.Focus(This<Element>(self));
+                return Undefined.Value;
+            }),
+            new OperationMember("blur", 0, (self, _) =>
+            {
+                FocusOperations.Blur(This<Element>(self));
+                return Undefined.Value;
+            }),
+            // innerText and outerText (HTML 3.2.7, #1403, #1571): the rendered text the host computes from the layout, set
+            // through the shared RenderedTextOperations, as Jint's.
+            new AttributeMember("innerText", self => Realm.Host.GetInnerText(This<Element>(self)),
+                (self, value) => RenderedTextOperations.SetInnerText(This<Element>(self), NullToEmpty(value))),
+            new AttributeMember("outerText", self => Realm.Host.GetInnerText(This<Element>(self)), (self, value) =>
+            {
+                if (!RenderedTextOperations.SetOuterText(This<Element>(self), NullToEmpty(value)))
+                {
+                    throw DomError("NoModificationAllowedError", "Failed to set the 'outerText' property on 'HTMLElement': The element has no parent.");
+                }
+            }),
         ], HtmlConstructor: true);
         yield return new InterfaceDefinition("HTMLUnknownElement", "HTMLElement", 0, null, []);
         foreach (var definition in HtmlInterfaces.All)

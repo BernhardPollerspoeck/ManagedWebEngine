@@ -89,7 +89,7 @@ internal static class WavDecoder
         return new AudioBufferData(sampleRate, rate == (int)sampleRate ? planar : [.. planar.Select(c => Resample(c, rate, sampleRate))]);
     }
 
-    private static float[] Resample(float[] samples, double from, double to)
+    internal static float[] Resample(float[] samples, double from, double to)
     {
         var length = (int)Math.Ceiling(samples.Length * to / from);
         var result = new float[length];

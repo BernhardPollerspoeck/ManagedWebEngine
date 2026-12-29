@@ -139,7 +139,7 @@ internal sealed partial class Compiler
 
     private E DynamicImport(ImportExpression import) =>
         E.Call(Rt(nameof(Runtime.DynamicImport)), Expr(import.Source), import.Options is null ? UndefinedConstant : Expr(import.Options),
-            E.Constant(CurrentModule(), typeof(ModuleRecord)));
+            E.Constant(CurrentModule(), typeof(ModuleRecord)), CalleeOrNull());
 
     private static bool HasAwait(E body)
     {

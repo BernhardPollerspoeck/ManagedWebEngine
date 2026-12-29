@@ -324,28 +324,51 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
   `the-audiocontext-interface/suspend-with-navigation.html` (it needs the back-forward cache's helpers) and
   `webaudio/idlharness.https.window.js` (it needs the IDL files). Its testharness.js pages run in the nightly run of every
   page (`--wpt-testharness-all`) and in a ticket run that changes them, not in the default one.
-  What still fails (3696 of 3970 subtests pass, measured 2026-12-27 on the webaudio pages alone):
-  - Rendering compared with expected buffers: the sub-sample start and stitching of buffer sources
-    (`sub-sample-buffer-stitching`, `sub-sample-scheduling`), negative and k-rate playback rates
-    (`audiobuffersource-playbackrate-negative`, `audiobuffersource-duration-loop-playbackrate`,
-    `k-rate-audiobuffersource-connections`), the output channel count over time (`audiobuffersource-output-channel-count`,
-    `delaynode-channel-count-1`), the stereo panner's `.value` setter (`the-stereopanner-interface/no-dezippering`),
-    per-sample biquad coefficients (`biquad-automation`), the convolver's precision (`convolution-mono-mono`), the panner's
-    automation and distance and its rounding (`panner-automation-*`, `panner-equalpower*`, `automation-changes`,
-    `test-pannernode-automation`, `k-rate-panner`, `stereopannernode-panning`), HRTF (`offline-hrtf-active-immediately`,
-    `panner-hrtf-negative-elevation`: rendered as equal-power), an oscillator above Nyquist (`detune-limiting`) and the
-    ended event of a source started without a buffer (`audiobuffersource-start-null-buffer`).
-  - Interfaces the engine does not have: `OfflineAudioContext.close` and incremental rendering, `renderSizeHint` and
-    `renderQuantumSize`, `playbackStats`, `setSinkId` (not in #1510), `ScriptProcessorNode`, the `latencyHint` checks,
-    SharedArrayBuffer views, the destination's `channelCount` and `numberOfOutputs`, the `setPosition` and
-    `createPeriodicWave` checks of non-finite values, and some setValueCurve overlap rules (`event-insertion`,
-    `audioparam-setValueCurve-exceptions`, `audioparam-cancel-and-hold`, `cancel-scheduled-values`).
+  Passing since #1573: an oscillator at or above Nyquist is silent (`detune-limiting`), a buffer source started without a
+  buffer ends at once (`audiobuffersource-start-null-buffer`), the `latencyHint` checks, the destination's
+  `channelCount` (1 to `maxChannelCount` for an AudioContext) and `numberOfOutputs` (0), a buffer source outputs one
+  channel when it does not play (`audiobuffersource-output-channel-count`), the equal-power gains of the stereo panner
+  and the panner in double precision (`the-stereopanner-interface/no-dezippering`, `stereopannernode-panning`,
+  `panner-equalpower`, `automation-changes`), the float checks of
+  `setPosition`, `setOrientation` and `createPeriodicWave`, SharedArrayBuffer views refused by `copyFromChannel`
+  and `copyToChannel`, negative playback rates with their loop and offset rules (`audiobuffersource-playbackrate-negative`),
+  the delay's output channel count following the delayed input (`delaynode-channel-count-1`), the sub-sample start
+  of a buffer source at a quantum boundary and its grain duration counted from the start time (`sub-sample-scheduling`;
+  `sub-sample-buffer-stitching` no longer fails at its first boundary but now checks its 88200 samples one by one into
+  the script time limit), the panner's position, orientation and listener followed sample by sample when they change
+  within a quantum, with the azimuth, distance and cone in double precision (`panner-equalpower-stereo`,
+  `panner-automation-equalpower-stereo`, `panner-automation-position`, `test-pannernode-automation`, `k-rate-panner`),
+  a parameter's `value` as its intrinsic value without what its inputs add (`biquad-automation`), linear ramps in
+  float as Chrome computes them (`k-rate-audiobuffersource-connections`, and `audioparam-close`'s ramp shorter than
+  FLT_MIN), a value curve that starts at the time of another event (`audioparam-setValueCurve-exceptions`,
+  `event-insertion`), `cancelScheduledValues` inside a running value curve removing the curve
+  (`cancel-scheduled-values`), `cancelAndHoldAtTime` at the start of a value curve removing it and holding the value
+  before it (`audioparam-cancel-and-hold`), and HRTF on the public-domain IRCAM composite responses Chrome ships
+  (`offline-hrtf-active-immediately`, `panner-hrtf-negative-elevation`; the data set was chosen in #1573).
+  What still fails (3800 of 3973 subtests pass, measured 2026-12-29 in #1573 on the webaudio pages alone; a page at the
+  script time limit counts one subtest, so the total moves with the machine's load; #1510 measured 3696 of 3970):
+  - Rendering compared with expected buffers: the convolver's precision (`convolution-mono-mono`: the convolver works in
+    double precision and renders the page's triangle exactly, every sample its integer; the page divides its largest
+    deviation by the expected value there, which is then the 3.6e-14 left where the expected value is 0, so x/0, and an
+    exact result would be 0/0; the page passes only with float rounding inside the triangle, as Chrome's convolver has;
+    decided in #1573 on 2026-12-29: the convolver stays exact and the page stays open).
+  - Interfaces the engine does not have, deferred in #1573 with their reasons: `renderSizeHint` and `renderQuantumSize`
+    (the renderer's quantum is the fixed 128 frames of the graph contract; another size changes the contract and every
+    node's processing), `OfflineAudioContext.close` and incremental rendering (`startRendering(frames)` and `length:
+    null` build on `renderSizeHint`), `playbackStats` (it needs the underrun and latency figures of a real audio output,
+    which the runner has none of), `ScriptProcessorNode` (deprecated; it needs script callbacks between quanta of the
+    render thread), `setSinkId` (not in #1510).
   - The runner and documents: contexts of removed or navigated frames and other realms
     (`audiocontext-not-fully-active`, `*-detached-execution-context`, `*-after-discard`, `audionode-iframe`,
     `getoutputtimestamp-cross-realm`), real-time pages that wait for a running context the runner never activates
     (`test-analyser-minimum`, `test-analyser-resume-after-suspended`, `constructor-allowed-to-start`,
-    `audiocontext-state-change-after-close`, `audiocontext-suspend-resume`), and pages that hit the script time limit
-    (`k-rate-dynamics-compressor-connections`, `audiochannelmerger-disconnect`, `retrospective-setValueAtTime`).
+    `audiocontext-state-change-after-close`, `audiocontext-suspend-resume`), and pages that hit the script time limit,
+    depending on the machine's load (`k-rate-dynamics-compressor-connections`, `audiochannelmerger-disconnect`,
+    `retrospective-setValueAtTime`, `set-target-conv`, `maxdelay-rounding`, `k-rate-panner` and `automation-changes`,
+    which pass with a longer limit, `audiobuffersource-duration-loop-playbackrate` with its 36000 single assertions,
+    `sub-sample-buffer-stitching` with 88200; these two render within their pages' thresholds, checked in C# in #1573,
+    but even with a 60 s script limit they run into testharness.js's own timeout: the speed of the script engine; decided
+    in #1573 on 2026-12-29: both stay open as pages at the script time limit).
 - AudioWorklet and the MediaStream and MediaElement nodes (#1511), at the same commit: what #1510 left out for them, that is
   `webaudio/the-audio-api/the-audioworklet-interface/` (with `processors/`), `the-mediaelementaudiosourcenode-interface/`,
   `the-mediastreamaudiodestinationnode-interface/`, `the-mediastreamaudiosourcenode-interface/`, `webaudio/js/worklet-recorder.js`,
