@@ -536,6 +536,9 @@ internal sealed partial class Compiler
         return E.Call(Rt(nameof(Runtime.MakeFunction)), E.Constant(template), CurrentEnv(), CalleeOrNull());
     }
 
+    /// <summary>The function whose code is compiled; null in eval code, which has no callee parameter (#1571).</summary>
+    private E CalleeOrNull() => _completion is null ? _fn.Callee : E.Constant(null, typeof(ScriptFunctionObject));
+
     // ----- Statements -----
 
     private E StatementCore(Statement statement)

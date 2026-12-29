@@ -18,7 +18,7 @@ namespace ManagedWebEngine.Host.Headless.Tests;
 /// to 3, and Weather fetches its JSON file. Writes <c>screenshots/blazor/home.png</c> and <c>screenshots/blazor/counter.png</c>
 /// and the time from the navigation to the rendered Home page and to an interactive Counter (report.md, "Blazor WebAssembly").
 /// <see cref="OutOfProcessBlazorTests"/> runs it again with the engine in the renderer process, sandboxed on Linux,
-/// <see cref="OwnEngineBlazorTests"/> with the pages on the own JavaScript engine (Script.IL, #1571), left out of the default run by name for now (tests/run-autotest.sh says why).
+/// <see cref="OwnEngineBlazorTests"/> with the pages on the own JavaScript engine (Script.IL, #1571), part of every run.
 /// <see cref="AotBlazorTests"/> and <see cref="OutOfProcessAotBlazorTests"/> (#1313) do the same checks against the app
 /// published with AOT compilation (<c>-p:RunAOTCompilation=true</c>), which needs the wasm-tools workload;
 /// <c>tests/run-autotest.sh</c> leaves them out by name where it is not installed.

@@ -85,11 +85,6 @@ internal sealed partial class Realm : IScriptRealm
             RunBindingScript("(() => " + AudioWorkletScript.MessageEventSource + ")", AudioWorkletScript.SourceUrl, []);
             InstallMessaging();
             _ = new AudioWorkletBindings(this, worklet);
-            // WebAssembly in the worklet scope too, as in Jint; no WebAssembly global without the host's engine.
-            if (Host.Wasm is { } wasm)
-            {
-                _wasm = new WasmBindings(this, wasm, options.Limits.WasmCallTimeout);
-            }
         }
         else if (Bindings is not null)
         {
@@ -138,23 +133,24 @@ internal sealed partial class Realm : IScriptRealm
                 // Web Audio (#1510, #1579): the JavaScript Jint runs, over the audio graphs the host keeps.
                 _ = new WebAudioBindings(this, Bindings, capture.StreamOf);
             }
-
-            // WebAssembly (#1253, #1258, #1496): the JavaScript Jint runs; no WebAssembly global without the host's engine.
-            if (Host.Wasm is { } wasm)
-            {
-                _wasm = new WasmBindings(this, wasm, options.Limits.WasmCallTimeout);
-            }
         }
 
         if (Bindings is not null)
         {
+            // WebAssembly (#1253, #1258, #1496) in window, worker and worklet realms (#1571), as in Jint: the JavaScript Jint
+            // runs; no WebAssembly global without the host's engine.
+            if (Host.Wasm is { } wasm)
+            {
+                _wasm = new WasmBindings(this, wasm, options.Limits.WasmCallTimeout);
+            }
+
             // crossOriginIsolated on the global of a window, worker or worklet scope, as in Jint (#1571).
             RunBindingScript("(isolated) => { Object.defineProperty(globalThis, 'crossOriginIsolated', { get: () => isolated, enumerable: true, configurable: true }); }",
                 "managedwebengine:cross-origin-isolation", [options.CrossOriginIsolated]);
         }
     }
 
-    // The WebAssembly API of a realm with a document and the host's WebAssembly engine; null otherwise.
+    // The WebAssembly API of a window, worker or worklet realm with the host's WebAssembly engine; null otherwise.
     private readonly WasmBindings? _wasm;
 
     public JsObject ObjectPrototype { get; }
@@ -258,12 +254,19 @@ internal sealed partial class Realm : IScriptRealm
         }
     }
 
+    // The time WebAssembly code ran in this realm so far, in stopwatch ticks (WasmTime).
+    private long _wasmTicks;
+
+    /// <inheritdoc/>
+    public TimeSpan WasmTime => Stopwatch.GetElapsedTime(0, _wasmTicks);
+
     /// <summary>
     /// Moves the deadline of the running job by <paramref name="ticks"/> (stopwatch ticks): the time WebAssembly code ran, which
     /// counts to its own limit, not to the script's (#1258).
     /// </summary>
     internal void ExcludeFromTimeLimit(long ticks)
     {
+        _wasmTicks += ticks;
         if (_deadline != long.MaxValue)
         {
             _deadline += ticks;

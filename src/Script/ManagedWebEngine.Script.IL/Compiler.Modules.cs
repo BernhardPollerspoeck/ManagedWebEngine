@@ -141,9 +141,6 @@ internal sealed partial class Compiler
         E.Call(Rt(nameof(Runtime.DynamicImport)), Expr(import.Source), import.Options is null ? UndefinedConstant : Expr(import.Options),
             E.Constant(CurrentModule(), typeof(ModuleRecord)), CalleeOrNull());
 
-    /// <summary>The function whose code is compiled; null in eval code, which has no callee parameter (#1571).</summary>
-    private E CalleeOrNull() => _completion is null ? _fn.Callee : E.Constant(null, typeof(ScriptFunctionObject));
-
     private static bool HasAwait(E body)
     {
         var finder = new AwaitSearch();

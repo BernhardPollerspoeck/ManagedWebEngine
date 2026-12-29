@@ -95,7 +95,13 @@ internal sealed class WebAudioBindings
         Fn("workletNode", a =>
         {
             // The processor's options and its end of the node's port, as a structured clone with the port transferred.
-            var data = realm.SerializeWithTransfer(a[5], a[6] is JsArray ? WebIdl.Sequence(a[6], value => value, "AudioWorkletNode") : []);
+            var transfer = a[6] is JsArray ? WebIdl.Sequence(a[6], value => value, "AudioWorkletNode") : [];
+            var data = realm.SerializeWithTransfer(a[5], transfer);
+            // The port went to the worklet's realm: detached here, as a port posted with postMessage (and as in Jint).
+            foreach (var port in transfer.OfType<JsObject>())
+            {
+                realm.Messaging?.Detach(port);
+            }
             var graph = Get<IAudioGraph>(a[0]);
             var name = Operations.ToString(a[1]);
             var options = new AudioNodeOptions
