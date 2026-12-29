@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using ManagedWebEngine.Dom;
 using ManagedWebEngine.Script.Bindings;
 using ManagedWebEngine.WebAudio;
 
@@ -8,7 +9,10 @@ namespace ManagedWebEngine.Script.IL.Bindings;
 /// Web Audio of a realm with a document (#1510, #1579): the JavaScript of <see cref="WebAudioScript"/>, the same Jint runs
 /// (BaseAudioContext, AudioContext, OfflineAudioContext, AudioBuffer, AudioParam, AudioListener, PeriodicWave and the standard
 /// nodes), over native functions on the graph the host keeps (<see cref="IScriptHost.CreateAudioContext"/>,
-/// <see cref="IAudioGraph"/>). The rendering is the host's; the graph objects are opaque handles here, never exposed to the
+/// <see cref="IAudioGraph"/>), with AudioWorklet and the MediaStream and media element sources and the MediaStream
+/// destination of #1511 (<see cref="IScriptHost.AddAudioWorkletModule"/>, <see cref="IScriptHost.CreateAudioWorkletNode"/>,
+/// <see cref="IScriptHost.CreateAudioTrackSource"/>, <see cref="IScriptHost.CreateMediaElementSource"/>,
+/// <see cref="IScriptHost.CreateAudioStreamDestination"/>). The rendering is the host's; the graph objects are opaque handles here, never exposed to the
 /// page. Engine thread only.
 /// </summary>
 internal sealed class WebAudioBindings
@@ -16,7 +20,8 @@ internal sealed class WebAudioBindings
     private readonly Realm _realm;
     private readonly DomBindings _dom;
 
-    public WebAudioBindings(Realm realm, DomBindings dom)
+    /// <param name="streamOf">The Media Capture script's function that makes a MediaStream of a track's JSON (MediaCaptureBindings.StreamOf).</param>
+    public WebAudioBindings(Realm realm, DomBindings dom, JsFunction streamOf)
     {
         _realm = realm;
         _dom = dom;
@@ -70,6 +75,58 @@ internal sealed class WebAudioBindings
             });
             task = host.DecodeAudioData(Bytes(a[0]), F(a[1]), completion);
             return task is not null;
+        });
+        // AudioWorklet (#1511): the module goes into the context's worklet scope; a node makes its processor there.
+        Fn("addModule", a =>
+        {
+            Task<string?>? task = null;
+            var done = a[2];
+            var completion = realm.CallbackOf(_ =>
+            {
+                var error = task!.IsCompletedSuccessfully ? task.Result : "The module could not be loaded.";
+                return Operations.Call(done, Undefined.Value, [error is null ? null! : error], "complete");
+            });
+            task = host.AddAudioWorkletModule(Get<IAudioGraph>(a[0]), Operations.ToString(a[1]), completion);
+            return task is not null;
+        });
+        Fn("workletProcessor", a => host.AudioWorkletProcessor(Get<IAudioGraph>(a[0]), Operations.ToString(a[1])) is { } parameters
+            ? Runtime.CreateArray([.. parameters.Select(p => (object)p.Name)])
+            : null!);
+        Fn("workletNode", a =>
+        {
+            // The processor's options and its end of the node's port, as a structured clone with the port transferred.
+            var transfer = a[6] is JsArray ? WebIdl.Sequence(a[6], value => value, "AudioWorkletNode") : [];
+            var data = realm.SerializeWithTransfer(a[5], transfer);
+            // The port went to the worklet's realm: detached here, as a port posted with postMessage (and as in Jint).
+            foreach (var port in transfer.OfType<JsObject>())
+            {
+                realm.Messaging?.Detach(port);
+            }
+            var graph = Get<IAudioGraph>(a[0]);
+            var name = Operations.ToString(a[1]);
+            var options = new AudioNodeOptions
+            {
+                NumberOfInputs = I(a[2]),
+                NumberOfOutputs = I(a[3]),
+                OutputChannelCount = [.. WebIdl.Sequence(a[4], I, "AudioWorkletNode")],
+                Parameters = host.AudioWorkletProcessor(graph, name) ?? [],
+            };
+            var node = host.CreateAudioWorkletNode(graph, name, options, data, Callback(a[7]));
+            return node is null ? null! : Handle(node);
+        });
+        Fn("trackSource", a => host.CreateAudioTrackSource(Get<IAudioGraph>(a[0]), Operations.ToString(a[1])) is { } source ? Handle(source) : null!);
+        Fn("elementSource", a => a[1] is HostObject { Target: Element element } wrapper && wrapper.Bindings == _dom
+            && host.CreateMediaElementSource(Get<IAudioGraph>(a[0]), element) is { } source
+            ? Handle(source)
+            : null!);
+        Fn("streamDestination", a =>
+        {
+            if (host.CreateAudioStreamDestination(Get<IAudioGraph>(a[0]), I(a[1]), out var track) is not { } node || track is null)
+            {
+                return null!;
+            }
+
+            return Runtime.CreateArray([Handle(node), streamOf.Call(Undefined.Value, [track])]);
         });
         Fn("destination", a => Handle(Get<IAudioGraph>(a[0]).Destination));
         Fn("listener", a => Handle(Get<IAudioGraph>(a[0]).ListenerParam(Operations.ToString(a[1]))));
@@ -276,17 +333,22 @@ internal sealed class WebAudioBindings
         {
             throw Operations.TypeError("Illegal invocation");
         }
+        catch (DomException exception)
+        {
+            // A DataCloneError of the processor options' structured clone.
+            throw _dom.DomError(exception.Name, exception.Message);
+        }
     }
 
-    // The native functions read their arguments by position; the shim leaves trailing ones out.
+    // The native functions read their arguments by position (workletNode's eight the most); the shim leaves trailing ones out.
     private static object[] Padded(object[] args)
     {
-        if (args.Length >= 6)
+        if (args.Length >= 8)
         {
             return args;
         }
 
-        var padded = new object[6];
+        var padded = new object[8];
         args.CopyTo(padded, 0);
         for (var i = args.Length; i < padded.Length; i++)
         {

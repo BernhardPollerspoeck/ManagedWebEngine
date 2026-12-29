@@ -59,8 +59,11 @@ internal sealed class MediaCaptureBindings
 
             return Undefined.Value;
         });
-        realm.RunBindingScript(MediaCaptureScript.Source, MediaCaptureScript.SourceUrl, [native]);
+        StreamOf = (JsFunction)realm.RunBindingScript(MediaCaptureScript.Source, MediaCaptureScript.SourceUrl, [native]);
     }
+
+    /// <summary>The script's function that makes a MediaStream of one live track from the track's JSON (#1511: a MediaStreamAudioDestinationNode's stream).</summary>
+    public JsFunction StreamOf { get; }
 
     private static string Str(object[] args, int index) => Operations.ToString(WebIdl.Arg(args, index));
 }

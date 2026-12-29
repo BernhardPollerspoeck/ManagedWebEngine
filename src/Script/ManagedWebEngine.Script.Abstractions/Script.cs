@@ -55,6 +55,13 @@ public interface IScriptRealm : IDisposable
     ScriptResult Invoke(ScriptCallback callback, IReadOnlyList<object?>? arguments = null);
 
     /// <summary>
+    /// The time WebAssembly code has run in this realm so far (#1571): it counts to its own limit (ScriptLimits.WasmCallTimeout),
+    /// not to the script's (#1258), so the host leaves it out of its own time limits too (the microtask checkpoint). Zero
+    /// for a realm without WebAssembly.
+    /// </summary>
+    TimeSpan WasmTime => TimeSpan.Zero;
+
+    /// <summary>
     /// The registration point for host-defined globals (the later DOM bindings): defines <paramref name="name"/> on the
     /// global object. <paramref name="value"/> is null, a <see cref="bool"/>, an <see cref="int"/>, a <see cref="double"/>,
     /// a <see cref="string"/> or a <see cref="ScriptFunction"/>.

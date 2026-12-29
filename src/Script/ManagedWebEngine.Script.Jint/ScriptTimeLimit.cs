@@ -105,6 +105,9 @@ internal sealed class ScriptTimeLimit(TimeSpan? limit) : Constraint
     /// <summary>A mark of the WebAssembly time so far, for <see cref="WasmTimeSince"/>.</summary>
     public long WasmMark() => WasmTicks(Stopwatch.GetTimestamp());
 
+    /// <summary>The time WebAssembly code ran in the realm so far (IScriptRealm.WasmTime).</summary>
+    public TimeSpan WasmTime => TimeSpan.FromSeconds((double)WasmMark() / Stopwatch.Frequency);
+
     /// <summary>The time WebAssembly code ran since the mark.</summary>
     public TimeSpan WasmTimeSince(long mark) => TimeSpan.FromSeconds((double)(WasmMark() - mark) / Stopwatch.Frequency);
 

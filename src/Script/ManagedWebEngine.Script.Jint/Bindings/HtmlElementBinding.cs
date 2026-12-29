@@ -39,43 +39,15 @@ internal sealed partial class DomBindings
         Accessor(html, "draggable", t => Draggable.Of(This<Element>(t)),
             (t, value) => This<Element>(t).SetAttribute(AttributeNames.Draggable, TypeConverter.ToBoolean(value) ? "true" : "false"));
         // innerText and outerText (HTML 3.2.7, #1403): the getter is the rendered text the host computes from the layout,
-        // the setters put text nodes and a <br> for every line break in place of the children or of the element itself.
-        Accessor(html, "innerText", t => Host.GetInnerText(This<Element>(t)), (t, value) =>
-        {
-            var target = This<Element>(t);
-            var fragment = RenderedTextFragment(NullToEmpty(value), target.NodeDocument);
-            while (target.FirstChild is { } child)
-            {
-                target.RemoveChild(child);
-            }
-
-            target.AppendChild(fragment);
-        });
+        // the setters put text nodes and a <br> for every line break in place of the children or of the element itself
+        // (the shared RenderedTextOperations, #1571).
+        Accessor(html, "innerText", t => Host.GetInnerText(This<Element>(t)),
+            (t, value) => RenderedTextOperations.SetInnerText(This<Element>(t), NullToEmpty(value)));
         Accessor(html, "outerText", t => Host.GetInnerText(This<Element>(t)), (t, value) =>
         {
-            var target = This<Element>(t);
-            if (target.ParentNode is not { } parent)
+            if (!RenderedTextOperations.SetOuterText(This<Element>(t), NullToEmpty(value)))
             {
                 throw DomError("NoModificationAllowedError", "Failed to set the 'outerText' property on 'HTMLElement': The element has no parent.");
-            }
-
-            var next = target.NextSibling;
-            var previous = target.PreviousSibling;
-            var fragment = RenderedTextFragment(NullToEmpty(value), target.NodeDocument);
-            if (fragment.FirstChild is null)
-            {
-                fragment.AppendChild(target.NodeDocument.CreateTextNode(string.Empty));
-            }
-
-            parent.ReplaceChild(fragment, target);
-            if (next?.PreviousSibling is Dom.Text before)
-            {
-                MergeWithNextText(before);
-            }
-
-            if (previous is Dom.Text text)
-            {
-                MergeWithNextText(text);
             }
         });
 
@@ -310,52 +282,6 @@ internal sealed partial class DomBindings
             _ => throw TypeError("Illegal invocation"),
         };
 
-    /// <summary>
-    /// The rendered text fragment (HTML): the text between line breaks as text nodes and a <c>&lt;br&gt;</c> for every
-    /// line break (LF, CR, or CR LF as one).
-    /// </summary>
-    private static DocumentFragment RenderedTextFragment(string input, Dom.Document document)
-    {
-        var fragment = document.CreateDocumentFragment();
-        var start = 0;
-        for (var i = 0; i <= input.Length; i++)
-        {
-            if (i < input.Length && input[i] is not ('\n' or '\r'))
-            {
-                continue;
-            }
-
-            if (i > start)
-            {
-                fragment.AppendChild(document.CreateTextNode(input[start..i]));
-            }
-
-            if (i < input.Length)
-            {
-                if (input[i] == '\r' && i + 1 < input.Length && input[i + 1] == '\n')
-                {
-                    i++;
-                }
-
-                fragment.AppendChild(document.CreateElement("br"));
-            }
-
-            start = i + 1;
-        }
-
-        return fragment;
-    }
-
-    /// <summary>Merge with the next text node (HTML): the data of the text node after <paramref name="node"/> joins it.</summary>
-    private static void MergeWithNextText(Dom.Text node)
-    {
-        if (node.NextSibling is Dom.Text next)
-        {
-            node.AppendData(next.Data);
-            next.Remove();
-        }
-    }
-
     // The listed elements of the form's tree whose form owner is the form, in tree order, without image buttons (as form.elements);
     // form-associated custom elements included (#1307).
     private static IEnumerable<Element> FormControls(Element form) =>
@@ -579,39 +505,19 @@ internal sealed partial class DomBindings
     }
 
     // tabIndex, focus() and blur() of HTMLOrSVGElement (HTML 6.6.3 and 6.6.4; Blazor focuses the heading after each navigation,
-    // #1258), through the engine's focus hooks of the document: focus() on an element that cannot take the focus does nothing,
-    // blur() takes the focus only from the focused element.
+    // #1258), through the engine's focus hooks of the document: the steps shared with the own engine (FocusOperations, #1571).
     private void DefineFocus(ObjectInstance prototype)
     {
-        Accessor(prototype, "tabIndex", t =>
-        {
-            var element = This<Element>(t);
-            if (ParseHtmlInteger(element.GetAttribute("tabindex")) is { } index)
-            {
-                return index;
-            }
-
-            return element.NodeDocument.IsFocusable?.Invoke(element) == true ? 0 : -1;
-        }, (t, value) => This<Element>(t).SetAttribute("tabindex", TypeConverter.ToInt32(value).ToString(CultureInfo.InvariantCulture)));
+        Accessor(prototype, "tabIndex", t => FocusOperations.TabIndex(This<Element>(t)),
+            (t, value) => FocusOperations.SetTabIndex(This<Element>(t), TypeConverter.ToInt32(value)));
         Method(prototype, "focus", 0, (t, _) =>
         {
-            var element = This<Element>(t);
-            var document = element.NodeDocument;
-            if (element.IsConnected && document.IsFocusable?.Invoke(element) == true && document.FocusedElement?.Invoke() != element)
-            {
-                document.FocusRequested?.Invoke(element);
-            }
-
+            FocusOperations.Focus(This<Element>(t));
             return JsValue.Undefined;
         });
         Method(prototype, "blur", 0, (t, _) =>
         {
-            var element = This<Element>(t);
-            if (element.NodeDocument.FocusedElement?.Invoke() == element)
-            {
-                element.NodeDocument.FocusRequested?.Invoke(null);
-            }
-
+            FocusOperations.Blur(This<Element>(t));
             return JsValue.Undefined;
         });
     }
@@ -620,36 +526,6 @@ internal sealed partial class DomBindings
     // hiding empties.
     private void DefineNonce(ObjectInstance prototype) =>
         Accessor(prototype, "nonce", t => This<Element>(t).Nonce, (t, value) => This<Element>(t).Nonce = TypeConverter.ToString(value));
-
-    /// <summary>The rules for parsing integers (HTML 2.3.4.1): leading whitespace, a sign, digits; null without digits.</summary>
-    private static int? ParseHtmlInteger(string? value)
-    {
-        if (value is null)
-        {
-            return null;
-        }
-
-        var text = value.AsSpan().TrimStart(" \t\n\f\r");
-        var negative = text.Length > 0 && text[0] == '-';
-        if (text.Length > 0 && text[0] is '-' or '+')
-        {
-            text = text[1..];
-        }
-
-        var digits = 0;
-        while (digits < text.Length && char.IsAsciiDigit(text[digits]))
-        {
-            digits++;
-        }
-
-        if (digits == 0 || !long.TryParse(text[..digits], NumberStyles.None, CultureInfo.InvariantCulture, out var number))
-        {
-            return null;
-        }
-
-        number = negative ? -number : number;
-        return number is >= int.MinValue and <= int.MaxValue ? (int)number : null;
-    }
 
     // The popover API of HTMLElement (#1236): the popover attribute (auto, manual or null), showPopover, hidePopover and
     // togglePopover; and popoverTargetElement and popoverTargetAction of buttons.

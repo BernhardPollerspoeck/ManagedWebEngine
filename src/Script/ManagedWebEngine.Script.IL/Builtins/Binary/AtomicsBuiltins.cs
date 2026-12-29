@@ -11,8 +11,11 @@ namespace ManagedWebEngine.Script.IL;
 /// </summary>
 internal sealed partial class Realm
 {
-    /// <summary>[[CanBlock]] of the realm's agent: false for the realm of a document, true in a worker or without a document.</summary>
-    private bool CanBlock => _options.Document is null;
+    /// <summary>
+    /// [[CanBlock]] of the realm's agent: false for the realm of a document and for an AudioWorkletGlobalScope, whose rendering
+    /// thread may not block (Web Audio 1.32.1, #1511, as in Jint), true in a worker or without a document.
+    /// </summary>
+    private bool CanBlock => _options.Document is null && _options.AudioWorklet is null;
 
     private void SetUpAtomics()
     {

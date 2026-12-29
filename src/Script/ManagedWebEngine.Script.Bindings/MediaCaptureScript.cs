@@ -10,6 +10,8 @@ namespace ManagedWebEngine.Script.Bindings;
 /// getDisplayMedia(optionsJson, done) (the same, for a screen or window the person chose),
 /// devices() (the device list's JSON), command(trackId, command, argumentJson), listen(onEvent) (onEvent(type, trackId)) and
 /// setSource(element, trackIds) (comma-separated live track ids, or null for no stream). Constraints and answers pass as JSON.
+/// It returns a function that makes the MediaStream of one live track from the track's JSON (#1511: a
+/// MediaStreamAudioDestinationNode's stream).
 /// </summary>
 public static class MediaCaptureScript
 {
@@ -274,6 +276,8 @@ public static class MediaCaptureScript
           define('InputDeviceInfo', InputDeviceInfo);
           define('OverconstrainedError', OverconstrainedError);
           Object.defineProperty(Navigator.prototype, 'mediaDevices', { get() { return mediaDevices; }, enumerable: true, configurable: true });
+          // A MediaStreamAudioDestinationNode's stream (#1511): its one live track, which the host made (JSON as getUserMedia's).
+          return (json) => new MediaStream([new MediaStreamTrack(KEY, JSON.parse(json), false)]);
         })
         """;
 }
