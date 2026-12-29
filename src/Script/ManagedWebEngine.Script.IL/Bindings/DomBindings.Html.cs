@@ -208,6 +208,17 @@ internal sealed partial class DomBindings
                 FocusOperations.Blur(This<Element>(self));
                 return Undefined.Value;
             }),
+            // innerText and outerText (HTML 3.2.7, #1403, #1571): the rendered text the host computes from the layout, set
+            // through the shared RenderedTextOperations, as Jint's.
+            new AttributeMember("innerText", self => Realm.Host.GetInnerText(This<Element>(self)),
+                (self, value) => RenderedTextOperations.SetInnerText(This<Element>(self), NullToEmpty(value))),
+            new AttributeMember("outerText", self => Realm.Host.GetInnerText(This<Element>(self)), (self, value) =>
+            {
+                if (!RenderedTextOperations.SetOuterText(This<Element>(self), NullToEmpty(value)))
+                {
+                    throw DomError("NoModificationAllowedError", "Failed to set the 'outerText' property on 'HTMLElement': The element has no parent.");
+                }
+            }),
         ], HtmlConstructor: true);
         yield return new InterfaceDefinition("HTMLUnknownElement", "HTMLElement", 0, null, []);
         foreach (var definition in HtmlInterfaces.All)

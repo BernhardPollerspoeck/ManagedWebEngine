@@ -46,6 +46,28 @@ public sealed class DomCoreTests
     }
 
     [Fact]
+    public void InnerText_and_outerText_put_text_and_line_breaks_in_place_of_the_children_or_the_element()
+    {
+        // The getter is the host's rendered text (the test host's is textContent); the setters as Jint's (#1571).
+        Assert.Equal("a|TEXT,BR,TEXT,BR,TEXT|abc|xyz|1:xyz|NoModificationAllowedError", Run("""
+            const div = document.createElement('div');
+            document.body.append(div);
+            div.append(document.createElement('b'));
+            div.firstChild.textContent = 'a';
+            console.log(div.innerText);
+            div.innerText = 'a\r\nb\nc';
+            console.log([...div.childNodes].map((n) => n.nodeName.replace('#', '').toUpperCase()).join(','));
+            console.log(div.innerText);
+            const p = document.createElement('p');
+            p.append('x', document.createElement('span'), 'z');
+            p.childNodes[1].outerText = 'y';
+            console.log(p.childNodes.length === 1 ? p.firstChild.data : 'not merged');
+            console.log(p.childNodes.length + ':' + p.textContent);
+            try { document.createElement('i').outerText = 'q'; } catch (e) { console.log(e.name); }
+            """));
+    }
+
+    [Fact]
     public void Focus_and_blur_go_through_the_engine_s_focus_hooks_and_activeElement_follows_them()
     {
         // The engine's focus hooks as the page sets them (#1571): buttons, inputs and elements with a tabindex take the focus.
