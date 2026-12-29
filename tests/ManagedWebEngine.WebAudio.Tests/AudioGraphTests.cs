@@ -392,6 +392,41 @@ public sealed class AudioGraphTests
     }
 
     [Fact]
+    public void The_HRTF_panner_renders_from_the_first_quantum_by_azimuth_and_elevation()
+    {
+        // The measured responses: above and below differ (WPT's offline-hrtf-active-immediately), and a source on the right
+        // reaches the right ear louder than the left.
+        float[][] Render(float x, float y, float z)
+        {
+            using var graph = Engine.CreateGraph(44100, 2);
+            var source = Node(graph, AudioNodeKind.AudioBufferSource);
+            source.SetBuffer(new AudioBufferData(44100, [[1]]));
+            var panner = Node(graph, AudioNodeKind.Panner);
+            panner.SetText("panningModel", "HRTF");
+            panner.Param("positionX")!.Value = x;
+            panner.Param("positionY")!.Value = y;
+            panner.Param("positionZ")!.Value = z;
+            source.Connect(panner, 0, 0);
+            panner.Connect(graph.Destination, 0, 0);
+            source.Start(0, 0, double.PositiveInfinity);
+            return graph.RenderOffline(512, TestContext.Current.CancellationToken);
+        }
+
+        static double Energy(float[] channel) => channel.Sum(v => (double)v * v);
+
+        var up = Render(0, 1, -1);
+        var down = Render(0, -1, -1);
+        var right = Render(1, 0, 0);
+
+        Assert.Contains(up[0][..128], v => v != 0);
+        Assert.NotEqual(up[0], down[0]);
+        Assert.True(Energy(right[1]) > 2 * Energy(right[0]), $"right {Energy(right[1])}, left {Energy(right[0])}");
+        // The response rings on after the one-frame impulse, then the tail ends.
+        Assert.Contains(right[1][1..256], v => v != 0);
+        Assert.All(right[1][300..], v => Assert.Equal(0, v));
+    }
+
+    [Fact]
     public void A_buffer_source_plays_its_buffer_and_loops_it()
     {
         using var graph = Engine.CreateGraph(Rate, 1);

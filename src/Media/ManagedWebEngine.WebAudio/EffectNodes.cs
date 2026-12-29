@@ -631,8 +631,9 @@ internal static class StereoLimits
 }
 
 /// <summary>
-/// The PannerNode with the equal-power panning model (HRTF is rendered as equal-power too), the three distance models and
-/// the sound cone of Web Audio 1.27; a position, orientation or listener that changes within a quantum is followed sample by sample.
+/// The PannerNode with the equal-power and HRTF panning models (<see cref="HrtfConvolver"/>), the three distance models and
+/// the sound cone of Web Audio 1.27; a position, orientation or listener that changes within a quantum is followed sample by sample
+/// (HRTF takes the quantum's first position, as Chrome).
 /// </summary>
 internal sealed class PannerNode : AudioNode
 {
@@ -646,6 +647,7 @@ internal sealed class PannerNode : AudioNode
     private double _coneInner = 360;
     private double _coneOuter = 360;
     private double _coneOuterGain;
+    private readonly HrtfConvolver _hrtf = new();
 
     public PannerNode(AudioGraph graph) : base(graph, AudioNodeKind.Panner, 1, 1, 2, ChannelCountMode.ClampedMax)
     {
@@ -658,6 +660,9 @@ internal sealed class PannerNode : AudioNode
     protected override void CheckChannelCount(int value) => StereoLimits.Count(value);
 
     protected override void CheckChannelCountMode(ChannelCountMode value) => StereoLimits.Mode(value);
+
+    // The HRTF responses ring on after the input fell silent.
+    protected override long TailFrames => _panningModel == "HRTF" ? HrtfDatabase.Length(Graph.SampleRate) : 0;
 
     public override string GetText(string name) => name switch
     {
@@ -734,7 +739,8 @@ internal sealed class PannerNode : AudioNode
             varying |= !listener[n].Constant;
         }
 
-        if (input.Silent)
+        var hrtf = _panningModel == "HRTF";
+        if (input.Silent && !hrtf)
         {
             output.Zero();
             return;
@@ -743,6 +749,7 @@ internal sealed class PannerNode : AudioNode
         // A position, orientation or listener that changes within the quantum (an automation or an input) is followed sample by
         // sample, as Chrome does for a-rate values; otherwise the quantum's first values hold for all of it.
         double azimuth = 0;
+        double elevation = 0;
         float gain = 1;
         for (var i = 0; i < IAudioGraph.Quantum; i++)
         {
@@ -750,11 +757,19 @@ internal sealed class PannerNode : AudioNode
             {
                 var source = Point.At(_position, i);
                 var position = Point.At(listener, i);
-                azimuth = Azimuth(source, position, Point.At(listener, i, 3), Point.At(listener, i, 6));
+                (azimuth, elevation) = Angles(source, position, Point.At(listener, i, 3), Point.At(listener, i, 6));
                 gain = (float)(DistanceGain((source - position).Length) * ConeGain(source, Point.At(_orientation, i), position));
             }
 
-            Pan(input, i, azimuth, output);
+            if (!hrtf)
+            {
+                Pan(input, i, azimuth, output);
+            }
+            else if (i == 0)
+            {
+                _hrtf.Process(input, output, Graph.SampleRate, azimuth, elevation);
+            }
+
             output[0][i] *= gain;
             output[1][i] *= gain;
         }
@@ -805,24 +820,26 @@ internal sealed class PannerNode : AudioNode
     }
 
     /// <summary>
-    /// The azimuth of Web Audio 1.27.4 in degrees, in double precision: in float the dot product near ±1 loses enough that a hard
-    /// pan is off by more than the pages allow.
+    /// The azimuth and elevation of Web Audio 1.27.4 in degrees, in double precision: in float the dot product near ±1 loses
+    /// enough that a hard pan is off by more than the pages allow.
     /// </summary>
-    private static double Azimuth(Point source, Point listener, Point forward, Point up)
+    private static (double Azimuth, double Elevation) Angles(Point source, Point listener, Point forward, Point up)
     {
         var toSource = (source - listener).Normalized;
-        if (toSource == default)
+        var right = Point.Cross(forward, up).Normalized;
+        if (toSource == default || right == default)
         {
-            return 0;
+            return (0, 0);
         }
 
-        var right = Point.Cross(forward, up).Normalized;
         var front = forward.Normalized;
         var listenerUp = Point.Cross(right, front);
-        var projected = (toSource - listenerUp * Point.Dot(toSource, listenerUp)).Normalized;
-        if (projected == default || right == default)
+        var upness = Point.Dot(toSource, listenerUp);
+        var elevation = 90 - 180 / Math.PI * Math.Acos(Math.Clamp(upness, -1, 1));
+        var projected = (toSource - listenerUp * upness).Normalized;
+        if (projected == default)
         {
-            return 0;
+            return (0, elevation);
         }
 
         var azimuth = 180 / Math.PI * Math.Acos(Math.Clamp(Point.Dot(projected, right), -1, 1));
@@ -831,7 +848,7 @@ internal sealed class PannerNode : AudioNode
             azimuth = 360 - azimuth;
         }
 
-        return azimuth is >= 0 and <= 270 ? 90 - azimuth : 450 - azimuth;
+        return (azimuth is >= 0 and <= 270 ? 90 - azimuth : 450 - azimuth, elevation);
     }
 
     private double DistanceGain(double distance)
