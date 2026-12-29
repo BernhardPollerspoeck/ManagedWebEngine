@@ -15,6 +15,9 @@ internal sealed partial class DomBindings
     private readonly Dictionary<string, JsFunction> _interfaces = new(StringComparer.Ordinal);
     private readonly WrapperCache _wrappers = new();
 
+    /// <summary>The network bindings, whose DataTransfer a ClipboardEvent's clipboardData is (#1494); set once they exist.</summary>
+    public NetworkBindings? DataTransfers { get; set; }
+
     public DomBindings(Realm realm, Document document, bool worker = false)
     {
         Realm = realm;
@@ -45,6 +48,9 @@ internal sealed partial class DomBindings
         SetUpEventHandlers();
         SetUpRanges();
         SetUpShadowDom();
+        SetUpElementInternals();
+        SetUpCustomElements();
+        SetUpCssom();
     }
 
     public Realm Realm { get; }
@@ -63,7 +69,8 @@ internal sealed partial class DomBindings
         PictureInPictureWindowInterface(), PictureInPictureEventInterface(), .. GeometryInterfaces(),
         .. PerformanceInterfaces(), .. ObserverInterfaces(), NodeInterface(), DocumentInterface(), DocumentFragmentInterface(),
         DocumentTypeInterface(), CharacterDataInterface(), TextInterface(), CommentInterface(), ElementInterface(),
-        .. CollectionInterfaces(), .. HtmlInterfaceDefinitions(), .. RangeInterfaces(), .. ShadowDomInterfaces(),
+        .. CollectionInterfaces(), .. HtmlInterfaceDefinitions(), .. RangeInterfaces(), .. ShadowDomInterfaces(), .. CssomInterfaces(),
+        CustomElementRegistryInterface(), .. ElementInternalsInterfaces(),
     ];
 
     /// <summary>The interface tables of a dedicated worker's global scope, each after the interface it inherits from.</summary>
@@ -81,11 +88,22 @@ internal sealed partial class DomBindings
             : Realm.ObjectPrototype;
         var prototype = new JsObject(parentPrototype);
         var name = definition.Name;
+        // The local names an [HTMLConstructor] interface constructs (the interface's own, as the element wrappers choose it);
+        // none for HTMLElement, whose constructor makes autonomous custom elements.
+        string[]? htmlLocalNames = definition.HtmlConstructor && name != "HTMLElement"
+            ? [.. _htmlInterfaceByLocalName.Where(pair => pair.Value == name).Select(pair => pair.Key)]
+            : null;
         var interfaceObject = new NativeFunction(Realm, name, definition.ConstructorLength,
             (_, _) => throw Operations.TypeError(
                 $"Failed to construct '{name}': Please use the 'new' operator, this DOM object constructor cannot be called as a function."),
             (args, newTarget) =>
             {
+                if (definition.HtmlConstructor)
+                {
+                    // [HTMLConstructor] (HTML 3.2.3): only a defined custom element's class reaches it, through super().
+                    return Guard(() => ConstructHtmlElement(newTarget, htmlLocalNames));
+                }
+
                 if (definition.Construct is not { } construct)
                 {
                     throw Operations.TypeError("Illegal constructor");
@@ -188,6 +206,9 @@ internal sealed partial class DomBindings
                 TokenListData tokens => new ListObject(prototype, key, this, () => tokens.Tokens.Count, i => tokens.Tokens[i]),
                 NamedNodeMapData map => new ListObject(prototype, key, this, () => map.Owner.Attributes.Count,
                     i => Wrap(AttrOf(map.Owner, map.Owner.Attributes[i]))),
+                RuleListData rules => new ListObject(prototype, key, this, () => rules.Items.Count, i => Wrap(rules.Items[i])),
+                SheetListData sheets => new ListObject(prototype, key, this, () => sheets.Items.Count, i => Wrap(sheets.Items[i])),
+                MediaListData media => new ListObject(prototype, key, this, () => media.Media.Count, i => media.Media[i]),
                 StyleData style => StyleObject(prototype, style),
                 DatasetData dataset => DatasetObject(prototype, dataset),
                 _ => new HostObject(prototype, key, this),
@@ -245,10 +266,18 @@ internal sealed partial class DomBindings
         StyleData => "CSSStyleDeclaration",
         DatasetData => "DOMStringMap",
         AbortControllerData => "AbortController",
+        CustomElementRegistryData => "CustomElementRegistry",
+        ElementInternalsData => "ElementInternals",
+        CustomStateSetData => "CustomStateSet",
+        InternalsValidityData => "ValidityState",
         StaticRange => "StaticRange",
         Dom.Range => "Range",
         Selection => "Selection",
         CssStyleSheet => "CSSStyleSheet",
+        CssRuleModel rule => Script.Bindings.CssomRules.InterfaceName(rule.Kind),
+        RuleListData => "CSSRuleList",
+        SheetListData => "StyleSheetList",
+        MediaListData => "MediaList",
         DomImplementationData => "DOMImplementation",
         DomParserData => "DOMParser",
         _ => throw new InvalidOperationException($"No interface binds {target.GetType().Name}."),
@@ -301,11 +330,14 @@ internal sealed partial class DomBindings
     }
 
     /// <summary>
-    /// Runs a binding body; a <see cref="DomException"/> of the DOM becomes a JavaScript DOMException with the same name and
+    /// Runs a binding body as a [CEReactions] member once a custom element is defined (the reactions it enqueues run when it
+    /// returns); a <see cref="DomException"/> of the DOM becomes a JavaScript DOMException with the same name and
     /// message (contracts.md 9.102 "exceptions"); a <see cref="Script.Bindings.BindingError"/> of the engine-neutral rules becomes
     /// the TypeError or RangeError it names.
     /// </summary>
-    public object Guard(Func<object> body)
+    public object Guard(Func<object> body) => _definitionsByName.Count == 0 ? GuardCore(body) : WithReactions(() => GuardCore(body));
+
+    private object GuardCore(Func<object> body)
     {
         try
         {

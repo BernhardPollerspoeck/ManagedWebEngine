@@ -8,6 +8,9 @@ namespace ManagedWebEngine.Script.IL;
 /// </summary>
 internal sealed partial class Realm
 {
+    // The Function constructor's templates with a debugger, by text (see CreateDynamicFunction).
+    private readonly Dictionary<string, FunctionTemplate> _debugFunctions = new(StringComparer.Ordinal);
+
     /// <summary>The Function constructor: <c>new Function('a', 'b', 'return a + b')</c>; new.target gives the prototype.</summary>
     private object CreateDynamicFunction(object[] arguments, JsFunction? newTarget)
     {
@@ -39,17 +42,29 @@ internal sealed partial class Realm
         }
 
         // Compiled now, not on the first call: syntax the engine does not have yet is a SyntaxError of the constructor.
-        var template = Compiler.DynamicFunction(node, text);
-        try
+        // With a debugger the function's text is a script of its own (no URL, as Chrome's VM scripts) with sequence points, made
+        // once per text in the realm, so a page that makes the same function again and again adds one script to the Sources tab.
+        if (DebugState is null || !_debugFunctions.TryGetValue(text, out var template))
         {
-            _ = template.Code;
-        }
-        catch (NotSupportedSyntaxException notSupported)
-        {
-            throw new JsThrow(MakeError("SyntaxError", notSupported.Message));
+            template = Compiler.DynamicFunction(node, text);
+            try
+            {
+                _ = template.Code;
+            }
+            catch (NotSupportedSyntaxException notSupported)
+            {
+                throw new JsThrow(MakeError("SyntaxError", notSupported.Message));
+            }
+
+            if (DebugState is { } debugger)
+            {
+                template = Compiler.DynamicFunction(node, text, debugger.Parsed(string.Empty, text, 0, parsed.Program));
+                _debugFunctions[text] = template;
+            }
         }
 
-        var function = new ScriptFunctionObject(this, template, null);
+        // Its frames are <anonymous> in Error.prototype.stack, as V8's, with the lines of its text (the body on line 3).
+        var function = new ScriptFunctionObject(this, template, null) { Origin = AnonymousOrigin() };
         if (newTarget is not null)
         {
             function.Prototype = PrototypeFrom(newTarget, FunctionPrototype);

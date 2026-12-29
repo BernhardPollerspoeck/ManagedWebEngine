@@ -22,24 +22,13 @@ internal sealed partial class DomBindings
         Accessor(styleSheetBase, "href", t => Str(ThisSheet(t).Href));
         Accessor(styleSheetBase, "ownerNode", t => Wrap(ThisSheet(t).OwnerNode));
         Accessor(styleSheetBase, "parentStyleSheet", _ => JsValue.Null);
-        Accessor(styleSheetBase, "title", t => Str(ThisSheet(t).OwnerNode?.GetAttribute("title") is { Length: > 0 } title ? title : null));
+        Accessor(styleSheetBase, "title", t => Str(CssomRules.Title(ThisSheet(t))));
         Accessor(styleSheetBase, "media", t =>
         {
             var sheet = ThisSheet(t);
             var wrapper = (StyleSheetWrapper)t;
             return wrapper.Media ??= new MediaListWrapper(this, _prototypes["MediaList"],
-                () => sheet.OwnerNode is { } owner ? owner.GetAttribute("media") ?? string.Empty : sheet.ConstructedMedia,
-                text =>
-                {
-                    if (sheet.OwnerNode is { } owner)
-                    {
-                        owner.SetAttribute("media", text);
-                    }
-                    else
-                    {
-                        sheet.ConstructedMedia = text;
-                    }
-                });
+                () => CssomRules.SheetMedia(sheet), text => CssomRules.SetSheetMedia(sheet, text));
         }, (t, value) => ((MediaListWrapper)((ObjectInstance)t).Get("media")).Write(NullToEmpty(value)));
         Accessor(styleSheetBase, "disabled", t => ThisSheet(t).Disabled, (t, value) => ThisSheet(t).Disabled = TypeConverter.ToBoolean(value));
 
@@ -130,10 +119,9 @@ internal sealed partial class DomBindings
         Method(mediaList, "appendMedium", 1, (t, args) =>
         {
             var list = This<MediaListWrapper>(t, "MediaList");
-            var medium = Text(args, 0, "appendMedium").Trim();
-            if (medium.Length > 0 && !list.Media.Contains(medium, StringComparer.OrdinalIgnoreCase))
+            if (CssomRules.AppendMedium(list.Media, Text(args, 0, "appendMedium")) is { } text)
             {
-                list.Write(string.Join(", ", [.. list.Media, medium]));
+                list.Write(text);
             }
 
             return JsValue.Undefined;
@@ -141,28 +129,20 @@ internal sealed partial class DomBindings
         Method(mediaList, "deleteMedium", 1, (t, args) =>
         {
             var list = This<MediaListWrapper>(t, "MediaList");
-            var medium = Text(args, 0, "deleteMedium").Trim();
-            if (!list.Media.Contains(medium, StringComparer.OrdinalIgnoreCase))
-            {
-                throw DomError("NotFoundError", $"Failed to execute 'deleteMedium' on 'MediaList': Failed to delete '{medium}'.");
-            }
-
-            list.Write(string.Join(", ", list.Media.Where(m => !m.Equals(medium, StringComparison.OrdinalIgnoreCase))));
+            list.Write(CssomRules.DeleteMedium(list.Media, Text(args, 0, "deleteMedium")));
             return JsValue.Undefined;
         });
         CopyArrayIteration(mediaList, withForEach: false);
 
         // The rule interfaces (CSSOM 6.4, CSS Conditional 3/5, CSS Cascade 5, CSS Animations 1, CSS Fonts 4).
         var rule = Interface("CSSRule", null);
-        foreach (var (name, value) in new[] { ("STYLE_RULE", 1), ("CHARSET_RULE", 2), ("IMPORT_RULE", 3), ("MEDIA_RULE", 4),
-            ("FONT_FACE_RULE", 5), ("PAGE_RULE", 6), ("KEYFRAMES_RULE", 7), ("KEYFRAME_RULE", 8), ("MARGIN_RULE", 9),
-            ("NAMESPACE_RULE", 10), ("COUNTER_STYLE_RULE", 11), ("SUPPORTS_RULE", 12), ("FONT_FEATURE_VALUES_RULE", 14) })
+        foreach (var (name, value) in CssomRules.RuleTypes)
         {
             Constant(rule, name, value);
             Constant((ObjectInstance)Engine.GetValue("CSSRule"), name, value);
         }
 
-        Accessor(rule, "type", t => (int)ThisRule(t).Kind < 100 ? (int)ThisRule(t).Kind : 0);
+        Accessor(rule, "type", t => CssomRules.RuleType(ThisRule(t)));
         Accessor(rule, "cssText", t => RuleText(ThisRule(t)), (_, _) => { });
         Accessor(rule, "parentRule", t => ThisRule(t).ParentRule is { } parent ? WrapRule(parent) : JsValue.Null);
         Accessor(rule, "parentStyleSheet", t => WrapSheet(ThisRule(t).ParentStyleSheet));
@@ -193,13 +173,13 @@ internal sealed partial class DomBindings
         });
         Interface("CSSSupportsRule", "CSSConditionRule");
         var container = Interface("CSSContainerRule", "CSSConditionRule");
-        Accessor(container, "containerName", t => ContainerParts(ThisRule(t).Prelude).Name);
-        Accessor(container, "containerQuery", t => ContainerParts(ThisRule(t).Prelude).Query);
+        Accessor(container, "containerName", t => CssomRules.ContainerParts(ThisRule(t).Prelude).Name);
+        Accessor(container, "containerQuery", t => CssomRules.ContainerParts(ThisRule(t).Prelude).Query);
         var layerBlock = Interface("CSSLayerBlockRule", "CSSGroupingRule");
         Accessor(layerBlock, "name", t => ThisRule(t).Prelude);
         var layerStatement = Interface("CSSLayerStatementRule", "CSSRule");
-        Accessor(layerStatement, "nameList", t => Engine.Intrinsics.Array.ConstructFast(ThisRule(t).Prelude
-            .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(n => (JsValue)n).ToArray()));
+        Accessor(layerStatement, "nameList", t => Engine.Intrinsics.Array.ConstructFast(CssomRules.LayerNames(ThisRule(t).Prelude)
+            .Select(n => (JsValue)n).ToArray()));
 
         var style = Interface("CSSStyleRule", "CSSRule");
         Accessor(style, "selectorText", t => ThisRule(t).Prelude, (t, value) =>
@@ -220,23 +200,23 @@ internal sealed partial class DomBindings
         Accessor(fontFace, "style", t => RuleStyle(t));
 
         var import = Interface("CSSImportRule", "CSSRule");
-        Accessor(import, "href", t => ImportParts(ThisRule(t).Prelude).Href);
+        Accessor(import, "href", t => CssomRules.ImportParts(ThisRule(t).Prelude).Href);
         Accessor(import, "media", t =>
         {
             var target = ThisRule(t);
             var wrapper = (CssRuleWrapper)t;
-            return wrapper.Media ??= new MediaListWrapper(this, _prototypes["MediaList"], () => ImportParts(target.Prelude).Media, _ => { });
+            return wrapper.Media ??= new MediaListWrapper(this, _prototypes["MediaList"], () => CssomRules.ImportParts(target.Prelude).Media, _ => { });
         });
-        Accessor(import, "layerName", t => Str(ImportParts(ThisRule(t).Prelude).Layer));
+        Accessor(import, "layerName", t => Str(CssomRules.ImportParts(ThisRule(t).Prelude).Layer));
         Accessor(import, "supportsText", _ => JsValue.Null);
         Accessor(import, "styleSheet", _ => JsValue.Null);
 
         var nameSpace = Interface("CSSNamespaceRule", "CSSRule");
-        Accessor(nameSpace, "prefix", t => ThisRule(t).Prelude.Split(' ', 2) is [var first, _] && !first.StartsWith("url(", StringComparison.OrdinalIgnoreCase) && first[0] is not ('"' or '\'') ? first : string.Empty);
-        Accessor(nameSpace, "namespaceURI", t => Unquote(ThisRule(t).Prelude.Split(' ')[^1]));
+        Accessor(nameSpace, "prefix", t => CssomRules.NamespacePrefix(ThisRule(t).Prelude));
+        Accessor(nameSpace, "namespaceURI", t => CssomRules.NamespaceUri(ThisRule(t).Prelude));
 
         var keyframes = Interface("CSSKeyframesRule", "CSSRule");
-        Accessor(keyframes, "name", t => Unquote(ThisRule(t).Prelude), (t, value) => ThisRule(t).Prelude = TypeConverter.ToString(value));
+        Accessor(keyframes, "name", t => CssomRules.Unquote(ThisRule(t).Prelude), (t, value) => ThisRule(t).Prelude = TypeConverter.ToString(value));
         Accessor(keyframes, "cssRules", t => RuleList(ThisRule(t)));
         Accessor(keyframes, "length", t => ThisRule(t).Children!.Count);
         Method(keyframes, "appendRule", 1, (t, args) =>
@@ -247,7 +227,7 @@ internal sealed partial class DomBindings
         Method(keyframes, "deleteRule", 1, (t, args) =>
         {
             var target = ThisRule(t);
-            var index = FindKeyframe(target, Text(args, 0, "deleteRule"));
+            var index = CssomRules.FindKeyframe(target, Text(args, 0, "deleteRule"));
             if (index >= 0)
             {
                 target.DeleteRule(index);
@@ -258,7 +238,7 @@ internal sealed partial class DomBindings
         Method(keyframes, "findRule", 1, (t, args) =>
         {
             var target = ThisRule(t);
-            var index = FindKeyframe(target, Text(args, 0, "findRule"));
+            var index = CssomRules.FindKeyframe(target, Text(args, 0, "findRule"));
             return index >= 0 ? WrapRule(target.Children![index]) : JsValue.Null;
         });
         var keyframe = Interface("CSSKeyframeRule", "CSSRule");
@@ -270,7 +250,7 @@ internal sealed partial class DomBindings
         Accessor(_prototypes["HTMLLinkElement"], "sheet", t =>
         {
             var link = This<Element>(t);
-            return WrapSheet(link.IsConnected ? link.CssSheet : null);
+            return WrapSheet(CssomRules.LinkSheet(link));
         });
         Accessor(_prototypes["Document"], "styleSheets", t => StyleSheets(ThisWrapper(t), This<Document>(t)));
         Accessor(_prototypes["ShadowRoot"], "styleSheets", t => StyleSheets(ThisWrapper(t), This<ShadowRoot>(t)));
@@ -279,37 +259,7 @@ internal sealed partial class DomBindings
     }
 
     private JsValue StyleSheets(NodeWrapper wrapper, Node root) =>
-        wrapper.StyleSheets ??= new SheetListWrapper(this, _prototypes["StyleSheetList"], () => SheetsOf(root));
-
-    /// <summary>The CSSOM sheets of a document or shadow tree in tree order: its style elements and its loaded style sheet links.</summary>
-    private static List<CssStyleSheet> SheetsOf(Node root)
-    {
-        var sheets = new List<CssStyleSheet>();
-        Collect(root);
-        return sheets;
-
-        void Collect(Node parent)
-        {
-            for (var child = parent.FirstChild; child is not null; child = child.NextSibling)
-            {
-                if (child is not Element element)
-                {
-                    continue;
-                }
-
-                if (element.IsHtml && element.LocalName == HtmlNames.Style && CssStyleSheet.OfStyleElement(element) is { } own)
-                {
-                    sheets.Add(own);
-                }
-                else if (element.IsHtml && element.LocalName == HtmlNames.Link && element.CssSheet is { } linked)
-                {
-                    sheets.Add(linked);
-                }
-
-                Collect(element);
-            }
-        }
-    }
+        wrapper.StyleSheets ??= new SheetListWrapper(this, _prototypes["StyleSheetList"], () => CssomRules.SheetsOf(root));
 
     /// <summary>The script object of a sheet, made on first use; null for no sheet.</summary>
     public JsValue WrapSheet(CssStyleSheet? sheet) =>
@@ -317,22 +267,7 @@ internal sealed partial class DomBindings
 
     /// <summary>The script object of a rule, made on first use, with the prototype of its kind's interface.</summary>
     public JsValue WrapRule(CssRuleModel rule) =>
-        rule.ScriptWrapper as CssRuleWrapper ?? new CssRuleWrapper(this, rule, _prototypes[rule.Kind switch
-        {
-            CssRuleKind.Style => "CSSStyleRule",
-            CssRuleKind.Import => "CSSImportRule",
-            CssRuleKind.Media => "CSSMediaRule",
-            CssRuleKind.FontFace => "CSSFontFaceRule",
-            CssRuleKind.Page => "CSSPageRule",
-            CssRuleKind.Keyframes => "CSSKeyframesRule",
-            CssRuleKind.Keyframe => "CSSKeyframeRule",
-            CssRuleKind.Namespace => "CSSNamespaceRule",
-            CssRuleKind.Supports => "CSSSupportsRule",
-            CssRuleKind.LayerBlock => "CSSLayerBlockRule",
-            CssRuleKind.LayerStatement => "CSSLayerStatementRule",
-            CssRuleKind.Container => "CSSContainerRule",
-            _ => "CSSRule",
-        }]);
+        rule.ScriptWrapper as CssRuleWrapper ?? new CssRuleWrapper(this, rule, _prototypes[CssomRules.InterfaceName(rule.Kind)]);
 
     private RuleListWrapper RuleList(CssStyleSheet sheet) =>
         sheet.ScriptWrapper is StyleSheetWrapper wrapper
@@ -353,13 +288,10 @@ internal sealed partial class DomBindings
         };
     }
 
-    /// <summary>
-    /// The rule text of insertRule, checked for what only the parser knows: a style rule's selector must parse (else a
-    /// SyntaxError, as in Chrome); the DOM's model checks the rest (one rule, the index, the hierarchy).
-    /// </summary>
+    /// <summary>The rule text of insertRule, checked for a style rule's selector (else a SyntaxError, as in Chrome).</summary>
     private string CheckedRule(string text, CssStyleSheet sheet, string method)
     {
-        if (CssRuleModel.ParseOne(text, sheet, null) is { Kind: CssRuleKind.Style } parsed && !Host.IsValidSelector(parsed.Prelude))
+        if (CssomRules.HasInvalidSelector(text, sheet, Host.IsValidSelector))
         {
             throw DomError("SyntaxError", $"Failed to execute '{method}' on 'CSSStyleSheet': Failed to parse the rule '{text}'.");
         }
@@ -395,75 +327,6 @@ internal sealed partial class DomBindings
 
     private CssRuleModel ThisRule(JsValue thisObject) =>
         thisObject is CssRuleWrapper wrapper && wrapper.Bindings == this ? wrapper.Rule : throw TypeError("Illegal invocation");
-
-    private static int FindKeyframe(CssRuleModel keyframes, string key)
-    {
-        var wanted = CssRuleModel.KeyText(key);
-        var children = keyframes.Children!;
-        for (var i = children.Count - 1; i >= 0; i--)
-        {
-            if (children[i].Prelude == wanted)
-            {
-                return i;
-            }
-        }
-
-        return -1;
-    }
-
-    private static (string Name, string Query) ContainerParts(string prelude)
-    {
-        var paren = prelude.IndexOf('(', StringComparison.Ordinal);
-        if (paren <= 0)
-        {
-            return (string.Empty, prelude);
-        }
-
-        var name = prelude[..paren].Trim();
-        return name.Contains(' ', StringComparison.Ordinal) || name.Equals("not", StringComparison.OrdinalIgnoreCase)
-            ? (string.Empty, prelude)
-            : (name, prelude[paren..].Trim());
-    }
-
-    /// <summary>An @import prelude's URL, layer and media: <c>url("a.css") layer(x) screen</c>.</summary>
-    private static (string Href, string? Layer, string Media) ImportParts(string prelude)
-    {
-        var rest = prelude.Trim();
-        string href;
-        if (rest.StartsWith("url(", StringComparison.OrdinalIgnoreCase))
-        {
-            var close = rest.IndexOf(')', StringComparison.Ordinal);
-            close = close < 0 ? rest.Length : close;
-            href = Unquote(rest[4..close].Trim());
-            rest = close < rest.Length ? rest[(close + 1)..].Trim() : string.Empty;
-        }
-        else
-        {
-            var end = rest.Length > 0 && rest[0] is '"' or '\'' ? rest.IndexOf(rest[0], 1) : -1;
-            end = end < 0 ? rest.Length - 1 : end;
-            href = Unquote(rest[..(end + 1)]);
-            rest = rest[(end + 1)..].Trim();
-        }
-
-        string? layer = null;
-        if (rest.StartsWith("layer(", StringComparison.OrdinalIgnoreCase))
-        {
-            var close = rest.IndexOf(')', StringComparison.Ordinal);
-            close = close < 0 ? rest.Length : close;
-            layer = rest[6..close].Trim();
-            rest = close < rest.Length ? rest[(close + 1)..].Trim() : string.Empty;
-        }
-        else if (rest.Equals("layer", StringComparison.OrdinalIgnoreCase) || rest.StartsWith("layer ", StringComparison.OrdinalIgnoreCase))
-        {
-            layer = string.Empty;
-            rest = rest[5..].Trim();
-        }
-
-        return (href, layer, rest);
-    }
-
-    private static string Unquote(string text) =>
-        text.Length >= 2 && text[0] is '"' or '\'' && text[^1] == text[0] ? text[1..^1] : text;
 }
 
 /// <summary>The script object of a CSS style sheet (CSSStyleSheet).</summary>
@@ -540,7 +403,7 @@ internal sealed class MediaListWrapper(DomBindings bindings, ObjectInstance prot
 {
     public string Text => string.Join(", ", Media);
 
-    public IReadOnlyList<string> Media => read().Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+    public IReadOnlyList<string> Media => CssomRules.Media(read());
 
     public void Write(string text) => write(text);
 

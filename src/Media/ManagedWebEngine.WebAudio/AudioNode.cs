@@ -42,7 +42,16 @@ internal abstract class AudioNode : IAudioNode
 
     public int NumberOfInputs => _inputs.Length;
 
-    public int NumberOfOutputs => Outputs.Length;
+    public int NumberOfOutputs => IsSink ? 0 : Outputs.Length;
+
+    /// <summary>
+    /// A node without outputs for the page that still renders every quantum (a MediaStreamAudioDestinationNode, an
+    /// AudioWorkletNode with no output): it keeps one bus of its own, which nothing can connect to.
+    /// </summary>
+    protected virtual bool IsSink => false;
+
+    /// <summary>Whether the graph pulls this node every quantum, also when the destination does not reach it.</summary>
+    internal bool Renders => Outputs.Length > 0;
 
     public int ChannelCount
     {

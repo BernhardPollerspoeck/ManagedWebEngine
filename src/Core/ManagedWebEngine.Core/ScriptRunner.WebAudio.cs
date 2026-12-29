@@ -63,7 +63,15 @@ internal sealed partial class ScriptRunner
 
         var task = RunAudioJob(cancellation => graph.RenderOffline(length, cancellation));
         _ = CompleteFetchAsync(task, completion);
+        _ = CloseAudioWorkletAfterAsync(task, graph);
         return task;
+    }
+
+    // An OfflineAudioContext renders once (#1511): its worklet scope goes when the rendering ended (on the engine thread).
+    private async Task CloseAudioWorkletAfterAsync(Task rendering, IAudioGraph graph)
+    {
+        await rendering.ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+        CloseAudioWorklet(graph);
     }
 
     Task<AudioBufferData?>? IScriptHost.DecodeAudioData(byte[] data, float sampleRate, ScriptCallback completion)
@@ -147,6 +155,7 @@ internal sealed partial class ScriptRunner
         }
 
         _audioContexts.Clear();
+        CloseAudioWorklets();
         _audioWork.Cancel();
         _audioWork.Dispose();
     }
@@ -250,6 +259,7 @@ internal sealed partial class ScriptRunner
         {
             var wasClosed = _state == "closed";
             Shut();
+            runner.CloseAudioWorklet(graph);
             if (!wasClosed)
             {
                 _ = QueueStateChange("closed");

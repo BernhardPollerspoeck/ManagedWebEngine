@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AudioWorklet sample</title>
+<style>
+  body { font: 14px sans-serif; margin: 16px; }
+  .tile { width: 320px; height: 180px; background: #292a2f; border-radius: 8px; position: relative; color: #fff; margin: 12px 0; font-size: 16px; }
+  .tile .name { position: absolute; left: 12px; bottom: 12px; }
+  .bars { position: absolute; right: 12px; bottom: 12px; width: 44px; height: 40px; }
+  .bars i { position: absolute; bottom: 0; width: 6px; height: 4px; background: #1ec26a; border-radius: 3px; }
+  button { margin: 0 8px 8px 0; }
+</style>
+</head>
+<body>
+<h1>AudioWorklet sample</h1>
+<p>A level meter that runs as an <code>AudioWorkletProcessor</code> on the audio thread drives the bars of a meeting tile, as
+Jitsi shows one (#1511). Its sound comes from the microphone (<code>getUserMedia</code> and a
+<code>MediaStreamAudioSourceNode</code>), from the audio element below (<code>createMediaElementSource</code>: you hear it
+through Web Audio, not from the element), or from a tone the context sends through a <code>MediaStreamAudioDestinationNode</code>
+and reads back as a stream source. Expected: the bars move with the sound, the status line counts the meter's messages.
+Open this page over http (for example <code>python3 -m http.server</code> in the demo's folder, then
+http://localhost:8000/AudioWorkletSample.html): a page from a file has an opaque origin, so to Web Audio its audio element is
+another origin's resource without CORS and stays silent, as in Chrome.</p>
+<button onclick="startMicrophone()">Microphone</button>
+<button onclick="startElement()">Audio element</button>
+<button onclick="startDestination()">Destination to source</button>
+<div class="tile"><div class="name" id="name">No sound yet</div><div class="bars" id="bars"></div></div>
+<audio id="tone" src="AudioWorkletSample.wav" loop controls></audio>
+<p id="status">Click a button to start.</p>
+<script>
+  const bars = document.getElementById('bars');
+  for (let i = 0; i < 5; i++) {
+    const bar = document.createElement('i');
+    bar.style.left = (i * 9) + 'px';
+    bars.append(bar);
+  }
+  const status = (text) => document.getElementById('status').textContent = text;
+  const showLevel = (level) => [...bars.children].forEach((bar, i) =>
+    bar.style.height = Math.max(4, Math.round(40 * Math.min(1, level * 2) * (1 - Math.abs(i - 2) * 0.3))) + 'px');
+  window.levels = [];
+  let context = null;
+  let meter = null;
+  let elementSource = null;
+
+  // One context and one meter; each button connects its source to the meter (and the element's also to the speakers).
+  async function start(name, connect) {
+    try {
+      if (!context) {
+        context = new AudioContext();
+        await context.audioWorklet.addModule('AudioWorkletSample.js');
+        meter = new AudioWorkletNode(context, 'level-meter', { numberOfOutputs: 0 });
+        meter.port.onmessage = (e) => {
+          levels.push(e.data.level);
+          showLevel(e.data.level);
+          status(`${levels.length} levels from the worklet, the last ${e.data.level.toFixed(3)}`);
+        };
+      }
+      await connect();
+      document.getElementById('name').textContent = name;
+      status(`${name}: running`);
+    } catch (e) {
+      status(`${name}: ${e.name}: ${e.message}`);
+    }
+  }
+
+  window.startMicrophone = () => start('Microphone', async () => {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    context.createMediaStreamSource(stream).connect(meter);
+  });
+
+  window.startElement = () => start('Audio element', async () => {
+    const audio = document.getElementById('tone');
+    if (!elementSource) {
+      elementSource = context.createMediaElementSource(audio);
+      elementSource.connect(meter);
+      elementSource.connect(context.destination);
+    }
+    await audio.play();
+  });
+
+  window.startDestination = () => start('Destination to source', async () => {
+    const tone = new OscillatorNode(context, { frequency: 330 });
+    const destination = context.createMediaStreamDestination();
+    tone.connect(new GainNode(context, { gain: 0.3 })).connect(destination);
+    tone.start();
+    context.createMediaStreamSource(destination.stream).connect(meter);
+  });
+</script>
+</body>
+</html>

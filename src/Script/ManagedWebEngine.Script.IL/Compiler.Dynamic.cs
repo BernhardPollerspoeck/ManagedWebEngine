@@ -27,7 +27,7 @@ internal sealed partial class Compiler
     private static E NewEnv(E parent, int size, CompileScope scope) => E.New(EnvConstructor, parent, E.Constant(size), E.Constant(scope));
 
     /// <summary>Compiles eval code (direct or indirect); its free names are resolved at run time in the caller's environments.</summary>
-    public static EvalCode CompileEval(Parser.Program program, string? source = null)
+    public static EvalCode CompileEval(Parser.Program program, string? source = null, DebugScript? debug = null)
     {
         var strict = program.Strict;
         var fn = new FunctionContext(strict);
@@ -35,7 +35,7 @@ internal sealed partial class Compiler
         // Strict eval code has its own variable environment; sloppy eval code declares its vars in the caller's.
         var scope = new CompileScope(boundary, fn) { VarScope = strict };
         var completion = E.Variable(typeof(object), "completion");
-        var compiler = new Compiler(fn, scope, source) { _completion = completion };
+        var compiler = new Compiler(fn, scope, source) { _completion = completion, _debug = debug };
         var caller = E.Parameter(typeof(Env), "caller");
         var env = E.Variable(typeof(Env), "evalEnv");
         scope.EnvVar = env;
@@ -114,6 +114,12 @@ internal sealed partial class Compiler
         }
 
         var compiled = StatementCore(statement);
+        if (_debug is not null && statement is not (BlockStatement or EmptyStatement or DebuggerStatement))
+        {
+            // A sequence point (Debugger.cs): the debugger may pause before the statement.
+            compiled = E.Block(typeof(void), E.Call(Rt(nameof(Runtime.DebugStep)), E.Constant(NewDebugPoint(statement)), CurrentEnv()), compiled);
+        }
+
         // eval's completion value: a statement with a value of its own starts as undefined (UpdateEmpty(..., undefined)).
         return _completion is not null && statement is IfStatement or WhileStatement or DoWhileStatement or ForStatement
             or ForInStatement or ForOfStatement or SwitchStatement or TryStatement or WithStatement
@@ -166,7 +172,7 @@ internal sealed partial class Compiler
         var callee = E.Variable(typeof(ValueTuple<object, object>), "callee");
         return E.Block(typeof(object), [callee],
             E.Assign(callee, E.Call(Rt(nameof(Runtime.LookupCallee)), CurrentEnv(), E.Constant(name))),
-            E.Call(Op(nameof(Operations.Call)), E.Field(callee, "Item1"), E.Field(callee, "Item2"), Arguments(call.Arguments), E.Constant(name)));
+            E.Call(Op(nameof(Operations.Call)), E.Field(callee, "Item1"), E.Field(callee, "Item2"), CallArguments(call, call.Arguments), E.Constant(name)));
     }
 
     /// <summary><c>eval(...)</c>: a direct eval when the name is the realm's eval function, else an ordinary call.</summary>
@@ -178,7 +184,7 @@ internal sealed partial class Compiler
             : E.New(typeof(ValueTuple<object, object>).GetConstructor([typeof(object), typeof(object)])!, ReadName("eval"), UndefinedConstant);
         return E.Block(typeof(object), [callee],
             E.Assign(callee, lookup),
-            E.Call(Rt(nameof(Runtime.CallEval)), E.Field(callee, "Item1"), E.Field(callee, "Item2"), Arguments(call.Arguments), CurrentEnv(),
+            E.Call(Rt(nameof(Runtime.CallEval)), E.Field(callee, "Item1"), E.Field(callee, "Item2"), CallArguments(call, call.Arguments), CurrentEnv(),
                 E.Constant(_fn.Strict), E.Constant(_inParameters)));
     }
 }

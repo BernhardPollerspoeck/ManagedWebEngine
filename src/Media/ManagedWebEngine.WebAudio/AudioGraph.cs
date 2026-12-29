@@ -54,21 +54,19 @@ internal sealed class AudioGraph : IAudioGraph
     public int Channels { get; }
 
     /// <summary>The first frame of the quantum being rendered.</summary>
-    internal long Frame { get; private set; }
+    internal long Frame
+    {
+        get => _frame;
+        private set => Volatile.Write(ref _frame, value);
+    }
+
+    private long _frame;
 
     /// <summary>The number of the quantum being rendered: a node is processed once per epoch.</summary>
     internal long Epoch { get; private set; }
 
-    public long RenderedFrames
-    {
-        get
-        {
-            lock (Sync)
-            {
-                return Frame;
-            }
-        }
-    }
+    // Read without the lock: a worklet's currentFrame is read on its message threads while the rendering thread holds it (#1511).
+    public long RenderedFrames => Volatile.Read(ref _frame);
 
     public double CurrentTime => RenderedFrames / (double)SampleRate;
 
@@ -103,6 +101,9 @@ internal sealed class AudioGraph : IAudioGraph
             AudioNodeKind.Analyser => new AnalyserNode(this),
             AudioNodeKind.ChannelSplitter => new ChannelSplitterNode(this, options.Channels),
             AudioNodeKind.ChannelMerger => new ChannelMergerNode(this, options.Channels),
+            AudioNodeKind.AudioWorklet => new WorkletNode(this, options),
+            AudioNodeKind.MediaInput => new MediaInputNode(this, options.Input ?? throw new WebAudioException("TypeError", "A media input node needs its input.")),
+            AudioNodeKind.MediaOutput => new MediaOutputNode(this, options.Sink ?? throw new WebAudioException("TypeError", "A media output node needs its sink.")),
             _ => throw new WebAudioException("NotSupportedError", $"No node of kind {kind}."),
         };
         lock (Sync)
@@ -317,7 +318,7 @@ internal sealed class AudioGraph : IAudioGraph
         var bus = _destination.Pull(0);
         foreach (var node in _nodes)
         {
-            if (node.NumberOfOutputs > 0)
+            if (node.Renders)
             {
                 node.Pull(0);
             }

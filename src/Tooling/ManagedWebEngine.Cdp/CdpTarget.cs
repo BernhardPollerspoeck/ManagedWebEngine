@@ -655,6 +655,11 @@ internal sealed class CdpTarget
                 await _browser.Engine.SendAsync(new PermissionAnswered(Page, permission.RequestId, Allowed: false)).ConfigureAwait(false);
                 break;
 
+            case DisplayCaptureRequested display:
+                // Nor a screen to choose (#1515): no source, the page gets NotAllowedError.
+                await _browser.Engine.SendAsync(new DisplayCaptureAnswered(Page, display.RequestId, null)).ConfigureAwait(false);
+                break;
+
             case AuthenticationRequested login:
                 // No CDP client answers HTTP logins here (#1299): cancelled, the server's 401 page is shown, so no tool hangs.
                 await _browser.Engine.SendAsync(new AuthenticationAnswered(Page, login.RequestId, Cancelled: true)).ConfigureAwait(false);

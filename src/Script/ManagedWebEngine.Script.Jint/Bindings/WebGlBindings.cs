@@ -7,6 +7,7 @@ using Jint.Runtime;
 using Jint.Runtime.Interop;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Gpu;
+using ManagedWebEngine.Script.Bindings;
 
 namespace ManagedWebEngine.Script.Jint.Bindings;
 
@@ -20,7 +21,9 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 internal sealed partial class WebGlBindings
 {
     /// <summary>The script URL of the WebGL interfaces' JavaScript; never a page position.</summary>
-    public const string SourceUrl = "managedwebengine:webgl-bindings";
+    public const string SourceUrl = WebGlScript.SourceUrl;
+
+    private const string Source = WebGlScript.Source;
 
     private static readonly Prepared<Acornima.Ast.Script> Prepared = Engine.PrepareScript(Source, SourceUrl);
 

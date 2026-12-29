@@ -42,7 +42,7 @@ internal sealed partial class Realm
                         syntax.Position.Line + source.LineOffset, syntax.Position.Column + 1) { Name = "SyntaxError" });
                 }
 
-                root = CreateModule(source.BaseUrl ?? source.Url, parsed.Program!, source.Text);
+                root = CreateModule(source.BaseUrl ?? source.Url, parsed.Program!, source.Text, source.LineOffset);
                 if (!inline)
                 {
                     _moduleMap[key] = root;
@@ -76,9 +76,9 @@ internal sealed partial class Realm
     // ----- Loading -----
 
     /// <summary>A module record from parsed source: its requests, imports and exports, its compiled code and environment.</summary>
-    private ModuleRecord CreateModule(string url, Parser.Program program, string text)
+    private ModuleRecord CreateModule(string url, Parser.Program program, string text, int lineOffset = 0)
     {
-        var module = new ModuleRecord(this, url);
+        var module = new ModuleRecord(this, url) { LineOffset = lineOffset };
         ModuleRequest Request(Literal source, IReadOnlyList<ImportAttribute> attributes)
         {
             string? type = null;
@@ -181,7 +181,9 @@ internal sealed partial class Realm
 
         try
         {
-            module.Code = Compiler.CompileModule(program, text, module, out var scope);
+            // With a debugger the module gets sequence points, as a classic script (Debugger.cs).
+            module.Code = Compiler.CompileModule(program, text, module, out var scope,
+                DebugState?.Parsed(url, text, lineOffset, program));
             module.Scope = scope;
         }
         catch (NotSupportedSyntaxException notSupported)
@@ -404,13 +406,22 @@ internal sealed partial class Realm
 
         if (module.Code is { } code)
         {
-            if (code.Sync is { } sync)
+            // The module's functions are made here: in a frame of the module, so they know their origin (Realm.Frames.cs).
+            EnterCall(null, new ScriptOrigin(module.Url, module.LineOffset));
+            try
             {
-                sync(null, Undefined.Value, [module.Env, true], Undefined.Value);
+                if (code.Sync is { } sync)
+                {
+                    sync(null, Undefined.Value, [module.Env, true], Undefined.Value);
+                }
+                else
+                {
+                    code.Async!(null, Undefined.Value, [module.Env, true], Undefined.Value, new Coroutine());
+                }
             }
-            else
+            finally
             {
-                code.Async!(null, Undefined.Value, [module.Env, true], Undefined.Value, new Coroutine());
+                ExitCall();
             }
         }
     }
@@ -532,13 +543,15 @@ internal sealed partial class Realm
     {
         if (module.Code?.Sync is { } code)
         {
-            EnterCall();
+            EnterCall(null, new ScriptOrigin(module.Url, module.LineOffset));
+            DebugState?.Enter(null, Undefined.Value);
             try
             {
                 code(null, Undefined.Value, [module.Env], Undefined.Value);
             }
             finally
             {
+                DebugState?.Exit();
                 ExitCall();
             }
         }
@@ -725,7 +738,8 @@ internal sealed partial class Realm
             {
                 object result;
                 Suspending = false;
-                realm.EnterCall();
+                realm.EnterCall(null, new ScriptOrigin(module.Url, module.LineOffset));
+                realm.DebugState?.Enter(null, Undefined.Value);
                 try
                 {
                     result = module.Code!.Async!(null, Undefined.Value, [module.Env], Undefined.Value, this);
@@ -737,6 +751,7 @@ internal sealed partial class Realm
                 }
                 finally
                 {
+                    realm.DebugState?.Exit();
                     realm.ExitCall();
                 }
 

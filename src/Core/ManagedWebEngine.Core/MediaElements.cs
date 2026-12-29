@@ -200,6 +200,12 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
     private readonly Queue<float> _captureSamples = new();
     private AudioOutputFormat _captureFormat;
 
+    // A MediaElementAudioSourceNode's input (#1511): set once, from then on the element's sound goes there, not to the device.
+    private IAudioSampleSink? _soundSink;
+
+    // The bytes of the current resource (none for a MediaSource or srcObject): whether it is CORS-same-origin.
+    private MediaByteSource? _bytes;
+
     // Cancels the reads of the current load's byte source (a new load, removal of its document, the page's end).
     private CancellationTokenSource _reads = new();
 
@@ -299,6 +305,7 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
         _generation++;
         _player?.Dispose();
         _player = null;
+        _bytes = null;
         StopCaptureSound();
         DetachMediaSource();
         CancelReads();
@@ -671,6 +678,29 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
     /// </summary>
     public void PlayCapture(AudioSamples samples)
     {
+        if (_soundSink is { } sink)
+        {
+            // Into the graph of the element's MediaElementAudioSourceNode (#1511), while it plays and is not muted, at its volume.
+            if (!Paused && !Muted)
+            {
+                var volume = (float)Volume;
+                if (volume != 1)
+                {
+                    var scaled = samples.Samples.ToArray();
+                    foreach (ref var sample in scaled.AsSpan())
+                    {
+                        sample *= volume;
+                    }
+
+                    samples = samples with { Samples = scaled };
+                }
+
+                sink.Write(samples);
+            }
+
+            return;
+        }
+
         lock (_captureSamples)
         {
             if (_captureSound is null || samples.SampleRate != _captureFormat.SampleRate || samples.Channels != _captureFormat.Channels)
@@ -692,6 +722,33 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
         }
     }
 
+    /// <summary>
+    /// A MediaElementAudioSourceNode (#1511): from now on the element's sound, its player's or its srcObject's, goes to
+    /// <paramref name="sink"/> instead of the device; false when the element has one already (Web Audio 1.21.1: at most one).
+    /// </summary>
+    public bool RouteSound(IAudioSampleSink sink)
+    {
+        if (_soundSink is not null)
+        {
+            return false;
+        }
+
+        _soundSink = new GraphSound(this, sink);
+        _player?.SetAudioSink(_soundSink);
+        UpdateCaptureSound();
+        return true;
+    }
+
+    /// <summary>
+    /// The element's sound into its MediaElementAudioSourceNode's graph: silence while its resource is not CORS-same-origin
+    /// (Web Audio 1.21: cross-origin without CORS), so the page cannot read another origin's sound.
+    /// </summary>
+    private sealed class GraphSound(MediaElement element, IAudioSampleSink sink) : IAudioSampleSink
+    {
+        public void Write(AudioSamples samples) =>
+            sink.Write(element._bytes is { Opaque: true } ? samples with { Samples = new float[samples.Samples.Length] } : samples);
+    }
+
     /// <summary>The microphone of a srcObject track changed (applyConstraints): its sound plays again in the new format.</summary>
     public void RestartCaptureSound() => Post(() =>
     {
@@ -702,7 +759,7 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
     private void UpdateCaptureSound()
     {
         var track = _captureTracks?.FirstOrDefault(t => !t.IsVideo && !t.Ended);
-        if (track is null || Paused || Muted || ReadyState < HaveMetadata || _owner.Backend is not { } backend
+        if (track is null || Paused || Muted || ReadyState < HaveMetadata || _soundSink is not null || _owner.Backend is not { } backend
             || track.Source.Selection.Audio is not { } audio)
         {
             StopCaptureSound();
@@ -901,13 +958,19 @@ internal sealed class MediaElement : IVideoFrameSink, IDisposable
         }
         else
         {
-            player = backend.CreatePlayer(_context.CreateMediaSource(document, _element, url, type, _reads.Token), this);
+            _bytes = _context.CreateMediaSource(document, _element, url, type, _reads.Token);
+            player = backend.CreatePlayer(_bytes, this);
         }
 
         _player = player;
         player.Volume = Volume;
         player.Muted = Muted;
         player.Rate = PlaybackRate;
+        if (_soundSink is { } sound)
+        {
+            player.SetAudioSink(sound);
+        }
+
         player.EventRaised += (_, @event) => Post(() =>
         {
             if (generation == _generation)

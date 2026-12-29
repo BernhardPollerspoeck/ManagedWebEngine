@@ -415,9 +415,53 @@ public sealed class IpcEngineConnection : IEngineConnection
         }
 
         // The camera or microphone the host allowed (#1506) is granted at the media process before the renderer hears of it.
-        if (message is StopMediaCapture)
+        if (message is StopMediaCapture { ScreenOnly: false })
         {
             _media?.RevokeCapture(_captureToken);
+        }
+        else if (message is StopMediaCapture)
+        {
+            // Only the screen sharing ends (#1515): the camera and microphone keep their grants.
+            _media?.RevokeScreens(_captureToken);
+        }
+
+        // The screen the person chose (#1515) is granted at the media process before the renderer hears of it: an X11 screen
+        // or window by its id; the portal's PipeWire remote, a descriptor of this process, is handed to the media process
+        // itself, and the renderer's answer goes without it (its media client opens the handed-over one).
+        if (message is DisplayCaptureAnswered { Source: { } screen } display)
+        {
+            if (screen.Kind == DisplayCaptureSourceKind.X11 && _media is not null && !OperatingSystem.IsWindows())
+            {
+                // A monitor (window 0) only as its area of the screen, the source the renderer's engine opens.
+                var x11 = screen.Window == 0
+                    ? new Media.X11ScreenSource(screen.Display, 0) { X = screen.X, Y = screen.Y, Width = screen.Width, Height = screen.Height }
+                    : new Media.X11ScreenSource(screen.Display, (ulong)screen.Window);
+                try
+                {
+                    // Waits until the media process (started now if it was not running) took the grant.
+                    await _media.GrantScreenAsync(_captureToken, x11.Id, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is IOException or System.Net.Sockets.SocketException or OperationCanceledException)
+                {
+                    // Not granted: the renderer's open is refused, the page gets NotReadableError.
+                }
+            }
+            else if (screen.Kind == DisplayCaptureSourceKind.PipeWire)
+            {
+                if (_media is not null && screen.Descriptor >= 0 && !OperatingSystem.IsWindows())
+                {
+                    try
+                    {
+                        await _media.GrantScreenRemoteAsync(_captureToken, (uint)screen.NodeId, screen.Descriptor, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (Exception exception) when (exception is IOException or System.Net.Sockets.SocketException or OperationCanceledException)
+                    {
+                        // Not handed over: the renderer's open is refused, the page gets NotReadableError.
+                    }
+                }
+
+                message = display with { Source = screen with { Descriptor = -1 } };
+            }
         }
 
         if (message is PermissionAnswered answer && _captureRequests.TryRemove((answer.Page, answer.RequestId), out var kinds) && answer.Allowed

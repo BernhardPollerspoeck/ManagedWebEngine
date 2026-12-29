@@ -70,9 +70,10 @@ internal sealed class NetworkBindings
             realm.Host.RevokeObjectUrl(Str(args, 0));
             return Undefined.Value;
         });
-        // The files of a file input, a form's entries and a form-associated custom element's value work on elements; the own
-        // engine has no element wrappers yet (the DOM core bindings come with their own ticket), so no value reaches them.
-        foreach (var name in (string[])["inputFiles", "formEntries", "setInputFiles", "setFormValue", "formAssociatedEntries"])
+        // setFormValue(internals, value, state) of ElementInternals (#1572). The files of a file input and a form's entries
+        // work on form controls, which the own engine does not bind yet, so no value reaches them.
+        Set(native, "setFormValue", 3, SetFormValue);
+        foreach (var name in (string[])["inputFiles", "formEntries", "setInputFiles", "formAssociatedEntries"])
         {
             Set(native, name, 2, _ => throw Operations.TypeError("Illegal invocation"));
         }
@@ -248,6 +249,19 @@ internal sealed class NetworkBindings
         public object Target { get; } = target;
     }
 
+    private object? _transferOf;
+    private object? _handleOfTransfer;
+
+    /// <summary>The script DataTransfer of <paramref name="transfer"/>: the same object for the same data transfer.</summary>
+    public object WrapDataTransfer(DataTransfer? transfer) =>
+        transfer is null || _transferOf is null ? null! : Operations.Call(_transferOf, Undefined.Value, [HandleOf(transfer)], "transferOf");
+
+    /// <summary>The engine's data transfer of a script DataTransfer; null for any other value.</summary>
+    public DataTransfer? UnwrapDataTransfer(object value) =>
+        _handleOfTransfer is not null && Operations.Call(_handleOfTransfer, Undefined.Value, [value], "handleOfTransfer") is Handle { Target: DataTransfer transfer }
+            ? transfer
+            : null;
+
     private Handle HandleOf(object target) => _handles.GetValue(target, t => new Handle(_realm.ObjectPrototype, t));
 
     private static T Target<T>(object[] args, int index)
@@ -256,8 +270,13 @@ internal sealed class NetworkBindings
 
     private void DefineDataTransferNatives(JsObject native)
     {
-        // The engine's data transfers of drag events come with the event bindings of the own engine; scripts make their own.
-        Set(native, "dtRegister", 2, _ => Undefined.Value);
+        // The script's DataTransfer of an engine data transfer and back, for ClipboardEvent.clipboardData (#1494).
+        Set(native, "dtRegister", 2, args =>
+        {
+            _transferOf = WebIdl.Arg(args, 0);
+            _handleOfTransfer = WebIdl.Arg(args, 1);
+            return Undefined.Value;
+        });
         Set(native, "dtNew", 0, _ => HandleOf(new DataTransfer()));
         Set(native, "dtGetData", 2, args => Target<DataTransfer>(args, 0).GetData(Str(args, 1)));
         Set(native, "dtSetData", 3, args =>
@@ -367,6 +386,59 @@ internal sealed class NetworkBindings
         JsArrayBuffer buffer => buffer.Data.AsSpan(0, buffer.ByteLength).ToArray(),
         _ => throw Operations.TypeError("Illegal invocation"),
     };
+
+    /// <summary>
+    /// setFormValue(internals, value, state) of ElementInternals: each of value and state is null, a string, ['file',
+    /// [name, type, lastModified, bytes]] or ['entries', [[name, string or [name, type, lastModified, bytes]], ...]].
+    /// </summary>
+    private object SetFormValue(object[] args)
+    {
+        if (args.Length < 3 || _realm.Bindings is not { } bindings)
+        {
+            throw Operations.TypeError("Illegal invocation");
+        }
+
+        bindings.SetFormValue(args[0], ToFormValue(args[1]), ToFormValue(args[2]));
+        return Undefined.Value;
+    }
+
+    private static FormValue? ToFormValue(object value)
+    {
+        if (value is null or Undefined)
+        {
+            return null;
+        }
+
+        if (value is not JsArray tagged)
+        {
+            return new FormValue(Operations.ToString(value), null, null);
+        }
+
+        var parts = Items(tagged).ToList();
+        if (Operations.ToString(parts[0]) == "file")
+        {
+            return new FormValue(null, ToSelectedFile(parts[1]), null);
+        }
+
+        var entries = new List<FormEntry>();
+        foreach (var item in Items(parts[1]))
+        {
+            var entry = Items(item).ToList();
+            var name = Operations.ToString(entry[0]);
+            entries.Add(entry[1] is JsArray fileTuple
+                ? new FormEntry(name, Operations.ToString(Items(fileTuple).First()), ToSelectedFile(fileTuple))
+                : new FormEntry(name, Operations.ToString(entry[1]), null));
+        }
+
+        return new FormValue(null, null, entries);
+    }
+
+    private static SelectedFile ToSelectedFile(object tuple)
+    {
+        var file = Items(tuple).ToList();
+        return new SelectedFile(Operations.ToString(file[0]), Operations.ToString(file[1]), (long)Operations.ToNumber(file[2]),
+            FromBinary(Operations.ToString(file[3])));
+    }
 
     /// <summary>The elements of an array-like (length and indexes); nothing for undefined or null.</summary>
     private static IEnumerable<object> Items(object list)

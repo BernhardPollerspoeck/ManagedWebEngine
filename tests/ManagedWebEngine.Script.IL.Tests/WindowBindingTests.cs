@@ -206,6 +206,7 @@ public sealed class WindowBindingTests
             const style = getComputedStyle(box);
             console.log(style.color, style.fontSize, style['font-size'], style.getPropertyValue('FONT-SIZE'), style.length, style.item(0));
             try { style.setProperty('color', 'red'); } catch (e) { console.log(e.name); }
+            try { style.fontSize = '9px'; } catch (e) { console.log(e.name); }
             const rect = new DOMRect(1, 2, -3, 4);
             console.log(rect.left, rect.right, rect.bottom, JSON.stringify(rect), rect instanceof DOMRectReadOnly);
             const fixed = new DOMRectReadOnly(1, 2, 3, 4);
@@ -218,7 +219,7 @@ public sealed class WindowBindingTests
         Assert.True(realm.Invoke(_host.ObserverCallbacks[2], [false, 30.0]).Succeeded);
         Assert.Equal(
         [
-            "10px 5% 10px 5% 0,0.5", "RangeError", "SyntaxError", "TypeError", "rgb(0, 0, 0) 16px 16px 16px 2 color", "NoModificationAllowedError",
+            "10px 5% 10px 5% 0,0.5", "RangeError", "SyntaxError", "TypeError", "rgb(0, 0, 0) 16px 16px 16px 2 color", "NoModificationAllowedError", "NoModificationAllowedError",
             "-2 1 6 {\"x\":1,\"y\":2,\"width\":-3,\"height\":4,\"top\":2,\"right\":1,\"bottom\":6,\"left\":-2} true", "1",
             "io true true 1 50 null true", "ro 50 60", "idle false true",
         ], _host.Lines);
@@ -337,10 +338,26 @@ public sealed class WindowBindingTests
             """);
         var foreign = realm.Evaluate(new ScriptSource("throw new Error('secret token 1234');", "https://other.test/lib.js"));
         Assert.False(foreign.Succeeded);
+        // An error made in eval or Function code of another origin's script is that script's error: muted too (#1497).
+        Assert.False(realm.Evaluate(new ScriptSource("eval(\"throw new Error('secret 2')\");", "https://other.test/eval.js")).Succeeded);
+        Assert.False(realm.Evaluate(new ScriptSource("new Function(\"throw new Error('secret 3')\")();", "https://other.test/function.js")).Succeeded);
+        // So is the error of a function such code made, when a timer calls it: it belongs to the script that made it.
+        Assert.True(realm.Evaluate(new ScriptSource("setTimeout(new Function(\"throw new Error('secret 4')\"));", "https://other.test/timer.js")).Succeeded);
+        _host.RunEventLoop(realm);
+        // An error the engine's own binding scripts make is the page script's that called them, at its call.
+        Assert.False(realm.Evaluate(new ScriptSource("\n  new Request('/x', { method: 'GET', body: 'a' });", "page.js")).Succeeded);
         Assert.Equal(
         [
-            "onerror Uncaught RangeError: listener \"test.js\" 0 0 RangeError: listener", "Uncaught RangeError: listener",
+            // Line and column are where the error was made (#1497: the frames of Error.prototype.stack and uncaught errors).
+            "onerror Uncaught RangeError: listener \"test.js\" 2 40 RangeError: listener", "Uncaught RangeError: listener",
             "onerror Script error. \"\" 0 0 null",
+            "onerror Script error. \"\" 0 0 null",
+            "onerror Script error. \"\" 0 0 null",
+            "onerror Script error. \"\" 0 0 null",
+            // The test host's own report of the timer's result (the console of a browser shows the error, only onerror is muted).
+            "error: Error: secret 4",
+            "onerror Uncaught TypeError: Failed to construct 'Request': Request with GET/HEAD method cannot have body. \"page.js\" 2 3 "
+                + "TypeError: Failed to construct 'Request': Request with GET/HEAD method cannot have body.",
         ], _host.Lines);
     }
 

@@ -6,8 +6,9 @@ namespace ManagedWebEngine.Media.GStreamer;
 /// <summary>
 /// One playbin (#1203): its source is an appsrc ("appsrc://") that reads the engine's <see cref="IMediaByteSource"/> on
 /// GStreamer's streaming thread, its video sink an appsink that hands BGRA frames to the <see cref="IVideoFrameSink"/>, audio
-/// goes to playbin's default sink. A thread of its own reads the bus and maps the messages (<see cref="BusMessages"/>) to
-/// events; a timer reports the position while playing.
+/// goes to playbin's default sink, or as PCM to the engine (an audio filter's probe, <see cref="SetAudioSink"/>). A thread of
+/// its own reads the bus and maps the messages (<see cref="BusMessages"/>) to events; a timer reports the position while
+/// playing.
 /// </summary>
 internal sealed unsafe class GStreamerPlayer : IMediaPlayer
 {
@@ -22,6 +23,10 @@ internal sealed unsafe class GStreamerPlayer : IMediaPlayer
     private readonly GCHandle _self;
     private readonly nint _pipeline;
     private readonly nint _appsink;
+
+    // The volume element of the audio filter (#1511): muted while the sound goes to an IAudioSampleSink instead of the device.
+    private readonly nint _deviceVolume;
+    private IAudioSampleSink? _audioSink;
     private Thread? _busThread;
     private Timer? _ticker;
     private volatile bool _disposed;
@@ -63,6 +68,28 @@ internal sealed unsafe class GStreamerPlayer : IMediaPlayer
         Native.gst_util_set_object_arg(_pipeline, "uri", "appsrc://");
         // playbin takes the floating reference of the appsink.
         Native.SetElementProperty(_pipeline, "video-sink", _appsink);
+
+        // A MediaElementAudioSourceNode (#1511): the decoded sound as interleaved 32-bit float, seen by a probe before the
+        // volume element that mutes the device while the engine takes the sound; playbin takes the filter's floating reference.
+        var filter = Native.gst_parse_bin_from_description("audioconvert ! audio/x-raw,format=F32LE,layout=interleaved ! volume name=device", 1, out var error);
+        if (error != 0)
+        {
+            Native.g_error_free(error);
+        }
+
+        if (filter != 0)
+        {
+            _deviceVolume = Native.gst_bin_get_by_name(filter, "device");
+            var pad = _deviceVolume == 0 ? 0 : Native.gst_element_get_static_pad(_deviceVolume, "sink");
+            if (pad != 0)
+            {
+                Native.gst_pad_add_probe(pad, Native.PadProbeTypeBuffer, (nint)(delegate* unmanaged<nint, nint, nint, int>)&OnAudioBuffer,
+                    GCHandle.ToIntPtr(_self), 0);
+                Native.gst_object_unref(pad);
+            }
+
+            Native.SetElementProperty(_pipeline, "audio-filter", filter);
+        }
         Native.g_signal_connect_data(_pipeline, "source-setup", (nint)(delegate* unmanaged<nint, nint, nint, void>)&OnSourceSetup,
             GCHandle.ToIntPtr(_self), 0, 0);
     }
@@ -227,6 +254,19 @@ internal sealed unsafe class GStreamerPlayer : IMediaPlayer
         }
     }
 
+    public void SetAudioSink(IAudioSampleSink? samples)
+    {
+        lock (_lock)
+        {
+            _audioSink = samples;
+        }
+
+        if (_deviceVolume != 0 && !_disposed)
+        {
+            Native.gst_util_set_object_arg(_deviceVolume, "mute", samples is null ? "false" : "true");
+        }
+    }
+
     public void Load()
     {
         if (_pipeline == 0 || _appsink == 0)
@@ -314,6 +354,11 @@ internal sealed unsafe class GStreamerPlayer : IMediaPlayer
         }
 
         _busThread?.Join();
+        if (_deviceVolume != 0)
+        {
+            Native.gst_object_unref(_deviceVolume);
+        }
+
         if (_pipeline != 0)
         {
             Native.gst_object_unref(_pipeline);
@@ -681,6 +726,91 @@ internal sealed unsafe class GStreamerPlayer : IMediaPlayer
 
     [UnmanagedCallersOnly]
     private static int OnNewPreroll(nint appsink, nint userData) => Pull(appsink, userData, preroll: true);
+
+    // The audio filter's streaming thread, a buffer of the decoded sound at a time (GstPadProbeInfo's data is the buffer).
+    [UnmanagedCallersOnly]
+    private static int OnAudioBuffer(nint pad, nint info, nint userData)
+    {
+        try
+        {
+            if (GCHandle.FromIntPtr(userData).Target is GStreamerPlayer player)
+            {
+                player.HandOver(pad, Marshal.ReadIntPtr(info, Native.PadProbeInfoDataOffset));
+            }
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // Nothing may cross into native code; the block is lost, playback goes on.
+        }
+
+        return Native.PadProbeOk;
+    }
+
+    // A block of the sound to the sink, with the volume and mute applied (they act after the filter on the device's way).
+    private void HandOver(nint pad, nint buffer)
+    {
+        IAudioSampleSink? sink;
+        float gain;
+        lock (_lock)
+        {
+            (sink, gain) = (_audioSink, _muted ? 0 : (float)_volume);
+        }
+
+        if (sink is null || buffer == 0 || _disposed)
+        {
+            return;
+        }
+
+        var caps = Native.gst_pad_get_current_caps(pad);
+        if (caps == 0)
+        {
+            return;
+        }
+
+        int rate, channels;
+        try
+        {
+            var structure = Native.gst_caps_get_structure(caps, 0);
+            if (Native.gst_structure_get_int(structure, "rate", out rate) == 0 || Native.gst_structure_get_int(structure, "channels", out channels) == 0
+                || rate <= 0 || channels <= 0)
+            {
+                return;
+            }
+        }
+        finally
+        {
+            Native.gst_mini_object_unref(caps);
+        }
+
+        var map = stackalloc byte[Native.MapInfoSize + 16];
+        if (Native.gst_buffer_map(buffer, map, Native.MapRead) == 0)
+        {
+            return;
+        }
+
+        float[] samples;
+        try
+        {
+            var data = *(byte**)(map + Native.MapInfoDataOffset);
+            var size = (long)*(nuint*)(map + Native.MapInfoSizeOffset);
+            samples = MemoryMarshal.Cast<byte, float>(new ReadOnlySpan<byte>(data, (int)Math.Min(size, int.MaxValue))).ToArray();
+        }
+        finally
+        {
+            Native.gst_buffer_unmap(buffer, map);
+        }
+
+        if (gain != 1)
+        {
+            foreach (ref var sample in samples.AsSpan())
+            {
+                sample *= gain;
+            }
+        }
+
+        var pts = Marshal.ReadInt64(buffer, Native.BufferPtsOffset);
+        sink.Write(new AudioSamples(rate, channels, samples, pts < 0 ? 0 : pts / (double)NanosecondsPerSecond));
+    }
 
     [UnmanagedCallersOnly]
     private static int OnNewSample(nint appsink, nint userData) => Pull(appsink, userData, preroll: false);

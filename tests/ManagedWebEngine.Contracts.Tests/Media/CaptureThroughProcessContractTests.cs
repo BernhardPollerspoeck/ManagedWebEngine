@@ -84,6 +84,41 @@ public sealed class FakeCaptureBackendThroughProcessContractTests : CaptureBacke
         Assert.Equal(MediaServer.NotGranted, Assert.Throws<IOException>(() => unnamed.OpenVideo(CameraId, video, new Frames())).Message);
     }
 
+    // getDisplayMedia out of process (#1515): the host grants a chosen X11 monitor over a connection of its own and waits for
+    // it; it opens once, as its area of the screen (not the whole screen), for the renderer it was granted to, as the person is
+    // asked every time; a screen-only revoke takes unused screens back and leaves the camera's grant.
+    [Fact]
+    public async Task A_granted_screen_opens_once_as_its_area_and_a_screen_only_revoke_keeps_the_camera()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "The host's grant connection is a Unix domain socket on Linux only.");
+        var grants = new CaptureGrants();
+        var fake = new FakeCaptureBackend();
+        var endpoint = IpcTransport.NewEndpoint(_folder, $"media-{_served.Count}.sock");
+        var renderer = Serve(fake, grants, token: "renderer-1");
+        var other = Serve(fake, grants, token: "renderer-2");
+        var settings = new ScreenCaptureSettings(1920, 1080, 30, ShowCursor: true);
+        var monitor = new X11ScreenSource(":0", 0) { X = 1920, Y = 0, Width = 1280, Height = 1024 };
+        var cancellation = TestContext.Current.CancellationToken;
+
+        Assert.Equal(MediaServer.NotGranted, Assert.Throws<IOException>(() => renderer.OpenScreen(monitor, settings, new Frames())).Message);
+        await MediaProcess.GrantScreenAsync(endpoint, "renderer-1", monitor.Id, cancellation);
+        Assert.Equal(MediaServer.NotGranted, Assert.Throws<IOException>(() => other.OpenScreen(monitor, settings, new Frames())).Message);
+        // The whole screen is another source than the chosen monitor.
+        Assert.Equal(MediaServer.NotGranted,
+            Assert.Throws<IOException>(() => renderer.OpenScreen(new X11ScreenSource(":0", 0), settings, new Frames())).Message);
+        // The grant is used up by the open, whether the backend opens it or not (the fake only notes the X11 screen it got).
+        Assert.Throws<ArgumentException>(() => renderer.OpenScreen(monitor, settings, new Frames()));
+        Assert.Equal(monitor, fake.X11);
+        Assert.Equal(MediaServer.NotGranted, Assert.Throws<IOException>(() => renderer.OpenScreen(monitor, settings, new Frames())).Message);
+
+        Assert.True(grants.Apply("grant renderer-1 video"));
+        await MediaProcess.GrantScreenAsync(endpoint, "renderer-1", monitor.Id, cancellation);
+        Assert.True(grants.Apply("revoke-screens renderer-1"));
+        Assert.Equal(MediaServer.NotGranted, Assert.Throws<IOException>(() => renderer.OpenScreen(monitor, settings, new Frames())).Message);
+        using var camera = renderer.OpenVideo(CameraId, new VideoCaptureSettings(320, 240, 30), new Frames());
+        Assert.Equal(CameraId, camera.DeviceId);
+    }
+
     // The portal's descriptor reaches the media process (SCM_RIGHTS): there it reads the file the test opened.
     [Fact]
     public async Task A_pipewire_screen_hands_its_descriptor_to_the_media_process()
@@ -111,6 +146,46 @@ public sealed class FakeCaptureBackendThroughProcessContractTests : CaptureBacke
         {
             DescriptorPassing.Close(descriptor);
         }
+    }
+
+    // getDisplayMedia out of process (#1515): the host hands the portal's remote to the media process for one renderer's token;
+    // that renderer opens it without a descriptor of its own, once; another renderer cannot.
+    [Fact]
+    public async Task The_host_hands_a_pipewire_remote_to_one_renderer_which_opens_it_once()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Descriptors pass over Unix domain sockets on Linux only.");
+        var path = Path.Combine(_folder, "pipewire-remote-granted");
+        await File.WriteAllTextAsync(path, "the chosen screen", TestContext.Current.CancellationToken);
+        var descriptor = DescriptorPassing.OpenForReading(path);
+        Assert.True(descriptor >= 0);
+        var grants = new CaptureGrants();
+        var fake = new FakeCaptureBackend();
+        var endpoint = IpcTransport.NewEndpoint(_folder, $"media-{_served.Count}.sock");
+        var renderer = Serve(fake, grants, token: "renderer-1");
+        var other = Serve(fake, grants, token: "renderer-2");
+        var settings = new ScreenCaptureSettings(1920, 1080, 30, ShowCursor: true);
+        try
+        {
+            await MediaProcess.GrantScreenRemoteAsync(endpoint, "renderer-1", 7, descriptor, TestContext.Current.CancellationToken);
+        }
+        finally
+        {
+            // The host's own descriptor stays the host's.
+            DescriptorPassing.Close(descriptor);
+        }
+
+        Assert.Equal(MediaServer.NotGranted,
+            Assert.Throws<IOException>(() => other.OpenScreen(new PipeWireScreenSource(-1, 7), settings, new Frames())).Message);
+        var frames = new Frames();
+        using (var screen = renderer.OpenScreen(new PipeWireScreenSource(-1, 7), settings, frames))
+        {
+            await frames.AtLeast(1).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        }
+
+        Assert.Equal((7u, "the chosen screen"), fake.PipeWire);
+        // Once: the next open needs the host's next hand-over.
+        Assert.Equal(MediaServer.NotGranted,
+            Assert.Throws<IOException>(() => renderer.OpenScreen(new PipeWireScreenSource(-1, 7), settings, new Frames())).Message);
     }
 
     // A media server with only a capture backend, and the renderer's proxy connected to it; with a token the connection starts
@@ -207,6 +282,9 @@ public sealed class FakeCaptureBackendThroughProcessContractTests : CaptureBacke
                 return null;
             });
 
+        /// <summary>The last X11 screen asked for, as it reached this (the media) process.</summary>
+        public X11ScreenSource? X11 { get; private set; }
+
         /// <summary>The node and what the descriptor of the last PipeWire screen read, in this (the media) process.</summary>
         public (uint NodeId, string Content)? PipeWire { get; private set; }
 
@@ -229,6 +307,12 @@ public sealed class FakeCaptureBackendThroughProcessContractTests : CaptureBacke
                     frames.Present(new VideoFrame(64, 64, 256, new byte[256 * 64], index / 30.0));
                     return null;
                 }, _ => { });
+            }
+
+            if (source is X11ScreenSource x11)
+            {
+                X11 = x11;
+                throw new ArgumentException("No X11 screen here.", nameof(source));
             }
 
             var test = source as TestScreenSource ?? throw new ArgumentException("No such screen source.", nameof(source));

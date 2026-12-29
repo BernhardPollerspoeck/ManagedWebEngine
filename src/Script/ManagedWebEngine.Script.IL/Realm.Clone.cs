@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using ManagedWebEngine.Dom;
+using ManagedWebEngine.Wasm;
 using static ManagedWebEngine.Script.IL.Operations;
 
 namespace ManagedWebEngine.Script.IL;
@@ -20,6 +21,16 @@ internal sealed partial class Realm
 {
     /// <summary>The shared memory by its bytes, so a SharedArrayBuffer received by another realm has the same block.</summary>
     private static readonly ConditionalWeakTable<byte[], SharedBlock> SharedBlocks = new();
+
+    /// <summary>The block of shared memory over <paramref name="data"/>, made by <paramref name="create"/> the first time in the process.</summary>
+    public static SharedBlock SharedBlockOf(byte[] data, Func<byte[], SharedBlock> create) => SharedBlocks.GetValue(data, key => create(key));
+
+    /// <summary>
+    /// The block each serialized SharedArrayBuffer was sent with, so the receiver gets the sender's own length: the buffer of a
+    /// shared WebAssembly memory that grew is a block of its own (longer than the memory's first one) over the same bytes, lock
+    /// and waiters (#1572).
+    /// </summary>
+    private static readonly ConditionalWeakTable<ClonedArrayBuffer, SharedBlock> SentSharedBlocks = new();
 
     public StructuredData Serialize(ScriptArgument value, IReadOnlyList<ScriptArgument>? transfer = null)
     {
@@ -145,6 +156,18 @@ internal sealed partial class Realm
             return known;
         }
 
+        // A WebAssembly.Module: the compiled module itself, shared with the realm that receives it. A shared WebAssembly.Memory:
+        // the memory itself, posted only as a SharedArrayBuffer is (#1572, as Jint's).
+        switch (value is JsObject wasmObject ? _wasm?.CloneOf(wasmObject) : null)
+        {
+            case IWasmModule module:
+                return memo[value] = new ClonedWasmModule(module);
+            case IWasmMemory memory:
+                return _options.CrossOriginIsolated
+                    ? memo[value] = new ClonedWasmMemory(memory)
+                    : throw CloneError("A shared WebAssembly.Memory can only be posted with self.crossOriginIsolated.");
+        }
+
         switch (value)
         {
             case JsArrayBuffer { Shared: { } block }:
@@ -154,7 +177,9 @@ internal sealed partial class Realm
                 }
 
                 SharedBlocks.TryAdd(block.Data, block);
-                return memo[value] = new ClonedArrayBuffer(block.Data, shared: true);
+                var clonedShared = new ClonedArrayBuffer(block.Data, shared: true);
+                SentSharedBlocks.Add(clonedShared, block);
+                return memo[value] = clonedShared;
             case JsArrayBuffer buffer:
                 return buffer.Detached
                     ? throw CloneError("An ArrayBuffer is detached and could not be cloned.")
@@ -194,6 +219,9 @@ internal sealed partial class Realm
                 memo[value] = clonedArray;
                 AddEnumerableProperties(array, clonedArray.Properties, memo);
                 return clonedArray;
+            case JsObject key when key.GetType() == typeof(JsObject) && Crypto?.Serialize(key, item => SerializeValue(item, memo)) is { } cryptoKey:
+                // A CryptoKey (#1494): its type, extractable, algorithm, usages and material.
+                return memo[value] = cryptoKey;
             case JsObject plain when plain.GetType() == typeof(JsObject) && plain.Internal is null:
                 var clonedObject = new ClonedObject();
                 memo[value] = clonedObject;
@@ -246,13 +274,21 @@ internal sealed partial class Realm
 
         switch (value)
         {
+            case ClonedWasmModule wasmModule:
+                return memo[value] = _wasm?.WrapModule(wasmModule.Module) ?? throw CloneError("A WebAssembly.Module could not be recreated.");
+            case ClonedWasmMemory wasmMemory:
+                return memo[value] = !_options.CrossOriginIsolated
+                    ? throw CloneError("A shared WebAssembly.Memory cannot be received without self.crossOriginIsolated.")
+                    : _wasm?.WrapMemory(wasmMemory.Memory) ?? throw CloneError("A WebAssembly.Memory could not be recreated.");
             case ClonedArrayBuffer { Shared: true } shared:
                 if (!_options.CrossOriginIsolated)
                 {
                     throw CloneError("A SharedArrayBuffer cannot be received without self.crossOriginIsolated.");
                 }
 
-                var block = SharedBlocks.GetValue(shared.Data, data => new SharedBlock(data, data.Length, null));
+                var block = SentSharedBlocks.TryGetValue(shared, out var sent)
+                    ? sent
+                    : SharedBlocks.GetValue(shared.Data, data => new SharedBlock(data, data.Length, null));
                 return memo[value] = new JsArrayBuffer(SharedArrayBufferPrototype, block);
             case ClonedArrayBuffer copy:
                 var buffer = new JsArrayBuffer(ArrayBufferPrototype, copy.Data.Length, null);
@@ -295,6 +331,8 @@ internal sealed partial class Realm
                 }
 
                 return array;
+            case ClonedCryptoKey cryptoKey:
+                return memo[value] = Crypto?.Deserialize(cryptoKey, item => Deserialize(item, memo)) ?? throw CloneError("A CryptoKey could not be recreated.");
             case ClonedObject clonedObject:
                 var obj = new JsObject(ObjectPrototype);
                 memo[value] = obj;
