@@ -13,8 +13,10 @@ namespace ManagedWebEngine.Host.Avalonia;
 
 /// <summary>
 /// The own choice of a screen share's source in an X11 session (#1513): the tabs "Ganzer Bildschirm" and "Fenster" with a
-/// preview and the title of each source, "Teilen" (once one is selected) and "Abbrechen". <see cref="SelectAsync"/> asks
-/// the portal instead in a Wayland session; hosts call it with their window.
+/// preview and the title of each source, "Teilen" (once one is selected) and "Abbrechen", and where a page asked for sound
+/// the option "Systemton teilen" (#1516, off until the person turns it on). <see cref="SelectAsync"/> asks the portal instead
+/// in a Wayland session, and then the question "Systemton teilen?" of its own, since the portal offers no sound; hosts call
+/// it with their window.
 /// </summary>
 public sealed class ScreenCaptureDialog : Window
 {
@@ -30,11 +32,14 @@ public sealed class ScreenCaptureDialog : Window
         Content = "Abbrechen", MinWidth = 96, Margin = new Thickness(8, 0, 0, 0), HorizontalContentAlignment = HorizontalAlignment.Center,
     };
 
+    private readonly CheckBox _systemAudio = new() { Content = "Systemton teilen", VerticalAlignment = VerticalAlignment.Center };
+
     private readonly TextBlock _question;
 
     /// <param name="candidates">The monitors and windows to choose from.</param>
     /// <param name="requester">The site that asks (#1515), named in the question; null when the person asked.</param>
-    public ScreenCaptureDialog(IReadOnlyList<ScreenCaptureCandidate> candidates, string? requester = null)
+    /// <param name="systemAudio">Whether the option "Systemton teilen" is offered (#1516).</param>
+    public ScreenCaptureDialog(IReadOnlyList<ScreenCaptureCandidate> candidates, string? requester = null, bool systemAudio = false)
     {
         ArgumentNullException.ThrowIfNull(candidates);
         Title = "Bildschirm teilen";
@@ -74,8 +79,13 @@ public sealed class ScreenCaptureDialog : Window
             }
         };
 
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
-        buttons.Children.AddRange([_share, _cancel]);
+        var buttons = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
+        var keys = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        keys.Children.AddRange([_share, _cancel]);
+        DockPanel.SetDock(keys, Dock.Right);
+        _systemAudio.IsVisible = systemAudio;
+        ToolTip.SetTip(_systemAudio, "Der Ton, den das System ausgibt, ohne den Ton dieses Browsers.");
+        buttons.Children.AddRange([keys, _systemAudio]);
         _question = new TextBlock
         {
             Text = requester is null ? "Wählen Sie, was Sie teilen möchten." : $"Wählen Sie, was Sie mit {requester} teilen möchten.",
@@ -103,6 +113,12 @@ public sealed class ScreenCaptureDialog : Window
 
     internal Button ShareButton => _share;
 
+    /// <summary>The option "Systemton teilen" (#1516), shown only where it is offered.</summary>
+    internal CheckBox SystemAudioOption => _systemAudio;
+
+    /// <summary>Whether the person turned "Systemton teilen" on (#1516); false where it is not offered.</summary>
+    public bool ShareSystemAudio => _systemAudio.IsVisible && _systemAudio.IsChecked == true;
+
     internal Button CancelButton => _cancel;
 
     /// <summary>Selects <paramref name="candidate"/> in its tab and shows that tab.</summary>
@@ -115,9 +131,12 @@ public sealed class ScreenCaptureDialog : Window
 
     /// <summary>
     /// Lets the person choose a screen share's source for <paramref name="owner"/>: the portal's dialog under Wayland, this
-    /// dialog under X11. Dispose the selection's source when the share ends.
+    /// dialog under X11. With <see cref="ScreenCaptureOptions.SystemAudio"/> the system's sound is offered (#1516): the option
+    /// "Systemton teilen" of this dialog, or under Wayland the question <see cref="AskSystemAudioAsync"/> after the portal's
+    /// choice; the answer is the selection's <see cref="ScreenCaptureSelection.SystemAudio"/>. Dispose the selection's source
+    /// when the share ends.
     /// </summary>
-    public static Task<ScreenCaptureSelection> SelectAsync(Window owner, ScreenCaptureOptions? options = null)
+    public static async Task<ScreenCaptureSelection> SelectAsync(Window owner, ScreenCaptureOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(owner);
         options ??= new ScreenCaptureOptions();
@@ -126,8 +145,74 @@ public sealed class ScreenCaptureDialog : Window
             options = options with { OwnerWindow = handle.Handle };
         }
 
-        return ScreenCaptureSelector.SelectAsync(options,
-            candidates => new ScreenCaptureDialog(candidates, options.Requester).ShowDialog<ScreenCaptureCandidate?>(owner));
+        ScreenCaptureDialog? dialog = null;
+        var selection = await ScreenCaptureSelector.SelectAsync(options, candidates =>
+        {
+            dialog = new ScreenCaptureDialog(candidates, options.Requester, options.SystemAudio);
+            return dialog.ShowDialog<ScreenCaptureCandidate?>(owner);
+        });
+        if (!options.SystemAudio || selection.Status != ScreenCaptureStatus.Selected)
+        {
+            return selection;
+        }
+
+        // The own dialog's option under X11; the portal's dialog (Wayland) has none, so the host asks right after it.
+        return selection with { SystemAudio = dialog?.ShareSystemAudio ?? await AskSystemAudioAsync(owner, options.Requester) };
+    }
+
+    /// <summary>
+    /// The host's question after the portal's dialog (#1516, Wayland): "Systemton teilen?" with "Ton teilen" and "Ohne Ton"
+    /// (also Escape and closing the window); true when the person allowed the system's sound.
+    /// </summary>
+    public static async Task<bool> AskSystemAudioAsync(Window owner, string? requester)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        var question = SystemAudioQuestion(requester);
+        return await question.ShowDialog<bool?>(owner) == true;
+    }
+
+    /// <summary>The window of <see cref="AskSystemAudioAsync"/>: answers true for "Ton teilen", false for "Ohne Ton".</summary>
+    internal static Window SystemAudioQuestion(string? requester)
+    {
+        var window = new Window
+        {
+            Title = "Systemton teilen?",
+            SizeToContent = SizeToContent.WidthAndHeight,
+            CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+        };
+        var share = new Button { Content = "Ton teilen", MinWidth = 96, HorizontalContentAlignment = HorizontalAlignment.Center, Classes = { "accent" } };
+        var without = new Button { Content = "Ohne Ton", MinWidth = 96, Margin = new Thickness(8, 0, 0, 0), HorizontalContentAlignment = HorizontalAlignment.Center };
+        share.Click += (_, _) => window.Close(true);
+        without.Click += (_, _) => window.Close(false);
+        window.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                window.Close(false);
+            }
+        };
+        var keys = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
+        keys.Children.AddRange([share, without]);
+        var layout = new StackPanel { Margin = new Thickness(16), MaxWidth = 420 };
+        layout.Children.AddRange([
+            new TextBlock
+            {
+                Text = requester is null ? "Auch den Systemton teilen?" : $"Auch den Systemton mit {requester} teilen?",
+                TextWrapping = TextWrapping.Wrap,
+                FontWeight = FontWeight.SemiBold,
+            },
+            new TextBlock
+            {
+                Text = "Geteilt wird der Ton, den das System ausgibt, ohne den Ton dieses Browsers.",
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 6, 0, 0),
+            },
+            keys,
+        ]);
+        window.Content = layout;
+        return window;
     }
 
     private ScreenCaptureCandidate? Selected =>

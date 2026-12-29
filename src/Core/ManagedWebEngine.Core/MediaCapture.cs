@@ -117,6 +117,26 @@ internal sealed class CaptureSource : IVideoFrameSink, IAudioSampleSink
         return source;
     }
 
+    /// <summary>
+    /// Opens the system's sound <paramref name="sound"/> of a getDisplayMedia share (#1516) at <paramref name="settings"/>; the
+    /// backend's exception passes through. <paramref name="stopped"/> runs once when the source stops.
+    /// </summary>
+    public static CaptureSource OpenSystemAudio(ICaptureBackend backend, SystemAudioSource sound, ScreenShare share, AudioCaptureSettings settings, Action stopped)
+    {
+        var device = new CaptureDevice(CaptureDeviceKind.AudioInput, sound.Id, "System Audio", string.Empty,
+            [new CaptureFormat(0, 0, 0, settings.SampleRate, settings.Channels)]);
+        var source = new CaptureSource(new MediaConstraints.Selection(device, null, settings, 0)) { Screen = share };
+        var stream = backend.OpenSystemAudio(sound, settings, source);
+        source._stopped = stopped;
+        stream.Ended += (_, e) => source.End(e.Message);
+        lock (source._lock)
+        {
+            source._stream = stream;
+        }
+
+        return source;
+    }
+
     /// <summary>The size of the last frame (a screen's settings show the size its frames have); null before the first.</summary>
     public (int Width, int Height)? LastSize()
     {
@@ -289,7 +309,7 @@ internal sealed class CaptureTrack(string id, ScriptRunner owner, string origin,
     public bool Ended { get; private set; }
 
     /// <summary>The track's state for the realm: id, kind, label, settings, capabilities and constraints.</summary>
-    public JsonObject Describe() => Source.Screen is { } screen ? DescribeScreen(screen) : new()
+    public JsonObject Describe() => Source.Screen is { } screen ? IsVideo ? DescribeScreen(screen) : DescribeSystemAudio() : new()
     {
         ["id"] = Id,
         ["kind"] = IsVideo ? "video" : "audio",
@@ -331,6 +351,40 @@ internal sealed class CaptureTrack(string id, ScriptRunner owner, string origin,
                 ["displaySurface"] = screen.Surface,
                 ["cursor"] = new JsonArray(screen.Cursor),
                 ["logicalSurface"] = true,
+            },
+            ["constraints"] = Constraints?.DeepClone() ?? new JsonObject(),
+        };
+    }
+
+    // The system's sound of a share (#1516), as Chrome describes a getDisplayMedia audio track: no processing of the sound, and
+    // suppressLocalAudioPlayback false, since the system's playback is never muted (the engine's own sound is left out instead).
+    private JsonObject DescribeSystemAudio()
+    {
+        var audio = Source.Selection.Audio!;
+        return new JsonObject
+        {
+            ["id"] = Id,
+            ["kind"] = "audio",
+            ["label"] = Source.Device.Name,
+            ["settings"] = new JsonObject
+            {
+                ["deviceId"] = MediaConstraints.IdFor(IdScope, Source.Device.Id),
+                ["sampleRate"] = audio.SampleRate,
+                ["channelCount"] = audio.Channels,
+                ["sampleSize"] = 32,
+                ["echoCancellation"] = false,
+                ["autoGainControl"] = false,
+                ["noiseSuppression"] = false,
+                ["suppressLocalAudioPlayback"] = false,
+            },
+            ["capabilities"] = new JsonObject
+            {
+                ["deviceId"] = MediaConstraints.IdFor(IdScope, Source.Device.Id),
+                ["sampleRate"] = new JsonObject { ["min"] = audio.SampleRate, ["max"] = audio.SampleRate },
+                ["channelCount"] = new JsonObject { ["min"] = audio.Channels, ["max"] = audio.Channels },
+                ["echoCancellation"] = new JsonArray(false),
+                ["autoGainControl"] = new JsonArray(false),
+                ["noiseSuppression"] = new JsonArray(false),
             },
             ["constraints"] = Constraints?.DeepClone() ?? new JsonObject(),
         };

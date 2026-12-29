@@ -17,6 +17,8 @@ public sealed class CaptureGrants
     private readonly HashSet<(string Token, CaptureDeviceKind Kind)> _granted = [];
     // The chosen X11 screens and windows (#1515), by token and source id, until the renderer opens them.
     private readonly HashSet<(string Token, string Source)> _screens = [];
+    // The renderers allowed the system's sound with a screen (#1516), until they open it.
+    private readonly HashSet<string> _systemAudio = [];
     // The portal's PipeWire remotes the host handed over (#1515), by token and node, until the renderer opens them.
     private readonly Dictionary<(string Token, uint Node), int> _remotes = [];
 
@@ -66,6 +68,24 @@ public sealed class CaptureGrants
         }
     }
 
+    /// <summary>The renderer of <paramref name="token"/> may open the system's sound once (#1516: allowed with a screen share).</summary>
+    public void GrantSystemAudio(string token)
+    {
+        lock (_lock)
+        {
+            _systemAudio.Add(token);
+        }
+    }
+
+    /// <summary>Whether the renderer of <paramref name="token"/> may open the system's sound; the grant is used up.</summary>
+    public bool TakeSystemAudio(string token)
+    {
+        lock (_lock)
+        {
+            return _systemAudio.Remove(token);
+        }
+    }
+
     public void Grant(string token, CaptureDeviceKind kind)
     {
         lock (_lock)
@@ -85,12 +105,16 @@ public sealed class CaptureGrants
         RevokeScreens(token);
     }
 
-    /// <summary>Takes the unused screens and PipeWire remotes of <paramref name="token"/> back (#1515: the host ended its screen sharing).</summary>
+    /// <summary>
+    /// Takes the unused screens, PipeWire remotes and system sound (#1516) of <paramref name="token"/> back (#1515: the host
+    /// ended its screen sharing).
+    /// </summary>
     public void RevokeScreens(string token)
     {
         lock (_lock)
         {
             _screens.RemoveWhere(grant => grant.Token == token);
+            _systemAudio.Remove(token);
             foreach (var key in _remotes.Keys.Where(key => key.Token == token).ToList())
             {
                 _remotes.Remove(key, out var descriptor);

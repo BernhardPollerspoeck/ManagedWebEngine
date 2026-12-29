@@ -34,8 +34,9 @@ public sealed class ScreenCaptureDialogTests
         {
             var owner = new Window { Width = 200, Height = 100 };
             owner.Show();
-            // A page's getDisplayMedia (#1515): the question names the asking site.
-            var dialog = new ScreenCaptureDialog(Candidates, "https://meet.example");
+            // A page's getDisplayMedia (#1515): the question names the asking site; it asked for sound, so "Systemton teilen" is
+            // offered (#1516), off until the person turns it on.
+            var dialog = new ScreenCaptureDialog(Candidates, "https://meet.example", systemAudio: true);
             var answer = dialog.ShowDialog<ScreenCaptureCandidate?>(owner);
             Pump();
 
@@ -50,6 +51,11 @@ public sealed class ScreenCaptureDialogTests
             Pump();
             Assert.Equal(1, dialog.Tabs.SelectedIndex);
             Assert.True(dialog.ShareButton.IsEnabled);
+            Assert.True(dialog.SystemAudioOption.IsVisible);
+            Assert.False(dialog.ShareSystemAudio);
+            dialog.SystemAudioOption.IsChecked = true;
+            Pump();
+            Assert.True(dialog.ShareSystemAudio);
             var frame = dialog.CaptureRenderedFrame();
             Assert.NotNull(frame);
             var path = Path.Combine(ScreenshotFolder(), "demo", "screen-capture-dialog.png");
@@ -65,6 +71,9 @@ public sealed class ScreenCaptureDialogTests
             var none = cancelled.ShowDialog<ScreenCaptureCandidate?>(owner);
             Pump();
             Assert.Equal("Wählen Sie, was Sie teilen möchten.", cancelled.Question);
+            Assert.False(cancelled.SystemAudioOption.IsVisible);
+            cancelled.SystemAudioOption.IsChecked = true;
+            Assert.False(cancelled.ShareSystemAudio);
             cancelled.Select(Candidates[0]);
             cancelled.CancelButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Pump();
@@ -144,11 +153,11 @@ public sealed class ScreenCaptureDialogTests
             {
                 var window = new MainWindow(connection, null) { Width = 800, Height = 600 };
                 window.Show();
-                var asked = new List<(string Origin, bool ShowCursor)>();
+                var asked = new List<(string Origin, bool ShowCursor, bool Audio)>();
                 var next = ScreenCaptureSelection.Cancelled;
-                window.DisplayCaptureChooser = (origin, showCursor) =>
+                window.DisplayCaptureChooser = (origin, showCursor, audio) =>
                 {
-                    asked.Add((origin, showCursor));
+                    asked.Add((origin, showCursor, audio));
                     return Task.FromResult(next);
                 };
 
@@ -156,16 +165,17 @@ public sealed class ScreenCaptureDialogTests
                 var answers = new List<(DisplayCaptureSource? Source, IAsyncDisposable? KeepAlive)>();
                 await window.ChooseDisplayCaptureAsync(new WebViewDisplayCaptureEventArgs("https://meet.example", "never", (s, k) => answers.Add((s, k))));
 
-                // Asked again: the portal's window with its remote, kept open by the web view while it is shared.
+                // Asked again: the portal's window with its remote, kept open by the web view while it is shared; the page asked
+                // for sound and the person allowed the system's (#1516).
                 var portal = PipeWire(folder, 43);
-                next = new ScreenCaptureSelection(ScreenCaptureStatus.Selected, portal);
-                await window.ChooseDisplayCaptureAsync(new WebViewDisplayCaptureEventArgs("https://meet.example", "always", (s, k) => answers.Add((s, k))));
+                next = new ScreenCaptureSelection(ScreenCaptureStatus.Selected, portal) { SystemAudio = true };
+                await window.ChooseDisplayCaptureAsync(new WebViewDisplayCaptureEventArgs("https://meet.example", "always", (s, k) => answers.Add((s, k)), audio: true));
                 window.Close();
 
-                Assert.Equal([("https://meet.example", false), ("https://meet.example", true)], asked);
+                Assert.Equal([("https://meet.example", false, false), ("https://meet.example", true, true)], asked);
                 Assert.Equal((null, null), answers[0]);
                 Assert.Equal(new DisplayCaptureSource(DisplayCaptureSourceKind.PipeWire, DisplaySurface.Window, "Fenster", portal.RemoteDescriptor, 43,
-                    Width: 1280, Height: 720), answers[1].Source);
+                    Width: 1280, Height: 720, SystemAudio: true), answers[1].Source);
                 Assert.Same(portal, answers[1].KeepAlive);
                 await portal.DisposeAsync();
                 return true;

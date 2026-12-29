@@ -453,7 +453,8 @@ public sealed class WebViewPermissionEventArgs(string origin, IReadOnlyList<Perm
 /// (the portal's session with the PipeWire remote): the web view disposes it once the sharing ended. Without a handler the
 /// page gets no source.
 /// </summary>
-public sealed class WebViewDisplayCaptureEventArgs(string origin, string cursor, Action<DisplayCaptureSource?, IAsyncDisposable?> answer)
+public sealed class WebViewDisplayCaptureEventArgs(string origin, string cursor, Action<DisplayCaptureSource?, IAsyncDisposable?> answer,
+    bool audio = false)
     : EventArgs
 {
     private int _answered;
@@ -464,6 +465,18 @@ public sealed class WebViewDisplayCaptureEventArgs(string origin, string cursor,
 
     /// <summary>The page's cursor constraint: "always", "motion" or "never" (the portal's cursor mode).</summary>
     public string Cursor { get; } = cursor;
+
+    /// <summary>
+    /// The page asked for sound too (#1516): the host may offer the system's sound with the choice
+    /// (<see cref="ScreenCapture.ScreenCaptureOptions.SystemAudio"/>, where <see cref="ScreenCapture.ScreenCaptureSelector.SystemAudioAvailable"/>).
+    /// </summary>
+    public bool Audio { get; } = audio;
+
+    /// <summary>
+    /// The person allowed the system's sound with <see cref="Source"/> (#1516); counts only when the page asked for sound
+    /// (<see cref="Audio"/>). The page then gets an audio track of what the system plays, without the engine's own sound.
+    /// </summary>
+    public bool SystemAudio { get; set; }
 
     /// <summary>The chosen screen or window; null: nothing is shared.</summary>
     public DisplayCaptureSource? Source { get; set; }
@@ -505,7 +518,7 @@ public sealed class WebViewDisplayCaptureEventArgs(string origin, string cursor,
     {
         if (Interlocked.Exchange(ref _answered, 1) == 0)
         {
-            answer(Source, KeepAlive);
+            answer(Source is { } source && SystemAudio && Audio ? source with { SystemAudio = true } : Source, KeepAlive);
         }
     }
 

@@ -15,7 +15,8 @@ namespace ManagedWebEngine.Script.Jint.Bindings;
 /// (<see cref="IScriptHost.GetUserMedia"/>, <see cref="IScriptHost.MediaTrackCommand"/> and the others, engine-neutral): the
 /// constraints and the answers pass as JSON. mediaDevices is there in every window, so an insecure context and a Permissions
 /// Policy without camera or microphone reject getUserMedia with NotAllowedError (the host refuses them without asking).
-/// getDisplayMedia (#1515) answers with one video track of the screen or window the person chose in the host
+/// getDisplayMedia (#1515) answers with one video track of the screen or window the person chose in the host, and with an
+/// audio track of the system's sound where the person allowed it (#1516)
 /// (<see cref="IScriptHost.GetDisplayMedia"/>); its settings add displaySurface, cursor and logicalSurface.
 /// </summary>
 internal sealed class MediaCaptureBindings
@@ -30,7 +31,7 @@ internal sealed class MediaCaptureBindings
         _engine = engine;
         var native = new JsObject(engine);
         native.Set("getUserMedia", Request("getUserMedia", host.GetUserMedia));
-        // getDisplayMedia (#1515): the same answer as getUserMedia's, one video track of a screen or window.
+        // getDisplayMedia (#1515): the same answer as getUserMedia's, one video track of a screen or window (and its sound, #1516).
         native.Set("getDisplayMedia", Request("getDisplayMedia", host.GetDisplayMedia));
         native.Set("devices", new ClrFunction(engine, "devices", (_, _) => host.EnumerateMediaDevices()));
         native.Set("command", new ClrFunction(engine, "command", (_, args) =>

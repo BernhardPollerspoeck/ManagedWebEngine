@@ -67,6 +67,10 @@ internal enum MediaMessageKind : byte
     // opens it once), or PipeWire with the node, its descriptor after the message on the socket (Linux; the renderer opens it
     // once with OpenScreen of kind PipeWireGranted, without a descriptor of its own).
     GrantScreen = 35,
+    // The system's sound of a screen share (#1516) under the stream id in the payload, then the source's kind (1: what the
+    // system plays, 2: the test tone and its frequency), the rate and the channels; answered and stopped as a microphone,
+    // its PCM as a microphone's. What the system plays opens only once per grant of the host (GrantScreen of kind SystemAudio).
+    OpenSystemAudio = 36,
     // WebCodecs (#1512; from 60 on, as 31 and 32 are taken): a codec's id is given by the renderer, like a player's;
     // CodecSupported and FlushCodec are requests answered with Reply. A decoder's video frames come through its shared memory
     // segment (NeedSegment, Segment, FrameDone by the codec's id), everything else inline.
@@ -234,7 +238,7 @@ internal static class MediaWire
 }
 
 /// <summary>The kinds of screen sources on the wire (#1514).</summary>
-internal enum ScreenSourceKind : byte { PipeWire = 1, X11 = 2, Test = 3, PipeWireGranted = 4 }
+internal enum ScreenSourceKind : byte { PipeWire = 1, X11 = 2, Test = 3, PipeWireGranted = 4, SystemAudio = 5 }
 
 /// <summary>The codec parts of the wire (#1512).</summary>
 internal static class CodecWire

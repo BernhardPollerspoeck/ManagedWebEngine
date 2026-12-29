@@ -118,6 +118,32 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
         }, (source as PipeWireScreenSource)?.Descriptor ?? -1);
     }
 
+    /// <summary>The system's sound of a screen share in the media process (#1516); there only by the host's grant.</summary>
+    public ICaptureStream OpenSystemAudio(SystemAudioSource source, AudioCaptureSettings settings, IAudioSampleSink samples)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(settings);
+        return OpenCapture(MediaMessageKind.OpenSystemAudio, source.Id, null, samples, w =>
+        {
+            switch (source)
+            {
+                case OutputSystemAudioSource:
+                    w.Write((byte)1);
+                    w.Write(0.0);
+                    break;
+                case TestSystemAudioSource test:
+                    w.Write((byte)2);
+                    w.Write(test.Frequency);
+                    break;
+                default:
+                    throw new ArgumentException($"{source.GetType().Name} is no system sound source the media process knows.", nameof(source));
+            }
+
+            w.Write(settings.SampleRate);
+            w.Write(settings.Channels);
+        });
+    }
+
     private (string? UnavailableReason, CaptureDevice[] Devices) ListDevices()
     {
         using var reply = Connect()?.Call(MediaMessageKind.ListDevices, _ => { });

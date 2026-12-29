@@ -181,8 +181,9 @@ internal sealed class MainWindow : Window
         endSharing.Click += (_, _) => _view.Core.StopScreenSharing();
         _sharing.Flyout = new MenuFlyout { Items = { endSharing } };
         // getDisplayMedia (#1515): the page's request opens the same choice, every time.
-        DisplayCaptureChooser = (origin, showCursor) => ScreenCaptureDialog.SelectAsync(this,
-            new ScreenCaptureOptions { ShowCursor = showCursor, Requester = origin });
+        // The system's sound (#1516) is offered where the page asked for sound and the system can leave the engine's own out.
+        DisplayCaptureChooser = (origin, showCursor, audio) => ScreenCaptureDialog.SelectAsync(this,
+            new ScreenCaptureOptions { ShowCursor = showCursor, Requester = origin, SystemAudio = audio && ScreenCaptureSelector.SystemAudioAvailable });
         // The window's menu: the print preview (#1485; also Ctrl+P and the page's window.print()) and printing to PDF directly (#1301).
         PrintMenuItem.Click += (_, _) => _ = PrintAsync();
         PrintToPdfMenuItem.Click += (_, _) => _ = PrintToPdfAsync();
@@ -564,10 +565,10 @@ internal sealed class MainWindow : Window
     }
 
     /// <summary>
-    /// Chooses the screen or window of a page's getDisplayMedia (#1515) for the asking origin, with the cursor shown or not.
-    /// Tests replace it.
+    /// Chooses the screen or window of a page's getDisplayMedia (#1515) for the asking origin, with the cursor shown or not,
+    /// and whether the page asked for sound (#1516). Tests replace it.
     /// </summary>
-    internal Func<string, bool, Task<ScreenCaptureSelection>> DisplayCaptureChooser { get; set; }
+    internal Func<string, bool, bool, Task<ScreenCaptureSelection>> DisplayCaptureChooser { get; set; }
 
     /// <summary>
     /// A page's getDisplayMedia (#1515): the person chooses a screen or a window (the portal under Wayland, the own dialog under
@@ -582,7 +583,7 @@ internal sealed class MainWindow : Window
             ScreenCaptureSelection selection;
             try
             {
-                selection = await DisplayCaptureChooser(request.Origin, request.Cursor != "never");
+                selection = await DisplayCaptureChooser(request.Origin, request.Cursor != "never", request.Audio);
             }
             catch (Exception exception) when (exception is InvalidOperationException or IOException)
             {
@@ -594,7 +595,8 @@ internal sealed class MainWindow : Window
             if (selection.Source is { } source && !_closed)
             {
                 request.SetSource(source);
-                DemoLog.Info($"Screen sharing for {request.Origin}: {Describe(selection)}");
+                request.SystemAudio = selection.SystemAudio;
+                DemoLog.Info($"Screen sharing for {request.Origin}: {Describe(selection)}{(selection.SystemAudio ? " with the system sound" : "")}");
             }
             else if (selection.Source is { } late)
             {
@@ -776,6 +778,7 @@ internal sealed class MainWindow : Window
         };
         _capturing.Content = what + " aktiv";
         _sharing.IsVisible = core.IsScreenShared;
+        _sharing.Content = core.IsScreenAudioShared ? "Bildschirm und Ton werden geteilt" : "Bildschirm wird geteilt";
         ToolTip.SetTip(_sharing, core.IsScreenShared && core.MediaCaptureOrigin is { } sharer ? $"{sharer} teilt den Bildschirm" : null);
         ToolTip.SetTip(_capturing, core.MediaCaptureOrigin is { } origin ? $"{origin} verwendet {what}" : null);
     }

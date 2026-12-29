@@ -7,7 +7,7 @@ namespace ManagedWebEngine.Script.Bindings;
 /// OverconstrainedError and <c>HTMLMediaElement.srcObject</c>, on top of the realm's Navigator, HTMLMediaElement,
 /// EventTarget, Event and DOMException. The engine passes the native operations over the host's capture (the <c>native</c>
 /// argument): getUserMedia(constraintsJson, done) (false when the host has no media devices; done gets the answer's JSON),
-/// getDisplayMedia(optionsJson, done) (the same, for a screen or window the person chose),
+/// getDisplayMedia(optionsJson, done) (the same, for a screen or window the person chose, with the system's sound where allowed, #1516),
 /// devices() (the device list's JSON), command(trackId, command, argumentJson), listen(onEvent) (onEvent(type, trackId)) and
 /// setSource(element, trackIds) (comma-separated live track ids, or null for no stream). Constraints and answers pass as JSON.
 /// </summary>
@@ -211,7 +211,8 @@ public static class MediaCaptureScript
             getSupportedConstraints() {
               return {
                 aspectRatio: true, autoGainControl: true, channelCount: true, deviceId: true, echoCancellation: true, facingMode: true,
-                displaySurface: true, frameRate: true, groupId: true, height: true, noiseSuppression: true, resizeMode: true, sampleRate: true, sampleSize: true, width: true,
+                displaySurface: true, frameRate: true, groupId: true, height: true, noiseSuppression: true, resizeMode: true, sampleRate: true, sampleSize: true,
+                suppressLocalAudioPlayback: true, width: true,
               };
             }
             getUserMedia(constraints) {
@@ -231,7 +232,14 @@ public static class MediaCaptureScript
                 if (options === undefined) options = {};
                 if (options === null || typeof options !== 'object') { fail("parameter 1 is not of type 'DisplayMediaStreamOptions'."); return; }
                 const pick = (value, fallback) => value === undefined ? fallback : value !== null && typeof value === 'object' ? plain(value) : !!value;
-                ask(native.getDisplayMedia, { video: pick(options.video, true), audio: pick(options.audio, false) }, resolve, reject, fail);
+                // systemAudio (#1516, as Chrome): 'exclude' leaves the system's sound out of the choice.
+                const request = { video: pick(options.video, true), audio: pick(options.audio, false) };
+                if (options.systemAudio !== undefined) {
+                  const systemAudio = String(options.systemAudio);
+                  if (systemAudio !== 'include' && systemAudio !== 'exclude') { fail(`The provided value '${systemAudio}' is not a valid enum value of type SystemAudioPreferenceEnum.`); return; }
+                  request.systemAudio = systemAudio;
+                }
+                ask(native.getDisplayMedia, request, resolve, reject, fail);
               });
             }
           }
