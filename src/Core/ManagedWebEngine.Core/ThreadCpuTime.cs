@@ -6,8 +6,9 @@ namespace ManagedWebEngine.Core;
 /// <summary>
 /// The time the calling thread ran, for the microtask checkpoint's time limit (#1589): on Linux the thread's own CPU time
 /// (clock_gettime with CLOCK_THREAD_CPUTIME_ID, nanoseconds), so a busy machine, on which the engine thread waits for a
-/// core, does not use up the page's time; elsewhere, and where the call fails, the wall clock, as before. Windows reports a
-/// thread's CPU time only in steps of the scheduler's quantum (about 15 ms), too coarse for a limit of a few ticks.
+/// core, does not use up the page's time; elsewhere, and where clock_gettime returns an error, the wall clock, as before.
+/// Windows reports a thread's CPU time only in steps of the scheduler's quantum (about 15 ms), too coarse for a limit of a
+/// few ticks.
 /// </summary>
 internal static class ThreadCpuTime
 {
