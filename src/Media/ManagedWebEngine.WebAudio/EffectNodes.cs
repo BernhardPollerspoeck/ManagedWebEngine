@@ -8,13 +8,29 @@ internal sealed class DestinationNode(AudioGraph graph, int channels)
 {
     protected override void CheckChannelCount(int value)
     {
-        if (value != Graph.Channels)
+        if (value > Graph.Channels)
         {
             throw new WebAudioException("IndexSizeError", $"The channel count provided ({value}) is outside the range [1, {Graph.Channels}].");
         }
     }
 
-    protected override void Process(AudioBus[] inputs, AudioBus[] outputs) => Copy(inputs[0], outputs[0]);
+    // A realtime destination with fewer channels than the device (channelCount below maxChannelCount) is mixed up to the
+    // device's channels by the speaker rules.
+    protected override void Process(AudioBus[] inputs, AudioBus[] outputs)
+    {
+        var input = inputs[0];
+        if (input.Silent || input.Channels == Graph.Channels)
+        {
+            Copy(input, outputs[0]);
+            return;
+        }
+
+        var output = outputs[0];
+        output.SetChannels(Graph.Channels);
+        output.Zero();
+        Mixing.Mix(input, input.Channels, ChannelInterpretation, output, Graph.Channels);
+        output.Silent = false;
+    }
 }
 
 internal sealed class GainNode : AudioNode
@@ -53,6 +69,9 @@ internal sealed class DelayNode : AudioNode
     private int _write;
     private int _tail;
     private int _lineChannels = 1;
+    private readonly byte[] _frameChannels;
+    private readonly double[] _reads = new double[IAudioGraph.Quantum];
+    private int _written;
 
     public DelayNode(AudioGraph graph, double maxDelayTime) : base(graph, AudioNodeKind.Delay, 1, 1, 2, ChannelCountMode.Max)
     {
@@ -63,6 +82,7 @@ internal sealed class DelayNode : AudioNode
 
         _delay = AddParam("delayTime", 0, 0, (float)maxDelayTime);
         _size = (int)Math.Ceiling(maxDelayTime * graph.SampleRate) + IAudioGraph.Quantum + 1;
+        _frameChannels = new byte[_size];
     }
 
     protected override long TailFrames => _size;
@@ -71,12 +91,11 @@ internal sealed class DelayNode : AudioNode
     {
         var input = inputs[0];
         var output = outputs[0];
-        var channels = input.Silent && _tail > 0 ? output.Channels : input.Channels;
         if (input.Silent)
         {
             if (_tail <= 0)
             {
-                output.SetChannels(input.Channels);
+                output.SetChannels(1);
                 output.Zero();
                 return;
             }
@@ -86,30 +105,53 @@ internal sealed class DelayNode : AudioNode
         else
         {
             _tail = _size;
+            _written = Math.Max(_written, input.Channels);
         }
 
-        output.SetChannels(channels);
+        // Every frame keeps the channel count of the input that wrote it (0: silent or never written), so the output has
+        // the channel count of the delayed input it reads (Chrome, delaynode-channel-count-1).
+        var inputChannels = input.Silent ? 0 : input.Channels;
         var rate = Graph.SampleRate;
-        for (var c = 0; c < channels; c++)
+        var channels = 0;
+        for (var i = 0; i < IAudioGraph.Quantum; i++)
+        {
+            var w = (_write + i) % _size;
+            _frameChannels[w] = (byte)inputChannels;
+            var read = w - _delay.Values[i] * rate;
+            if (read < 0)
+            {
+                read += _size;
+            }
+
+            var index = (int)read;
+            _reads[i] = read;
+            var fraction = read - index;
+            channels = Math.Max(channels, _frameChannels[index % _size]);
+            if (fraction > 0)
+            {
+                channels = Math.Max(channels, _frameChannels[(index + 1) % _size]);
+            }
+        }
+
+        channels = Math.Max(channels, 1);
+        output.SetChannels(channels);
+        for (var c = 0; c < Math.Max(channels, _written); c++)
         {
             var line = _lines[c] ??= new float[_size];
             var source = input.Silent || c >= input.Channels ? null : input[c];
-            var target = output[c];
+            var target = c < channels ? output[c] : null;
             for (var i = 0; i < IAudioGraph.Quantum; i++)
             {
-                var w = (_write + i) % _size;
-                line[w] = source?[i] ?? 0;
-                var read = w - _delay.Values[i] * rate;
-                if (read < 0)
+                line[(_write + i) % _size] = source?[i] ?? 0;
+                if (target is not null)
                 {
-                    read += _size;
+                    var read = _reads[i];
+                    var index = (int)read;
+                    var fraction = (float)(read - index);
+                    var a = line[index % _size];
+                    var b = line[(index + 1) % _size];
+                    target[i] = a + (b - a) * fraction;
                 }
-
-                var index = (int)read;
-                var fraction = (float)(read - index);
-                var a = line[index % _size];
-                var b = line[(index + 1) % _size];
-                target[i] = a + (b - a) * fraction;
             }
         }
 
@@ -557,14 +599,17 @@ internal static class StereoLimits
         }
     }
 
-    /// <summary>Pans frame <paramref name="i"/>; <paramref name="position"/> is the pan in [-1, 1] (or the azimuth over 90).</summary>
-    public static void Pan(AudioBus input, int i, float position, AudioBus output)
+    /// <summary>
+    /// Pans frame <paramref name="i"/>; <paramref name="position"/> is the pan in [-1, 1] (the panner's azimuth over 90). The gains are
+    /// computed in double precision, as Chrome does, so a hard pan leaves cos(pi/2) = 6.1e-17 and not the float's -4.4e-8.
+    /// </summary>
+    public static void Pan(AudioBus input, int i, double position, AudioBus output)
     {
         if (input.Channels == 1)
         {
-            var x = (position + 1) / 2;
-            output[0][i] = input[0][i] * MathF.Cos(x * MathF.PI / 2);
-            output[1][i] = input[0][i] * MathF.Sin(x * MathF.PI / 2);
+            var x = (position + 1) / 2.0;
+            output[0][i] = (float)(input[0][i] * Math.Cos(x * Math.PI / 2));
+            output[1][i] = (float)(input[0][i] * Math.Sin(x * Math.PI / 2));
             return;
         }
 
@@ -572,22 +617,23 @@ internal static class StereoLimits
         var r = input[1][i];
         if (position <= 0)
         {
-            var x = position + 1;
-            output[0][i] = l + r * MathF.Cos(x * MathF.PI / 2);
-            output[1][i] = r * MathF.Sin(x * MathF.PI / 2);
+            var x = position + 1.0;
+            output[0][i] = (float)(l + r * Math.Cos(x * Math.PI / 2));
+            output[1][i] = (float)(r * Math.Sin(x * Math.PI / 2));
         }
         else
         {
             var x = position;
-            output[0][i] = l * MathF.Cos(x * MathF.PI / 2);
-            output[1][i] = r + l * MathF.Sin(x * MathF.PI / 2);
+            output[0][i] = (float)(l * Math.Cos(x * Math.PI / 2));
+            output[1][i] = (float)(r + l * Math.Sin(x * Math.PI / 2));
         }
     }
 }
 
 /// <summary>
-/// The PannerNode with the equal-power panning model (HRTF is rendered as equal-power too), the three distance models and
-/// the sound cone of Web Audio 1.27, its position computed once per quantum.
+/// The PannerNode with the equal-power and HRTF panning models (<see cref="HrtfConvolver"/>), the three distance models and
+/// the sound cone of Web Audio 1.27; a position, orientation or listener that changes within a quantum is followed sample by sample
+/// (HRTF takes the quantum's first position, as Chrome).
 /// </summary>
 internal sealed class PannerNode : AudioNode
 {
@@ -601,6 +647,7 @@ internal sealed class PannerNode : AudioNode
     private double _coneInner = 360;
     private double _coneOuter = 360;
     private double _coneOuterGain;
+    private readonly HrtfConvolver _hrtf = new();
 
     public PannerNode(AudioGraph graph) : base(graph, AudioNodeKind.Panner, 1, 1, 2, ChannelCountMode.ClampedMax)
     {
@@ -613,6 +660,9 @@ internal sealed class PannerNode : AudioNode
     protected override void CheckChannelCount(int value) => StereoLimits.Count(value);
 
     protected override void CheckChannelCountMode(ChannelCountMode value) => StereoLimits.Mode(value);
+
+    // The HRTF responses ring on after the input fell silent.
+    protected override long TailFrames => _panningModel == "HRTF" ? HrtfDatabase.Length(Graph.SampleRate) : 0;
 
     public override string GetText(string name) => name switch
     {
@@ -679,27 +729,60 @@ internal sealed class PannerNode : AudioNode
         var input = inputs[0];
         var output = outputs[0];
         output.SetChannels(2);
-        string[] names = ["positionX", "positionY", "positionZ", "forwardX", "forwardY", "forwardZ", "upX", "upY", "upZ"];
-        var l = new double[9];
-        for (var n = 0; n < 9; n++)
+        var listener = new AudioParam[ListenerNames.Length];
+        var varying = !(_position[0].Constant && _position[1].Constant && _position[2].Constant
+            && _orientation[0].Constant && _orientation[1].Constant && _orientation[2].Constant);
+        for (var n = 0; n < listener.Length; n++)
         {
-            var param = Graph.Listener(names[n]);
-            param.Compute(Graph.Frame, Graph.Epoch);
-            l[n] = param.Values[0];
+            listener[n] = Graph.Listener(ListenerNames[n]);
+            listener[n].Compute(Graph.Frame, Graph.Epoch);
+            varying |= !listener[n].Constant;
         }
 
-        if (input.Silent)
+        var hrtf = _panningModel == "HRTF";
+        if (input.Silent && (!hrtf || _hrtf.Settled))
         {
             output.Zero();
             return;
         }
 
-        var source = new Vector3((float)_position[0].Values[0], _position[1].Values[0], _position[2].Values[0]);
-        var listener = new Vector3((float)l[0], (float)l[1], (float)l[2]);
-        var forward = new Vector3((float)l[3], (float)l[4], (float)l[5]);
-        var up = new Vector3((float)l[6], (float)l[7], (float)l[8]);
-        var azimuth = Azimuth(source, listener, forward, up);
-        var gain = DistanceGain(Vector3.Distance(source, listener)) * ConeGain(source, listener);
+        // A position, orientation or listener that changes within the quantum (an automation or an input) is followed sample by
+        // sample, as Chrome does for a-rate values; otherwise the quantum's first values hold for all of it.
+        double azimuth = 0;
+        double elevation = 0;
+        float gain = 1;
+        for (var i = 0; i < IAudioGraph.Quantum; i++)
+        {
+            if (i == 0 || varying)
+            {
+                var source = Point.At(_position, i);
+                var position = Point.At(listener, i);
+                (azimuth, elevation) = Angles(source, position, Point.At(listener, i, 3), Point.At(listener, i, 6));
+                gain = (float)(DistanceGain((source - position).Length) * ConeGain(source, Point.At(_orientation, i), position));
+            }
+
+            if (!hrtf)
+            {
+                Pan(input, i, azimuth, output);
+            }
+            else if (i == 0)
+            {
+                _hrtf.Process(input, output, Graph.SampleRate, azimuth, elevation);
+            }
+
+            output[0][i] *= gain;
+            output[1][i] *= gain;
+        }
+
+        output.Silent = false;
+    }
+
+    private static readonly string[] ListenerNames = ["positionX", "positionY", "positionZ", "forwardX", "forwardY", "forwardZ", "upX", "upY", "upZ"];
+
+    /// <summary>Equal-power panning of Web Audio 1.27.4.1 from the azimuth in degrees: clamped, folded to the front, over 90.</summary>
+    private static void Pan(AudioBus input, int i, double azimuth, AudioBus output)
+    {
+        azimuth = Math.Clamp(azimuth, -180, 180);
         if (azimuth < -90)
         {
             azimuth = -180 - azimuth;
@@ -709,44 +792,39 @@ internal sealed class PannerNode : AudioNode
             azimuth = 180 - azimuth;
         }
 
-        // Equal-power: the clamped azimuth over 90 is the pan of the stereo panner's law, for mono and stereo input alike.
-        var position = (float)(azimuth / 90);
-        for (var i = 0; i < IAudioGraph.Quantum; i++)
-        {
-            StereoLimits.Pan(input, i, position, output);
-            output[0][i] *= (float)gain;
-            output[1][i] *= (float)gain;
-        }
-
-        output.Silent = false;
+        StereoLimits.Pan(input, i, azimuth / 90, output);
     }
 
-    private static double Azimuth(Vector3 source, Vector3 listener, Vector3 forward, Vector3 up)
+    /// <summary>
+    /// The azimuth and elevation of Web Audio 1.27.4 in degrees, in double precision: in float the dot product near ±1 loses
+    /// enough that a hard pan is off by more than the pages allow.
+    /// </summary>
+    private static (double Azimuth, double Elevation) Angles(Point source, Point listener, Point forward, Point up)
     {
-        var toSource = source - listener;
-        if (toSource == Vector3.Zero)
+        var toSource = (source - listener).Normalized;
+        var right = Point.Cross(forward, up).Normalized;
+        if (toSource == default || right == default)
         {
-            return 0;
+            return (0, 0);
         }
 
-        toSource = Vector3.Normalize(toSource);
-        var right = Vector3.Normalize(Vector3.Cross(forward, up));
-        var front = Vector3.Normalize(forward);
-        var listenerUp = Vector3.Cross(right, front);
-        var projected = toSource - Vector3.Dot(toSource, listenerUp) * listenerUp;
-        if (projected == Vector3.Zero || float.IsNaN(right.X))
+        var front = forward.Normalized;
+        var listenerUp = Point.Cross(right, front);
+        var upness = Point.Dot(toSource, listenerUp);
+        var elevation = 90 - 180 / Math.PI * Math.Acos(Math.Clamp(upness, -1, 1));
+        var projected = (toSource - listenerUp * upness).Normalized;
+        if (projected == default)
         {
-            return 0;
+            return (0, elevation);
         }
 
-        projected = Vector3.Normalize(projected);
-        var azimuth = 180 / Math.PI * Math.Acos(Math.Clamp(Vector3.Dot(projected, right), -1, 1));
-        if (Vector3.Dot(projected, front) < 0)
+        var azimuth = 180 / Math.PI * Math.Acos(Math.Clamp(Point.Dot(projected, right), -1, 1));
+        if (Point.Dot(projected, front) < 0)
         {
             azimuth = 360 - azimuth;
         }
 
-        return azimuth is >= 0 and <= 270 ? 90 - azimuth : 450 - azimuth;
+        return (azimuth is >= 0 and <= 270 ? 90 - azimuth : 450 - azimuth, elevation);
     }
 
     private double DistanceGain(double distance)
@@ -761,21 +839,20 @@ internal sealed class PannerNode : AudioNode
         };
     }
 
-    private double ConeGain(Vector3 source, Vector3 listener)
+    private double ConeGain(Point source, Point orientation, Point listener)
     {
-        var orientation = new Vector3(_orientation[0].Values[0], _orientation[1].Values[0], _orientation[2].Values[0]);
-        if (orientation == Vector3.Zero || _coneInner == 360 && _coneOuter == 360)
+        if (orientation == default || _coneInner == 360 && _coneOuter == 360)
         {
             return 1;
         }
 
-        var toListener = listener - source;
-        if (toListener == Vector3.Zero)
+        var toListener = (listener - source).Normalized;
+        if (toListener == default)
         {
             return 1;
         }
 
-        var angle = 180 / Math.PI * Math.Acos(Math.Clamp(Vector3.Dot(Vector3.Normalize(toListener), Vector3.Normalize(orientation)), -1, 1));
+        var angle = 180 / Math.PI * Math.Acos(Math.Clamp(Point.Dot(toListener, orientation.Normalized), -1, 1));
         var inner = Math.Abs(_coneInner) / 2;
         var outer = Math.Abs(_coneOuter) / 2;
         if (angle <= inner)
@@ -790,6 +867,27 @@ internal sealed class PannerNode : AudioNode
 
         var x = (angle - inner) / (outer - inner);
         return 1 - x + _coneOuterGain * x;
+    }
+
+    /// <summary>A point or vector of the panner's geometry in double precision.</summary>
+    private readonly record struct Point(double X, double Y, double Z)
+    {
+        /// <summary>The point of three parameters (from <paramref name="first"/> on) at frame <paramref name="i"/>.</summary>
+        public static Point At(AudioParam[] parameters, int i, int first = 0) =>
+            new(parameters[first].Values[i], parameters[first + 1].Values[i], parameters[first + 2].Values[i]);
+
+        public double Length => Math.Sqrt(X * X + Y * Y + Z * Z);
+
+        /// <summary>The unit vector, or zero for the zero vector (and one too short to have a direction).</summary>
+        public Point Normalized => Length is var length && length > 0 && double.IsFinite(length) ? this * (1 / length) : default;
+
+        public static Point operator -(Point a, Point b) => new(a.X - b.X, a.Y - b.Y, a.Z - b.Z);
+
+        public static Point operator *(Point a, double s) => new(a.X * s, a.Y * s, a.Z * s);
+
+        public static double Dot(Point a, Point b) => a.X * b.X + a.Y * b.Y + a.Z * b.Z;
+
+        public static Point Cross(Point a, Point b) => new(a.Y * b.Z - a.Z * b.Y, a.Z * b.X - a.X * b.Z, a.X * b.Y - a.Y * b.X);
     }
 }
 

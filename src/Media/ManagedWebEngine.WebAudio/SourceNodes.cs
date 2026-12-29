@@ -72,9 +72,15 @@ internal abstract class ScheduledSourceNode(AudioGraph graph, AudioNodeKind kind
     protected sealed override void Process(AudioBus[] inputs, AudioBus[] outputs)
     {
         var output = outputs[0];
+        if (Started && EndsAtOnce)
+        {
+            Finish();
+        }
+
+        // A source that is not playing (not started, or ended) outputs one silent channel, whatever its buffer (Chrome).
         if (_ended || !Started)
         {
-            output.SetChannels(OutputChannels);
+            output.SetChannels(1);
             output.Zero();
             return;
         }
@@ -100,6 +106,9 @@ internal abstract class ScheduledSourceNode(AudioGraph graph, AudioNodeKind kind
     }
 
     protected virtual int OutputChannels => 1;
+
+    /// <summary>Whether the started source ends in its next quantum, before its start time (a buffer source without a buffer).</summary>
+    protected virtual bool EndsAtOnce => false;
 
     /// <summary>Writes the frames [from, to) of the quantum into the zeroed bus.</summary>
     protected abstract void Generate(AudioBus output, int from, int to);
@@ -251,9 +260,11 @@ internal sealed class OscillatorNode : ScheduledSourceNode
         for (var i = from; i < to; i++)
         {
             var f = frequency[i] * Math.Pow(2, detune[i] / 1200.0);
-            if (!double.IsFinite(f) || Math.Abs(f) > nyquist)
+            // At or above Nyquist no partial is left: the oscillator is silent and its phase stands (Chrome).
+            if (!double.IsFinite(f) || Math.Abs(f) >= nyquist)
             {
-                f = 0;
+                data[i] = 0;
+                continue;
             }
 
             if (_type == "sine")
@@ -282,6 +293,7 @@ internal sealed class BufferSourceNode : ScheduledSourceNode
     private readonly AudioParam _detune;
     private AudioBufferData? _buffer;
     private bool _bufferSet;
+    private bool _startedWithoutBuffer;
     private bool _loop;
     private double _loopStart;
     private double _loopEnd;
@@ -297,6 +309,9 @@ internal sealed class BufferSourceNode : ScheduledSourceNode
     }
 
     protected override int OutputChannels => _buffer?.Channels.Length ?? 1;
+
+    // Started with a null buffer, the source plays nothing and ends at once; a buffer set later is ignored (Chrome).
+    protected override bool EndsAtOnce => _startedWithoutBuffer;
 
     public override void SetBuffer(AudioBufferData? buffer)
     {
@@ -350,6 +365,7 @@ internal sealed class BufferSourceNode : ScheduledSourceNode
         }
 
         (_offset, _duration) = (offset, duration);
+        _startedWithoutBuffer = _buffer is null;
     }
 
     protected override void Generate(AudioBus output, int from, int to)
@@ -366,8 +382,9 @@ internal sealed class BufferSourceNode : ScheduledSourceNode
         var step = rate * bufferRate / Graph.SampleRate;
         var loopStart = _loopStart;
         var loopEnd = _loopEnd;
-        var loops = _loop && loopStart >= 0 && loopEnd > 0 && loopStart < loopEnd;
-        var startFrame = loops ? Math.Min(loopStart, bufferDuration) * bufferRate : 0;
+        // A negative loopStart counts as 0; loopEnd at or below 0, or not after loopStart, loops the whole buffer (Chrome).
+        var loops = _loop && loopEnd > 0 && Math.Max(loopStart, 0) < loopEnd;
+        var startFrame = loops ? Math.Clamp(loopStart, 0, bufferDuration) * bufferRate : 0;
         var endFrame = loops ? Math.Min(loopEnd, bufferDuration) * bufferRate : length;
         if (_loop && !loops)
         {
@@ -377,14 +394,26 @@ internal sealed class BufferSourceNode : ScheduledSourceNode
         if (double.IsNaN(_position))
         {
             var offset = Math.Clamp(_offset, 0, bufferDuration);
-            if (_loop && offset >= endFrame / bufferRate)
+            if (_loop && step >= 0 && offset >= endFrame / bufferRate)
             {
+                offset = startFrame / bufferRate;
+            }
+            else if (_loop && step < 0 && offset < startFrame / bufferRate)
+            {
+                // Played backwards, an offset before the loop starts at loopStart; one after the loop plays down into it.
                 offset = startFrame / bufferRate;
             }
 
             // The sub-sample start: the first played frame lies a fraction after the start time.
-            var late = from == 0 && StartTime * Graph.SampleRate < Graph.Frame ? 0 : Math.Ceiling(StartTime * Graph.SampleRate - 1e-9) - StartTime * Graph.SampleRate;
+            // A start in an earlier quantum (a context that was already running) has no fraction; a start time a hair after
+            // its frame (rounding of k / sampleRate) none either, or the position would begin before the buffer.
+            var exactStart = StartTime * Graph.SampleRate;
+            var firstFrame = Math.Ceiling(exactStart - 1e-9);
+            var late = firstFrame < Graph.Frame ? 0 : Math.Max(firstFrame - exactStart, 0);
             _position = offset * bufferRate + late * step;
+
+            // The duration counts from the start time, so the fraction before the first frame is already played.
+            _played = late * Math.Abs(step);
         }
 
         var maxPlayed = _duration * bufferRate;
@@ -395,7 +424,7 @@ internal sealed class BufferSourceNode : ScheduledSourceNode
                 var span = endFrame - startFrame;
                 if (span > 0)
                 {
-                    if (_position >= endFrame)
+                    if (_position >= endFrame && step >= 0)
                     {
                         _position = startFrame + (_position - endFrame) % span;
                     }
@@ -405,7 +434,7 @@ internal sealed class BufferSourceNode : ScheduledSourceNode
                     }
                 }
             }
-            else if (_position >= length || _position < 0)
+            else if (_position >= length && step >= 0 || _position < 0)
             {
                 Finish();
                 return;
@@ -415,6 +444,14 @@ internal sealed class BufferSourceNode : ScheduledSourceNode
             {
                 Finish();
                 return;
+            }
+
+            if (_position >= length)
+            {
+                // Played backwards from the end of the buffer (or past it): silence until the position is inside the buffer.
+                _position += step;
+                _played += Math.Abs(step);
+                continue;
             }
 
             var index = (int)Math.Floor(_position);

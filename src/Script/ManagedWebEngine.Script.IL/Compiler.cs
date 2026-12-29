@@ -533,8 +533,11 @@ internal sealed partial class Compiler
     private E MakeFunction(IFunction node, string name, FunctionKind kind, int? sourceStart = null)
     {
         var template = new FunctionTemplate(node, _scope, kind, node.Id?.Name ?? name, _source, sourceStart) { Debug = _debug };
-        return E.Call(Rt(nameof(Runtime.MakeFunction)), E.Constant(template), CurrentEnv());
+        return E.Call(Rt(nameof(Runtime.MakeFunction)), E.Constant(template), CurrentEnv(), CalleeOrNull());
     }
+
+    /// <summary>The function whose code is compiled; null in eval code, which has no callee parameter (#1571).</summary>
+    private E CalleeOrNull() => _completion is null ? _fn.Callee : E.Constant(null, typeof(ScriptFunctionObject));
 
     // ----- Statements -----
 

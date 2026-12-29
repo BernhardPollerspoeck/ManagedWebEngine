@@ -120,6 +120,8 @@ internal sealed partial class DomBindings
         new AttributeMember("documentURI", self => This<Document>(self).Url.Href),
         // The classic script element that is running, which the browsing context sets (HTML 3.1.1), as Jint's.
         new AttributeMember("currentScript", self => Wrap(This<Document>(self).CurrentScript)),
+        // The engine's focused element retargeted against the document, or the body (HTML 6.6.5), as Jint's (#1571).
+        new AttributeMember("activeElement", self => Wrap(FocusOperations.ActiveElement(This<Document>(self)))),
         // The window's Location for the realm's document, null for any other (HTML 7.2.4), as Jint's.
         new AttributeMember("location", self => This<Document>(self) == Document ? Operations.Get(Realm.GlobalObject, "location") : null!,
             (self, value) =>

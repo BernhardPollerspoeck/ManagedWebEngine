@@ -9,11 +9,14 @@ namespace ManagedWebEngine.Core.Tests;
 /// AudioWorklet and the MediaStream sources of Web Audio through the real stack (#1511): a worklet level meter on the test
 /// microphone (getUserMedia, MediaStreamAudioSourceNode, the processor's port both ways), and a processor with an endless loop
 /// that the script limits stop while another page's context renders on, the MediaStream destination and the media element
-/// source. The test audio outputs take frames only when the test plays them, so every rendering step is the test's.
+/// source. The test audio outputs take frames only when the test plays them, so every rendering step is the test's. Each runs
+/// on Jint and on the own engine (Script.IL, #1571), which run the same JavaScript, so both give the same answers.
 /// </summary>
 public sealed class AudioWorkletTests
 {
     private static readonly PageId Page = new(1);
+
+    private static Script.IScriptEngine? Engine(string engine) => engine == "il" ? new Script.IL.ILScriptEngine() : null;
 
     private const string Module = """
         registerProcessor('meter', class extends AudioWorkletProcessor {
@@ -46,8 +49,10 @@ public sealed class AudioWorkletTests
         });
         """;
 
-    [Fact]
-    public async Task A_worklet_level_meter_on_the_test_microphone_reports_its_level_through_its_port()
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task A_worklet_level_meter_on_the_test_microphone_reports_its_level_through_its_port(string engine)
     {
         var capture = new TestCaptureBackend { MicrophoneLevel = 0.5f };
         // A meeting tile as Jitsi shows one: the participant's name and a level indicator the worklet's messages drive.
@@ -61,7 +66,7 @@ public sealed class AudioWorkletTests
               for (let i = 0; i < 5; i++) bars.insertAdjacentHTML('beforeend', `<i style='position:absolute;bottom:0;left:${i * 9}px;width:6px;height:4px;background:#1ec26a;border-radius:3px'></i>`);
               window.showLevel = (level) => [...bars.children].forEach((bar, i) => bar.style.height = Math.max(4, Math.round(40 * Math.min(1, level * 2) * (1 - Math.abs(i - 2) * 0.3))) + 'px');
             </script>
-            """, capture: capture, scripts: [("/meter.js", Module)]);
+            """, capture: capture, scripts: [("/meter.js", Module)], script: Engine(engine));
         await session.ClickAsync(new Primitives.Point(50, 50));
         await session.EvaluateAsync("void navigator.mediaDevices.getUserMedia({ audio: true }).then(s => window.stream = s, e => window.stream = e.name)");
         var asked = await session.NextMessageAsync<PermissionRequested>();
@@ -127,12 +132,19 @@ public sealed class AudioWorkletTests
         await session.SendAsync(new PermissionAnswered(Page, asked.RequestId, true, [PermissionState.Prompt], [asked.Devices![0]]));
         Assert.Equal("Microphone", await session.WaitForAsync("document.getElementById('name').textContent", "Microphone"));
 
-        // The microphone's blocks go in as the output takes the rendered quanta, until the meter reports the level of 0.5.
+        // The microphone's blocks go in as the output takes the rendered quanta, until the meter reports the level of 0.5. The
+        // sample shows the last level, not the largest: 9 blocks of 480 frames cover the 4096 frames the output takes, so every
+        // quantum carries the microphone's sound and every level after the first is 0.5 (with fewer, the windows without sound
+        // report 0 and the bars fall back to 4px).
         var output = session.Backend.AudioOutputs.Single();
         string level;
         do
         {
-            capture.PushFrames();
+            for (var block = 0; block < 9; block++)
+            {
+                capture.PushFrames();
+            }
+
             output.Play(4096);
             level = await session.EvaluateAsync("Math.max(0, ...levels)");
         }
@@ -150,12 +162,14 @@ public sealed class AudioWorkletTests
         Assert.Equal(((byte)0x6a, (byte)0xc2, (byte)0x1e), (pixels[bar], pixels[bar + 1], pixels[bar + 2]));
     }
 
-    [Fact]
-    public async Task A_processor_with_an_endless_loop_is_stopped_by_the_limits_while_another_page_keeps_playing()
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task A_processor_with_an_endless_loop_is_stopped_by_the_limits_while_another_page_keeps_playing(string engine)
     {
         // A short time limit, so the test waits little; the stop itself is the realm's time limit as for any script.
         await using var session = await MediaTests.Session.OpenAsync("<p style='height:200px'>hang</p>", scripts: [("/hang.js", Module)],
-            limits: new Script.ScriptLimits { Timeout = TimeSpan.FromSeconds(3) });
+            limits: new Script.ScriptLimits { Timeout = TimeSpan.FromSeconds(3) }, script: Engine(engine));
 
         // Another page of the engine plays a tone in its own context.
         var otherPage = new PageId(2);
@@ -216,10 +230,12 @@ public sealed class AudioWorkletTests
         Assert.All(hanging.Received[(8192 * channels)..], sample => Assert.Equal(0f, sample));
     }
 
-    [Fact]
-    public async Task A_stream_destination_carries_what_its_context_renders_into_a_stream_source_of_another_context()
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task A_stream_destination_carries_what_its_context_renders_into_a_stream_source_of_another_context(string engine)
     {
-        await using var session = await MediaTests.Session.OpenAsync("<p style='height:200px'>destination</p>");
+        await using var session = await MediaTests.Session.OpenAsync("<p style='height:200px'>destination</p>", script: Engine(engine));
         await session.ClickAsync(new Primitives.Point(50, 50));
         Assert.Equal("\"audio|live|1|0|true\"", await session.EvaluateAsync("""
             window.sending = new AudioContext();
@@ -249,10 +265,12 @@ public sealed class AudioWorkletTests
             "(() => { try { sending.createMediaStreamDestination({ channelCount: 0 }); return 'none'; } catch (e) { return e.name; } })()"));
     }
 
-    [Fact]
-    public async Task A_media_element_source_takes_the_elements_sound_into_its_graph_instead_of_the_device()
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task A_media_element_source_takes_the_elements_sound_into_its_graph_instead_of_the_device(string engine)
     {
-        await using var session = await MediaTests.Session.OpenAsync("<video id='v' src='/clip.test' width='160' height='90'></video><p style='height:200px'>element</p>");
+        await using var session = await MediaTests.Session.OpenAsync("<video id='v' src='/clip.test' width='160' height='90'></video><p style='height:200px'>element</p>", script: Engine(engine));
         await session.ClickAsync(new Primitives.Point(50, 150));
         Assert.Equal("\"true|true|0|1|InvalidStateError|TypeError\"", await session.EvaluateAsync("""
             window.ctx = new AudioContext();
@@ -280,13 +298,15 @@ public sealed class AudioWorkletTests
         while (output.Received is not [.., 0.5f]);
     }
 
-    [Fact]
-    public async Task A_media_element_source_of_another_origins_resource_without_cors_is_silent()
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task A_media_element_source_of_another_origins_resource_without_cors_is_silent(string engine)
     {
         var clip = TestMediaBackend.CreateResource(64, 36, 2, padding: 10_000);
         await using var other = LocalHttpServer.Respond(_ => LocalHttpServer.Response("HTTP/1.1 200 OK", clip, ("Content-Type", TestMediaBackend.VideoType)));
         await using var session = await MediaTests.Session.OpenAsync(
-            $"<video id='v' src='{other.Url("/clip.test")}' width='160' height='90'></video><p style='height:200px'>element</p>");
+            $"<video id='v' src='{other.Url("/clip.test")}' width='160' height='90'></video><p style='height:200px'>element</p>", script: Engine(engine));
         await session.ClickAsync(new Primitives.Point(50, 150));
 
         // The element read its resource from the other origin without CORS (an opaque answer), then goes into a graph.

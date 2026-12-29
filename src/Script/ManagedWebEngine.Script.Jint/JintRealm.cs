@@ -281,6 +281,9 @@ internal sealed partial class JintRealm : IScriptRealm
         }
     }
 
+    /// <inheritdoc/>
+    public TimeSpan WasmTime => _timeLimit.WasmTime;
+
     public ScriptResult Invoke(ScriptCallback callback, IReadOnlyList<object?>? arguments = null)
     {
         if (callback is not JintCallback jint)

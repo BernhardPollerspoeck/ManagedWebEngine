@@ -163,6 +163,26 @@ internal sealed class MessagingBindings
     /// <summary>The host port of a MessagePort object of this realm; null for any other value.</summary>
     public IScriptMessagePort? PortOf(object candidate) => candidate is JsObject port && _portObjects.TryGetValue(port, out var found) ? found : null;
 
+    /// <summary>
+    /// A MessagePort object of this realm that the bindings transferred themselves (an AudioWorkletNode's port2, #1571), as
+    /// Jint's: it no longer belongs to this realm, its messages wait for the realm it went to.
+    /// </summary>
+    public void Detach(JsObject portObject)
+    {
+        if (PortOf(portObject) is not { } port)
+        {
+            return;
+        }
+
+        foreach (var (handle, held) in _ports.Where(p => ReferenceEquals(p.Value, port)).ToList())
+        {
+            _ports.Remove(handle);
+            _realm.Host.StartPort(held, null);
+        }
+
+        _portObjects.Remove(portObject);
+    }
+
     /// <summary>A new MessagePort object of this realm for a host port (created by a channel, or transferred here).</summary>
     public object CreatePort(IScriptMessagePort port)
     {

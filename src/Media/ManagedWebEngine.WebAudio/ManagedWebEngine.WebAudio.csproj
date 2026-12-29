@@ -1,10 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RootNamespace>ManagedWebEngine.WebAudio</RootNamespace>
-    <Description>The managed Web Audio renderer of ManagedWebEngine (#1510): the graph of the standard nodes (gain, oscillator, buffer and constant sources, biquad and IIR filters, delay, compressor, convolver, wave shaper, stereo and 3D panners, analyser, channel splitter and merger) with the AudioParam automation, rendered in quanta of 128 frames with the specification's channel mixing, SIMD where it pays; and the WAV decoder of decodeAudioData. No package.</Description>
+    <Description>The managed Web Audio renderer of ManagedWebEngine (#1510): the graph of the standard nodes (gain, oscillator, buffer and constant sources, biquad and IIR filters, delay, compressor, convolver, wave shaper, stereo and 3D panners (equal-power and HRTF, on the public-domain IRCAM composite responses Chrome ships), analyser, channel splitter and merger) with the AudioParam automation, rendered in quanta of 128 frames with the specification's channel mixing, SIMD where it pays; and the WAV decoder of decodeAudioData. No package.</Description>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="ManagedWebEngine.WebAudio.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The HRTF panner's head-related impulse responses (#1573): Chrome's and WebKit's Composite.wav, public domain. -->
+    <EmbeddedResource Include="Resources\Composite.wav" LogicalName="ManagedWebEngine.WebAudio.Resources.Composite.wav" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.WebAudio.Abstractions\ManagedWebEngine.WebAudio.Abstractions.csproj" />

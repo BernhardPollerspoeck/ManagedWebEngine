@@ -32,6 +32,133 @@ public sealed class AudioGraphTests
     }
 
     [Fact]
+    public void A_parameter_with_an_input_reads_its_intrinsic_value()
+    {
+        // Web Audio 1.6.3: value is the intrinsic value; the input only adds to the computed value (biquad-automation reads it).
+        using var graph = Engine.CreateGraph(Rate, 1);
+        var modulation = Node(graph, AudioNodeKind.ConstantSource);
+        modulation.Param("offset")!.Value = 100;
+        var gain = Node(graph, AudioNodeKind.Gain);
+        var source = Node(graph, AudioNodeKind.ConstantSource);
+        source.Connect(gain, 0, 0);
+        gain.Connect(graph.Destination, 0, 0);
+        modulation.Connect(gain.Param("gain")!, 0);
+        source.Start(0, 0, double.PositiveInfinity);
+        modulation.Start(0, 0, double.PositiveInfinity);
+
+        var output = graph.RenderOffline(128, TestContext.Current.CancellationToken);
+
+        Assert.Equal(101, output[0][0]);
+        Assert.Equal(1, gain.Param("gain")!.Value);
+    }
+
+    [Fact]
+    public void A_linear_ramp_on_a_parameter_and_on_its_input_give_the_same_floats()
+    {
+        // As Chrome, the ramp is value1 + x * (value2 - value1) in float, so 1 + ramp(0 -> 1) is ramp(1 -> 2) bit for bit.
+        using var graph = Engine.CreateGraph(8000, 2);
+        var reference = Node(graph, AudioNodeKind.ConstantSource);
+        reference.Param("offset")!.SetValueAtTime(1, 0);
+        reference.Param("offset")!.LinearRampToValueAtTime(2, 0.25);
+        var tested = Node(graph, AudioNodeKind.ConstantSource);
+        var modulation = Node(graph, AudioNodeKind.ConstantSource);
+        modulation.Param("offset")!.SetValueAtTime(0, 0);
+        modulation.Param("offset")!.LinearRampToValueAtTime(1, 0.25);
+        modulation.Connect(tested.Param("offset")!, 0);
+        var merger = Node(graph, AudioNodeKind.ChannelMerger, new AudioNodeOptions { Channels = 2 });
+        reference.Connect(merger, 0, 0);
+        tested.Connect(merger, 0, 1);
+        merger.Connect(graph.Destination, 0, 0);
+        foreach (var node in new[] { reference, tested, modulation })
+        {
+            node.Start(0, 0, double.PositiveInfinity);
+        }
+
+        var output = graph.RenderOffline(2000, TestContext.Current.CancellationToken);
+
+        Assert.Equal(output[0], output[1]);
+    }
+
+    [Fact]
+    public void A_ramp_shorter_than_the_smallest_float_starts_from_its_first_value_without_NaN()
+    {
+        // As WPT's audioparam-close: 1 / 1.4e-45 overflows a float, and 0 * infinity would be NaN.
+        using var graph = Engine.CreateGraph(65536, 1);
+        var source = Node(graph, AudioNodeKind.ConstantSource);
+        source.Param("offset")!.SetValueAtTime(10, 0);
+        source.Param("offset")!.LinearRampToValueAtTime(float.MaxValue, 1.401298464324817e-45);
+        source.Connect(graph.Destination, 0, 0);
+        source.Start(0, 0, double.PositiveInfinity);
+
+        var output = graph.RenderOffline(128, TestContext.Current.CancellationToken)[0];
+
+        Assert.Equal(10, output[0]);
+        Assert.All(output[1..], v => Assert.Equal(float.MaxValue, v));
+    }
+
+    [Fact]
+    public void A_value_curve_may_start_at_the_time_of_another_event_but_not_inside_another_curve()
+    {
+        // Web Audio 1.6.2, as WPT's audioparam-setValueCurve-exceptions and event-insertion.
+        using var graph = Engine.CreateGraph(Rate, 1);
+        var source = Node(graph, AudioNodeKind.ConstantSource);
+        var offset = source.Param("offset")!;
+        offset.LinearRampToValueAtTime(0, 128 / (double)Rate);
+        offset.SetValueCurveAtTime([3, 4], 128 / (double)Rate, 128 / (double)Rate);
+        Assert.Equal("NotSupportedError", Assert.Throws<WebAudioException>(() =>
+            offset.SetValueCurveAtTime([1, 2], 128 / (double)Rate, 64 / (double)Rate)).Name);
+        source.Connect(graph.Destination, 0, 0);
+        source.Start(0, 0, double.PositiveInfinity);
+
+        var output = graph.RenderOffline(384, TestContext.Current.CancellationToken)[0];
+
+        Assert.Equal(3, output[128]);
+        Assert.Equal(4, output[256]);
+    }
+
+    [Fact]
+    public void Cancelling_scheduled_values_inside_a_running_value_curve_removes_the_curve()
+    {
+        // As WPT's cancel-scheduled-values: the curve from frame 128 is cancelled at frame 160, the value set with it stays.
+        using var graph = Engine.CreateGraph(Rate, 1);
+        var source = Node(graph, AudioNodeKind.ConstantSource);
+        var offset = source.Param("offset")!;
+        offset.SetValueAtTime(0.5f, 0);
+        offset.SetValueAtTime(1.5f, 128 / (double)Rate);
+        offset.SetValueCurveAtTime([1, -1], 128 / (double)Rate, 128 / (double)Rate);
+        offset.SetValueAtTime(99, 256 / (double)Rate);
+        offset.CancelScheduledValues(160 / (double)Rate);
+        offset.SetValueAtTime(3, 192 / (double)Rate);
+        source.Connect(graph.Destination, 0, 0);
+        source.Start(0, 0, double.PositiveInfinity);
+
+        var output = graph.RenderOffline(384, TestContext.Current.CancellationToken)[0];
+
+        Assert.Equal(0.5f, output[127]);
+        Assert.Equal(1.5f, output[128]);
+        Assert.Equal(1.5f, output[191]);
+        Assert.Equal(3, output[383]);
+    }
+
+    [Fact]
+    public void Cancel_and_hold_at_the_start_of_a_value_curve_holds_the_value_before_it()
+    {
+        // As WPT's audioparam-cancel-and-hold, "cancel setValueCurve now".
+        using var graph = Engine.CreateGraph(Rate, 1);
+        var source = Node(graph, AudioNodeKind.ConstantSource);
+        var offset = source.Param("offset")!;
+        offset.SetValueAtTime(0.5f, 0);
+        offset.SetValueCurveAtTime([-1, 1], 128 / (double)Rate, 128 / (double)Rate);
+        offset.CancelAndHoldAtTime(128 / (double)Rate);
+        source.Connect(graph.Destination, 0, 0);
+        source.Start(0, 0, double.PositiveInfinity);
+
+        var output = graph.RenderOffline(384, TestContext.Current.CancellationToken)[0];
+
+        Assert.All(output, v => Assert.Equal(0.5f, v));
+    }
+
+    [Fact]
     public void Released_nodes_leave_the_rendering_once_nothing_plays_into_them()
     {
         using var graph = new AudioGraph(Rate, 1);
@@ -116,6 +243,56 @@ public sealed class AudioGraphTests
     }
 
     [Fact]
+    public void An_oscillator_at_or_above_Nyquist_is_silent()
+    {
+        using var graph = Engine.CreateGraph(Rate, 1);
+        var oscillator = Node(graph, AudioNodeKind.Oscillator);
+        oscillator.Param("frequency")!.Value = 1;
+        oscillator.Param("detune")!.Value = (float)(1200 * Math.Log2(Rate / 2));
+        oscillator.Connect(graph.Destination, 0, 0);
+        oscillator.Start(0, 0, double.PositiveInfinity);
+
+        var output = graph.RenderOffline(512, TestContext.Current.CancellationToken)[0];
+
+        Assert.All(output, v => Assert.Equal(0, v));
+    }
+
+    [Fact]
+    public void A_buffer_source_started_without_a_buffer_ends_at_once_and_ignores_a_later_buffer()
+    {
+        using var graph = Engine.CreateGraph(Rate, 1);
+        var source = Node(graph, AudioNodeKind.AudioBufferSource);
+        source.Connect(graph.Destination, 0, 0);
+        var ended = 0;
+        graph.Ended += node => ended += node == source ? 1 : 0;
+        source.Start(1024 / (double)Rate, 0, double.PositiveInfinity);
+
+        graph.RenderOffline(128, TestContext.Current.CancellationToken);
+        Assert.Equal(1, ended);
+
+        source.SetBuffer(new AudioBufferData(Rate, [Enumerable.Repeat(1f, 4096).ToArray()]));
+        var output = graph.RenderOffline(2048, TestContext.Current.CancellationToken)[0];
+        Assert.All(output, v => Assert.Equal(0, v));
+        Assert.Equal(1, ended);
+    }
+
+    [Fact]
+    public void A_destination_with_fewer_channels_than_the_device_is_mixed_up_to_them()
+    {
+        using var graph = Engine.CreateGraph(Rate, 2);
+        Assert.Throws<WebAudioException>(() => graph.Destination.ChannelCount = 3);
+        graph.Destination.ChannelCount = 1;
+        var source = Node(graph, AudioNodeKind.ConstantSource);
+        source.Connect(graph.Destination, 0, 0);
+        source.Start(0, 0, double.PositiveInfinity);
+
+        var output = graph.RenderOffline(128, TestContext.Current.CancellationToken);
+
+        Assert.All(output[0], v => Assert.Equal(1, v));
+        Assert.All(output[1], v => Assert.Equal(1, v));
+    }
+
+    [Fact]
     public void A_sine_oscillator_matches_the_sine_and_stops_with_an_ended_event()
     {
         using var graph = Engine.CreateGraph(Rate, 1);
@@ -158,6 +335,118 @@ public sealed class AudioGraphTests
     }
 
     [Fact]
+    public void A_panner_follows_a_position_that_changes_within_a_quantum_sample_by_sample()
+    {
+        // As WPT's test-pannernode-automation: the source moves from the left to the right at frame 1111, inside a quantum.
+        const float rate = 44100;
+        using var graph = Engine.CreateGraph(rate, 2);
+        var oscillator = Node(graph, AudioNodeKind.Oscillator);
+        var panner = Node(graph, AudioNodeKind.Panner);
+        panner.Param("positionX")!.Value = -1;
+        panner.Param("positionY")!.Value = -1;
+        panner.Param("positionZ")!.Value = 1;
+        panner.Param("positionX")!.SetValueAtTime(1, 1111 / rate);
+        oscillator.Connect(panner, 0, 0);
+        panner.Connect(graph.Destination, 0, 0);
+        oscillator.Start(0, 0, double.PositiveInfinity);
+
+        var output = graph.RenderOffline(2048, TestContext.Current.CancellationToken);
+
+        for (var i = 1; i < 2048; i++)
+        {
+            var left = Math.Abs(output[0][i]) > Math.Abs(output[1][i]);
+            Assert.True(i < 1111 == left, $"frame {i}");
+        }
+    }
+
+    [Fact]
+    public void The_panner_pans_a_stereo_source_on_the_unit_circle_within_the_error_Chrome_allows()
+    {
+        // As WPT's panner-equalpower-stereo: with the azimuth in float a source near a hard pan was off by 1.19e-6.
+        const float rate = 32768;
+        var maxError = 0.0;
+        for (var k = 0; k < 100; k++)
+        {
+            using var graph = Engine.CreateGraph(rate, 2);
+            var source = Node(graph, AudioNodeKind.AudioBufferSource);
+            source.SetBuffer(new AudioBufferData(rate, [[1], [1]]));
+            var panner = Node(graph, AudioNodeKind.Panner);
+            panner.SetText("distanceModel", "linear");
+            var angle = Math.PI / 99 * k;
+            panner.Param("positionX")!.Value = (float)Math.Cos(angle);
+            panner.Param("positionZ")!.Value = (float)Math.Sin(angle);
+            source.Connect(panner, 0, 0);
+            panner.Connect(graph.Destination, 0, 0);
+            source.Start(0, 0, double.PositiveInfinity);
+
+            var output = graph.RenderOffline(128, TestContext.Current.CancellationToken);
+
+            var azimuth = 90 - angle * 180 / Math.PI;
+            var x = azimuth <= 0 ? (azimuth + 90) / 90 : azimuth / 90;
+            var left = (azimuth <= 0 ? 1 : 0) + Math.Cos(x * Math.PI / 2);
+            var right = (azimuth <= 0 ? 0 : 1) + Math.Sin(x * Math.PI / 2);
+            maxError = Math.Max(maxError, Math.Max(Math.Abs(output[0][0] - left), Math.Abs(output[1][0] - right)));
+        }
+
+        Assert.True(maxError <= 1.1597e-6, $"max error {maxError}");
+    }
+
+    [Fact]
+    public void The_HRTF_panner_renders_from_the_first_quantum_by_azimuth_and_elevation()
+    {
+        // The measured responses: above and below differ (WPT's offline-hrtf-active-immediately), and a source on the right
+        // reaches the right ear louder than the left.
+        float[][] Render(float x, float y, float z)
+        {
+            using var graph = Engine.CreateGraph(44100, 2);
+            var source = Node(graph, AudioNodeKind.AudioBufferSource);
+            source.SetBuffer(new AudioBufferData(44100, [[1]]));
+            var panner = Node(graph, AudioNodeKind.Panner);
+            panner.SetText("panningModel", "HRTF");
+            panner.Param("positionX")!.Value = x;
+            panner.Param("positionY")!.Value = y;
+            panner.Param("positionZ")!.Value = z;
+            source.Connect(panner, 0, 0);
+            panner.Connect(graph.Destination, 0, 0);
+            source.Start(0, 0, double.PositiveInfinity);
+            return graph.RenderOffline(512, TestContext.Current.CancellationToken);
+        }
+
+        static double Energy(float[] channel) => channel.Sum(v => (double)v * v);
+
+        var up = Render(0, 1, -1);
+        var down = Render(0, -1, -1);
+        var right = Render(1, 0, 0);
+
+        Assert.Contains(up[0][..128], v => v != 0);
+        Assert.NotEqual(up[0], down[0]);
+        Assert.True(Energy(right[1]) > 2 * Energy(right[0]), $"right {Energy(right[1])}, left {Energy(right[0])}");
+        // The response rings on after the one-frame impulse, then the tail ends.
+        Assert.Contains(right[1][1..256], v => v != 0);
+        Assert.All(right[1][300..], v => Assert.Equal(0, v));
+    }
+
+    [Fact]
+    public void The_HRTF_panner_is_silent_again_once_its_response_has_rung_out()
+    {
+        // So the nodes after it see the silence and end their own tails (no convolution of silence forever).
+        using var graph = Engine.CreateGraph(44100, 2);
+        var source = Node(graph, AudioNodeKind.AudioBufferSource);
+        source.SetBuffer(new AudioBufferData(44100, [[1]]));
+        var panner = Node(graph, AudioNodeKind.Panner);
+        panner.SetText("panningModel", "HRTF");
+        panner.Param("positionX")!.Value = 1;
+        source.Connect(panner, 0, 0);
+        panner.Connect(graph.Destination, 0, 0);
+        source.Start(0, 0, double.PositiveInfinity);
+
+        graph.RenderOffline(128, TestContext.Current.CancellationToken);
+        Assert.False(((AudioNode)panner).Pull(0).Silent);
+        graph.RenderOffline(512, TestContext.Current.CancellationToken);
+        Assert.True(((AudioNode)panner).Pull(0).Silent);
+    }
+
+    [Fact]
     public void A_buffer_source_plays_its_buffer_and_loops_it()
     {
         using var graph = Engine.CreateGraph(Rate, 1);
@@ -170,6 +459,77 @@ public sealed class AudioGraphTests
         var output = graph.RenderOffline(128, TestContext.Current.CancellationToken)[0];
 
         Assert.Equal([1f, 2, 3, 4, 1, 2, 3, 4], output[..8]);
+    }
+
+    [Fact]
+    public void A_negative_playback_rate_plays_backwards_into_its_loop_and_from_the_end_of_the_buffer()
+    {
+        float[] ramp = [1, 2, 3, 4, 5, 6, 7, 8];
+        using var looped = Engine.CreateGraph(Rate, 1);
+        var source = Node(looped, AudioNodeKind.AudioBufferSource);
+        source.SetBuffer(new AudioBufferData(Rate, [ramp]));
+        source.SetNumber("loop", 1);
+        source.SetNumber("loopStart", 2 / (double)Rate);
+        source.SetNumber("loopEnd", 4 / (double)Rate);
+        source.Param("playbackRate")!.Value = -1;
+        source.Connect(looped.Destination, 0, 0);
+        source.Start(0, 6 / (double)Rate, double.PositiveInfinity);
+
+        // From an offset after loopEnd it plays down into the loop [2, 4) and loops there backwards.
+        Assert.Equal([7f, 6, 5, 4, 3, 4, 3], looped.RenderOffline(128, TestContext.Current.CancellationToken)[0][..7]);
+
+        using var plain = Engine.CreateGraph(Rate, 1);
+        var fromEnd = Node(plain, AudioNodeKind.AudioBufferSource);
+        fromEnd.SetBuffer(new AudioBufferData(Rate, [ramp[..4]]));
+        fromEnd.Param("playbackRate")!.Value = -1;
+        fromEnd.Connect(plain.Destination, 0, 0);
+        fromEnd.Start(0, 10 / (double)Rate, double.PositiveInfinity);
+
+        // An offset at or past the buffer's duration starts at its end: one silent frame, then the buffer backwards.
+        Assert.Equal([0f, 4, 3, 2, 1, 0], plain.RenderOffline(128, TestContext.Current.CancellationToken)[0][..6]);
+    }
+
+    [Fact]
+    public void A_buffer_source_started_between_two_frames_before_a_quantum_boundary_plays_the_fraction()
+    {
+        using var graph = Engine.CreateGraph(Rate, 1);
+        var source = Node(graph, AudioNodeKind.AudioBufferSource);
+        source.SetBuffer(new AudioBufferData(Rate, [Enumerable.Range(1, 512).Select(k => (float)k).ToArray()]));
+        source.Connect(graph.Destination, 0, 0);
+        source.Start(127.75 / (double)Rate, 0, double.PositiveInfinity);
+
+        var output = graph.RenderOffline(256, TestContext.Current.CancellationToken)[0];
+
+        // The first frame, 128, is the first of the next quantum and lies 0.25 frames after the start.
+        Assert.Equal(0, output[127]);
+        Assert.Equal(1.25f, output[128], 5);
+        Assert.Equal(2.25f, output[129], 5);
+    }
+
+    [Fact]
+    public void A_delay_outputs_the_channel_count_of_the_input_it_reads()
+    {
+        using var graph = Engine.CreateGraph(Rate, 1);
+        var left = Node(graph, AudioNodeKind.ConstantSource);
+        var right = Node(graph, AudioNodeKind.ConstantSource);
+        right.Param("offset")!.Value = 0.5f;
+        var merger = Node(graph, AudioNodeKind.ChannelMerger, new AudioNodeOptions { Channels = 2 });
+        var delay = Node(graph, AudioNodeKind.Delay);
+        delay.Param("delayTime")!.Value = 256 / Rate;
+        var splitter = Node(graph, AudioNodeKind.ChannelSplitter, new AudioNodeOptions { Channels = 2 });
+        left.Connect(merger, 0, 0);
+        right.Connect(merger, 0, 1);
+        merger.Connect(delay, 0, 0);
+        delay.Connect(splitter, 0, 0);
+        splitter.Connect(graph.Destination, 1, 0);
+        left.Start(0, 0, double.PositiveInfinity);
+        right.Start(0, 0, double.PositiveInfinity);
+
+        var output = graph.RenderOffline(512, TestContext.Current.CancellationToken)[0];
+
+        // While the delay reads frames before its first input it is mono, so the splitter's second output is silent.
+        Assert.All(output[..256], v => Assert.Equal(0, v));
+        Assert.All(output[384..], v => Assert.Equal(0.5f, v));
     }
 
     [Fact]

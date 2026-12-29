@@ -6,12 +6,13 @@ namespace ManagedWebEngine.Script.IL.Tests;
 /// <summary>The DOM core bindings of the own engine (#1474) over a document built in the test: tree, attributes, lists, reflection, dataset.</summary>
 public sealed class DomCoreTests
 {
-    private static string Run(string script)
+    private static string Run(string script, Action<Document>? setUp = null)
     {
         var document = new Document(Url.TryParse("https://example.test/page.html", null, out var url) ? url! : throw new InvalidOperationException());
         var html = document.AppendChild(document.CreateElement("html"));
         html.AppendChild(document.CreateElement("head"));
         html.AppendChild(document.CreateElement("body"));
+        setUp?.Invoke(document);
         var host = new TestHost();
         var realm = new ILScriptEngine().CreateRealm(new ScriptRealmOptions("https://example.test/page.html", host) { Document = document });
         var result = realm.Evaluate(new ScriptSource(script, "dom.js"));
@@ -42,6 +43,67 @@ public sealed class DomCoreTests
             console.log(document.createComment('c').nodeType);
             console.log(Node.TEXT_NODE);
             """));
+    }
+
+    [Fact]
+    public void The_global_says_whether_the_realm_is_cross_origin_isolated() =>
+        // As in Jint (#1571): a getter on the global; this realm is not isolated, so it has no SharedArrayBuffer either.
+        Assert.Equal("false|true|undefined", Run("""
+            console.log(self.crossOriginIsolated);
+            console.log(Object.getOwnPropertyDescriptor(globalThis, 'crossOriginIsolated').enumerable);
+            console.log(typeof SharedArrayBuffer === 'function' ? 'function' : 'undefined');
+            """));
+
+    [Fact]
+    public void InnerText_and_outerText_put_text_and_line_breaks_in_place_of_the_children_or_the_element()
+    {
+        // The getter is the host's rendered text (the test host's is textContent); the setters as Jint's (#1571).
+        Assert.Equal("a|TEXT,BR,TEXT,BR,TEXT|abc|xyz|1:xyz|NoModificationAllowedError", Run("""
+            const div = document.createElement('div');
+            document.body.append(div);
+            div.append(document.createElement('b'));
+            div.firstChild.textContent = 'a';
+            console.log(div.innerText);
+            div.innerText = 'a\r\nb\nc';
+            console.log([...div.childNodes].map((n) => n.nodeName.replace('#', '').toUpperCase()).join(','));
+            console.log(div.innerText);
+            const p = document.createElement('p');
+            p.append('x', document.createElement('span'), 'z');
+            p.childNodes[1].outerText = 'y';
+            console.log(p.childNodes.length === 1 ? p.firstChild.data : 'not merged');
+            console.log(p.childNodes.length + ':' + p.textContent);
+            try { document.createElement('i').outerText = 'q'; } catch (e) { console.log(e.name); }
+            """));
+    }
+
+    [Fact]
+    public void Focus_and_blur_go_through_the_engine_s_focus_hooks_and_activeElement_follows_them()
+    {
+        // The engine's focus hooks as the page sets them (#1571): buttons, inputs and elements with a tabindex take the focus.
+        Assert.Equal("BODY|0|-1|5|BUTTON|true|BUTTON|BODY", Run("""
+            const button = document.createElement('button');
+            const div = document.createElement('div');
+            document.body.append(button, div);
+            console.log(document.activeElement.tagName);
+            console.log(button.tabIndex);
+            console.log(div.tabIndex);
+            div.tabIndex = 5;
+            console.log(div.getAttribute('tabindex'));
+            button.focus();
+            console.log(document.activeElement.tagName);
+            document.createElement('input').focus();
+            console.log(document.activeElement === button);
+            div.blur();
+            console.log(document.activeElement.tagName);
+            button.blur();
+            console.log(document.activeElement.tagName);
+            """, document =>
+            {
+                Element? focused = null;
+                document.FocusedElement = () => focused;
+                document.IsFocusable = element => element.LocalName is "button" or "input" || element.HasAttribute("tabindex");
+                document.FocusRequested = element => focused = element;
+            }));
     }
 
     [Fact]

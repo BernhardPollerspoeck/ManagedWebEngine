@@ -639,7 +639,11 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
         }
     }
 
-    /// <summary>Runs queued microtasks until the queue is empty; a queue that keeps refilling is cut off after the time limit.</summary>
+    /// <summary>
+    /// Runs queued microtasks until the queue is empty; a queue that keeps refilling is cut off after the time limit. The time
+    /// WebAssembly code ran inside them does not count (#1571), as for the realm's own limit (#1258): it has a limit of its own
+    /// per call, and a .NET runtime starting in WebAssembly (Blazor) on a busy machine must not lose its microtasks.
+    /// </summary>
     private void PerformMicrotaskCheckpoint()
     {
         if (_inCheckpoint)
@@ -649,12 +653,14 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
 
         _inCheckpoint = true;
         var started = Now;
+        var wasmAtStart = _realm.WasmTime;
         try
         {
             while (!_disposed && _microtasks.TryDequeue(out var microtask))
             {
                 Report(Timed(() => _realm.Invoke(microtask)));
-                if (_limits.Timeout is { } timeout && Now - started > timeout.TotalMilliseconds && _microtasks.Count > 0)
+                if (_limits.Timeout is { } timeout && Now - started - (_realm.WasmTime - wasmAtStart).TotalMilliseconds > timeout.TotalMilliseconds
+                    && _microtasks.Count > 0)
                 {
                     _console(ConsoleLevel.Error,
                         $"The microtasks ran longer than the time limit; {_microtasks.Count} queued microtasks were dropped.", string.Empty, 0);
