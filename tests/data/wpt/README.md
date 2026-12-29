@@ -367,7 +367,8 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
     `retrospective-setValueAtTime`, `set-target-conv`, `maxdelay-rounding`, `k-rate-panner` and `automation-changes`,
     which pass with a longer limit, `audiobuffersource-duration-loop-playbackrate` with its 36000 single assertions,
     `sub-sample-buffer-stitching` with 88200; these two render within their pages' thresholds, checked in C# in #1573,
-    but even with a 60 s script limit they run into testharness.js's own timeout: the speed of the script engine).
+    but even with a 60 s script limit they run into testharness.js's own timeout: the speed of the script engine; decided
+    in #1573 on 2026-12-29: both stay open as pages at the script time limit).
 - AudioWorklet and the MediaStream and MediaElement nodes (#1511), at the same commit: what #1510 left out for them, that is
   `webaudio/the-audio-api/the-audioworklet-interface/` (with `processors/`), `the-mediaelementaudiosourcenode-interface/`,
   `the-mediastreamaudiodestinationnode-interface/`, `the-mediastreamaudiosourcenode-interface/`, `webaudio/js/worklet-recorder.js`,
