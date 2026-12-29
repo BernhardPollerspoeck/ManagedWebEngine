@@ -427,6 +427,26 @@ public sealed class AudioGraphTests
     }
 
     [Fact]
+    public void The_HRTF_panner_is_silent_again_once_its_response_has_rung_out()
+    {
+        // So the nodes after it see the silence and end their own tails (no convolution of silence forever).
+        using var graph = Engine.CreateGraph(44100, 2);
+        var source = Node(graph, AudioNodeKind.AudioBufferSource);
+        source.SetBuffer(new AudioBufferData(44100, [[1]]));
+        var panner = Node(graph, AudioNodeKind.Panner);
+        panner.SetText("panningModel", "HRTF");
+        panner.Param("positionX")!.Value = 1;
+        source.Connect(panner, 0, 0);
+        panner.Connect(graph.Destination, 0, 0);
+        source.Start(0, 0, double.PositiveInfinity);
+
+        graph.RenderOffline(128, TestContext.Current.CancellationToken);
+        Assert.False(((AudioNode)panner).Pull(0).Silent);
+        graph.RenderOffline(512, TestContext.Current.CancellationToken);
+        Assert.True(((AudioNode)panner).Pull(0).Silent);
+    }
+
+    [Fact]
     public void A_buffer_source_plays_its_buffer_and_loops_it()
     {
         using var graph = Engine.CreateGraph(Rate, 1);

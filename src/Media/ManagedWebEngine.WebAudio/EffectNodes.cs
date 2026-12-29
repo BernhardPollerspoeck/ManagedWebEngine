@@ -580,7 +580,7 @@ internal sealed class StereoPannerNode : AudioNode
     }
 }
 
-/// <summary>The checks the stereo nodes share, and the stereo panner's equal-power law.</summary>
+/// <summary>The checks and the equal-power law the stereo nodes share.</summary>
 internal static class StereoLimits
 {
     public static void Count(int value)
@@ -600,10 +600,10 @@ internal static class StereoLimits
     }
 
     /// <summary>
-    /// Pans frame <paramref name="i"/> of the stereo panner; <paramref name="position"/> is the pan in [-1, 1]. The gains are
+    /// Pans frame <paramref name="i"/>; <paramref name="position"/> is the pan in [-1, 1] (the panner's azimuth over 90). The gains are
     /// computed in double precision, as Chrome does, so a hard pan leaves cos(pi/2) = 6.1e-17 and not the float's -4.4e-8.
     /// </summary>
-    public static void Pan(AudioBus input, int i, float position, AudioBus output)
+    public static void Pan(AudioBus input, int i, double position, AudioBus output)
     {
         if (input.Channels == 1)
         {
@@ -623,7 +623,7 @@ internal static class StereoLimits
         }
         else
         {
-            var x = (double)position;
+            var x = position;
             output[0][i] = (float)(l * Math.Cos(x * Math.PI / 2));
             output[1][i] = (float)(r + l * Math.Sin(x * Math.PI / 2));
         }
@@ -740,7 +740,7 @@ internal sealed class PannerNode : AudioNode
         }
 
         var hrtf = _panningModel == "HRTF";
-        if (input.Silent && !hrtf)
+        if (input.Silent && (!hrtf || _hrtf.Settled))
         {
             output.Zero();
             return;
@@ -779,10 +779,7 @@ internal sealed class PannerNode : AudioNode
 
     private static readonly string[] ListenerNames = ["positionX", "positionY", "positionZ", "forwardX", "forwardY", "forwardZ", "upX", "upY", "upZ"];
 
-    /// <summary>
-    /// Equal-power panning of Web Audio 1.27.4.1 from the azimuth in degrees. The gains are computed in double precision, as Chrome's
-    /// equal-power panner does.
-    /// </summary>
+    /// <summary>Equal-power panning of Web Audio 1.27.4.1 from the azimuth in degrees: clamped, folded to the front, over 90.</summary>
     private static void Pan(AudioBus input, int i, double azimuth, AudioBus output)
     {
         azimuth = Math.Clamp(azimuth, -180, 180);
@@ -795,28 +792,7 @@ internal sealed class PannerNode : AudioNode
             azimuth = 180 - azimuth;
         }
 
-        if (input.Channels == 1)
-        {
-            var x = (azimuth + 90) / 180;
-            output[0][i] = (float)(input[0][i] * Math.Cos(x * Math.PI / 2));
-            output[1][i] = (float)(input[0][i] * Math.Sin(x * Math.PI / 2));
-            return;
-        }
-
-        var l = input[0][i];
-        var r = input[1][i];
-        if (azimuth <= 0)
-        {
-            var x = (azimuth + 90) / 90;
-            output[0][i] = (float)(l + r * Math.Cos(x * Math.PI / 2));
-            output[1][i] = (float)(r * Math.Sin(x * Math.PI / 2));
-        }
-        else
-        {
-            var x = azimuth / 90;
-            output[0][i] = (float)(l * Math.Cos(x * Math.PI / 2));
-            output[1][i] = (float)(r + l * Math.Sin(x * Math.PI / 2));
-        }
+        StereoLimits.Pan(input, i, azimuth / 90, output);
     }
 
     /// <summary>

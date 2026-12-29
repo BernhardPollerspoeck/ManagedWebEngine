@@ -14,8 +14,12 @@ internal static class HrtfDatabase
 
     // The elevations of one azimuth in the order of the file (Chrome's kElevationIndexTable); 315 is -45.
     private static readonly int[] FileOrder = [0, 15, 30, 45, 60, 75, 90, 315, 330, 345];
+    // A page picks the rate (any float from 3000 to 768000), so only the last few rates stay: at most about 34 MB at 768 kHz.
+    private const int CachedRates = 4;
+
     private static readonly Lazy<float[][]> File = new(Load);
     private static readonly Dictionary<float, float[][][]> ByRate = [];
+    private static readonly Queue<float> Cached = [];
 
     /// <summary>The length of a response at <paramref name="rate"/>.</summary>
     public static int Length(float rate) => (int)Math.Ceiling(Frames * rate / FileRate);
@@ -93,7 +97,13 @@ internal static class HrtfDatabase
                 }
             }
 
+            if (ByRate.Count == CachedRates)
+            {
+                ByRate.Remove(Cached.Dequeue());
+            }
+
             ByRate[rate] = set;
+            Cached.Enqueue(rate);
             return set;
         }
     }
@@ -119,11 +129,16 @@ internal sealed class HrtfConvolver
     private float[] _right = [];
     private double _azimuth = double.NaN;
     private double _elevation = double.NaN;
+    private long _silentFrames;
     // Per ear: the last frames of the input before the quantum, then the quantum.
     private readonly float[][] _signal = [[], []];
 
+    /// <summary>Whether the input has been silent for longer than a response: the output is silent too, nothing to convolve.</summary>
+    public bool Settled => _silentFrames >= _left.Length;
+
     public void Process(AudioBus input, AudioBus output, float rate, double azimuth, double elevation)
     {
+        _silentFrames = input.Silent ? _silentFrames + IAudioGraph.Quantum : 0;
         var (previousLeft, previousRight) = (_left, _right);
         var changed = azimuth != _azimuth || elevation != _elevation;
         if (changed)

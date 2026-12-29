@@ -601,11 +601,12 @@ public static class WebAudioScript
               // AudioContextOptions is a dictionary; its latencyHint an AudioContextLatencyCategory or a finite double. The
               // engine renders one quantum ahead whatever the hint, so baseLatency stays the same for every hint.
               if (options !== null && typeof options !== 'object' && typeof options !== 'function') throw new TypeError("Failed to construct 'AudioContext': The provided value is not of type 'AudioContextOptions'.");
+              // WebIDL's union: a number is the double, anything else (also null and a boolean) becomes the enum's string.
               const hint = options?.latencyHint;
-              if (typeof hint === 'string' && !['interactive', 'balanced', 'playback'].includes(hint)) {
-                throw new TypeError(`Failed to construct 'AudioContext': Failed to read the 'latencyHint' property from 'AudioContextOptions': The provided value '${hint}' is not a valid enum value of type AudioContextLatencyCategory.`);
+              if (typeof hint === 'number' && !Number.isFinite(hint)) throw new TypeError("Failed to construct 'AudioContext': Failed to read the 'latencyHint' property from 'AudioContextOptions': The provided double value is non-finite.");
+              if (hint !== undefined && typeof hint !== 'number' && !['interactive', 'balanced', 'playback'].includes(String(hint))) {
+                throw new TypeError(`Failed to construct 'AudioContext': Failed to read the 'latencyHint' property from 'AudioContextOptions': The provided value '${String(hint)}' is not a valid enum value of type AudioContextLatencyCategory.`);
               }
-              if (hint !== undefined && typeof hint !== 'string' && !Number.isFinite(Number(hint))) throw new TypeError("Failed to construct 'AudioContext': Failed to read the 'latencyHint' property from 'AudioContextOptions': The provided double value is non-finite.");
               const rate = options?.sampleRate;
               if (rate !== undefined && !(Number(rate) >= 3000 && Number(rate) <= 768000)) throw new DOMException(`Failed to construct 'AudioContext': The hardware sample rate provided (${rate}) is outside the range [3000, 768000].`, 'NotSupportedError');
               let target = null;
