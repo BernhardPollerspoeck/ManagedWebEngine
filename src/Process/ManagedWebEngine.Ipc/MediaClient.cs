@@ -75,15 +75,15 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(settings);
-        if (source is PipeWireScreenSource { Descriptor: < 0 })
-        {
-            throw new ArgumentException("A PipeWire screen source needs the portal's descriptor.", nameof(source));
-        }
-
         return OpenCapture(MediaMessageKind.OpenScreen, source.Id, frames, null, w =>
         {
             switch (source)
             {
+                // Without a descriptor (#1515): the one the host handed the media process for this renderer (GrantScreen).
+                case PipeWireScreenSource { Descriptor: < 0 } granted:
+                    w.Write((byte)ScreenSourceKind.PipeWireGranted);
+                    w.Write(granted.NodeId);
+                    break;
                 case PipeWireScreenSource pipeWire:
                     w.Write((byte)ScreenSourceKind.PipeWire);
                     w.Write(pipeWire.NodeId);
@@ -92,6 +92,10 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
                     w.Write((byte)ScreenSourceKind.X11);
                     w.WriteNullableString(x11.Display);
                     w.Write(x11.WindowId);
+                    w.Write(x11.X);
+                    w.Write(x11.Y);
+                    w.Write(x11.Width);
+                    w.Write(x11.Height);
                     break;
                 case TestScreenSource test:
                     w.Write((byte)ScreenSourceKind.Test);
@@ -313,7 +317,24 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
             }
         }
 
-        public void Remove(int id) => _players.TryRemove(id, out _);
+        public void Remove(int id)
+        {
+            _players.TryRemove(id, out _);
+            _samples.TryRemove(id, out _);
+        }
+
+        /// <summary>Where a player's sound goes when it comes as Samples (#1511); null: nowhere.</summary>
+        public void SetSamples(int id, IAudioSampleSink? samples)
+        {
+            if (samples is null)
+            {
+                _samples.TryRemove(id, out _);
+            }
+            else
+            {
+                _samples[id] = samples;
+            }
+        }
 
         public void Add(RemoteCodec codec, byte[] create)
         {
@@ -960,6 +981,12 @@ public sealed class MediaClient(Func<Stream> connect, string segmentDirectory) :
                 _muted = value;
                 Send(MediaMessageKind.SetMuted, w => w.Write(value));
             }
+        }
+
+        public void SetAudioSink(IAudioSampleSink? samples)
+        {
+            channel?.SetSamples(id, samples);
+            Send(MediaMessageKind.SetAudioSink, w => w.Write(samples is not null));
         }
 
         public MediaPlayerState State => Volatile.Read(ref _snapshot).State;

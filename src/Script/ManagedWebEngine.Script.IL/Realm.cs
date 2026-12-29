@@ -53,6 +53,11 @@ internal sealed partial class Realm : IScriptRealm
             var json = (JsObject)GlobalObject.GetOwn("JSON")!.Value;
             _jsonStringify = (JsFunction)json.GetOwn("stringify")!.Value;
             _jsonParse = (JsFunction)json.GetOwn("parse")!.Value;
+            if (options.Debugger is { } debugHost)
+            {
+                DebugState = new ILDebugger(this, debugHost);
+            }
+
             if (options.Document is not null)
             {
                 // The DOM bindings over the document (contracts.md 9.102): DOMException, EventTarget and Event (#1473), the
@@ -76,7 +81,10 @@ internal sealed partial class Realm : IScriptRealm
         if (Bindings is not null)
         {
             // The network and data APIs (#1492): the streams' and the network's shared JavaScript, each a job of its own.
-            _ = new NetworkBindings(this, options.DocumentUrl);
+            Bindings.DataTransfers = new NetworkBindings(this, options.DocumentUrl);
+            // Web Crypto (#1494) on the JavaScript shared with Jint, in window and worker realms as there; crypto.subtle only
+            // in a secure context ([SecureContext]).
+            Crypto = new CryptoBindings(this, options.SecureContext);
             // Web storage, cookies, IndexedDB, messaging and structuredClone (#1493): the shared JavaScript of Script.Bindings.
             // A worker has neither (as in Jint): web storage and IndexedDB stay with the window.
             if (options.Worker is null)
@@ -86,15 +94,36 @@ internal sealed partial class Realm : IScriptRealm
             }
 
             InstallMessaging();
-            // As in Jint, traversal, animations and media belong to the window: a worker's realm has no Document to wrap.
+            // As in Jint, the canvas, WebGPU, WebGL, traversal, animations and media belong to the window: a worker's realm has no Document to wrap.
             if (options.Worker is null)
             {
+                // The 2D canvas (#1495): getContext('2d') and its interfaces on the canvas's shared JavaScript.
+                _ = new CanvasBindings(this);
+                // WebGPU (#1495): navigator.gpu and getContext('webgpu'); its adapters and devices go with the realm.
+                _gpu = new GpuBindings(this);
+                // WebGL 1 and 2 (#1495): getContext('webgl', 'experimental-webgl', 'webgl2') beside the 2D context.
+                _ = new WebGlBindings(this);
                 // DOM traversal (#1496): NodeFilter, TreeWalker and NodeIterator, the JavaScript Jint runs.
                 RunBindingScript(TraversalScript.Source, TraversalScript.SourceUrl, []);
                 // Web Animations (#1429, #1496): the JavaScript Jint runs, over the host's animation engine.
                 _ = new AnimationBindings(this, Bindings);
                 // The media APIs (#1202, #1205, #1206, #1496): the JavaScript Jint runs, over the host's media, media sources and key systems.
                 _ = new MediaBindings(this, Bindings);
+                // The Fullscreen API and the Permissions API (#1575): the JavaScript Jint runs, over the host's answers.
+                _ = new FullscreenBindings(this, Bindings);
+                _ = new PermissionsBindings(this);
+                // Media Capture and Streams (#1506, #1578): the JavaScript Jint runs, over the host's capture devices.
+                _ = new MediaCaptureBindings(this, Bindings);
+                // WebAuthn and the async Clipboard API (#1494), as in Jint only in a window and a secure context ([SecureContext]);
+                // WebCodecs (#1512, #1578) likewise [SecureContext], as in Jint: an http page reaches no codec of the host.
+                if (options.SecureContext)
+                {
+                    _ = new CredentialBindings(this);
+                    _ = new ClipboardBindings(this);
+                    _ = new WebCodecsBindings(this, Bindings);
+                }
+                // Web Audio (#1510, #1579): the JavaScript Jint runs, over the audio graphs the host keeps.
+                _ = new WebAudioBindings(this, Bindings);
             }
 
             // WebAssembly (#1253, #1258, #1496): the JavaScript Jint runs; no WebAssembly global without the host's engine.
@@ -110,8 +139,14 @@ internal sealed partial class Realm : IScriptRealm
 
     public JsObject ObjectPrototype { get; }
 
+    /// <summary>Web Crypto of a window or worker realm, for the structured clone of a CryptoKey; null in a bare realm.</summary>
+    private CryptoBindings? Crypto { get; }
+
     /// <summary>The DOM bindings of a realm with a document; null without one.</summary>
     public DomBindings? Bindings { get; }
+
+    // The WebGPU bindings of a realm with a document, whose devices are released with the realm.
+    private readonly GpuBindings? _gpu;
 
     /// <summary>The document of a realm with one.</summary>
     public Document? Document => _options.Document;
@@ -149,15 +184,17 @@ internal sealed partial class Realm : IScriptRealm
     {
         var error = new JsError(ErrorPrototypes.GetValueOrDefault(name) ?? ErrorPrototype);
         error.SetHidden("message", message);
-        error.SetHidden("stack", StackOf(name, message));
+        error.SetHidden("stack", (message.Length == 0 ? name : name + ": " + message) + error.Frames);
         return error;
     }
 
     // ----- Limits -----
 
-    public void EnterCall()
+    /// <summary>A call of <paramref name="function"/> (null: the top level of a script or module from <paramref name="origin"/>).</summary>
+    public void EnterCall(ScriptFunctionObject? function, ScriptOrigin? origin = null)
     {
         _depth++;
+        PushFrame(function, origin);
         if (_options.Limits.MaxRecursionDepth is { } max && _depth > max)
         {
             _depth--;
@@ -338,7 +375,10 @@ internal sealed partial class Realm : IScriptRealm
         FunctionCode code;
         try
         {
-            code = _engine.Compile(parsed.Program!, source.Text);
+            // With a debugger the script is compiled with sequence points, outside the engine's cache of compiled scripts.
+            code = DebugState is { } debugger
+                ? Compiler.CompileProgram(parsed.Program!, source.Text, debugger.Parsed(source.Url, source.Text, source.LineOffset, parsed.Program!))
+                : _engine.Compile(parsed.Program!, source.Text);
         }
         catch (NotSupportedSyntaxException notSupported)
         {
@@ -353,12 +393,16 @@ internal sealed partial class Realm : IScriptRealm
         {
             var previousUrl = _scriptUrl;
             _scriptUrl = source.Url;
+            EnterCall(null, new ScriptOrigin(source.Url, source.LineOffset));
+            DebugState?.Enter(null, GlobalObject);
             try
             {
                 return code(null, GlobalObject, [], Undefined.Value);
             }
             finally
             {
+                DebugState?.Exit();
+                ExitCall();
                 _scriptUrl = previousUrl;
             }
         });
@@ -379,7 +423,10 @@ internal sealed partial class Realm : IScriptRealm
         FunctionCode code;
         try
         {
-            code = _engine.Compile(parsed.Program!, source.Text);
+            // As a classic script: with a debugger it has sequence points and is a script of the Sources tab.
+            code = DebugState is { } debugger
+                ? Compiler.CompileProgram(parsed.Program!, source.Text, debugger.Parsed(source.Url, source.Text, source.LineOffset, parsed.Program!))
+                : _engine.Compile(parsed.Program!, source.Text);
         }
         catch (NotSupportedSyntaxException notSupported)
         {
@@ -392,12 +439,17 @@ internal sealed partial class Realm : IScriptRealm
 
         var previousUrl = _scriptUrl;
         _scriptUrl = source.Url;
+        // A frame of its own (Realm.Frames.cs): its functions know the imported script as their origin, not importScripts' binding script.
+        EnterCall(null, new ScriptOrigin(source.Url, source.LineOffset));
+        DebugState?.Enter(null, GlobalObject);
         try
         {
             code(null, GlobalObject, [], Undefined.Value);
         }
         finally
         {
+            DebugState?.Exit();
+            ExitCall();
             _scriptUrl = previousUrl;
         }
     }
@@ -415,9 +467,27 @@ internal sealed partial class Realm : IScriptRealm
             return new ScriptResult(new ScriptError(ScriptErrorKind.Runtime, "TypeError: The callback is not a function of this realm", null, _options.DocumentUrl, 0, 0) { Name = "TypeError" });
         }
 
-        var args = arguments?.Select(FromHost).ToArray() ?? [];
+        // The arguments become values of this realm inside its job: a WebAssembly.Module or Memory of a message is made by the
+        // realm's WebAssembly script (#1572), which runs under the job's limits like any script. A value that cannot be
+        // received (a DataCloneError) still goes to the caller, as before.
         _enteringMicrotask = scriptCallback.Microtask;
-        return RunReported(_options.DocumentUrl, () => function.Call(Undefined.Value, args));
+        DomException? cloneError = null;
+        var result = RunReported(_options.DocumentUrl, () =>
+        {
+            object[] args;
+            try
+            {
+                args = arguments?.Select(FromHost).ToArray() ?? [];
+            }
+            catch (DomException error)
+            {
+                cloneError = error;
+                return Undefined.Value;
+            }
+
+            return function.Call(Undefined.Value, args);
+        });
+        return cloneError is null ? result : throw cloneError;
     }
 
     public void DefineGlobal(string name, object? value)
@@ -440,6 +510,7 @@ internal sealed partial class Realm : IScriptRealm
     public void Dispose()
     {
         _disposed = true;
+        _gpu?.Dispose();
         _indexedDb?.AbortOpenTransactions();
         _wasm?.Dispose();
         GlobalLexicals.Clear();
@@ -510,7 +581,12 @@ internal sealed partial class Realm : IScriptRealm
         var outermost = !ReferenceEquals(previous, this);
         Operations.CurrentRealm = this;
         var depth = _depth;
-        if (outermost)
+        var frames = DebugState?.Frames.Count ?? 0;
+        // A tool's call while the realm is paused (an evaluation on a frame, a getter of a scope, a description) is a job of
+        // its own under fresh limits, as an outermost one; the paused job's limits come back afterwards.
+        var inPause = !outermost && DebugState?.IsPaused == true;
+        var pausedLimits = inPause ? SaveLimits() : default;
+        if (outermost || inPause)
         {
             _deadline = _options.Limits.Timeout is { } timeout && !_settingUp
                 ? Stopwatch.GetTimestamp() + (long)(timeout.TotalSeconds * Stopwatch.Frequency)
@@ -561,14 +637,21 @@ internal sealed partial class Realm : IScriptRealm
         finally
         {
             _depth = depth;
+            DebugState?.TrimFrames(frames);
             if (outermost && !_disposed)
             {
+                DebugState?.EndOfJob();
                 EndOfJob();
             }
 
             if (outermost)
             {
                 _measuring = false;
+            }
+
+            if (inPause)
+            {
+                RestoreLimits(pausedLimits);
             }
 
             Operations.CurrentRealm = previous;
@@ -587,6 +670,15 @@ internal sealed partial class Realm : IScriptRealm
         {
             var name = SafeString(Operations.Get(error, "name"));
             var message = SafeString(Operations.Get(error, "message"));
+            // The console shows the frames below the message (#1449, as Jint's): those the error was made with, and its place, whose
+            // URL also decides whether an error of another origin's script is muted.
+            if (error is JsError made)
+            {
+                var (placeUrl, line, column) = made.Location ?? (url, 0, 0);
+                return new ScriptError(ScriptErrorKind.Runtime, message.Length > 0 ? $"{name}: {message}" : name,
+                    made.Frames == AnonymousFrame ? null : made.Frames.TrimStart('\n'), placeUrl, line, column) { Name = name };
+            }
+
             return new ScriptError(ScriptErrorKind.Runtime, message.Length > 0 ? $"{name}: {message}" : name, null, url, 0, 0) { Name = name };
         }
 
@@ -642,7 +734,9 @@ internal sealed partial class Realm : IScriptRealm
         object? value;
         try
         {
-            error = Execute(url, () => Operations.Call(ToolEval(text), Undefined.Value, arguments, url), out value, out _);
+            // Its frames carry the script's managedwebengine: URL, which the console's stacks leave out (ScriptRunner), as for Jint.
+            error = Execute(url, () => Operations.Call(CompileAndRunEval(text, false, null, false, null, new ScriptOrigin(url, 0)), Undefined.Value,
+                arguments, url), out value, out _);
         }
         finally
         {

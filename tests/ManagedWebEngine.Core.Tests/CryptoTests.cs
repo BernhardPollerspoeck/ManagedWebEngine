@@ -2,6 +2,8 @@ using ManagedWebEngine.Contracts.Tests.Net;
 using ManagedWebEngine.Host;
 using ManagedWebEngine.Html.AngleSharp;
 using ManagedWebEngine.Net.HttpClient;
+using ManagedWebEngine.Script;
+using ManagedWebEngine.Script.IL;
 using ManagedWebEngine.Script.Jint;
 using ManagedWebEngine.WebApi.Storage;
 
@@ -204,8 +206,11 @@ public sealed class CryptoTests
         ], log);
     }
 
-    [Fact]
-    public async Task Keys_survive_post_message_indexed_db_and_a_worker()
+    // On Jint and on the own engine (#1494): a CryptoKey goes through the structured clone of both.
+    [Theory]
+    [InlineData("jint")]
+    [InlineData("il")]
+    public async Task Keys_survive_post_message_indexed_db_and_a_worker(string engine)
     {
         var log = await Run("""
             const key = await s.generateKey({ name: 'AES-GCM', length: 128 }, true, ['encrypt', 'decrypt']);
@@ -236,7 +241,7 @@ public sealed class CryptoTests
               const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, e.data.privateKey, new TextEncoder().encode('from worker'));
               postMessage({ ok: e.data.privateKey instanceof CryptoKey && !e.data.privateKey.extractable, publicKey: e.data.publicKey, sig });
             };
-            """);
+            """, engine == "il" ? new ILScriptEngine() : null);
 
         Assert.Equal([
             "port true secret true AES-GCM 128 encrypt,decrypt true",
@@ -266,7 +271,7 @@ public sealed class CryptoTests
         Assert.Equal(["page false function function undefined undefined", "frame false undefined"], log);
     }
 
-    private static async Task<List<string>> Run(string script, string worker = "")
+    private static async Task<List<string>> Run(string script, string worker = "", IScriptEngine? engine = null)
     {
         var page = "<!DOCTYPE html><script>" + Helpers + "(async () => { try {\n" + script + "\n} catch (e) { log('failed', e && e.name, e && e.message); } log('end'); })();</script>";
         await using var server = LocalHttpServer.Respond(request => request.Target == "/worker.js"
@@ -276,7 +281,7 @@ public sealed class CryptoTests
         {
             Http = new HttpClientTransport(),
             Html = new AngleSharpHtmlParser(),
-            Script = new JintScriptEngine(),
+            Script = engine ?? new JintScriptEngine(),
             IndexedDb = new MemoryIndexedDbBackend(),
         });
         return await Collect(connection, server.Url("/"));

@@ -367,6 +367,25 @@ Reftests and testharness.js tests of [web-platform-tests](https://github.com/web
     `retrospective-setValueAtTime`, `set-target-conv`, `maxdelay-rounding`, `k-rate-panner` and `automation-changes`,
     which pass with a longer limit, `audiobuffersource-duration-loop-playbackrate` with its 36000 single assertions,
     `sub-sample-buffer-stitching`).
+- AudioWorklet and the MediaStream and MediaElement nodes (#1511), at the same commit: what #1510 left out for them, that is
+  `webaudio/the-audio-api/the-audioworklet-interface/` (with `processors/`), `the-mediaelementaudiosourcenode-interface/`,
+  `the-mediastreamaudiodestinationnode-interface/`, `the-mediastreamaudiosourcenode-interface/`, `webaudio/js/worklet-recorder.js`,
+  the nine pages of `the-audio-api/` that #1510 left out because they use them (the `active-processing` pages, `processing-after-resume`,
+  `audiocontext-suspend-resume-close`, `audionode-connect-method-chaining`, `k-rate-audioworklet*`, `audioparam-nominal-range`),
+  and `media/sine440.mp3`, which the media element pages play. They run as the other webaudio pages (nightly, and in a ticket
+  run that changes them). Measured 2026-12-28 on these 61 pages alone: 183 of 344 subtests pass, 22 pages time out, 1 hits the
+  script time limit. Per folder: `the-audioworklet-interface` 87 of 134 (42 pages), `the-mediaelementaudiosourcenode-interface`
+  10 of 20 (5 pages), `the-mediastreamaudiodestinationnode-interface` 4 of 5 (2 pages), `the-mediastreamaudiosourcenode-interface`
+  2 of 77 (3 pages), the nine other pages 80 of 108. What still fails, from the runner's notes (not examined page by page):
+  - Interfaces the engine does not have (see above): `renderSizeHint` (`audioworklet-rendersizehint`), SharedArrayBuffer
+    (`audioworklet-postmessage-sharedarraybuffer`) and `setSinkId` (`setSinkId-with-MediaElementAudioSourceNode`).
+  - Pages without a result within 10 s: `audioworkletnode-onerror`, `audioworkletprocessor-promises`,
+    `audioworkletprocessor-unconnected-outputs`, `audioworkletnode-output-channel-count`, `process-parameters`,
+    `audioworkletprocessor-process-frozen-array`, `audioworkletprocessor-process-zero-outputs`, `audioworklet-denormals`,
+    `audioworklet-audioparam-iterable`, the three `active-processing` pages, `audiocontext-suspend-resume-close`,
+    `audionode-connect-method-chaining`, the playback steps of `cors-check` and `no-cors`, `mediastreamaudiosourcenode-ctor`,
+    `mediastreamaudiosourcenode-routing` and `mediastreamaudiosourcenode-from-context-with-different-rate` (74 subtests; it
+    needs getUserMedia). `simple-input-output` hits the script time limit.
 - Left out: the `.worker.js` tests and the worker variants of the `.any.js` tests (an `.any.js` test whose globals have
   no window is left out whole); with the tentative, `.sub.` and crashtest script tests of the directories above they are
   listed in `needs-javascript.txt` and counted in the report; `-print`, `-manual` and `-crash` tests and paged-media

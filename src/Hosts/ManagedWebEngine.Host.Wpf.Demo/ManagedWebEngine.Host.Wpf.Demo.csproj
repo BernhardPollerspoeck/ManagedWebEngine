@@ -34,6 +34,9 @@
     <None Include="..\ManagedWebEngine.Host.Demo\FullscreenSample.html" Link="FullscreenSample.html" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\ManagedWebEngine.Host.Demo\PictureInPictureSample.html" Link="PictureInPictureSample.html" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\ManagedWebEngine.Host.Demo\WebCodecsSample.html" Link="WebCodecsSample.html" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\ManagedWebEngine.Host.Demo\AudioWorkletSample.html" Link="AudioWorkletSample.html" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\ManagedWebEngine.Host.Demo\AudioWorkletSample.js" Link="AudioWorkletSample.js" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\ManagedWebEngine.Host.Demo\AudioWorkletSample.wav" Link="AudioWorkletSample.wav" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\ManagedWebEngine.Host.Abstractions\ManagedWebEngine.Host.Abstractions.csproj" />

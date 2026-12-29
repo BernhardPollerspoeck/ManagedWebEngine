@@ -176,14 +176,7 @@ internal sealed partial class DomBindings
         Accessor(radios, "value", t => RadioListValue(This<NodeListWrapper>(t, "RadioNodeList")),
             (t, value) => SetRadioListValue(This<NodeListWrapper>(t, "RadioNodeList"), TypeConverter.ToString(value)));
         var validity = Interface("ValidityState", null);
-        foreach (var (name, flag) in new[]
-                 {
-                     ("valueMissing", ValidityFlags.ValueMissing), ("typeMismatch", ValidityFlags.TypeMismatch),
-                     ("patternMismatch", ValidityFlags.PatternMismatch), ("tooLong", ValidityFlags.TooLong),
-                     ("tooShort", ValidityFlags.TooShort), ("rangeUnderflow", ValidityFlags.RangeUnderflow),
-                     ("rangeOverflow", ValidityFlags.RangeOverflow), ("stepMismatch", ValidityFlags.StepMismatch),
-                     ("badInput", ValidityFlags.BadInput), ("customError", ValidityFlags.CustomError),
-                 })
+        foreach (var (name, flag) in ElementInternalsRules.ValidityMembers)
         {
             Accessor(validity, name, t => (FormValidation.Validity(ThisValidity(t)) & flag) != 0);
         }

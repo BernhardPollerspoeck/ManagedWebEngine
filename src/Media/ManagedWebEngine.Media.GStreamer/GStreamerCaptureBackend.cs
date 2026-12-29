@@ -188,7 +188,9 @@ public sealed class GStreamerCaptureBackend : ICaptureBackend, IDisposable
             // keepalive-time: the last frame again after a quarter second without one, so a frame the limit dropped right
             // before the screen rested still comes (ScreenFrameLimit lets such a repeat pass).
             PipeWireScreenSource pipeWire => ($"pipewiresrc name=source fd={pipeWire.Descriptor} path={pipeWire.NodeId} always-copy=true keepalive-time={KeepaliveMilliseconds}", "pipewiresrc"),
-            X11ScreenSource x11 => ($"ximagesrc name=source xid={x11.WindowId} show-pointer={(settings.ShowCursor ? "true" : "false")} ! video/x-raw,framerate={rate}/1", "ximagesrc"),
+            // An area (one monitor of the screen, #1515): ximagesrc's start and end coordinates, inclusive.
+            X11ScreenSource x11 => ($"ximagesrc name=source xid={x11.WindowId}{(x11.Width > 0 && x11.Height > 0
+                ? $" startx={x11.X} starty={x11.Y} endx={x11.X + x11.Width - 1} endy={x11.Y + x11.Height - 1}" : "")} show-pointer={(settings.ShowCursor ? "true" : "false")} ! video/x-raw,framerate={rate}/1", "ximagesrc"),
             TestScreenSource testSource => (TestSourceDescription(testSource), "videotestsrc"),
             _ => throw new ArgumentException($"{source.GetType().Name} is no screen source of this backend.", nameof(source)),
         };

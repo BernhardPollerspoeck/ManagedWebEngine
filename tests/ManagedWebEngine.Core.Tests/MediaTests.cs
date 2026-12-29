@@ -497,12 +497,16 @@ public sealed partial class MediaTests
         public IReadOnlyList<EngineMessage> Seen => _seen;
 
         public static async Task<Session> OpenAsync(string body, Media.MediaMissingPlugin? missingPlugin = null,
-            (string Name, string Value)[]? headers = null, Media.ICaptureBackend? capture = null, Media.IMediaCodecs? codecs = null)
+            (string Name, string Value)[]? headers = null, Media.ICaptureBackend? capture = null, Media.IMediaCodecs? codecs = null,
+            (string Path, string Script)[]? scripts = null, Script.ScriptLimits? limits = null, Script.IScriptEngine? script = null)
         {
             var html = "<!DOCTYPE html><style>body{margin:0}</style>" + body + Logger;
-            var server = LocalHttpServer.Respond(request => Serve(request, html, headers));
+            var server = LocalHttpServer.Respond(request => scripts?.FirstOrDefault(s => s.Path == request.Target) is { Script: { } served }
+                ? LocalHttpServer.Response("HTTP/1.1 200 OK", served, ("Content-Type", "text/javascript"))
+                : Serve(request, html, headers));
             var backend = new TestMediaBackend { MissingPlugin = missingPlugin };
-            var session = new Session(InProcessEngine.Start(Services(backend, codecs) with { Capture = capture }), server, backend);
+            var services = Services(backend, codecs) with { Capture = capture, Script = script ?? new JintScriptEngine() };
+            var session = new Session(InProcessEngine.Start(limits is null ? services : services with { ScriptLimits = limits }), server, backend);
             await session.SendAsync(new CreatePage(Page, Width, Height, 1));
             await session.SendAsync(new Navigate(Page, new NavigationId(1), server.Url("/")));
             await session.NextMessageAsync<LoadStateChanged>(m => m.State == LoadState.Complete);
@@ -511,9 +515,9 @@ public sealed partial class MediaTests
 
         /// <summary>
         /// The next frame, written as PNG to <c>screenshots/media/&lt;name&gt;</c> (MANAGEDWEBENGINE_SCREENSHOTS, else the output
-        /// folder) and returned as BGRA pixels before it is acknowledged.
+        /// folder; not written without a name) and returned as BGRA pixels before it is acknowledged.
         /// </summary>
-        public async Task<(byte[] Pixels, int Stride)> ScreenshotAsync(string name)
+        public async Task<(byte[] Pixels, int Stride)> ScreenshotAsync(string? name)
         {
             while (await _messages.MoveNextAsync())
             {
@@ -524,6 +528,11 @@ public sealed partial class MediaTests
 
                 var pixels = _connection.Frames.GetPixels(frame.Buffer).ToArray();
                 await SendAsync(new FrameAck(Page, frame.FrameId));
+                if (name is null)
+                {
+                    return (pixels, frame.Buffer.Stride);
+                }
+
                 var root = Environment.GetEnvironmentVariable("MANAGEDWEBENGINE_SCREENSHOTS") is { Length: > 0 } folder
                     ? folder
                     : Path.Combine(AppContext.BaseDirectory, "screenshots");
@@ -541,10 +550,18 @@ public sealed partial class MediaTests
 
         public ValueTask SendAsync(HostMessage message) => _connection.SendAsync(message, TestContext.Current.CancellationToken);
 
-        public async Task<string> EvaluateAsync(string expression)
+        /// <summary>A second page of the engine on the session's server (#1511: the sound of other pages goes on).</summary>
+        public async Task OpenPageAsync(PageId page)
+        {
+            await SendAsync(new CreatePage(page, Width, Height, 1));
+            await SendAsync(new Navigate(page, new NavigationId(page.Value), Server.Url("/")));
+            await NextMessageAsync<LoadStateChanged>(m => m.Page == page && m.State == LoadState.Complete);
+        }
+
+        public async Task<string> EvaluateAsync(string expression, PageId? page = null)
         {
             var id = ++_requestId;
-            await SendAsync(new EvaluateScript(Page, id, expression, true, true, null));
+            await SendAsync(new EvaluateScript(page ?? Page, id, expression, true, true, null));
             var answer = await NextMessageAsync<ScriptEvaluated>(m => m.RequestId == id);
             Assert.Null(answer.Exception);
             return answer.Result?.Json ?? string.Empty;
@@ -566,11 +583,11 @@ public sealed partial class MediaTests
             }
         }
 
-        public async Task ClickAsync(Primitives.Point point)
+        public async Task ClickAsync(Primitives.Point point, PageId? page = null)
         {
             _time += 1000;
-            await SendAsync(new PointerInput(Page, PointerAction.Down, point.X, point.Y, MouseButton.Left, MouseButtons.Left, Modifiers.None, _time));
-            await SendAsync(new PointerInput(Page, PointerAction.Up, point.X, point.Y, MouseButton.Left, MouseButtons.None, Modifiers.None, _time + 50));
+            await SendAsync(new PointerInput(page ?? Page, PointerAction.Down, point.X, point.Y, MouseButton.Left, MouseButtons.Left, Modifiers.None, _time));
+            await SendAsync(new PointerInput(page ?? Page, PointerAction.Up, point.X, point.Y, MouseButton.Left, MouseButtons.None, Modifiers.None, _time + 50));
         }
 
         /// <summary>The next message of the type that matches (also one that arrived while waiting for another); frames are acknowledged.</summary>
@@ -588,7 +605,7 @@ public sealed partial class MediaTests
                 var message = _messages.Current;
                 if (message is FrameReady frame)
                 {
-                    await SendAsync(new FrameAck(Page, frame.FrameId));
+                    await SendAsync(new FrameAck(frame.Page, frame.FrameId));
                 }
 
                 if (message is T typed && (matches?.Invoke(typed) ?? true))
@@ -596,7 +613,8 @@ public sealed partial class MediaTests
                     return typed;
                 }
 
-                if (message is FullscreenRequested or PermissionRequested or MediaCaptureStateChanged or PictureInPictureChanged or PictureInPictureFrame)
+                if (message is FullscreenRequested or PermissionRequested or MediaCaptureStateChanged or PictureInPictureChanged or PictureInPictureFrame
+                    or DisplayCaptureRequested or DisplayCaptureEnded)
                 {
                     _seen.Add(message);
                 }

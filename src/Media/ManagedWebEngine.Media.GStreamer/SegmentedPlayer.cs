@@ -40,6 +40,7 @@ internal sealed class SegmentedPlayer : IMediaSegmentPlayer
     private double _rate = 1;
     private double _volume = 1;
     private bool _muted;
+    private IAudioSampleSink? _audioSink;
     private MediaSize _size;
     private MediaPlayerState _state = MediaPlayerState.Opening;
 
@@ -90,6 +91,18 @@ internal sealed class SegmentedPlayer : IMediaSegmentPlayer
 
             inner?.Volume = value;
         }
+    }
+
+    public void SetAudioSink(IAudioSampleSink? samples)
+    {
+        IMediaPlayer? inner;
+        lock (_lock)
+        {
+            _audioSink = samples;
+            inner = _inner;
+        }
+
+        inner?.SetAudioSink(samples);
     }
 
     public bool Muted
@@ -382,6 +395,10 @@ internal sealed class SegmentedPlayer : IMediaSegmentPlayer
             inner.Rate = _rate;
             inner.Volume = _volume;
             inner.Muted = _muted;
+            if (_audioSink is not null)
+            {
+                inner.SetAudioSink(_audioSink);
+            }
         }
 
         // Off the calling thread: a reopen runs on the old player's event thread, which its Dispose joins.

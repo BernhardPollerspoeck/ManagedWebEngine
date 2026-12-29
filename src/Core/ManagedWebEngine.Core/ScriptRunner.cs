@@ -28,6 +28,9 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
     private readonly Func<string, Task<ScriptSource?>> _loadScript;
     private readonly DedicatedWorker? _worker;
 
+    // An AudioWorkletGlobalScope's runner (#1511): the page's runner, whose document's CSP its eval and WebAssembly obey.
+    private ScriptRunner? _policyOwner;
+
     // The navigator values of a worker's global scope (#1295), those of its creator.
     private readonly ScriptNavigator? _workerNavigator;
     private readonly List<DedicatedWorker> _workers = [];
@@ -85,7 +88,8 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
         Func<string, IReadOnlyList<string>, CancellationToken, Task<IWebSocketConnection>>? connectWebSocket = null,
         IScriptDebugHost? debugger = null, bool ownerIsSecure = true,
         Func<ScriptRequest, Func<int, string?, Stream, CancellationToken, Task>, CancellationToken, Task>? fetchStream = null,
-        IWasmEngine? wasm = null, bool crossOriginIsolated = false, ScriptNavigator? workerNavigator = null)
+        IWasmEngine? wasm = null, bool crossOriginIsolated = false, ScriptNavigator? workerNavigator = null,
+        ScriptAudioWorkletScope? audioWorklet = null)
     {
         _workerNavigator = workerNavigator;
         _fetchStream = fetchStream;
@@ -109,7 +113,8 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
         _realm = engine.CreateRealm(new ScriptRealmOptions(document.Url.Href, this)
         {
             Limits = limits,
-            Document = worker is null ? document : null,
+            Document = worker is null && audioWorklet is null ? document : null,
+            AudioWorklet = audioWorklet,
             Worker = worker is null ? null : new ScriptWorkerScope(worker.WorkerPort, worker.Name),
             Cancellation = worker?.Cancellation ?? default,
             Debugger = debugger,
@@ -247,6 +252,11 @@ internal sealed partial class ScriptRunner : IScriptHost, IDisposable
     /// </summary>
     public string? CheckStringCompilation()
     {
+        if (_policyOwner is { } owner)
+        {
+            return owner.CheckStringCompilation();
+        }
+
         if (_context is null || _worker is not null)
         {
             return null;

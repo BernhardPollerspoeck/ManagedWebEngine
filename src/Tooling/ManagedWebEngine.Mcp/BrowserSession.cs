@@ -1265,6 +1265,11 @@ internal sealed class BrowserSession : IAsyncDisposable
                 _ = _connection.SendAsync(new PermissionAnswered(_page, permission.RequestId, Allowed: false)).AsTask();
                 break;
 
+            case DisplayCaptureRequested display:
+                // Nor a screen to choose (#1515): no source, the page gets NotAllowedError.
+                _ = _connection.SendAsync(new DisplayCaptureAnswered(_page, display.RequestId, null)).AsTask();
+                break;
+
             case AuthenticationRequested login:
                 // The agent has no login tool (#1299): cancelled, the server's 401 page is shown, so no navigation hangs.
                 _ = _connection.SendAsync(new AuthenticationAnswered(_page, login.RequestId, Cancelled: true)).AsTask();

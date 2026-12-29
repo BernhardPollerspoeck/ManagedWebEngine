@@ -16,6 +16,9 @@ internal sealed partial class Page
     private MediaCaptureStateChanged? _captureState;
     private EventHandler? _devicesChanged;
     private bool _disposedCapture;
+    private readonly Lock _displayCaptureLock = new();
+    private readonly Dictionary<long, TaskCompletionSource<DisplayCaptureSource?>> _displayCaptureAnswers = [];
+    private long _lastDisplayCaptureRequest;
 
     /// <summary>A track started (getUserMedia, clone).</summary>
     internal void CaptureTrackStarted(CaptureTrack track)
@@ -40,13 +43,52 @@ internal sealed partial class Page
         }
     }
 
-    /// <summary>The host's <see cref="StopMediaCapture"/>: every track of the page ends and fires ended in its document.</summary>
-    public void StopMediaCapture()
+    /// <summary>
+    /// The host's <see cref="StopMediaCapture"/>: every track of the page ends and fires ended in its document; with
+    /// <paramref name="screenOnly"/> only the getDisplayMedia tracks (#1515).
+    /// </summary>
+    public void StopMediaCapture(bool screenOnly = false)
     {
-        foreach (var track in _captureTracks.ToArray())
+        foreach (var track in _captureTracks.Where(t => !screenOnly || t.IsScreen).ToArray())
         {
             track.Owner.EndCaptureTrack(track, fire: true);
         }
+    }
+
+    /// <summary>
+    /// getDisplayMedia (#1515): asks the host to let the person choose a screen or a window for <paramref name="origin"/>; the
+    /// chosen source, or null when the person cancelled. Asked every time, nothing is stored.
+    /// </summary>
+    internal (long Id, Task<DisplayCaptureSource?> Answer) RequestDisplayCaptureAsync(string origin, string cursor)
+    {
+        var answer = new TaskCompletionSource<DisplayCaptureSource?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        long id;
+        lock (_displayCaptureLock)
+        {
+            id = ++_lastDisplayCaptureRequest;
+            _displayCaptureAnswers[id] = answer;
+        }
+
+        Publish(new DisplayCaptureRequested(_id, id, origin, cursor));
+        return (id, answer.Task);
+    }
+
+    /// <summary>The sharing of request <paramref name="requestId"/>'s source ended, or it never started: the host lets go of it.</summary>
+    internal void DisplayCaptureEnded(long requestId) => Publish(new Host.DisplayCaptureEnded(_id, requestId));
+
+    /// <summary>The host's choice for a getDisplayMedia request; an answer to an unknown request is dropped.</summary>
+    public void AnswerDisplayCapture(DisplayCaptureAnswered answer)
+    {
+        TaskCompletionSource<DisplayCaptureSource?>? waiting;
+        lock (_displayCaptureLock)
+        {
+            if (!_displayCaptureAnswers.Remove(answer.RequestId, out waiting))
+            {
+                return;
+            }
+        }
+
+        waiting.TrySetResult(answer.Source);
     }
 
     private void DevicesChanged()
@@ -66,6 +108,19 @@ internal sealed partial class Page
     private void EndMediaCapture()
     {
         _disposedCapture = true;
+        // A getDisplayMedia request the host never answered ends without a source.
+        TaskCompletionSource<DisplayCaptureSource?>[] waiting;
+        lock (_displayCaptureLock)
+        {
+            waiting = [.. _displayCaptureAnswers.Values];
+            _displayCaptureAnswers.Clear();
+        }
+
+        foreach (var answer in waiting)
+        {
+            answer.TrySetResult(null);
+        }
+
         // The engine's backend outlives the page: it lets go of the page's handler.
         if (_devicesChanged is not null && Services.Capture is { } capture)
         {
@@ -93,11 +148,12 @@ internal sealed partial class Page
 
     private void CaptureStateChanged()
     {
-        var camera = _captureTracks.Any(t => t.IsVideo);
+        var camera = _captureTracks.Any(t => t.IsVideo && !t.IsScreen);
         var microphone = _captureTracks.Any(t => !t.IsVideo);
+        var screen = _captureTracks.Any(t => t.IsScreen);
         var origin = _captureTracks.Count > 0 ? _captureTracks[^1].Origin : string.Empty;
-        var state = new MediaCaptureStateChanged(_id, origin, camera, microphone);
-        if (state == _captureState || (_captureState is null && !camera && !microphone))
+        var state = new MediaCaptureStateChanged(_id, origin, camera, microphone, screen);
+        if (state == _captureState || (_captureState is null && !camera && !microphone && !screen))
         {
             return;
         }

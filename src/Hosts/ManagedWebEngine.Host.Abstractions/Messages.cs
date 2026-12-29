@@ -1160,14 +1160,65 @@ public readonly record struct CaptureDeviceChoice(PermissionKind Kind, string Id
 /// its documents (getUserMedia), Origin is the origin of the document that holds them (the newest, when several do; empty
 /// when none runs). Sent once with the first running track, on every change of the kinds, and with both false after the
 /// last one stopped, so the host can show that the page records. The host ends every track with <see cref="StopMediaCapture"/>.
+/// Screen (#1515) says whether a getDisplayMedia track runs (the page shares a screen or a window); the host shows "Bildschirm
+/// wird geteilt" while it does and ends it with <see cref="StopMediaCapture"/> with ScreenOnly.
 /// </summary>
-public sealed record MediaCaptureStateChanged(PageId Page, string Origin, bool Camera, bool Microphone) : EngineMessage(Page);
+public sealed record MediaCaptureStateChanged(PageId Page, string Origin, bool Camera, bool Microphone, bool Screen = false) : EngineMessage(Page);
 
 /// <summary>
 /// The host ends the page's camera and microphone use (#1506): every running track of its documents stops and fires ended,
-/// the devices are freed, and <see cref="MediaCaptureStateChanged"/> reports nothing running.
+/// the devices are freed, and <see cref="MediaCaptureStateChanged"/> reports nothing running. With ScreenOnly (#1515) only the
+/// screen sharing of getDisplayMedia ends, the camera and microphone keep running.
 /// </summary>
-public sealed record StopMediaCapture(PageId Page) : HostMessage(Page);
+public sealed record StopMediaCapture(PageId Page, bool ScreenOnly = false) : HostMessage(Page);
+
+/// <summary>
+/// A document of Origin calls <c>navigator.mediaDevices.getDisplayMedia</c> (#1515): the engine has checked the user
+/// activation, the secure context and the Permissions Policy display-capture. The host lets the person choose a screen or a
+/// window every time (nothing is stored; under Wayland the portal, under X11 its own dialog) and answers with
+/// <see cref="DisplayCaptureAnswered"/> and the same RequestId. Cursor is the page's cursor constraint: "always" (the default),
+/// "motion" or "never". The page waits for the answer; a host that does not show a choice answers without a source.
+/// </summary>
+public sealed record DisplayCaptureRequested(PageId Page, long RequestId, string Origin, string Cursor = "always") : EngineMessage(Page);
+
+/// <summary>
+/// The host's answer to <see cref="DisplayCaptureRequested"/> (#1515): the chosen Source, or null when the person cancelled
+/// or no choice is possible (the page gets NotAllowedError). An unknown RequestId is ignored.
+/// </summary>
+public sealed record DisplayCaptureAnswered(PageId Page, long RequestId, DisplayCaptureSource? Source) : HostMessage(Page);
+
+/// <summary>
+/// The sharing of the source the host chose for <see cref="DisplayCaptureRequested"/> with this RequestId ended (#1515): its
+/// last track stopped, the source ended, it did not open, or its document went away first. The host lets go of what it kept
+/// open for the choice (the portal's session). Sent once per answer with a source.
+/// </summary>
+public sealed record DisplayCaptureEnded(PageId Page, long RequestId) : EngineMessage(Page);
+
+/// <summary>
+/// A screen or window the person chose for getDisplayMedia (#1515), as the engine's capture backend opens it: Kind says which
+/// fields count. <see cref="DisplayCaptureSourceKind.PipeWire"/>: the portal's PipeWire remote (Descriptor, a file descriptor
+/// of the host's process that the host keeps open while the share runs) and its NodeId; <see cref="DisplayCaptureSourceKind.X11"/>:
+/// Display (null: the default) and Window (a window's XID; 0: the screen, of which only the monitor's area at X, Y of
+/// Width × Height is recorded, the whole screen when Width is 0); <see cref="DisplayCaptureSourceKind.Test"/>: the capture
+/// backend's moving test picture of Width × Height. Surface is what the page sees as displaySurface, Label the track's label.
+/// </summary>
+public readonly record struct DisplayCaptureSource(DisplayCaptureSourceKind Kind, DisplaySurface Surface, string Label, int Descriptor = -1,
+    long NodeId = 0, string? Display = null, long Window = 0, int Width = 0, int Height = 0, int X = 0, int Y = 0);
+
+/// <summary>Which capture source a <see cref="DisplayCaptureSource"/> names (#1515).</summary>
+public enum DisplayCaptureSourceKind
+{
+    PipeWire,
+    X11,
+    Test,
+}
+
+/// <summary>What is shared (#1515), as the track's <c>displaySurface</c>: a whole monitor or a window.</summary>
+public enum DisplaySurface
+{
+    Monitor,
+    Window,
+}
 
 /// <summary>What a site may ask for per origin (#1504), as the Permissions API names them: camera, microphone, display-capture.</summary>
 public enum PermissionKind

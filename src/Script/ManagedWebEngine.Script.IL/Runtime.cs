@@ -226,6 +226,40 @@ internal static partial class Runtime
 
     public static JsObject CreateObject() => new(R.ObjectPrototype);
 
+    // ----- The frames of Error.prototype.stack (Realm.Frames.cs): compiled into every call and construct -----
+
+    /// <summary>A call's or construct's evaluated arguments: the frame is at its site (<see cref="CallSite"/>) from now on.</summary>
+    public static object[] At(object[] arguments, long site)
+    {
+        R.At(site);
+        return arguments;
+    }
+
+    // ----- The debugger's sequence points (Debugger.cs): compiled only into code of a realm with a debugger -----
+
+    public static void DebugStep(DebugPoint point, Env? env)
+    {
+        var realm = R;
+        realm.At(point.Site);
+        realm.DebugState?.Step(point, env);
+    }
+
+    public static object[] DebugAt(object[] arguments, DebugPoint point)
+    {
+        var realm = R;
+        realm.At(point.Site);
+        realm.DebugState?.At(point);
+        return arguments;
+    }
+
+    public static void DebuggerStatement(DebugPoint point, Env? env) => R.DebugState?.DebuggerStatement(point, env);
+
+    public static object DebugThrow(object value)
+    {
+        R.DebugState?.Throw(value);
+        return value;
+    }
+
     /// <summary>Makes every own property non-configurable (data properties also non-writable) and the object non-extensible.</summary>
     public static void Freeze(JsObject target)
     {

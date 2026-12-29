@@ -9,9 +9,16 @@ namespace ManagedWebEngine.Cdp.Tests;
 /// <summary>
 /// The CDP WebAuthn domain (#1428) through Playwright's <c>connectOverCDP</c>, as passkey tests do it with Chrome: a CDP
 /// session adds a virtual authenticator, and a sign-in page on http://localhost registers a passkey and signs in with it.
+/// On Jint here, and on the own JavaScript engine in <see cref="PlaywrightWebAuthnOwnEngineTests"/> (#1494).
 /// </summary>
-public sealed class PlaywrightWebAuthnTests : IAsyncLifetime
+public class PlaywrightWebAuthnTests : IAsyncLifetime
 {
+    /// <summary>Whether the pages run on the own JavaScript engine (Script.IL) instead of Jint.</summary>
+    protected virtual bool OwnScriptEngine => false;
+
+    /// <summary>Clicks a button of the page as a person does (a trusted click with user activation).</summary>
+    protected virtual Task Click(IPage page, string selector) => page.ClickAsync(selector);
+
     private const string LoginPage = """
         <!DOCTYPE html>
         <html><head><title>Passkey sign-in</title></head>
@@ -48,7 +55,7 @@ public sealed class PlaywrightWebAuthnTests : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         _http = LocalHttpServer.Respond(_ => LocalHttpServer.Response("HTTP/1.1 200 OK", LoginPage, ("Content-Type", "text/html; charset=utf-8")));
-        _engine = new RecordingEngineConnection(HeadlessEngine.Start());
+        _engine = new RecordingEngineConnection(HeadlessEngine.Start(ownScriptEngine: OwnScriptEngine));
         _server = await CdpServer.StartAsync(_engine, new CdpServerOptions { Port = 0, Width = 320, Height = 240 });
     }
 
@@ -83,7 +90,7 @@ public sealed class PlaywrightWebAuthnTests : IAsyncLifetime
         await page.GotoAsync($"http://localhost:{_http.Port}/login.html");
 
         // Register: the page gets the credential, getCredentials holds it with the user handle, credentialAdded told about it.
-        await page.ClickAsync("#register");
+        await Click(page, "#register");
         var registered = await page.EvaluateAsync<string>("() => window.done");
         Assert.StartsWith("Registered ", registered, StringComparison.Ordinal);
         var credentialId = registered["Registered ".Length..];
@@ -100,7 +107,7 @@ public sealed class PlaywrightWebAuthnTests : IAsyncLifetime
         }
 
         // Sign in with the passkey (no allow list): the counter goes up, credentialAsserted names the credential.
-        await page.ClickAsync("#signin");
+        await Click(page, "#signin");
         Assert.Equal($"Signed in {credentialId} as AQIDBA==", await page.EvaluateAsync<string>("() => window.done"));
         var asserted = (await session.SendAsync("WebAuthn.getCredential", new Dictionary<string, object>
         {
@@ -168,5 +175,23 @@ public sealed class PlaywrightWebAuthnTests : IAsyncLifetime
               .then(() => 'resolved', e => e.name)
             """));
         await session.SendAsync("WebAuthn.removeVirtualAuthenticator", new Dictionary<string, object> { ["authenticatorId"] = authenticatorId });
+    }
+}
+
+/// <summary>The virtual authenticator's tests (#1428) with the pages on the own JavaScript engine (Script.IL, #1494).</summary>
+public sealed class PlaywrightWebAuthnOwnEngineTests : PlaywrightWebAuthnTests
+{
+    protected override bool OwnScriptEngine => true;
+
+    /// <summary>
+    /// The same trusted click, at the middle of the button's box. Playwright's ClickAsync first checks in its own isolated
+    /// world that the element is visible, enabled and stable, and that check does not finish on the own engine yet (its
+    /// geometry in the page's world does: getBoundingClientRect below); the mouse input is the same CDP input either way.
+    /// </summary>
+    protected override async Task Click(IPage page, string selector)
+    {
+        var box = await page.EvaluateAsync<double[]>(
+            "(s) => { const r = document.querySelector(s).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }", selector);
+        await page.Mouse.ClickAsync((float)box[0], (float)box[1]);
     }
 }

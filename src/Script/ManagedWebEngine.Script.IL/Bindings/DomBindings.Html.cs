@@ -194,7 +194,7 @@ internal sealed partial class DomBindings
                     new StyleDeclarationBlock(() => key.GetAttribute("style") ?? string.Empty, text => key.SetAttribute("style", text), ParseCss, CssNames)))),
                 (self, value) => This<Element>(self).SetAttribute("style", WebIdl.DomString(value))),
             new AttributeMember("dataset", self => Wrap(_datasets.GetValue(This<Element>(self), key => new DatasetData(key)))),
-        ]);
+        ], HtmlConstructor: true);
         yield return new InterfaceDefinition("HTMLUnknownElement", "HTMLElement", 0, null, []);
         foreach (var definition in HtmlInterfaces.All)
         {
@@ -215,7 +215,7 @@ internal sealed partial class DomBindings
                     (self, value) => This<Element>(self).SetAttribute("type", WebIdl.DomString(value))));
             }
 
-            yield return new InterfaceDefinition(definition.Name, definition.Parent, 0, null, members);
+            yield return new InterfaceDefinition(definition.Name, definition.Parent, 0, null, members, HtmlConstructor: true);
         }
 
         // One interface for element.style and getComputedStyle (CSSOM 6.7): a declaration block, or a computed style, which is
@@ -230,7 +230,7 @@ internal sealed partial class DomBindings
                     return Undefined.Value;
                 }, _ => throw ComputedStyleReadOnly("set the 'cssText' property on"))),
             new AttributeMember("length", self => StyleMember(self, style => (double)style.Block.Count, computed => (double)computed.Count)),
-            new AttributeMember("parentRule", self => StyleMember(self, _ => null!, _ => null!)),
+            new AttributeMember("parentRule", self => StyleMember(self, style => Wrap(style.Rule), _ => null!)),
             new AttributeMember("cssFloat",
                 self => StyleMember(self, style => style.Block.GetPropertyValue("float"), computed => computed.GetValueOrDefault("float", string.Empty)),
                 (self, value) => StyleMember(self, style =>

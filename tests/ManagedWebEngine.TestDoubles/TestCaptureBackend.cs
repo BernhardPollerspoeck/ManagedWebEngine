@@ -24,6 +24,9 @@ public sealed class TestCaptureBackend : ICaptureBackend
 
     public string? UnavailableReason => null;
 
+    /// <summary>The value of every sample the test microphone delivers (#1511): 0 is silence, 0.5 a constant level of 0.5.</summary>
+    public float MicrophoneLevel { get; set; }
+
     public event EventHandler? DevicesChanged;
 
     /// <summary>The ids of the devices open now, with their settings, in the order they were opened.</summary>
@@ -74,9 +77,60 @@ public sealed class TestCaptureBackend : ICaptureBackend
         return stream;
     }
 
-    /// <summary>No screens: the getUserMedia tests open cameras and microphones only.</summary>
-    public ICaptureStream OpenScreen(ScreenSource source, ScreenCaptureSettings settings, IVideoFrameSink frames) =>
-        throw new ArgumentException($"No screen {source.Id}.", nameof(source));
+    /// <summary>The test screen only (#1515, getDisplayMedia): one orange frame of its size within the limits; any other source is unknown.</summary>
+    public ICaptureStream OpenScreen(ScreenSource source, ScreenCaptureSettings settings, IVideoFrameSink frames)
+    {
+        // Scaled down into the limits with the aspect ratio kept, as the real backends do.
+        LastScreen = source;
+        if (source is not TestScreenSource test)
+        {
+            throw new ArgumentException($"No screen {source.Id}.", nameof(source));
+        }
+
+        var scale = Math.Min(1, Math.Min((double)settings.MaxWidth / test.Width, (double)settings.MaxHeight / test.Height));
+        var size = new VideoCaptureSettings(Math.Max(1, (int)(test.Width * scale)), Math.Max(1, (int)(test.Height * scale)), settings.MaxFrameRate);
+        var stream = new TestCaptureStream(this, source.Id, size, frames, null) { Screen = settings };
+        lock (_lock)
+        {
+            _open.Add(stream);
+        }
+
+        stream.Push();
+        return stream;
+    }
+
+    /// <summary>The last screen source asked for (#1515), also one this backend does not know.</summary>
+    public ScreenSource? LastScreen { get; private set; }
+
+    /// <summary>The settings of the open screen (#1515); null when none is open.</summary>
+    public ScreenCaptureSettings? OpenScreenSettings
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _open.FirstOrDefault(s => s.Screen is not null)?.Screen;
+            }
+        }
+    }
+
+    /// <summary>The colour of the test screen's frames (#1515).</summary>
+    public static (byte B, byte G, byte R) ScreenColor => (0, 128, 255);
+
+    /// <summary>Every open screen ends, as when the shared window closes (#1515).</summary>
+    public void EndScreens()
+    {
+        TestCaptureStream[] screens;
+        lock (_lock)
+        {
+            screens = [.. _open.Where(s => s.Screen is not null)];
+        }
+
+        foreach (var screen in screens)
+        {
+            screen.End("The shared window was closed.");
+        }
+    }
 
     /// <summary>Every open camera presents another frame.</summary>
     public void PushFrames()
@@ -103,17 +157,22 @@ public sealed class TestCaptureBackend : ICaptureBackend
 
         public object Settings { get; } = settings;
 
-        public event EventHandler<CaptureEndedEventArgs>? Ended
+        /// <summary>A screen's limits (#1515); null for a camera or microphone.</summary>
+        public ScreenCaptureSettings? Screen { get; init; }
+
+        public event EventHandler<CaptureEndedEventArgs>? Ended;
+
+        public void End(string message)
         {
-            add { }
-            remove { }
+            Stop();
+            Ended?.Invoke(this, new CaptureEndedEventArgs(message));
         }
 
         public void Push()
         {
             if (frames is not null && Settings is VideoCaptureSettings video)
             {
-                var (b, g, r) = ColorOf(DeviceId);
+                var (b, g, r) = Screen is null ? ColorOf(DeviceId) : ScreenColor;
                 var pixels = new byte[video.Width * video.Height * 4];
                 for (var i = 0; i < pixels.Length; i += 4)
                 {
@@ -124,7 +183,9 @@ public sealed class TestCaptureBackend : ICaptureBackend
             }
             else if (samples is not null && Settings is AudioCaptureSettings audio)
             {
-                samples.Write(new AudioSamples(audio.SampleRate, audio.Channels, new float[480 * audio.Channels], 0));
+                var pcm = new float[480 * audio.Channels];
+                Array.Fill(pcm, owner.MicrophoneLevel);
+                samples.Write(new AudioSamples(audio.SampleRate, audio.Channels, pcm, 0));
             }
         }
 

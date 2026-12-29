@@ -1794,7 +1794,7 @@ internal sealed partial class BrowsingContext : IDisposable
     }
 
     /// <summary>The bytes of a media resource for the backend: Range requests through this context's loader (#1202).</summary>
-    internal ManagedWebEngine.Media.IMediaByteSource CreateMediaSource(Document document, Element element, Url url, string? type,
+    internal MediaByteSource CreateMediaSource(Document document, Element element, Url url, string? type,
         CancellationToken cancellationToken) =>
         new MediaByteSource(_loader, url, SubresourceCookies(document), PolicyFor(document, element), document.Url.Href, type,
             cancellationToken);

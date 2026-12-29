@@ -14,6 +14,26 @@ internal sealed partial class Realm
 
     private static string NameOf(ElementKind kind) => kind + "Array";
 
+    /// <summary>A typed array of this realm over a copy of <paramref name="bytes"/> (the bindings' pixels and buffers).</summary>
+    public JsTypedArray NewTypedArray(ElementKind kind, ReadOnlySpan<byte> bytes)
+    {
+        var buffer = new JsArrayBuffer(ArrayBufferPrototype, bytes.Length, null);
+        bytes.CopyTo(buffer.Data);
+        return new JsTypedArray(_typedArrays[kind].Prototype, kind, buffer, 0, bytes.Length / Elements.Size(kind));
+    }
+
+    /// <summary>An ArrayBuffer over <paramref name="bytes"/> (no copy), for the bindings (WebAssembly memories, byte results).</summary>
+    public JsArrayBuffer ArrayBufferOver(byte[] bytes)
+    {
+        var buffer = new JsArrayBuffer(ArrayBufferPrototype, 0, null) { Data = bytes };
+        buffer.ByteLength = bytes.Length;
+        return buffer;
+    }
+
+    /// <summary>A typed array of <paramref name="kind"/> over <paramref name="bytes"/> (no copy), for the bindings' byte results (#1578).</summary>
+    public JsTypedArray TypedArrayOver(ElementKind kind, byte[] bytes) =>
+        new(_typedArrays[kind].Prototype, kind, ArrayBufferOver(bytes), 0, bytes.Length / Elements.Size(kind));
+
     /// <summary>ValidateTypedArray: a typed array that is in bounds.</summary>
     private static JsTypedArray ValidTypedArray(object t, string method)
     {
@@ -35,6 +55,14 @@ internal sealed partial class Realm
 
         var buffer = AllocateArrayBuffer(null, length * size, null);
         return new JsTypedArray(prototype, kind, buffer, 0, (int)length);
+    }
+
+    /// <summary>A typed array of <paramref name="kind"/> over <paramref name="bytes"/> (no copy), for the bindings' results (#1577).</summary>
+    public JsTypedArray NewTypedArray(ElementKind kind, byte[] bytes)
+    {
+        var buffer = new JsArrayBuffer(ArrayBufferPrototype, 0, null) { Data = bytes };
+        buffer.ByteLength = bytes.Length;
+        return new JsTypedArray(_typedArrays[kind].Prototype, kind, buffer, 0, bytes.Length / Elements.Size(kind));
     }
 
     /// <summary>TypedArrayCreateFromConstructor: constructs and validates (with one length argument, at least that long).</summary>

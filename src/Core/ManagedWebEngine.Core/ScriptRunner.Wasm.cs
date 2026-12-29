@@ -24,6 +24,11 @@ internal sealed partial class ScriptRunner
     /// </summary>
     string? IScriptHost.CheckWasmCompilation()
     {
+        if (_policyOwner is { } owner)
+        {
+            return ((IScriptHost)owner).CheckWasmCompilation();
+        }
+
         if (_context is null || _worker is not null)
         {
             return null;

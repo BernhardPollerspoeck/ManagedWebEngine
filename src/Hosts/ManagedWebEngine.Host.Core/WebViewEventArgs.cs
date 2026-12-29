@@ -447,6 +447,79 @@ public sealed class WebViewPermissionEventArgs(string origin, IReadOnlyList<Perm
 }
 
 /// <summary>
+/// A site calls getDisplayMedia (#1515): the host lets the person choose a screen or a window (under Wayland the portal, under
+/// X11 its own dialog, <c>ScreenCaptureSelector</c>), every time, and sets <see cref="Source"/> to the choice (null: cancelled,
+/// the page gets NotAllowedError), at once or later through a deferral. <see cref="KeepAlive"/> is what keeps the choice open
+/// (the portal's session with the PipeWire remote): the web view disposes it once the sharing ended. Without a handler the
+/// page gets no source.
+/// </summary>
+public sealed class WebViewDisplayCaptureEventArgs(string origin, string cursor, Action<DisplayCaptureSource?, IAsyncDisposable?> answer)
+    : EventArgs
+{
+    private int _answered;
+    private bool _deferred;
+
+    /// <summary>The serialized origin of the site that wants to share the screen, to name it in the choice.</summary>
+    public string Origin { get; } = origin;
+
+    /// <summary>The page's cursor constraint: "always", "motion" or "never" (the portal's cursor mode).</summary>
+    public string Cursor { get; } = cursor;
+
+    /// <summary>The chosen screen or window; null: nothing is shared.</summary>
+    public DisplayCaptureSource? Source { get; set; }
+
+    /// <summary>Disposed by the web view once the sharing of <see cref="Source"/> ended (or never started).</summary>
+    public IAsyncDisposable? KeepAlive { get; set; }
+
+    /// <summary>
+    /// Sets <see cref="Source"/> to the choice of <c>ScreenCaptureSelector</c> or the Avalonia web view's dialog and
+    /// <see cref="KeepAlive"/> to <paramref name="source"/> itself, so its portal session stays open while it is shared: the
+    /// portal's PipeWire remote, an X11 window, or an X11 monitor as its area of the screen (window 0).
+    /// </summary>
+    public void SetSource(ScreenCapture.ScreenCaptureSource source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        var surface = source.Kind == ScreenCapture.ScreenCaptureKind.Window ? DisplaySurface.Window : DisplaySurface.Monitor;
+        var label = source is ScreenCapture.X11CaptureSource { Title.Length: > 0 } titled ? titled.Title
+            : surface == DisplaySurface.Window ? "Fenster" : "Bildschirm";
+        Source = source switch
+        {
+            ScreenCapture.PipeWireCaptureSource pipeWire => new DisplayCaptureSource(DisplayCaptureSourceKind.PipeWire, surface, label,
+                Descriptor: pipeWire.RemoteDescriptor, NodeId: pipeWire.NodeId, Width: source.Width, Height: source.Height),
+            ScreenCapture.X11CaptureSource x11 => new DisplayCaptureSource(DisplayCaptureSourceKind.X11, surface, label,
+                Window: surface == DisplaySurface.Window ? (long)x11.Window : 0, Width: source.Width, Height: source.Height,
+                X: surface == DisplaySurface.Window ? 0 : x11.X, Y: surface == DisplaySurface.Window ? 0 : x11.Y),
+            _ => throw new ArgumentException($"Unknown source {source.GetType().Name}.", nameof(source)),
+        };
+        KeepAlive = source;
+    }
+
+    /// <summary>True once the request was answered.</summary>
+    public bool IsAnswered => _answered != 0;
+
+    /// <summary>The handler answers later (when the person chose) by calling <see cref="Complete"/>.</summary>
+    public void GetDeferral() => _deferred = true;
+
+    /// <summary>Answers with <see cref="Source"/> and <see cref="KeepAlive"/>.</summary>
+    public void Complete()
+    {
+        if (Interlocked.Exchange(ref _answered, 1) == 0)
+        {
+            answer(Source, KeepAlive);
+        }
+    }
+
+    /// <summary>After the event: answers at once unless the handler deferred.</summary>
+    internal void CompleteUnlessDeferred()
+    {
+        if (!_deferred)
+        {
+            Complete();
+        }
+    }
+}
+
+/// <summary>
 /// The person asked for a context menu (#1296): a right click, Shift+F10 or the context menu key, and the page did not cancel
 /// its <c>contextmenu</c> event. The host shows its own menu at <see cref="X"/>, <see cref="Y"/> (view coordinates; for the
 /// keyboard the focused element's top-left corner) with what is under it. A handler that showed a menu sets
