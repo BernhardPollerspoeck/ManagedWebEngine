@@ -55,7 +55,7 @@ public static class ScreenCaptureSelector
     /// Whether the system's sound can be shared without the engine's own (#1516): on Linux under PipeWire (its socket, or the
     /// remote PIPEWIRE_REMOTE names) with its tools pw-dump and pw-link, which link every other program's playback to the
     /// share. Elsewhere (PulseAudio without PipeWire, other systems) the engine's own sound cannot be left out, so the option
-    /// is not offered.
+    /// is not offered, not even with a warning (decided for #1516: an echo in a meeting is worse than no system sound).
     /// </summary>
     public static bool SystemAudioAvailable
     {
