@@ -132,12 +132,19 @@ public sealed class AudioWorkletTests
         await session.SendAsync(new PermissionAnswered(Page, asked.RequestId, true, [PermissionState.Prompt], [asked.Devices![0]]));
         Assert.Equal("Microphone", await session.WaitForAsync("document.getElementById('name').textContent", "Microphone"));
 
-        // The microphone's blocks go in as the output takes the rendered quanta, until the meter reports the level of 0.5.
+        // The microphone's blocks go in as the output takes the rendered quanta, until the meter reports the level of 0.5. The
+        // sample shows the last level, not the largest: 9 blocks of 480 frames cover the 4096 frames the output takes, so every
+        // quantum carries the microphone's sound and every level after the first is 0.5 (with fewer, the windows without sound
+        // report 0 and the bars fall back to 4px).
         var output = session.Backend.AudioOutputs.Single();
         string level;
         do
         {
-            capture.PushFrames();
+            for (var block = 0; block < 9; block++)
+            {
+                capture.PushFrames();
+            }
+
             output.Play(4096);
             level = await session.EvaluateAsync("Math.max(0, ...levels)");
         }
