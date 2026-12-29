@@ -46,6 +46,15 @@ public sealed class DomCoreTests
     }
 
     [Fact]
+    public void The_global_says_whether_the_realm_is_cross_origin_isolated() =>
+        // As in Jint (#1571): a getter on the global; this realm is not isolated, so it has no SharedArrayBuffer either.
+        Assert.Equal("false|true|undefined", Run("""
+            console.log(self.crossOriginIsolated);
+            console.log(Object.getOwnPropertyDescriptor(globalThis, 'crossOriginIsolated').enumerable);
+            console.log(typeof SharedArrayBuffer === 'function' ? 'function' : 'undefined');
+            """));
+
+    [Fact]
     public void InnerText_and_outerText_put_text_and_line_breaks_in_place_of_the_children_or_the_element()
     {
         // The getter is the host's rendered text (the test host's is textContent); the setters as Jint's (#1571).

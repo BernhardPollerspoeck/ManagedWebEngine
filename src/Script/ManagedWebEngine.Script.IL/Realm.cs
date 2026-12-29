@@ -145,6 +145,13 @@ internal sealed partial class Realm : IScriptRealm
                 _wasm = new WasmBindings(this, wasm, options.Limits.WasmCallTimeout);
             }
         }
+
+        if (Bindings is not null)
+        {
+            // crossOriginIsolated on the global of a window, worker or worklet scope, as in Jint (#1571).
+            RunBindingScript("(isolated) => { Object.defineProperty(globalThis, 'crossOriginIsolated', { get: () => isolated, enumerable: true, configurable: true }); }",
+                "managedwebengine:cross-origin-isolation", [options.CrossOriginIsolated]);
+        }
     }
 
     // The WebAssembly API of a realm with a document and the host's WebAssembly engine; null otherwise.
