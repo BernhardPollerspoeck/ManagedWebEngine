@@ -99,6 +99,38 @@ public sealed class TestCaptureBackend : ICaptureBackend
         return stream;
     }
 
+    /// <summary>
+    /// The test system sound only (#1516, getDisplayMedia with audio): its blocks carry <see cref="MicrophoneLevel"/> as the
+    /// microphone's; any other source is unknown.
+    /// </summary>
+    public ICaptureStream OpenSystemAudio(SystemAudioSource source, AudioCaptureSettings settings, IAudioSampleSink samples)
+    {
+        if (source is not TestSystemAudioSource)
+        {
+            throw new ArgumentException($"No system sound {source.Id}.", nameof(source));
+        }
+
+        var stream = new TestCaptureStream(this, source.Id, settings, null, samples) { SystemAudio = true };
+        lock (_lock)
+        {
+            _open.Add(stream);
+        }
+
+        return stream;
+    }
+
+    /// <summary>Whether the system sound is open now (#1516).</summary>
+    public bool SystemAudioOpen
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _open.Any(s => s.SystemAudio);
+            }
+        }
+    }
+
     /// <summary>The last screen source asked for (#1515), also one this backend does not know.</summary>
     public ScreenSource? LastScreen { get; private set; }
 
@@ -159,6 +191,9 @@ public sealed class TestCaptureBackend : ICaptureBackend
 
         /// <summary>A screen's limits (#1515); null for a camera or microphone.</summary>
         public ScreenCaptureSettings? Screen { get; init; }
+
+        /// <summary>Whether it is the system sound of a screen share (#1516).</summary>
+        public bool SystemAudio { get; init; }
 
         public event EventHandler<CaptureEndedEventArgs>? Ended;
 
