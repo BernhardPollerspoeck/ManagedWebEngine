@@ -97,6 +97,12 @@ internal sealed class FunctionTemplate
     /// <summary>With a debugger: the script whose sequence points the function's code gets (Debugger.cs); null without one.</summary>
     public DebugScript? Debug { get; init; }
 
+    /// <summary>
+    /// The method a class field's initializer is compiled to (<c>return &lt;initializer&gt;</c>): no tail position, so its
+    /// calls are no proper tail calls (#1587).
+    /// </summary>
+    public bool IsFieldInitializer { get; init; }
+
     /// <summary>Its code resolves names at run time (it contains direct eval or with, or sits in such code); set when compiled.</summary>
     public bool UsesDynamicLookups { get; set; }
 }
@@ -190,11 +196,7 @@ internal sealed class ScriptFunctionObject : JsFunction
             throw Operations.TypeError($"Class constructor {Operations.Get(this, "name") as string ?? Template.Name} cannot be invoked without 'new'");
         }
 
-        if (Template.Kind != FunctionKind.Arrow && !Template.Strict)
-        {
-            thisValue = thisValue is null or Undefined ? realm.GlobalObject : thisValue is JsObject ? thisValue : Operations.ToObject(thisValue);
-        }
-
+        thisValue = BindThis(realm, thisValue);
         if (Template.IsAsync)
         {
             return AsyncFunctionRun.Start(realm, this, thisValue, arguments);
@@ -211,7 +213,7 @@ internal sealed class ScriptFunctionObject : JsFunction
         try
         {
             var result = Template.Code(this, thisValue, arguments, Undefined.Value);
-            return result is TailCall tail ? RunTailCalls(realm, debugger, tail) : result;
+            return result is PendingTailCall tail ? RunTailCalls(realm, debugger, tail) : result;
         }
         finally
         {
@@ -252,7 +254,7 @@ internal sealed class ScriptFunctionObject : JsFunction
             }
 
             var result = Template.Code(this, instance, arguments, newTarget);
-            if (result is TailCall tail)
+            if (result is PendingTailCall tail)
             {
                 result = RunTailCalls(realm, debugger, tail);
             }
@@ -267,7 +269,14 @@ internal sealed class ScriptFunctionObject : JsFunction
     }
 
     /// <summary>
-    /// A call in tail position of strict code can be a proper tail call (#1587): <see cref="TailCall"/> marks a function's
+    /// OrdinaryCallBindThis: a sloppy function (not an arrow function) gets the global object for null and undefined and an
+    /// object for a primitive; any other function gets its this value as it is.
+    /// </summary>
+    private object BindThis(Realm realm, object thisValue) => Template.Kind == FunctionKind.Arrow || Template.Strict ? thisValue
+        : thisValue is null or Undefined ? realm.GlobalObject : thisValue is JsObject ? thisValue : Operations.ToObject(thisValue);
+
+    /// <summary>
+    /// A call in tail position of strict code can be a proper tail call (#1587): <see cref="PendingTailCall"/> marks a function's
     /// result as the call it ends with. Only a plain [[Call]] of script code can be one: not a class constructor (it throws),
     /// not an async function or generator (its body runs in a state machine of its own).
     /// </summary>
@@ -278,17 +287,13 @@ internal sealed class ScriptFunctionObject : JsFunction
     /// call depth (so the stack does not grow and the recursion limit counts it once), and the debugger's frame becomes the
     /// callee's, until a function returns a value.
     /// </summary>
-    private static object RunTailCalls(Realm realm, ILDebugger? debugger, TailCall tail)
+    private static object RunTailCalls(Realm realm, ILDebugger? debugger, PendingTailCall tail)
     {
         object result = tail;
-        while (result is TailCall next)
+        while (result is PendingTailCall next)
         {
             var function = next.Function;
-            var thisValue = next.ThisValue;
-            if (function.Template.Kind != FunctionKind.Arrow && !function.Template.Strict)
-            {
-                thisValue = thisValue is null or Undefined ? realm.GlobalObject : thisValue is JsObject ? thisValue : Operations.ToObject(thisValue);
-            }
+            var thisValue = function.BindThis(realm, next.ThisValue);
 
             realm.ReplaceCall(function);
             debugger?.Exit();
@@ -305,7 +310,7 @@ internal sealed class ScriptFunctionObject : JsFunction
 /// <see cref="ScriptFunctionObject.Call"/> (or Construct) makes once the function's frame is gone. Never a JavaScript value:
 /// only the compiled code of a function returns it, and only to those two.
 /// </summary>
-internal sealed class TailCall(ScriptFunctionObject function, object thisValue, object[] arguments)
+internal sealed class PendingTailCall(ScriptFunctionObject function, object thisValue, object[] arguments)
 {
     public ScriptFunctionObject Function { get; } = function;
 

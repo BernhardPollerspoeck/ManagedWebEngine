@@ -143,6 +143,21 @@ public sealed class TailCallTests
         Assert.Equal(["f", string.Empty], debugHost.Frames[1]);
     }
 
+    [Fact]
+    public void AClassFieldInitializerIsNoTailPosition()
+    {
+        // The initializer keeps its frame (an anonymous one at its line) below the frame of the function it calls.
+        var result = Realm().Evaluate(new ScriptSource(
+            "'use strict';\n"
+            + "function inner() { return new Error('e').stack; }\n"
+            + "class K {\n  x = inner();\n}\n"
+            + "console.log(new K().x);", "https://site.test/app.js"));
+
+        Assert.True(result.Succeeded, result.Error?.Message);
+        Assert.Equal("Error: e\n    at inner (https://site.test/app.js:2:27)\n    at https://site.test/app.js:4:7\n    at K (https://site.test/app.js:1:1)\n    at https://site.test/app.js:6:13",
+            _host.Lines.Single());
+    }
+
     private sealed class FrameRecordingDebugHost : IScriptDebugHost
     {
         public List<string[]> Frames { get; } = [];

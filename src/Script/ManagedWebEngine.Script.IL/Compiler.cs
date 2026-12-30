@@ -101,9 +101,12 @@ internal sealed partial class Compiler
     private CompileScope _scope;
     private IReadOnlyList<string> _pendingLabels = [];
 
-    // With a debugger (Debugger.cs): the script whose sequence points this code gets, and how many try blocks with a catch
-    // clause of this function enclose the code being compiled. Null without a debugger: then the code has no debug checks.
+    // With a debugger (Debugger.cs): the script whose sequence points this code gets. Null without a debugger: then the code
+    // has no debug checks.
     private DebugScript? _debug;
+
+    // How many try blocks with a catch clause of this function enclose the code being compiled: the debugger's points there
+    // know they are caught, and a return there is no tail call (#1587).
     private int _tryDepth;
 
     // How many for-of loops of this function enclose the code being compiled: their iterator is closed after a return.
@@ -212,7 +215,7 @@ internal sealed partial class Compiler
         var fn = new FunctionContext(node.Strict)
         {
             AsyncGenerator = template.IsAsyncGenerator,
-            TailCalls = node.Strict && !template.IsAsync && !template.IsGenerator
+            TailCalls = node.Strict && !template.IsAsync && !template.IsGenerator && !template.IsFieldInitializer
                 && template.Kind is not (FunctionKind.BaseConstructor or FunctionKind.DerivedConstructor),
         };
         // A sloppy function with a direct eval: the eval may declare vars in it, so names not found are resolved at run time.
@@ -545,9 +548,13 @@ internal sealed partial class Compiler
     }
 
     /// <summary><paramref name="sourceStart"/>: where a method's or accessor's source text starts (its property, not the parameters).</summary>
-    private E MakeFunction(IFunction node, string name, FunctionKind kind, int? sourceStart = null)
+    private E MakeFunction(IFunction node, string name, FunctionKind kind, int? sourceStart = null, bool fieldInitializer = false)
     {
-        var template = new FunctionTemplate(node, _scope, kind, node.Id?.Name ?? name, _source, sourceStart) { Debug = _debug };
+        var template = new FunctionTemplate(node, _scope, kind, node.Id?.Name ?? name, _source, sourceStart)
+        {
+            Debug = _debug,
+            IsFieldInitializer = fieldInitializer,
+        };
         return E.Call(Rt(nameof(Runtime.MakeFunction)), E.Constant(template), CurrentEnv(), CalleeOrNull());
     }
 
@@ -1193,8 +1200,10 @@ internal sealed partial class Compiler
     }
 
     /// <summary>
-    /// A return statement here is in tail position (#1587, HasCallInTailPosition): not in a try block, nor in a catch block or
-    /// a disposal scope whose finally (or disposal) runs after it, nor in a for-of loop, which closes its iterator after it.
+    /// A return statement here is in tail position (#1587, HasCallInTailPosition), unless code of this function runs after it:
+    /// in the try block of a try with a catch clause (<see cref="_tryDepth"/>); in the try block or catch block of a try with a
+    /// finally block, or in a disposal scope of <c>using</c> (each an open <see cref="FinallyFrame"/> that is no finally block
+    /// itself); in a for-of loop, which closes its iterator (<see cref="_forOfDepth"/>).
     /// </summary>
     private bool InTailPosition() => _fn.TailCalls && _tryDepth == 0 && _forOfDepth == 0 && _fn.Finally.TrueForAll(frame => frame.IsFinallyBlock);
 
