@@ -11,18 +11,35 @@ using ManagedWebEngine.Conformance.Wpt;
 // Usage: <speedometer-folder> <results-folder> [--total-minutes 45] [--workload-seconds 120]
 //        [--gate] [--update-baseline] [--baseline <file>]   (the baseline of the workloads that finish, #1500)
 //        [--workload <name>]... [--script-timeout <seconds>|off] [--step-log <seconds>] [--trace]   (profiling, #1476)
-//        --engine-worker <url> <workload> <seconds> [--script-timeout <s>|off] [--step-log <file> <seconds>]
+//        [--engine jint|il]                 the engine's script engine (#1583): Jint (the default) or the own engine Script.IL
+//        --compare-engines <jint-results-folder> <il-results-folder> <markdown-file>
+//                                           the times of the steps both engines finished, from their step logs (#1583)
+//        --engine-worker <url> <workload> <seconds> [--script-timeout <s>|off] [--step-log <file> <seconds>] [--engine il]
 //                                           (the child process of one ManagedWebEngine workload)
 const string usage = "Usage: <speedometer-folder> <results-folder> [--total-minutes 45] [--workload-seconds 120] "
-    + "[--gate] [--update-baseline] [--baseline <file>] [--workload <name>]... [--script-timeout <seconds>|off] [--step-log <seconds>] [--trace]";
+    + "[--gate] [--update-baseline] [--baseline <file>] [--workload <name>]... [--script-timeout <seconds>|off] [--step-log <seconds>] [--trace] [--engine jint|il]\n"
+    + "   or: --compare-engines <jint-results-folder> <il-results-folder> <markdown-file>";
+if (args is ["--compare-engines", var jintFolder, var ilFolder, var comparisonFile])
+{
+    var comparisons = EngineComparison.CompareFolders(jintFolder, ilFolder);
+    await File.WriteAllTextAsync(comparisonFile, EngineComparison.Section(comparisons));
+    Console.WriteLine($"Speedometer 3, Jint and Script.IL: {comparisons.Sum(c => c.Both.Count)} steps both finished, " +
+        $"{comparisons.Sum(c => c.OnlyJint.Count)} only Jint, {comparisons.Sum(c => c.OnlyIl.Count)} only Script.IL");
+    return 0;
+}
+
 if (args is ["--engine-worker", var workerUrl, var workerWorkload, var workerSeconds, .. var workerOptions])
 {
     string? workerScriptTimeout = null;
     StepLogOptions? workerStepLog = null;
+    var workerOwnEngine = false;
     for (var i = 0; i < workerOptions.Length; i++)
     {
         switch (workerOptions[i])
         {
+            case "--engine" when i + 1 < workerOptions.Length:
+                workerOwnEngine = workerOptions[++i] == "il";
+                break;
             case "--script-timeout" when i + 1 < workerOptions.Length:
                 workerScriptTimeout = workerOptions[++i];
                 break;
@@ -34,7 +51,7 @@ if (args is ["--engine-worker", var workerUrl, var workerWorkload, var workerSec
     }
 
     return await EngineRunner.RunWorkerAsync(workerUrl, workerWorkload,
-        TimeSpan.FromSeconds(double.Parse(workerSeconds, CultureInfo.InvariantCulture)), workerScriptTimeout, workerStepLog);
+        TimeSpan.FromSeconds(double.Parse(workerSeconds, CultureInfo.InvariantCulture)), workerScriptTimeout, workerStepLog, workerOwnEngine);
 }
 
 var positional = new List<string>();
@@ -44,6 +61,7 @@ var onlyWorkloads = new List<string>();
 string? scriptTimeout = null;
 double? stepLogSeconds = null;
 var trace = false;
+var ownEngine = false;
 var gate = false;
 var updateBaseline = false;
 var baselineFile = "tests/ManagedWebEngine.Benchmarks.Speedometer/baseline.txt";
@@ -59,6 +77,15 @@ for (var i = 0; i < args.Length; i++)
             break;
         case "--step-log" when i + 1 < args.Length:
             stepLogSeconds = double.Parse(args[++i], CultureInfo.InvariantCulture);
+            break;
+        case "--engine" when i + 1 < args.Length:
+            if (EngineComparison.ParseEngine(args[++i]) is not { } own)
+            {
+                Console.Error.WriteLine($"Unknown engine '{args[i]}': use jint or il.");
+                return 2;
+            }
+
+            ownEngine = own;
             break;
         case "--gate":
             gate = true;
@@ -120,7 +147,9 @@ if (onlyWorkloads.Count > 0)
 // The profiling outputs of #1476 per workload, next to results.json: <workload>.nettrace and <workload>.steps.tsv.
 EngineRunOptions EngineOptions(string workload) => new(scriptTimeout,
     trace ? Path.Combine(resultsFolder, workload + ".nettrace") : null,
-    stepLogSeconds is { } seconds ? new StepLogOptions(Path.Combine(resultsFolder, workload + ".steps.tsv"), seconds) : null);
+    stepLogSeconds is { } seconds ? new StepLogOptions(Path.Combine(resultsFolder, workload + ".steps.tsv"), seconds) : null, ownEngine);
+// The name of the engine in the summary: the run on the own engine (#1583) has a heading of its own, so report.md can hold both.
+var engineName = ownEngine ? "ManagedWebEngine (Script.IL)" : "ManagedWebEngine";
 using var server = new StaticFileServer(folder);
 var total = Stopwatch.StartNew();
 
@@ -176,7 +205,7 @@ foreach (var workload in workloads)
     }
 
     engineResults.Add(result);
-    Console.WriteLine($"ManagedWebEngine {workload}: {Describe(result)}");
+    Console.WriteLine($"{engineName} {workload}: {Describe(result)}");
 }
 
 // Scores: Speedometer's formula over the workloads that passed. The ratio compares both browsers on the workloads that
@@ -200,6 +229,7 @@ var json = new
     TotalLimitMinutes = totalLimit.TotalMinutes,
     WorkloadTimeoutSeconds = workloadTimeout.TotalSeconds,
     ScriptTimeout = scriptTimeout ?? "default",
+    ScriptEngine = ownEngine ? "Script.IL" : "Jint",
     Trace = trace,
     StepLogSeconds = stepLogSeconds,
     DurationSeconds = Math.Round(total.Elapsed.TotalSeconds, 1),
@@ -254,15 +284,15 @@ if (updateBaseline)
 }
 
 var passed = engineResults.Count(r => r.Status == WorkloadStatus.Passed);
-var summary = new StringBuilder("## Speedometer 3\n\n")
-    .Append(CultureInfo.InvariantCulture, $"ManagedWebEngine: **{Number(engineScore)}** ({passed} of {workloads.Count} workloads passed). ")
+var summary = new StringBuilder(ownEngine ? "## Speedometer 3 (Script.IL)\n\n" : "## Speedometer 3\n\n")
+    .Append(CultureInfo.InvariantCulture, $"{engineName}: **{Number(engineScore)}** ({passed} of {workloads.Count} workloads passed). ")
     .Append(chromium is null
         ? $"Chromium: not run ({chromiumError}). "
         : $"Chromium {chromiumVersion}: **{Number(chromiumScore)}** ({chromiumResults.Count(r => r.Status == WorkloadStatus.Passed)} of {workloads.Count} workloads passed). ")
     .Append(ratio is { } value
         ? $"Ratio ManagedWebEngine / Chromium on the {common.Count} workloads both passed: **{value.ToString("0.0000", CultureInfo.InvariantCulture)}** ({Number(commonEngine)} against {Number(commonChromium)}).\n\n"
         : "Ratio: none (no workload passed in both).\n\n")
-    .Append("| Workload | ManagedWebEngine | ms | s | Chromium | ms | s | First error / reason |\n")
+    .Append(CultureInfo.InvariantCulture, $"| Workload | {engineName} | ms | s | Chromium | ms | s | First error / reason |\n")
     .Append("|---|---|---:|---:|---|---:|---:|---|\n");
 foreach (var workload in workloads)
 {
@@ -283,7 +313,7 @@ var stepRows = workloads.SelectMany(workload =>
 }).ToList();
 if (stepRows.Count > 0)
 {
-    summary.Append("\n| Workload | Step | ManagedWebEngine ms | Chromium ms |\n|---|---|---:|---:|\n");
+    summary.Append(CultureInfo.InvariantCulture, $"\n| Workload | Step | {engineName} ms | Chromium ms |\n|---|---|---:|---:|\n");
     stepRows.ForEach(row => summary.Append(row));
 }
 
@@ -297,7 +327,7 @@ summary.Append('\n')
     .Append("All numbers: `speedometer/results.json`.\n")
     .Append(gateSection);
 await File.WriteAllTextAsync(Path.Combine(resultsFolder, "summary.md"), summary.ToString());
-Console.WriteLine($"Speedometer 3: ManagedWebEngine {Number(engineScore)} ({passed} of {workloads.Count} workloads), Chromium {Number(chromiumScore)}, ratio {(ratio is { } r2 ? r2.ToString("0.0000", CultureInfo.InvariantCulture) : "none")}");
+Console.WriteLine($"Speedometer 3: {engineName} {Number(engineScore)} ({passed} of {workloads.Count} workloads), Chromium {Number(chromiumScore)}, ratio {(ratio is { } r2 ? r2.ToString("0.0000", CultureInfo.InvariantCulture) : "none")}");
 return exitCode;
 
 static string Number(double? value) => value?.ToString("0.00", CultureInfo.InvariantCulture) ?? "none";

@@ -51,6 +51,12 @@ internal static class EngineRunner
             start.ArgumentList.Add(scriptTimeout);
         }
 
+        if (options.OwnScriptEngine)
+        {
+            start.ArgumentList.Add("--engine");
+            start.ArgumentList.Add("il");
+        }
+
         if (options.StepLog is { } stepLog)
         {
             start.ArgumentList.Add("--step-log");
@@ -148,12 +154,13 @@ internal static class EngineRunner
     /// trace is written completely). A failure names the first console error of the page; that error is also written at once
     /// ("error\t&lt;text&gt;"), so a workload that times out can name it too.
     /// </summary>
-    public static async Task<int> RunWorkerAsync(string url, string workload, TimeSpan deadline, string? scriptTimeout, StepLogOptions? stepLog)
+    public static async Task<int> RunWorkerAsync(string url, string workload, TimeSpan deadline, string? scriptTimeout, StepLogOptions? stepLog,
+        bool ownScriptEngine = false)
     {
         var output = Console.Out;
         Console.SetOut(Console.Error);
         string line;
-        var page = RunPageAsync(url, workload, Workloads.ScriptLimits(scriptTimeout), stepLog, async error =>
+        var page = RunPageAsync(url, workload, Workloads.ScriptLimits(scriptTimeout), stepLog, ownScriptEngine, async error =>
         {
             await output.WriteLineAsync("error\t" + error.ReplaceLineEndings(" "));
             await output.FlushAsync();
@@ -189,9 +196,9 @@ internal static class EngineRunner
     }
 
     private static async Task<string> RunPageAsync(string url, string workload, Script.ScriptLimits? limits, StepLogOptions? stepLogOptions,
-        Func<string, Task> reportFirstError)
+        bool ownScriptEngine, Func<string, Task> reportFirstError)
     {
-        await using var connection = HeadlessEngine.Start(scriptLimits: limits);
+        await using var connection = HeadlessEngine.Start(scriptLimits: limits, ownScriptEngine: ownScriptEngine);
         await using var stepLog = stepLogOptions is null ? null : new StepLog(stepLogOptions.File, limits);
         var page = new PageId(1);
         var navigation = new NavigationId(1);
@@ -292,7 +299,8 @@ internal static class EngineRunner
 
 /// <summary>The options of the profiling run of #1476: another script time limit, an EventPipe trace file, a step log.</summary>
 /// <param name="ScriptTimeout">The text of <c>--script-timeout</c> (seconds or "off"), null for the engine's default.</param>
-internal sealed record EngineRunOptions(string? ScriptTimeout, string? TraceFile, StepLogOptions? StepLog)
+/// <param name="OwnScriptEngine">The workload on the own JavaScript engine Script.IL instead of Jint (<c>--engine il</c>, #1583).</param>
+internal sealed record EngineRunOptions(string? ScriptTimeout, string? TraceFile, StepLogOptions? StepLog, bool OwnScriptEngine = false)
 {
     public static EngineRunOptions None { get; } = new(null, null, null);
 }

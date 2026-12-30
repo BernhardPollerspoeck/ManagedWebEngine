@@ -40,6 +40,7 @@ internal static class EngineRunner
         start.ArgumentList.Add(masked ? MaskSite(site.Url) : "-");
         start.ArgumentList.Add(options.CacheFolder ?? "-");
         start.ArgumentList.Add(options.OutOfProcess ? "out-of-process" : "in-process");
+        start.ArgumentList.Add(options.ScriptEngineArgument);
 
         var capture = new PageCapture();
         double? loadSeconds = null;
@@ -176,9 +177,10 @@ internal static class EngineRunner
     /// closed (its bodies and index written) and "requests\t&lt;to the network&gt;\t&lt;from the cache&gt;" sent before "done".
     /// <paramref name="outOfProcess"/> (#1463): the engine in its renderer and network processes, the renderer sandboxed; the
     /// network process keeps the cache in <paramref name="cacheFolder"/> then, and no counts are sent.
+    /// <paramref name="ownScriptEngine"/> (#1583): the pages run on the own JavaScript engine (Script.IL) instead of Jint.
     /// </summary>
     public static async Task<int> RunWorkerAsync(string url, string viewportPath, string fullPagePath, TimeSpan timeout, TimeSpan settle,
-        string maskSite = "-", string cacheFolder = "-", bool outOfProcess = false)
+        string maskSite = "-", string cacheFolder = "-", bool outOfProcess = false, bool ownScriptEngine = false)
     {
         var output = Console.Out;
         Console.SetOut(Console.Error);
@@ -204,8 +206,9 @@ internal static class EngineRunner
         try
         {
             var start = outOfProcess
-                ? () => HeadlessEngine.StartOutOfProcess(useSystemFonts: true, cacheFolder: cacheFolder == "-" ? null : cacheFolder)
-                : (Func<IEngineConnection>)(() => HeadlessEngine.Start(useSystemFonts: true, httpCache: cache));
+                ? () => HeadlessEngine.StartOutOfProcess(useSystemFonts: true, cacheFolder: cacheFolder == "-" ? null : cacheFolder,
+                    ownScriptEngine: ownScriptEngine)
+                : (Func<IEngineConnection>)(() => HeadlessEngine.Start(useSystemFonts: true, httpCache: cache, ownScriptEngine: ownScriptEngine));
             await new EngineWorker(url, viewportPath, fullPagePath, timeout, settle, maskSite == "-" ? null : maskSite, start, Send).RunAsync();
         }
         catch (Exception exception)
