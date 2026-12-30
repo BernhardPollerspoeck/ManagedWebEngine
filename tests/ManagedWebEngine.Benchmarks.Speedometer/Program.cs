@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using ManagedWebEngine.Benchmarks.Speedometer;
 using ManagedWebEngine.Conformance.Gate;
 using ManagedWebEngine.Conformance.Wpt;
@@ -12,12 +11,13 @@ using ManagedWebEngine.Conformance.Wpt;
 //        [--gate] [--update-baseline] [--baseline <file>]   (the baseline of the workloads that finish, #1500)
 //        [--workload <name>]... [--script-timeout <seconds>|off] [--step-log <seconds>] [--trace]   (profiling, #1476)
 //        [--engine jint|il]                 the engine's script engine (#1583): Jint (the default) or the own engine Script.IL
+//        [--steps]                          the engine's finished step parts of each workload into results.json (#1583)
 //        --compare-engines <jint-results-folder> <il-results-folder> <markdown-file>
-//                                           the times of the steps both engines finished, from their step logs (#1583)
-//        --engine-worker <url> <workload> <seconds> [--script-timeout <s>|off] [--step-log <file> <seconds>] [--engine il]
+//                                           the times of the steps both engines finished, from both results.json (#1583)
+//        --engine-worker <url> <workload> <seconds> [--script-timeout <s>|off] [--step-log <file> <seconds>] [--engine jint|il] [--steps]
 //                                           (the child process of one ManagedWebEngine workload)
 const string usage = "Usage: <speedometer-folder> <results-folder> [--total-minutes 45] [--workload-seconds 120] "
-    + "[--gate] [--update-baseline] [--baseline <file>] [--workload <name>]... [--script-timeout <seconds>|off] [--step-log <seconds>] [--trace] [--engine jint|il]\n"
+    + "[--gate] [--update-baseline] [--baseline <file>] [--workload <name>]... [--script-timeout <seconds>|off] [--step-log <seconds>] [--trace] [--engine jint|il] [--steps]\n"
     + "   or: --compare-engines <jint-results-folder> <il-results-folder> <markdown-file>";
 if (args is ["--compare-engines", var jintFolder, var ilFolder, var comparisonFile])
 {
@@ -33,12 +33,16 @@ if (args is ["--engine-worker", var workerUrl, var workerWorkload, var workerSec
     string? workerScriptTimeout = null;
     StepLogOptions? workerStepLog = null;
     var workerOwnEngine = false;
+    var workerSteps = false;
     for (var i = 0; i < workerOptions.Length; i++)
     {
         switch (workerOptions[i])
         {
             case "--engine" when i + 1 < workerOptions.Length:
-                workerOwnEngine = workerOptions[++i] == "il";
+                workerOwnEngine = EngineRunOptions.ParseEngine(workerOptions[++i]) ?? throw new ArgumentException($"Unknown engine '{workerOptions[i]}'");
+                break;
+            case "--steps":
+                workerSteps = true;
                 break;
             case "--script-timeout" when i + 1 < workerOptions.Length:
                 workerScriptTimeout = workerOptions[++i];
@@ -51,7 +55,7 @@ if (args is ["--engine-worker", var workerUrl, var workerWorkload, var workerSec
     }
 
     return await EngineRunner.RunWorkerAsync(workerUrl, workerWorkload,
-        TimeSpan.FromSeconds(double.Parse(workerSeconds, CultureInfo.InvariantCulture)), workerScriptTimeout, workerStepLog, workerOwnEngine);
+        TimeSpan.FromSeconds(double.Parse(workerSeconds, CultureInfo.InvariantCulture)), workerScriptTimeout, workerStepLog, workerOwnEngine, workerSteps);
 }
 
 var positional = new List<string>();
@@ -62,6 +66,7 @@ string? scriptTimeout = null;
 double? stepLogSeconds = null;
 var trace = false;
 var ownEngine = false;
+var steps = false;
 var gate = false;
 var updateBaseline = false;
 var baselineFile = "tests/ManagedWebEngine.Benchmarks.Speedometer/baseline.txt";
@@ -79,13 +84,16 @@ for (var i = 0; i < args.Length; i++)
             stepLogSeconds = double.Parse(args[++i], CultureInfo.InvariantCulture);
             break;
         case "--engine" when i + 1 < args.Length:
-            if (EngineComparison.ParseEngine(args[++i]) is not { } own)
+            if (EngineRunOptions.ParseEngine(args[++i]) is not { } own)
             {
                 Console.Error.WriteLine($"Unknown engine '{args[i]}': use jint or il.");
                 return 2;
             }
 
             ownEngine = own;
+            break;
+        case "--steps":
+            steps = true;
             break;
         case "--gate":
             gate = true;
@@ -147,7 +155,7 @@ if (onlyWorkloads.Count > 0)
 // The profiling outputs of #1476 per workload, next to results.json: <workload>.nettrace and <workload>.steps.tsv.
 EngineRunOptions EngineOptions(string workload) => new(scriptTimeout,
     trace ? Path.Combine(resultsFolder, workload + ".nettrace") : null,
-    stepLogSeconds is { } seconds ? new StepLogOptions(Path.Combine(resultsFolder, workload + ".steps.tsv"), seconds) : null, ownEngine);
+    stepLogSeconds is { } seconds ? new StepLogOptions(Path.Combine(resultsFolder, workload + ".steps.tsv"), seconds) : null, ownEngine, steps);
 // The name of the engine in the summary: the run on the own engine (#1583) has a heading of its own, so report.md can hold both.
 var engineName = ownEngine ? "ManagedWebEngine (Script.IL)" : "ManagedWebEngine";
 using var server = new StaticFileServer(folder);
@@ -237,9 +245,7 @@ var json = new
     Chromium = new { Version = chromiumVersion, NotAvailable = chromiumError, Score = chromiumScore, Workloads = chromiumResults },
     Ratio = new { Workloads = common.Count, ManagedWebEngine = commonEngine, Chromium = commonChromium, Value = ratio },
 };
-var options = new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
-options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
-await File.WriteAllTextAsync(Path.Combine(resultsFolder, "results.json"), JsonSerializer.Serialize(json, options));
+await File.WriteAllTextAsync(Path.Combine(resultsFolder, "results.json"), JsonSerializer.Serialize(json, EngineComparison.ResultsJsonOptions));
 
 
 // The gate and the baseline's update (#1500): only the passed workloads count, never their times or the score.

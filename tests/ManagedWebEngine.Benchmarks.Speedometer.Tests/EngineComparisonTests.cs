@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace ManagedWebEngine.Benchmarks.Speedometer.Tests;
 
 /// <summary>The engine option and the comparison of Jint and Script.IL per step (#1583).</summary>
@@ -10,13 +12,17 @@ public sealed class EngineComparisonTests : IDisposable
     [Theory]
     [InlineData("jint", false)]
     [InlineData("il", true)]
-    public void Engine_takes_jint_or_il(string name, bool ownEngine) => Assert.Equal(ownEngine, EngineComparison.ParseEngine(name));
+    public void Engine_takes_jint_or_il(string name, bool ownEngine) => Assert.Equal(ownEngine, EngineRunOptions.ParseEngine(name));
 
     [Fact]
-    public void Any_other_engine_is_a_usage_error() => Assert.Null(EngineComparison.ParseEngine("v8"));
+    public void Any_other_engine_is_a_usage_error() => Assert.Null(EngineRunOptions.ParseEngine("v8"));
 
     [Fact]
-    public void The_default_run_options_run_jint() => Assert.False(EngineRunOptions.None.OwnScriptEngine);
+    public void The_default_run_options_run_jint_and_read_no_steps()
+    {
+        Assert.False(EngineRunOptions.None.OwnScriptEngine);
+        Assert.False(EngineRunOptions.None.Steps);
+    }
 
     [Fact]
     public void Both_lists_the_steps_both_engines_finished_and_names_the_steps_only_one_finished()
@@ -31,14 +37,20 @@ public sealed class EngineComparisonTests : IDisposable
     }
 
     [Fact]
-    public async Task The_step_logs_of_both_runs_give_the_section_with_both_times_and_the_steps_of_one_engine()
+    public async Task The_results_of_both_runs_give_the_section_with_both_times_and_the_steps_of_one_engine()
     {
         var jint = Directory.CreateDirectory(Path.Combine(_folder, "speedometer")).FullName;
         var il = Directory.CreateDirectory(Path.Combine(_folder, "speedometer-il")).FullName;
-        await WriteStepLogAsync(Path.Combine(jint, "TodoMVC-JavaScript-ES5.steps.tsv"), ("Adding100Items-sync", 40.0), ("Adding100Items-async", 2.5));
-        await WriteStepLogAsync(Path.Combine(il, "TodoMVC-JavaScript-ES5.steps.tsv"), ("Adding100Items-sync", 100.0));
-        // Only Script.IL got a step of this workload; Jint wrote no step log for it.
-        await WriteStepLogAsync(Path.Combine(il, "Perf-Dashboard.steps.tsv"), ("Render-sync", 7.0));
+        await WriteResultsAsync(jint,
+            new WorkloadResult("TodoMVC-JavaScript-ES5", WorkloadStatus.TimedOut, null, 120, "no result within 120 s")
+            {
+                Steps = [KeyValuePair.Create("Adding100Items-sync", 40.0), KeyValuePair.Create("Adding100Items-async", 2.5)],
+            },
+            new WorkloadResult("Perf-Dashboard", WorkloadStatus.Failed, null, 3, "TypeError"));
+        // Script.IL failed after one step; Perf-Dashboard it got further than Jint.
+        await WriteResultsAsync(il,
+            new WorkloadResult("TodoMVC-JavaScript-ES5", WorkloadStatus.Failed, null, 2, "TypeError") { Steps = [KeyValuePair.Create("Adding100Items-sync", 100.0)] },
+            new WorkloadResult("Perf-Dashboard", WorkloadStatus.Failed, null, 3, "TypeError") { Steps = [KeyValuePair.Create("Render-sync", 7.0)] });
 
         var comparisons = EngineComparison.CompareFolders(jint, il);
         var section = EngineComparison.Section(comparisons);
@@ -52,6 +64,21 @@ public sealed class EngineComparisonTests : IDisposable
     }
 
     [Fact]
+    public void A_run_without_results_finished_no_step()
+    {
+        var jint = Directory.CreateDirectory(Path.Combine(_folder, "speedometer")).FullName;
+        File.WriteAllText(Path.Combine(jint, "results.json"), JsonSerializer.Serialize(new
+        {
+            ManagedWebEngine = new { Workloads = new[] { new WorkloadResult("Perf-Dashboard", WorkloadStatus.Failed, null, 3, "TypeError") { Steps = [KeyValuePair.Create("Render-sync", 7.0)] } } },
+        }, EngineComparison.ResultsJsonOptions));
+
+        var comparison = Assert.Single(EngineComparison.CompareFolders(jint, Path.Combine(_folder, "speedometer-il")));
+
+        Assert.Empty(comparison.Both);
+        Assert.Equal(["Render-sync"], comparison.OnlyJint);
+    }
+
+    [Fact]
     public void Without_a_common_step_the_section_says_so()
     {
         var section = EngineComparison.Section([EngineComparison.Compare("Perf-Dashboard", [], [])]);
@@ -60,14 +87,13 @@ public sealed class EngineComparisonTests : IDisposable
         Assert.Contains("No step part was finished by only one of them.", section, StringComparison.Ordinal);
     }
 
-    /// <summary>A step log as the engine's run writes it: its header, the start line, then a "step" line per finished step part.</summary>
-    private static async Task WriteStepLogAsync(string file, params (string Name, double Ms)[] steps)
-    {
-        await using (var log = new StepLog(file, null))
+    /// <summary>A results.json as the run writes it: the engine's workloads with their steps, next to other figures.</summary>
+    private static Task WriteResultsAsync(string folder, params WorkloadResult[] workloads) =>
+        File.WriteAllTextAsync(Path.Combine(folder, "results.json"), JsonSerializer.Serialize(new
         {
-            var measures = string.Join(",", steps.Select(step => $"[\"{step.Name}\",{step.Ms.ToString(System.Globalization.CultureInfo.InvariantCulture)}]"));
-            log.Steps($"{{\"marks\":[],\"measures\":[{measures}]}}");
-            log.Event("console", "TypeError: 12 ms");
-        }
-    }
+            Speedometer = "3.1",
+            ScriptEngine = "Jint",
+            ManagedWebEngine = new { Score = (double?)null, Workloads = workloads },
+            Chromium = new { Version = (string?)null, Score = (double?)null, Workloads = Array.Empty<WorkloadResult>() },
+        }, EngineComparison.ResultsJsonOptions));
 }

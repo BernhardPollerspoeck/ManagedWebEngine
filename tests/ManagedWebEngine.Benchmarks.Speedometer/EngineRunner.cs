@@ -8,7 +8,8 @@ namespace ManagedWebEngine.Benchmarks.Speedometer;
 /// <summary>
 /// Runs each workload in ManagedWebEngine: a fresh headless engine and page in a child process of this program
 /// (<c>--engine-worker</c>), so a workload that hangs the engine thread can be stopped by killing the child at its timeout.
-/// With the profiling options (#1476) the child runs with an EventPipe trace, another script time limit or a step log.
+/// With the profiling options (#1476) the child runs with an EventPipe trace, another script time limit or a step log; with
+/// <c>--steps</c> (#1583) it reports the step parts the workload finished, which the result keeps (<see cref="WorkloadResult.Steps"/>).
 /// </summary>
 internal static class EngineRunner
 {
@@ -26,6 +27,12 @@ internal static class EngineRunner
     /// runtime's GC events (keyword 0x1, informational); the method names come from the rundown at the end of the session.
     /// </summary>
     internal const string TraceProviders = "Microsoft-DotNETCore-SampleProfiler:0:5,Microsoft-Windows-DotNETRuntime:0x1:4";
+
+    /// <summary>
+    /// The request ids of the steps' reads with <c>--steps</c>: from here up the reads with each result poll, this one minus one
+    /// the last read after the result (the result polls count up from 1, the step log's requests down from -1).
+    /// </summary>
+    private const long StepsRequests = 1L << 40;
 
     public static async Task<WorkloadResult> RunAsync(string baseUrl, string workload, TimeSpan timeout, EngineRunOptions options)
     {
@@ -57,6 +64,11 @@ internal static class EngineRunner
             start.ArgumentList.Add("il");
         }
 
+        if (options.Steps)
+        {
+            start.ArgumentList.Add("--steps");
+        }
+
         if (options.StepLog is { } stepLog)
         {
             start.ArgumentList.Add("--step-log");
@@ -80,6 +92,8 @@ internal static class EngineRunner
         process.BeginErrorReadLine();
         using var cancel = new CancellationTokenSource(timeout + ExitGrace);
         string? firstError = null;
+        // The step parts the child reported last (--steps): all it finished, also when it times out or ends.
+        IReadOnlyList<KeyValuePair<string, double>> steps = [];
         try
         {
             while (await process.StandardOutput.ReadLineAsync(cancel.Token) is { } line)
@@ -91,16 +105,22 @@ internal static class EngineRunner
                     continue;
                 }
 
+                if (line.StartsWith("steps\t", StringComparison.Ordinal))
+                {
+                    steps = Workloads.ParseStepMeasures(line[6..]);
+                    continue;
+                }
+
                 if (line.StartsWith("ok\t", StringComparison.Ordinal))
                 {
                     await StopAsync(process);
-                    return new WorkloadResult(workload, WorkloadStatus.Passed, double.Parse(line[3..], System.Globalization.CultureInfo.InvariantCulture), seconds, null);
+                    return new WorkloadResult(workload, WorkloadStatus.Passed, double.Parse(line[3..], System.Globalization.CultureInfo.InvariantCulture), seconds, null) { Steps = steps };
                 }
 
                 if (line.StartsWith("fail\t", StringComparison.Ordinal))
                 {
                     await StopAsync(process);
-                    return new WorkloadResult(workload, WorkloadStatus.Failed, null, seconds, line[5..]);
+                    return new WorkloadResult(workload, WorkloadStatus.Failed, null, seconds, line[5..]) { Steps = steps };
                 }
 
                 // The child stopped itself at its deadline; it ends on its own (writing its trace), killed only after the grace.
@@ -108,18 +128,18 @@ internal static class EngineRunner
                 {
                     await WaitOrStopAsync(process, ExitGrace);
                     return new WorkloadResult(workload, WorkloadStatus.TimedOut, null, seconds,
-                        $"no result within {timeout.TotalSeconds:0} s" + (firstError is null ? "" : $"; first console error: {firstError}"));
+                        $"no result within {timeout.TotalSeconds:0} s" + (firstError is null ? "" : $"; first console error: {firstError}")) { Steps = steps };
                 }
             }
 
             return new WorkloadResult(workload, WorkloadStatus.Failed, null, stopwatch.Elapsed.TotalSeconds,
-                $"the engine process ended (exit code {(process.WaitForExit(5000) ? process.ExitCode : -1)})");
+                $"the engine process ended (exit code {(process.WaitForExit(5000) ? process.ExitCode : -1)})") { Steps = steps };
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested)
         {
             await StopAsync(process);
             return new WorkloadResult(workload, WorkloadStatus.TimedOut, null, stopwatch.Elapsed.TotalSeconds,
-                $"no result within {timeout.TotalSeconds:0} s" + (firstError is null ? "" : $"; first console error: {firstError}"));
+                $"no result within {timeout.TotalSeconds:0} s" + (firstError is null ? "" : $"; first console error: {firstError}")) { Steps = steps };
         }
     }
 
@@ -152,19 +172,33 @@ internal static class EngineRunner
     /// The child side: loads the workload's page, asks every half second for the result and answers on stdout with
     /// "ok\t&lt;total ms&gt;" or "fail\t&lt;reason&gt;", or "timeout\t" at its deadline (then it ends at once, so an EventPipe
     /// trace is written completely). A failure names the first console error of the page; that error is also written at once
-    /// ("error\t&lt;text&gt;"), so a workload that times out can name it too.
+    /// ("error\t&lt;text&gt;"), so a workload that times out can name it too. With <paramref name="steps"/> (#1583) it reads the
+    /// workload's steps with every result poll and once more after the result, and writes them whenever it finished one more
+    /// ("steps\t&lt;json of <see cref="Workloads.StepsScript"/>&gt;"), so a workload that fails or times out keeps the steps it finished.
     /// </summary>
     public static async Task<int> RunWorkerAsync(string url, string workload, TimeSpan deadline, string? scriptTimeout, StepLogOptions? stepLog,
-        bool ownScriptEngine = false)
+        bool ownScriptEngine = false, bool steps = false)
     {
         var output = Console.Out;
         Console.SetOut(Console.Error);
         string line;
-        var page = RunPageAsync(url, workload, Workloads.ScriptLimits(scriptTimeout), stepLog, ownScriptEngine, async error =>
+        var gate = new SemaphoreSlim(1, 1);
+        async Task WriteAsync(string text)
         {
-            await output.WriteLineAsync("error\t" + error.ReplaceLineEndings(" "));
-            await output.FlushAsync();
-        });
+            await gate.WaitAsync();
+            try
+            {
+                await output.WriteLineAsync(text.ReplaceLineEndings(" "));
+                await output.FlushAsync();
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+
+        var page = RunPageAsync(url, workload, Workloads.ScriptLimits(scriptTimeout), stepLog, ownScriptEngine,
+            error => WriteAsync("error\t" + error), steps ? stepsJson => WriteAsync("steps\t" + stepsJson) : null);
         var timedOut = false;
         try
         {
@@ -183,8 +217,7 @@ internal static class EngineRunner
             line = $"fail\texception: {exception.GetType().Name}: {exception.Message}";
         }
 
-        await output.WriteLineAsync(line.ReplaceLineEndings(" "));
-        await output.FlushAsync();
+        await WriteAsync(line);
         if (timedOut)
         {
             // The engine thread may still be in a script: end the process without waiting for it (the runtime's shutdown
@@ -196,7 +229,7 @@ internal static class EngineRunner
     }
 
     private static async Task<string> RunPageAsync(string url, string workload, Script.ScriptLimits? limits, StepLogOptions? stepLogOptions,
-        bool ownScriptEngine, Func<string, Task> reportFirstError)
+        bool ownScriptEngine, Func<string, Task> reportFirstError, Func<string, Task>? reportSteps)
     {
         await using var connection = HeadlessEngine.Start(scriptLimits: limits, ownScriptEngine: ownScriptEngine);
         await using var stepLog = stepLogOptions is null ? null : new StepLog(stepLogOptions.File, limits);
@@ -210,6 +243,9 @@ internal static class EngineRunner
         var stepsScript = Workloads.StepsScript(workload);
         string? firstError = null;
         var loaded = false;
+        // With --steps: how many step parts were reported, and the result line that waits for the last read of the steps.
+        var reportedSteps = 0;
+        string? resultLine = null;
         using var stop = new CancellationTokenSource();
         var polling = Task.Run(async () =>
         {
@@ -217,6 +253,10 @@ internal static class EngineRunner
             {
                 await Task.Delay(500, stop.Token);
                 await connection.SendAsync(new EvaluateScript(page, request, script, ReturnByValue: true, AwaitPromise: false, null));
+                if (reportSteps is not null)
+                {
+                    await connection.SendAsync(new EvaluateScript(page, StepsRequests + request, stepsScript, ReturnByValue: true, AwaitPromise: false, null));
+                }
             }
         });
         // The step log's requests: a snapshot of the page's performance figures and its step marks every N seconds, with
@@ -256,6 +296,23 @@ internal static class EngineRunner
                         break;
                     case ScriptEvaluated { RequestId: < 0 }:
                         break;
+                    // --steps: the steps of a result poll when there is one more, and the last read after the result.
+                    case ScriptEvaluated { RequestId: >= StepsRequests - 1 } steps:
+                        if (steps is { Result.Json: { } stepsJsonText } && stepsJsonText != "null" && JsonSerializer.Deserialize<string>(stepsJsonText) is { } stepsText
+                            && Workloads.ParseStepMeasures(stepsText).Count is var count && (count > reportedSteps || resultLine is not null))
+                        {
+                            reportedSteps = count;
+                            await reportSteps!(stepsText);
+                        }
+
+                        if (steps.RequestId == StepsRequests - 1)
+                        {
+                            return resultLine!;
+                        }
+
+                        break;
+                    case ScriptEvaluated when resultLine is not null:
+                        break;
                     case PerformanceMetricsReported metrics:
                         stepLog?.Metrics(metrics);
                         break;
@@ -265,9 +322,18 @@ internal static class EngineRunner
                     case ScriptEvaluated { Result.Json: { } json } when json != "null":
                         var total = Workloads.ParseTotal(JsonSerializer.Deserialize<string>(json)!);
                         stepLog?.Event("result", total?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "none");
-                        return total is { } value
+                        var result = total is { } value
                             ? "ok\t" + value.ToString(System.Globalization.CultureInfo.InvariantCulture)
                             : "fail\t" + (firstError ?? "Speedometer stopped without a result and without a console error");
+                        if (reportSteps is null)
+                        {
+                            return result;
+                        }
+
+                        // The run ended, so its steps are final: read them once more, so the last ones are not missed.
+                        resultLine = result;
+                        await connection.SendAsync(new EvaluateScript(page, StepsRequests - 1, stepsScript, ReturnByValue: true, AwaitPromise: false, null));
+                        break;
                     case NavigationFailed failed when failed.Navigation == navigation:
                         return $"fail\t{failed.Error}: {failed.Message}";
                     case EngineFault fault:
@@ -300,9 +366,18 @@ internal static class EngineRunner
 /// <summary>The options of the profiling run of #1476: another script time limit, an EventPipe trace file, a step log.</summary>
 /// <param name="ScriptTimeout">The text of <c>--script-timeout</c> (seconds or "off"), null for the engine's default.</param>
 /// <param name="OwnScriptEngine">The workload on the own JavaScript engine Script.IL instead of Jint (<c>--engine il</c>, #1583).</param>
-internal sealed record EngineRunOptions(string? ScriptTimeout, string? TraceFile, StepLogOptions? StepLog, bool OwnScriptEngine = false)
+/// <param name="Steps">The workload's finished step parts into its result (<c>--steps</c>, #1583), for the comparison of both engines.</param>
+internal sealed record EngineRunOptions(string? ScriptTimeout, string? TraceFile, StepLogOptions? StepLog, bool OwnScriptEngine = false, bool Steps = false)
 {
     public static EngineRunOptions None { get; } = new(null, null, null);
+
+    /// <summary>The value of <c>--engine</c>: true for "il" (Script.IL), false for "jint"; null for anything else, a usage error.</summary>
+    public static bool? ParseEngine(string name) => name switch
+    {
+        "jint" => false,
+        "il" => true,
+        _ => null,
+    };
 }
 
 /// <summary>The step log of a workload: its file and how often (seconds) the page's figures are read.</summary>

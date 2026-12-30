@@ -563,12 +563,13 @@ fi
 # Speedometer 3 (tests/data/speedometer), only with --speedometer: each default workload in a fresh page of the engine and
 # of Playwright's Chromium (when installed), from a local server; scores and per-workload results into report.md, never
 # the exit code without --gate (#1500: with it a workload of its baseline that does not pass makes the exit code 3).
-# With --both-engines (#1583) both runs write their step logs (every 5 s) and the workloads run once more on Script.IL
-# (ungated: the baseline is Jint's); the steps both engines finished are compared in speedometer/engines.md.
+# With --both-engines (#1583) both runs keep the step parts each workload finished (--steps: read with every result poll,
+# every 500 ms, and once more after the result) and the workloads run once more on Script.IL (ungated: the baseline is
+# Jint's); the steps both engines finished are compared in speedometer/engines.md.
 speedometer_status=0
 speedometer_il_status=skipped
 speedometer_step_args=()
-if [ "$both_engines" -eq 1 ]; then speedometer_step_args=(--step-log 5); fi
+if [ "$both_engines" -eq 1 ]; then speedometer_step_args=(--steps); fi
 if [ "$run_speedometer" -eq 1 ]; then
   phase_begin "Speedometer 3"
   dotnet run --project tests/ManagedWebEngine.Benchmarks.Speedometer -c Release -- \
@@ -972,7 +973,8 @@ nightly_checks_section() {
     echo
     echo "| Date | Commit | Check | Status | Reason |"
     echo "|---|---|---|---|---|"
-    tac "$results/nightly-checks.tsv" | head -n 28 | awk -F '\t' '{ gsub(/\|/, "\\|", $5); printf "| %s | %s | %s | %s | %s |\n", $1, $2, $3, $4, $5 }'
+    # 14 nights: as many rows per night as this run has checks.
+    tac "$results/nightly-checks.tsv" | head -n $((14 * ${#checks[@]})) | awk -F '\t' '{ gsub(/\|/, "\\|", $5); printf "| %s | %s | %s | %s | %s |\n", $1, $2, $3, $4, $5 }'
     echo
   fi
   if [ "$acceptance_status" != skipped ] && [ -f "$results/acceptance/report.md" ]; then
@@ -1357,7 +1359,7 @@ report="$results/report.md"
     else
       echo "## $label"
       echo
-      echo "The run did not run (exit code $run_status). See \`$folder.log\`."
+      echo "$label did not run (exit code $run_status). See \`$folder.log\`."
     fi
     echo
   done

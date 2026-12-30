@@ -1,52 +1,36 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace ManagedWebEngine.Benchmarks.Speedometer;
 
 /// <summary>
 /// One workload in both script engines (#1583): Speedometer's time of each step part both finished (Jint and Script.IL, ms),
-/// and the step parts only one of them finished, each in the order of its step log.
+/// and the step parts only one of them finished, each in the order the engine finished them.
 /// </summary>
 internal sealed record StepComparison(string Workload, IReadOnlyList<(string Step, double JintMs, double IlMs)> Both,
     IReadOnlyList<string> OnlyJint, IReadOnlyList<string> OnlyIl);
 
 /// <summary>
 /// The comparison of the two script engines on Speedometer (#1583, the decision of #1498): no score, as neither engine
-/// finishes a whole workload yet, but the times of the step parts both finished, read from the step logs
-/// (<c>&lt;workload&gt;.steps.tsv</c>, <see cref="StepLog"/>) of a run with each engine, and the step parts only one finished.
+/// finishes a whole workload yet, but the times of the step parts both finished, read from the <c>results.json</c> of a run
+/// with each engine (its workloads' <see cref="WorkloadResult.Steps"/>, written with <c>--steps</c>), and the step parts only
+/// one finished.
 /// </summary>
 internal static class EngineComparison
 {
-    /// <summary>The value of <c>--engine</c>: true for "il" (Script.IL), false for "jint"; null for anything else, a usage error.</summary>
-    public static bool? ParseEngine(string name) => name switch
+    /// <summary>The options of <c>results.json</c>: written by the run, read by the comparison.</summary>
+    public static JsonSerializerOptions ResultsJsonOptions { get; } = new()
     {
-        "jint" => false,
-        "il" => true,
-        _ => null,
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
     };
 
-    /// <summary>The finished step parts of a step log with their time (ms), in their order: its "step" lines ("&lt;name&gt; &lt;ms&gt; ms").</summary>
-    public static IReadOnlyList<KeyValuePair<string, double>> ReadStepLog(IEnumerable<string> lines)
-    {
-        var steps = new List<KeyValuePair<string, double>>();
-        foreach (var line in lines)
-        {
-            var columns = line.Split('\t');
-            if (columns is not [_, "step", ..] || !columns[^1].EndsWith(" ms", StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            var detail = columns[^1][..^3];
-            var space = detail.LastIndexOf(' ');
-            if (space > 0 && double.TryParse(detail[(space + 1)..], NumberStyles.Float, CultureInfo.InvariantCulture, out var ms))
-            {
-                steps.Add(KeyValuePair.Create(detail[..space], ms));
-            }
-        }
-
-        return steps;
-    }
+    /// <summary>The engine's workloads of a <c>results.json</c> with their finished step parts.</summary>
+    public static IReadOnlyList<WorkloadResult> ReadResults(string json) =>
+        JsonSerializer.Deserialize<Results>(json, ResultsJsonOptions)?.ManagedWebEngine?.Workloads ?? [];
 
     /// <summary>The step parts of one workload in both engines: those both finished, then those only one of them finished.</summary>
     public static StepComparison Compare(string workload, IReadOnlyList<KeyValuePair<string, double>> jint,
@@ -61,25 +45,23 @@ internal static class EngineComparison
     }
 
     /// <summary>
-    /// Every workload with a step log in either results folder, in the order of their names; a workload without a step log in
-    /// one of them finished no step there.
+    /// Every workload of either results folder's <c>results.json</c>, in the order of their names; a workload that is missing
+    /// in one of them (or a folder without one) finished no step there.
     /// </summary>
     public static IReadOnlyList<StepComparison> CompareFolders(string jintFolder, string ilFolder)
     {
-        static string Workload(string file) => Path.GetFileName(file)[..^".steps.tsv".Length];
-        static IReadOnlyList<KeyValuePair<string, double>> Read(string folder, string workload)
+        static Dictionary<string, IReadOnlyList<KeyValuePair<string, double>>> Read(string folder)
         {
-            var file = Path.Combine(folder, workload + ".steps.tsv");
-            return File.Exists(file) ? ReadStepLog(File.ReadLines(file)) : [];
+            var file = Path.Combine(folder, "results.json");
+            return File.Exists(file)
+                ? ReadResults(File.ReadAllText(file)).ToDictionary(result => result.Workload, result => result.Steps)
+                : [];
         }
 
-        var workloads = new[] { jintFolder, ilFolder }
-            .Where(Directory.Exists)
-            .SelectMany(folder => Directory.GetFiles(folder, "*.steps.tsv"))
-            .Select(Workload)
-            .Distinct()
-            .Order(StringComparer.Ordinal);
-        return [.. workloads.Select(workload => Compare(workload, Read(jintFolder, workload), Read(ilFolder, workload)))];
+        var jint = Read(jintFolder);
+        var il = Read(ilFolder);
+        return [.. jint.Keys.Union(il.Keys).Order(StringComparer.Ordinal)
+            .Select(workload => Compare(workload, jint.GetValueOrDefault(workload, []), il.GetValueOrDefault(workload, [])))];
     }
 
     /// <summary>The section of report.md: the steps both engines finished with both times, then those only one finished.</summary>
@@ -90,7 +72,7 @@ internal static class EngineComparison
             .Concat(c.OnlyIl.Select(step => (c.Workload, Step: step, Engine: "Script.IL")))).ToList();
         var text = new StringBuilder("## Speedometer 3: Jint and Script.IL\n\n")
             .Append("No score: neither engine finishes a whole workload yet. Compared are Speedometer's own times of the step parts ")
-            .Append("both engines finished (from their step logs, `speedometer/<workload>.steps.tsv` and `speedometer-il/<workload>.steps.tsv`), ")
+            .Append("both engines finished (from `speedometer/results.json` and `speedometer-il/results.json`, read with every result poll and once more after the result), ")
             .Append("and named the step parts only one of them finished.\n\n");
         if (both.Count == 0)
         {
@@ -130,4 +112,8 @@ internal static class EngineComparison
     }
 
     private static string Ms(double ms) => ms.ToString("0.0", CultureInfo.InvariantCulture);
+
+    private sealed record Results(EngineResults? ManagedWebEngine);
+
+    private sealed record EngineResults(IReadOnlyList<WorkloadResult>? Workloads);
 }
