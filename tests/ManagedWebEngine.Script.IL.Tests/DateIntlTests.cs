@@ -176,4 +176,67 @@ public sealed class DateIntlTests
             1/2/2024 – 1/5/2024
             """.ReplaceLineEndings("\n"), output);
     }
+
+    /// <summary>Intl.DurationFormat and Temporal.Duration's toLocaleString on it (#1588).</summary>
+    [Fact]
+    public void DurationFormat()
+    {
+        var output = Run("""
+            console.log(new Intl.DurationFormat('en', { style: 'long' }).format({ hours: 1, minutes: 2, seconds: 3 }));
+            console.log(new Intl.DurationFormat('en').format({ days: 1, hours: 2 }));
+            console.log(new Intl.DurationFormat('en', { style: 'digital' }).format({ hours: 1, minutes: 2, seconds: 3, milliseconds: 450 }));
+            console.log(new Intl.DurationFormat('en', { style: 'digital' }).format({ hours: -1, minutes: -2 }));
+            console.log(new Intl.DurationFormat('en', { style: 'digital', fractionalDigits: 2 }).format({ seconds: 3, milliseconds: 456 }));
+            console.log(new Intl.DurationFormat('en', { style: 'digital' }).format({ seconds: 10000000, nanoseconds: 1 }));
+            console.log(new Intl.DurationFormat('en', { style: 'short' }).formatToParts({ hours: 1, minutes: 5 })
+                .map(function (p) { return p.type + ':' + p.value + (p.unit ? '/' + p.unit : ''); }).join('|'));
+            var o = new Intl.DurationFormat('en', { hours: 'numeric' }).resolvedOptions();
+            console.log(o.style, o.hours, o.minutes, o.seconds, o.milliseconds, o.minutesDisplay, o.fractionalDigits);
+            console.log(Temporal.Duration.from('PT1H30M').toLocaleString('en', { style: 'long' }));
+            try { new Intl.DurationFormat('en', { hours: 'numeric', minutes: 'long' }); } catch (e) { console.log(e.name); }
+            try { new Intl.DurationFormat().format({ hours: 1, minutes: -1 }); } catch (e) { console.log(e.name); }
+            console.log(Object.prototype.toString.call(new Intl.DurationFormat()));
+            """);
+        Assert.Equal("""
+            1 hour, 2 minutes, 3 seconds
+            1 day, 2 hr
+            1:02:03.45
+            -1:02:00
+            0:00:03.45
+            0:00:10000000.000000001
+            integer:1/hour|literal: /hour|unit:hr/hour|literal:, |integer:5/minute|literal: /minute|unit:min/minute
+            short numeric 2-digit 2-digit numeric always undefined
+            1 hour, 30 minutes
+            RangeError
+            RangeError
+            [object Intl.DurationFormat]
+            """.ReplaceLineEndings("\n"), output);
+    }
+
+    /// <summary>The Intl Locale Info methods and the firstDayOfWeek and variants options of Intl.Locale (#1588).</summary>
+    [Fact]
+    public void LocaleInfo()
+    {
+        var output = Run("""
+            function week(tag) { var w = new Intl.Locale(tag).getWeekInfo(); return w.firstDay + '/' + w.weekend.join(','); }
+            console.log(week('en-US'), week('de'), week('fa'), week('en-US-u-rg-dezzzz'), week('en-u-fw-mon'));
+            console.log(new Intl.Locale('en-US').getHourCycles().join(), new Intl.Locale('en-GB').getHourCycles().join(), new Intl.Locale('en-u-sd-gbeng').getHourCycles().join());
+            console.log(new Intl.Locale('th').getCalendars().join(), new Intl.Locale('en-u-ca-japanese').getCalendars().join());
+            console.log(new Intl.Locale('ar').getTextInfo().direction, new Intl.Locale('en').getTextInfo().direction, new Intl.Locale('en-Zzzz').getTextInfo().direction);
+            console.log(new Intl.Locale('en').getCollations().join(), new Intl.Locale('de-u-co-phonebk').getCollations().join(), new Intl.Collator('en', { collation: 'eor' }).resolvedOptions().collation);
+            console.log(new Intl.Locale('fa').getNumberingSystems().join(), new Intl.Locale('en').getNumberingSystems().join(), new Intl.Locale('en').getTimeZones());
+            console.log(new Intl.Locale('en', { firstDayOfWeek: 0, variants: 'Fonipa-1996' }).toString(), new Intl.Locale('en-u-fw-tue').firstDayOfWeek, new Intl.Locale('de-1996').variants);
+            try { new Intl.Locale('en', { variants: 'fonipa-fonipa' }); } catch (e) { console.log(e.name); }
+            """);
+        Assert.Equal("""
+            7/6,7 1/6,7 6/5 1/6,7 1/6,7
+            h12 h23 h23
+            buddhist,gregory japanese
+            rtl ltr undefined
+            emoji,eor phonebk eor
+            arabext latn undefined
+            en-1996-fonipa-u-fw-sun tue 1996
+            RangeError
+            """.ReplaceLineEndings("\n"), output);
+    }
 }

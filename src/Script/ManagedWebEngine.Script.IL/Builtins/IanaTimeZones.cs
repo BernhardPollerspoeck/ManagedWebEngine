@@ -17,6 +17,25 @@ internal static class IanaTimeZones
 {
     private static string Folder => Environment.GetEnvironmentVariable("TZDIR") ?? "/usr/share/zoneinfo";
 
+    /// <summary>The zones of a region (ISO 3166 code) in zone.tab, sorted; empty where the system has no zone.tab (Windows).</summary>
+    public static string[] ZonesOfRegion(string region) => ZonesByRegion.Value.TryGetValue(region, out var zones) ? zones : [];
+
+    private static readonly Lazy<Dictionary<string, string[]>> ZonesByRegion = new(() =>
+    {
+        var path = Path.Combine(Folder, "zone.tab");
+        if (!File.Exists(path))
+        {
+            return [];
+        }
+
+        return File.ReadLines(path)
+            .Where(line => line.Length > 0 && line[0] != '#')
+            .Select(line => line.Split('\t'))
+            .Where(fields => fields.Length >= 3)
+            .GroupBy(fields => fields[0], StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Select(fields => fields[2]).Order(StringComparer.Ordinal).ToArray(), StringComparer.Ordinal);
+    });
+
     /// <summary>The names of tzdata.zi by name in any case: the name as the data spells it and the zone it is or links to.</summary>
     public static readonly Lazy<Dictionary<string, (string Name, string Target)>> Names = new(() =>
     {
