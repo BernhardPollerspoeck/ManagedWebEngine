@@ -575,23 +575,27 @@ internal sealed partial class Realm
 
     /// <summary>
     /// GatherAsynchronousTransitiveDependencies (import defer): the modules with top-level await below a deferred import,
-    /// which are evaluated at once; the search stops at them and at modules that are evaluating or evaluated.
+    /// which are evaluated at once; the search stops at them and at modules that are evaluating or evaluated. A module
+    /// evaluated in a cycle whose root still awaits counts as that root, so the importer waits for it.
     /// </summary>
     private static List<ModuleRecord> GatherAsynchronousTransitiveDependencies(ModuleRecord module, HashSet<ModuleRecord> seen,
         List<ModuleRecord> result)
     {
-        if (!seen.Add(module) || module.Status is ModuleStatus.Evaluating or ModuleStatus.Evaluated || module.Code is null)
+        if (!seen.Add(module) || module.Status == ModuleStatus.Evaluating || module.Code is null)
         {
             return result;
         }
 
-        if (module.HasTopLevelAwait)
+        var done = module.Status is ModuleStatus.EvaluatingAsync or ModuleStatus.Evaluated;
+        var root = module.CycleRoot ?? module;
+        var awaiting = done ? root.Status == ModuleStatus.EvaluatingAsync ? root : null : module.HasTopLevelAwait ? module : null;
+        if (awaiting is not null && !result.Contains(awaiting))
         {
-            if (!result.Contains(module))
-            {
-                result.Add(module);
-            }
+            result.Add(awaiting);
+        }
 
+        if (done || awaiting is not null)
+        {
             return result;
         }
 

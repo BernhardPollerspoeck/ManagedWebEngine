@@ -193,7 +193,7 @@ StringBuilder ParserSection() => new StringBuilder()
     .Append(CultureInfo.InvariantCulture, $"| {passed} | {failed} | {skipFeature} |\n\n")
     .Append("Parser: `ManagedWebEngine.Script.Parser` in parse-only mode; `test/language` and `test/built-ins`, each file parsed with the goal its flags give ")
     .Append("(module, onlyStrict, noStrict, raw; otherwise sloppy and strict). A positive test passes when it parses, a test with `negative: phase: parse` ")
-    .Append("when it is rejected with a SyntaxError. Skipped: stage-3 syntax beyond ECMAScript 2025 (decorators, `using`, import defer, source phase imports). ")
+    .Append("when it is rejected with a SyntaxError. Skipped: nothing since import defer and the source phase imports parse (#1586). ")
     .Append(CultureInfo.InvariantCulture, $"Run time: {minutes} min on {Environment.ProcessorCount} threads. ")
     .Append("Per test: `test262-parser/results.tsv`, per directory: `test262-parser/per-dir.md`.\n\n")
     .Append(table);
