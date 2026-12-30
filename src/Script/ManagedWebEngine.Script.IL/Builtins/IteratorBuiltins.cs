@@ -51,6 +51,7 @@ internal sealed partial class Realm
         SetUpIteratorHelperPrototype(p);
         SetUpLazyHelpers(p);
         SetUpEagerHelpers(p);
+        SetUpChunking(p);
         SetUpIteratorSequencing(ctor);
     }
 
@@ -703,6 +704,197 @@ internal sealed partial class Realm
                 }
             });
         });
+    }
+
+    /// <summary>
+    /// Iterator.prototype.chunks and windows (iterator chunking), the lazy helpers, and the eager includes and join. Every
+    /// argument error closes the receiver before next is read.
+    /// </summary>
+    private void SetUpChunking(JsObject p)
+    {
+        Method(p, "chunks", 1, (t, a) =>
+        {
+            var o = HelperThis(t, "chunks");
+            var size = (int)ChunkSize(o, A(a, 0));
+            var buffer = new List<object>();
+            return NewHelper(GetIteratorDirect(o), helper =>
+            {
+                while (buffer.Count < size)
+                {
+                    Tick();
+                    if (!Iteration.Step(helper.Underlying))
+                    {
+                        // The last chunk may be shorter; the exhausted iterator is not stepped again.
+                        return buffer.Count == 0 ? HelperFinished : TakeBuffer(buffer, false);
+                    }
+
+                    buffer.Add(helper.Underlying.Value);
+                }
+
+                return TakeBuffer(buffer, false);
+            });
+        });
+        Method(p, "windows", 1, (t, a) =>
+        {
+            var o = HelperThis(t, "windows");
+            var size = (int)ChunkSize(o, A(a, 0));
+            var allowPartial = false;
+            switch (A(a, 1))
+            {
+                case Undefined:
+                case "only-full":
+                    break;
+                case "allow-partial":
+                    allowPartial = true;
+                    break;
+                default:
+                    Iteration.CloseOnThrow(new IteratorRecord(o, Undefined.Value));
+                    throw TypeError($"{ToDisplay(A(a, 1))} is not a valid value for undersized");
+            }
+
+            var buffer = new List<object>();
+            var yielded = false;
+            return NewHelper(GetIteratorDirect(o), helper =>
+            {
+                while (true)
+                {
+                    Tick();
+                    if (!Iteration.Step(helper.Underlying))
+                    {
+                        // An iterator shorter than the window yields its elements once with allow-partial.
+                        return allowPartial && !yielded && buffer.Count > 0 ? TakeBuffer(buffer, false) : HelperFinished;
+                    }
+
+                    buffer.Add(helper.Underlying.Value);
+                    if (buffer.Count == size)
+                    {
+                        yielded = true;
+                        return TakeBuffer(buffer, true);
+                    }
+                }
+            });
+        });
+        Method(p, "includes", 1, (t, a) =>
+        {
+            var o = HelperThis(t, "includes");
+            var toSkip = 0.0;
+            if (A(a, 1) is not Undefined)
+            {
+                var number = A(a, 1);
+                if (number is not double d || double.IsNaN(d) || (double.IsFinite(d) && d != Math.Truncate(d)))
+                {
+                    Iteration.CloseOnThrow(new IteratorRecord(o, Undefined.Value));
+                    throw TypeError($"{ToDisplay(number)} is not an integral number");
+                }
+
+                if (d < 0 || (double.IsFinite(d) && d > 9007199254740991))
+                {
+                    Iteration.CloseOnThrow(new IteratorRecord(o, Undefined.Value));
+                    throw RangeError($"{ToDisplay(number)} is out of range");
+                }
+
+                toSkip = d;
+            }
+
+            var record = GetIteratorDirect(o);
+            while (Iteration.Step(record))
+            {
+                Tick();
+                if (toSkip > 0)
+                {
+                    if (!double.IsPositiveInfinity(toSkip))
+                    {
+                        toSkip--;
+                    }
+                }
+                else if (SameValueZero(record.Value, A(a, 0)))
+                {
+                    Iteration.Close(record);
+                    return true;
+                }
+            }
+
+            return false;
+        });
+        Method(p, "join", 1, (t, a) =>
+        {
+            var o = HelperThis(t, "join");
+            var separator = ",";
+            if (A(a, 0) is not Undefined)
+            {
+                try
+                {
+                    separator = Operations.ToString(A(a, 0));
+                }
+                catch (JsThrow)
+                {
+                    Iteration.CloseOnThrow(new IteratorRecord(o, Undefined.Value));
+                    throw;
+                }
+            }
+
+            var record = GetIteratorDirect(o);
+            var result = new System.Text.StringBuilder();
+            var first = true;
+            while (Iteration.Step(record))
+            {
+                Tick();
+                if (!first)
+                {
+                    result.Append(separator);
+                }
+
+                first = false;
+                if (record.Value is not (null or Undefined))
+                {
+                    try
+                    {
+                        result.Append(Operations.ToString(record.Value));
+                    }
+                    catch (JsThrow)
+                    {
+                        Iteration.CloseOnThrow(record);
+                        throw;
+                    }
+                }
+            }
+
+            return result.ToString();
+        });
+    }
+
+    /// <summary>The size of chunks and windows: an integral Number from 1 to 2^32 - 1; a bad one closes the receiver first.</summary>
+    private static double ChunkSize(JsObject receiver, object value)
+    {
+        if (value is not double d || !double.IsFinite(d) || d != Math.Truncate(d))
+        {
+            Iteration.CloseOnThrow(new IteratorRecord(receiver, Undefined.Value));
+            throw TypeError($"{ToDisplay(value)} is not an integral number");
+        }
+
+        if (d < 1 || d > 4294967295)
+        {
+            Iteration.CloseOnThrow(new IteratorRecord(receiver, Undefined.Value));
+            throw RangeError($"{ToDisplay(value)} must be between 1 and 4294967295");
+        }
+
+        return d;
+    }
+
+    /// <summary>The array of a chunk or window: the buffer's elements; the buffer is emptied, or slides by one element.</summary>
+    private JsArray TakeBuffer(List<object> buffer, bool slide)
+    {
+        var array = MakeArray(buffer.ToArray());
+        if (slide)
+        {
+            buffer.RemoveAt(0);
+        }
+        else
+        {
+            buffer.Clear();
+        }
+
+        return array;
     }
 
     /// <summary>The limit of take and drop: a number, not NaN, not negative; a bad one closes the receiver first.</summary>

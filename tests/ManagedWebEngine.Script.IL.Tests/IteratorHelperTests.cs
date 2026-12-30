@@ -110,6 +110,61 @@ public sealed class IteratorHelperTests
     }
 
     [Fact]
+    public void ChunksAndWindowsAreLazyAndValidateTheirArguments()
+    {
+        var output = Run(Logging + """
+            var chunks = logging(5).chunks(2);
+            console.log(log.length, Object.prototype.toString.call(chunks), chunks instanceof Iterator);
+            console.log(JSON.stringify(chunks.next().value), log.join(','));
+            console.log(JSON.stringify(chunks.toArray()), log.join(','));
+            console.log(JSON.stringify([1, 2, 3, 4, 5].values().windows(3).toArray()));
+            console.log(JSON.stringify([1, 2].values().windows(3).toArray()), JSON.stringify([1, 2].values().windows(3, 'allow-partial').toArray()));
+            console.log(JSON.stringify([1, 2, 3].values().windows(2, 'allow-partial').toArray()));
+            function errorOf(f) { log.length = 0; try { f(); } catch (e) { return e.name + ':' + log.join(','); } }
+            console.log(errorOf(() => logging(1).chunks(0)), '|', errorOf(() => logging(1).chunks(1.5)), '|', errorOf(() => logging(1).chunks('1')));
+            console.log(errorOf(() => logging(1).windows(2 ** 32)), '|', errorOf(() => logging(1).windows(2, 'sometimes')));
+            """);
+        Assert.Equal("""
+            0 [object Iterator Helper] true
+            [1,2] next 1,next 2
+            [[3,4],[5]] next 1,next 2,next 3,next 4,next 5,next 6
+            [[1,2,3],[2,3,4],[3,4,5]]
+            [] [[1,2]]
+            [[1,2],[2,3]]
+            RangeError:return | TypeError:return | TypeError:return
+            RangeError:return | TypeError:return
+            """, output);
+    }
+
+    [Fact]
+    public void IncludesAndJoinCloseTheReceiverWhenTheyAreDone()
+    {
+        var output = Run(Logging + """
+            console.log(logging(5).includes(3), log.join(','));
+            log.length = 0;
+            console.log(logging(3).includes(9), log.join(','));
+            log.length = 0;
+            console.log(logging(5).includes(2, 1), logging(5).includes(1, 1), logging(5).includes(4, Infinity), [NaN].values().includes(NaN), [-0].values().includes(0));
+            function errorOf(f) { log.length = 0; try { f(); } catch (e) { return e.name + ':' + log.join(','); } }
+            console.log(errorOf(() => logging(1).includes(1, -1)), '|', errorOf(() => logging(1).includes(1, 0.5)), '|', errorOf(() => logging(1).includes(1, '1')));
+            log.length = 0;
+            console.log(logging(3).join(), logging(3).join(' - '), ['a', null, undefined, 'b'].values().join(''), log.join(','));
+            var bad = { toString() { throw new Error('no'); } };
+            console.log(errorOf(() => logging(3).join(bad)), '|', errorOf(() => [bad].values().join()));
+            console.log(errorOf(() => Iterator.prototype.join.call(1)));
+            """);
+        Assert.Equal("""
+            true next 1,next 2,next 3,return
+            false next 1,next 2,next 3,next 4
+            true false false true true
+            RangeError:return | TypeError:return | TypeError:return
+            1,2,3 1 - 2 - 3 ab next 1,next 2,next 3,next 4,next 1,next 2,next 3,next 4
+            Error:return | Error:
+            TypeError:
+            """, output);
+    }
+
+    [Fact]
     public void WordsOfGermanJapaneseAndEmojiText()
     {
         var output = Run("""
