@@ -5,7 +5,10 @@ namespace ManagedWebEngine.Script.IL;
 /// <summary>
 /// ES modules of the own engine (#1416): the module map per realm (keyed by URL and type), loading through the host
 /// (<see cref="IScriptHost.ResolveModule"/>, <see cref="IScriptHost.LoadModule"/>, each URL once per realm), linking and
-/// evaluation as Cyclic Module Records with top-level await (ECMAScript 2025, 16.2.1.6), dynamic import() and JSON modules.
+/// evaluation as Cyclic Module Records with top-level await (ECMAScript 2025, 16.2.1.6), dynamic import() and JSON modules;
+/// import defer and the source phase imports (#1586, the proposals as test262 tests them): a deferred import links its
+/// module but evaluates only its asynchronous dependencies until the deferred namespace is used, and a source phase
+/// import of a JavaScript module is a SyntaxError (a JavaScript module has no module source object).
 /// </summary>
 internal sealed partial class Realm
 {
@@ -82,7 +85,7 @@ internal sealed partial class Realm
     private ModuleRecord CreateModule(string url, Parser.Program program, string text, int lineOffset = 0)
     {
         var module = new ModuleRecord(this, url) { LineOffset = lineOffset };
-        ModuleRequest Request(Literal source, IReadOnlyList<ImportAttribute> attributes)
+        ModuleRequest Request(Literal source, IReadOnlyList<ImportAttribute> attributes, ImportPhase phase = ImportPhase.Evaluation)
         {
             string? type = null;
             foreach (var attribute in attributes)
@@ -96,7 +99,7 @@ internal sealed partial class Realm
                 type = Convert.ToString(attribute.Value.Value);
             }
 
-            var request = new ModuleRequest((string)source.Value!, type);
+            var request = new ModuleRequest((string)source.Value!, type, phase);
             if (!module.Requests.Contains(request))
             {
                 module.Requests.Add(request);
@@ -112,12 +115,13 @@ internal sealed partial class Realm
             switch (statement)
             {
                 case ImportDeclaration import:
-                    var importRequest = Request(import.Source, import.Attributes);
+                    var importRequest = Request(import.Source, import.Attributes, import.Phase);
                     foreach (var specifier in import.Specifiers)
                     {
                         module.Imports.Add(specifier switch
                         {
-                            ImportDefaultSpecifier d => new ImportEntry(importRequest, "default", d.Local.Name),
+                            ImportDefaultSpecifier d => new ImportEntry(importRequest,
+                                import.Phase == ImportPhase.Source ? ModuleRecord.SourceImport : "default", d.Local.Name),
                             ImportNamespaceSpecifier n => new ImportEntry(importRequest, null, n.Local.Name),
                             ImportSpecifier s => new ImportEntry(importRequest, NameOf(s.Imported), s.Local.Name),
                             _ => throw new NotSupportedSyntaxException(specifier.GetType().Name),
@@ -390,8 +394,13 @@ internal sealed partial class Realm
             var slot = module.Scope.Names[import.LocalName].Index;
             if (import.ImportName is null)
             {
-                module.Env.Slots[slot] = imported.GetNamespace();
+                module.Env.Slots[slot] = import.Request.Phase == ImportPhase.Defer ? imported.GetDeferredNamespace() : imported.GetNamespace();
                 continue;
+            }
+
+            if (import.ImportName == ModuleRecord.SourceImport)
+            {
+                throw Operations.SyntaxError(ModuleRecord.SourceUnavailable(import.Request.Specifier));
             }
 
             var resolution = imported.ResolveExport(import.ImportName, []);
@@ -402,8 +411,13 @@ internal sealed partial class Realm
                     : $"The requested module '{import.Request.Specifier}' contains conflicting star exports for name '{import.ImportName}'");
             }
 
+            if (resolution.BindingName == ModuleRecord.SourceImport)
+            {
+                throw Operations.SyntaxError(ModuleRecord.SourceUnavailable(import.Request.Specifier));
+            }
+
             module.Env.Slots[slot] = resolution.BindingName is null
-                ? resolution.Module.GetNamespace()
+                ? resolution.Deferred ? resolution.Module.GetDeferredNamespace() : resolution.Module.GetNamespace()
                 : new ImportBinding(resolution.Module.Env, resolution.Module.Scope.Names[resolution.BindingName].Index);
         }
 
@@ -486,9 +500,26 @@ internal sealed partial class Realm
         module.DfsIndex = module.DfsAncestorIndex = index++;
         module.PendingAsyncDependencies = 0;
         stack.Add(module);
+        // A deferred import evaluates only the asynchronous modules below it now; a source phase import evaluates nothing.
+        var evaluationList = new List<ModuleRecord>();
         foreach (var request in module.Requests)
         {
-            var required = module.Loaded[request];
+            var requested = module.Loaded[request];
+            var modules = request.Phase switch
+            {
+                ImportPhase.Defer => GatherAsynchronousTransitiveDependencies(requested, [], []),
+                ImportPhase.Source => [],
+                _ => [requested],
+            };
+            foreach (var m in modules.Where(m => !evaluationList.Contains(m)))
+            {
+                evaluationList.Add(m);
+            }
+        }
+
+        foreach (var evaluated in evaluationList)
+        {
+            var required = evaluated;
             index = InnerModuleEvaluation(required, stack, index);
             if (required.Status == ModuleStatus.Evaluating)
             {
@@ -540,6 +571,79 @@ internal sealed partial class Realm
         }
 
         return index;
+    }
+
+    /// <summary>
+    /// GatherAsynchronousTransitiveDependencies (import defer): the modules with top-level await below a deferred import,
+    /// which are evaluated at once; the search stops at them and at modules that are evaluating or evaluated.
+    /// </summary>
+    private static List<ModuleRecord> GatherAsynchronousTransitiveDependencies(ModuleRecord module, HashSet<ModuleRecord> seen,
+        List<ModuleRecord> result)
+    {
+        if (!seen.Add(module) || module.Status is ModuleStatus.Evaluating or ModuleStatus.Evaluated || module.Code is null)
+        {
+            return result;
+        }
+
+        if (module.HasTopLevelAwait)
+        {
+            if (!result.Contains(module))
+            {
+                result.Add(module);
+            }
+
+            return result;
+        }
+
+        foreach (var request in module.Requests)
+        {
+            GatherAsynchronousTransitiveDependencies(module.Loaded[request], seen, result);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// ReadyForSyncExecution (import defer): the module and every module below it are evaluated already, or can be
+    /// evaluated now without top-level await and without one of them evaluating.
+    /// </summary>
+    private static bool ReadyForSyncExecution(ModuleRecord module, HashSet<ModuleRecord> seen)
+    {
+        if (!seen.Add(module) || module.Status == ModuleStatus.Evaluated)
+        {
+            return true;
+        }
+
+        if (module.Status is ModuleStatus.Evaluating or ModuleStatus.EvaluatingAsync || module.HasTopLevelAwait)
+        {
+            return false;
+        }
+
+        return module.Requests.All(request => ReadyForSyncExecution(module.Loaded[request], seen));
+    }
+
+    /// <summary>
+    /// EnsureDeferredNamespaceEvaluation (import defer): evaluates the module of a deferred namespace synchronously on its
+    /// first use; a TypeError while it or a module below it evaluates or awaits, its evaluation error otherwise.
+    /// </summary>
+    public void EnsureDeferredEvaluation(ModuleRecord module)
+    {
+        if (module.Status == ModuleStatus.Evaluated && !module.HasError)
+        {
+            return;
+        }
+
+        if (!ReadyForSyncExecution(module, []))
+        {
+            throw Operations.TypeError($"Cannot evaluate the deferred module {module.Url} while it or a module it imports is evaluating");
+        }
+
+        var promise = EvaluateGraph(module);
+        if (promise.State == PromiseState.Rejected)
+        {
+            promise.IsHandled = true;
+            throw new JsThrow(promise.Result);
+        }
     }
 
     private void ExecuteModule(ModuleRecord module)
@@ -662,7 +766,8 @@ internal sealed partial class Realm
     /// import(specifier, options) (13.3.10.1): a promise of the module's namespace; loads, links and evaluates the graph in
     /// this job (the host fetches synchronously), so an error anywhere rejects the promise.
     /// </summary>
-    public object DynamicImport(object specifier, object options, ModuleRecord? referrer, string? functionScriptUrl = null)
+    public object DynamicImport(object specifier, object options, ModuleRecord? referrer, string? functionScriptUrl = null,
+        ImportPhase phase = ImportPhase.Evaluation)
     {
         var promise = new JsPromise(PromisePrototype);
         try
@@ -714,8 +819,38 @@ internal sealed partial class Realm
                 try
                 {
                     var module = LoadRequest(text, type, referrerUrl);
+                    if (phase == ImportPhase.Source)
+                    {
+                        // import.source(): only a module with a module source object (none of JavaScript and JSON) resolves.
+                        throw Operations.SyntaxError(ModuleRecord.SourceUnavailable(text));
+                    }
+
                     LoadGraph(module);
                     Link(module);
+                    if (phase == ImportPhase.Defer)
+                    {
+                        // import.defer(): the asynchronous modules below it are evaluated, the module itself on first use.
+                        var pending = GatherAsynchronousTransitiveDependencies(module, [], []);
+                        var remaining = pending.Count;
+                        if (remaining == 0)
+                        {
+                            ResolvePromise(promise, module.GetDeferredNamespace());
+                        }
+
+                        foreach (var dependency in pending)
+                        {
+                            PerformPromiseThen(EvaluateGraph(dependency), _ =>
+                            {
+                                if (--remaining == 0)
+                                {
+                                    ResolvePromise(promise, module.GetDeferredNamespace());
+                                }
+                            }, error => RejectPromise(promise, error));
+                        }
+
+                        return;
+                    }
+
                     var evaluation = EvaluateGraph(module);
                     PerformPromiseThen(evaluation, _ => ResolvePromise(promise, module.GetNamespace()), error => RejectPromise(promise, error));
                 }

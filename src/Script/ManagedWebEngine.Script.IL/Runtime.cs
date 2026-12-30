@@ -80,11 +80,12 @@ internal static partial class Runtime
         new ScriptFunctionObject(R, template, closure) { ScriptUrl = creator is null ? R.RunningScriptUrl : creator.ScriptUrl };
 
     /// <summary>
-    /// import(specifier, options) of a module (<paramref name="referrer"/>) or a script (null), in the code of
-    /// <paramref name="callee"/> (null: top-level code).
+    /// import(specifier, options), import.defer() and import.source() (<paramref name="phase"/>) of a module
+    /// (<paramref name="referrer"/>) or a script (null), in the code of <paramref name="callee"/> (null: top-level code).
     /// </summary>
-    public static object DynamicImport(object specifier, object options, ModuleRecord? referrer, ScriptFunctionObject? callee) =>
-        R.DynamicImport(specifier, options, referrer, callee?.ScriptUrl);
+    public static object DynamicImport(object specifier, object options, ModuleRecord? referrer, ScriptFunctionObject? callee,
+        ImportPhase phase) =>
+        R.DynamicImport(specifier, options, referrer, callee?.ScriptUrl, phase);
 
     /// <summary>A variable's value as code reads it: a lazily concatenated string (#1419) flattened.</summary>
     public static object Flat(object value) => value is JsRope rope ? rope.ToString() : value;

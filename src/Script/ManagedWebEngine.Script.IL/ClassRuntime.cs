@@ -325,7 +325,20 @@ internal static class ClassRuntime
             return;
         }
 
-        var key = (string)field.Key;
+        if (field.Key is not string key)
+        {
+            // A symbol key: CreateDataPropertyOrThrow through the internal method, so an exotic receiver (a module
+            // namespace, a proxy) answers itself.
+            if (!receiver.DefineOwnProperty(field.Key,
+                    new PropertyDescriptor { Value = value, HasValue = true, Writable = true, Enumerable = true, Configurable = true }))
+            {
+                throw Operations.TypeError($"Cannot define property {field.Key}");
+            }
+
+            RunExtraInitializers(receiver, field);
+            return;
+        }
+
         if (receiver.GetOwn(key) is { } existing && (existing.Flags & PropertyFlags.Configurable) == 0)
         {
             throw Operations.TypeError($"Cannot redefine property: {key}");
