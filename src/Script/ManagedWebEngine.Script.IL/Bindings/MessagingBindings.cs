@@ -28,6 +28,7 @@ internal sealed class MessagingBindings
     private readonly object _deliverError;
     private readonly object _deliverBroadcast;
     private readonly object _deliverWindow;
+    private readonly object _windowOf = Undefined.Value;
     private int _lastHandle;
 
     public MessagingBindings(Realm realm, DomBindings bindings, ScriptWorkerScope? worker)
@@ -137,6 +138,7 @@ internal sealed class MessagingBindings
         _deliverError = Operations.Get(installed, "deliverError");
         _deliverBroadcast = Operations.Get(installed, "deliverBroadcast");
         _deliverWindow = Operations.Get(installed, "deliverWindow");
+        _windowOf = Operations.Get(installed, "windowOf");
         if (worker is not null)
         {
             return;
@@ -345,7 +347,11 @@ internal sealed class MessagingBindings
         Set(native, "wParent", args => WindowHandle(WindowAt(args)?.Parent));
         Set(native, "wTop", args => WindowHandle(WindowAt(args)?.Top));
         Set(native, "wLength", args => (double)(WindowAt(args)?.Length ?? 0));
-        // No forwarder into another realm of the page: every other window is the restricted proxy.
+        // A window of this page's frame tree whose document is of the same origin, in a realm of this engine (#1582): its global
+        // object itself, since the realms share one heap; every other window is the restricted proxy, with no forwarder.
+        Set(native, "wDirect", args => WindowAt(args) is { SamePage: true, SameOriginRealm: Realm { Bindings: not null } frame } && frame != _realm
+            ? frame.GlobalObject
+            : null!);
         Set(native, "wSamePage", _ => false);
         Set(native, "wForwarder", args => Arg(args, 1));
         Set(native, "wNavigate", args =>
@@ -358,6 +364,12 @@ internal sealed class MessagingBindings
             return Undefined.Value;
         });
     }
+
+    /// <summary>
+    /// The script object of <paramref name="window"/> in this realm (iframe.contentWindow): the global object for the realm's own
+    /// window or a same-origin window of the page, the restricted window otherwise; null for none.
+    /// </summary>
+    public object WindowObject(IScriptWindow? window) => Operations.Call(_windowOf, Undefined.Value, [WindowHandle(window)], "windowOf");
 
     private IScriptWindow? WindowAt(object[] args) => _windows.GetValueOrDefault(Handle(args));
 

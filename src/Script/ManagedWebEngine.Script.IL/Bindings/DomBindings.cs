@@ -51,6 +51,7 @@ internal sealed partial class DomBindings
         SetUpElementInternals();
         SetUpCustomElements();
         SetUpCssom();
+        SetUpFrames();
     }
 
     public Realm Realm { get; }
@@ -68,7 +69,7 @@ internal sealed partial class DomBindings
         HistoryInterface(), NavigatorInterface(), ScreenInterface(), MediaQueryListInterface(), MediaQueryListEventInterface(),
         PictureInPictureWindowInterface(), PictureInPictureEventInterface(), .. GeometryInterfaces(),
         .. PerformanceInterfaces(), .. ObserverInterfaces(), NodeInterface(), DocumentInterface(), DocumentFragmentInterface(),
-        DocumentTypeInterface(), CharacterDataInterface(), TextInterface(), CommentInterface(), ElementInterface(),
+        DocumentTypeInterface(), CharacterDataInterface(), TextInterface(), CommentInterface(), ProcessingInstructionInterface(), ElementInterface(),
         .. CollectionInterfaces(), .. HtmlInterfaceDefinitions(), .. RangeInterfaces(), .. ShadowDomInterfaces(), .. CssomInterfaces(),
         CustomElementRegistryInterface(), .. ElementInternalsInterfaces(),
     ];
@@ -230,6 +231,7 @@ internal sealed partial class DomBindings
         DocumentFragment => "DocumentFragment",
         DocumentType => "DocumentType",
         Comment => "Comment",
+        ProcessingInstruction => "ProcessingInstruction",
         Dom.Text => "Text",
         CharacterData => "CharacterData",
         Element { IsHtml: true } element => _htmlInterfaceByLocalName.GetValueOrDefault(element.LocalName, "HTMLElement"),
@@ -307,7 +309,9 @@ internal sealed partial class DomBindings
         where T : class =>
         thisValue switch
         {
-            HostObject { Target: T target } wrapper when wrapper.Bindings == this => target,
+            // A wrapper of another realm of this engine passes too (WebIDL's brand check is by interface, not by realm): only a
+            // same-origin frame's realm reaches it, since the realms share one heap (#1582).
+            HostObject { Target: T target } => target,
             // The global object is the window's wrapper; undefined is the global object for its operations (WebIDL [Global]).
             _ when (ReferenceEquals(thisValue, Realm.GlobalObject) || thisValue is Undefined) && Window is T window => window,
             _ => throw Operations.TypeError("Illegal invocation"),

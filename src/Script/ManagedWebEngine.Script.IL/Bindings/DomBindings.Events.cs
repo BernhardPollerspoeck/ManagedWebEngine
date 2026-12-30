@@ -50,7 +50,8 @@ internal sealed partial class DomBindings
         {
             var target = This<EventTarget>(self);
             WebIdl.Require(args, 1, "EventTarget", "dispatchEvent");
-            if (args[0] is not HostObject { Target: Event @event } wrapper || wrapper.Bindings != this)
+            // An event of another realm of this engine is the same DOM event (a same-origin frame's, #1582): the realms share one heap.
+            if (args[0] is not HostObject { Target: Event @event })
             {
                 throw Operations.TypeError("Failed to execute 'dispatchEvent' on 'EventTarget': parameter 1 is not of type 'Event'.");
             }
@@ -148,6 +149,26 @@ internal sealed partial class DomBindings
         new ConstantMember("AT_TARGET", 2),
         new ConstantMember("BUBBLING_PHASE", 3),
     ]);
+
+    /// <summary>
+    /// document.createEvent (DOM standard 4.5): an uninitialized event of the interface the legacy name (ASCII case-insensitive)
+    /// stands for, of the interfaces this engine has, as Jint's; any other name throws NotSupportedError. initEvent initializes it.
+    /// </summary>
+    private Event CreateEvent(string name) => new string([.. name.Select(c => char.IsAsciiLetterUpper(c) ? (char)(c | 0x20) : c)]) switch
+    {
+        "event" or "events" or "htmlevents" or "svgevents" => new Event(string.Empty) { Initialized = false },
+        "customevent" => new CustomEvent(string.Empty) { Initialized = false },
+        "uievent" or "uievents" => new UIEvent(string.Empty) { Initialized = false },
+        "mouseevent" or "mouseevents" => new MouseEvent(string.Empty) { Initialized = false },
+        "keyboardevent" => new KeyboardEvent(string.Empty) { Initialized = false },
+        "focusevent" => new FocusEvent(string.Empty) { Initialized = false },
+        "compositionevent" => new CompositionEvent(string.Empty) { Initialized = false },
+        "dragevent" => new DragEvent(string.Empty) { Initialized = false },
+        "hashchangeevent" => new HashChangeEvent(string.Empty) { Initialized = false },
+        "beforeunloadevent" => new BeforeUnloadEvent(string.Empty) { Initialized = false },
+        _ => throw new DomException("NotSupportedError",
+            $"Failed to execute 'createEvent' on 'Document': The provided event type ('{name}') is invalid."),
+    };
 
     private ScriptListener ListenerOf(JsObject callback) => _listeners.GetValue(callback, key => new ScriptListener(this, key));
 

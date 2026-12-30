@@ -185,6 +185,9 @@ internal sealed partial class DomBindings
         yield return new FunctionMember("@@iterator", (JsFunction)array.GetOwn("values")!.Value, Enumerable: false);
     }
 
+    // The elements whose click() runs (HTML's "click in progress flag").
+    private readonly HashSet<Element> _clicksInProgress = new(ReferenceEqualityComparer.Instance);
+
     private IEnumerable<InterfaceDefinition> HtmlInterfaceDefinitions()
     {
         yield return new InterfaceDefinition("HTMLElement", "Element", 0, null,
@@ -206,6 +209,31 @@ internal sealed partial class DomBindings
             new OperationMember("blur", 0, (self, _) =>
             {
                 FocusOperations.Blur(This<Element>(self));
+                return Undefined.Value;
+            }),
+            // click() (HTML 6.4.6): nothing for a disabled form control or while the element's click is in progress, otherwise a
+            // synthetic click, untrusted, that bubbles, is cancelable and composed.
+            new OperationMember("click", 0, (self, _) =>
+            {
+                var element = This<Element>(self);
+                if (element.LocalName is "button" or "input" or "select" or "textarea" or "fieldset" && FormValidation.IsDisabled(element)
+                    || !_clicksInProgress.Add(element))
+                {
+                    return Undefined.Value;
+                }
+
+                try
+                {
+                    element.DispatchEvent(new MouseEvent("click")
+                    {
+                        Bubbles = true, Cancelable = true, Composed = true, View = element.NodeDocument.DefaultView,
+                    });
+                }
+                finally
+                {
+                    _clicksInProgress.Remove(element);
+                }
+
                 return Undefined.Value;
             }),
             // innerText and outerText (HTML 3.2.7, #1403, #1571): the rendered text the host computes from the layout, set
@@ -238,6 +266,15 @@ internal sealed partial class DomBindings
                 var defaultType = definition.Name == "HTMLInputElement" ? "text" : "submit";
                 members.Add(new AttributeMember("type", self => AttributeReflection.EnumeratedType(This<Element>(self), defaultType),
                     (self, value) => This<Element>(self).SetAttribute("type", WebIdl.DomString(value))));
+                if (definition.Name == "HTMLInputElement")
+                {
+                    // checked reads and writes the form control state, which the attribute only initialises, as Jint's (#1180, #1582).
+                    members.Add(new AttributeMember("checked", self => FormControlState.IsChecked(This<Element>(self)), (self, value) =>
+                    {
+                        var element = This<Element>(self);
+                        element.GetOrCreateFormState(element.GetAttribute("value") ?? string.Empty).Checked = WebIdl.Boolean(value);
+                    }));
+                }
             }
 
             yield return new InterfaceDefinition(definition.Name, definition.Parent, 0, null, members, HtmlConstructor: true);

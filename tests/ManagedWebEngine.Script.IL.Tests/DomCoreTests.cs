@@ -46,6 +46,72 @@ public sealed class DomCoreTests
     }
 
     [Fact]
+    public void CreateEvent_makes_an_uninitialized_event_of_the_legacy_interface_name_that_initEvent_initializes() =>
+        // As Jint's (DOM standard 4.5, #1582): the name is ASCII case-insensitive, an unknown one throws NotSupportedError.
+        Assert.Equal("Event||false|InvalidStateError|true|true|true|1|true|false|CustomEvent|MouseEvent|true|KeyboardEvent|NotSupportedError", Run("""
+            const event = document.createEvent('HTMLEvents');
+            console.log(Object.prototype.toString.call(event).slice(8, -1));
+            console.log(event.type);
+            console.log(event.bubbles);
+            try { document.body.dispatchEvent(event); } catch (e) { console.log(e.name); }
+            event.initEvent('ping', true, true);
+            console.log(event.bubbles && event.cancelable && event.type === 'ping');
+            let calls = 0;
+            document.body.addEventListener('ping', e => { calls++; e.cancelBubble = true; console.log(e.cancelBubble); });
+            document.documentElement.addEventListener('ping', () => calls++);
+            console.log(document.body.dispatchEvent(event));
+            console.log(calls);
+            event.initEvent('ping', false, false);
+            console.log(event.cancelBubble === false && !event.bubbles);
+            console.log(event.defaultPrevented);
+            console.log(document.createEvent('customevent').constructor.name);
+            console.log(document.createEvent('MouseEvents').constructor.name);
+            console.log(document.createEvent('UIEvents') instanceof UIEvent);
+            console.log(document.createEvent('KeyboardEvent').constructor.name);
+            try { document.createEvent('NoSuchEvent'); } catch (e) { console.log(e.name); }
+            """));
+
+    [Fact]
+    public void Click_fires_an_untrusted_bubbling_click_but_not_at_a_disabled_control_or_inside_its_own_click() =>
+        // HTML 6.4.6 (#1582): a synthetic MouseEvent that bubbles, is cancelable and composed; a nested click() of the same
+        // element while its click runs does nothing.
+        Assert.Equal("click:MouseEvent:false:true:true:true|body|1|0", Run("""
+            const div = document.createElement('div');
+            document.body.append(div);
+            let count = 0;
+            div.addEventListener('click', e => {
+              count++;
+              console.log([e.type, e.constructor.name, e.isTrusted, e.bubbles, e.cancelable, e.composed].join(':'));
+              div.click();
+            });
+            document.body.addEventListener('click', e => console.log(e.currentTarget.tagName.toLowerCase()));
+            div.click();
+            console.log(count);
+            const button = document.createElement('button');
+            button.disabled = true;
+            document.body.append(button);
+            let disabledCount = 0;
+            button.addEventListener('click', () => disabledCount++);
+            button.click();
+            console.log(disabledCount);
+            """));
+
+    [Fact]
+    public void CreateProcessingInstruction_makes_a_processing_instruction_node() =>
+        // As Jint's (DOM standard 4.5, #1582): its target is its nodeName, data with "?>" throws InvalidCharacterError.
+        Assert.Equal("7|xml-stylesheet|xml-stylesheet|href=\"a.css\"|true|ProcessingInstruction|InvalidCharacterError|InvalidCharacterError", Run("""
+            const pi = document.createProcessingInstruction('xml-stylesheet', 'href="a.css"');
+            console.log(pi.nodeType);
+            console.log(pi.target);
+            console.log(pi.nodeName);
+            console.log(pi.data);
+            console.log(pi instanceof ProcessingInstruction && pi instanceof CharacterData && pi instanceof Node);
+            console.log(Object.prototype.toString.call(pi).slice(8, -1));
+            try { document.createProcessingInstruction('x', 'a?>b'); } catch (e) { console.log(e.name); }
+            try { document.createProcessingInstruction('a b', 'a'); } catch (e) { console.log(e.name); }
+            """));
+
+    [Fact]
     public void The_global_says_whether_the_realm_is_cross_origin_isolated() =>
         // As in Jint (#1571): a getter on the global; this realm is not isolated, so it has no SharedArrayBuffer either.
         Assert.Equal("false|true|undefined", Run("""

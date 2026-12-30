@@ -162,6 +162,18 @@ internal sealed partial class DomBindings
             return Wrap(document.CreateComment(WebIdl.DomString(args[0])));
         }),
         new OperationMember("createDocumentFragment", 0, (self, _) => Wrap(This<Document>(self).CreateDocumentFragment())),
+        new OperationMember("createProcessingInstruction", 2, (self, args) => Guard(() =>
+        {
+            var document = This<Document>(self);
+            WebIdl.Require(args, 2, "Document", "createProcessingInstruction");
+            return Wrap(document.CreateProcessingInstruction(WebIdl.DomString(args[0]), WebIdl.DomString(args[1])));
+        })),
+        new OperationMember("createEvent", 1, (self, args) => Guard(() =>
+        {
+            _ = This<Document>(self);
+            WebIdl.Require(args, 1, "Document", "createEvent");
+            return Wrap(CreateEvent(WebIdl.DomString(args[0])));
+        })),
         new OperationMember("getElementById", 1, (self, args) =>
         {
             var document = This<Document>(self);
@@ -249,6 +261,11 @@ internal sealed partial class DomBindings
 
     private InterfaceDefinition CommentInterface() => new("Comment", "CharacterData", 0,
         args => RealmDocument.CreateComment(WebIdl.Arg(args, 0) is Undefined ? string.Empty : WebIdl.DomString(args[0])), []);
+
+    private InterfaceDefinition ProcessingInstructionInterface() => new("ProcessingInstruction", "CharacterData", 0, null,
+    [
+        new AttributeMember("target", self => This<ProcessingInstruction>(self).Target),
+    ]);
 
     private InterfaceDefinition ElementInterface() => new("Element", "Node", 0, null,
     [

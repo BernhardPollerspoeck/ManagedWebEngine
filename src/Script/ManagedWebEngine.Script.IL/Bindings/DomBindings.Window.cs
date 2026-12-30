@@ -700,4 +700,17 @@ internal sealed partial class DomBindings
         var parts = property.TrimStart('-').Split('-');
         return parts[0] + string.Concat(parts.Skip(1).Select(part => part.Length == 0 ? part : char.ToUpperInvariant(part[0]) + part[1..]));
     }
+
+    /// <summary>
+    /// The frame's window and document on the iframe element (HTML 4.8.5, #1582), as Jint's: the frame realm's global object and
+    /// its own wrapper of the document while the frame's document is of the same origin, the restricted window and null otherwise.
+    /// </summary>
+    private void SetUpFrames() => DefineMembers(_prototypes["HTMLIFrameElement"],
+    [
+        new AttributeMember("contentWindow", self => Realm.Messaging?.WindowObject(Host.ContentWindow(This<Element>(self))) ?? null!),
+        new AttributeMember("contentDocument", self =>
+            Host.ContentWindow(This<Element>(self)) is { SamePage: true, SameOriginRealm: Realm { Bindings: { } frame } realm } && realm != Realm
+                ? frame.Wrap(frame.Document)
+                : null!),
+    ], null);
 }
