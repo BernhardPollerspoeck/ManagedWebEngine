@@ -1003,6 +1003,7 @@ public sealed class WindowApiTests
               onmessage = () => {
                 const iframe = document.querySelector('iframe'), w = iframe.contentWindow;
                 console.log('restricted', iframe.contentDocument, typeof w.postMessage, w.closed, w.parent === window, typeof w.location);
+                try { Object.getPrototypeOf(w); Object.keys(w); 'postMessage' in w; console.log('reflect ok'); } catch (e) { console.log('reflect', e.name); }
                 for (const access of [() => w.document, () => w.secret, () => { w.secret = 2; }, () => w.alert('x')]) {
                   try { access(); console.log('reached'); } catch (e) { console.log('blocked', e.name, e instanceof DOMException, e.message); }
                 }
@@ -1013,6 +1014,7 @@ public sealed class WindowApiTests
 
         var console = session.Console();
         Assert.Contains("restricted null function false true object", console);
+        Assert.Contains("reflect ok", console);
         Assert.Equal(4, console.Count(line =>
             line == "blocked SecurityError true Blocked a frame with origin \"https://window.test\" from accessing a cross-origin frame."));
         Assert.DoesNotContain("reached", console);
@@ -1077,17 +1079,22 @@ public sealed class WindowApiTests
             </script>"></iframe>
             <script>
               const iframe = document.querySelector('iframe');
-              let kept;
+              let kept, keptGetter, keptFunction;
               onmessage = (e) => {
                 console.log('page got', e.data, e.source === iframe.contentWindow);
                 if (e.data === 'ready') {
                   kept = iframe.contentWindow;
+                  keptGetter = Object.getOwnPropertyDescriptor(kept, 'scrollY')?.get ?? (() => kept.scrollY);
+                  keptFunction = kept.scrollTo;
                   console.log('same', kept.value, kept === iframe.contentWindow, kept.document === iframe.contentDocument);
                   kept.postMessage('ping', '*');
                 } else if (e.data === 're-ping') {
                   kept.location.href = 'data:text/html,<script>parent.postMessage(`second`, `*`)<\/script>';
                 } else {
                   try { console.log('after', kept.value); } catch (error) { console.log('after', error.name, iframe.contentDocument, kept === iframe.contentWindow); }
+                  // What was taken from the frame's window before no longer reaches the next, cross-origin document.
+                  try { console.log('kept getter reached', keptGetter.call(null)); } catch (error) { console.log('kept getter blocked'); }
+                  try { keptFunction.call(null, 0, 10); console.log('kept function reached'); } catch (error) { console.log('kept function blocked'); }
                 }
               };
             </script>
@@ -1104,6 +1111,8 @@ public sealed class WindowApiTests
         Assert.Contains("page got re-ping true", console);
         Assert.Contains("page got second true", console);
         Assert.Contains("after SecurityError null true", console);
+        Assert.Contains("kept getter blocked", console);
+        Assert.Contains("kept function blocked", console);
     }
 
     [Fact]

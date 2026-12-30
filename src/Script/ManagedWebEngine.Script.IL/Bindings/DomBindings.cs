@@ -138,21 +138,33 @@ internal sealed partial class DomBindings
     /// </summary>
     private void DefineMembers(JsObject target, IEnumerable<InterfaceMember> members, JsObject? interfaceObject)
     {
+        // The window's members on the global object read and drive the host, which after the realm's end serves the browsing
+        // context's next document (maybe of another origin): a member kept from a frame's window no longer acts then (#1582).
+        var window = ReferenceEquals(target, Realm.GlobalObject);
         foreach (var member in members)
         {
             switch (member)
             {
                 case OperationMember operation:
                     target.DefineOwn(operation.Name, new PropertySlot(
-                        new NativeFunction(Realm, operation.Name, operation.Length, (self, args) => Guard(() => operation.Call(self, args))), PropertyFlags.All));
+                        new NativeFunction(Realm, operation.Name, operation.Length, (self, args) => Guard(() =>
+                        {
+                            EnsureLiveWindow(window);
+                            return operation.Call(self, args);
+                        })), PropertyFlags.All));
                     break;
                 case AttributeMember attribute:
-                    var getter = new NativeFunction(Realm, "get " + attribute.Name, 0, (self, _) => Guard(() => attribute.Get(self)));
+                    var getter = new NativeFunction(Realm, "get " + attribute.Name, 0, (self, _) => Guard(() =>
+                    {
+                        EnsureLiveWindow(window);
+                        return attribute.Get(self);
+                    }));
                     object setter = attribute.Set is { } set
                         ? new NativeFunction(Realm, "set " + attribute.Name, 1, (self, args) =>
                         {
                             return Guard(() =>
                             {
+                                EnsureLiveWindow(window);
                                 set(self, WebIdl.Arg(args, 0));
                                 return Undefined.Value;
                             });
@@ -314,6 +326,15 @@ internal sealed partial class DomBindings
             _ when (ReferenceEquals(thisValue, Realm.GlobalObject) || thisValue is Undefined) && !Realm.Disposed && Window is T window => window,
             _ => throw Operations.TypeError("Illegal invocation"),
         };
+
+    /// <summary>Throws for a member of the window (<paramref name="window"/>) once the realm is disposed (#1582).</summary>
+    private void EnsureLiveWindow(bool window)
+    {
+        if (window && Realm.Disposed)
+        {
+            throw new DomException("InvalidStateError", "The window's document is no longer active.");
+        }
+    }
 
     /// <summary>
     /// Whether this realm takes <paramref name="wrapper"/> as the DOM object it wraps (#1582): a wrapper of this realm, or of

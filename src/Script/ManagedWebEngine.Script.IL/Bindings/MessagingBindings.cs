@@ -36,14 +36,16 @@ internal sealed class MessagingBindings
     /// The window forwarder (#1582, as Jint's JintRealm.Forwarding): a proxy that asks on every access whether the frame's window
     /// is of the same origin (wFrame). Then it reaches that realm's global object, except for the windows and postMessage, which
     /// stay with the restricted window so they keep their identity in this realm and postMessage sends as this realm (its origin
-    /// and event.source). Otherwise only the restricted window's cross-origin properties answer and everything else throws a
-    /// SecurityError. The frame's functions come wrapped so that the forwarder as their this is the frame's global object.
+    /// and event.source). Otherwise only the restricted window's cross-origin properties answer (<see cref="WindowProxyKeys"/>,
+    /// shared with Jint), its prototype is null, and everything else throws a SecurityError. The frame's functions come wrapped
+    /// so that the forwarder as their this is the frame's global object. A property the frame's global object gets as
+    /// non-configurable is mirrored on the proxy's target, which the proxy invariants ask for.
     /// </summary>
     private const string ForwarderSource = """
-        (native) => (handle, restricted) => {
+        (native, crossOriginKeys, fromRestrictedKeys) => (handle, restricted) => {
           'use strict';
-          const crossOrigin = new Set(['window', 'self', 'location', 'close', 'closed', 'focus', 'blur', 'frames', 'length', 'top', 'opener', 'parent', 'postMessage']);
-          const fromRestricted = new Set(['window', 'self', 'frames', 'top', 'opener', 'parent', 'postMessage']);
+          const crossOrigin = new Set(crossOriginKeys.split(' '));
+          const fromRestricted = new Set(fromRestrictedKeys.split(' '));
           const functions = new WeakMap();
           const reached = () => native.wFrame(handle) ?? native.wCrossOrigin();
           const answersCrossOrigin = (key) => typeof key !== 'string' || key === 'then' || crossOrigin.has(key);
@@ -75,15 +77,31 @@ internal sealed class MessagingBindings
               const global = native.wFrame(handle);
               return global !== null ? key in global : answersCrossOrigin(key) && key in restricted;
             },
-            deleteProperty: (_, key) => delete reached()[key],
-            defineProperty: (_, key, descriptor) => Reflect.defineProperty(reached(), key, descriptor),
-            getOwnPropertyDescriptor(_, key) {
-              const descriptor = Reflect.getOwnPropertyDescriptor(reached(), key);
-              if (descriptor !== undefined) descriptor.configurable = true;
+            deleteProperty: (_, key) => Reflect.deleteProperty(reached(), key),
+            defineProperty(target, key, descriptor) {
+              const global = reached();
+              if (!Reflect.defineProperty(global, key, descriptor)) return false;
+              const defined = Reflect.getOwnPropertyDescriptor(global, key);
+              if (defined !== undefined && !defined.configurable) Reflect.defineProperty(target, key, defined);
+              return true;
+            },
+            getOwnPropertyDescriptor(target, key) {
+              const global = native.wFrame(handle);
+              if (global === null && !answersCrossOrigin(key)) native.wCrossOrigin();
+              const descriptor = Reflect.getOwnPropertyDescriptor(global ?? restricted, key);
+              if (descriptor !== undefined && Reflect.getOwnPropertyDescriptor(target, key) === undefined) descriptor.configurable = true;
               return descriptor;
             },
-            ownKeys: () => Reflect.ownKeys(reached()),
-            getPrototypeOf: () => Object.getPrototypeOf(reached()),
+            ownKeys(target) {
+              const global = native.wFrame(handle);
+              const keys = global !== null ? Reflect.ownKeys(global) : [...crossOrigin];
+              for (const key of Reflect.ownKeys(target)) if (!keys.includes(key)) keys.push(key);
+              return keys;
+            },
+            getPrototypeOf() {
+              const global = native.wFrame(handle);
+              return global !== null ? Object.getPrototypeOf(global) : null;
+            },
           });
           return outer;
         }
@@ -192,7 +210,8 @@ internal sealed class MessagingBindings
 
         if (worker is null)
         {
-            _forwarderFactory = realm.RunBindingScript(ForwarderSource, MessagingScript.SourceUrl, [native]);
+            _forwarderFactory = realm.RunBindingScript(ForwarderSource, MessagingScript.SourceUrl,
+                [native, string.Join(' ', WindowProxyKeys.CrossOrigin), string.Join(' ', WindowProxyKeys.FromRestricted)]);
         }
 
         var installed = realm.RunBindingScript(MessagingScript.Source, MessagingScript.SourceUrl, [native]);
