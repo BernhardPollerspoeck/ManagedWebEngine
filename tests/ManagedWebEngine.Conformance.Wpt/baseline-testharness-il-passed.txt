@@ -253,7 +253,7 @@ dom/events/event-listener-not-fully-active-adopted-node.html	Adopting the target
 dom/events/event-listener-not-fully-active-adopted-node.html	Event from a node created in a removed iframe's realm still reaches listeners in this document
 dom/events/event-listener-not-fully-active-callback.html	Listener added from a removed iframe, with a fully active target and callback
 dom/events/event-listener-not-fully-active-target.html	AbortSignal from a removed iframe is still aborted
-dom/events/event-listener-not-fully-active-target.html	It is the target's global that matters, not the event's
+dom/events/event-listener-not-fully-active-target.html	Compiled event handler content attribute on an element in a removed iframe
 dom/events/event-listener-not-fully-active-target.html	dispatchEvent() on an EventTarget in a removed iframe returns true
 dom/events/event-src-element-nullable.html	Event srcElement should be nullable
 dom/events/label-default-action.html	Label default action should not trigger when clicked button removes itself

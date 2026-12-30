@@ -267,10 +267,6 @@ public static class MessagingScript
           const windowOf = (handle) => {
             if (handle === null || handle === undefined) return null;
             if (handle === 0) return globalThis;
-            // An engine whose realms share one heap gives a window of this page of the same origin as its global object itself
-            // (native.wDirect, the own engine), asked on every access since the window can navigate; Jint has no wDirect.
-            const direct = native.wDirect && native.wDirect(handle);
-            if (direct) return direct;
             let proxy = proxies.get(handle);
             if (proxy) return proxy;
             const navigate = (url) => native.wNavigate(handle, String(url));

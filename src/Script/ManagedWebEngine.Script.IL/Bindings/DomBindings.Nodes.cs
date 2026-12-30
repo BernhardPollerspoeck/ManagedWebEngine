@@ -493,7 +493,7 @@ internal sealed partial class DomBindings
         var items = new List<object>(args.Length);
         foreach (var arg in args)
         {
-            items.Add(arg is HostObject { Target: Node node } wrapper && wrapper.Bindings == this ? node : WebIdl.DomString(arg));
+            items.Add(arg is HostObject { Target: Node node } wrapper && Reaches(wrapper) ? node : WebIdl.DomString(arg));
         }
 
         return items;
@@ -502,7 +502,7 @@ internal sealed partial class DomBindings
     private Node NodeArg(object[] args, int index, string interfaceName, string operation)
     {
         WebIdl.Require(args, index + 1, interfaceName, operation);
-        return args[index] is HostObject { Target: Node node } wrapper && wrapper.Bindings == this
+        return args[index] is HostObject { Target: Node node } wrapper && Reaches(wrapper)
             ? node
             : throw Operations.TypeError($"Failed to execute '{operation}' on '{interfaceName}': parameter {index + 1} is not of type 'Node'.");
     }

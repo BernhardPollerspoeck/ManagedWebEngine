@@ -185,8 +185,8 @@ internal sealed partial class DomBindings
         yield return new FunctionMember("@@iterator", (JsFunction)array.GetOwn("values")!.Value, Enumerable: false);
     }
 
-    // The elements whose click() runs (HTML's "click in progress flag").
-    private readonly HashSet<Element> _clicksInProgress = new(ReferenceEqualityComparer.Instance);
+    // HTML's "click in progress flag" of each element whose click() runs, kept with the element for every realm that reaches it.
+    private static readonly ConditionalWeakTable<Element, object> ClicksInProgress = new();
 
     private IEnumerable<InterfaceDefinition> HtmlInterfaceDefinitions()
     {
@@ -217,7 +217,7 @@ internal sealed partial class DomBindings
             {
                 var element = This<Element>(self);
                 if (element.LocalName is "button" or "input" or "select" or "textarea" or "fieldset" && FormValidation.IsDisabled(element)
-                    || !_clicksInProgress.Add(element))
+                    || !ClicksInProgress.TryAdd(element, element))
                 {
                     return Undefined.Value;
                 }
@@ -231,7 +231,7 @@ internal sealed partial class DomBindings
                 }
                 finally
                 {
-                    _clicksInProgress.Remove(element);
+                    ClicksInProgress.Remove(element);
                 }
 
                 return Undefined.Value;

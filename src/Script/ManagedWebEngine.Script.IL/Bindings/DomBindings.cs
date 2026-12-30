@@ -302,20 +302,29 @@ internal sealed partial class DomBindings
     }
 
     /// <summary>
-    /// The brand check of an operation or attribute: <paramref name="thisValue"/> is a wrapper of this realm around a
-    /// <typeparamref name="T"/>; anything else is the TypeError "Illegal invocation".
+    /// The brand check of an operation or attribute: <paramref name="thisValue"/> is a wrapper around a <typeparamref name="T"/>
+    /// that this realm reaches (<see cref="Reaches"/>); anything else is the TypeError "Illegal invocation".
     /// </summary>
     public T This<T>(object thisValue)
         where T : class =>
         thisValue switch
         {
-            // A wrapper of another realm of this engine passes too (WebIDL's brand check is by interface, not by realm): only a
-            // same-origin frame's realm reaches it, since the realms share one heap (#1582).
-            HostObject { Target: T target } => target,
+            HostObject { Target: T target } wrapper when Reaches(wrapper) => target,
             // The global object is the window's wrapper; undefined is the global object for its operations (WebIDL [Global]).
-            _ when (ReferenceEquals(thisValue, Realm.GlobalObject) || thisValue is Undefined) && Window is T window => window,
+            _ when (ReferenceEquals(thisValue, Realm.GlobalObject) || thisValue is Undefined) && !Realm.Disposed && Window is T window => window,
             _ => throw Operations.TypeError("Illegal invocation"),
         };
+
+    /// <summary>
+    /// Whether this realm takes <paramref name="wrapper"/> as the DOM object it wraps (#1582): a wrapper of this realm, or of
+    /// another realm of this engine that is not disposed. WebIDL's brand check is by interface, not by realm, and the realms
+    /// share one heap; only a frame of the same origin reaches another realm's wrappers (through the window forwarder of
+    /// <see cref="MessagingBindings"/>, which asks on every access). Another realm's wrappers are dead once it is disposed (a
+    /// frame that navigated away or was removed). A realm's own wrappers keep working on their DOM objects (DOM standard: an
+    /// event target of a document that is no longer fully active stays usable, only its listeners are skipped); what reads the
+    /// host, the window's members and the messaging natives, stops with the realm instead.
+    /// </summary>
+    internal bool Reaches(HostObject wrapper) => wrapper.Bindings == this || !wrapper.Bindings.Realm.Disposed;
 
     /// <summary>A member whose value does not depend on its object: the brand check, then the value.</summary>
     public object Branded<T>(object thisValue, object value)

@@ -167,7 +167,7 @@ internal sealed partial class DomBindings
             return Window;
         }
 
-        return value is HostObject { Target: EventTarget target } wrapper && wrapper.Bindings == this
+        return value is HostObject { Target: EventTarget target } wrapper && Reaches(wrapper)
             ? target
             : throw Operations.TypeError($"Failed to construct '{name}': Failed to read the '{member}' property: The provided value is not of type 'EventTarget'.");
     }

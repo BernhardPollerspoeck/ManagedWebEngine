@@ -530,6 +530,9 @@ internal sealed partial class Realm : IScriptRealm
     // The IndexedDB bindings of a realm with a document: their open transactions end with the realm (#1565).
     private readonly IndexedDbBindings? _indexedDb;
 
+    /// <summary>The realm's document is gone (<see cref="Dispose"/>): its bindings and natives no longer act (#1582).</summary>
+    internal bool Disposed => _disposed;
+
     public void Dispose()
     {
         _disposed = true;
