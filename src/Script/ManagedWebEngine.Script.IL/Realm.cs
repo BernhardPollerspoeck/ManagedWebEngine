@@ -200,7 +200,7 @@ internal sealed partial class Realm : IScriptRealm
     {
         var error = new JsError(ErrorPrototypes.GetValueOrDefault(name) ?? ErrorPrototype);
         error.SetHidden("message", message);
-        error.SetHidden("stack", (message.Length == 0 ? name : name + ": " + message) + error.Frames);
+        error.SetStack((message.Length == 0 ? name : name + ": " + message) + error.Frames);
         return error;
     }
 

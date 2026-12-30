@@ -54,7 +54,6 @@ internal static class FeatureSkipList
             .Concat(new[]
             {
                 "tail-call-optimization",
-                "error-stack-accessor",
                 "import-defer", "source-phase-imports", "source-phase-imports-module-source", "iterator-chunking",
                 "iterator-includes", "Iterator.prototype.join",
             }.Select(feature => new KeyValuePair<string, string>(feature, "not in the own engine's walking skeleton yet")))
