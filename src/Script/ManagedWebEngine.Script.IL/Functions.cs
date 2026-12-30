@@ -210,7 +210,8 @@ internal sealed class ScriptFunctionObject : JsFunction
         debugger?.Enter(this, thisValue);
         try
         {
-            return Template.Code(this, thisValue, arguments, Undefined.Value);
+            var result = Template.Code(this, thisValue, arguments, Undefined.Value);
+            return result is TailCall tail ? RunTailCalls(realm, debugger, tail) : result;
         }
         finally
         {
@@ -235,7 +236,8 @@ internal sealed class ScriptFunctionObject : JsFunction
         }
 
         realm.EnterCall(this);
-        realm.DebugState?.Enter(this, (object?)instance ?? Undefined.Value);
+        var debugger = realm.DebugState;
+        debugger?.Enter(this, (object?)instance ?? Undefined.Value);
         try
         {
             if (instance is null)
@@ -250,12 +252,64 @@ internal sealed class ScriptFunctionObject : JsFunction
             }
 
             var result = Template.Code(this, instance, arguments, newTarget);
+            if (result is TailCall tail)
+            {
+                result = RunTailCalls(realm, debugger, tail);
+            }
+
             return result is JsObject ? result : instance;
         }
         finally
         {
-            realm.DebugState?.Exit();
+            debugger?.Exit();
             realm.ExitCall();
         }
     }
+
+    /// <summary>
+    /// A call in tail position of strict code can be a proper tail call (#1587): <see cref="TailCall"/> marks a function's
+    /// result as the call it ends with. Only a plain [[Call]] of script code can be one: not a class constructor (it throws),
+    /// not an async function or generator (its body runs in a state machine of its own).
+    /// </summary>
+    public bool CanTailCall => !IsClassConstructor && !Template.IsAsync && !Template.IsGenerator;
+
+    /// <summary>
+    /// The proper tail calls (#1587): the callee of each takes over the frame of the function that ended with it, at the same
+    /// call depth (so the stack does not grow and the recursion limit counts it once), and the debugger's frame becomes the
+    /// callee's, until a function returns a value.
+    /// </summary>
+    private static object RunTailCalls(Realm realm, ILDebugger? debugger, TailCall tail)
+    {
+        object result = tail;
+        while (result is TailCall next)
+        {
+            var function = next.Function;
+            var thisValue = next.ThisValue;
+            if (function.Template.Kind != FunctionKind.Arrow && !function.Template.Strict)
+            {
+                thisValue = thisValue is null or Undefined ? realm.GlobalObject : thisValue is JsObject ? thisValue : Operations.ToObject(thisValue);
+            }
+
+            realm.ReplaceCall(function);
+            debugger?.Exit();
+            debugger?.Enter(function, thisValue);
+            result = function.Template.Code(function, thisValue, next.Arguments, Undefined.Value);
+        }
+
+        return result;
+    }
+}
+
+/// <summary>
+/// The result of a function whose strict code ends with a call in tail position (#1587): the call itself, which the caller's
+/// <see cref="ScriptFunctionObject.Call"/> (or Construct) makes once the function's frame is gone. Never a JavaScript value:
+/// only the compiled code of a function returns it, and only to those two.
+/// </summary>
+internal sealed class TailCall(ScriptFunctionObject function, object thisValue, object[] arguments)
+{
+    public ScriptFunctionObject Function { get; } = function;
+
+    public object ThisValue { get; } = thisValue;
+
+    public object[] Arguments { get; } = arguments;
 }

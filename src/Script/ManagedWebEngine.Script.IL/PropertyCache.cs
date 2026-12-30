@@ -228,4 +228,15 @@ internal sealed class PropertyCache(string key)
 
         return function.Call(target, arguments);
     }
+
+    /// <summary><see cref="Call"/> in tail position of strict code (#1587): a proper tail call where the method allows one.</summary>
+    public object TailCall(object target, object[] arguments, string description)
+    {
+        if (target is null or Undefined)
+        {
+            throw Operations.TypeError($"Cannot read properties of {Operations.ToString(target)} (reading '{Key}')");
+        }
+
+        return Runtime.TailCall(Get(target), target, arguments, description);
+    }
 }

@@ -45,7 +45,17 @@ internal sealed partial class Compiler
             };
             _fn.Jumps.Add(entry);
             // A using declaration in the head: each iteration's value is disposed at the end of that iteration.
-            var body = usingDeclaration is null ? Statement(loop.Body) : UsingIteration(usingDeclaration, value, loop.Body);
+            _forOfDepth++;
+            E body;
+            try
+            {
+                body = usingDeclaration is null ? Statement(loop.Body) : UsingIteration(usingDeclaration, value, loop.Body);
+            }
+            finally
+            {
+                _forOfDepth--;
+            }
+
             _fn.Jumps.Remove(entry);
             var top = E.Label("top");
             var iteration = E.Block(typeof(void),

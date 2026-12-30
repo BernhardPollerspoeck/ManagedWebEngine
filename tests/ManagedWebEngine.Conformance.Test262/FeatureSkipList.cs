@@ -53,7 +53,6 @@ internal static class FeatureSkipList
                 && feature.Key is not ("import-attributes" or "json-modules"))
             .Concat(new[]
             {
-                "tail-call-optimization",
                 "error-stack-accessor",
                 "import-defer", "source-phase-imports", "source-phase-imports-module-source", "iterator-chunking",
                 "iterator-includes", "Iterator.prototype.join",

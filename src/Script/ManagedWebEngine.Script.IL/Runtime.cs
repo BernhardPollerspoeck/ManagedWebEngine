@@ -236,6 +236,22 @@ internal static partial class Runtime
 
     public static JsObject CreateObject() => new(R.ObjectPrototype);
 
+    // ----- Proper tail calls (#1587): compiled into the calls in tail position of strict code -----
+
+    /// <summary>
+    /// A call in tail position: for a function that allows one (<see cref="ScriptFunctionObject.CanTailCall"/>) the
+    /// <see cref="IL.TailCall"/> the function returns to its caller's call, which makes it in the function's frame; any other
+    /// callee is called at once (a built-in, a bound function, a proxy, an async function, a generator, a class).
+    /// </summary>
+    public static object TailCall(object callee, object thisValue, object[] arguments, string description) =>
+        callee is ScriptFunctionObject { CanTailCall: true } function
+            ? new IL.TailCall(function, thisValue, arguments)
+            : Operations.Call(callee, thisValue, arguments, description);
+
+    /// <summary><see cref="Operations.CallMember"/> in tail position.</summary>
+    public static object TailCallMember(object target, object key, object[] arguments, string description) =>
+        TailCall(Operations.GetIndexed(target, key), target, arguments, description);
+
     // ----- The frames of Error.prototype.stack (Realm.Frames.cs): compiled into every call and construct -----
 
     /// <summary>A call's or construct's evaluated arguments: the frame is at its site (<see cref="CallSite"/>) from now on.</summary>
