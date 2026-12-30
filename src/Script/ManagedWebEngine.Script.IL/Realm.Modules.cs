@@ -843,13 +843,20 @@ internal sealed partial class Realm
 
                         foreach (var dependency in pending)
                         {
+                            // The first rejection settles the promise; later results of the other modules leave it as it is.
                             PerformPromiseThen(EvaluateGraph(dependency), _ =>
                             {
-                                if (--remaining == 0)
+                                if (--remaining == 0 && promise.State == PromiseState.Pending)
                                 {
                                     ResolvePromise(promise, module.GetDeferredNamespace());
                                 }
-                            }, error => RejectPromise(promise, error));
+                            }, error =>
+                            {
+                                if (promise.State == PromiseState.Pending)
+                                {
+                                    RejectPromise(promise, error);
+                                }
+                            });
                         }
 
                         return;
