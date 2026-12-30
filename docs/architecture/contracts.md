@@ -3398,7 +3398,14 @@ return an Iterator Helper: without generators in the compiler it is a CLR object
 (start, yielded, running, done; `next` while running is a TypeError), which pulls one value of the underlying iterator per
 `next`; its `return` closes flatMap's inner iterator, then the underlying one (in the start state only the underlying one).
 A throwing callback closes the underlying iterator, a throwing `next` of it does not; a non-callable argument or a bad limit
-closes the receiver before `next` is read (test262's current argument validation). `Iterator.from` returns an iterator that
+closes the receiver before `next` is read (test262's current argument validation). `chunks` and `windows` (#1584, iterator chunking) are
+Iterator Helpers too: they collect the underlying values in a buffer and yield a new array per chunk, or per window that
+then slides by one value; the size must be an integral Number from 1 to 2^32 - 1 (else a TypeError, or a RangeError out of
+range) and `windows`' `undersized` `"only-full"` (the default) or `"allow-partial"`, which yields a shorter iterator's
+values once. The last, shorter chunk does not step the exhausted iterator again. The eager `includes` (SameValueZero,
+`skippedElements` an integral Number up to 2^53 - 1 or +Infinity, no coercion) closes the iterator on a match; `join`
+(#1584) converts the separator once before `next` is read and every value but null and undefined with ToString, and
+closes the iterator only when one of those conversions throws. `Iterator.from` returns an iterator that
 inherits from Iterator.prototype as is and wraps any other in %WrapForValidIteratorPrototype%. `Intl.Segmenter`
 (`Builtins/Intl/Segmenter.cs`) computes a string's boundaries once per Segments object: graphemes are .NET's text elements;
 words and sentences apply the UAX #29 rules to those clusters (so WB4/SB5 and the emoji and regional indicator rules hold),

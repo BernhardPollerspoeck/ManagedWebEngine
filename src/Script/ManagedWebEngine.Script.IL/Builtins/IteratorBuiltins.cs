@@ -5,7 +5,8 @@ namespace ManagedWebEngine.Script.IL;
 /// <summary>
 /// The Iterator global and the iterator helpers (ECMAScript 2025, 27.1.3): Iterator.from, the lazy helpers map, filter,
 /// take, drop and flatMap, which return an Iterator Helper object, and the eager reduce, toArray, forEach, some, every and
-/// find on Iterator.prototype (#1418).
+/// find on Iterator.prototype (#1418); the proposals' lazy chunks and windows and eager includes and join (#1584), and
+/// Iterator.concat, zip and zipKeyed (#1468).
 /// </summary>
 internal sealed partial class Realm
 {
@@ -707,8 +708,8 @@ internal sealed partial class Realm
     }
 
     /// <summary>
-    /// Iterator.prototype.chunks and windows (iterator chunking), the lazy helpers, and the eager includes and join. Every
-    /// argument error closes the receiver before next is read.
+    /// Iterator.prototype.chunks and windows (iterator chunking, a TC39 proposal at stage 3 and later, #1584): lazy helpers
+    /// over a buffer of the underlying values; a bad size or undersized closes the receiver before next is read.
     /// </summary>
     private void SetUpChunking(JsObject p)
     {
@@ -773,93 +774,6 @@ internal sealed partial class Realm
                     }
                 }
             });
-        });
-        Method(p, "includes", 1, (t, a) =>
-        {
-            var o = HelperThis(t, "includes");
-            var toSkip = 0.0;
-            if (A(a, 1) is not Undefined)
-            {
-                var number = A(a, 1);
-                if (number is not double d || double.IsNaN(d) || (double.IsFinite(d) && d != Math.Truncate(d)))
-                {
-                    Iteration.CloseOnThrow(new IteratorRecord(o, Undefined.Value));
-                    throw TypeError($"{ToDisplay(number)} is not an integral number");
-                }
-
-                if (d < 0 || (double.IsFinite(d) && d > 9007199254740991))
-                {
-                    Iteration.CloseOnThrow(new IteratorRecord(o, Undefined.Value));
-                    throw RangeError($"{ToDisplay(number)} is out of range");
-                }
-
-                toSkip = d;
-            }
-
-            var record = GetIteratorDirect(o);
-            while (Iteration.Step(record))
-            {
-                Tick();
-                if (toSkip > 0)
-                {
-                    if (!double.IsPositiveInfinity(toSkip))
-                    {
-                        toSkip--;
-                    }
-                }
-                else if (SameValueZero(record.Value, A(a, 0)))
-                {
-                    Iteration.Close(record);
-                    return true;
-                }
-            }
-
-            return false;
-        });
-        Method(p, "join", 1, (t, a) =>
-        {
-            var o = HelperThis(t, "join");
-            var separator = ",";
-            if (A(a, 0) is not Undefined)
-            {
-                try
-                {
-                    separator = Operations.ToString(A(a, 0));
-                }
-                catch (JsThrow)
-                {
-                    Iteration.CloseOnThrow(new IteratorRecord(o, Undefined.Value));
-                    throw;
-                }
-            }
-
-            var record = GetIteratorDirect(o);
-            var result = new System.Text.StringBuilder();
-            var first = true;
-            while (Iteration.Step(record))
-            {
-                Tick();
-                if (!first)
-                {
-                    result.Append(separator);
-                }
-
-                first = false;
-                if (record.Value is not (null or Undefined))
-                {
-                    try
-                    {
-                        result.Append(Operations.ToString(record.Value));
-                    }
-                    catch (JsThrow)
-                    {
-                        Iteration.CloseOnThrow(record);
-                        throw;
-                    }
-                }
-            }
-
-            return result.ToString();
         });
     }
 
@@ -985,6 +899,95 @@ internal sealed partial class Realm
         Method(p, "some", 1, (t, a) => FindLike(t, A(a, 0), "some", (_, found) => found, true, false));
         Method(p, "every", 1, (t, a) => FindLike(t, A(a, 0), "every", (_, found) => found, false, true));
         Method(p, "find", 1, (t, a) => FindLike(t, A(a, 0), "find", (value, _) => value, true, Undefined.Value));
+
+        // includes (iterator includes) and join (Iterator.prototype.join), TC39 proposals at stage 3 and later (#1584).
+        Method(p, "includes", 1, (t, a) =>
+        {
+            var o = HelperThis(t, "includes");
+            var toSkip = 0.0;
+            if (A(a, 1) is not Undefined)
+            {
+                var number = A(a, 1);
+                if (number is not double d || double.IsNaN(d) || (double.IsFinite(d) && d != Math.Truncate(d)))
+                {
+                    Iteration.CloseOnThrow(new IteratorRecord(o, Undefined.Value));
+                    throw TypeError($"{ToDisplay(number)} is not an integral number");
+                }
+
+                if (d < 0 || (double.IsFinite(d) && d > 9007199254740991))
+                {
+                    Iteration.CloseOnThrow(new IteratorRecord(o, Undefined.Value));
+                    throw RangeError($"{ToDisplay(number)} is out of range");
+                }
+
+                toSkip = d;
+            }
+
+            var record = GetIteratorDirect(o);
+            while (Iteration.Step(record))
+            {
+                Tick();
+                if (toSkip > 0)
+                {
+                    if (!double.IsPositiveInfinity(toSkip))
+                    {
+                        toSkip--;
+                    }
+                }
+                else if (SameValueZero(record.Value, A(a, 0)))
+                {
+                    Iteration.Close(record);
+                    return true;
+                }
+            }
+
+            return false;
+        });
+        Method(p, "join", 1, (t, a) =>
+        {
+            var o = HelperThis(t, "join");
+            var separator = ",";
+            if (A(a, 0) is not Undefined)
+            {
+                try
+                {
+                    separator = Operations.ToString(A(a, 0));
+                }
+                catch (JsThrow)
+                {
+                    Iteration.CloseOnThrow(new IteratorRecord(o, Undefined.Value));
+                    throw;
+                }
+            }
+
+            var record = GetIteratorDirect(o);
+            var result = new System.Text.StringBuilder();
+            var first = true;
+            while (Iteration.Step(record))
+            {
+                Tick();
+                if (!first)
+                {
+                    result.Append(separator);
+                }
+
+                first = false;
+                if (record.Value is not (null or Undefined))
+                {
+                    try
+                    {
+                        result.Append(Operations.ToString(record.Value));
+                    }
+                    catch (JsThrow)
+                    {
+                        Iteration.CloseOnThrow(record);
+                        throw;
+                    }
+                }
+            }
+
+            return result.ToString();
+        });
     }
 
     /// <summary>
