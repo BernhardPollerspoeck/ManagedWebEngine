@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using ManagedWebEngine.Dom;
 using ManagedWebEngine.Host;
@@ -334,8 +335,16 @@ internal sealed partial class ScriptRunner
         var cursor = Text(constraints?["cursor"]) is "motion" or "never" ? Text(constraints?["cursor"])! : "always";
         var settings = new ScreenCaptureSettings((int)Limit(constraints?["width"], 3840), (int)Limit(constraints?["height"], 2160),
             Limit(constraints?["frameRate"], 30), ShowCursor: cursor != "never");
+        // The system's sound (#1516): asked for with audio, unless the page excludes it (systemAudio "exclude", as in Chrome).
+        var audioConstraints = root?["audio"] as JsonObject;
+        var wantsAudio = root?["audio"] switch
+        {
+            JsonValue value when value.TryGetValue<bool>(out var on) => on,
+            JsonObject => true,
+            _ => false,
+        } && Text(root?["systemAudio"]) != "exclude";
         var origin = _document.Origin.Serialize();
-        var (requestId, answer) = context.Page.RequestDisplayCaptureAsync(origin, cursor);
+        var (requestId, answer) = context.Page.RequestDisplayCaptureAsync(origin, cursor, wantsAudio);
         var chosen = await answer;
         if (chosen is not { } picked)
         {
@@ -359,10 +368,20 @@ internal sealed partial class ScriptRunner
             _ => new TestScreenSource(Math.Max(1, picked.Width), Math.Max(1, picked.Height), settings.MaxFrameRate),
         };
         var share = new ScreenShare(picked.Label, picked.Surface == DisplaySurface.Window ? "window" : "monitor", cursor, settings);
+        // The share ends for the host once the screen and its sound (#1516) both stopped.
+        var running = new StrongBox<int>(1);
+        void Stopped()
+        {
+            if (Interlocked.Decrement(ref running.Value) == 0)
+            {
+                context.Page.DisplayCaptureEnded(requestId);
+            }
+        }
+
         CaptureSource source;
         try
         {
-            source = await Task.Run(() => CaptureSource.OpenScreen(capture, screen, share, () => context.Page.DisplayCaptureEnded(requestId)));
+            source = await Task.Run(() => CaptureSource.OpenScreen(capture, screen, share, Stopped));
         }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException or IOException)
         {
@@ -370,17 +389,50 @@ internal sealed partial class ScriptRunner
             return Error("NotReadableError", "Could not start video source");
         }
 
+        // The system's sound where the person allowed it: the test tone with the test screen, else what the system plays without
+        // the engine's own sound. A sound that does not open leaves the screen without it, as Chrome does.
+        CaptureSource? sound = null;
+        if (wantsAudio && picked.SystemAudio)
+        {
+            SystemAudioSource system = picked.Kind == DisplayCaptureSourceKind.Test ? new TestSystemAudioSource(440) : new OutputSystemAudioSource();
+            Interlocked.Increment(ref running.Value);
+            try
+            {
+                sound = await Task.Run(() => CaptureSource.OpenSystemAudio(capture, system, share, new AudioCaptureSettings(48_000, 2), Stopped));
+            }
+            catch (Exception e) when (e is ArgumentException or InvalidOperationException or IOException)
+            {
+                Stopped();
+            }
+        }
+
         if (_disposed)
         {
             source.Close();
+            sound?.Close();
             return Error("AbortError", "The document is gone");
         }
 
         var track = new CaptureTrack(Guid.NewGuid().ToString(), this, origin, CaptureIdScope, source, constraints?.DeepClone() as JsonObject);
         source.Add(track);
         Started(track);
-        Watch(source);
-        return new JsonObject { ["tracks"] = new JsonArray(track.Describe()) }.ToJsonString();
+        var tracks = new JsonArray(track.Describe());
+        if (sound is not null)
+        {
+            var audioTrack = new CaptureTrack(Guid.NewGuid().ToString(), this, origin, CaptureIdScope, sound, audioConstraints?.DeepClone() as JsonObject);
+            sound.Add(audioTrack);
+            Started(audioTrack);
+            tracks.Add(audioTrack.Describe());
+        }
+
+        // The screen gone (the window closed, the portal's session ended) ends its sound with it; the sound gone only itself.
+        Watch(source, sound);
+        if (sound is not null)
+        {
+            Watch(sound);
+        }
+
+        return new JsonObject { ["tracks"] = tracks }.ToJsonString();
 
         static string? Text(JsonNode? node) => node switch
         {
@@ -456,13 +508,14 @@ internal sealed partial class ScriptRunner
         }
     }
 
-    // The device of a source goes away or fails: its tracks end and fire ended (on the engine thread).
-    private void Watch(CaptureSource source)
+    // The device of a source goes away or fails: its tracks end and fire ended (on the engine thread), and those of
+    // <paramref name="with"/> too (a screen's sound, #1516).
+    private void Watch(CaptureSource source, CaptureSource? with = null)
     {
         var sync = SynchronizationContext.Current;
         source.WhenEnded(_ => Page.PostTo(sync, () =>
         {
-            foreach (var track in _captureTracks.Values.Where(t => t.Source == source).ToArray())
+            foreach (var track in _captureTracks.Values.Where(t => t.Source == source || (with is not null && t.Source == with)).ToArray())
             {
                 EndCaptureTrack(track, fire: true);
             }

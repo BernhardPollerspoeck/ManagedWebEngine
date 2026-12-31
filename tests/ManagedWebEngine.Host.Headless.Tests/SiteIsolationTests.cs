@@ -396,6 +396,22 @@ public sealed class SiteIsolationTests
         Assert.Equal(new DisplayCaptureEnded(CrossSite, asked.RequestId), await reader.UntilAsync(m => m is DisplayCaptureEnded));
     }
 
+    // The page's capture state from its renderer and its cross-site frame's (#1516): the screen's system sound reaches the host
+    // ("Bildschirm und Ton werden geteilt") and goes when only the sound stopped.
+    [Fact]
+    public void The_capture_state_of_a_page_and_its_frames_keeps_the_screen_s_system_sound()
+    {
+        var page = new PageId(7);
+        var camera = new MediaCaptureStateChanged(page, "https://frame.example", Camera: true, Microphone: false);
+        var shared = new MediaCaptureStateChanged(page, "https://meet.example", false, false, Screen: true, ScreenAudio: true);
+
+        Assert.Equal(new MediaCaptureStateChanged(page, "https://meet.example", true, false, Screen: true, ScreenAudio: true),
+            RendererProcessManager.Merged(page, [camera, null, shared]));
+        Assert.Equal(new MediaCaptureStateChanged(page, "https://meet.example", true, false, Screen: true),
+            RendererProcessManager.Merged(page, [camera, shared with { ScreenAudio = false }]));
+        Assert.Equal(new MediaCaptureStateChanged(page, string.Empty, false, false), RendererProcessManager.Merged(page, [null]));
+    }
+
     [Theory]
     [InlineData("https://login.example.com", "login.example.com", true)]
     [InlineData("https://login.example.com", "example.com", true)]

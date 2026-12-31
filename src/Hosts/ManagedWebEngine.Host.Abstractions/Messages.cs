@@ -1161,9 +1161,11 @@ public readonly record struct CaptureDeviceChoice(PermissionKind Kind, string Id
 /// when none runs). Sent once with the first running track, on every change of the kinds, and with both false after the
 /// last one stopped, so the host can show that the page records. The host ends every track with <see cref="StopMediaCapture"/>.
 /// Screen (#1515) says whether a getDisplayMedia track runs (the page shares a screen or a window); the host shows "Bildschirm
-/// wird geteilt" while it does and ends it with <see cref="StopMediaCapture"/> with ScreenOnly.
+/// wird geteilt" while it does and ends it with <see cref="StopMediaCapture"/> with ScreenOnly. ScreenAudio (#1516) says whether
+/// the system's sound of a getDisplayMedia share runs too ("Bildschirm und Ton werden geteilt"); it is no microphone.
 /// </summary>
-public sealed record MediaCaptureStateChanged(PageId Page, string Origin, bool Camera, bool Microphone, bool Screen = false) : EngineMessage(Page);
+public sealed record MediaCaptureStateChanged(PageId Page, string Origin, bool Camera, bool Microphone, bool Screen = false, bool ScreenAudio = false)
+    : EngineMessage(Page);
 
 /// <summary>
 /// The host ends the page's camera and microphone use (#1506): every running track of its documents stops and fires ended,
@@ -1177,9 +1179,13 @@ public sealed record StopMediaCapture(PageId Page, bool ScreenOnly = false) : Ho
 /// activation, the secure context and the Permissions Policy display-capture. The host lets the person choose a screen or a
 /// window every time (nothing is stored; under Wayland the portal, under X11 its own dialog) and answers with
 /// <see cref="DisplayCaptureAnswered"/> and the same RequestId. Cursor is the page's cursor constraint: "always" (the default),
-/// "motion" or "never". The page waits for the answer; a host that does not show a choice answers without a source.
+/// "motion" or "never". Audio (#1516): the page asked for sound too; the host may then offer the system's sound with the
+/// choice (under X11 an option of its dialog, under Wayland a question after the portal's) and sets
+/// <see cref="DisplayCaptureSource.SystemAudio"/> when the person allowed it. The page waits for the answer; a host that does
+/// not show a choice answers without a source.
 /// </summary>
-public sealed record DisplayCaptureRequested(PageId Page, long RequestId, string Origin, string Cursor = "always") : EngineMessage(Page);
+public sealed record DisplayCaptureRequested(PageId Page, long RequestId, string Origin, string Cursor = "always", bool Audio = false)
+    : EngineMessage(Page);
 
 /// <summary>
 /// The host's answer to <see cref="DisplayCaptureRequested"/> (#1515): the chosen Source, or null when the person cancelled
@@ -1201,9 +1207,11 @@ public sealed record DisplayCaptureEnded(PageId Page, long RequestId) : EngineMe
 /// Display (null: the default) and Window (a window's XID; 0: the screen, of which only the monitor's area at X, Y of
 /// Width × Height is recorded, the whole screen when Width is 0); <see cref="DisplayCaptureSourceKind.Test"/>: the capture
 /// backend's moving test picture of Width × Height. Surface is what the page sees as displaySurface, Label the track's label.
+/// SystemAudio (#1516): the person allowed the system's sound with it (only when <see cref="DisplayCaptureRequested.Audio"/>
+/// asked for it), without the engine's own sound; with Kind Test the capture backend's test tone.
 /// </summary>
 public readonly record struct DisplayCaptureSource(DisplayCaptureSourceKind Kind, DisplaySurface Surface, string Label, int Descriptor = -1,
-    long NodeId = 0, string? Display = null, long Window = 0, int Width = 0, int Height = 0, int X = 0, int Y = 0);
+    long NodeId = 0, string? Display = null, long Window = 0, int Width = 0, int Height = 0, int X = 0, int Y = 0, bool SystemAudio = false);
 
 /// <summary>Which capture source a <see cref="DisplayCaptureSource"/> names (#1515).</summary>
 public enum DisplayCaptureSourceKind

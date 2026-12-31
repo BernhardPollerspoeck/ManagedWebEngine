@@ -42,11 +42,22 @@ public sealed record ScreenCaptureOptions
     /// (the demo's menu). The portal's dialog names the app, not the site.
     /// </summary>
     public string? Requester { get; init; }
+
+    /// <summary>
+    /// Whether the system's sound is offered with the source (#1516: the page asked for sound and
+    /// <see cref="ScreenCaptureSelector.IsSystemAudioAvailable"/>): under X11 the option "Systemton teilen" of the host's own
+    /// dialog, under Wayland a question of the host after the portal's dialog, which offers no sound. The person's answer is
+    /// <see cref="ScreenCaptureSelection.SystemAudio"/>.
+    /// </summary>
+    public bool SystemAudio { get; init; }
 }
 
 /// <summary>The result of <see cref="ScreenCaptureSelector.SelectAsync"/>: its status and, when selected, the source.</summary>
 public sealed record ScreenCaptureSelection(ScreenCaptureStatus Status, ScreenCaptureSource? Source)
 {
+    /// <summary>Whether the person allowed the system's sound with the source (#1516); only when it was offered.</summary>
+    public bool SystemAudio { get; init; }
+
     public static ScreenCaptureSelection Cancelled { get; } = new(ScreenCaptureStatus.Cancelled, null);
 
     public static ScreenCaptureSelection NotAvailable { get; } = new(ScreenCaptureStatus.NotAvailable, null);

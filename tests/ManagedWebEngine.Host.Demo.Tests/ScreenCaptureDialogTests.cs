@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
@@ -14,7 +15,8 @@ namespace ManagedWebEngine.Host.Demo.Tests;
 /// "Bildschirm teilen…": its tabs, "Teilen" only with a selection, the answer of Teilen and Abbrechen, and the screenshot
 /// screenshots/demo/screen-capture-dialog.png of the tab "Fenster" with a window selected; and the demo's "Bildschirm teilen…":
 /// its notice, the previous share ended before the next choice, no second choice while one is open, a source chosen after
-/// the window closed ended at once.
+/// the window closed ended at once; the question on the system's sound after the portal (#1516) with the screenshot
+/// screenshots/demo/system-audio-question.png.
 /// </summary>
 public sealed class ScreenCaptureDialogTests
 {
@@ -34,8 +36,9 @@ public sealed class ScreenCaptureDialogTests
         {
             var owner = new Window { Width = 200, Height = 100 };
             owner.Show();
-            // A page's getDisplayMedia (#1515): the question names the asking site.
-            var dialog = new ScreenCaptureDialog(Candidates, "https://meet.example");
+            // A page's getDisplayMedia (#1515): the question names the asking site; it asked for sound, so "Systemton teilen" is
+            // offered (#1516), off until the person turns it on.
+            var dialog = new ScreenCaptureDialog(Candidates, "https://meet.example", systemAudio: true);
             var answer = dialog.ShowDialog<ScreenCaptureCandidate?>(owner);
             Pump();
 
@@ -50,6 +53,11 @@ public sealed class ScreenCaptureDialogTests
             Pump();
             Assert.Equal(1, dialog.Tabs.SelectedIndex);
             Assert.True(dialog.ShareButton.IsEnabled);
+            Assert.True(dialog.SystemAudioOption.IsVisible);
+            Assert.False(dialog.ShareSystemAudio);
+            dialog.SystemAudioOption.IsChecked = true;
+            Pump();
+            Assert.True(dialog.ShareSystemAudio);
             var frame = dialog.CaptureRenderedFrame();
             Assert.NotNull(frame);
             var path = Path.Combine(ScreenshotFolder(), "demo", "screen-capture-dialog.png");
@@ -65,6 +73,9 @@ public sealed class ScreenCaptureDialogTests
             var none = cancelled.ShowDialog<ScreenCaptureCandidate?>(owner);
             Pump();
             Assert.Equal("Wählen Sie, was Sie teilen möchten.", cancelled.Question);
+            Assert.False(cancelled.SystemAudioOption.IsVisible);
+            cancelled.SystemAudioOption.IsChecked = true;
+            Assert.False(cancelled.ShareSystemAudio);
             cancelled.Select(Candidates[0]);
             cancelled.CancelButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Pump();
@@ -74,6 +85,90 @@ public sealed class ScreenCaptureDialogTests
         }, TestContext.Current.CancellationToken);
 
         Assert.True(new FileInfo(file).Length > 0);
+    }
+
+    // The question after the portal's dialog under Wayland (#1516), with the screenshot demo/system-audio-question.png: "Ton
+    // teilen" allows the system's sound, "Ohne Ton", Escape and closing do not.
+    [Fact]
+    public async Task The_question_after_the_portal_allows_the_system_sound_only_with_ton_teilen()
+    {
+        var file = await WindowScreenshotTests.Session.Dispatch(async () =>
+        {
+            var owner = new Window { Width = 200, Height = 100 };
+            owner.Show();
+            var question = new SystemAudioQuestion("https://meet.example");
+            var shared = question.ShowDialog<bool?>(owner);
+            Pump();
+            Assert.Equal("Systemton teilen?", question.Title);
+            Assert.Equal("Auch den Systemton mit https://meet.example teilen?", question.Question);
+            var frame = question.CaptureRenderedFrame();
+            Assert.NotNull(frame);
+            var path = Path.Combine(ScreenshotFolder(), "demo", "system-audio-question.png");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            frame.Save(path, new PngBitmapEncoderOptions());
+            question.ShareButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+            Assert.True(await shared);
+
+            var without = new SystemAudioQuestion(null);
+            var notShared = without.ShowDialog<bool?>(owner);
+            Pump();
+            Assert.Equal("Auch den Systemton teilen?", without.Question);
+            without.WithoutButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+            Assert.False(await notShared);
+
+            var escaped = new SystemAudioQuestion(null);
+            var escape = escaped.ShowDialog<bool?>(owner);
+            Pump();
+            escaped.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape });
+            Pump();
+            Assert.False(await escape);
+
+            var closed = new SystemAudioQuestion(null);
+            var close = closed.ShowDialog<bool?>(owner);
+            Pump();
+            closed.Close();
+            Pump();
+            Assert.Null(await close);
+            owner.Close();
+            return path;
+        }, TestContext.Current.CancellationToken);
+
+        Assert.True(new FileInfo(file).Length > 0);
+    }
+
+    // Where the system's sound was offered and a source chosen (#1516): the own dialog's option under X11, else the question
+    // after the portal; not offered or nothing chosen asks nothing.
+    [Fact]
+    public async Task The_selection_takes_the_system_sound_from_the_own_dialog_or_else_from_the_question()
+    {
+        await WindowScreenshotTests.Session.Dispatch(async () =>
+        {
+            var chosen = new ScreenCaptureSelection(ScreenCaptureStatus.Selected, Candidates[0].ToSource());
+            var asked = 0;
+            Task<bool> Ask()
+            {
+                asked++;
+                return Task.FromResult(true);
+            }
+
+            Assert.False((await ScreenCaptureDialog.WithSystemAudioAsync(chosen, offered: false, null, Ask)).SystemAudio);
+            Assert.Same(ScreenCaptureSelection.Cancelled, await ScreenCaptureDialog.WithSystemAudioAsync(ScreenCaptureSelection.Cancelled, offered: true, null, Ask));
+            Assert.Equal(0, asked);
+
+            // Under Wayland (no own dialog) the question answers.
+            Assert.True((await ScreenCaptureDialog.WithSystemAudioAsync(chosen, offered: true, null, Ask)).SystemAudio);
+            Assert.Equal(1, asked);
+
+            // Under X11 the own dialog's option, off until turned on; no question.
+            var dialog = new ScreenCaptureDialog(Candidates, "https://meet.example", systemAudio: true);
+            Assert.False((await ScreenCaptureDialog.WithSystemAudioAsync(chosen, offered: true, dialog, Ask)).SystemAudio);
+            dialog.SystemAudioOption.IsChecked = true;
+            Assert.True((await ScreenCaptureDialog.WithSystemAudioAsync(chosen, offered: true, dialog, Ask)).SystemAudio);
+            Assert.Equal(1, asked);
+            return true;
+        }, TestContext.Current.CancellationToken);
     }
 
     [Fact]
@@ -144,11 +239,11 @@ public sealed class ScreenCaptureDialogTests
             {
                 var window = new MainWindow(connection, null) { Width = 800, Height = 600 };
                 window.Show();
-                var asked = new List<(string Origin, bool ShowCursor)>();
+                var asked = new List<(string Origin, bool ShowCursor, bool Audio)>();
                 var next = ScreenCaptureSelection.Cancelled;
-                window.DisplayCaptureChooser = (origin, showCursor) =>
+                window.DisplayCaptureChooser = (origin, showCursor, audio) =>
                 {
-                    asked.Add((origin, showCursor));
+                    asked.Add((origin, showCursor, audio));
                     return Task.FromResult(next);
                 };
 
@@ -156,16 +251,17 @@ public sealed class ScreenCaptureDialogTests
                 var answers = new List<(DisplayCaptureSource? Source, IAsyncDisposable? KeepAlive)>();
                 await window.ChooseDisplayCaptureAsync(new WebViewDisplayCaptureEventArgs("https://meet.example", "never", (s, k) => answers.Add((s, k))));
 
-                // Asked again: the portal's window with its remote, kept open by the web view while it is shared.
+                // Asked again: the portal's window with its remote, kept open by the web view while it is shared; the page asked
+                // for sound and the person allowed the system's (#1516).
                 var portal = PipeWire(folder, 43);
-                next = new ScreenCaptureSelection(ScreenCaptureStatus.Selected, portal);
-                await window.ChooseDisplayCaptureAsync(new WebViewDisplayCaptureEventArgs("https://meet.example", "always", (s, k) => answers.Add((s, k))));
+                next = new ScreenCaptureSelection(ScreenCaptureStatus.Selected, portal) { SystemAudio = true };
+                await window.ChooseDisplayCaptureAsync(new WebViewDisplayCaptureEventArgs("https://meet.example", "always", (s, k) => answers.Add((s, k)), audio: true));
                 window.Close();
 
-                Assert.Equal([("https://meet.example", false), ("https://meet.example", true)], asked);
+                Assert.Equal([("https://meet.example", false, false), ("https://meet.example", true, true)], asked);
                 Assert.Equal((null, null), answers[0]);
                 Assert.Equal(new DisplayCaptureSource(DisplayCaptureSourceKind.PipeWire, DisplaySurface.Window, "Fenster", portal.RemoteDescriptor, 43,
-                    Width: 1280, Height: 720), answers[1].Source);
+                    Width: 1280, Height: 720, SystemAudio: true), answers[1].Source);
                 Assert.Same(portal, answers[1].KeepAlive);
                 await portal.DisposeAsync();
                 return true;

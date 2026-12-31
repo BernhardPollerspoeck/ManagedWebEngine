@@ -254,6 +254,99 @@ public sealed class GStreamerCaptureBackend : ICaptureBackend, IDisposable
         return stream;
     }
 
+    /// <summary>
+    /// The system's sound for a screen share (#1516): with the test device on only the test source (audiotestsrc, the tone in
+    /// place of the system's sound), else only what the system plays, under PipeWire: a pipewiresrc stream that connects to
+    /// nothing by itself, to whose input ports <see cref="PipeWireAudioRouter"/> links the output ports of every other
+    /// program's playback stream, never those of this process (the engine's media elements, Web Audio and PCM outputs play
+    /// here). Without PipeWire handling the sound (<see cref="PipeWireSystemAudio.IsAvailable"/>) the engine's own sound cannot
+    /// be left out (a monitor of the output device mixes it in), so it does not open.
+    /// </summary>
+    public ICaptureStream OpenSystemAudio(SystemAudioSource source, AudioCaptureSettings settings, IAudioSampleSink samples)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(samples);
+        if (settings.SampleRate is <= 0 or > MaxSampleRate || settings.Channels is <= 0 or > MaxChannels)
+        {
+            throw new ArgumentException(
+                $"The system sound opens with a sample rate of 1 to {MaxSampleRate} and 1 to {MaxChannels} channels.", nameof(settings));
+        }
+
+        if (source is TestSystemAudioSource { Frequency: not (> 0 and <= 20_000) })
+        {
+            throw new ArgumentException("The test system sound's frequency is out of range.", nameof(source));
+        }
+
+        if (_screensUnavailable is { } reason)
+        {
+            throw new IOException(reason);
+        }
+
+        var testDevice = _monitor is TestDeviceMonitor;
+        if ((source is TestSystemAudioSource) != testDevice)
+        {
+            throw new ArgumentException(testDevice
+                ? "With the test device on only the test system sound opens."
+                : "The test system sound opens only with the test device on.", nameof(source));
+        }
+
+        PipeWireAudioRouter? router = null;
+        string description;
+        switch (source)
+        {
+            case TestSystemAudioSource test:
+                description = FormattableString.Invariant($"audiotestsrc is-live=true wave=sine freq={test.Frequency} volume=0.2");
+                break;
+            case OutputSystemAudioSource:
+                if (!PipeWireSystemAudio.IsAvailable())
+                {
+                    throw new IOException("The system sound without the engine's own needs PipeWire handling the sound, with pw-dump and pw-link.");
+                }
+
+                if (!HasElement("pipewiresrc"))
+                {
+                    throw new IOException("GStreamer lacks the element pipewiresrc (gstreamer1.0-pipewire).");
+                }
+
+                // Only a generated name goes into the description; the node is found by it to link the other programs to.
+                var node = $"managedwebengine-system-audio-{Environment.ProcessId}-{Guid.NewGuid():N}";
+                description = $"pipewiresrc name=source autoconnect=false always-copy=true stream-properties=\"props,node.name={node},"
+                    + "media.class=Stream/Input/Audio,node.dont-reconnect=true\"";
+                router = new PipeWireAudioRouter(node, Environment.ProcessId);
+                break;
+            default:
+                throw new ArgumentException($"{source.GetType().Name} is no system sound source of this backend.", nameof(source));
+        }
+
+        var bin = Native.gst_parse_bin_from_description(description, 1, out var error);
+        if (bin == 0)
+        {
+            router?.Dispose();
+            throw new IOException($"GStreamer could not build the system sound source: {Native.TakeError(error).Message}");
+        }
+
+        Native.TakeError(error);
+        var tail = "audioconvert ! audioresample ! audio/x-raw,format=F32LE,layout=interleaved,"
+            + $"rate={settings.SampleRate},channels={settings.Channels} ! appsink name=sink sync=false";
+        var stream = new GStreamerCaptureStream(source.Id, sample => GStreamerCaptureStream.WriteSamples(sample, settings, samples), closed =>
+        {
+            router?.Dispose();
+            lock (_lock)
+            {
+                _streams.Remove(closed);
+            }
+        });
+        lock (_lock)
+        {
+            _streams.Add(stream);
+        }
+
+        stream.Start(bin, tail);
+        router?.Start();
+        return stream;
+    }
+
     private static bool FitsFrame(int width, int height, double frameRate) =>
         width is > 0 and <= MaxFrameSize && height is > 0 and <= MaxFrameSize && frameRate is > 0 and <= MaxFrameRate;
 

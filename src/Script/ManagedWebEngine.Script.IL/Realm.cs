@@ -761,8 +761,17 @@ internal sealed partial class Realm : IScriptRealm
         try
         {
             // Its frames carry the script's managedwebengine: URL, which the console's stacks leave out (ScriptRunner), as for Jint.
-            error = Execute(url, () => Operations.Call(CompileAndRunEval(text, false, null, false, null, new ScriptOrigin(url, 0)), Undefined.Value,
-                arguments, url), out value, out _);
+            error = Execute(url, () =>
+            {
+                var function = CompileAndRunEval(text, false, null, false, null, new ScriptOrigin(url, 0));
+                // Its body runs once per realm: interpreted, not compiled to machine code (#1590).
+                if (function is ScriptFunctionObject { Template: { IsAsync: false, IsGenerator: false } template })
+                {
+                    template.RunsOnce = true;
+                }
+
+                return Operations.Call(function, Undefined.Value, arguments, url);
+            }, out value, out _);
         }
         finally
         {
