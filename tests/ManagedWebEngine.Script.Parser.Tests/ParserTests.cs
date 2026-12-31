@@ -224,6 +224,48 @@ public class ParserTests
         Assert.True(((FunctionDeclaration)program.Body[3]).Scope.ContainsAwait);
     }
 
+    [Fact]
+    public void ParsesImportPhases()
+    {
+        var program = Module("""
+            import defer * as ns from './a.js';
+            import source x from './b.wasm';
+            import source from from './c.wasm';
+            import source from './d.js';
+            import defer from './e.js';
+            import { defer as d } from './f.js';
+            import.defer('./g.js'); import.source('./h.wasm'); import('./i.js');
+            """);
+        var imports = program.Body.OfType<ImportDeclaration>().ToArray();
+        Assert.Equal([ImportPhase.Defer, ImportPhase.Source, ImportPhase.Source, ImportPhase.Evaluation, ImportPhase.Evaluation, ImportPhase.Evaluation],
+            imports.Select(i => i.Phase));
+        Assert.Equal("ns", Assert.IsType<ImportNamespaceSpecifier>(Assert.Single(imports[0].Specifiers)).Local.Name);
+        Assert.Equal("x", Assert.IsType<ImportDefaultSpecifier>(Assert.Single(imports[1].Specifiers)).Local.Name);
+        Assert.Equal("from", Assert.IsType<ImportDefaultSpecifier>(Assert.Single(imports[2].Specifiers)).Local.Name);
+        Assert.Equal("source", Assert.IsType<ImportDefaultSpecifier>(Assert.Single(imports[3].Specifiers)).Local.Name);
+        Assert.Equal("defer", Assert.IsType<ImportDefaultSpecifier>(Assert.Single(imports[4].Specifiers)).Local.Name);
+        Assert.Equal("d", Assert.IsType<ImportSpecifier>(Assert.Single(imports[5].Specifiers)).Local.Name);
+        var calls = program.Body.OfType<ExpressionStatement>().Select(e => (ImportExpression)e.Expression).ToArray();
+        Assert.Equal([ImportPhase.Defer, ImportPhase.Source, ImportPhase.Evaluation], calls.Select(c => c.Phase));
+        Assert.Equal(ImportPhase.Defer, ((ImportExpression)((ExpressionStatement)Script("import.defer('./a.js');").Body[0]).Expression).Phase);
+    }
+
+    [Theory]
+    [InlineData("import defer x from './a.js';")]
+    [InlineData("import defer { x } from './a.js';")]
+    [InlineData("import x, defer * as ns from './a.js';")]
+    [InlineData("import defer x, * as ns from './a.js';")]
+    [InlineData("export defer * as ns from './a.js';")]
+    [InlineData("import source x, { y } from './a.js';")]
+    [InlineData("import source * as ns from './a.js';")]
+    [InlineData("import source { x } from './a.js';")]
+    [InlineData("new import.defer('./a.js');")]
+    [InlineData("import.source();")]
+    [InlineData("import.defer(...['./a.js']);")]
+    [InlineData("import.defer;")]
+    [InlineData("import.source('./a.js') = 1;")]
+    public void RejectsInvalidImportPhases(string source) => Assert.False(JavaScriptParser.ParseModule(source).Success, source);
+
     // ----- Limits -----
 
     private const int Deep = 100_000;

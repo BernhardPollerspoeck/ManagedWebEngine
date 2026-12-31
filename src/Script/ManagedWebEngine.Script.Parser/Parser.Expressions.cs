@@ -732,6 +732,20 @@ internal sealed partial class Parser
     {
         var s = startLoc;
         Next();
+        var phase = ImportPhase.Evaluation;
+        if (type == TokenType.Dot && !forNew)
+        {
+            // import.defer( and import.source( (ES2026 proposals): call forms only, never new or a bare property.
+            var next = SkipWhiteSpaceFrom(pos, out _);
+            var word = WordAt(next, out var end);
+            if (word is "defer" or "source" && CharAt(SkipWhiteSpaceFrom(end, out _)) == '(')
+            {
+                Next();
+                phase = word == "defer" ? ImportPhase.Defer : ImportPhase.Source;
+                Next();
+            }
+        }
+
         if (type == TokenType.ParenL && !forNew)
         {
             Next();
@@ -754,7 +768,7 @@ internal sealed partial class Parser
                 }
             }
 
-            return Done(new ImportExpression(source, options), s);
+            return Done(new ImportExpression(source, options, phase), s);
         }
 
         if (type == TokenType.Dot)

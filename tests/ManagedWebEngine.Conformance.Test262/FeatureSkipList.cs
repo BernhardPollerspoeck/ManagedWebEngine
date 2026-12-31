@@ -46,7 +46,8 @@ internal static class FeatureSkipList
     /// #1418: the iterator helpers; #1584: iterator-chunking, iterator-includes and Iterator.prototype.join; #1467: Symbol.species, Symbol.unscopables, Symbol.isConcatSpreadable, legacy-regexp and
     /// json-superset; #1468: RegExp.escape, Math.sumPrecise, uint8array-base64, Error.isError, upsert,
     /// json-parse-with-source, iterator-sequencing and joint-iteration; #1469: SharedArrayBuffer, Atomics and Atomics.waitAsync;
-    /// #1470: explicit-resource-management and decorators; #1471 and #1472: Temporal and canonical-tz).
+    /// #1470: explicit-resource-management and decorators; #1471 and #1472: Temporal and canonical-tz; #1586: import-defer,
+    /// source-phase-imports and source-phase-imports-module-source).
     /// </summary>
     public static IReadOnlyDictionary<string, string> OwnEngine { get; } = new Dictionary<string, string>(
         Features.Where(feature => !feature.Value.StartsWith("Jint", StringComparison.Ordinal)
@@ -54,7 +55,6 @@ internal static class FeatureSkipList
             .Concat(new[]
             {
                 "tail-call-optimization",
-                "import-defer", "source-phase-imports", "source-phase-imports-module-source",
             }.Select(feature => new KeyValuePair<string, string>(feature, "not in the own engine's walking skeleton yet")))
             // Intl (#1410): what the ticket does not name (#1418 brought Segmenter and supportedValuesOf).
             .Concat(new[] { "Intl.DurationFormat", "Intl.Locale-info" }

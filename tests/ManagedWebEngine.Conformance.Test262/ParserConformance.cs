@@ -10,11 +10,11 @@ namespace ManagedWebEngine.Conformance.Test262;
 /// </summary>
 internal static class ParserConformance
 {
-    /// <summary>The features whose syntax is newer than ECMAScript 2025: out of the parser's scope.</summary>
-    public static IReadOnlySet<string> SkippedFeatures { get; } = new HashSet<string>(StringComparer.Ordinal)
-    {
-        "import-defer", "source-phase-imports", "source-phase-imports-module-source",
-    };
+    /// <summary>
+    /// The features whose syntax is newer than ECMAScript 2025 and out of the parser's scope: none since import defer and
+    /// the source phase imports (#1586).
+    /// </summary>
+    public static IReadOnlySet<string> SkippedFeatures { get; } = new HashSet<string>(StringComparer.Ordinal);
 
     public static TestOutcome Run(string source)
     {
