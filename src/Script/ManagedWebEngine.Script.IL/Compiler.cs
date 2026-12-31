@@ -196,7 +196,8 @@ internal sealed partial class Compiler
     public static FunctionCode CompileFunction(FunctionTemplate template, CompileScope? outer)
     {
         var (block, fn) = FunctionBody(template, outer);
-        return E.Lambda<FunctionCode>(block, template.Name.Length > 0 ? template.Name : "anonymous", [fn.Callee, fn.This, fn.Arguments, fn.NewTarget]).Compile();
+        return E.Lambda<FunctionCode>(block, template.Name.Length > 0 ? template.Name : "anonymous", [fn.Callee, fn.This, fn.Arguments, fn.NewTarget])
+            .Compile(preferInterpretation: template.RunsOnce);
     }
 
     /// <summary>Compiles an async function's body as a resumable state machine (Compiler.Async.cs), lazily on its first call.</summary>
